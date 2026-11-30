@@ -42,6 +42,7 @@ which is the installed *application* knowledge graph. ADR bodies use
 | [0032](adr-0032-one-home-per-close-out-fact.md) | Each close-out fact has one home: the delivery in the plant changelog, progress in grill §15/§14, and the session record keeps only what no other file holds (amends ADR-0013's resume state) | accepted | 2026-11-03 | the owner's decision of 2026-11-03 | unreleased |
 | [0033](adr-0033-opencode-first-class-on-opencode-2.md) | opencode is a first-class host and the seed targets OpenCode 2 only; supersedes ADR-0009's opencode row | accepted | 2026-11-10 | grill-8.4.0-opencode-2 | all |
 | [0034](adr-0034-a-test-is-owed-only-where-it-can-catch-something.md) | a test is owed only where it can catch something; the architect sets how each contract is checked; amends ADR-0023 in part | accepted | 2026-11-10 | grill-8.5.0-tester-surfaces | all |
+| [0035](adr-0035-evidence-authorizes-a-change.md) | evidence authorizes a change and the default is no new test; test-first where a test is owed; amends ADR-0034 in part | accepted | 2026-11-30 | owner instruction of 2026-11-30 | all |
 
 ADRs **0001–0003** were decided inline in the plan-of-record
 [`../plans/agent-routing-and-delegation.md`](../plans/agent-routing-and-delegation.md)

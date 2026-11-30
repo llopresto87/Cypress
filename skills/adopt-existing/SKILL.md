@@ -52,8 +52,9 @@ existing-project discovery and authoring discipline.
   found (`path:line`) and, when they hold, `target absent` or
   `declared, non-functional` (the states are `verify.gate-states`; the
   growth gate is `grow.gate.executed`). An inherited suite stays
-  untrusted until proven RED by mutation
-  (`docs/graph/protocols/test-first.md`), so record it as discovered.
+  untrusted, and before it is relied on over high blast-radius code it
+  is proven by a historical defect or a mutant (`protocol.test-first`,
+  inherited suites), so record it as discovered.
 - Git stays read-only: record the repository revision as provenance;
   fetch, pull, switch, commit, and push each need a separate explicit
   request.

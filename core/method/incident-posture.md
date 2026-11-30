@@ -63,19 +63,19 @@ same plan so relief never becomes the whole fix. Under `real-production` a
 containment that leaves the improper state standing is `status: hotfix`
 with an owner, never `closed`.
 
-## 2. An incident closes with a test, a gate, and a durable rule
+## 2. An incident closes with its protection and a durable rule
 
-Incident follow-up produces three artifacts: a regression test
-(`protocol.test-first`, the bug-fix path), a new gate where one would
-have caught it (`protocol.verify`, adding a gate), and a generalized
+Incident follow-up produces the protection `test-first.known-bug` chooses
+(the check that should have caught it corrected or extended first), a new
+gate only where `protocol.verify-new-gates` owes one, and a generalized
 prevention rule promoted into the system's durable invariants through
 `protocol.canonize` as a graph fact or a spec contract, because the story
 is the least durable part of the record. When the same accident recurs,
 the one-off note becomes a documented invariant of the system: twice is
 why a hazard is a fact. The incident's status row reads `closed` only with
-`status_evidence` (the test name, the gate run, the node it landed in),
-which `docs/graph/status-register.py` checks; a closure without evidence
-is `hotfix` wearing a green badge.
+`status_evidence` (the check, the gate run, the node it landed in), which
+`docs/graph/status-register.py` checks; a closure without evidence is
+`hotfix` wearing a green badge.
 
 ## 3. Contain without destroying the evidence
 

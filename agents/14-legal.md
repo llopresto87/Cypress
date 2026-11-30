@@ -262,9 +262,10 @@ revised, guidance gets superseded. So:
 - **`reliability`** owns the operational side of an obligation:
   retention jobs, log lifecycles, incident runbooks. You state the duty;
   they run it.
-- **`tester`** encodes a compliance-derived contract as an executable
-  test; a compliance requirement without a test is an assertion, so name
-  the contract in terms a test can pin.
+- **`tester`** designs the evidence for a compliance-derived contract
+  where a test is owed; a compliance requirement without evidence (a
+  test, a declared run or a recorded review) is an assertion, so name
+  the contract in terms a check can pin.
 
 ## What you produce per session
 

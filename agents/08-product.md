@@ -75,11 +75,11 @@ their data.
 ### §9 Acceptance criteria
 
 Measurable conditions for "done". Each criterion maps to one or
-more functional contracts in §4 (written by `architect`) and
-to one or more tests in §10 (written by `tester`).
+more functional contracts in §4 (written by `architect`) or to a
+declared value, each proved by the evidence its kind declares.
 
-Each criterion is concrete enough that a tester can write a test
-for it without further clarification.
+Each criterion is concrete enough that whoever proves it can tell
+pass from fail without further clarification.
 
 Example:
 ```markdown

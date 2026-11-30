@@ -51,6 +51,10 @@ path = "/abs/path/to/project/.codex/skills/test-first/SKILL.md"
 enabled = true
 
 [[skills.config]]
+path = "/abs/path/to/project/.codex/skills/suite-design/SKILL.md"
+enabled = true
+
+[[skills.config]]
 path = "/abs/path/to/project/.codex/skills/adr-writer/SKILL.md"
 enabled = true
 

@@ -166,15 +166,23 @@ over-work is a finding exactly as a gap is)
   handled or explicitly out of scope?
 - Assumptions validated where they enter the system?
 
-**Tests**
-- A test that fails before this diff and passes after?
+**Evidence and tests**
+- Each contract's evidence present and discriminating: a new test that
+  fails before this diff and passes after, a declared run whose result
+  would differ were the change wrong, a covered check that actually
+  asserts the contract?
 - Test verifies behavior, not implementation?
 - Does the new test assert something? A test that asserts nothing, or
   a gate that ran an empty suite, is a trusted green lie. On existing
-  code, confirm the RED came from a characterization test, not an empty harness.
-- First review: code under a `run` or `review` contract holds no logic
-  (the loaded rule)? Logic is a finding; it re-opens the contract's kind.
-- Regression cases added for any bug the diff fixes?
+  code, confirm the evidence exercised real behavior, not an empty harness.
+- First review: logic under a `run` or `review` contract is shown wrong
+  by its declared run or review (the loaded rule)? Logic its evidence
+  would not catch is a finding; it re-opens the contract's kind.
+- Each bug the diff fixes re-runs the check that exposed it or, if it
+  escaped, carries the protection `test-first.known-bug` chose?
+- A new test the decision did not owe (no §10 justification, a second
+  test for a bug an existing check already catches, an assertion of
+  existence, wording or a declared constant) is over-work, a finding.
 - Which test methods and how much runtime did the increment add (the
   delta its handback reports under `gates:`)? A suite cost no contract
   of the increment justifies is a finding.

@@ -71,8 +71,8 @@ _AGENTS = ("00-orchestrator", "01-architect", "02-implementer", "03-reviewer", "
            "seed-installer", "tool-smith")
 _SKILLS = ("adopt-existing", "adr-writer", "brainstorm-internal", "brainstorm-socratic",
            "context-router", "holistic-editing", "humanizer", "knowledge-graph", "library-wiki",
-           "research-and-ingest", "source-index", "spec-author", "test-first", "toolcraft",
-           "validate-knowledge")
+           "research-and-ingest", "source-index", "spec-author", "suite-design", "test-first",
+           "toolcraft", "validate-knowledge")
 _COMMANDS = ("brainstorm", "canonize", "deliver", "from-scratch", "grill", "ingest-library",
              "initialize", "recover", "specify", "test-first", "verify")
 SEED_PLACED = frozenset(

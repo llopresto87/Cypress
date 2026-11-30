@@ -60,6 +60,15 @@ no prose of its own, because CI has no access to the judgment
   `skills/toolcraft/` owns only the durable-tool doctrine: `agent.tool-smith` builds, `canonize` catalogs).
 - Failure discipline → `protocols/recover.md` (classify, one move per
   class, three attempts, escalate).
+- What evidence a change owes, and whether a new test earns its place →
+  `test-first.proportionate-checks` (`skills/test-first/SKILL.md`), the one
+  decision procedure ([ADR-0035](docs/decisions/adr-0035-evidence-authorizes-a-change.md));
+  the evidence paths → `test-first.cycle`. Roles point at it, and
+  `tools/delivery_rules.py` keeps its default in their composed prompts.
+- A spec's whole test set, designed once, and shrinking a suite no design
+  produced → `skill.suite-design` (`skills/suite-design/SKILL.md`).
+- The mutation pass → `delegation.mutation-at-end` in `method.mutation-economy`
+  (`core/method/mutation-economy.md`).
 - Seed release and the seed docs' one-home rule → `docs/skills/seed-release.md`
   (`seed-release.flow`, `seed-release.dedupe-rule`).
 - A measured comparison of two settings of one lever before a default moves →
@@ -99,7 +108,8 @@ no prose of its own, because CI has no access to the judgment
 - Source ranking, retrieval steps, conflict rule → `skills/research-and-ingest`;
   page-section discipline → `skills/library-wiki`; the scout charter points.
 - The spec's `active` moment → `verify.status-evidence` (promotion lands
-  with the RED); specify, spec-author, and the template point at it.
+  with the first evidence its contracts declare, the RED where a test is
+  owed); specify, spec-author, and the template point at it.
 - Roster ground truth → `agents/*.md` frontmatter (manifest, kernel
   roster line, and the agents reference follow it; lint checks). Why a component is on
   the roster → the node's own `prevents:` (the failure its absence

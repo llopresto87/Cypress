@@ -31,7 +31,7 @@ All 17 protocols are tier 2 nodes with `origin: seed`, `kind: protocol`.
 | specify | `protocol.specify` | `rule.spec`, `specify.flow`, `specify.revision-discipline` | — | brainstorm, grill, specify-joint-pass | 2127 |
 | specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude` | — | specify, grill | 1101 |
 | grill | `protocol.grill` | `rule.grill`, `grill.flow`, `grill.revise`, `grill.increment-shape`, `grill.press`, `grill.plan-approval`, `grill.legal-checkpoint`, `grill.audit` | — | specify, specify-joint-pass, test-first, agent.devils-advocate | 4396 |
-| test-first | `protocol.test-first` | `rule.test-first`, `test-first.cycle`, `test-first.characterize-first`, `test-first.known-bug`, `test-first.security-path` | — | verify, specify, skill.test-first, skill.holistic-editing | 3779 |
+| test-first | `protocol.test-first` | `rule.test-first`, `test-first.cycle`, `test-first.characterize-first`, `test-first.known-bug`, `test-first.security-path` | — | verify, specify, skill.test-first, skill.holistic-editing | 5607 |
 | verify | `protocol.verify` | `rule.verify`, `verify.gate-states`, `verify.gate-classes`, `verify.risk-depth`, `verify.null-result`, `verify.composition`, `verify.silent-substitutes`, `verify.test-first` | — | test-first, recover, canonize, deliver, skill.validate-knowledge, verify-new-gates, verify-disagreement | 5706 |
 | verify-new-gates | `protocol.verify-new-gates` | `verify.status-evidence`, `verify.tool-faults` | — | verify, verify-disagreement | 920 |
 | verify-disagreement | `protocol.verify-disagreement` | `verify.characterize`, `verify.measure-integrity` | — | verify, verify-new-gates | 1800 |
@@ -75,10 +75,10 @@ Hard edges (kernel): an edit that *could* alter behavior, an interface, a
 persisted format, security posture, or anything a spec covers is T2 or
 higher. The covered lane needs an active spec contract. The contained lane
 needs all five: one surface, no new dependency, reversible, no spec owns it,
-intent fits a decision note. Any doubt in any of them is T3. On the contained lane the RED test
-is the contract (for a declarative edit with nothing to get wrong, the
-recorded run that shows it working) and the close-out's why-record is the
-history; depth in
+intent fits a decision note. Any doubt in any of them is T3. On the contained lane a
+reproduction seen failing before the fix is the contract (an existing
+check, a recorded run, or a test where one is owed) and the close-out's
+why-record is the history; depth in
 `method.tiers` (`tiers.contained-lane`).
 
 The **default T3 sequence** (kernel §2), verbatim:
@@ -103,8 +103,10 @@ How the protocols chain:
    contracts, then names "enter test-first for increment 1".
 4. **ingest-library** runs before any code touches a new dependency;
    grill and from-scratch call it.
-5. **test-first** drives each increment RED → GREEN → REFACTOR →
-   COMMIT, calling **verify** at the end of each increment.
+5. **test-first** closes each increment with the evidence its contracts
+   owe (an existing check, a named run or review, or a new test through
+   RED → GREEN → REFACTOR → COMMIT where one is owed), calling **verify**
+   at the end of each increment.
 6. **verify** runs the risk-proportional gates.
 7. **canonize** is the single close-out spawn; it executes the
    **toolcraft** doctrine in the same pass.
@@ -223,15 +225,15 @@ specification before planning the implementation. The deliverable is a
 file in `docs/graph/specs/` populated through every section of the spec
 template, signed off in §0 by product, architect, and tester (security
 where it reviewed) — and still `draft`: the spec turns `active` in the
-change that lands its RED tests.
+change that lands the first evidence its contracts declare.
 
 This node owns **the spec rule** (`rule.spec`): specs are the source of
 truth for *behavior*. Every non-trivial behavior has a spec, written
 before the code, with stable section numbers; every functional contract
 names what proves it by its kind (`test`, `run`, `review`, `covered`); superseded specs stay on disk with a link
 forward. The one exception is the **T2 contained lane**: a change whose
-contract is the RED test that pins it (or, for a declarative edit, the run
-that proved it) and whose why is the close-out's why-record. It enters `specify` only if it leaves the lane, and it holds
+contract is the reproduction that pins it, seen failing before the fix,
+and whose why is the close-out's why-record. It enters `specify` only if it leaves the lane, and it holds
 only while every one of the lane's conditions holds (`tiers.contained-lane`
 owns them). A change that needs prose to be explicable is spec-bearing
 work, and size alone never qualifies a change for the lane. If wiki and spec disagree about how a library *can* be used,
@@ -273,9 +275,11 @@ already asserts is `covered`. A spec with no `test` or `covered` contract
 and no trust path gets no test-design spawn and no tester sign-off. A
 contract that fails the tester's review returns to `architect` as an attempt under `recover`'s three-attempt
 boundary. **Sign-off is not promotion**: the ticks land in §0 while the
-spec is `draft`; `active` lands with the first RED (`test-first`
-COMMIT, owned by `verify.status-evidence`), `implemented` when every
-contract is green — `spec-lint.py` counts only live specs, so a signed
+spec is `draft`; `active` lands with the first evidence its contracts
+declare, the first RED or, for a spec that owes no new test, the first
+recorded run, review or covered check (`test-first` COMMIT, owned by
+`verify.status-evidence`), `implemented` when every contract has shown
+its evidence — `spec-lint.py` counts only live specs, so a signed
 draft is planned against and encoded, never reported uncovered. A
 signed draft is what `grill` plans against. A spec may grow by slice:
 when the plan builds a walking skeleton first, the first pass states only
@@ -310,8 +314,9 @@ not how it stores or computes it. Every contract carries its failure
 modes (§7) and three real examples (§8), because a happy path alone is
 half a spec and examples are the bridge from contract to test. A spec
 written after the code carries status `back-written`. The spec turns
-`active` with its first RED test, not at sign-off: an `active` spec with
-no test would be a red gate for the whole test-first phase.
+`active` with the first evidence its contracts declare, not at sign-off:
+an `active` spec with no evidence would be a red gate for the whole
+test-first phase.
 
 ## specify-joint-pass
 
@@ -430,7 +435,7 @@ the joint pass replaces this table (`specify.joint-pass`).
 | 2 | §1 | orchestrator (router-bounded reads); an investigation-class worker beyond | §2–§4 | — |
 | 3 | §5 | `research-scout`, one spawn per un-wikified dependency | §1 | — |
 | 4 | §6 §7 §8 | `architect` → ADRs; `legal` inside its checkpoint | §5 | — |
-| 5 | §9 §10 | `architect` slices; `tester` confirms RED tests, owns §10 | §8, spec §4 | 6 |
+| 5 | §9 §10 | `architect` slices; `tester` confirms each row's RED tests are writable, owns §10 | §8, spec §4 | 6 |
 | 6 | §11 | `security` ∥ `reliability`; `legal` for external rules | §8 | 5 |
 | 7 | press | orchestrator; `devils-advocate` for one-way doors | §9, §11 | — |
 | 8 | §12–§15 | orchestrator | 7 | — |
@@ -474,8 +479,9 @@ and `Depends on:`
 not). Rows are listed in dependency order. An increment is ready when
 it names its spec contracts, its cited §10 tests (or its `none`), the
 `Run:` or `Review:` its kinds call for, its rollback and its
-dependencies, and the tester can write the failing test from §10 as
-designed; otherwise re-slice.
+dependencies, and, where a test is owed, the tester can write it from §10
+as designed; otherwise re-slice. Consolidation leaves no contract without
+its last sufficient evidence.
 
 A new pipeline or deploy path starts as a walking skeleton: its first
 increment lands the pipeline with every job stubbed and runs it once on the
@@ -544,135 +550,193 @@ touches ten files and adds three behaviors is re-sliced.
 - **peers:** `protocol.verify`, `protocol.specify`, `skill.test-first`,
   `skill.holistic-editing`
 - **load_when:** "about to write or change production code"; "RED GREEN
-  REFACTOR, failing test first, TDD"; "bug fix, regression test"; "legacy
-  code with no tests, characterization test"; "pure refactor, migration
-  safety"; "change to a trust surface, security pass, bypass the rule"
+  REFACTOR, failing test first, TDD"; "no new test owed, existing check,
+  run or review as the proof"; "bug fix, regression test, a check exposed
+  the bug"; "legacy code with no tests, characterization test"; "pure
+  refactor, migration safety"; "change to a trust surface, security pass,
+  bypass the rule"
 
 ### What it does
 
 Use test-first whenever you are about to write or change production
-code. The deliverable is a sequence of RED → GREEN → REFACTOR → COMMIT
-cycles, each tied to one or more spec contracts, with the verification
-gates passing at the end.
+code. The deliverable is a sequence of increments, each tied to one or
+more spec contracts and each closed by the evidence its contracts owe,
+with the verification gates passing at the end.
 
-This node owns **the test-first rule** (`rule.test-first`): a failing
-test authorizes production logic, and RED comes before GREEN wherever a
-test exists. A contract the spec checks by `run` or `review` is
-authorized by that declared run or review, named in the increment's
-`Run:` or `Review:` field, and a `covered` contract by the existing test
-that already asserts it (`grill.increment-shape`,
-`test-first.proportionate-checks`). The test
-encodes a named spec contract and must fail for the right reason first;
-GREEN adds the minimum new behavior, integrated into the file; REFACTOR
-is not optional when you touched existing code; exceptions are explicit
-and recorded in grill.md §9.
+This node owns **the test-first rule** (`rule.test-first`): evidence
+authorizes production code, and a test, where one is owed, fails before
+the code it authorizes. Which evidence a change owes is
+`test-first.proportionate-checks`, and the default there is no new test.
+Where the evidence is a new test, the increment runs RED → GREEN →
+REFACTOR → COMMIT and the test must fail for the right reason first.
+Where it is an existing check, a declared run or a review, the increment
+names it in its `Run:` or `Review:` field, or cites the `covered` test,
+and runs no RED (`grill.increment-shape`). GREEN adds the minimum new
+behavior, integrated into the file; REFACTOR is not optional when you
+touched existing code; the exceptions to RED-first are explicit and
+recorded in grill.md §9.
 
 ### Entry conditions
 
 A spec covers the behavior, signed in its §0 (`draft` with the sign-offs
-it owes is enough to encode; the T2 covered lane needs it `active`);
+it owes is enough to start; the T2 covered lane needs it `active`);
 grill.md §9 names the increments in dependency order, `grill-lint.py`
 green; the libraries are wikified. Missing one → back up to the
 protocol that produces it. The T2 **contained lane** substitutes rather
 than waives: the defect and its reproduction stand in for the contract
-text, a grill.md entry line for the §9 row — and the cycle below runs
-unchanged.
+text, a grill.md entry line for the §9 row. The evidence the change
+owes, the reproduction seen failing before the fix, REFACTOR and the
+independent REVIEW apply unchanged.
 
-### Existing code with no test — characterize first
+### The three evidence paths (`test-first.cycle`)
 
-On legacy or adopted code with no spec and no test, write a
-characterization test that pins what the code does *today* (bug
-included), named `characterizes_…`, with any believed-wrong behavior
-noted and linked to grill.md. Make your change; the characterization
-test fails in exactly the intended way — that is your RED.
+Each increment takes the path its contracts' kinds name; one increment
+may mix paths, and each contract keeps its own.
 
-### The cycle (`test-first.cycle`)
+- **Path A, an existing check.** A `covered` contract, or a bug an
+  existing test, gate or recorded workflow exposes. Name the check, see
+  it fail where it reproduces a defect, make the change, re-run it. No
+  test is written and no RED is recorded.
+- **Path B, a named run or review.** A `run` or `review` contract.
+  Capture the pre-change condition when it matters, make the change, run
+  the declared command or workflow and record its result in the
+  hand-back, or leave the property to the reviewer's confirmation. A
+  workflow run is evidence when it states its initial state, inputs,
+  action, expectation and observation, and would fail if the behavior
+  were absent.
+- **Path C, a new test.** A `test` contract whose §10 row justifies the
+  test: RED → GREEN → REFACTOR → COMMIT, RED seen failing for the right
+  reason before any code.
 
-One cycle per increment, in grill.md §9 order. **The table is the spawn
-order**: a phase's spawn is issued only after the handback it needs has
-returned; the next increment's RED waits for this increment's COMMIT
-unless §9's `Depends on:` rows say they are independent
-(`delegation.sequencing`). Independent REDs run ahead in a RED wave, and
-the GREENs that follow them are `delegation.waves`. One spawn may carry a batch of increments
-sized by their effort labels (`delegation.step-scope`,
-`delegation.effort-scale`).
+REVIEW and COMMIT close every path. One cycle per increment, in grill.md
+§9 order. **The table is the spawn order**: a phase's spawn is issued
+only after the handback it needs has returned; the next increment's RED
+waits for this increment's COMMIT unless §9's `Depends on:` rows say
+they are independent (`delegation.sequencing`). Independent REDs run
+ahead in a RED wave, and the GREENs that follow them are
+`delegation.waves`. One spawn may carry a batch of increments sized by
+their effort labels (`delegation.step-scope`, `delegation.effort-scale`);
+the mutation pass is `docs/graph/method/mutation-economy.md`.
 
 | Phase | Owner | Needs | Hands back |
 |---|---|---|---|
-| RED | `tester` | §9 row, contract text, target test paths | failing tests, right reason; §10 rows `red` |
-| GREEN → REFACTOR | `implementer` | the RED handback | green, integrated diff; the implementer runs the RED tests itself, edits no test or fixture, and writes a doubtful test up as a question (`delegation.green-self-test`); affected gates run; §10 rows `green` |
+| RED (Path C only) | `tester` | §9 row, contract text, target test paths | failing tests, right reason; §10 rows `red` |
+| GREEN → REFACTOR | `implementer` | the RED handback, or the §9 row's `Run:`/`Review:` and covered checks | green, integrated diff; the implementer runs the RED tests, the declared runs and the covered checks itself, edits no test or fixture, and writes a doubtful test up as a question (`delegation.green-self-test`); affected gates run; §10 rows `green`, `run` results recorded |
 | REVIEW | `reviewer` | the diff, the §9 row | severity findings; Critical/Major → `implementer` once more, an attempt under `recover` |
+| SECURITY | `security`, once, after REVIEW, on the security path (`test-first.security-path`) | why the pass is required, the diff, every reviewer finding on the covered files | each attempt, blocked or bypass, with the probe or test that pins it, left in the tree |
 | COMMIT | the session | a clean review | grill.md §15 entry with the `spawn_id`s in order; the commit; the spec's status advanced |
 
-An increment whose §9 row reads `Tests to write (RED): none — …` holds
-no `test` contract (`grill.increment-shape`): it has no RED phase.
-`implementer` makes the change and returns the evidence its `Run:`
-names, the command with its result; a `Review:` is confirmed by the
-reviewer in REVIEW. REVIEW and COMMIT stand.
+An increment on Path A or B alone has no RED phase and no tester spawn:
+its §9 row reads `Tests to write (RED): none — …`, `implementer` makes
+the change and returns the evidence its `Run:` names, the command with
+its result, and a `Review:` is confirmed by the reviewer in REVIEW.
+Nothing about it is recorded as red, and nothing about it is an
+exception.
 
-The merged path (`tiers.execution-paths`): an increment in the low-risk
-band (`low` or `medium-low`) off trust paths, not stateful or concurrent
-and not a bug reproduction in a spec'd increment, or a T2 increment whose
-RED is mechanical over one contract (or, on the contained lane, one
-defect), is briefed whole to `implementer` (`brief.py --kind merged`). It
-sees the test fail for the right reason before it writes the code and
-records both runs in its hand-back; the REVIEW spawn stays independent.
-`brief.py` refuses the merged brief, with the reason and the fix, when it
-cannot read the band line, the plant's trust-path claims or the spec's §10
-origins, and the increment goes to a tester. A bug reproduction owes a tester only where a spec's §10 row of origin
-`bug` names it; a contained-lane defect fix keeps one worker, and its
-reproduction test, seen failing before the fix, stays (the owner's
-decision of 2026-11-11). Only the session writes grill.md; workers report what they
-did in the handback (`rule.grill`).
+The merged path (`tiers.execution-paths`): a Path C increment in the
+low-risk band (`low` or `medium-low`) off trust paths, not stateful or
+concurrent and not a bug reproduction in a spec'd increment, or a T2
+increment whose RED is mechanical over one contract (or, on the
+contained lane, one defect), is briefed whole to `implementer`
+(`brief.py --kind merged`). It sees the test fail for the right reason
+before it writes the code and records both runs in its hand-back; the
+REVIEW spawn stays independent. The merged path never makes a test owed
+that the decision did not owe: an increment that cites no §10 test is
+sent to a GREEN brief (`--kind increment`) before any tester reason is
+weighed. `brief.py` refuses the merged brief, with the reason and the
+fix, when it cannot read the band line, the plant's trust-path claims or
+the spec's §10 origins, and the increment goes to a tester. A bug
+reproduction owes a tester only where a spec's §10 row of origin `bug`
+names it; a contained-lane defect fix keeps one worker (the owner's
+decision of 2026-11-11). Only the session writes grill.md; workers report
+what they did in the handback (`rule.grill`).
 
-- **RED**: identify the contracts; write the tests §10 designed for
-  them, dropping or merging a case that on contact with the code only
-  reads back a value or duplicates another, with one line of reason in
-  its §10 row (a missing case goes back to the design); confirm
-  they fail because the *behavior* is missing (not an import or a
-  name); if RED for the right reason is unreachable, the test or the
-  contract is wrong. A test that passes without the code present, or a
-  gate phase that would pass identically against the pre-change code,
-  proves zero coverage of the change. Inherited green suites are proven by mutation
-  before they are trusted. A tester's RED spawn stops once the §10 rows
-  read `red` and hands back. Any implementation, even a throwaway one
-  that proves the test can pass, is the implementer's GREEN
+On the security path, a probe the security spawn left that fails for the
+right reason is that finding's RED, named by the session with its failing
+run; a fresh `tester` is spawned only where a finding owes a test no
+probe pins.
+
+- **RED** (Path C): write the tests §10 designed for the increment,
+  dropping or merging a case that on contact with the code only reads
+  back a value or duplicates another, with one line of reason in its §10
+  row (a missing case goes back to the design); confirm they fail
+  because the *behavior* is missing (not an import or a name); if RED for
+  the right reason is unreachable, the test or the contract is wrong. A
+  test that passes on its first run is classified, never forced red:
+  either the behavior already exists and the contract is `covered`, or
+  the test does not exercise the contract and is fixed. A gate phase that
+  would pass identically against the pre-change code proves zero coverage
+  of the change. An inherited green suite over high blast-radius code is
+  proven by mutation before it is trusted. A tester's RED spawn stops once
+  the §10 rows read `red` and hands back. Any implementation, even a
+  throwaway one that proves the test can pass, is the implementer's GREEN
   (`tester.spawn-scope`).
-- **GREEN**: the minimum new behavior — minimum in behavior, not diff
-  size — integrated into the file's design; the surrounding tests stay
-  green.
+- **GREEN**: the minimum new behavior (minimum in behavior, not diff
+  size) integrated into the file's design; the RED tests pass, each
+  declared `Run:` gives its expected result, each covered check still
+  passes, and the surrounding tests stay green.
 - **REFACTOR**: remove the duplication the change introduced, delete the
   branch it made dead, fix the names; mandatory when existing code was
-  touched; the suite stays green throughout.
+  touched; the evidence stays green throughout.
 - **COMMIT**: review first (a Critical or Major returns to
   `implementer`; a third red on the increment reopens `grill`); run the
   increment's named gate; the session appends §15 with the cycle's
-  `spawn_id`s; spec §10 carries the actual tests and **the spec's status
-  advances in the same change** — first RED promotes `draft` → `active`,
-  last green marks `implemented`; idioms and tools go to the close-out
-  via the handbacks; then the commit
-  (`feat(<scope>): <slug> — implements SPEC-NNNN`).
+  `spawn_id`s and the tests added or the evidence cited instead; spec
+  §10 carries the actual tests and **the spec's status advances in the
+  same change**: `draft` → `active` with the first RED, or, when the
+  spec owes no new test, with its first increment's recorded evidence;
+  `implemented` when the last contract shows its evidence; idioms and
+  tools go to the close-out via the handbacks; then the commit
+  (`feat(<scope>): <slug> — implements SPEC-NNNN` or
+  `fix(<scope>): <bug slug> — fixes SPEC-NNNN`).
+
+### Existing code: characterize where behavior is uncertain (`test-first.characterize-first`)
+
+Before changing legacy or adopted code, ask whether the behavior the
+change depends on is understood and protected by an existing test that
+asserts it, a documented contract, a trace or a reproducible workflow.
+Where it is, that evidence is the safety net and nothing new is written.
+Where it is not, and being wrong about it would hurt someone, pin it
+first with the cheapest instrument that will still be there when needed:
+an observation or reproduction recorded in the hand-back for a one-off
+change, or a characterization test when the uncertainty is material and
+the code will keep changing. A characterization test pins what the code
+does *today*, bug included, is named `characterizes_…`, and notes any
+believed-wrong behavior with a link to grill.md. When the change then
+makes it fail in exactly the intended way, that failure is the RED.
 
 ### Variants
 
-Bug fixes (a bug is a spec the code failed to honor: regression test
-RED → fix → the test stays in the suite after the fix, and consolidation
-may merge it only into a named survivor that still fails if the bug
-returns; a missing contract goes back to `specify`). A bug a test
-uncovered (`test-first.known-bug`) is marked for a fix, recorded in
-grill.md §12 and named to the owner in the delivery. The test that
-uncovered it stays exactly as written and is the bug's only test: no
-marker that expects its failure, and no second test that asserts the
-buggy behavior. The session dispatches `implementer` to fix it and
-re-runs that same test; until then the red is declared in the delivery
-as WIP with its failure record. In an operations or verification pass the
-bug is listed with its root cause instead, and the fix waits for the
-owner's go-ahead (`tester.bug-fix-loop`). Pure refactors (existing tests green before and after; a
-break means a behavior change or a test of implementation). Migration
-safety gate (an unguarded schema is a blocking finding first). Recorded
-exceptions (throwaway prototypes, declarative edits with nothing to get
-wrong, type-only changes, generated code) — each in grill.md §9 with a
-rationale and a date, or on the T2 contained lane in the why-record.
+**Bug fixes** (`test-first.known-bug`). A bug is a spec the code failed
+to honor; a missing contract goes back to `specify`. The proof follows
+how the bug was found. A bug an existing check exposed (a test, a gate
+or a recorded workflow) is proved by that check: it stays exactly as
+written, is the bug's only acceptance check, carries no marker that
+expects its failure, and no second test is written for the same
+failure. The bug is recorded in grill.md §12 and named to the owner; the
+session dispatches `implementer` to fix it and re-runs that same check,
+and until then the red is declared in the delivery as WIP with its
+failure record. In an operations or verification pass the bug is listed
+with its root cause instead, and the fix waits for the owner's go-ahead
+(`tester.bug-fix-loop`). An escaped bug names the requirement it broke,
+its root cause and why the existing checks missed it, is reproduced and
+seen failing before the fix, and then gets the cheapest protection that
+covers its recurrence: the check that should have caught it corrected,
+extended or parameterized first, then a structural guarantee, and a
+regression test, RED first, only when neither covers it. Regression
+protection outlives the fix while its contract stands; consolidation may
+merge a regression test only into a named survivor that still fails if
+the bug returns (`suite-design.shrink`), and its removal is the owner's
+decision.
+
+**Pure refactors** are Path A: the existing evidence passes before and
+after, no new test is written, and a break means a behavior change or a
+test of implementation. **Migration safety gate**: an unguarded schema is
+a blocking finding first. **Exceptions to RED-first** cover only an
+increment that owes a test but cannot see it fail first (throwaway
+prototypes, a contract only a deployed build can observe), each recorded
+in grill.md §9 with a rationale and a date, or on the T2 contained lane
+in the why-record.
 
 ### Removing a test that catches nothing
 
@@ -697,14 +761,16 @@ place.
 
 ### Exit conditions
 
-Every `test` contract of the increment has a passing test, and every
-`run` or `review` contract its recorded run result or confirmation; its
+Every `test` contract of the increment has a passing test, every `run`
+or `review` contract its recorded run result or confirmation, and every
+`covered` contract its check still passing; its
 targeted tests and the cross-cutting gates its files hit pass, and the
 full suite runs once at the batch tip (`delegation.tip-cadence`); the
 increment's gate ran and the full `verify` pass ran
 before close-out; the review is clean; grill.md §15 carries the
 increment with its `spawn_id`s, spec §10 carries the tests, the spec's
-status is `active` (or `implemented`); `spec-lint.py` and
+status is `active` (or `implemented` when every contract shows its
+evidence); `spec-lint.py` and
 `grill-lint.py` exit 0.
 
 ## verify
@@ -744,11 +810,16 @@ never silently dropped and never faked green. A gate that runs but
 asserts nothing is a **green lie**, worse than a missing gate, because
 it is trusted.
 
-Actor: `tester` runs the gates (`reliability` for operational and
-deploy gates) in its own context and reports outcomes in its handback;
-the runbook entry is part of that worker's write scope. The session
-writes the grill.md §15 record (step 8; `rule.grill`). When each gate runs is
-`delegation.tip-cadence` and `delegation.mutation-at-end`.
+Actor: the session runs the deterministic gates itself, the batch tip
+included (`delegation.tip-cadence`), because a re-run that needs no
+judgment is not a worker's step. A worker runs a gate only where it needs
+judgment, a host or a credential the session lacks: `tester` for
+evaluation suites and for a red it must triage, `reliability` for
+operational and deploy gates, each reporting outcomes in its handback.
+Whoever runs a gate writes its runbook entry. The session writes the
+grill.md §15 record (step 8; `rule.grill`). When each gate runs is
+`delegation.tip-cadence` and `delegation.mutation-at-end`, the second in
+`docs/graph/method/mutation-economy.md`.
 
 ### The gate menu
 
@@ -890,16 +961,23 @@ counted as a chronic red.
 `closed` means resolved with evidence: `status_evidence` names a
 path#anchor, a commit or a gate-run id a reader can open. Without it the
 honest states are `hotfix` and `deferred`, each with an owner. A spec is
-promoted to a live status only in the change that adds passing
-assertions for its contracts. The vocabulary lives in
+promoted to a live status in the change that lands the first evidence
+its contracts declare: its first RED for a `test` contract, or, for a
+spec that owes no new test, the first recorded run, reviewer
+confirmation or covered check. A live status over no evidence is a false
+green. The vocabulary lives in
 `docs/graph/_schema.md`; `status-register.py` enforces it.
 
 ### Adding a new gate
 
-If verification reveals a bug no existing gate would have caught: pick
-the lowest level that catches it; get a RED test case that reproduces
-it; add it to the verification runbook in the same increment; add it to
-CI in the next reliability-owned increment.
+If verification reveals a bug no existing gate would have caught, it is
+an escaped defect: reproduce it, and give it the protection
+`test-first.known-bug` chooses, extending an existing check before
+writing a new one. A new gate is owed only when that kind of bug recurs
+or its blast radius is high (`test-first.proportionate-checks`); it takes
+the lowest level that catches the bug, enters the verification runbook
+in the same increment, and enters CI in the next reliability-owned
+increment.
 
 An increment whose deliverable is an operational act (a rotation, a
 migration, a hardening) closes twice: the mechanism on its tests, and the
@@ -928,8 +1006,11 @@ from repository failures in remedy text and exit status.
 
 The gate is **unchanged behavior**, a stronger claim than "it builds and
 the tests pass". Two disciplines:
-- Characterize first, then change. Capture a baseline oracle of
-  current observable behavior (endpoint responses, persisted shapes,
+- Pin the behavior before the change, and land an oracle as its own
+  slice. First name the existing evidence that already pins the behavior
+  the change must preserve (a test that asserts it, a gate, a recorded
+  workflow), judged by what it asserts. Where it is not pinned, capture a
+  baseline oracle of current observable behavior (endpoint responses, persisted shapes,
   message payloads, computed outputs), normalized to mask only volatile
   leaves. This is the RED spine: it must pass on the *pre-change* code.
 - Diff against the baseline; allow only an enumerated intended-delta
@@ -945,18 +1026,28 @@ the tests pass". Two disciplines:
 A suite that meets a confirmed bug keeps its gate as it is. The test that
 uncovered the bug stays unchanged as the bug's acceptance check, and the
 bug follows `test-first.known-bug` in `protocol.test-first`: marked for a
-fix, the owner told, `implementer` dispatched, the same test re-run. The
+fix, the owner told, `implementer` dispatched, the same check re-run. The
 declared red advertises the hole until the fix lands; a relaxed, skipped
 or re-pointed gate would hide it.
 
 ### When the check and its subject disagree
+
+A failing check is evidence to interpret, not a verdict on the code.
+Before anything is edited, the failure is classified in order: the
+instrument (does it measure what it claims), the requirement (which
+contract sets the expected result, and does it still hold), then
+reachability and consequence; only then comes the verdict, recorded in
+one line with its evidence. Correcting a defective test is a fix, not a
+new test, and an intermittent failure is classified on evidence rather
+than presumed to be noise.
 
 A gate measures the effective state, read back through the path a real
 client takes. When the check and its subject disagree, the instrument is
 the first suspect: read the raw source, read the probe's exit code
 rather than the emptiness of its output, and prefer the format's own
 resolver to a parser you write. Satisfy a check by fixing its subject or
-its instrument, never by changing what it measures. A real defect keeps
+its instrument, never by changing what it measures or widening an
+assertion, a bound, a timeout or a fixture until the defect fits. A real defect keeps
 its test as written and goes to a decision owner under the known-bug rule
 above. A second measurement confirms the first only if it
 re-derives the result by a different method.

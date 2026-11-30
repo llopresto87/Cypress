@@ -391,6 +391,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 23
 
+### Increment 25: Evidence-first: evidence authorizes a change, a test only where one is owed
+- Spec contracts: SPEC-0008/NO_TEST_INCREMENT_OWES_NO_TESTER, SPEC-0005/TRUST_PATH_TAKES_THE_SECURITY_PASS, SPEC-0005/BRIEF_DERIVES_THE_SPAWN_EFFORT, SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC, SPEC-0005/CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE
+- Files touched: `core/AGENTS.md`, `core/method/{engineering-posture,tiers,delegation,delegation-cycle-economy,security-controls,incident-posture}.md`, `core/method/mutation-economy.md` (new, moved verbatim), `skills/test-first/SKILL.md`, `skills/suite-design/SKILL.md` (new, moved verbatim), `skills/{spec-author,holistic-editing,adopt-existing}/SKILL.md`, `protocols/{test-first,verify,verify-new-gates,verify-disagreement,specify,grill,canonize}.md`, `agents/{00-orchestrator,01-architect,02-implementer,03-reviewer,04-tester,05-security,08-product,14-legal}.md`, `templates/{spec,adr,threat-model}.template.md`, the `templates/docs/` incident-response runbook, `skill-corpus/{mutation-verify,review-rendered-ui}.md`, `tools/{brief,cycle,delivery_rules,source_paths}.py`, `templates/knowledge-graph/source_paths.py`, `manifest.json`, `tests/{seed-lint.py,test-brief.sh,test-cycle.sh,test-worth-check.sh}`, `docs/specs/SPEC-000{5,8}-*.md`, `docs/decisions/adr-0035-evidence-authorizes-a-change.md`
+- Tests to write (RED): X749 (SPEC-0008 §10), seen red against the composer that weighed the tester reasons first; X508 extended with a `fixes SPEC-NNNN` subject (SPEC-0005 §10), seen red against the old subject pattern. The other four contracts keep the seed-lint rows that held them, their wording moved with the nodes
+- Behavior added: the owner decided on 2026-11-30 that evidence, not a new test, authorizes a change in the doctrine the seed ships, the default being no new test (ADR-0035): one decision procedure (`test-first.proportionate-checks`), three evidence paths (`test-first.cycle`), bug and characterization rules made conditional, mutation as discrimination with classified survivors, and the composer, the cycle driver and the delivery rules aligned with it
+- Gate: `bash tests/test-brief.sh`, `bash tests/test-cycle.sh`, `bash tests/test-delivery-rules.sh`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set; plants' records are untouched
+- Effort: hard
+- Phase: GREEN
+- Depends on: increment 24
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -423,3 +434,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-10: plan opened as the record of round 8.5.0 (the tester surfaces), built on 8.4.0. Increments 1 to 7 are carried from the 8.4.0 plan; increment 8 is phase 1. `tests/run.sh` `ACTIVE_PLAN` moves here.
 - 2026-11-11: plan opened as the record of point release 8.5.1, built on the published 8.5.0. Increments 1 to 18 are carried from the 8.5.0 plan; increments 19 to 23 are the owner's five follow-ups. `tests/run.sh` `ACTIVE_PLAN` moves here.
 - 2026-11-11: increment 24 appended for a harvest from a grown plant: the owner decided that the plant's stack readers ship in the seed's source index. The harvest's prose and corpus fold-backs carry no spec contract and are not increments here.
+- 2026-11-30: increment 25 appended for the owner's instruction of 2026-11-30 that evidence authorizes a change and the default is no new test (ADR-0035). It changes the doctrine the seed ships into a plant; the seed's own gate changes only where a shipped node or tool moved and its existing check followed.

@@ -252,5 +252,6 @@ dual-read), whatever the diff size.
   integration moves.
 - `docs/graph/skills/context-router.md`: how to comprehend a file's
   owning conventions before editing.
-- `docs/graph/protocols/test-first.md`: the characterization test that
-  makes restructuring existing code safe.
+- `docs/graph/protocols/test-first.md`: the evidence that makes
+  restructuring existing code safe, characterization where behavior is
+  uncertain.

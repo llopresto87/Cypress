@@ -46,9 +46,9 @@ only the project's roster. The words are otherwise interchangeable.
 |-----------------------|-------------------------------------------------------------------|
 | `orchestrator`        | Never spawned: the session's own charter, read at first contact.  |
 | `architect`           | System boundaries, ADR-worthy decisions, contracts between modules. |
-| `implementer`         | GREEN-phase code once a spec and failing tests exist.             |
+| `implementer`         | GREEN-phase code once a spec and its declared evidence exist.     |
 | `reviewer`            | Auditing a diff against spec, plan, tests, graph.                 |
-| `tester`              | Spec→test translation, RED phase, gates, regression corpus.       |
+| `tester`              | §10 verification design, owed REDs, judgment gates, regressions.  |
 | `security`            | Threat models, auth, secrets, supply chain, AI abuse.             |
 | `pentest`             | Hands-on authorized penetration testing; reproduce → fix → re-verify. |
 | `reliability`         | Deploy, observability, rollback, capacity, cost; infra from scratch. |
@@ -110,8 +110,8 @@ delegating to it.
 ## Spec authoring is shared
 
 `product` writes the user-facing layer, `architect` the functional
-contracts, `tester` the executable encoding. A spec is finished when
-all three signed off on the same document.
+contracts, `tester` the verification design. A spec is finished when
+its authors signed off on one document.
 
 ## Neighbours
 

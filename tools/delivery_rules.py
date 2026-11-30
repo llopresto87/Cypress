@@ -38,6 +38,11 @@ MUST_REACH = [
     ("test-first.proportionate-checks",
      "Nothing to get wrong, no new test.",
      ("architect", "tester", "reviewer")),
+    # the owner decided on 2026-11-30 that evidence, not a new test, authorizes
+    # a change; every role that decides or writes a test carries the default
+    ("test-first.proportionate-checks",
+     "The default is no new test.",
+     ("architect", "tester", "reviewer", "implementer")),
 ]
 # The owner decided on 2026-11-11 that the sentences the 8.5.0 rule replaced
 # leave every composed prompt. (retired sentence, why it was retired, the roles
@@ -71,6 +76,52 @@ FORBIDDEN = [
     ("for each contract in SPEC-0001",
      "test-first runs per increment and each contract by its kind, not a "
      "test per contract (test-first.proportionate-checks)",
+     "any"),
+    # The owner decided on 2026-11-30 that evidence authorizes a change and the
+    # default is no new test; these sentences of the earlier rule leave every
+    # composed prompt and method node.
+    ("a failing test authorizes production logic",
+     "evidence authorizes production code; a test, where one is owed, fails "
+     "first (rule.test-first)",
+     "any"),
+    ("characterize untested code first",
+     "characterization only where depended-on behavior is uncertain and "
+     "unprotected (test-first.characterize-first)",
+     "any"),
+    ("characterize before every change",
+     "characterization only where depended-on behavior is uncertain and "
+     "unprotected (test-first.characterize-first)",
+     "any"),
+    ("every code change is authorized by a failing test",
+     "a change is authorized by its evidence, a failing test where one is "
+     "owed (rule.test-first)",
+     "any"),
+    ("the regression test stays in the suite forever",
+     "regression protection stays while its contract stands, and may be a "
+     "corrected or extended existing check (test-first.known-bug)",
+     "any"),
+    ("an escaped bug earns a regression test",
+     "an escaped bug earns the cheapest protection that covers its "
+     "recurrence, the missed check extended first (test-first.known-bug)",
+     "any"),
+    ("write a regression test, fix the code",
+     "a bug is reproduced and fixed; its protection follows "
+     "test-first.known-bug",
+     "any"),
+    ("regression cases added for any bug",
+     "a bug an existing check exposed re-runs that check; no second test "
+     "(test-first.known-bug)",
+     "any"),
+    ("when you cannot tell, the kind is `test`",
+     "doubt names the failure; a victim no existing check or run shows makes "
+     "it `test`, and on a trust path doubt makes it `test` (spec-author.contract-kind)",
+     "any"),
+    ("a test that passes on its first run has authorized nothing",
+     "a first-run green is classified, never forced red (protocol.test-first, RED)",
+     "any"),
+    ("every increment in those classes gets at least one mutant",
+     "mutation is not a quota: each changed enforcement point gets a "
+     "plausible mutant, survivors classified (delegation.mutation-at-end)",
      "any"),
 ]
 METHOD_SURFACE = ("agents", "protocols", "skills", "core", "templates")

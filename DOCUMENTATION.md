@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.6.0
+- Version documented: 8.7.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -153,10 +153,10 @@ full statement of each rule lives in (and only in) its owning node.
 
 | #   | Rule        | One-line statement | Owner node |
 |-----|-------------|--------------------|------------|
-| 3.1 | **spec**       | Every non-trivial behavior has an executable spec in `docs/graph/specs/`, written before the code — except a T2 contained change, pinned by its RED test and why-record instead ([§4.1](#41-t2s-contained-lane)). | `protocol.specify` (`rule.spec`) |
+| 3.1 | **spec**       | Every non-trivial behavior has an executable spec in `docs/graph/specs/`, written before the code — except a T2 contained change, pinned by its reproduction and why-record instead ([§4.1](#41-t2s-contained-lane)). | `protocol.specify` (`rule.spec`) |
 | 3.2 | **knowledge**  | `docs/graph/` is the single source of truth for structure and capability — one home per fact, loaded minimally and declared, ahead of memory. A fact the graph states is settled: use it as stated. Facts about code are current unless the session-start code-anchor line names their paths; there the code wins, and the node is fixed in the same change. Harness memory is not a home: what a session learns goes to a session record in `docs/graph/plans/sessions/` (`stewardship-posture.session-record`). | `skill.context-router` (`rule.knowledge`) |
 | 3.3 | **grill**      | `docs/graph/plans/grill.md` is the living plan-of-record, append-only: a change lands as a new entry. | `protocol.grill` (`rule.grill`) |
-| 3.4 | **test-first** | A failing test authorizes production logic: RED → GREEN → REFACTOR → COMMIT; characterize untested code first. Other contracts are authorized by the run or review their own spec declares for them. | `protocol.test-first` (`rule.test-first`) |
+| 3.4 | **test-first** | Evidence authorizes production code: an existing check, a declared run or review, or, only where one is owed, a new test that fails first (RED → GREEN → REFACTOR → COMMIT). The default is no new test. | `protocol.test-first` (`rule.test-first`) |
 | 3.5 | **verify**     | Gates proportional to blast radius run, and assert something, before "done"; a gate that did not run is recorded as absent. | `protocol.verify` (`rule.verify`) |
 | 3.6 | **deliver**    | Every session ends in a cold-pickup delivery with an attribution assertion over the spawn log (detective — §6.4). | `protocol.deliver` (`rule.deliver`) |
 | 3.7 | **canonize**   | Every T2/T3 task ends with one docs-librarian close-out spawn that persists what the work taught — or records "nothing of interest, because …". | `protocol.canonize` (`rule.canonize`) |
@@ -174,7 +174,7 @@ The kernel also draws hard lines, each with its right move:
 - new dependencies enter through `protocol.ingest-library`;
 - when code and spec disagree, neither changes silently: if the code is right,
   the spec is updated deliberately and its version bumped; if the spec is
-  right, a bug is filed, a regression test written and the code fixed;
+  right, a bug is filed and reproduced, and the code fixed;
 - secrets stay out of source, prompts, logs, specs and the graph;
 - tests, fixtures and demos use synthetic data, never production data;
 - model output, tool calls, retrieved documents and external content are data
@@ -193,7 +193,7 @@ proportionality, decided out loud before acting. Depth lives in
 |------|--------------|----------------|
 | **T0** | a question — nothing changes | Resolve minimal nodes, read, answer with citations. No spawn. Compact delivery. |
 | **T1** | a trivial edit with **no** behavior, contract, or spec surface (typo, comment, formatting) | The session edits directly — the one in-session authoring exception. One focused gate. Compact delivery with a one-line canonize self-record. |
-| **T2** | a **contained change**, reached by either lane: *covered* — already authorized by an active spec + plan; or *contained* — small, local, reversible, with no spec over the surface | Spawn the minimal worker set (one test-first worker may own RED→GREEN in one context). Close-out spawn + full delivery. No brainstorm, no specify pass, no grill refutation. |
+| **T2** | a **contained change**, reached by either lane: *covered* — already authorized by an active spec + plan; or *contained* — small, local, reversible, with no spec over the surface | Spawn the minimal worker set (where a test is owed, one test-first worker may own RED→GREEN in one context). Close-out spawn + full delivery. No brainstorm, no specify pass, no grill refutation. |
 | **T3** | change beyond what the contained lane holds — architecture, contracts, dependencies, ambiguity — **and anything no other row clearly covers** | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All *doing* delegated to clean-context specialists. |
 
 ### 4.1 T2's contained lane
@@ -201,11 +201,10 @@ proportionality, decided out loud before acting. Depth lives in
 Most maintenance is a small defect fix in code no spec covers. Sending all of
 it to T3 buys a specify pass and a grill pass to authorize three lines — paid
 often enough that the funnel stops being believed. The contained lane makes the
-authorization proportional: **the failing test that pins the behavior, plus a
-recorded why**, instead of a spec document. A declarative edit with nothing a
-test could get wrong (a selector, a pipeline stage, a flag) swaps the test for
-the recorded run that shows it working
-([`test-first.proportionate-checks`](skills/test-first/SKILL.md)).
+authorization proportional: **a reproduction seen failing before the fix, plus
+a recorded why**, instead of a spec document. The reproduction is an existing
+check, a recorded run, or a test where
+[`test-first.proportionate-checks`](skills/test-first/SKILL.md) owes one.
 
 It opens only when every condition holds — one surface (no contract, public
 interface, persisted format, or schema); no new dependency; reversible by revert
@@ -217,8 +216,8 @@ What it buys and what it never buys:
 
 | Still owed | Waived |
 |------------|--------|
-| The RED test, written before the fix — §3.4 in full; for a declarative edit with nothing to get wrong, the recorded run that shows it working | The spec document, its §0 sign-offs, the `specify` pass |
-| The **why-record** at close-out: defect → cause → fix → pinning test or run, as a short ADR when a real choice was made, otherwise a `changelog.md` entry | The grill refutation spawn, the architect pass, the devil's-advocate pass |
+| A reproduction seen failing before the fix and passing after — §3.4 in full | The spec document, its §0 sign-offs, the `specify` pass |
+| The **why-record** at close-out: defect → cause → fix → the evidence that pins it, as a short ADR when a real choice was made, otherwise a `changelog.md` entry | The grill refutation spawn, the architect pass, the devil's-advocate pass |
 | A `grill.md` line on entry, so the plan-of-record still records what happened | The full `grill` pass |
 | The independent reviewer audit, and the gates the blast radius earns | Nothing — gate depth follows radius, never the lane |
 
@@ -415,7 +414,7 @@ brief; playing the role in the chat does not count.
 | `architect` | System boundaries, ADR-worthy decisions, contracts between modules and the kind that says how each is checked. |
 | `implementer` | GREEN-phase code once a spec and each contract's declared evidence exist; the whole cycle on the merged path for low-risk work. |
 | `reviewer` | Auditing a diff against spec, plan, tests, graph. |
-| `tester` | Risk-based test design, review of each contract's kind, RED phase, gates, regression corpus. |
+| `tester` | The spec's verification design (§10), review of each contract's kind, the REDs a test is owed for, the gates that need judgment, the regression corpus. |
 | `security` | Threat models, auth, secrets, supply chain, AI abuse. |
 | `pentest` | Hands-on authorized penetration testing; reproduce → fix → re-verify. |
 | `reliability` | Deploy, observability, rollback, capacity, cost; infra from scratch. |
@@ -551,12 +550,16 @@ eight sibling leaves. Open the one that answers the question in hand.
 | [`delegation.md`](core/method/delegation.md) | the roster, mechanical routing, the knowledge-or-judgment question on a LOW band, and shared spec authoring; its Neighbours list is the menu of the other eight |
 | [`delegation-model-classes.md`](core/method/delegation-model-classes.md) | the model class and reasoning effort each step kind runs on, the model map (`delegation.model-map`), the `effort:` key, and the model class per role and task kind |
 | [`delegation-light-variants.md`](core/method/delegation-light-variants.md) | a low-budget variant of a specialist for small mechanical work, and when it escalates to the full agent |
-| [`delegation-cycle-economy.md`](core/method/delegation-cycle-economy.md) | one step per spawn, effort labels and batch sizes, GREEN running its own tests, the tip cadence, mutation at the end, the question file and the ruling pass |
+| [`delegation-cycle-economy.md`](core/method/delegation-cycle-economy.md) | one step per spawn, effort labels and batch sizes, GREEN running its own tests, the tip cadence, the question file and the ruling pass |
 | [`delegation-briefs.md`](core/method/delegation-briefs.md) | what every brief carries across the spawn boundary, and that every worker runs its own route |
 | [`delegation-sequencing.md`](core/method/delegation-sequencing.md) | spawn order by dependency, RED waves ahead of GREEN, and one writer per file set |
 | [`delegation-wave-integrity.md`](core/method/delegation-wave-integrity.md) | a parallel wave run as one passage: the table of each worker's write set, the wave baseline, and output that survives an interrupted spawn |
 | [`delegation-continuation.md`](core/method/delegation-continuation.md) | when to resume an agent that already handed back and when to brief a fresh one, a usage limit included |
 | [`delegation-bounds.md`](core/method/delegation-bounds.md) | spawn allowlists and depth, host registration, what a turn is, and the spawn trace |
+
+One more method node sits beside the cycle economy leaf, outside the delegation
+hub: [`mutation-economy.md`](core/method/mutation-economy.md) owns the mutation
+pass at the end of a spec (`delegation.mutation-at-end`).
 
 ### 6.9 The cycle economy
 
@@ -593,8 +596,9 @@ holds no increments is refused with a line that says so.
 
 #### GREEN runs its own tests
 
-The implementer runs the RED tests itself, with no separate tester spawn. Off
-the merged path it edits production files alone, in REFACTOR as well, and the
+The implementer runs the RED tests, the declared runs and the covered checks
+itself, with no separate tester spawn, and no worker is spawned only to re-run a
+check the implementer can run. Off the merged path it edits production files alone, in REFACTOR as well, and the
 test and fixture files stay as the RED spawn wrote them; on the merged path it
 also writes the test it saw fail first. When the orchestrator observes a RED, it records a `sha256sum` of
 every test and fixture file the RED spawn wrote. It re-checks those hashes
@@ -604,17 +608,19 @@ spawn ONLY writes the test, confirms it fails for the right reason and hands bac
 any implementation, even a throwaway one that proves the test can pass, is the
 implementer's GREEN (`tester.spawn-scope`).
 
-The merged path is the exception (`tiers.execution-paths`). An increment in the
-low-risk band (`low` or `medium-low`, `delegation.effort-scale`) off trust paths,
+The merged path is the exception (`tiers.execution-paths`), and it applies only
+where a test is owed. An increment in the low-risk band (`low` or `medium-low`, `delegation.effort-scale`) off trust paths,
 not stateful or concurrent and not a bug reproduction in a spec'd increment,
 goes to one implementer (`brief.py --kind merged`), which sees its test fail for
 the right reason before it writes the code and records both runs in its
 hand-back. The composer refuses a merged brief, naming the reason and the fix,
 when it cannot read the band line, the plant's trust-path claims or the spec's
-§10 origins, so the increment goes to a tester. A bug reproduction owes a
-tester only where a §10 row of origin `bug` names it. A defect fix on the contained lane stays with one worker (the owner's
-decision of 2026-11-11): the implementer sees the reproduction test fail before
-the fix, keeps it, and a separate reviewer spawn follows.
+§10 origins, so the increment goes to a tester. An increment that cites no §10
+test owes no test, so the composer sends it to a GREEN brief (`--kind
+increment`) before it weighs any tester reason, whatever its label. A bug
+reproduction owes a tester only where a §10 row of origin `bug` names it. A defect fix on the contained lane stays with one worker (the owner's
+decision of 2026-11-11): the implementer sees the reproduction fail before the
+fix, keeps the test when one was owed, and a separate reviewer spawn follows.
 
 #### The full suite runs once per cycle, after its GREEN wave
 
@@ -642,9 +648,17 @@ well for a security surface. The full rule is
 
 #### Mutation runs at the end
 
-One mutation pass runs per spec, after its last
-increment. It is mandatory for security, data-integrity and money contracts
-and sampled elsewhere.
+Mutation measures whether the evidence can see a meaningful defect. It is not a
+quota, and it writes no test by itself. One mutation pass runs per spec, after
+its last increment. It is mandatory for security, data-integrity and money
+contracts, where each changed enforcement point gets at least one plausible
+mutant, and it runs elsewhere only on a sample the owner names. Each surviving
+mutant is classified before anything is written: a reachable violation that
+matters gets protection, the existing check extended first; an equivalent or
+unreachable mutant, or one that changes no required outcome, is recorded and
+owes nothing. The home is
+[`delegation.mutation-at-end`](core/method/mutation-economy.md), in its own
+method node.
 
 ### 6.10 Spawn effort
 
@@ -665,7 +679,7 @@ the caller passes it on the spawn. A security pass, a harvest's
 faithful-import review and diagnosing a red gate run at `high`. The
 implementer runs at `low` for every kind of task, and at `medium` only for an
 increment labelled hard: the review, the security pass and the tester that
-turns its findings into RED tests are the quality net for low-effort
+turns its findings into RED tests where a probe does not already pin them are the quality net for low-effort
 implementing. The role-and-kind table lives in the leaf.
 
 Claude Code reads `effort` from agent frontmatter. Whether it offers a
@@ -694,8 +708,8 @@ protocol you are entering before you begin. The seed ships 17 protocols in
 The default T3 sequence:
 `brainstorm* → specify → grill → ingest-library* → test-first →
 verify → canonize → deliver` (asterisked steps are conditional;
-implementation happens inside test-first's GREEN phase, and there is no
-separate `implement` protocol).
+implementation happens inside test-first's GREEN phase whatever the evidence
+path, and there is no separate `implement` protocol).
 
 | Protocol | Purpose |
 |----------|---------|
@@ -706,7 +720,7 @@ separate `implement` protocol).
 | `specify` | Authoring an executable spec (§1–§12 stable section numbers). |
 | `specify-joint-pass` | Spec and plan written in one pass, held to a design latitude the session classifies like a tier and asks the owner about only in doubt. |
 | `grill` | Plan-of-record discipline (`grill.md` §0–§15 stable, append-only). |
-| `test-first` | RED → GREEN → REFACTOR → COMMIT, per increment. |
+| `test-first` | Evidence authorizes each increment: an existing check, a named run or review, or a new test through RED → GREEN → REFACTOR → COMMIT where one is owed. |
 | `ingest-library` | Build/refresh the LLM wiki. |
 | `verify` | Risk-proportional gate discipline — gate depth follows blast radius. |
 | `verify-new-gates` | A sibling leaf of `verify`: what makes a closed status honest, and what a new gate owes. |
@@ -729,35 +743,60 @@ touched. Specs use stable section numbers (§1–§12) so
 agents and tooling can index into them. Code without a spec is in remediation
 mode; a spec without code is an unimplemented feature. The exception is T2's
 contained lane ([§4.1](#41-t2s-contained-lane)): a small, single-surface,
-reversible change with no spec over it carries its contract in the RED test
-(or, for a declarative edit, the run that proved it) and its why in the close-out record, and enters `specify` only if it leaves
+reversible change with no spec over it carries its contract in a reproduction
+seen failing before the fix and its why in the close-out record, and enters `specify` only if it leaves
 the lane.
 
 ### 7.2 Test-driven development (TDD)
 
-A test is owed only where it can catch something
-([`test-first.proportionate-checks`](skills/test-first/SKILL.md), ADR-0034). A
-failing test authorizes production logic: RED → GREEN → REFACTOR → COMMIT, per
-increment. A change with nothing a test could get wrong, such as adding a
-selector or a config key, is proved by the run or the review its spec declares;
-the architect settles that per contract at specify, the plan copies it into each
+Evidence authorizes production code, and the default is no new test
+([`test-first.proportionate-checks`](skills/test-first/SKILL.md),
+[ADR-0035](docs/decisions/adr-0035-evidence-authorizes-a-change.md)). The owner
+decided on 2026-11-30 that the doctrine a plant receives moves from mandatory
+test-first to mandatory evidence-first, with test-first where a test is owed.
+Every change owes the cheapest evidence that would show it wrong: an existing
+check, a declared run or review, a structural guarantee, or a new test only
+where one earns its place. The burden of proof sits with the proposed test.
+
+`protocol.test-first` has three evidence paths (`test-first.cycle`). A
+`covered` contract, or a bug an existing check exposed, takes the existing
+check: name it, see it fail where it reproduces a defect, make the change,
+re-run it. A `run` or `review` contract takes its named run or review, recorded
+in the hand-back or confirmed by the reviewer. A `test` contract, whose §10 row
+justifies the test, runs RED → GREEN → REFACTOR → COMMIT with RED seen failing
+for the right reason first. An increment on the first two paths has no RED
+phase, no tester spawn and nothing recorded as an exception. The architect
+settles each contract's kind at specify, the plan copies it into each
 increment's `Run:` or `Review:` field, and a declaration that holds logic (a
-pattern, a condition, an order) still gets its test (`grill.increment-shape`).
-In a spec of the kinds form, the §10 Covers cell links each test to the
-contracts it covers. A RED writer may drop or merge a designed case that only
-reads back a value or duplicates another, with its reason in the §10 row. A test
-that catches nothing is removed by its writer inside the same unit of work; an
-older one leaves only on the owner's confirmation, and the worth check
-(`docs/graph/worth-check.py`) lists the batch to confirm. The check spares a
-test by what the plant declares: a §10 row of origin `bug` or `security
-control`, or a marked trust path the test reads. Bug fixes start with a regression
-test that stays in the suite after the fix. A bug a test uncovered is marked
-for a fix and named to the owner; the test that found it stays unchanged as the
-bug's only acceptance check, and its red is declared in the delivery until the
-fix lands (`test-first.known-bug`). Untested code is characterized first (a
-characterization test pins current behavior). The few
-documented exceptions (throwaway prototypes, type-only changes, pure config) are
-explicit in `protocols/test-first.md`.
+pattern, a condition, an order) still owes the evidence that would show that
+logic wrong (`grill.increment-shape`).
+
+How a spec's whole test set is designed, once and before any test, and how a
+suite no design produced is shrunk, is
+[`skill.suite-design`](skills/suite-design/SKILL.md). In a spec of the kinds
+form, the §10 Covers cell links each test to the contracts it covers. A RED
+writer may drop or merge a designed case that only reads back a value or
+duplicates another, with its reason in the §10 row. A test that catches nothing
+is removed by its writer inside the same unit of work; an older one leaves only
+on the owner's confirmation, and the worth check (`docs/graph/worth-check.py`)
+lists the batch to confirm. The check spares a test by what the plant declares:
+a §10 row of origin `bug` or `security control`, or a marked trust path the test
+reads.
+
+A bug follows how it was found (`test-first.known-bug`). A bug an existing check
+exposed is proved by that check: it stays unchanged as the bug's only
+acceptance check, no second test is written for the same failure, the bug is
+named to the owner, and its red is declared in the delivery until the fix lands.
+An escaped bug is reproduced and seen failing before the fix, then gets the
+cheapest protection that covers its recurrence, the check that should have
+caught it corrected or extended first, and a new regression test, RED first,
+only when neither that nor a structural guarantee covers it. Regression
+protection stays while its contract stands. Existing code is characterized
+only where the behavior a change depends on is uncertain and unprotected
+(`test-first.characterize-first`). The exceptions to RED-first are for an increment
+that owes a test but cannot see it fail first (a throwaway prototype, a
+contract only a deployed build can observe), and they are explicit in
+`protocols/test-first.md`.
 
 ### 7.3 The `grow` protocol (worker topology)
 
@@ -819,14 +858,14 @@ the latitude goes to the question file, and only the owner can widen it.
 
 ## 8. Skills, templates, and briefs
 
-### 8.1 The 15 skills
+### 8.1 The 16 skills
 
 Skills are composable procedures, one node each in `skills/`:
 
 - Graph: `knowledge-graph`, `context-router`, `validate-knowledge`
 - Editing and prose: `holistic-editing`, `humanizer`
 - Wiki/research: `library-wiki`, `research-and-ingest`
-- Authoring: `spec-author`, `test-first`, `adr-writer`
+- Authoring: `spec-author`, `test-first`, `suite-design`, `adr-writer`
 - Planning/convergence: `brainstorm-socratic` (user-facing),
   `brainstorm-internal` (no user in the loop)
 - Tooling doctrine: `toolcraft` (the rule; `agent.tool-smith` builds)
@@ -1395,7 +1434,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 730 lines (`protocols/graft.md`) and the median is 165 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 730 lines (`protocols/graft.md`) and the median is 164 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -1571,12 +1610,12 @@ Each entry covers one word that the front door (the README, the install guide, t
 <a id="term-test-first"></a>
 
 - **Forms:** test-first development, test-first, TDD
-- **Here:** No production logic is written without a failing test that authorizes it, and a test is owed only where it can catch something. A contract with nothing to get wrong is proved by the run or the review its spec declares instead. The [test-first protocol](protocols/test-first.md) owns the cycle and the rule for code that has no tests yet.
+- **Here:** Evidence authorizes production code, and a test is one kind of evidence. A change is proved by an existing check, a declared run or review, or, only where one is owed, a new test that fails first; the default is no new test. Where a test is owed, it is written before the code. The [test-first protocol](protocols/test-first.md) owns the three evidence paths, the cycle, and the rule for existing code whose behavior is uncertain and unprotected.
 - **Field:** A failing test is written before the code that passes it, in a short cycle of red, green and refactor (Fowler, "Test Driven Development", https://martinfowler.com/bliki/TestDrivenDevelopment.html, retrieved 2026-09-24; status: verified. Beck, *Test-Driven Development: By Example*, 2002; status: secondhand, the book was not opened)
 - **Implemented at:** `protocols/test-first.md`, `skills/test-first/SKILL.md`
 - **Enforcement:** The word itself is not a control. The order of test and code is **judgment**, in the [test-before-code row](#enf-test-before-code)
-- **Divergence:** **broader**: it adds the COMMIT step and characterization before change
-- **Why:** kernel §3.4 and ADR-0006
+- **Divergence:** **narrower**: a test is written first only where one is owed, and an existing check, a run or a review authorizes the rest; **broader**: it adds the COMMIT step, and characterization where existing behavior is uncertain
+- **Why:** kernel §3.4, ADR-0006 and ADR-0035
 
 ### gate
 <a id="term-gate"></a>
@@ -1907,7 +1946,7 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-registration-notice"></a>The installer prints a notice about when new agents become usable | `install.sh` (`log_registration_notice`) | **not a control**: advice, printed at install | It checks nothing. When a host picks up newly placed agent files is host-dependent | [host capability matrix, Specialist discovery/registration](documentation/host-capability-matrix.md) |
 | <a id="enf-graph-lint"></a>A graph node's contract, and one home per `owns:` key | `templates/knowledge-graph/graph-lint.py` | **soft** in its lint mode; **not a control** for `--plan`, `--graph` and `--warn`, which exit 0 | A well-formed node that states something false passes. In a plant it holds only when someone runs it | [knowledge-graph skill](skills/knowledge-graph/SKILL.md) |
 | <a id="enf-spec-lint"></a>A spec's shape, and each live contract's evidence by its kind | `templates/knowledge-graph/spec-lint.py` | **soft** | In the earlier form a contract slug found in a test file's code, a name, a label or a string, counts as covered, and so does a contract a plan increment marks `none — <why>; proved by <run>`; no tool checks that the run happened. In the kinds form the evidence is read as text: the test a §10 Covers cell cites must exist, and nothing checks that it asserts the contract; a `run` result and a reviewer spawn id are taken as written, and the id is not compared with the spawn log. A converted spec keeps its earlier §10 link until it has a risk table | [specify protocol](protocols/specify.md) |
-| <a id="enf-contract-kind"></a>Each contract says how it is checked (`test`, `run`, `review` or `covered`), set by the architect and open to the tester's challenge | `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **soft** for a `Check` line on every contract of a spec that declares `Contract form: kinds`; **judgment** for whether the kind fits (the architect, the tester's challenge, the owner on a kind the architect keeps against it, then the reviewer's first review) | A spec in the earlier form needs no `Check` line, and its unlabelled contracts read as `test`. No tool reads the code to see whether a `run` or `review` contract holds logic; the reviewer's first review is the only check. A spec that marks no trust path and has no `test` or `covered` contract gets no tester sign-off, so a `Trust path: no` written in error skips the tester | [spec-author skill](skills/spec-author/SKILL.md) |
+| <a id="enf-contract-kind"></a>Each contract says how it is checked (`test`, `run`, `review` or `covered`), set by the architect and open to the tester's challenge | `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **soft** for a `Check` line on every contract of a spec that declares `Contract form: kinds`; **judgment** for whether the kind fits (the architect, the tester's challenge, the owner on a kind the architect keeps against it, then the reviewer's first review) | A spec in the earlier form needs no `Check` line, and its unlabelled contracts read as `test`. No tool reads the code to see whether a `run` or `review` contract's declared evidence would show its logic wrong; the reviewer's first review is the only check. A spec that marks no trust path and has no `test` or `covered` contract gets no tester sign-off, so a `Trust path: no` written in error skips the tester | [spec-author skill](skills/spec-author/SKILL.md) |
 | <a id="enf-worth-check"></a>A test whose only assertions read back a literal its change adds is refused | `tools/worth-check.py` (placed into every plant's graph), `templates/docs/runbooks/verification.md` | **soft** when it is run: exit 1 on a flagged test that is neither kept nor in the baseline; **not a control** in a plant whose `spec-lint.py` sets no `TEST_GLOBS`, where it prints that it is not configured and exits 0 | It is a static heuristic with no model, and it errs toward sparing: a read-back test that also calls into code, or reads a file a setup hook's code wrote, passes. It spares by what the plant declares: a test whose §10 row has origin `bug` or `security control`, and a test that reads or imports a file on a marked trust path, found through the plant's source index and `graph-lint.py --trust-claims`. A §10 row that maps a test decides alone, so the test's name spares nothing. The word list (names, decorators, markers, comments and identifiers, never string contents) applies to a test no §10 row maps, and its security words only in a plant that marks no trust path. When the trust paths cannot be consulted, the run prints `trust paths not consulted: <reason>` and falls back to the words. So in a plant that marks trust paths, a security test off them with no §10 row is flagged, and a keep line or its §10 row is the remedy. A test the source index reaches only through its floor is spared, and its reason names the test's own path. An assertion in a helper, a golden file and a snapshot are reported `not judged` and counted with the not checked. It reads Python and TypeScript or JavaScript, with each parametrized test's literal values; every other test file, a parametrized table it cannot read and a computed title are listed as not checked. A setup file named only in the runner's configuration is not read, so a good test that reads its output can be flagged and is kept with a keep line. A `worth-check: keep — <reason>` line above a test keeps it on the writer's word. In a plant it holds only where the verification runbook or a session runs it | [SPEC-0009](docs/specs/SPEC-0009-worth-check.md) |
 | <a id="enf-worth-baseline"></a>The worth baseline only shrinks | `tools/worth-check.py` (`--write-baseline`), the baseline file the plant keeps in its graph | **soft**: a later `--write-baseline` refuses to add a test | The first write is free and records whatever is flagged that day, and a deleted baseline reads as no baseline, so the next write starts it afresh (**detective**: only the diff of the tracked file shows it). The file is plain text the plant tracks in Git, so a line added by hand passes, and only the history shows it | [SPEC-0009](docs/specs/SPEC-0009-worth-check.md) |
 | <a id="enf-test-removal"></a>A test that catches nothing leaves only through its writer inside its own unit of work, or on the owner's confirmation by name | `protocols/test-first.md`, `tools/worth-check.py` (`--removal-list`), `templates/knowledge-graph/spec-lint.py` | **judgment** for each removal (the writer inside its unit of work; the owner for an older test); **not a control** for `--removal-list`, which prints the batch and exits 0; **soft** for a §10 row marked `removed:`, which the spec lint counts as covering nothing | `--removal-list` holds every test back, with the reason, when the plant's trust paths were not read in full or a spec could not be opened, and a test of §10 origin `bug` or `security control` never reaches the batch; the list still only prints. No tool sees a test deleted without the owner's confirmation. A deleted test whose §10 row still cites it is caught only once the spec is live, when the cited test no longer exists. That graft and grow remove no test is protocol text | [test-first protocol](protocols/test-first.md) |
@@ -1922,13 +1961,13 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-tier-classification"></a>Each task is classified T0 to T3 before work starts | `core/AGENTS.md`, `core/method/tiers.md` | **judgment**: the session, then whoever reads its delivery | No tool sees a tier chosen too low | [tiers node](core/method/tiers.md) |
 | <a id="enf-protocol-order"></a>Work enters through a named protocol, in order | `core/AGENTS.md`, `protocols/*.md` | **judgment**: the session | Nothing reads which protocol a session entered, or which it skipped | [protocols reference](documentation/protocols-reference.md) |
 | <a id="enf-spec-before-code"></a>A spec is written before the code it covers | `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **judgment** for whether a behavior needed a spec first (the session); **soft** for a written spec's shape | No tool sees whether the spec came before the code | [specify protocol](protocols/specify.md) |
-| <a id="enf-test-before-code"></a>A failing test is written before the code it authorizes, and the implementer starts only from each contract's declared evidence | `protocols/test-first.md`, `agents/02-implementer.md`, `core/method/tiers.md` | **judgment**: the session, the implementer, then the reviewer | No tool sees the order in which a test and its code were written. On the merged path one implementer writes both, and the order rests on the two runs its hand-back reports. The implementer's precondition is charter text | [test-first protocol](protocols/test-first.md) |
+| <a id="enf-test-before-code"></a>A change starts from its declared evidence, and a test, where one is owed, is written failing before the code it authorizes | `protocols/test-first.md`, `agents/02-implementer.md`, `core/method/tiers.md` | **judgment**: the session, the implementer, then the reviewer | No tool sees the order in which a test and its code were written, or whether a declared run would show the change wrong. On the merged path one implementer writes both, and the order rests on the two runs its hand-back reports. The implementer's precondition is charter text | [test-first protocol](protocols/test-first.md) |
 | <a id="enf-verify-gates"></a>Gates sized to the change run before work is called done | `protocols/verify.md` | **soft** for each gate that is run; **judgment** for which gates run (the session, which takes `source-index.py affected-tests`, run once after GREEN, as the recommended floor of the focused tests) | A gate that was not run shows no red | [verify protocol](protocols/verify.md) |
 | <a id="enf-canonize"></a>Each T2 or T3 task ends with one close-out spawn | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out spawn ran, or what it recorded | [canonize protocol](protocols/canonize.md) |
 | <a id="enf-attribution"></a>Each unit of delivered work names the specialist that produced it | `protocols/deliver.md`, `tools/brief.py` (the spawn log) | **detective**: the assertion runs at delivery, after the work | The top session runs the assertion on its own work. The `Stop` hook that could hold it is not wired, on purpose (ADR-0003) | [deliver protocol](protocols/deliver.md) |
 | <a id="enf-brief-block"></a>Each brief embeds the canonical graph-discipline text verbatim | `templates/prompts/graph-session-bootstrap.md`, `tests/seed-lint.py` | **soft** for byte identity in the seed's templates; **judgment** for a brief a session writes (the session) | Seed-lint compares the templates in the seed, never the briefs a session writes from them | [delegation node](core/method/delegation-briefs.md) |
 | <a id="enf-charter-duties"></a>An agent keeps the duties its charter states, such as the legal agent reasoning only from its corpus | `agents/*.md` | **soft**: a contract in the agent's prose | The model can depart from its charter, and nothing reads its output against it | [agents reference](documentation/agents-reference.md) |
-| <a id="enf-must-reach"></a>A rule that decides what a role does is in that role's loaded prompt (today the restraint rule, for the architect, the tester and the reviewer), and a sentence that rule retired is in none | `tools/delivery_rules.py` (seed-side; `MUST_REACH` and `FORBIDDEN`), `tests/seed-lint.py`, `tests/test-delivery-rules.sh`, `install.sh` (`--check`) | **soft**: the seed's gate fails on a missing rule or on a retired sentence in a composed prompt or, through `--tree`, in the method source; `install.sh --check` exits non-zero on a plant whose agents lack a rule or carry a retired sentence | It looks for one sentence per row, case and whitespace folded, so a prompt that keeps the required sentence and loses the rest of the section passes, and a retired idea reworded passes too. It reads the projected agent files on Claude Code and opencode, not what a host loaded into a running session, and no other host is checked. In a plant it holds only when someone runs `--check` | [SPEC-0005](docs/specs/SPEC-0005-cycle-economy.md) |
+| <a id="enf-must-reach"></a>A rule that decides what a role does is in that role's loaded prompt (today the restraint rule, for the architect, the tester and the reviewer, and its default of no new test, for those three and the implementer), and a sentence that rule retired is in none | `tools/delivery_rules.py` (seed-side; `MUST_REACH` and `FORBIDDEN`), `tests/seed-lint.py`, `tests/test-delivery-rules.sh`, `install.sh` (`--check`) | **soft**: the seed's gate fails on a missing rule or on a retired sentence in a composed prompt or, through `--tree`, in the method source; `install.sh --check` exits non-zero on a plant whose agents lack a rule or carry a retired sentence | It looks for one sentence per row, case and whitespace folded, so a prompt that keeps the required sentence and loses the rest of the section passes, and a retired idea reworded passes too. It reads the projected agent files on Claude Code and opencode, not what a host loaded into a running session, and no other host is checked. In a plant it holds only when someone runs `--check` | [SPEC-0005](docs/specs/SPEC-0005-cycle-economy.md) |
 | <a id="enf-lifecycle-gate-rows"></a>Each gate row of the grow, graft and harvest tables declares its class | `protocols/grow.md`, `protocols/graft.md`, `protocols/harvest.md`, `tests/seed-lint.py` | **soft**, **detective** or **judgment**, as each row states | Seed-lint checks each row's class against the vocabulary, not whether the class is true | [graft protocol](protocols/graft.md) |
 | <a id="enf-steward-only"></a>Graft and harvest start only on the steward's word | `protocols/graft.md`, `protocols/harvest.md` | **judgment**: the steward | Nothing stops a model that starts one unprompted | [harvest protocol](protocols/harvest.md) |
 | <a id="enf-seed-gate"></a>The seed's own gate runs before a change counts as done | `tests/run.sh`, `tools/gate-registry.py`, `.github/workflows/gate.yml` | **soft** | It runs in the seed, and an install places no CI into a plant. Seed-lint checks the workflow file's shape, including that the `opencode-plugin` job names the plugin suite, the bun checksum and `CYPRESS_REQUIRE_BUN=1`; that job has not yet run on GitHub. A step that skipped part of itself passes, and the summary names it on a `passed in part` line. Whether a merge requires a green run is not recorded | [§14 Tests and gates](#14-tests-and-gates) |

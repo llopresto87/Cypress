@@ -98,9 +98,13 @@ returned value, a queried record, an emitted event).
 
 **The kind (`spec-author.contract-kind`).** Write each contract's `Check`
 line as you write the contract. Name who is hurt if it is wrong, then
-ask whether it holds logic that can be wrong while the code is present:
-the template's §4 defines `test`, `run`, `review` and `covered`, and
-when you cannot tell, the kind is `test`. A declared value with nothing
+ask what evidence would show it wrong, cheapest first
+(`test-first.proportionate-checks`; the default is no new test): an
+existing test (`covered`), a named run (`run`), a reading (`review`), and
+only when none of those would show it, a new test (`test`). The
+template's §4 defines the kinds; when you cannot tell, name the failure
+you fear: one with a victim no existing check or run would show is
+`test`, and on a trust path doubt makes the kind `test`. A declared value with nothing
 to get wrong (a label, a route, a flag, a key) is a row of the Declared
 values table, not a contract. The tester's challenge and your answer go
 on the contract's `Challenge` line; a kind you keep against it
@@ -181,12 +185,14 @@ until then it is unsigned and nobody plans against it:
 
 Sign-off goes in §0 (Metadata), and the signed spec stays `draft`.
 Sign-off says the contract is authoritative; `active` says it is under
-test. The signed spec moves to `active` in the change that lands its
-first RED tests (`test-first`'s COMMIT; `verify.status-evidence` owns
-the moment), and to `implemented` when every contract is green. A live
-status over an empty assertion set is a false green: `active` with no
-test is a red gate until RED lands, and a false green once someone
-silences it.
+verification. The signed spec moves to `active` in the change that lands
+the first evidence its contracts declare: its first RED for a `test`
+contract, or, when it owes no new test, the first recorded run, review
+or covered check (`test-first`'s COMMIT; `verify.status-evidence` owns
+the moment), and to `implemented` when every contract has shown its
+evidence. A live status over no evidence is a false green: `active`
+with none is a red gate until that evidence lands, and a false green
+once someone silences it.
 
 A spec that grows by slice (`specify.flow`) is signed the same way, one
 slice at a time. The slice's contracts, their §10 rows (status
@@ -215,8 +221,8 @@ When the code and the spec disagree, decide deliberately which side is
 right (kernel §4 owns the boundary):
 - **Code is right, spec is wrong:** edit the spec deliberately, add a
   §12 changelog entry, get re-sign-off.
-- **Spec is right, code is wrong:** file a bug, add a regression test,
-  fix the code.
+- **Spec is right, code is wrong:** file a bug, reproduce it, fix the
+  code; its protection follows `test-first.known-bug`.
 - **Both partially right:** the brainstorm needs to revisit the
   contract; back up to `brainstorm` or `specify` and write a new
   version.

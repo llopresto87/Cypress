@@ -3,27 +3,26 @@ id: method.delegation-cycle-economy
 tier: 2
 kind: method
 origin: seed
-title: delegation cycle economy — effort-sized batches, GREEN self-test, tip cadence, the question file and ruling pass, mutation at the end
+title: delegation cycle economy — effort-sized batches, GREEN self-test, tip cadence, the question file and ruling pass
 owns:
   - delegation.step-scope
   - delegation.effort-scale
   - delegation.green-self-test
   - delegation.tip-cadence
-  - delegation.mutation-at-end
   - delegation.question-file
   - delegation.ruling-amendment
 requires:
 peers:
   - method.delegation-model-classes
   - method.delegation-sequencing
+  - method.mutation-economy
 load_when:
   - "how many increments per spawn, batch size"
   - "run the full suite once at the batch tip, landed tip pending"
   - "shared question file, architect ruling pass at the batch boundary"
-  - "mutation pass at the end of the spec"
   - "the implementer runs the tests and must not edit them"
 prevents: Oversized funnel steps handed whole to one worker, which absorbs the overflow mid-spawn instead of stopping and naming the remainder.
-est_tokens: 1914
+est_tokens: 1700
 ---
 
 ## One step per spawn
@@ -87,8 +86,9 @@ using the owner's values below:
 
 ## GREEN runs its own tests (`delegation.green-self-test`)
 
-The implementer runs the RED tests itself, so GREEN needs no separate tester
-spawn. Off the merged path it writes production files alone, because a test
+The implementer runs the RED tests itself, and the declared runs and covered
+checks its increment cites, so GREEN needs no separate tester spawn and no
+worker is spawned only to re-run a check the implementer can run. Off the merged path it writes production files alone, because a test
 its implementer can edit no longer authorizes the code. A test that looks wrong is an entry in the
 question file (`delegation.question-file`), and the implementer moves on to
 work the question does not touch. A failing test judged wrong goes straight
@@ -117,15 +117,6 @@ list, its test-id grain, the `not run` ids of a step that aborts, and the rule
 that nothing leaves the branch until a tip carries neither are
 `delegation.waves`. Until the tip passes, a landed increment is "landed, tip
 pending".
-
-## Mutation at the end (`delegation.mutation-at-end`)
-
-One batched mutation pass runs per spec, after its last increment, on the
-investigation class, at the effort `delegation.effort` derives. It is mandatory
-for security, data-integrity and money contracts: the mutant plan is drawn from
-the commit log, and every increment in those classes gets at least one mutant.
-Elsewhere mutation runs only on a named sample the owner adds, and the choice
-is recorded. The pass's result carries one line per test of the spec it covers, `killed <path::name>` or `survived-all <path::name>`; a `survived-all` test goes to `protocol.test-first`, Removing a test that catches nothing.
 
 ## The question file and the ruling pass (`delegation.question-file`)
 
@@ -194,5 +185,7 @@ session owns the plan. Every amendment names its question id in the spec's
 changelog and bumps the spec's version. A ruling that relaxes or removes a
 contract, or amends one on a security, data-integrity or money surface, goes to
 the owner (and to `security` for a security surface) before the held work is
-re-briefed. After a ruling pass, one `tester` spawn (`--kind amend`, low) carries
-every test amendment and held test question, then one `implementer` (`--kind fix`, low).
+re-briefed. After a ruling pass that amends a test or rules on a held test
+question, one `tester` spawn (`--kind amend`, low) carries every test amendment and held test
+question, then, when a ruling changes production code, one `implementer` (`--kind fix`, low).
+A ruling that changes neither spawns neither.

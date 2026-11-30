@@ -237,7 +237,8 @@ earlier numbered shape included, and a model-map edit not yet re-run), an
 unusable hook core, and an agent whose loaded prompt lacks a rule that must
 reach its role (`tools/delivery_rules.py`, run from the seed; today the
 restraint rule of `skill.test-first` for the architect, the tester and the
-reviewer), and an agent whose loaded prompt still carries a sentence that rule
+reviewer, and its default of no new test for those three and the
+implementer), and an agent whose loaded prompt still carries a sentence that rule
 retired (the same tool's `FORBIDDEN` table). It also fails on a lead whose launch list differs from the roster
 (remedy: `install.sh opencode --recompose-agents`) and on a plant charter
 that names a tool the permission table lacks. For the earlier `opencode.json` it names both remedies: outside a

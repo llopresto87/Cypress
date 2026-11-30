@@ -161,7 +161,7 @@ ADOPTED_RULE_HOMES = {
     "delegation.effort-scale": "core/method/delegation-cycle-economy.md",
     "delegation.green-self-test": "core/method/delegation-cycle-economy.md",
     "delegation.tip-cadence": "core/method/delegation-cycle-economy.md",
-    "delegation.mutation-at-end": "core/method/delegation-cycle-economy.md",
+    "delegation.mutation-at-end": "core/method/mutation-economy.md",
     "delegation.question-file": "core/method/delegation-cycle-economy.md",
     "delegation.ruling-amendment": "core/method/delegation-cycle-economy.md",
     "specify.design-latitude": "protocols/specify-joint-pass.md",
@@ -1650,7 +1650,7 @@ TEXT_RULES = (
     # the spec template teaches the contract kinds, declared values and the risk-based §10
     *[("SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS", "require", lambda: ["templates/spec.template.md"],
        re.escape(s), {"collapse": True}) for s in (
-        "- **Contract form:** kinds", "When the architect cannot tell, the kind is `test`",
+        "- **Contract form:** kinds", "on a trust path doubt makes the kind `test`",
         "### Declared values", "A legacy spec (no `Contract form` line)",
         "| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |")],
     # the architect sets each kind; a kind kept against the tester's challenge goes to the owner
@@ -1665,15 +1665,15 @@ TEXT_RULES = (
     # a RED writer may drop or merge a designed case with one line of reason; adding stays the design's
     *[("RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE", "require", lambda f=f: [f],
        re.escape("may drop or merge a designed case"), {"collapse": True})
-      for f in ("agents/04-tester.md", "skills/test-first/SKILL.md")],
+      for f in ("agents/04-tester.md", "skills/suite-design/SKILL.md")],
     ("RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE", "forbid",
-     lambda: ["agents/04-tester.md", "skills/test-first/SKILL.md", "protocols/grill.md"],
+     lambda: ["agents/04-tester.md", "skills/suite-design/SKILL.md", "protocols/grill.md"],
      r"merges? or drops? no\b|added, merged or dropped", {}),
     # §10 is designed only where a test is owed, after a survey of the suite
     *[("SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED", "require", lambda: ["protocols/specify.md"],
        re.escape(s), {"collapse": True}) for s in (
         "no test-design spawn and no tester sign-off", "already asserts is `covered`")],
-    # code under a run or review contract holds no logic; logic found re-opens the kind
+    # logic under a run or review contract its evidence would not catch re-opens the kind
     ("REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC", "require", lambda: ["agents/03-reviewer.md"],
      re.escape("re-opens the contract's kind"), {"collapse": True}),
     # no surface says every contract maps to a test: a contract is proved by its kind

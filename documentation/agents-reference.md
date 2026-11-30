@@ -162,14 +162,14 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "two services both write to the same table and we keep getting conflicts" — `paraphrase`
   - "the data migration needs an architecture decision record" — `adversarial`
 
-**Charter.** The architect names the system's boundaries, designs the interfaces between them, and turns product intent into functional contracts, setting each contract's kind (`test`, `run`, `review`, `covered`; `test` when in doubt). It records every non-obvious decision as an ADR and favors reversible choices, tagging each decision with a reversibility class. It is the central author of the technical part of every spec (§4 contracts, §6 data shapes, §7 failure modes). It may spawn `tester` or `research-scout` at bounded depth 1, and leaves production code to `implementer`. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself, the `source-index.py` queries among them, and never builds, installs or writes a file.
+**Charter.** The architect names the system's boundaries, designs the interfaces between them, and turns product intent into functional contracts, setting each contract's kind (`test`, `run`, `review`, `covered`) as the cheapest evidence that would show it wrong. In doubt it names the failure it fears: a victim that no existing check or run would show makes the kind `test`, and so does doubt on a trust path. It records every non-obvious decision as an ADR and favors reversible choices, tagging each decision with a reversibility class. It is the central author of the technical part of every spec (§4 contracts, §6 data shapes, §7 failure modes). It may spawn `tester` or `research-scout` at bounded depth 1, and leaves production code to `implementer`. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself, the `source-index.py` queries among them, and never builds, installs or writes a file.
 
 ### 7.3 `implementer`
 
 *Source file: `agents/02-implementer.md`*
 
 - **id:** `agent.implementer`
-- **Role:** Senior implementer. Writes the code that turns a failing test green — the minimum new behavior, integrated into the file's existing design rather than bolted on as the smallest diff — after a spec has been authored and tests have been written.
+- **Role:** Senior implementer. Makes the change a contract's evidence asks for — turns a failing test green, or makes the change and produces its declared run — the minimum new behavior, integrated into the file's existing design rather than bolted on. Never improvises behavior, contracts, or dependencies. Use once a spec and each contract's evidence exist.
 - **model class:** `opus`
 - **effort (default):** `low`
 - **Delegation:** Task-less leaf with `can_delegate: false` and no `Task` tool; stops and hands back at any out-of-domain boundary
@@ -177,7 +177,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
 - **tier (graph load-tier):** 2
 - **owns (facts):** `implementer.charter`, `implementer.spawn-scope`, `implementer.preconditions`, `implementer.integration-discipline`
 - **requires:** `skill.holistic-editing`
-- **always loads (composed into the Claude Code agent file):** `method.engineering-posture` sections 1, 2, 4, 9, 12, `method.design-posture`, `method.contract-posture`, `method.minimum-sufficient-work`, `skill.holistic-editing`, `method.security-controls`
+- **always loads (composed into the Claude Code agent file):** `skill.test-first` section `test-first.proportionate-checks`, `method.engineering-posture` sections 1, 2, 4, 9, 12, `method.design-posture`, `method.contract-posture`, `method.minimum-sufficient-work`, `skill.holistic-editing`, `method.security-controls`
 - **peers:** `agent.tester`, `agent.reviewer`
 - **routing_triggers:**
   - "make the failing test pass"
@@ -191,7 +191,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "make the failing test pass and nothing else" — `contract`
   - "the model evaluation harness has a race condition" — `adversarial`
 
-**Charter.** The implementer turns RED into GREEN: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist, a failing test for a `test` contract and the plan's `Run:` or `Review:` for the others; with neither it hands back naming `tester` or `architect`. On the merged path (`tiers.execution-paths`), for a low-band increment off trust paths or a mechanical single-contract T2 RED, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
+**Charter.** The implementer makes the change its evidence asks for: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist (a failing test for a `test` contract, the plan's `Run:` or `Review:` for a `run` or `review` one, the named check for a `covered` one), turns the RED tests green or produces the run its §9 row names, and runs the declared runs and covered checks itself. With none of these it hands back naming `tester` or `architect`. It loads the evidence rule (`test-first.proportionate-checks`), whose default is no new test, and characterizes untested code first only where the behavior it depends on is uncertain and unprotected. On the merged path (`tiers.execution-paths`), for a low-band increment off trust paths or a mechanical single-contract T2 RED, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
 
 ### 7.4 `reviewer`
 
@@ -220,21 +220,21 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "checking the change is integrated and not bolted on" — `contract`
   - "go over yesterday's merge and tell me what will break" — `paraphrase`
 
-**Charter.** The reviewer only reads: it writes no files, and its structured review goes in the report body. It compares a diff against the plan, the architecture, the library wiki, and project conventions, and returns findings tagged by severity: critical blocks the increment, major gates the merge, minor and nit are suggestions. It loads the restraint rule (`test-first.proportionate-checks`), and its first review checks that code under a `run` or `review` contract holds no logic; logic there is a finding that reopens the contract's kind. For a hard operations finding it may spawn `reliability` via bounded Task (depth 1) and fold its findings in; the security pass follows the review as its own spawn (`test-first.security-path`).
+**Charter.** The reviewer only reads: it writes no files, and its structured review goes in the report body. It compares a diff against the plan, the architecture, the library wiki, and project conventions, and returns findings tagged by severity: critical blocks the increment, major gates the merge, minor and nit are suggestions. It loads the restraint rule (`test-first.proportionate-checks`), and its first review checks that each contract's evidence discriminates: logic under a `run` or `review` contract that its declared run or review would not show wrong is a finding that reopens the contract's kind. A bug the diff fixes re-runs the check that exposed it, or carries the protection `test-first.known-bug` chose, and a new test the decision did not owe is over-work, a finding. For a hard operations finding it may spawn `reliability` via bounded Task (depth 1) and fold its findings in; the security pass follows the review as its own spawn (`test-first.security-path`).
 
 ### 7.5 `tester`
 
 *Source file: `agents/04-tester.md`*
 
 - **id:** `agent.tester`
-- **Role:** Senior test engineer. Writes failing tests for logic contracts, runs the RED-GREEN-REFACTOR cycle, owns the verification gates and the evaluation suites for AI behavior, and maintains the regression corpus.
+- **Role:** Senior test engineer. Designs a spec's verification (§10), writes the failing tests it justifies, keeps the gates honest, owns AI evaluation suites and the regression corpus.
 - **model class:** `opus`
 - **effort (default):** `medium`
 - **Delegation:** Task-less leaf with `can_delegate: false` and no `Task` tool; stops and hands back at any out-of-domain boundary
 - **tools:** `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`
 - **tier (graph load-tier):** 2
 - **owns (facts):** `tester.charter`, `tester.spawn-scope`, `tester.bug-fix-loop`
-- **requires:** `protocol.test-first`, `skill.test-first`
+- **requires:** `protocol.test-first`, `skill.test-first`, `skill.suite-design`
 - **always loads (composed into the Claude Code agent file):** `skill.test-first` section `test-first.proportionate-checks`, `method.engineering-posture` sections 1, 2, 4, 9, 12, `method.contract-posture`, `skill.holistic-editing`
 - **peers:** `agent.implementer`, `agent.reviewer`
 - **routing_triggers:**
@@ -249,7 +249,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "there is no way to prove this bug is fixed; write something that fails today" — `paraphrase`
   - "the test for the authorization rule is flaky and times out" — `adversarial`
 
-**Charter.** The tester designs the tests a spec's risks call for and runs the RED-GREEN-REFACTOR cycle for them. At `specify` it reviews every contract's kind (`test`, `run`, `review`, `covered`) and may challenge one; a kind the architect keeps against its challenge goes to the owner. Its §10 rows are risks, each naming the contracts it covers; a contract with nothing to get wrong gets no test. As RED writer it may drop or merge a designed case that only reads back a value or duplicates another, with one line of reason in the §10 row; a missing case goes back to the design. It owns the verification gates, the AI-behavior evaluation suites, and the regression corpus. In a RED spawn it only writes the test, confirms it fails for the right reason and hands back; any implementation, even a throwaway one, is the implementer's GREEN (`tester.spawn-scope`). In an operations or verification pass it lists each bug it finds, root-caused, with the fix it would make, and the fix waits for the owner's go-ahead (`tester.bug-fix-loop`). It is a Task-less leaf.
+**Charter.** The tester designs the verification a spec's risks call for: which existing checks, runs and reviews already prove each contract, and the tests the remaining risks justify (`skill.suite-design`). The default is no new test. It writes a test only where the design justifies one (a contract whose logic no existing check or run would show wrong, an escaped bug whose recurrence is worth guarding, a security control), a contained-lane reproduction the decision owes, or the test framework's own housekeeping, and each test is written failing. At `specify` it reviews every contract's kind (`test`, `run`, `review`, `covered`) and may challenge one; a kind the architect keeps against its challenge goes to the owner. Its §10 rows are risks, each naming the contracts it covers and, for a new test, why the existing evidence misses it. As RED writer it may drop or merge a designed case that only reads back a value or duplicates another, with one line of reason in the §10 row; a missing case goes back to the design. It owns the verification gates, the AI-behavior evaluation suites, and the regression corpus; who runs each gate is `protocol.verify`'s Actor, and the session runs the deterministic ones itself. In a RED spawn it only writes the test, confirms it fails for the right reason and hands back; any implementation, even a throwaway one, is the implementer's GREEN (`tester.spawn-scope`). In an operations or verification pass it lists each bug it finds, root-caused, with the fix it would make, and the fix waits for the owner's go-ahead (`tester.bug-fix-loop`). It is a Task-less leaf.
 
 ### 7.6 `security`
 

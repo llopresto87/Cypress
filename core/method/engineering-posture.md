@@ -51,19 +51,23 @@ project's own installer or deploy path carry it to the target in the
 same sitting: an edit made only on the target is lost on the next
 rebuild and is a second source of truth until then.
 
-## 2. Tests authorize code
+## 2. Evidence authorizes code
 
-Logic is written when a failing test asks for it; a declarative or
-presentational contract is proved by the run or review its spec
-declares. A test says what broke. In a kinds-form spec §10's
-Covers cell, not the test's name, links it to its contracts; a legacy
-spec's test keeps its slug as its link.
+Correctness is mandatory; a test is one instrument for showing it. Every
+change is written against the evidence that would show it wrong (an
+existing check, a declared run or review, a structural guarantee, or a
+new test where one earns its place), and that evidence is seen before
+the change is called done. A test, where one is owed, is written first
+and says what broke. In a kinds-form spec §10's Covers cell, not the
+test's name, links it to its contracts; a legacy spec's test keeps its
+slug as its link.
 
-The RED → GREEN → REFACTOR → COMMIT cycle, what "minimum" governs,
-characterize-first on untested code and the recorded exceptions are
-owned by `docs/graph/protocols/test-first.md`. This posture fixes the
-stance: the discipline is mandatory, and REFACTOR is where integration
-lands (§9).
+Which evidence a change owes is `test-first.proportionate-checks`
+(`docs/graph/skills/test-first.md`); the three evidence paths, RED →
+GREEN → REFACTOR → COMMIT where a test is owed, characterization and the
+recorded exceptions are `docs/graph/protocols/test-first.md`. This
+posture fixes the stance: the evidence is mandatory, a test is not, and
+REFACTOR is where integration lands (§9).
 
 ## 3. Choose nothing until the goal forces the choice
 

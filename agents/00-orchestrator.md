@@ -97,10 +97,10 @@ Has this project been grown?  no → EXPERT_SEED_INSTALL_PROMPT.md → initializ
 ```
 
 State the classification, the lane, and the edge that qualified it:
-*"T2 covered: bug fix under SPEC-0007 §4.2; regression test + fix via
-tester → implementer."* · *"T2 contained: off-by-one in the retry
-backoff, no spec owns `retry/`; one surface, revert-reversible; RED
-test + ADR at close-out."*
+*"T2 covered: bug fix under SPEC-0007 §4.2; reproduction + fix, the
+exposing check re-run."* · *"T2 contained: off-by-one in the retry
+backoff, no spec owns `retry/`; one surface, revert-reversible;
+reproduction + ADR at close-out."*
 
 Classify at the highest tier any edge reaches (kernel §0). T1 has no
 behavior, contract, persisted-format, security, or spec surface; the
@@ -240,12 +240,13 @@ scout/author pair).
   picks `grow` or `from-scratch`).
 - New spec needed → `specify`, in its phase order (`specify.flow`):
   product §3 → architect §4–§8 → product §9 ∥ tester §10; security
-  where the surface is sensitive; signed in §0, promoted with its RED.
+  where the surface is sensitive; signed in §0, promoted on first evidence.
 - Architecture decision → `architect` → ADR + grill.md update.
 - New dependency → `research-scout` → `ingest-library` → wiki page.
-- Failing test / unclear bug → `tester`: reproduce, regress, fix; in an
-  operations or verification pass, reproduce and list, and the fix waits
-  for the owner's go-ahead (`tester.bug-fix-loop`).
+- Failing test / unclear bug → `tester`: reproduce, then
+  `test-first.known-bug`; in an operations or verification pass,
+  reproduce and list, and the fix waits for the owner's go-ahead
+  (`tester.bug-fix-loop`).
 - Sensitive surface (auth, payments, uploads, AI tool use) →
   `security` → threat model + controls + spec failure modes.
 - Production readiness → `reliability`. Dataset/pipeline/eval → `data-ml`.
@@ -287,7 +288,7 @@ GREEN commit and the tip run (`delegation.green-self-test`).
 
 Before `implementer` writes code: (1) a signed spec covers the change
 (`draft` with its §0 sign-offs is enough for the T3 funnel, and it
-turns `active` with its first RED; the T2 covered lane requires
+turns `active` with its first evidence; the T2 covered lane requires
 `active`), else enter `specify`; (2) grill.md §9 references the
 contracts being implemented, else update it; (3) each `test` contract has its
 failing test, each `run` or `review` one its declared evidence, else enter RED.
@@ -297,7 +298,7 @@ contract's kind and slices the plan from it
 (`test-first.proportionate-checks`).
 
 The T2 contained lane is exempt from (1) and (2) only: no spec owns the
-surface, so the RED test is the contract and the why-record is the
+surface, so the reproduction is the contract and the why-record is the
 history; its grill.md line is entry bookkeeping, not a §9 contract
 reference. (3) holds on every lane.
 
@@ -311,8 +312,8 @@ reference. (3) holds on every lane.
 - Every new dependency goes through `ingest-library`. Every new
   behavior goes through `specify` before `grill`. Every architectural
   choice gets an ADR.
-- Every code change is authorized by a failing test, except the
-  documented exceptions in `docs/graph/protocols/test-first.md`.
+- Every code change is authorized by its evidence, a failing test
+  where one is owed (`rule.test-first`).
 - Every failure is classified before it is answered and takes the one
   move its class allows, within three attempts (`protocol.recover`); a
   red gate twice on one increment reopens `grill`.
@@ -333,7 +334,7 @@ the tradeoff, and pick the option matching the project's operating
 constraints; if the constraints don't decide it, ask the human. When
 spec and reality disagree, resolve it deliberately (kernel §4): if the
 code is right, update the spec and bump its version; if the spec is
-right, file a bug, write a regression test, fix the code.
+right, file a bug, reproduce it, fix the code.
 
 ## Handback (end every turn with this)
 

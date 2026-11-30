@@ -91,7 +91,7 @@ done
 
 # SPEC-0008 X604 MUTATION_PASS_REPORTS_EACH_TEST: the installed mutation-at-end
 # section asks for a line per test and keeps the classes it is mandatory for.
-mut="$(awk '/delegation.mutation-at-end`\)$/{on=1;next} on&&/^## /{exit} on' "$T/base/docs/graph/method/delegation-cycle-economy.md" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+mut="$(awk '/delegation.mutation-at-end`\)$/{on=1;next} on&&/^## /{exit} on' "$T/base/docs/graph/method/mutation-economy.md" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 grep -qF 'one line per test of the spec it covers, `killed <path::name>` or `survived-all <path::name>`' <<<"$mut" \
   && grep -qF 'It is mandatory for security, data-integrity and money contracts' <<<"$mut" \
   && grep -qF 'Elsewhere mutation runs only on a named sample the owner adds' <<<"$mut" \
