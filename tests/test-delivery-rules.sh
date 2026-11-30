@@ -122,7 +122,18 @@ out="$("$PY" "$ROOT/tools/delivery_rules.py" --tree "$T/tree" 2>&1)" \
   && fail "X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: a retired sentence in a node passed"
 grep -q "core/method/x.md: carries the retired sentence 'is written only when a failing test asks for it'" <<<"$out" \
   || fail "X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: file or sentence not named ($out)"
-echo "  X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: the method surface holds no retired sentence; a planted one is named by file — OK"
+# --scan reads every Markdown file under any root (a plant's docs/graph/, its
+# nodes/ included), folding case and line breaks as --tree does
+mkdir -p "$T/plant/docs/graph/nodes/deep"
+printf 'Our rule: a failing test authorizes\nproduction logic here.\n' > "$T/plant/docs/graph/nodes/deep/crosscut.policy.md"
+out="$("$PY" "$ROOT/tools/delivery_rules.py" --scan "$T/plant/docs/graph" 2>&1)" \
+  && fail "X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: --scan passed a wrapped retired sentence in a plant node"
+grep -q "nodes/deep/crosscut.policy.md: carries the retired sentence 'a failing test authorizes production logic'" <<<"$out" \
+  || fail "X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: --scan did not name file and sentence ($out)"
+rm "$T/plant/docs/graph/nodes/deep/crosscut.policy.md"
+"$PY" "$ROOT/tools/delivery_rules.py" --scan "$T/plant/docs/graph" >/dev/null 2>&1 \
+  || fail "X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: --scan failed a clean tree"
+echo "  X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: the method surface holds no retired sentence; a planted one is named by file; --scan finds one wrapped in a plant node — OK"
 
 # X523 COMPOSER_SELECTS_A_SECTION_BY_SLUG: a slug picks one section, no preamble; an unknown slug is a named error
 "$PY" - "$ROOT" <<'PYEOF'

@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.23 (evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.24 (the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -807,6 +807,10 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
   named with the sentence and the run exits non-zero
 - **And:** a node no role composes today is held too, so the next composition
   cannot carry a retired sentence back
+- **And:** `--scan ROOT` reads every Markdown file under ROOT (a plant's
+  `docs/graph/`, its own nodes included), folding case and line breaks the
+  same way, so a plant converting to the current doctrine finds the old rule
+  wherever it restated it; a clean tree exits 0
 
 ### Contract: SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS
 - **Test file:** `tests/seed-lint.py`
@@ -3095,7 +3099,7 @@ gives.
 | NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST | (none) the `NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST` rows of seed-lint's `TEXT_RULES`; red id: `NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST: protocols/specify.md:1: 'every functional contract maps to at least one test'`; seen red first | tests/seed-lint.py | real-tree | green |
 | MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT | X524 installed prompts carry the rule; removing it from each of four roles fails naming role and rule; `--check` in a plant reports it; seen red first by that removal | tests/test-delivery-rules.sh | integration | green |
 | FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT | X910 the table holds the retired sentences; fresh claude-code and opencode prompts carry none; one sentence restored across a line break in the reviewer is named by role and sentence by the tool and by `claude-code --check`, in the opencode tester by `opencode --check`; seen red first (no `FORBIDDEN` table, then 13 findings on the 8.5.0 install) | tests/test-delivery-rules.sh | integration | green |
-| FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE | X911 `--tree` on the seed passes; a planted sentence is named by file and sentence; seen red first (eight findings on the 8.5.0 tree) | tests/test-delivery-rules.sh | integration | green |
+| FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE | X911 `--tree` on the seed passes; a planted sentence is named by file and sentence; seen red first (eight findings on the 8.5.0 tree); `--scan` names a sentence wrapped across a line in a plant node and passes the cleaned tree, seen red first (no `--scan` arm) | tests/test-delivery-rules.sh | integration | green |
 | SPEC_LINT_READS_THE_CONTRACT_FORM | X560 case_contract_form_is_read: a missing Check line and an unknown kind fail, named; the spec without the form line or Check lines owes legacy rows; a legacy spec's labelled run owes its result while the unlabelled contract keeps its slug link; seen red first | tests/test-spec-lint.sh | fixture | green |
 | SPEC_LINT_HOLDS_EACH_KIND_TO_ITS_EVIDENCE | X561 case_each_kind_owes_its_evidence: run without result or command, review without spawn id, covered naming a missing or comment-only test, and the declared-values table's Check line; drafts pass with the plan form; seen red first | tests/test-spec-lint.sh | fixture | green |
 | SPEC_LINT_LINKS_A_TEST_CONTRACT_BY_ITS_COVERS_CELL | X562 case_test_contract_is_linked_by_covers: no covering row, an accepted or dropped row, a missing test, a Covers typo, bad Test, Origin and Status cells, an implemented pending row, and zero test files; seen red first | tests/test-spec-lint.sh | fixture | green |
@@ -3766,3 +3770,7 @@ kept outside the seed.
   then green). `delegation.mutation-at-end` moved verbatim, with its
   survivor classification, to `core/method/mutation-economy.md` under the
   leaf ceiling; its key is unchanged.
+- 2026-11-30 — FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE gains `--scan ROOT`,
+  the same match over every Markdown file under a root, so the graft's
+  evidence-first migration and `skill-corpus/evidence-first-conversion` find
+  the retired rule in a plant's own pages (X911 extended, seen red first).

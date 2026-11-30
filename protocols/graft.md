@@ -561,9 +561,10 @@ A plant can be behind the seed in ways no file-for-file fast-forward reaches.
 Its machinery may sit in a layout the seed has replaced; its lifecycle state
 may be recorded where nothing can query it; its own artifacts may carry a form
 the seed has since redefined; what its sessions learned may sit in harness
-memory instead of the plant. The four subsections below are one fact and one
+memory instead of the plant; its own records and tests may follow a doctrine
+the seed has replaced. The five subsections below are one fact and one
 slot in the flow, and they are independent of each other: a plant may owe all
-four, one, or none. Each is proposed, ratified, and recorded separately. Before
+five, one, or none. Each is proposed, ratified, and recorded separately. Before
 the graft calls any migration optional, it reads the plant's operator node
 (`crosscut.operator`, the seed's node kind from
 `templates/docs/nodes/_operator.template.md`): an owner rule recorded there can
@@ -819,6 +820,29 @@ fast-forward, so a kernel diff that adds it is expected, and
 `docs/graph/plans/sessions/_session-record.template.md`, is added by the
 installer's scaffold walk because it is missing, and `graft.gate.rootstock`
 reads it as an expected new file.
+
+#### Evidence-first migration: pre-8.7.0 → 8.7.0
+
+From 8.7.0 the seed's doctrine is evidence-first: a change owes the cheapest
+evidence that would show it wrong, and a new test only where one earns its
+place (ADR-0035 in the seed). A plant whose base (Phase 1) is older than 8.7.0
+grew under the old rule. Its machinery fast-forwards like any other, and the
+kernel, `test-first`, `suite-design` and `mutation-economy` nodes arrive
+through the reconcile. Its own pages, specs, plans and tests do not: they
+still owe tests the new decision would not write, and a few of its nodes may
+restate the old rule. A plant with a base of 8.7.0 or later owes this
+migration nothing, and no later graft repeats it.
+
+The graft does two things and stops. It runs `python3
+<seed>/tools/delivery_rules.py --scan <plant>/docs/graph` and lists, in the
+record, each plant page that still carries a retired sentence. It then
+proposes the conversion, to be placed with `install.sh <host> --project-dir
+<plant> --expertise skill-corpus/evidence-first-conversion`. The conversion
+itself, which sweeps the pages, re-kinds the specs, re-plans the open work and
+prunes the suite with each removal confirmed by name, is that skill's
+procedure. The owner starts it as its own unit of work, because graft leaves
+every test in place. A plant whose owner declines it stays valid: both
+doctrines lint, and the record says it was declined.
 
 ### Phase 3: Reconcile the machinery (authoring-class authors)
 
@@ -1708,6 +1732,9 @@ State the summary in the chat, and record a provenance entry in the plant's own
 
 ## Status migrated (pre-7.0.0 plant; N/A otherwise)
 - <status-migrate.py table: path — old value → `status` + companions; items reported-not-migrated, with the steward's `--map` decision>
+
+## Evidence-first migration (pre-8.7.0 base; N/A otherwise)
+- <base version; delivery_rules.py --scan findings by page; conversion proposed, started or declined by the owner>
 
 ## Harness memories moved to a session record (N/A if none)
 - <the session record's path; each harness entry → the home canonize gave it, or why not; the entries put to the steward for retirement, by name>
