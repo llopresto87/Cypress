@@ -65,10 +65,11 @@ Keep this section to what changes the loop's execution.
    forward first; reversal is human-gated; destructive is a separate gate).
 6. **Verify recovery against the owning gate** (`verification.md` / the smoke
    suite) — not by eyeballing.
-7. **Close the loop:** file the follow-up as a spec/`grill.md` §12 item, add a
-   regression test and (if a gate would have caught it) a new gate via
-   `verify`, and record the durable prevention rule via `canonize`; the
-   narrative stays in Records below.
+7. **Close the loop:** file the follow-up as a spec/`grill.md` §12 item, add
+   the protection `test-first.known-bug` chooses (the check that should have
+   caught it corrected or extended first), a new gate only where `verify`
+   owes one (`verify-new-gates`), and record the durable prevention rule via
+   `canonize`; the narrative stays in Records below.
 
 ## Records
 
@@ -76,6 +77,6 @@ Keep this section to what changes the loop's execution.
 - Impact: `<who/what was affected>`
 - Root cause / boundary: `<...>`
 - Contained by: `<action>` — Recovery verified by: `<gate>`
-- Follow-up: `<spec/grill row + regression test + gate added>`
+- Follow-up: `<spec/grill row + protection added (check extended, guarantee or regression test) + gate, if owed>`
 
 <!-- Append per incident. The follow-up items are the point, not the story. -->

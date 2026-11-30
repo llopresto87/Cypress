@@ -101,8 +101,10 @@ Each contract is a single Given/When/Then. Contracts are:
 - **Complete for behavior**: every behavior in scope that holds logic.
   A declared value (a label, a flag, a route, a key) is a row of the
   Declared values table, not a contract.
-- **Kinded**: You set each contract's kind on its `Check` line; in
-  doubt, `test` (`spec-author.contract-kind`).
+- **Kinded**: You set each contract's kind on its `Check` line, the
+  cheapest evidence that would show it wrong; in doubt, name the failure:
+  a victim no existing check or run would show makes it `test`, and so
+  does doubt on a trust path (`spec-author.contract-kind`).
 
 Example:
 ```markdown

@@ -13,7 +13,8 @@ and why, what the tip may see red, and whether the RED hashes still hold
   - git: an increment has landed when every contract slug its §9 row names
     appears in the slug of a GREEN commit subject on the current branch, in
     the format `test-first.cycle` defines (`feat(<scope>): <slug> — implements
-    SPEC-NNNN` or `fix(<scope>): <slug> — adds regression for SPEC-NNNN`); a
+    SPEC-NNNN`, `fix(<scope>): <slug> — fixes SPEC-NNNN`, or the earlier
+    `fix(<scope>): <slug> — adds regression for SPEC-NNNN`); a
     RED, spec or plan commit naming the slug lands nothing. The result is an
     inference and is printed as one; with no history or no contract it is
     `landed: unknown`.
@@ -65,7 +66,7 @@ HEADER = "# batch record (delegation.green-self-test): written by cycle.py recor
 NAMED_RE = re.compile(r"\bincrements?\s+(\d+(?:\s*(?:,|and|to|-|–)\s*\d+)*)", re.I)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SLUG_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
-GREEN_SUBJECT = re.compile(r"^(?:feat|fix)\([^)]*\): (.+?) — (?:implements|adds regression for) SPEC-\d+\s*$")
+GREEN_SUBJECT = re.compile(r"^(?:feat|fix)\([^)]*\): (.+?) — (?:implements|fixes|adds regression for) SPEC-\d+\s*$")
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
 
 

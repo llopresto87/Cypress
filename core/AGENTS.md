@@ -29,7 +29,7 @@ process is a violation. Full discipline and execution paths:
 |------|--------------|------|
 | **T0** | a question — nothing changes | read minimal nodes, answer with citations |
 | **T1** | a trivial edit, no behavior/contract/spec surface | edit in-session; one focused gate |
-| **T2** | a contained change: authorized by an active spec + plan, or small, local, reversible with no spec over it, where a RED test + a recorded why are the proportional authorization | minimal worker set + close-out |
+| **T2** | a contained change: authorized by an active spec + plan, or small, local, reversible with no spec over it, where a reproduction seen failing + a recorded why are the proportional authorization | minimal worker set + close-out |
 | **T3** | change beyond what that holds (architecture, contracts, dependencies, ambiguity) and anything no other row covers | full funnel, all doing delegated |
 
 Hard edges: an edit that *could* alter behavior, an interface, a
@@ -74,7 +74,7 @@ owning node.
 ### 3.1 The spec rule
 Every non-trivial behavior has an executable spec in
 `docs/graph/specs/`, written before the code — except a T2 contained
-change, pinned by its RED test and why-record instead (`method.tiers`).
+change, pinned by its reproduction and why-record instead (`method.tiers`).
 Owner: `protocol.specify` (`rule.spec`).
 
 ### 3.2 The knowledge rule
@@ -95,9 +95,9 @@ for canonize (`method.stewardship-posture`).
 a change lands as a new entry. Owner: `protocol.grill` (`rule.grill`).
 
 ### 3.4 The test-first rule
-A failing test authorizes production logic: RED → GREEN → REFACTOR →
-COMMIT; characterize untested code first. Other contracts are
-authorized by the run or review their own spec declares for them.
+Evidence authorizes production code: an existing check, a declared run
+or review, or, only where one is owed, a new test that fails first
+(RED → GREEN → REFACTOR → COMMIT). The default is no new test.
 Owner: `protocol.test-first` (`rule.test-first`).
 
 ### 3.5 The verify rule
@@ -128,7 +128,7 @@ tool is built by `agent.tool-smith`.
 - New dependencies enter through `protocol.ingest-library`.
 - When code and spec disagree, change neither silently: if the code is
   right, update the spec deliberately and bump its version; if the spec
-  is right, file a bug, write a regression test, fix the code.
+  is right, file a bug, reproduce it, fix the code.
 - Secrets stay out of source, prompts, logs, specs and the graph
   (`method.secrets-posture`).
 - Tests, fixtures and demos use synthetic data (`data-ml`), never

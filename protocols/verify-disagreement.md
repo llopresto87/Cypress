@@ -32,10 +32,13 @@ or dependency migration, a re-platforming), the gate is **unchanged
 behavior**, a stronger claim than "it builds and the tests pass". Two
 disciplines make that mechanically checkable:
 
-- **Characterize first, then change, and land the oracle as its own
-  slice.** Before touching the code, capture a stored oracle of the
-  current observable behavior (endpoint responses, persisted shapes,
-  message payloads, computed outputs), one golden master per consumer,
+- **Pin the behavior before the change, and land an oracle as its own
+  slice.** Before touching the code, name the existing evidence that
+  already pins the behavior the change must preserve (a test that
+  asserts it, a gate, a recorded workflow), judged by what it asserts.
+  Where it is not pinned, capture a stored oracle of the current
+  observable behavior (endpoint responses, persisted shapes, message
+  payloads, computed outputs), one golden master per consumer,
   normalized to mask only volatile leaves (timestamps, ids, tokens).
   Capture it read-only: once a migration has overwritten the system,
   that evidence is unrecoverable. The oracle must exist and pass on the
@@ -44,9 +47,8 @@ disciplines make that mechanically checkable:
   today's state and tightened only in the increment that can prove the
   tightening safe. On a codebase with no tests this baseline is often
   the only executable gate: say so, and treat effort estimates as
-  floors carrying that risk. The test-shaped form of the same move, the
-  characterization test that becomes your RED, is
-  `docs/graph/protocols/test-first.md`'s characterize-first rule.
+  floors carrying that risk. When to pin with a characterization test
+  rather than a one-off observation is `test-first.characterize-first`.
 - **Diff against the baseline; allow only an enumerated intended-delta
   list.** After the change, re-capture and diff. The gate passes only if
   everything matches the baseline *except* an explicit list of intended
@@ -87,6 +89,22 @@ searching the repository for the gate's name: a component's automation
 can be defined in a different repository than the code it guards, and a
 gate can be invoked by a hook that never names it, so a name search
 answers a question about text while reporting an answer about behavior.
+
+A failing check is evidence to interpret, not a verdict on the code.
+Before editing a test, a fixture, a gate's configuration, a requirement or
+production code, classify the failure in this order: **the instrument**
+(does it measure what it claims: setup, inputs, path, assertion,
+environment), **the requirement** (which contract sets the expected
+result, and does it still hold), **reachability and consequence** (can a
+real user, system, valid state or adversarial input meet the condition,
+and what follows if so). Only then the verdict: an implementation defect,
+a verification defect, a requirement defect, a combination, an
+environment failure, a flaky or inconclusive result, or an ambiguity that
+goes to its decision owner (`delegation.question-file`, `protocol.recover`).
+Record the class and its evidence in one line. Correcting a defective
+test is a fix, not a new test. An intermittent failure, or one only under
+parallel load, is not presumed to be noise: it is classified on evidence
+(`protocol.recover`, the transient budget).
 
 When the check and its subject disagree, **the instrument is the first
 suspect.** Put the prior on the checker: read the raw source at the
@@ -131,7 +149,8 @@ before recording it. The checks, in the order a probe meets them:
 Satisfy a check by fixing its subject or its instrument. Removing the
 thing it observes (retiring an observed value is a separate, argued
 decision from making it correct), falsifying the declaration the tool
-reads (fix the tool, so the declaration keeps meaning intent), or
+reads (fix the tool, so the declaration keeps meaning intent), widening
+an assertion, a bound, a timeout or a fixture until the defect fits, or
 reverting the change that tripped it only silences the check. When an
 assertion fails because the product *deliberately* changed, update the
 assertion; a deliberate change, least of all a security revocation, is

@@ -49,9 +49,11 @@ a real destination is labelled as not satisfying the act; otherwise a
 tested rotation script reads as a completed rotation.
 
 Promotion is the same gate at the other end of a record's life. A
-specification is promoted to a live status in the change that adds
-passing executable assertions for its contracts; a live status over an
-empty assertion set is a false green.
+specification is promoted to a live status in the change that lands the
+first evidence its contracts declare: its first RED for a `test`
+contract, or, for a spec that owes no new test, the first recorded run,
+reviewer confirmation or covered check. A live status over no evidence
+is a false green.
 
 The vocabulary and each status's required companions live in
 `docs/graph/_schema.md` §"Lifecycle status"; read them there. The enforcement is the delivered
@@ -63,9 +65,10 @@ Reviewing what is still `open` or `hotfix` at close-out is `canonize`'s.
 ## Adding a new gate
 
 If verification reveals a kind of bug that no existing gate would have
-caught, write the test that reproduces it (RED). A new gate is owed only
-when that kind of bug recurs or its blast radius is high
-(`test-first.proportionate-checks`). A new gate takes the lowest level
+caught, it is an escaped defect: reproduce it, and give it the protection
+`test-first.known-bug` chooses, extending an existing check before
+writing a new one. A new gate is owed only when that kind of bug recurs
+or its blast radius is high (`test-first.proportionate-checks`). A new gate takes the lowest level
 that catches the bug, is recorded in the verification runbook in the
 same increment, and joins the project's automated runs only by owner
 decision.

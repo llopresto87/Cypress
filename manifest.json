@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "name": "cypress",
   "fullName": "Contextual Yield Protocol for Routed Expert Seed Systems",
-  "version": "8.6.0",
+  "version": "8.7.0",
   "supersedes": "general_expert_prompts@1.0.0",
   "created": "2026-05-23",
   "description": "CYPRESS (Contextual Yield Protocol for Routed Expert Seed Systems) — a project-agnostic multi-agent seed for single- or multi-repository programs. It is a pure graph system: the entire method surface — protocols, skills, agent charters, method/posture nodes, and template artifacts — installs into the plant's unified docs/graph/ as seed-owned routable nodes (origin: seed), activated progressively by the router; the always-loaded kernel is a small bootstrap (identity, tiers, rule anchors, boundaries), and tool directories hold only harness projections (agents, skills). Its tool-neutral INSTALL_PROMPT.md keeps user chat in orchestration/planning, dispatches investigation-class read-only scouts and authoring-class authors/reviewers, and grows the graph while leaving the application unbuilt and Git state unpublished.",
   "principles": [
-    "Risk-proportional tiers: every task is classified T0 (question) / T1 (trivial non-behavioral edit, in-session) / T2 (contained change, minimal workers — reached either by an active spec contract, the covered lane, or by being small, local and reversible with no spec over it, the contained lane, where a RED test and a recorded why are the proportional authorization) / T3 (spec-bearing work, full funnel) before acting; process depth follows the tier, misclassifying down is the violation, escalating up is normal.",
-    "Spec-driven: every non-trivial behavior has an executable spec in docs/graph/specs/, written before the code; a T2 contained change is pinned by its RED test and why-record instead.",
-    "Test-driven: production code starts from a failing test that authorizes it, RED-GREEN-REFACTOR-COMMIT; on untested code, characterize first.",
+    "Risk-proportional tiers: every task is classified T0 (question) / T1 (trivial non-behavioral edit, in-session) / T2 (contained change, minimal workers — reached either by an active spec contract, the covered lane, or by being small, local and reversible with no spec over it, the contained lane, where a reproduction seen failing and a recorded why are the proportional authorization) / T3 (spec-bearing work, full funnel) before acting; process depth follows the tier, misclassifying down is the violation, escalating up is normal.",
+    "Spec-driven: every non-trivial behavior has an executable spec in docs/graph/specs/, written before the code; a T2 contained change is pinned by its reproduction and why-record instead.",
+    "Evidence-first, test-first where a test is owed: evidence authorizes production code (an existing check, a declared run or review, or a new test that fails first, RED-GREEN-REFACTOR-COMMIT); the default is no new test.",
     "Unified graph: All maintained knowledge lives below docs/graph/ — project facts and the method surface (protocol/skill/agent/method nodes, origin: seed). The router (graph-lint.py --plan) routes each task, Tier 1 (index.md) is the fallback map, Tier 2 owns facts (machinery included), Tier 3 provides source-backed depth and template artifacts. Load minimally; declare what you skip; connect every leaf; one home per fact. The kernel is a bootstrap: of how to work, only identity, tiers, the eight rule anchors and the boundaries are always loaded.",
     "Integrate each change: the unit of work is the whole file; delete and consolidate in place, so the file reads as if the change had always been there.",
     "Plan-of-record: docs/graph/plans/grill.md is the living plan-of-record, append-only: a change lands as a new entry.",
@@ -27,7 +27,7 @@
     "core/method/delegation.md": "method.delegation node — the roster, mechanical routing and shared spec authoring; hub over the eight delegation siblings. Installed to docs/graph/method/.",
     "core/method/delegation-model-classes.md": "method.delegation-model-classes node — the class and reasoning effort each step runs on, and the plant's model map (docs/graph/models.md, delegation.model-map) that names the model each host runs per class and effort. Installed to docs/graph/method/.",
     "core/method/delegation-light-variants.md": "method.delegation-light-variants node — a low-budget variant of a specialist for small mechanical work, and when it escalates. Installed to docs/graph/method/.",
-    "core/method/delegation-cycle-economy.md": "method.delegation-cycle-economy node — effort-sized batches, GREEN self-test, tip cadence, the question file and ruling pass, mutation at the end. Installed to docs/graph/method/.",
+    "core/method/delegation-cycle-economy.md": "method.delegation-cycle-economy node — effort-sized batches, GREEN self-test, tip cadence, the question file and ruling pass. Installed to docs/graph/method/.",
     "core/method/delegation-briefs.md": "method.delegation-briefs node — what every brief carries across the spawn boundary, and that every worker runs its own route. Installed to docs/graph/method/.",
     "core/method/delegation-sequencing.md": "method.delegation-sequencing node — spawn order by dependency, RED waves ahead of GREEN (delegation.waves), and one writer per file set. Installed to docs/graph/method/.",
     "core/method/delegation-bounds.md": "method.delegation-bounds node — spawn allowlists and depth, host registration, the turn, and the spawn trace. Installed to docs/graph/method/.",
@@ -40,6 +40,7 @@
     "core/method/bounded-execution.md": "method.bounded-execution node — a command that may outlive its session is detached, logged and ended by a marker. Installed to docs/graph/method/.",
     "core/method/design-posture.md": "method.design-posture node — SOLID/responsibility design cluster. Installed to docs/graph/method/.",
     "core/method/restrictive-policy.md": "method.restrictive-policy node — a restrictive rule keeps the default path working; decided fallbacks, report-only destructive operations. Installed to docs/graph/method/.",
+    "core/method/mutation-economy.md": "method.mutation-economy node — one batched mutation pass per spec, plausible mutants on the changed enforcement points, survivors classified before anything is written. Installed to docs/graph/method/.",
     "core/method/security-controls.md": "method.security-controls node — the adversarial negative controls a security contract's RED writes and the security pass confirms. Installed to docs/graph/method/.",
     "core/method/maintenance-contracts.md": "method.maintenance-contracts node — one maintenance contract per artifact, what a generated artifact owes, doc-versus-code precedence. Installed to docs/graph/method/.",
     "core/method/design-governance.md": "method.design-governance node — the project's contract outranks the brief and the industry default; maintained primitives for security-critical machinery. Installed to docs/graph/method/.",
@@ -65,7 +66,7 @@
     {
       "file": "agents/02-implementer.md",
       "name": "implementer",
-      "role": "GREEN-phase code that turns failing tests green, or meets a declared run or review; on the merged path for low-risk work off trust paths, writes the test and sees it fail before the code."
+      "role": "GREEN-phase code that makes the change its declared evidence asks for: failing tests turned green, a declared run met, a covered check still passing; on the merged path for low-risk work off trust paths, writes the test and sees it fail before the code."
     },
     {
       "file": "agents/03-reviewer.md",
@@ -75,7 +76,7 @@
     {
       "file": "agents/04-tester.md",
       "name": "tester",
-      "role": "Risk-based test design (spec §10) and review of each contract's kind, RED phase (it ONLY writes the test, confirms it fails and hands back), eval suites, regression corpus."
+      "role": "Designs a spec's verification (§10) and reviews each contract's kind; writes the failing tests the design justifies (it ONLY writes the test, confirms it fails and hands back); gates that need judgment, eval suites, regression corpus."
     },
     {
       "file": "agents/05-security.md",
@@ -192,7 +193,7 @@
     {
       "file": "protocols/test-first.md",
       "name": "test-first",
-      "role": "RED-GREEN-REFACTOR-COMMIT cycle."
+      "role": "Evidence authorizes each change: an existing check, a named run or review, or a new test through RED-GREEN-REFACTOR-COMMIT where one is owed."
     },
     {
       "file": "protocols/ingest-library.md",
@@ -280,6 +281,10 @@
     {
       "file": "skills/test-first/SKILL.md",
       "name": "test-first"
+    },
+    {
+      "file": "skills/suite-design/SKILL.md",
+      "name": "suite-design"
     },
     {
       "file": "skills/adr-writer/SKILL.md",

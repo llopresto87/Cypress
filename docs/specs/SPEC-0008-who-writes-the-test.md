@@ -2,7 +2,7 @@
 status: back-written
 status_date: 2026-11-10
 owner: architect
-status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X748, wired into tests/run.sh through the brief step) and tests/test-worth-check.sh (X603, X604), each case seen failing against the composer without the merged kind and against an effort-scale node without the band line before the code and the line landed; X740 to X747 seen failing against the composer that read an unreadable band, trust claim or §10 origin as a merged path or under another reason, X748 green at its first run and kept as the design-origin control
+status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749, wired into tests/run.sh through the brief step) and tests/test-worth-check.sh (X603, X604), each case seen failing against the composer without the merged kind and against an effort-scale node without the band line before the code and the line landed; X740 to X747 seen failing against the composer that read an unreadable band, trust claim or §10 origin as a merged path or under another reason, X748 green at its first run and kept as the design-origin control
 ---
 
 # SPEC-0008: who writes the test
@@ -215,6 +215,15 @@ it, and a tester brief for the same increments composes, exit 0.
 - **When:** the merged brief is composed
 - **Then:** it exits 2 with `the §10 origins cannot be read: <what>; <the fix>`
 
+### Contract: NO_TEST_INCREMENT_OWES_NO_TESTER
+- **Given:** an increment whose `Tests to write (RED)` reads `none — …`
+  (its contracts are proved by a run, a review or a covered check), labelled
+  above the low-risk band and calling itself stateful, off trust paths
+- **When:** the merged brief is composed
+- **Then:** it exits 2 with `cite no §10 test; brief the GREEN with --kind
+  increment`, and names no tester RED spawn: an increment that owes no test
+  owes no tester, whatever its label, path or wording
+
 ## 5. Non-functional requirements
 
 Stdlib Python only. The composer reads the plan and its `Files touched:` paths
@@ -285,6 +294,8 @@ low-risk band (low, medium-low); compose --role tester (delegation.effort-scale)
   TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
   BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
   DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF
+- [x] AC-7: an increment that owes no new test is never sent to a tester;
+  maps to NO_TEST_INCREMENT_OWES_NO_TESTER
 
 ## 10. Test mapping
 
@@ -311,6 +322,7 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X745 graph-lint.py --trust-claims not answering | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X746 an unquoted trust path; an increment naming no path | tests/test-brief.sh | integration (fresh install) | green |
 | BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X747 spec-lint.py missing; the cited spec unreadable | tests/test-brief.sh | integration (fresh install) | green |
+| NO_TEST_INCREMENT_OWES_NO_TESTER | X749 a `none` increment labelled `medium` and stateful, off trust paths | tests/test-brief.sh | integration (fresh install) | green |
 | BAND_LINE_MISSING | X740 (BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE | X741 to X746 (TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
 | BUG_ORIGINS_UNREADABLE | X747 (BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
@@ -373,3 +385,9 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
   cited-spec-missing path as documented there with the plan lint's finding
   behind it. Two mode-000 arms (X743, the unreadable spec of X747) are
   skipped where the user reads such a file, and X747's skip prints no line.
+- 2026-11-30 — the owner decided on 2026-11-30 that evidence, not a new test,
+  authorizes a change, and that the default is no new test
+  (`test-first.proportionate-checks`, ADR-0035): NO_TEST_INCREMENT_OWES_NO_TESTER
+  added with X749, seen failing against the composer that weighed the tester
+  reasons before asking whether the increment cites a test, then green once
+  the composer asks that first. No other contract changed.

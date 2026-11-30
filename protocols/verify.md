@@ -1,6 +1,6 @@
 ---
 name: verify
-description: 'Run the verification gates that apply to the current change and record their exact commands and outcomes in docs/graph/runbooks/verification.md. Use at the end of every increment and before any merge or deploy. Gates: formatter, linter, type check, unit, integration, contract, end-to-end, build, security scan, smoke test, evaluation suite, manual review. Every gate is reported as exactly one of three states — executed (run this pass), discovered (exists but not run this pass), or absent (with a dated reason and a planned-add owner) — so silence never implies a pass. A gate that executed and found nothing reports its positive control alongside the zero; a gate whose test was never seen red has authorized nothing; an assertion is judged by its shape (composition, literal expectations, independent witness), a disagreement between a check and its subject indicts the instrument first, and a lifecycle status of closed is itself a gate — it requires evidence a reader can open.'
+description: 'Run the verification gates that apply to the current change and record their exact commands and outcomes in docs/graph/runbooks/verification.md. Use at the end of every increment and before any merge or deploy. Gates: formatter, linter, type check, unit, integration, contract, end-to-end, build, security scan, smoke test, evaluation suite, manual review. Every gate is reported as exactly one of three states — executed (run this pass), discovered (exists but not run this pass), or absent (with a dated reason and a planned-add owner) — so silence never implies a pass. A gate that executed and found nothing reports its positive control alongside the zero; a check never seen to discriminate (a test never seen red, a run with nothing to compare) has authorized nothing; an assertion is judged by its shape (composition, literal expectations, independent witness), a disagreement between a check and its subject indicts the instrument first, and a lifecycle status of closed is itself a gate — it requires evidence a reader can open.'
 id: protocol.verify
 tier: 2
 kind: protocol
@@ -63,16 +63,20 @@ property itself, not a positional proxy for it; a comment, a README
 warning, or a review habit is never a control. `tester` and
 `reliability` own this rule.
 
-**Actor:** `tester` runs the gates (`reliability` for operational and
-deploy gates) in its own context and reports outcomes in its handback;
-the runbook entry is part of that worker's write scope. The session
-writes the grill.md §15 record (step 8; `rule.grill`).
+**Actor:** the session runs the deterministic gates itself, the batch
+tip included (`delegation.tip-cadence`): a re-run that needs no judgment
+is not a worker's step. A worker runs a gate only where it needs
+judgment, a host or a credential the session lacks: `tester` for
+evaluation suites and for a red it must triage, `reliability` for
+operational and deploy gates, each reporting outcomes in its handback.
+Whoever runs a gate writes its runbook entry. The session writes the
+grill.md §15 record (step 8; `rule.grill`).
 
 When each gate runs is `delegation.tip-cadence` (per increment, then the
 full suite at the batch tip) and `delegation.mutation-at-end` (one
 mutation pass per spec, its result a `killed` or `survived-all` line per
-test), both in
-`docs/graph/method/delegation-cycle-economy.md`.
+test), in `docs/graph/method/delegation-cycle-economy.md` and
+`docs/graph/method/mutation-economy.md`.
 
 ## The gates
 
@@ -230,11 +234,11 @@ handed to a tool is not yet an input it applied:
   markup, never what a person sees. A user-interface change is verified by
   looking at its real render against the design baseline, and an empty
   container on it (a table region with no rows, a titled section with
-  nothing under it) is a defect; a structural defect found there earns a
-  RED in the page tests. The render-review procedure (which pages, which
-  colour schemes and widths) is the suggested skill
-  `skill-corpus/review-rendered-ui.md`, placed into a plant that has an
-  interface.
+  nothing under it) is a defect; a structural defect found there earns
+  the protection `test-first.known-bug` chooses. The render-review
+  procedure (which pages, which colour schemes and widths) is the
+  suggested skill `skill-corpus/review-rendered-ui.md`, placed into a
+  plant that has an interface.
 
 State the coverage the control establishes, not more. "No secrets
 found by <tool> across <paths>, control fixture detected" is a
@@ -478,12 +482,15 @@ rule; this section is about what a recorded assertion can have proved.
    one layer is never evidence about another; a zero-finding scan is a
    claim about scope before it is a claim about content.
 
-   **The gate-side of test-first.** A gate authorizes a change only if
-   its test was seen to fail *before* the change, for the reason named
-   in advance; a gate whose test never went red has authorized nothing,
-   because it may be green for exactly the reason it would be green
-   against an empty implementation. The runbook entry for a new gate
-   records the red, with its actual failure text, before the green.
+   **The gate-side of test-first.** A check is evidence for a change only
+   if it was seen to discriminate: a new test fails *before* the change,
+   for the reason named in advance; an existing check that exposed a bug
+   failed by exposing it; a run shows a pre-change result, or a result
+   that would differ were the change wrong. A gate whose test never went
+   red has authorized nothing, because it may be green for exactly the
+   reason it would be green against an empty implementation. The runbook
+   entry for a new gate records the red, with its actual failure text,
+   before the green.
    Getting RED for the right reason, proving an inherited suite by
    mutation, and the pure-refactor variant (the same gates green
    immediately before and after the edit) are

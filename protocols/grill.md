@@ -292,8 +292,8 @@ increment is written.
 
 An increment is ready when it names its spec contracts, its cited §10 tests
 (or its `none`), the `Run:` or `Review:` its kinds call for, its rollback, and its
-dependencies, and the tester can write the failing test from §10 as
-designed. An increment missing any of them is re-sliced, and so is one
+dependencies, and, where a test is owed, the tester can write it from §10
+as designed. An increment missing any of them is re-sliced, and so is one
 that touches many files to add several behaviors.
 
 No plan schedules a pass to shrink the tests its own design produced: the
@@ -301,7 +301,7 @@ design already merged the overlaps. A shrink increment is planned only for
 tests no design produced (an inherited suite, or one written before the
 spec's §10 design existed); its `Tests to write (RED):` reads
 `none — shrink of <the inherited tests>`, and its gate is the suite staying
-green with no contract losing its test.
+green with no contract losing its last sufficient evidence.
 
 ## Press the plan (`grill.press`)
 

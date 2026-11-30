@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.22 (the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.23 (evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -512,9 +512,10 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
   than `true` or `false`, is a lint error
 - **And:** `protocol.test-first` holds reviewer findings on the covered files
   for the security pass, which is their one fix round
-- **And:** `protocol.test-first` sends the pass's findings to one `tester`
-  for their RED and then one `implementer` for their GREEN, so no implementer
-  writes a test
+- **And:** `protocol.test-first` takes a probe the pass left failing for the
+  right reason as its finding's RED, sends the findings that owe a test no
+  probe pins to one `tester` for their RED, and then sends them all to one
+  `implementer` for their GREEN, so no implementer writes a test
 
 ### Contract: BRIEF_DERIVES_THE_SPAWN_EFFORT
 - **Test file:** `tests/test-brief.sh`, `tests/seed-lint.py`
@@ -535,8 +536,9 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **And:** a kind the role has no row for is refused (exit 2) naming the
   role's kinds
 - **And:** `delegation.ruling-amendment` gives a ruling pass's test
-  amendments to one tester `amend` spawn and its code follow-up to one
-  implementer `fix`, both low
+  amendments, when it has any, to one tester `amend` spawn and its code
+  follow-up, when it has one, to one implementer `fix`, both low; a ruling
+  that changes neither spawns neither
 
 ### Contract: BRIEF_DERIVES_THE_MODEL_CLASS
 - **Test file:** `tests/test-brief.sh`
@@ -812,7 +814,8 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **When:** seed-lint reads it
 - **Then:** §0 carries `- **Contract form:** kinds`; §4 defines the kinds
   `test`, `run`, `review`, `covered` beside the `Check` line, with `test`
-  when the architect cannot tell, and a Declared values table; §10 carries
+  when doubt names a failure no existing check or run would show and on a
+  trust path, and a Declared values table; §10 carries
   the risk header and names the legacy header for a spec without the line
 
 ### Contract: ARCHITECT_SETS_EACH_CONTRACT_KIND
@@ -852,8 +855,9 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **Test file:** `tests/seed-lint.py`
 - **Given:** `agents/03-reviewer.md`
 - **When:** seed-lint reads it
-- **Then:** its checklist says code under a `run` or `review` contract holds
-  no logic at first review, and that logic found re-opens the contract's kind
+- **Then:** its checklist asks at first review whether logic under a `run`
+  or `review` contract is shown wrong by its declared evidence, and says that
+  logic its evidence would not catch re-opens the contract's kind
 
 ### Contract: NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST
 - **Test file:** `tests/seed-lint.py`
@@ -1288,8 +1292,9 @@ through `grill-lint.py`'s own `plan_graph` and `pack`, the spawn log
 (`docs/graph/plans/<unit>/batch-record.txt` and `questions/batch-<N>.md`), and
 git: an increment is committed (landed) when every contract slug its §9 row
 names appears in the slug of a GREEN commit subject on the current branch, in
-the `feat(<scope>): <slug> — implements SPEC-NNNN` or `fix(<scope>): <slug> —
-adds regression for SPEC-NNNN` format `test-first.cycle` defines, and the report
+the `feat(<scope>): <slug> — implements SPEC-NNNN`, `fix(<scope>): <slug> —
+fixes SPEC-NNNN` or `fix(<scope>): <slug> — adds regression for SPEC-NNNN`
+format `test-first.cycle` defines, and the report
 says the result is inferred; a RED, spec or plan commit naming the slug lands
 nothing; with no history or no contract the report
 prints `landed: unknown (no commit names its contracts) — increment(s) N`. It
@@ -1887,7 +1892,7 @@ for `DELEGATION_SPLIT_INTO_SIBLINGS`; they are not repeated here.
 | `delegation.effort-scale` | `core/method/delegation-cycle-economy.md` | §6 "Effort labels and batch sizes" |
 | `delegation.green-self-test` | `core/method/delegation-cycle-economy.md` | GREEN runs its own tests and edits none; the RED hash re-check |
 | `delegation.tip-cadence` | `core/method/delegation-cycle-economy.md` | targeted tests per increment; the full suite once at the batch tip |
-| `delegation.mutation-at-end` | `core/method/delegation-cycle-economy.md` | one mutation pass per spec; the mandatory classes |
+| `delegation.mutation-at-end` | `core/method/mutation-economy.md` | one mutation pass per spec; the mandatory classes; survivors classified |
 | `delegation.question-file` | `core/method/delegation-cycle-economy.md` | the shared question file and the batch ruling pass |
 | `delegation.ruling-amendment` | `core/method/delegation-cycle-economy.md` | the architect writes its own amendment, within limits |
 | `specify.design-latitude` | `protocols/specify-joint-pass.md` | the design-latitude guard |
@@ -3745,3 +3750,19 @@ kept outside the seed.
   form. Added SPEC_LINT_READS_A_TEST_CELL_AS_THE_WORTH_CHECK_DOES (X941, seen
   red first). Every spec and fixture of the seed lints byte for byte as
   before, plain, with `--warn`, `--list`, the budgets and `--slice`.
+- 2026-11-30 — the owner decided on 2026-11-30 that evidence, not a new test,
+  authorizes a change and that the default is no new test (ADR-0035). Five
+  contract texts follow the amended nodes, each held by the check that held
+  it before: TRUST_PATH_TAKES_THE_SECURITY_PASS (a probe failing for the
+  right reason is its finding's RED; the tester takes only findings no probe
+  pins; seed-lint's row still finds the tester-then-implementer order),
+  BRIEF_DERIVES_THE_SPAWN_EFFORT (the ruling follow-up spawns are owed only
+  when a ruling amends a test or changes code), SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS
+  (the doubt rule; seed-lint's row now requires "on a trust path doubt makes
+  the kind `test`"), REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC (logic is a
+  finding only where its declared evidence would not catch it), and
+  CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE (a `fixes SPEC-NNNN` subject lands its
+  increment; X508 extended, seen failing against the old subject pattern,
+  then green). `delegation.mutation-at-end` moved verbatim, with its
+  survivor classification, to `core/method/mutation-economy.md` under the
+  leaf ceiling; its key is unchanged.

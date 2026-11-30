@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Author an executable specification under docs/graph/specs/SPEC-NNNN-<slug>.md through a phased pass — product (§3), architect (§4 §5 §6 §7 §8), then product (§9) and tester (§10, testability) side by side, security where the surface is sensitive — signed off in §0 while still draft; the spec turns active only when its RED tests land. Use whenever a goal is clear but no spec covers it, an existing feature's contract is changing, or a bug investigation reveals an implicit contract that needs to be made explicit. Specs are the source of truth for behavior — do not write code without one, the single exception being a T2 contained-lane change (small, single-surface, reversible, no spec over the surface), which is pinned by its RED test and its close-out why-record instead.
+description: Author an executable specification under docs/graph/specs/SPEC-NNNN-<slug>.md through a phased pass — product (§3), architect (§4 §5 §6 §7 §8), then product (§9) and tester (§10, testability) side by side, security where the surface is sensitive — signed off in §0 while still draft; the spec turns active only when the first evidence its contracts declare lands. Use whenever a goal is clear but no spec covers it, an existing feature's contract is changing, or a bug investigation reveals an implicit contract that needs to be made explicit. Specs are the source of truth for behavior — do not write code without one, the single exception being a T2 contained-lane change (small, single-surface, reversible, no spec over the surface), which is pinned by its reproduction and its close-out why-record instead.
 id: protocol.specify
 tier: 2
 kind: protocol
@@ -49,9 +49,9 @@ spec disagree about how a library *can* be used, the wiki is right;
 if product and spec disagree about what to build, fix the spec.
 
 **The one exception, and its price.** A **T2 contained-lane** change
-carries its behavior in the RED test that pins it and its why in the
-close-out's why-record, and enters this protocol ONLY if it leaves the
-lane. Its contract is executable rather than narrative, and it holds only
+carries its behavior in the reproduction that pins it, seen failing
+before the fix, and its why in the close-out's why-record, and enters
+this protocol ONLY if it leaves the lane. Its contract is executable rather than narrative, and it holds only
 while every one of the lane's conditions holds (`tiers.contained-lane`
 owns them). The moment a change needs prose to be explicable (the
 behavior is contested, spans a surface, or a reader would ask what the

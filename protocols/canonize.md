@@ -67,8 +67,8 @@ writes none of them. The session writes its own operational artifacts under
 the same root directly:
 grill.md (`rule.grill`), changelog.md, and the session records in
 `plans/sessions/`, where the librarian's one write is the status lines it
-appends. The verification runbook belongs to the tester worker that ran
-the gates (`protocol.verify`).
+appends. The verification runbook belongs to whoever ran the gates
+(`protocol.verify`'s Actor).
 
 ## When to invoke
 

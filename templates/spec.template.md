@@ -66,22 +66,28 @@ One Given/When/Then per contract. Contracts are single-outcome,
 observable from outside, and named with stable slugs §10 cites.
 
 Each contract carries one `Check` line, its kind, and the kind says what
-proves it:
+evidence proves it (`test-first.proportionate-checks`; the default is no
+new test):
 
-- `test`: the contract holds logic (a pattern, a condition, an order or
-  precedence that changes the output, a computed value) that can be
-  wrong while the code is present, and someone is hurt if it is. A §10
-  row covers it.
-- `run`: a declarative change with nothing to get wrong, proved by a
-  named run or an existing gate. Before the spec is live the line
-  carries the command; once it is live, the command and `→ <result>
+- `test`: a new automated test is owed. The contract holds logic (a
+  pattern, a condition, an order or precedence that changes the output,
+  a computed value) that can be wrong while the code is present,
+  someone is hurt if it is, and no existing check or cheaper run would
+  show it. A §10 row covers it and says why.
+- `run`: a named run proves it: an existing gate, a workflow or focused
+  reproduction, a static, type or schema check, an observed output. The
+  run must fail when the contract is broken. Before the spec is live the
+  line carries the command; once it is live, the command and `→ <result>
   (<date>)`.
-- `review`: wording or presentation. `review — pending` before the spec
-  is live; `review — confirmed by reviewer spawn <id> (<date>)` once it is.
-- `covered`: an existing named test already asserts it:
-  `covered — <path>::<name>`.
+- `review`: what only reading settles, such as wording or presentation.
+  `review — pending` before the spec is live; `review — confirmed by
+  reviewer spawn <id> (<date>)` once it is.
+- `covered`: an existing named test already asserts it, read for what it
+  actually asserts: `covered — <path>::<name>`.
 
-When the architect cannot tell, the kind is `test`. A spec with the
+When the architect cannot tell, it names the failure it fears: one with
+a victim that no existing check or run would show makes the kind
+`test`, and on a trust path doubt makes the kind `test`. A spec with the
 `Contract form: kinds` line in §0 gives every contract a `Check` line. A
 legacy spec (no `Contract form` line) may label single contracts with a
 `Check` line; its unlabelled contracts read as kind `test`, mapped in the
@@ -223,7 +229,9 @@ implements them passes its gates.
 (Authored by `tester` once, before any increment, after surveying the
 existing suite: `specify.flow`. Updated when tests are written.)
 
-One row per risk: what breaks, and for whom, if the test is absent. The
+One row per risk: what breaks, and for whom, if the test is absent, and,
+for a new test, in a few words why the existing evidence does not catch
+it. That cell is the test's whole justification. The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a
 contract may sit in several rows; every `test` contract is in the Covers

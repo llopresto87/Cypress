@@ -72,7 +72,9 @@ would take. Include AI-specific abuses when LLM/VLM is involved:
 
 ## 7. Security controls
 For each abuse case, the controls that stop it. Each control names
-the spec contract or test that proves it works.
+the spec contract and the evidence that proves it works: a control at
+the enforcement point, or the guarantee that makes the abuse
+unrepresentable (`method.security-controls`).
 
 | Abuse case | Control | Verification |
 |---|---|---|
@@ -93,7 +95,8 @@ What we cannot fully control and why we accept it (or what the
 escalation path is if it materializes).
 
 ## 11. Verification plan
-- Tests added to the suite for each abuse case.
+- Evidence for each abuse case: a control at the enforcement point, or
+  the guarantee that makes it unrepresentable (`method.security-controls`).
 - Scans added to CI (dependency, secret, static analysis).
 - AI red-team eval cases added to `docs/graph/evaluations/`.
 - Manual review checkpoints.

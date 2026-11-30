@@ -1,6 +1,6 @@
 ---
 name: review-rendered-ui
-description: Verify a UI change by rendering every surface in both colour schemes at two widths, judging each render against the design baseline, turning each structural defect into a failing page test, and recording the renders as evidence. Invoke when only structure-level page tests have run on a UI change.
+description: Verify a UI change by rendering every surface in both colour schemes at two widths, judging each render against the design baseline, reproducing each structural defect and re-observing its fix, and recording the renders as evidence. Invoke when only structure-level page tests have run on a UI change.
 id: skill.review-rendered-ui
 tier: 2
 kind: skill
@@ -24,10 +24,11 @@ est_tokens: 1396
 > been looked at. Structure-level page tests over parsed markup pass against a
 > tree no human has seen drawn; this procedure captures every surface rendered,
 > in both colour schemes and at two widths, judges it against the design
-> baseline, and turns each structural defect it finds back into a failing page
-> test. Composes `protocols/verify.md` (the verification gate this is a required
-> step of), `protocols/test-first.md` (a defect found here earns a RED before it
-> is fixed), and `core/method/design-posture.md` (the baseline the render is
+> baseline, and re-observes each defect it finds once it is fixed. Composes
+> `protocols/verify.md` (the verification gate this is a required step of),
+> `protocols/test-first.md` (a defect found here is reproduced by the render
+> that found it, and earns a page test only where `test-first.proportionate-checks`
+> owes one), and `core/method/design-posture.md` (the baseline the render is
 > judged against) by reference; it seeds no data (`skill-corpus/seed-demo-world-for-manual-ui-review.md`
 > owns getting a reviewable instance populated, and runs before this). Parameterized
 > by `<SURFACES>` (every page or screen of every client the product exposes),
@@ -76,15 +77,17 @@ at each width. Two traps:
   judgement made under such a fallback is meaningless. Confirm the intended font
   with its bold face is the one that rendered before grading emphasis.
 
-### 3. Turn each structural defect into a RED
+### 3. Reproduce each defect, fix it, re-observe
 
 A defect that is structural (the container that renders empty because no code
-path fills it, the section with no data behind it) is a gap in the page tests,
-not only a visual blemish. Write the page test that fails on it, watch it fail,
-then fix it (`protocols/test-first.md`): the render review found the hole, and
-the suite that missed it gains the row that would have caught it. A purely
-visual defect with no structural cause (a token value, a spacing constant) is
-corrected against the baseline and re-rendered.
+path fills it, the section with no data behind it) is more than a visual
+blemish. The rendered observation that found it is its reproduction; fix it,
+then re-render and observe the defect gone (`protocols/test-first.md`,
+`test-first.known-bug`). The suite gains a page test only where
+`test-first.proportionate-checks` owes one: the regression risk recurs, or the
+state is one no ordinary workflow reaches; that test is seen failing before
+the fix. A purely visual defect with no structural cause (a token value, a
+spacing constant) is corrected against the baseline and re-rendered.
 
 ### 4. Record the renders as the evidence
 
@@ -97,8 +100,8 @@ record shows only structural test counts is reported as unverified for render.
 
 - `protocols/verify.md` (the verification gate this is a required step of, and
   where the render evidence is recorded)
-- `protocols/test-first.md` (a structural defect found here earns a RED before
-  it is fixed)
+- `protocols/test-first.md` (a structural defect found here is reproduced by
+  its render and re-observed after the fix; a page test only where one is owed)
 - `core/method/design-posture.md` (the baseline each render is judged against)
 - `skill-corpus/seed-demo-world-for-manual-ui-review.md` (populates the
   reviewable instance this procedure then renders; runs first)

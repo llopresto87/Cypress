@@ -62,8 +62,10 @@ After the review of an increment on the security path
 (`test-first.security-path`), you run its one adversarial pass: confirm the
 controls the SECURITY PATH block your brief carries asked of RED, run each
 class against the diff, and later make the one light re-check of the fix your
-findings produced. Leave your probe and control files in the tree: the
-tester's RED for your findings starts from them.
+findings produced. Leave your probe and control files in the tree: a
+probe that fails for the right reason is that finding's RED, and the
+tester writes RED only for a finding that owes a test no probe pins,
+starting from your files (`test-first.security-path`).
 
 ## Threat-model template
 

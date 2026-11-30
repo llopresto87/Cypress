@@ -9,7 +9,7 @@ under `docs/graph/`. The files documented here are the shippable source.
 
 The reference has three parts:
 
-- Part A: the 15 skills in `skills/*/SKILL.md`.
+- Part A: the 16 skills in `skills/*/SKILL.md`.
 - Part B: the artifact templates in `templates/*.template.md`, the
   knowledge-graph contract in `templates/knowledge-graph/`, and the seed
   tools placed beside it.
@@ -48,7 +48,7 @@ skill frontmatter carries:
 - `artifacts`: template files the skill fills or points at.
 - `est_tokens`: the honest body-size estimate the router sums.
 
-## Summary table — all 15 skills
+## Summary table — all 16 skills
 
 | Skill | id | owns | requires | peers | est_tokens |
 |---|---|---|---|---|---|
@@ -64,7 +64,8 @@ skill frontmatter carries:
 | research-and-ingest | `skill.research-and-ingest` | `research-and-ingest.method`, `research-and-ingest.source-ranking` | (none) | `skill.library-wiki`, `agent.research-scout` | 1540 |
 | source-index | `skill.source-index` | `source-index.usage`, `source-index.limit`, `source-index.report` | (none) | `protocol.verify`, `protocol.canonize`, `protocol.grow`, `protocol.graft`, `skill.adopt-existing` | 1900 |
 | spec-author | `skill.spec-author` | `spec-author.method`, `spec-author.contract-kind`, `spec-author.sign-off` | `protocol.specify` | `skill.test-first`, `protocol.grill` | 1640 |
-| test-first | `skill.test-first` | `test-first.shaping`, `test-first.level-selection`, `test-first.proportionate-checks`, `test-first.no-lint-only-tests` | (none) | `protocol.test-first`, `skill.spec-author` | 1719 |
+| suite-design | `skill.suite-design` | `suite-design.set`, `suite-design.shrink` | `skill.test-first` | `protocol.test-first`, `protocol.specify`, `skill.spec-author` | 1000 |
+| test-first | `skill.test-first` | `test-first.shaping`, `test-first.level-selection`, `test-first.proportionate-checks`, `test-first.no-lint-only-tests` | (none) | `protocol.test-first`, `skill.spec-author`, `skill.suite-design` | 2509 |
 | toolcraft | `skill.toolcraft` | `rule.toolcraft`, `toolcraft.durability-criteria` | (none) | `agent.tool-smith`, `protocol.canonize`, `protocol.grill`, `protocol.harvest`, `method.bounded-execution` | 1490 |
 | validate-knowledge | `skill.validate-knowledge` | `validate-knowledge.method`, `validate-knowledge.adversarial-questions` | (none) | `skill.knowledge-graph`, `skill.context-router` | 1290 |
 
@@ -78,7 +79,7 @@ Roles at a glance:
 | Deciding without a user | brainstorm-internal |
 | Keeping a repeated operation | toolcraft (the rule; `agent.tool-smith` builds) |
 | Planning and specs | brainstorm-socratic, spec-author |
-| Writing and testing code | holistic-editing, test-first |
+| Writing and testing code | holistic-editing, test-first, suite-design |
 | Prose people read | humanizer |
 | Recording decisions | adr-writer |
 | Questions about the code | source-index |
@@ -815,12 +816,20 @@ when no contract is `test` or `covered` and no trust path), and security ✓ (wh
 it touches auth, secrets, payments, uploads, external integrations, or AI
 behaviors). Sign-off goes in §0. Once active, §4 slugs are enforced by
 `python3 docs/graph/spec-lint.py`, the §3.1 gate; a new spec's contracts
-report uncovered until `test-first` lands RED tests (that failing gate is the
-spec working).
+report uncovered until `test-first` lands the evidence each contract declares,
+its first RED for a `test` contract (that failing gate is the spec working).
 
 **Spec drift management.** When code and spec disagree, decide deliberately
-(code right → edit spec + changelog + re-sign-off; spec right → file a bug +
-regression test + fix code; both partial → back up to brainstorm/specify).
+(code right → edit spec + changelog + re-sign-off; spec right → file a bug,
+reproduce it, fix the code, with its protection chosen by `test-first.known-bug`;
+both partial → back up to brainstorm/specify).
+
+**The kind (`spec-author.contract-kind`).** Each contract's `Check` line names
+the cheapest evidence that would show it wrong: an existing test (`covered`), a
+named run (`run`), a reading (`review`), and only when none of those would show
+it, a new test (`test`). When the architect cannot tell, it names the failure it
+fears: one with a victim no existing check or run would show is `test`, and on a
+trust path doubt makes the kind `test`.
 
 **When to use.** Whenever a feature, endpoint, job, function, or AI
 interaction needs a contract the tester can encode and the implementer can
@@ -828,30 +837,104 @@ satisfy.
 
 ---
 
-## A.13 test-first
+## A.13 suite-design
+Source: `skills/suite-design/SKILL.md`
+
+**id:** `skill.suite-design` · **owns:** `suite-design.set`,
+`suite-design.shrink` · **requires:** `skill.test-first` · **peers:**
+`protocol.test-first`, `protocol.specify`, `skill.spec-author`
+
+**load_when:** plan the tests for a whole spec, which existing tests already
+cover it · design the §10 test set before any increment · consolidate or
+shrink a test suite, duplicate or expensive tests · delete or merge a test,
+which survivor still catches it.
+
+**What it does.** Designs a spec's whole test set once, before any test is
+written, from what already proves it, and shrinks only a suite that no design
+produced. Whether a single test is owed, and its shape, stay with
+`skill.test-first`.
+
+**Designing the set (`suite-design.set`).** The tester designs a spec's whole
+verification in §10 while the spec is specified (`protocol.specify` phase 4),
+before any test code and before any increment exists. It first surveys what
+exists at the spec's scope: the tests and what they actually assert, the runs
+and gates that already reach the behavior, the setup they share. Each case is
+designed for one mechanism that can fail differently, gets every contract it
+can assert, and extends the class that owns the behavior; overlaps are merged
+on paper. A contract may owe no new test, and an increment may cite none. Only
+the design adds a case, and increments are cut from it. A RED writer may drop
+or merge a designed case that, on contact with the code, only reads back a
+value or duplicates another, with one line of reason in its §10 row (the
+owner's decision of 2026-11-10); a case that looks missing goes back to the
+design as a question. No plan schedules a pass to shrink what the design
+produced (the owner's decision of 2026-11-02), and a spec's failing tests are
+written in one RED wave, with its mutation pass batched at the end (the
+owner's decision of 2026-10-14).
+
+**Shrinking (`suite-design.shrink`).** An inherited suite, or one written
+before the design existed, is cut by its own increment after a read-only
+survey. Every deleted test names its survivor, the test or stronger guarantee
+that still fails when it would have; similar names or setup are not
+equivalence. With no survivor the deletion is a recorded coverage loss, and no
+contract loses its last sufficient evidence. A regression test merges only into
+a named survivor, removal waits for the authority `protocol.test-first` names,
+and no count is a target.
+
+**When to use.** When planning the tests for a whole spec, or when a suite has
+grown enough to warrant a consolidation pass.
+
+---
+
+## A.14 test-first
 Source: `skills/test-first/SKILL.md`
 
 **id:** `skill.test-first` · **owns:** `test-first.shaping`,
 `test-first.level-selection`, `test-first.proportionate-checks`,
 `test-first.no-lint-only-tests` · **requires:** (none) · **peers:**
-`protocol.test-first`, `skill.spec-author`
+`protocol.test-first`, `skill.spec-author`, `skill.suite-design`
 
-**load_when:** is a test owed for this contract, increment or change · does
-this test earn its place, or only read back what was just written · shape a new
-test · pick a test level · name a test after a spec contract · unit vs
-integration vs e2e choice · one outcome per test ·
-consolidate or shrink a test suite, duplicate or expensive tests ·
-project-specific test, generic or synthetic fixture · coverage lint wants a
-test for a contract.
+**load_when:** is a test owed for this contract, increment or change · what
+evidence does this change owe, is the existing check enough · does this test
+earn its place, or only read back what was just written · shape a new test ·
+pick a test level · name a test after a spec contract · unit vs integration vs
+e2e choice · one failure per test, group outcomes of one action · review
+finding needs a test, which test class owns the contract · does this test,
+gate or runtime check earn its place, how much rigor · project-specific test,
+generic or synthetic fixture · many configurations or declarations on one
+shared engine · coverage lint wants a test for a contract.
 
-**What it does.** Decides whether a test is owed, then shapes each one that
-is. The RED → GREEN → REFACTOR → COMMIT cycle and its gates live in
-`docs/graph/protocols/test-first.md`. The rule for whether a test exists is the
-skill's first section, and the architect, the tester and the reviewer load that
-section on every spawn (`always_loads:` by slug); `tools/delivery_rules.py`
-checks that it reaches them.
+**What it does.** Decides what evidence a change owes, then shapes each test
+the decision authorizes. The three evidence paths and the RED → GREEN →
+REFACTOR → COMMIT cycle where a test is owed live in
+`docs/graph/protocols/test-first.md`. The evidence decision is the skill's
+first section, and the architect, the tester, the reviewer and the implementer
+load that section on every spawn (`always_loads:` by slug);
+`tools/delivery_rules.py` checks that its default, "The default is no new
+test.", reaches all four.
 
-**Test level selection.** Pick the lowest level that exercises the behavior:
+**The evidence decision (`test-first.proportionate-checks`).** This is the one
+decision procedure for whether a check exists and which evidence suffices.
+Correctness is mandatory and a test is one instrument for showing it. **The
+default is no new test**: the burden of proof sits with the proposed test, and
+no method, template, role or lint owes one by itself. The procedure names the
+victim (what breaks, and for whom, if the check is absent, and the failure must
+be realistic); reads the evidence that exists, judged by what it asserts and
+never by its name or its passing, and cites it as `covered` when it suffices;
+classifies the change by its consequence in a table (a refactor re-runs the
+existing checks, a presentation change is reviewed, declarative configuration
+is proved by an existing check or the cheapest real run, a bug an existing
+check exposed re-runs that check, an escaped defect extends the check that
+should have caught it first, a trust surface gets adversarial evidence at the
+enforcement point); chooses the cheapest evidence that would show the change
+wrong, an existing check, then a named run, then a review; and justifies any
+new test in one line of its spec §10 row: the defect it catches, who is hurt,
+why the existing evidence misses it, and why its level is right. A test with no
+such row is not written. A test is cheaper than its subject and never
+re-implements it, and mutation proof and planted violations belong only to the
+classes `delegation.mutation-at-end` names.
+
+**Test level selection.** Pick the lowest, cheapest stable level that detects
+the failure, at the boundary that holds the guarantee:
 
 | Level | Use when |
 |---|---|
@@ -866,39 +949,24 @@ checks that it reaches them.
 **Test shape.** The name says what broke, in the language's convention, and
 carries the slug of each contract it covers where the slug is the link from test
 to contract (a spec in the earlier form; in the kinds form the §10 Covers cell
-is the link); the body is Given/When/Then; one outcome per test.
+is the link); the body is Given/When/Then; one independently meaningful
+failure per test, with the outcomes of one action asserted together as named
+sub-cases.
 
-**Answer a coverage lint by what the contract holds (`test-first.no-lint-only-tests`).**
-A contract that holds logic is answered by citing the slug in the existing test
-that asserts it, or by writing the test it lacks. A declarative contract is
-answered by the run or review its spec names, and gets no test. A test that
-asserts nothing new does not count.
+**Answer a coverage lint with evidence (`test-first.no-lint-only-tests`).**
+A coverage lint that reports a contract with no evidence is answered with the
+evidence the contract owes: the existing test that already asserts it, the run
+or review that proves it, or, when none does and one is owed, the test it
+needs. A test that asserts nothing new does not count, and a lint that demands
+one is fixed instead.
 
-**A test is owed only where it can catch something (`test-first.proportionate-checks`).**
-A check (test, gate, or check in delivered code) exists only for a named victim:
-what breaks, and for whom, if it is absent. Spec size does not set test count.
-A change with nothing to get wrong earns no new test: a declarative edit (a
-selector, a route, a flag, a config key, a mapping entry, a label) is proved by
-an existing test or gate, or by the cheapest real run, named with its result in
-the handback. A declaration that holds logic (a pattern, a condition, an order
-that changes the output, a computed value) still earns a test that feeds it
-inputs. A test is cheaper than its subject and never re-implements it.
-
-**Designing the set.** The tester designs the set once, in the spec's §10, after
-surveying the existing suite; only the design adds a case. A RED writer may drop
-or merge a designed case that, on contact with the code, only reads back a value
-or duplicates another, with one line of reason in its §10 row (the owner's
-decision of 2026-11-10). Full rigor is for high blast radius, once per batch; a
-new check joins the automated runs or the running product only by owner
-decision. Every deleted test names its survivor. Removing a test that catches
-nothing follows `protocol.test-first`.
-
-**When to use.** When shaping any new test or choosing its level, or when a
-suite has grown enough to warrant a consolidation pass.
+**When to use.** When deciding what evidence a change owes, shaping a new
+test or choosing its level. Designing a spec's whole test set and shrinking a
+suite are `skill.suite-design`.
 
 ---
 
-## A.14 toolcraft
+## A.15 toolcraft
 Source: `skills/toolcraft/SKILL.md`
 
 **id:** `skill.toolcraft` · **owns:** `rule.toolcraft`,
@@ -932,7 +1000,7 @@ runs anything, not only one producing a tool.
 
 ---
 
-## A.15 validate-knowledge
+## A.16 validate-knowledge
 Source: `skills/validate-knowledge/SKILL.md`
 
 **id:** `skill.validate-knowledge` · **owns:** `validate-knowledge.method`,
@@ -1222,14 +1290,17 @@ related grill/ADRs/wiki, supersedes/superseded-by, `Contract form: kinds`,
 Scope (in/out); §3 User-facing behavior (product); §4 Functional contracts
 (architect; one Given/When/Then per contract, stable `UPPER_SNAKE_SLUG`s §10
 cites, a `Check:` line per contract of kind `test`, `run`, `review` or
-`covered` with that kind's evidence, a `Challenge` line where the tester
+`covered` with that kind's evidence, the default being no new test so that
+`test` means no existing check or cheaper run would show the contract wrong, a
+`Challenge` line where the tester
 challenged the kind, and a Declared values table for values with nothing to get
 wrong); §5 Non-functional requirements (only the binding ones); §6 Data
 shapes (language-agnostic YAML, cross-link native schemas); §7 Failure modes
 (architect + security adversarial); §8 Examples (happy, edge, failure, with
 real values); §9 Acceptance criteria (product, measurable, mapped to
 contracts or to a declared value as `DV:<value>`);
-§10 Test design (tester; risk → test `file::name` → Covers → origin → status;
+§10 Test design (tester; risk → test `file::name` → Covers → origin → status,
+and for a new test a few words on why the existing evidence misses it;
 a legacy spec keeps contract → test name → file → level → status); §11
 Open questions (a spec with open questions is still `draft`); §12 Changelog.
 In a spec of the earlier form the contract slugs in §4 are what `spec-lint.py`
@@ -1564,7 +1635,8 @@ keeps that link until it has a risk table. When any spec uses the form, the run
 prints `contracts by kind:` with counts.
 
 **Drafts are shape-checked, not coverage-checked.** A draft turns `active` in
-the change that lands its RED tests (test-first COMMIT), so a spec in
+the change that lands the first evidence its contracts declare (test-first
+COMMIT), so a spec in
 authoring never reports uncovered — and the headline names every draft it
 left out of coverage rather than staying silent about the exclusion. A draft
 whose slugs the tests already carry, with no live spec declaring them, earns
@@ -1606,7 +1678,8 @@ template's own lines, so the form never counts as the plan):
   `not applicable — <reason>`; a template label with nothing after it is
   neither.
 - Every §1 line cites what was read or reads `none — <reason>`.
-- Every §9 increment names spec contracts, RED tests, a rollback and
+- Every §9 increment names spec contracts, the RED tests it writes (or
+  `none — <why>`), a rollback and
   `Depends on:`; a row that depends on a later row, on itself, or on a row
   that does not exist FAILs — that is the shape an orchestrator misreads as
   independence and spawns in parallel.

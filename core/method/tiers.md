@@ -40,25 +40,24 @@ normal and cheap.
 |------|------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
 | **T0** | a question: nothing changes                                    | Resolve minimal nodes, read, answer with citations. No spawn. Compact delivery (`protocol.deliver`). |
 | **T1** | a trivial edit with **no behavior, contract, or spec surface**: typo, comment, doc wording, formatting | The session edits directly, the one in-session authoring exception. One focused gate. Compact delivery with a one-line canonize self-record. |
-| **T2** | a contained change (bounded, local, reversible) reached by either lane: the *covered lane*, already authorized by an active spec contract and plan line; or the *contained lane*, small enough that a regression test plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set. One implementer, briefed with the contract text (covered lane) or the defect and its reproduction (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split tester/implementer. The reviewer stays independent. Close-out spawn (`protocol.canonize`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
+| **T2** | a contained change (bounded, local, reversible) reached by either lane: the *covered lane*, already authorized by an active spec contract and plan line; or the *contained lane*, small enough that a reproduction seen failing plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set. One implementer, briefed with the contract text (covered lane) or the defect and its reproduction (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split tester/implementer. The reviewer stays independent. Close-out spawn (`protocol.canonize`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
 | **T3** | anything that creates or changes behavior at a scale the contained lane cannot hold, or changes architecture, contracts, dependencies, or is ambiguous, **and anything no other row clearly covers** | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All doing delegated to clean-context specialists. |
 
-**The merged path** (`tiers.execution-paths`): one implementer sees its
-tests fail for the right reason, then writes the code; its hand-back
-records both runs. It takes a low-band increment off trust paths at any
-tier (`delegation.effort-scale`) and a contained-lane defect fix, whose
-reproduction test stays; each spec'd increment's §10 `bug` row owes a tester.
+**The merged path** (`tiers.execution-paths`), where a test is owed: one
+implementer sees it fail for the right reason, then writes the code; its
+hand-back records both runs. It takes a low-band increment off trust paths
+at any tier (`delegation.effort-scale`) and a contained-lane defect fix;
+each spec'd increment's §10 `bug` row owes a tester.
 
 ## T2's contained lane — a small change no spec covers
 
 Most maintenance is a small fix to code with no spec. Routing it all
 to T3 buys a specify and a grill pass for three lines, so often that the
 funnel stops being believed. The contained lane is the proportional
-answer: the authorization for a small change is **the failing test
-that pins the new behavior** plus **a recorded why**, not a spec
-document. A declarative edit with nothing a test could get wrong
-(a selector, a pipeline stage, a flag) swaps the test for the recorded
-run that shows it working (`test-first.proportionate-checks`).
+answer: the authorization for a small change is **a reproduction seen
+failing before the fix** plus **a recorded why**, not a spec document:
+an existing check, a recorded run, or a test where
+`test-first.proportionate-checks` owes one.
 
 A change enters the contained lane only when all of these hold:
 
@@ -79,8 +78,8 @@ What the lane produces, and what it does not:
 
 | Produced                                                             | Not produced                          |
 |----------------------------------------------------------------------|---------------------------------------|
-| A regression test written **before** the fix, naming the behavior — the executable record of the contract, and the §3.4 obligation in full; for a declarative edit with nothing to get wrong, the recorded run that shows it working | A spec document, its §0 sign-offs, or a `specify` pass |
-| A **why-record** at close-out: what was wrong, why this fix, which test pins it — an ADR when a real choice was made among options, otherwise the plant `changelog.md` entry (`protocol.canonize`) | A grill refutation spawn, an architect pass, a devil's-advocate pass |
+| A reproduction seen failing **before** the fix and passing after — the §3.4 obligation in full | A spec document, its §0 sign-offs, or a `specify` pass |
+| A **why-record** at close-out: what was wrong, why this fix, which evidence pins it — an ADR when a real choice was made among options, otherwise the plant `changelog.md` entry (`protocol.canonize`) | A grill refutation spawn, an architect pass, a devil's-advocate pass |
 | A `grill.md` line added on entry — bookkeeping, so the plan-of-record stays a record of what happened | A full `grill` pass |
 | The independent reviewer audit and the gates the change's blast radius earns (`protocol.verify`) | Any discount on verification — depth follows blast radius, never the lane |
 

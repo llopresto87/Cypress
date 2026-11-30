@@ -394,7 +394,9 @@ extra = (inc(9, "RED vault", "SPEC-0001/VAULT", "tests/test_vault.sh", "vault.ca
          + inc(12, "reproduce and fix the empty-input crash", "none — contained lane (tiers.contained-lane)",
                "tests/test_parse.sh` and `app/parse.py", "parse.empty_input_regression", "low", "RED and GREEN", "none")
          + inc(13, "reproduce and fix the stale lock", "none — contained lane (tiers.contained-lane)",
-               "tests/test_lock.sh` and `app/vault/lock.py", "lock.stale_regression", "low", "RED and GREEN", "none"))
+               "tests/test_lock.sh` and `app/vault/lock.py", "lock.stale_regression", "low", "RED and GREEN", "none")
+         + inc(14, "flip the stateful cache flag", "SPEC-0001/CACHE_FLAG", "app/cache.py",
+               "none — run contract; proved by `make check`", "medium", "GREEN", "none"))
 assert "### Increment 8" in t
 open(sys.argv[2], "w").write(t.replace("## 15. Changelog", extra + "## 15. Changelog"))
 PY
@@ -458,6 +460,13 @@ got="$(mg 11 implementer merged 8)"
   || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "moved band: $got"; x574=1; }
 cp "$T/economy.bak" "$EN"
 [[ $x574 == 0 ]] && ok "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE: the band is the effort-scale node's line; moving it there moves the brief"
+# X749 (SPEC-0008): an increment that cites no §10 test owes no tester, whatever
+# its label or wording; the merged brief sends it to a GREEN brief instead
+x749=0; got="$(mg 12 implementer merged 14)"
+[[ "${got%%|*}" == 2 ]] && grep -q "increments 14 cite no §10 test; brief the GREEN with --kind increment" <<<"$got" \
+  && ! grep -q "owe.* a tester RED spawn" <<<"$got" \
+  || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "above band, stateful, no test: $got"; x749=1; }
+[[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
 x575=0; got="$(mg 12 tester red 1 --label low)"
 [[ "${got%%|*}" == 0 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths)" <<<"$got" \
   || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "eligible: $got"; x575=1; }

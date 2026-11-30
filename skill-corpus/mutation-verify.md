@@ -158,8 +158,12 @@ concluding the suite has a gap:
 - **The gate's subject set was empty.** A glob that matched nothing passes
   every mutation ever made.
 
-Only after all of these are excluded is a survivor a genuine coverage gap — and
-then it is a RED waiting to be written, under `protocols/test-first.md`.
+Only after all of these are excluded is a survivor a candidate coverage gap,
+and it is classified before anything is written
+(`core/method/mutation-economy.md`, `delegation.mutation-at-end`): only
+a reachable violation that matters earns protection, and that protection is the
+cheapest that covers it, the existing check corrected or extended first, a new
+test only when nothing cheaper does (`protocols/test-first.md`).
 
 ## Reporting
 

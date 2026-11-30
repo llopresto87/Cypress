@@ -39,12 +39,13 @@ rc=0; out="$(C "$P" --unit u 2>&1)" || rc=$?
 [[ $rc -eq 0 ]] && grep -q ' 0 committed' <<<"$out" \
   && ok "X508 CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE: an unrelated commit lands nothing" \
   || bad "X508 CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE (unrelated)" "rc $rc: $out"
-for s in ALPHA BETA GAMMA DELTA; do G "$P" commit -q --allow-empty -m "feat(core): $s — implements SPEC-0001"; done
+for s in ALPHA BETA GAMMA; do G "$P" commit -q --allow-empty -m "feat(core): $s — implements SPEC-0001"; done
+G "$P" commit -q --allow-empty -m "fix(core): DELTA — fixes SPEC-0001"   # a bug fixed through the check that exposed it
 rc=0; out="$(C "$P" --unit u 2>&1)" || rc=$?
 [[ $rc -eq 0 ]] && ! grep -q '^ready RED\|^ready GREEN' <<<"$out" \
   && grep -q ' 7 committed' <<<"$out" && grep -qx 'landed (inferred from commit subjects): increment(s) 1, 2, 3, 4, 5, 6, 8' <<<"$out" \
   && grep -qx 'landed: unknown (no commit names its contracts) — increment(s) 7' <<<"$out" \
-  && ok "X508 CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE: commits in the existing format land their increments; one with no contract is unknown" \
+  && ok "X508 CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE: commits in the existing format (implements, and fixes for a bug a check exposed) land their increments; one with no contract is unknown" \
   || bad "X508 CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE (empty)" "rc $rc: $out"
 
 # X509 CYCLE_DRIVER_NAMES_THE_HOLD_CONDITION and X513 CYCLE_DRIVER_RECORDS_ATOMICALLY

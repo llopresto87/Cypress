@@ -779,13 +779,15 @@ def main() -> int:
                 owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path)
             except (OSError, ValueError, ImportError) as e:
                 raise SystemExit(f"brief: --kind merged cannot read the plan {a.plan}: {e}")
+            # an increment that cites no §10 test owes no test, so no tester, whatever
+            # its label, path or wording (test-first.proportionate-checks)
+            if not cites:
+                raise SystemExit(f"brief: increments {a.increments} cite no §10 test; brief the GREEN "
+                                 f"with --kind increment")
             if owed:
                 s = "s" if "," in a.increments else ""
                 raise SystemExit(f"brief: increment{s} {a.increments} owe{'' if s else 's'} a tester RED spawn: "
                                  f"{'; '.join(owed)}; compose --role tester (delegation.effort-scale)")
-            if not cites:
-                raise SystemExit(f"brief: increments {a.increments} cite no §10 test; brief the GREEN "
-                                 f"with --kind increment")
             merged = [int(x) for x in a.increments.split(",") if x.strip()]
             if not a.effort:
                 a.effort = derive_effort(a.role, "increment", a.label or hardest, False, []) \
