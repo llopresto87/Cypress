@@ -18,6 +18,12 @@ not carry it ('any' for every role). Adding either is one row.
     delivery_rules.py --tree ROOT    check the seed's method surface (agents/,
                                      protocols/, skills/, core/, templates/)
                                      for a retired sentence; exit 1 on one.
+    delivery_rules.py --scan ROOT    check every Markdown file under ROOT (a
+                                     plant's docs/graph/, its own nodes
+                                     included) for a retired sentence, so a
+                                     plant converting to the current doctrine
+                                     finds the old rule wherever it restated
+                                     it; exit 1 on one.
 
 The seed (tests/test-delivery-rules.sh) and a plant (install.sh --check) read
 the same tables, so a plant that recomposes or edits an agent is held to them
@@ -184,19 +190,22 @@ def check_dir(agents_dir):
     return out
 
 
-def check_tree(root):
-    """Findings (strings) for retired sentences in the seed's method surface."""
+def check_tree(root, tops=METHOD_SURFACE, markdown_only=False):
+    """Findings (strings) for retired sentences under ROOT's TOPS: the seed's
+    method surface by default, or every Markdown file (--scan: tops=(".",))."""
     out = []
-    for top in METHOD_SURFACE:
+    for top in tops:
         for dirpath, dirnames, filenames in os.walk(os.path.join(root, top)):
             dirnames.sort()
             for fname in sorted(filenames):
+                if markdown_only and not fname.endswith(".md"):
+                    continue
                 path = os.path.join(dirpath, fname)
                 try:
                     text = _fold(open(path, encoding="utf-8").read())
                 except (UnicodeDecodeError, OSError):
                     continue
-                rel = os.path.relpath(path, root)
+                rel = os.path.normpath(os.path.relpath(path, root))
                 out += [f"{rel}: carries the retired sentence '{sentence}' ({why})"
                         for sentence, why, _roles in FORBIDDEN if _fold(sentence) in text]
     return out
@@ -205,6 +214,8 @@ def check_tree(root):
 def main(argv):
     if len(argv) == 3 and argv[1] == "--tree":
         found = check_tree(argv[2])
+    elif len(argv) == 3 and argv[1] == "--scan":
+        found = check_tree(argv[2], tops=(".",), markdown_only=True)
     elif len(argv) != 2 or argv[1] in ("-h", "--help"):
         print(__doc__)
         return 0 if len(argv) == 2 else 2

@@ -74,7 +74,10 @@ Currently populated:
 
 - Flat, by the kind of work:
   - Test-first and verification: `deploy-gated-red-green`,
-    `mutation-verify`, `prove-red-after-green`.
+    `mutation-verify`, `prove-red-after-green`, `evidence-first-conversion`
+    (seed-authored by the owner's decision of 2026-11-30: the one-time
+    conversion of a plant grown before 8.7.0, proposed by the graft's
+    evidence-first migration).
   - Sessions and continuity: `pre-compaction-session-save`.
   - Migration and legacy recovery: `framework-version-migration`,
     `vendor-dependency-from-dead-registry`.

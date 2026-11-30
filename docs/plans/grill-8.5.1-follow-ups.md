@@ -402,6 +402,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 24
 
+### Increment 26: Evidence-first conversion for plants grown before 8.7.0
+- Spec contracts: SPEC-0005/FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE
+- Files touched: `skill-corpus/evidence-first-conversion.md` (new), `skill-corpus/README.md`, `protocols/graft.md`, `tools/delivery_rules.py`, `tests/test-delivery-rules.sh`, `docs/specs/SPEC-0005-cycle-economy.md`
+- Tests to write (RED): X911 extended with `--scan` over a plant tree (SPEC-0005 §10), seen red against the tool with no `--scan` arm
+- Behavior added: the owner decided on 2026-11-30 that a plant grown before 8.7.0 is converted to evidence-first as part of its growth, only where its base needs it: the graft's evidence-first migration (pre-8.7.0 → 8.7.0) lists the plant pages that still carry the retired rule and proposes the conversion skill, which the owner starts; a plant at 8.7.0 or later owes nothing
+- Gate: `bash tests/test-delivery-rules.sh`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 25
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -435,3 +446,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-11: plan opened as the record of point release 8.5.1, built on the published 8.5.0. Increments 1 to 18 are carried from the 8.5.0 plan; increments 19 to 23 are the owner's five follow-ups. `tests/run.sh` `ACTIVE_PLAN` moves here.
 - 2026-11-11: increment 24 appended for a harvest from a grown plant: the owner decided that the plant's stack readers ship in the seed's source index. The harvest's prose and corpus fold-backs carry no spec contract and are not increments here.
 - 2026-11-30: increment 25 appended for the owner's instruction of 2026-11-30 that evidence authorizes a change and the default is no new test (ADR-0035). It changes the doctrine the seed ships into a plant; the seed's own gate changes only where a shipped node or tool moved and its existing check followed.
+- 2026-11-30: increment 26 appended for point release 8.7.1: the evidence-first conversion for plants grown before 8.7.0, proposed by the graft only where the base needs it.

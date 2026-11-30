@@ -2428,6 +2428,14 @@ or deleting a harness entry is the steward's numbered decision, by name
 fast-forward, and the session-record form is an expected new file
 under `plans/`.
 
+**Evidence-first migration** (only when the plant's base is older than 8.7.0):
+run `<seed>/tools/delivery_rules.py --scan <plant>/docs/graph`, list in the
+graft record the plant pages that still carry the retired test-first rule, and
+propose the conversion, `skill-corpus/evidence-first-conversion`, placed with
+`install.sh <host> --expertise`. The owner starts it as its own unit of work,
+because a graft leaves every test in place. A plant at 8.7.0 or later owes
+nothing, and no later graft repeats it.
+
 **Spec shape migration to the kinds form (8.5.0).** The earlier form reads
 each contract as one a test checks, linked by its §10 row and its name in
 test code. The kinds form adds a `Check:` line per contract (`test`, `run`,
