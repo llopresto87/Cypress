@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.25 (three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.26 (design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -524,15 +524,18 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **When:** `brief.py` composes a brief with `--kind` (and `--label` for a
   `by label` row), with `--security-path`, or with neither
 - **Then:** stderr carries `effort: <value> (<reason>)`: a reviewer `recheck`
-  is low, an implementer `increment` is low by default and medium when
-  labelled hard (never above medium), so one labelled medium-hard, medium
+  is low and a `recheck-wide` medium (high on trust-path files), an
+  implementer `increment` and `fix` are low by default and medium when
+  labelled medium-hard or hard (never above medium), so one labelled medium
   or medium-low or unlabelled is low, a tester `red`
-  labelled hard is high, an implementer `flow`, `trust` and `fix` are low, an
+  labelled hard is high, an implementer `flow` and `trust` are medium, an
   architect `ruling` is medium, a `--security-path` brief is high, other than a
-  tester's `findings` (RED for a security pass's findings), which is medium, a
+  tester's `findings` (RED for a security pass's findings), which is medium,
+  and an implementer's, which stays at its medium cap, a
   `first` review of trust-path files is high, and no kind gives the
-  definition's default; of several kinds, `fix`, `mechanical` or `amend`
-  wins, so an implementer `trust,fix` is low and a tester `red-trust,amend` is low; the spawn log records the same value
+  definition's default; of several kinds an implementer's `trust` wins, so
+  `trust,fix` is medium, and otherwise `fix`, `mechanical` or `amend`
+  wins, so a tester `red-trust,amend` is low; the spawn log records the same value
 - **And:** a kind the role has no row for is refused (exit 2) naming the
   role's kinds
 - **And:** `delegation.ruling-amendment` gives a ruling pass's test
@@ -1355,7 +1358,10 @@ prints `landed: unknown (no commit names its contracts) — increment(s) N`. It
 never spawns, and it decides no tier, ruling or acceptance. Invocation:
 `cycle.py --unit UNIT [--plan P]`; `cycle.py record-red N --unit UNIT --file
 PATH... --test ID... [--ruling RID]` or `record-red N --unit UNIT --wrong
-REASON`; `cycle.py record-tip --unit UNIT [--not-run ID]... [--fail N ID]...`.
+REASON`; `cycle.py record-tip --unit UNIT [--not-run ID]... [--fail N ID]...`;
+`cycle.py record-design N [N ...] --unit UNIT --evidence REF [--challenge REF]
+[--resolution REF]`; `cycle.py record-review N --unit UNIT --spawn ID
+--revision HASH --verdict accepted|blocked [--cause ORIGIN:KEY]...`.
 The report goes to stdout, a refusal to stderr. What the lead does next: spawns
 each ready batch through `brief.py`; on a mismatch, re-briefs the GREEN from the
 recorded RED; on `ruling pass: owed`, spawns the architect once the cycle's
@@ -1451,6 +1457,110 @@ GREEN wave has handed back.
 - **When:** `python3 docs/graph/cycle.py --unit u` runs from the plant root
 - **Then:** it loads the placed `docs/graph/grill-lint.py` and prints the
   report; `manifest.json` names `tools/cycle.py` and `install.sh` places it
+
+### Design readiness (added 2026-12-01)
+
+The owner decided on 2026-12-01 that a plan may set a readiness floor
+(`specify.implementation-readiness`): from the increment its §0 names in
+`Design readiness: from N`, a RED or GREEN increment is ready only once the
+session has recorded its reconciled design, and an independent review's outcome
+is recorded against the revision it read. A plan without the line is not
+governed, so a plant grown before 8.8.0 behaves as before until its next
+planning pass adds it. The batch record gains the lines `design N <sha256>
+<evidence>`, `challenge N <ref>`, `resolution N <ref>`, `resolved N <spawn>`
+and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
+`delegation.green-self-test` gives every record line.
+
+### Contract: CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a plan whose §0 carries `Design readiness: from 1`, an increment
+  with a `Design:` line and no recorded design, and one with no `Design:` line
+- **When:** `cycle.py --unit u` runs
+- **Then:** each prints `held: increment N — design readiness: <reason>`
+  (`no reconciled design recorded`, or ``name `Design: routine — basis` or
+  `consequential — basis` in §9``), is in no ready line, and the last line is
+  `ruling pass: not owed — no unruled question entry; increment(s) <N, ...>
+  held for design readiness (record-design)` when nothing else holds
+- **And:** the same plan without the `Design readiness` line holds nothing for
+  design
+
+### Contract: CYCLE_DRIVER_RECORDS_DESIGN_READINESS
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** governed increments, one `Design: consequential` and one
+  `Design: routine`
+- **When:** `cycle.py record-design N [N ...] --unit u --evidence REF
+  [--challenge REF]` runs
+- **Then:** the record holds `design N <sha256> <evidence>` per increment, the
+  hash taken over the §9 row, the plan's §4, §6, §8 and §11 and the cited spec
+  contracts, and `challenge N <ref>` when one was given; the increments are
+  ready
+- **And:** a consequential design without `--challenge` is refused (exit 2)
+  and writes nothing; an increment labelled medium-hard or hard, or citing a
+  spec with `Trust path: yes`, is refused unless its row says `consequential`
+
+### Contract: CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a recorded design
+- **When:** the cited spec's `Check: run` line gains its result, an acceptance
+  criterion is ticked, and then the text of one cited contract changes
+- **Then:** the result and the tick keep the increment ready; the changed
+  contract prints `held: increment N — design readiness: approved design is
+  stale; reconcile affected changes and record-design again` for its increment
+  alone, and the increments that do not cite it stay ready
+- **And:** `record-design` run again replaces the increment's design line and
+  makes it ready
+
+### Contract: CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a review spawn logged by `brief.py --revision HASH` for a governed
+  increment
+- **When:** `cycle.py record-review N --unit u --spawn ID --revision HASH
+  --verdict accepted|blocked [--cause ORIGIN:KEY]...` runs
+- **Then:** the record holds `review N <spawn> <role> <revision> <verdict>
+  [<cause>...]` and the report prints, per role, `review outcomes (<role>):
+  <a>/<n> recorded first passes accepted; <b> blocking pass(es) among <m>
+  recorded; unrecorded not counted`
+- **And:** a spawn the log does not show briefed for that increment, unit and
+  revision is refused (exit 2) with `cycle: <spawn>: no matching independent
+  review brief for increment N, this unit and revision`; a blocked verdict
+  without a cause, or a cause on an accepted one, is refused
+
+### Contract: CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed increment whose recorded reviews block on the same
+  cause at two revisions, or on one cause of an upstream origin
+  (requirement, design, specialist, context, plan, capability)
+- **When:** `cycle.py --unit u` runs, and `record-design` runs for it
+- **Then:** the increment prints `held: increment N — design readiness: reopen
+  causal decision: <cause> (<spawn>)`; `record-design` without `--resolution`
+  is refused (exit 2), and with it records `resolution N <ref>` and `resolved N
+  <spawn>` per blocking review, which releases the hold
+- **And:** a malformed design or review line in the record is refused as
+  CYCLE_DRIVER_REFUSES_MALFORMED_INPUT refuses any other
+
+### Contract: BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed plan
+- **When:** `brief.py` composes an implementer or tester brief with
+  `--increments` and `--unit`
+- **Then:** an increment `cycle.py` holds for design readiness refuses the brief
+  (exit 2, `brief: design readiness refused: increment N: <reason>`); a ready
+  one composes, carries `## Reconciled design basis` with one line per
+  increment naming its class, design hash, basis, evidence and challenge, and
+  an implementer's effort for consequential work is `medium (consequential
+  design; capped at medium)`
+- **And:** a brief naming no increment, such as a contained-lane defect or a
+  mechanical fix, is not plan work and composes as before
+
+### Contract: BRIEF_RECORDS_THE_REVIEWED_REVISION
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed plan
+- **When:** `brief.py --role reviewer|security --increments N --unit U
+  --revision HASH` composes a review brief
+- **Then:** the brief names the exact revision, and its spawn-log line carries
+  `review_revision`, `unit` and `increments`, which `record-review` checks
+- **And:** `--revision` with another role, without increments, or that is not
+  40 or 64 hex is refused (exit 2)
 
 ## 5. Non-functional requirements
 
@@ -2996,6 +3106,21 @@ who judges it.)
       knowledge collection outside `docs/graph/`.
       Contracts: maps to REGISTRATION_POINTER, HOOK_REACH, KNOWLEDGE_PATHS
 
+### Design readiness (added 2026-12-01)
+
+- [x] **AC-35.** From a plan's readiness floor, no RED or GREEN increment is
+      briefed before its reconciled design is recorded, a design change holds
+      only the increments it touches, and a review outcome recorded against a
+      revision it was not briefed on is refused; a plan without the floor, and
+      work that names no increment, behave as before.
+      Contracts: maps to CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN,
+      CYCLE_DRIVER_RECORDS_DESIGN_READINESS,
+      CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES,
+      CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES,
+      CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE,
+      BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT,
+      BRIEF_RECORDS_THE_REVIEWED_REVISION
+
 ## 10. Test mapping
 
 (Owned by `tester`. Drafted 2026-09-26 by `tester` before any case existed,
@@ -3136,6 +3261,13 @@ gives.
 | CYCLE_DRIVER_IS_DETERMINISTIC_AND_READ_ONLY | X512 two runs give byte-identical output and leave the tree and git status unchanged; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RECORDS_ATOMICALLY | X513 `record-red` and `record-tip` write the lines `tests/fixtures/cycle/record.out` holds; a re-record with other hashes is refused without `--ruling` and keeps `ruled` lines with it; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT | X514 the placed `docs/graph/cycle.py` runs from a fresh install with a spawn log `brief.py` wrote; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN | X968 from the floor an increment with no recorded design and one with no `Design:` line are held and named, the ruling-pass line names them, and the plan without the floor holds nothing; killed a mutant that never holds | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_RECORDS_DESIGN_READINESS | X969 `record-design` writes the design and challenge lines; a consequential design without a challenge is refused and writes nothing; killed a mutant without the challenge check | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES | X970 a run result and a ticked criterion keep the design; a changed contract holds its increment alone until recorded again; killed a mutant that hashes ticks | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES | X971 `record-review` writes the review line of a logged review brief and the report counts first passes; another revision is refused with its line; killed a mutant without the log check | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE | X972 a cause at a second revision holds the increment and `record-design` refuses without `--resolution`; a cause on an accepted review is malformed; killed a mutant that ignores recurrence | tests/test-cycle.sh | integration (installed plant) | green |
+| BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT | X973 a held increment refuses the implementer brief; a ready one carries its design basis at medium; a brief naming no increment composes; killed a mutant that governs nothing | tests/test-cycle.sh | integration (installed plant) | green |
+| BRIEF_RECORDS_THE_REVIEWED_REVISION | X974 the review brief logs revision, unit and increments; another role and a malformed revision are refused; killed a mutant that logs no revision | tests/test-cycle.sh | integration (installed plant) | green |
 | REVIEW_BRIEF_NAMES_THE_SECURITY_PASS | X503 a review naming `app/trusted/session.py` with `app/trusted/gate.py` uncommitted prints both; a review of `app/ui/page.py` prints nothing; `--log` blocks until a security spawn follows; seen red first | tests/test-brief.sh | fixture | green |
 | IMPLEMENTER_WRITES_A_DESIGN_NOTE | (none) the `IMPLEMENTER_WRITES_A_DESIGN_NOTE` row of seed-lint's `TEXT_RULES`; red id: `IMPLEMENTER_WRITES_A_DESIGN_NOTE: agents/02-implementer.md does not hold 'restart of the component that holds state'`; seen red first | tests/seed-lint.py | real-tree | green |
 | RED_TEST_HOLDS_ITS_EVIDENCE | (none) the `RED_TEST_HOLDS_ITS_EVIDENCE` row of seed-lint's `TEXT_RULES`; red id: `RED_TEST_HOLDS_ITS_EVIDENCE: skills/test-first/SKILL.md does not hold 'again after rebuilding the component that holds the state'`; seen red first | tests/seed-lint.py | real-tree | green |
@@ -3859,3 +3991,18 @@ kept outside the seed.
   holds them since ADR-0006's amendment of 2026-11-30, with their §10 row.
   Recorded in §11 that four §6 finding fragments no longer match seed-lint's
   text. No existing contract changed; no behavior changed.
+- 2026-12-01 — version 0.26, by the owner's decision of 2026-12-01 to take
+  first-pass correctness into the seed for 8.8.0. Added the "Design readiness"
+  block of §4 (CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN,
+  CYCLE_DRIVER_RECORDS_DESIGN_READINESS,
+  CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES,
+  CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES, CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE,
+  BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT, BRIEF_RECORDS_THE_REVIEWED_REVISION;
+  X968 to X974, each shown by a mutant it alone or with its neighbours kills),
+  AC-35 and their §10 rows. Amended BRIEF_DERIVES_THE_SPAWN_EFFORT: the owner
+  decided the same day that the low implementer default of 2026-11-10 no longer
+  covers consequential work, so `flow` and `trust` are medium, `increment` and
+  `fix` are medium when labelled medium-hard or hard, `trust` wins over `fix`,
+  a reviewer `recheck-wide` is medium, and a security-path implementer stays at
+  medium; X502 and X517's golden hashes for the four changed rows moved with it.
+

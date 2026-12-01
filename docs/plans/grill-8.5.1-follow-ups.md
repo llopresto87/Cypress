@@ -424,6 +424,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 26
 
+### Increment 28: First-pass correctness: design readiness, self-review and review outcomes
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN, SPEC-0005/CYCLE_DRIVER_RECORDS_DESIGN_READINESS, SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES, SPEC-0005/CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES, SPEC-0005/CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE, SPEC-0005/BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT, SPEC-0005/BRIEF_RECORDS_THE_REVIEWED_REVISION, SPEC-0005/BRIEF_DERIVES_THE_SPAWN_EFFORT
+- Files touched: `tools/cycle.py`, `tools/brief.py`, `tools/delivery_rules.py`, `protocols/{specify,specify-joint-pass,grill,recover,test-first}.md`, `agents/{00-orchestrator,01-architect,02-implementer,03-reviewer,05-security}.md`, `core/method/{engineering-posture,delegation-cycle-economy,delegation-model-classes}.md`, `templates/{grill,spec}.template.md`, `templates/prompts/handback-payload.md`, `tests/{test-cycle,test-brief,test-delivery-rules}.sh`, `tests/fixtures/brief-class/before.sha256`, `docs/specs/SPEC-0005-cycle-economy.md`, `DOCUMENTATION.md`, `documentation/{protocols-reference,skills-and-templates-reference}.md`
+- Tests to write (RED): X968 to X974 in `tests/test-cycle.sh`, each shown by a mutant of `cycle.py` or `brief.py` it kills; X502 and X517's expectations move with the owner's effort decision
+- Behavior added: the owner decided on 2026-12-01 to take first-pass correctness into the seed from an outside patch, reworked to the seed's own homes. A plan with a readiness floor holds each RED and GREEN increment until its reconciled design is recorded; review outcomes are recorded against the revision reviewed, and a recurring or upstream cause reopens its decision; the implementer reviews its own diff against the reviewer's checklist before handback; implementer effort is medium for consequential work
+- Gate: `python3 tests/seed-lint.py`, `python3 templates/knowledge-graph/spec-lint.py --specs docs/specs --root . --uncovered-budget 1 --comment-only-budget 20`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: hard
+- Phase: GREEN
+- Depends on: increment 27
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -459,3 +470,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-30: increment 25 appended for the owner's instruction of 2026-11-30 that evidence authorizes a change and the default is no new test (ADR-0035). It changes the doctrine the seed ships into a plant; the seed's own gate changes only where a shipped node or tool moved and its existing check followed.
 - 2026-11-30: increment 26 appended for point release 8.7.1: the evidence-first conversion for plants grown before 8.7.0, proposed by the graft only where the base needs it.
 - 2026-11-30: increment 27 appended: the seed's own suite converted with the evidence-first conversion skill, by the owner's two confirmed lists, and the spec debt it found paid as eight back-written specs (SPEC-0012 to SPEC-0014, SPEC-0016 to SPEC-0018, SPEC-0023, SPEC-0026).
+- 2026-12-01: increment 28 appended: first-pass correctness (design readiness, implementer self-review, review outcomes, implementer effort for consequential work), by the owner's decision of 2026-12-01.

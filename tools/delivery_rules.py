@@ -49,6 +49,9 @@ MUST_REACH = [
     ("test-first.proportionate-checks",
      "The default is no new test.",
      ("architect", "tester", "reviewer", "implementer")),
+    ("engineering-posture.integration-over-patching",
+     "The implementer owns correctness before independent review.",
+     ("architect", "implementer", "reviewer")),
 ]
 # The owner decided on 2026-11-11 that the sentences the 8.5.0 rule replaced
 # leave every composed prompt. (retired sentence, why it was retired, the roles

@@ -9,6 +9,7 @@ title: specify joint pass — one specify-and-grill pass, held to a design latit
 owns:
   - specify.joint-pass
   - specify.design-latitude
+  - specify.implementation-readiness
 requires:
 peers:
   - protocol.specify
@@ -66,8 +67,8 @@ The table is the spawn order (`delegation.sequencing`), as in
 | 1 | `product` | spec §3 | 0 | the scouts |
 | 2 | `architect` | spec §4 to §8; plan §5 synthesis, §6 to §9 with effort labels, phases and the batch plan | 1, the scouts | — |
 | 3 | `product` (spec §9) ∥ `tester` (spec §10 rows, testability; plan §10) ∥ `security` where the surface is sensitive (spec §5, §7; plan §11) ∥ `reliability` (plan §11) | as named | 2 | each other |
-| 4 | `devils-advocate` for `one-way` and `expensive` decisions and the top risk | beside the plan's §6 and §11 | 3 | — |
-| 5 | session | spec §11, §12 and sign-offs; plan §12 to §15 | 4 | — |
+| 4 | `devils-advocate` for `one-way` and `expensive` decisions and the top risk | beside the plan's §6 and §11, and the challenge of the load-bearing design assumptions and the reachable failure paths (`specify.implementation-readiness`) | 3 | — |
+| 5 | session | spec §11, §12 and sign-offs; plan §12 to §15; the contributions reconciled (`specify.implementation-readiness`) | 4 | — |
 
 Section ownership does not change: each section has the owner
 `specify.flow` or `grill.flow` gives it. A testability failure in step 3
@@ -76,6 +77,41 @@ goes to a fresh architect spawn as a `protocol.recover` attempt, as it does in
 tables in `specify.flow` and `grill.flow` still apply. The effort labels
 and phases step 2 writes are `delegation.effort-scale`
 (`docs/graph/method/delegation-cycle-economy.md`).
+
+## Implementation readiness (`specify.implementation-readiness`)
+
+Before the spec is signed and the plan is pressed, the specialists'
+constraints are reconciled into what owns them: the contracts, the design, the
+plan and the evidence. The architect traces each consequential path, normal and
+adverse, through the callers that actually reach it, the authority over its
+state, its effects and its recovery, and names the invariant, where it is
+enforced and which work owns it. Someone other than the author then challenges
+the consequential mechanisms and assumptions before any work is dispatched.
+That is the existing press or another competent non-author, never an extra
+spawn added for the purpose. A refutation goes back to the decision that owns
+it, and only the approvals it changes are taken again. Work that depends on an
+open consequential question waits; the rest goes on. Contained, deterministic
+work needs only its cause, its boundary and its evidence.
+
+A new plan carries `Design readiness: from 1` in its §0. An existing plan
+adds `Design readiness: from N` at its next planning pass, where N is the first
+new or reopened increment. From N, every RED and GREEN row of §9 carries
+`Design: routine — <basis>` or `Design: consequential — <basis>`, the basis
+naming the decisions, paths and evidence it rests on. An increment labelled
+medium-hard or hard, one on a trust path and concurrent work are
+consequential; the rest are classified by how uncertain they are and what a
+mistake would cost.
+
+At the press the session records the reconciled design:
+`cycle.py record-design N [N ...] --unit U --evidence REF [--challenge REF]`,
+with `--challenge` required for consequential work. The record binds the
+decision to a fingerprint of the row, the plan's shared design sections and the
+spec contracts it cites. When any of those changes, `cycle.py` and `brief.py`
+hold the dependent work until the decision is recorded again. Ticking an
+acceptance criterion, a run's result or a status change is progress, not a
+design change, and does not invalidate it. The fingerprint records that a
+judgment was made, not that it is right. No new gate, approval stage or test
+is owed by this rule.
 
 ## Neighbours
 

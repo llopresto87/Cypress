@@ -116,17 +116,17 @@ from the table above, and to `medium` where the table has no row
 [--label LABEL]` prints and logs `effort: <value> (<reason>)` from the first
 match, and the caller passes that value on the spawn: (1) `security`,
 `--security-path` (other than a tester's `findings`), a harvest's faithful-import
-review, diagnosing a red gate: `high`; (2) the row below (`by label`: the hardest increment label of
+review, diagnosing a red gate: `high` (implementer capped at medium); (2) the row below (`by label`: the hardest increment label of
 `delegation.effort-scale`, low or medium-low → low, medium → medium,
 medium-hard or hard → high; a `first` review of trust-claimed files reads
-`first-trust`; `at most` caps it); (3) the definition's default. The implementer caps at medium (owner, 2026-11-09): replays of a new flow's GREEN graded higher with each step up in effort, high only marginally above medium at half again the cost, and fix sets graded alike at low and medium, low at half the cost. A whole-increment GREEN defaults to low (measured on 2026-11-09): a replay of a whole increment at low cost about a third less than at medium and graded no worse, while a single feature built alone graded lower at low. Implementation runs at low (owner, 2026-11-10): every implementer kind is low and only an increment labelled hard is medium, because the review, the high-effort security pass and the findings tester are the quality net for low-effort implementation. Where several kinds fit, `fix`, `mechanical` and `amend` win over `trust` and `red-trust` (`--kind trust,fix` reads low).
+`first-trust`; `at most` caps it); (3) the definition's default. The implementer caps at medium (owner, 2026-11-09): replays found high only marginally better at half again the cost, low fixes graded alike at half the cost, and low whole increments graded no worse at about a third less cost; single features graded lower at low. The owner decided on 2026-12-01 to supersede the 2026-11-10 low-effort default for consequential work. Low is for settled work and local fixes; consequential designs, flows, trust and harder increments use medium rather than relying on downstream review. `trust` wins over implementer `fix`; otherwise `fix`, `mechanical` and `amend` win over other kinds. Recheck-wide covers invalidated assumptions (high on trust paths); use existing high-effort design and adversarial passes. Compare total cost before further tuning.
 
 | Role | Kind | Effort |
 |---|---|---|
-| implementer | `increment`: an increment batch | low; medium when labelled hard |
-| implementer | `flow`: a new user-facing feature, flow or stateful contract, unlabelled | low |
-| implementer | `trust`: new code on a trust surface | low |
-| implementer | `fix`: a contained change or a review-fix set | low |
+| implementer | `increment`: an increment batch | low; medium when labelled medium-hard or hard |
+| implementer | `flow`: a new user-facing feature, flow or stateful contract, unlabelled | medium |
+| implementer | `trust`: new code or a correction on a trust surface | medium |
+| implementer | `fix`: a contained change or a review-fix set | low; medium when labelled medium-hard or hard |
 | implementer | `mechanical`: an edit, rename or one-line fix | low |
 | tester | `red`: RED for an increment's contracts | by label |
 | tester | `red-trust`: RED for a security or stateful contract, before its GREEN | high |
@@ -134,7 +134,8 @@ medium-hard or hard → high; a `first` review of trust-claimed files reads
 | tester | `amend`: amend one wrong test, rule on one test question, or carry a ruling pass's test amendments | low |
 | reviewer | `first-trust`: the first review of a trust-surface increment | high |
 | reviewer | `first`: an ordinary first review | medium |
-| reviewer | `recheck`: a re-check of fixes | low |
+| reviewer | `recheck`: a local re-check of fixes | low |
+| reviewer | `recheck-wide`: a correction affecting shared behavior or accepted assumptions | medium |
 | architect | `contract`: a new contract or boundary | high |
 | architect | `ruling`: a ruling on one question | medium |
 | architect | `wording`: a wording amendment | low |
@@ -159,6 +160,7 @@ The model class of each role and kind, beside it, is the role's `model:` until a
 | reviewer | `first-trust` | opus |
 | reviewer | `first` | opus |
 | reviewer | `recheck` | opus |
+| reviewer | `recheck-wide` | opus |
 | architect | `contract` | opus |
 | architect | `ruling` | opus |
 | architect | `wording` | opus |

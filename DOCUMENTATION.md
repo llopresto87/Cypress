@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.7.2
+- Version documented: 8.8.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -594,6 +594,19 @@ the batch record. It spawns nothing and makes no ruling. When the plant's own
 `docs/graph/templates/` and names that engine in its report; a plan whose §9
 holds no increments is refused with a line that says so.
 
+A plan can set a readiness floor with `Design readiness: from N` in its §0.
+From that increment on, a RED or GREEN increment is held until the session has
+recorded its reconciled design with `record-design`, and it is held again when
+the plan rows, shared design sections or spec contracts that design rests on
+change. Ticking an acceptance criterion or recording a run's result does not
+count as a change. `record-review` records an independent review's verdict
+against the revision the reviewer was briefed on. When the same cause blocks
+two revisions, or a cause comes from upstream of the code, the increment waits
+until the decision that owns the cause is resolved. `brief.py` refuses an
+implementer or tester brief for a held increment. A plan without the line, and
+work that names no increment, behave as before
+([`specify.implementation-readiness`](protocols/specify-joint-pass.md)).
+
 #### GREEN runs its own tests
 
 The implementer runs the RED tests, the declared runs and the covered checks
@@ -677,10 +690,12 @@ A spawn's own effort follows its role and its task kind. `brief.py --kind`
 prints the value and its reason, writes the same value to the spawn log, and
 the caller passes it on the spawn. A security pass, a harvest's
 faithful-import review and diagnosing a red gate run at `high`. The
-implementer runs at `low` for every kind of task, and at `medium` only for an
-increment labelled hard: the review, the security pass and the tester that
-turns its findings into RED tests where a probe does not already pin them are the quality net for low-effort
-implementing. The role-and-kind table lives in the leaf.
+implementer runs at `low` for settled work and local fixes, and at `medium`
+for a new flow, a trust-surface change, consequential design work, and an
+increment or fix set labelled medium-hard or hard; it never goes above
+`medium`. Before it hands back, the implementer reviews its own diff against
+the reviewer's checklist, so the review challenges a finished change instead of
+finishing it. The role-and-kind table lives in the leaf.
 
 Claude Code reads `effort` from agent frontmatter. Whether it offers a
 per-spawn override is not recorded, and neither is whether Codex or GitHub
@@ -1435,7 +1450,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 757 lines (`protocols/graft.md`) and the median is 164 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 757 lines (`protocols/graft.md`) and the median is 166 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
 
 ## 15. Glossary
 <a id="glossary"></a>

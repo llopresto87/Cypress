@@ -93,7 +93,7 @@ pass (`delegation.harness-registration`).
 | 3 | §9 Acceptance criteria | `product` — each criterion maps to §4 slugs | §4 | phase 4 |
 | 4 | §10 Test design; review of every §4 kind | `tester`, only when the bullet below owes one | §4, §7, §8 | phase 3 |
 | 5 | adversarial failure modes into §7, abuse cases into §5 | `security`, when the surface is sensitive | §4, §7 | phases 3–4 |
-| 6 | §11 Open questions; sign-offs in §0; §12 entry; grill.md §3/§9 links | orchestrator, in-session; the signers tick §0 | phases 3–5 | — |
+| 6 | §11 Open questions; sign-offs in §0; §12 entry; grill.md §3/§9 links | orchestrator, in-session, reconciling the contributions (`specify.implementation-readiness`) before the signers tick §0 | phases 3–5 | — |
 
 What the table cannot hold:
 
@@ -173,7 +173,7 @@ is neither.
 
 - `docs/graph/specs/SPEC-NNNN-<slug>.md` exists, populated, status
   `draft` with product ✓ architect ✓ (tester ✓ where phase 4 ran,
-  security ✓ where it reviewed) in §0.
+  security ✓ where it reviewed) in §0, constraints reconciled (`specify.implementation-readiness`).
 - Every §4 contract has a `Check` line; every `test` contract is in a
   §10 Covers cell; every §9 criterion maps to a slug or declared value
   that exists; every failure mode in §7 names its contract.

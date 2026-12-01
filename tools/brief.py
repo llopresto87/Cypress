@@ -173,8 +173,12 @@ def derive_class(role: str, kind: str) -> str:
 def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: list) -> str:
     """`<value> (<reason>)` by `delegation.effort`'s three rules; exit 2 on an unknown kind or label.
     A tester's RED for the security pass's findings (`findings`) takes its row, not rule 1."""
+    if role == "implementer" and security_path:
+        return "medium (implementer security path; capped at medium)"
     if role == "security" or (security_path and kind != "findings"):
         return "high (security path)"
+    if role == "reviewer" and kind == "recheck-wide" and trust:
+        return "high (reviewer recheck-wide, trust path)"
     rows = effort_rows()
     if kind == "first" and trust and (role, "first-trust") in rows:
         kind = "first-trust"
@@ -185,6 +189,9 @@ def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: 
             raise SystemExit(f"brief: no effort row for {role} --kind {k}; its kinds: {known} "
                              f"(delegation.effort)")
     over = ""
+    if role == "implementer" and "trust" in kinds and len(kinds) > 1:
+        over = ", over " + ", ".join(k for k in kinds if k != "trust")
+        kinds = ["trust"]
     if len(kinds) > 1:
         light = [k for k in kinds if k in LIGHT]
         if not light:
@@ -691,6 +698,54 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
     return owed, hardest, cites
 
 
+def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: str,
+                      alone: str, security_path: bool):
+    """(approved rows, consequential, trust reasons), read from the cycle state
+    `cycle.py` schedules from. Only a brief that names plan increments is plan
+    work: a contained-lane defect or a mechanical fix names none and needs only
+    its cause, boundary and evidence (`specify.implementation-readiness`)."""
+    if role not in ("implementer", "tester") or not increments or not plan.is_file():
+        return [], False, []
+    try:
+        cy = _load("cypress_cycle", "cycle.py")
+        gl, _ = cy.grill_lint()
+        secs = gl.sections(gl.strip_comments(plan.read_text(encoding="utf-8")))
+        if cy.design_floor(gl, secs) is None:
+            return [], False, []  # legacy plan, until next planning pass
+        if "/" in unit or unit in (".", ".."):
+            raise ValueError("--unit must be a single directory name")
+        c = cy.Cycle(plan, unit)
+        nums = list(dict.fromkeys(int(x) for x in increments.split(",")))
+        if any(n not in c.order for n in nums):
+            raise ValueError("brief names an increment not in §9")
+        # A merged RED/GREEN must carry the design of both, even if only RED
+        # was named by the caller. Trace the actual planned effect of a RED.
+        greens = {g for n in nums for g in c.own_greens.get(n, [])}
+        if kind == "merged":
+            nums = sorted(set(nums) | greens, key=c.order.get)
+        governed = [n for n in nums if c.governed(n)]
+        if not governed:
+            return [], False, []
+        affected = {n: c.tokens[n] for n in set(governed) | greens}
+        trust = [reason for reason in trust_reasons(affected)
+                 if reason != "the plant marks no trust path, so the doubt is read as one"]
+        consequential = bool(trust or security_path or alone or "trust" in kind.split(","))
+        holds = c.state()[0]
+        out = []
+        for n in governed:
+            why = c.design_hold(n) or (holds.get(n, "") if holds.get(n, "").startswith("design readiness:") else "")
+            if why:
+                raise ValueError(f"increment {n}: {why}")
+            risk, digest, basis = c.design_basis(n)
+            if consequential and risk != "consequential":
+                raise ValueError(f"increment {n}: trust/concurrency work needs consequential design and an independent challenge")
+            row = c.design[n]
+            out.append((n, risk, digest, basis, row["evidence"], row["challenge"]))
+        return out, consequential or any(r[1] == "consequential" for r in out), trust
+    except Exception as e:
+        raise SystemExit(f"brief: design readiness refused: {e}") from None
+
+
 def main() -> int:
     if "--tokens" in sys.argv[1:]:
         return record_tokens(sys.argv[1:])
@@ -734,7 +789,12 @@ def main() -> int:
     ap.add_argument("--increments", default="", help="the §9 increments of this batch, N[,N]; with --unit")
     ap.add_argument("--unit", default="", help="the unit of work, for the batch-size notice")
     ap.add_argument("--alone", default="", help="a security or concurrency GREEN batched alone: the reason")
+    ap.add_argument("--revision", default="", help="exact reviewed commit or tree fingerprint; post-implementation review")
     a = ap.parse_args()
+    if a.revision and (a.role not in ("reviewer", "security") or not a.increments
+                       or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", a.revision)):
+        print("brief: --revision needs an independent review role, increments/unit and a 40/64 hex fingerprint", file=sys.stderr)
+        return 2
     if bool(a.increments) != bool(a.unit):
         print("brief: --increments and --unit go together", file=sys.stderr)
         return 2
@@ -771,6 +831,11 @@ def main() -> int:
         print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(trust)}", file=sys.stderr)
     merged = []
     try:
+        design, consequential, design_trust = governed_dispatch(Path(a.plan), a.unit, a.increments,
+                                                                  a.role, a.kind, a.alone, a.security_path)
+        if design_trust:
+            a.security_path = True
+            security = fenced(CONTROLS, "SECURITY PATH")
         if a.kind == "merged":
             if a.role != "implementer" or not a.increments:
                 raise SystemExit("brief: --kind merged reads --increments and --unit, for --role implementer "
@@ -804,6 +869,10 @@ def main() -> int:
                       f"tiers.execution-paths)", file=sys.stderr)
         if not a.effort:
             a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust)
+        if consequential and a.role == "implementer":
+            # This floor applies even when the caller supplied a low label or
+            # a light repair kind. Keep the existing medium implementer cap.
+            a.effort = "medium (consequential design; capped at medium)"
     except SystemExit as e:
         print(e, file=sys.stderr)
         return 2
@@ -832,6 +901,14 @@ def main() -> int:
                 f"reason before any code (tiers.execution-paths)",
                 "- then write the code that turns it green; the reviewer stays a separate spawn",
                 "- in the report body, record both observations: the failing run and the passing run"]
+    if a.revision:
+        out += ["", f"Review the exact revision {a.revision}; record any later change as a new review, not this one."]
+    if design:
+        out += ["", "## Reconciled design basis (verify against actual paths before editing)", ""]
+        for n, risk, digest, basis, evidence, challenge in design:
+            out.append(f"- increment {n}: {risk}; design {digest}; {basis}; reconciled: {evidence}"
+                       + (f"; independent challenge: {challenge}" if challenge else ""))
+        out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     owed = evidence_owed(Path(a.plan), a.increments) if a.increments else []
     if owed:
         out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""] + owed
@@ -851,6 +928,12 @@ def main() -> int:
     rec = {"spawn_id": a.spawn_id, "role": a.role, "task": a.task, "route": a.route,
            "effort": a.effort, "emulated": a.emulated, "trust": trust,
            "brief": a.out, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    if a.increments:
+        rec.update(unit=a.unit, increments=[int(x) for x in a.increments.split(",") if x.strip()], kind=a.kind)
+    if a.revision:
+        rec["review_revision"] = a.revision
+    if design:
+        rec["design"] = {str(n): digest for n, _risk, digest, _basis, _evidence, _challenge in design}
     if notice:
         rec["notice"] = notice
     if merged:

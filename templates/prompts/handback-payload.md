@@ -58,7 +58,9 @@ HANDBACK
 - **`gates:` files each claim under the evidence that backs it.** A
   claim no executed check reached sits under statically inspected or
   deferred, so the caller reads a green gate as the commands it ran, not
-  as "done".
+  as "done". An implementer reviews its own diff before it hands back; a
+  reviewer or security spawn names the revision it reviewed, its verdict and,
+  for each blocker, a stable cause key (`protocol.recover`).
 - **A run or review contract returns its own evidence.** An increment
   whose contracts are proved by a declared run carries that command and its
   result under `gates:` executed; one proved by review carries the

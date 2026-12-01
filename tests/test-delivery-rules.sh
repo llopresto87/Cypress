@@ -26,16 +26,22 @@ put_back() { cp "$T/saved/$(basename "$1")" "$1"; }
 echo "  X524 MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT: installed roles carry the rule — OK"
 
 # the lint names the role and the rule when one prompt lacks it
-for role in 01-architect 03-reviewer 04-tester; do
+for role in 01-architect 02-implementer 03-reviewer 04-tester; do
   cp -R "$T/plant/.claude/agents" "$T/agents-$role"
-  "$PY" - "$T/agents-$role/$role.md" <<'PYEOF'
+  sentence="Nothing to get wrong, no new test."
+  rule="test-first.proportionate-checks"
+  if [[ "$role" == 02-implementer ]]; then
+    sentence="The implementer owns correctness before independent review."
+    rule="engineering-posture.integration-over-patching"
+  fi
+  "$PY" - "$T/agents-$role/$role.md" "$sentence" <<'PYEOF'
 import sys
-p = sys.argv[1]; s = open(p).read()
-assert "Nothing to get wrong, no new test." in s
-open(p, "w").write(s.replace("Nothing to get wrong, no new test.", ""))
+p, sentence = sys.argv[1:]; s = open(p).read()
+assert sentence in s
+open(p, "w").write(s.replace(sentence, ""))
 PYEOF
   out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/agents-$role" 2>&1)" && fail "$role: lint passed without the rule"
-  grep -q "test-first.proportionate-checks" <<<"$out" || fail "$role: rule not named ($out)"
+  grep -Fq "$rule" <<<"$out" || fail "$role: rule not named ($out)"
   grep -q "${role#*-}" <<<"$out" || fail "$role: role not named ($out)"
 done
 echo "  a prompt without the rule fails naming role and rule — OK"

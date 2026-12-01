@@ -65,7 +65,11 @@ slug as its link.
 Which evidence a change owes is `test-first.proportionate-checks`
 (`docs/graph/skills/test-first.md`); the three evidence paths, RED →
 GREEN → REFACTOR → COMMIT where a test is owed, characterization and the
-recorded exceptions are `docs/graph/protocols/test-first.md`. This
+recorded exceptions are `docs/graph/protocols/test-first.md`.
+The implementer owns correctness before independent review.
+It reads its diff, and the callers and consumers the diff reaches, against
+`reviewer.checklist`, and fixes what it finds inside its scope before it hands
+back, so the review challenges a finished change instead of finishing it. This
 posture fixes the stance: the evidence is mandatory, a test is not, and
 REFACTOR is where integration lands (§9).
 

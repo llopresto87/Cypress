@@ -112,8 +112,8 @@ economy, the question file, the ruling pass and the tip, is
 | Phase | Owner | Needs | Hands back |
 |---|---|---|---|
 | RED (Path C only) | `tester` | the §9 row, the contract text, the target test paths | failing tests that fail for the right reason; spec §10 rows `red` |
-| GREEN → REFACTOR | `implementer` | the RED handback (test paths, contract slugs, files), or the §9 row's `Run:`/`Review:` and covered checks | a green, integrated diff; the RED tests, the declared runs and the covered checks run by the implementer itself, with no separate tester spawn and no test or fixture file edited, and a test that looks wrong written up as a question (`delegation.green-self-test`); affected gates run locally; spec §10 rows `green`, `run` results recorded |
-| REVIEW | `reviewer` | the diff, the §9 row | severity-tagged findings; a Critical/Major goes to a fresh `implementer` briefed with the finding and the diff, then a fresh light `reviewer` checks only the fix diff; Minor findings ride the next cycle's work; each round is an attempt under `protocol.recover` |
+| GREEN → REFACTOR | `implementer` | the RED handback (test paths, contract slugs, files), or the §9 row's `Run:`/`Review:` and covered checks | a green, integrated diff; the RED tests, the declared runs and the covered checks run by the implementer itself, with no separate tester spawn and no test or fixture file edited, and a test that looks wrong written up as a question (`delegation.green-self-test`); the diff reviewed by the implementer against `reviewer.checklist` and corrected within its scope before handback; affected gates run locally; spec §10 rows `green`, `run` results recorded |
+| REVIEW | `reviewer` | the diff, the §9 row | severity-tagged findings; a Critical/Major goes to the owner of its cause, grouped by mechanism (`protocol.recover`), and a fresh `reviewer` re-checks the fix and the assumptions it touched; Minor findings ride the next cycle's work; each round is an attempt under `protocol.recover` |
 | SECURITY | `security`, once, after REVIEW, when the increment takes the security path (`test-first.security-path`; `brief.py` prints `SECURITY PASS REQUIRED` when it composes a review of a trust path) | why the pass is required, the diff and files, every reviewer finding on the covered files whatever its rating | each attempt, blocked or bypass, with the probe or test that pins it, left in the tree; see the security path below for who greens it |
 | COMMIT | the session | a clean review | grill.md §15 entry with the `spawn_id`s in issue order; the commit; the spec's status advanced |
 
@@ -153,18 +153,19 @@ which embeds the same block) with why the pass is required and every reviewer
 finding on the covered files whatever its rating; it confirms the controls,
 runs each class against the diff, and leaves each attempt's probe or control
 file in the tree. Each finding is classified before it is fixed (reachable,
-and what it would permit). A probe the security spawn left that fails for the
+what it would permit, and the owner of its cause, `protocol.recover`). A probe the security spawn left that fails for the
 right reason is that finding's RED: the session names it with its failing
 run in the pass record, and no tester rewrites it. Its findings and
 those reviewer findings go to one fresh `tester` (`brief.py --role tester
 --kind findings --security-path`, medium) only where a finding owes a test no
 probe pins, and it writes their RED starting from the probe and control
-files; then one fresh `implementer` (`--kind fix`, low) greens them all,
+files; then one fresh `implementer` (`--kind trust,fix`, medium) greens them all,
 writing production files only; and one
-light `security` re-check of that fix closes the pass: one round, then COMMIT,
-or `protocol.recover` for what the re-check still breaks. The session holds
-reviewer findings on the covered files for this pass: the security pass is
-their one fix round. When the increment's RED predates the security path, the
+light `security` re-check of that fix, and of the enforcement and assumptions
+it touched, closes the pass: one round, then COMMIT, or `protocol.recover` for
+what the re-check still breaks, where a cause that recurs reopens its decision.
+The session holds reviewer findings on the covered files for this pass: the
+security pass is their one fix round. When the increment's RED predates the security path, the
 security spawn writes the missing controls as probe files, and they are taken
 the same way.
 
@@ -257,10 +258,12 @@ costs about 40 cache reads, so the handoff costs more than it saves.
 
 ### COMMIT — record the increment
 
-1. **Review first.** Hand the diff and the §9 row to `reviewer`. A
-   Critical or Major finding goes to a fresh `implementer` spawn briefed
-   with the finding and the diff, and a fresh light `reviewer` checks the
-   fix diff alone (`delegation.continuation`). The gate-failure count is
+1. **Review first.** Hand the diff the implementer reviewed itself, its
+   evidence and the §9 row to `reviewer`. A Critical or Major finding goes
+   to the owner of its cause (`protocol.recover`): for the code, a fresh
+   `implementer` spawn briefed with the finding and the diff, and a fresh
+   `reviewer` checks the fix diff and the assumptions it touched
+   (`delegation.continuation`). The gate-failure count is
    `protocol.recover`'s: a gate red twice on the same increment reopens
    `grill` and re-slices.
 2. Run the increment's named gate from grill.md §9:

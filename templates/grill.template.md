@@ -16,6 +16,7 @@ index into them.
 - Date:
 - Owner:
 - Current phase:
+- Design readiness: from 1
 - Related files:
 - Related documentation:
 - Related ADRs:
@@ -98,12 +99,12 @@ reopened>`) or `waived by owner <date>`; any other row holds `—`.
 
 ## 8. Architecture Plan
 - System boundary:
-- Main components:
-- Interfaces:
-- Data flow:
-- Error handling:
+- Main components (ownership, authority):
+- Interfaces (actual callers and enforcement):
+- Data flow (effects and state transitions):
+- Error handling (adverse paths, recovery):
 - Observability:
-- Security posture:
+- Security posture (reconciled constraints; challenge refs in §6/§11):
 - Deployment model:
 - Environment parity (a plan that changes a deploy chain;
   `grill.press`): <the versions each environment pins for the images
@@ -130,6 +131,7 @@ Why and how: `grill.increment-shape` in protocols/grill.md.
 ### Increment 1 — <title>
 - Spec contracts: <SPEC-NNNN/contract-slug, ...>
 - Files touched:
+- Design: <routine or consequential> — <references to reconciled decisions, relevant paths and verification basis; RED/GREEN from the readiness floor only>
 - Tests to write (RED): <the §10 rows this increment turns red, for its `test`-kind contracts, as the spec's test design states them — or `none — <why>` when it has none>
 - Run: <the command that proves a `run`-kind contract; present only when the increment has one>
 - Review: <what the reviewer confirms for a `review`-kind contract; present only when the increment has one>

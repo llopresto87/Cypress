@@ -1,73 +1,72 @@
-## 8.7.2 — the seed's own suite, converted to evidence-first (2026-11-30)
+## 8.8.0 — first-pass correctness: a reconciled design before the code, a reviewed diff before the review (2026-12-01)
 
-The owner decided on 2026-11-30 to run 8.7.1's conversion skill,
-`skill-corpus/evidence-first-conversion`, on the seed's own suite. This
-release changes nothing a plant receives except the bound-hook documentation,
-which is corrected below. It changes how the seed tests itself, and the specs
-the seed owes for itself.
+The owner decided on 2026-12-01 to bring first-pass correctness into the seed.
+Too much was found only at review, when a design question or a defect the
+implementer could have caught costs a full round to fix. This release moves
+that work earlier, where its owner can do it. It adds no gate, no universal
+approval stage and no new test owed by a plant.
 
-### The survey and the two lists
+### A design is reconciled and recorded before the work it governs
 
-One read-only survey covered every gate step. The owner then confirmed two
-numbered lists. The first held duplicate assertions and repeated setup, and
-the second held what the survey found among the tests no spec mapped. Every
-removal names the test or guarantee that still fails when the removed one
-would have. That was shown by a mutant the survivor alone killed, or by a
-tree diff for a merge. One confirmed removal was reverted, because it would
-have left a SPEC-0007 routing clause with no evidence. Two proposed items were
-dropped by the reason-to-exist check, since neither named anyone who would be
-hurt.
+- `specify.implementation-readiness` (in `protocols/specify-joint-pass.md`)
+  says that before a spec is signed and a plan pressed, the specialists'
+  constraints are reconciled into the contracts, design, plan and evidence. The
+  architect traces each consequential path through its actual callers,
+  authority, effects and recovery, and someone other than the author challenges
+  it. That is the existing press, not an extra spawn.
+- A plan opts in with `Design readiness: from N` in its §0. The grill template
+  starts new plans `from 1`, and each RED or GREEN row from N names
+  `Design: routine — <basis>` or `Design: consequential — <basis>`.
+- `cycle.py record-design` records the reconciled design against a fingerprint
+  of the plan row, the plan's shared design sections and the cited contracts.
+  `cycle.py` holds an increment whose design is missing or stale, and
+  `brief.py` refuses its implementer or tester brief. Ticking an acceptance
+  criterion or recording a run's result does not make a design stale.
+- `brief.py --revision` names the exact revision a reviewer reads, and
+  `cycle.py record-review` records the verdict against it, with a stable cause
+  key for each blocker. A cause that recurs at a second revision, or one from
+  upstream of the code, holds the increment until its owner resolves it. The
+  report counts recorded first passes by role.
+- The new batch-record lines keep the one-fact-per-line form
+  `delegation.green-self-test` gives every record line.
 
-- The gate runs 57 steps, down from 59. `tests/test-tier-lanes.sh` became two
-  `ADOPTED_RULE_HOMES` entries in seed-lint, which also catch a moved rule, a
-  case the old script passed. `tests/graph-route-eval.sh` retired into
-  `test_graph_eval_gates_per_class`.
-- Installs: three suites share one cached base per host, built under a lock,
-  so a gate run does 9 base installs instead of 16.
-- On one machine, the full gate took 254.7 s after the change against 582.2 s
-  for the 8.7.1 release run. Both were single runs under different machine
-  load, so treat the figure as indicative.
+### The implementer reviews its own diff
 
-### Instruments that could not fail
+The implementer owns correctness before independent review. It reads its diff,
+and the callers and consumers the diff reaches, against `reviewer.checklist`
+and fixes what it finds within its scope before it hands back. The sentence is
+a delivery rule: `delivery_rules.py` refuses an architect, implementer or
+reviewer prompt without it. A review finding goes to the owner of its cause,
+grouped by mechanism (`protocol.recover`, "Review findings: correct the
+cause").
 
-- `PlanRoleTests` (X499) was defined after `unittest.main()` and had not run
-  since 8.3.0. It runs now and passes.
-- The gate pool's concurrency test counted slots where none are made, so it
-  always saw 0. It now counts the held slots and requires at least one.
-- K2 failed intermittently under load. macOS `bsdtar` closes the pipe before
-  reading the archive's padding, and the writing `tar` then fails under
-  `pipefail`. All three `tar` pipes in the suite now go through a file.
-- The resume-hook path-traversal case passed with its guard removed. It now
-  plants a transcript where the traversal would land.
-- The nested-checkout `--route` arm asserted nothing, because `--route` exits
-  2 there. Both its `--route` and `--lint` arms now require the exit-2 refusal.
-- The bound-hook docstring and the Claude Code README said a fail-open path
-  writes one line on stderr. The code writes none, and the docs now say so.
+### Effort for consequential work
 
-### The spec debt, paid
+The owner decided that the low implementer default of 2026-11-10 no longer
+covers consequential work. Consequential designs, a new flow, a
+trust-surface change, and an increment or fix set labelled medium-hard or hard
+now run at medium, rather than relying on downstream review; settled work and
+local fixes stay low. The next tuning compares the whole cycle's cost first. `trust` wins over `fix` for an implementer, a
+security-path implementer stays at its medium cap, and a reviewer gains
+`recheck-wide` for a correction that changes shared behavior or an accepted
+assumption.
 
-Eight back-written specs (SPEC-0012 to SPEC-0014, SPEC-0016 to SPEC-0018,
-SPEC-0023 and SPEC-0026) now state behavior that
-shipped tools already had and tests already asserted:
+### Growth
 
-- SPEC-0012: the graft tools.
-- SPEC-0013: the growth-audit coverage gate.
-- SPEC-0014: status-migrate, status-register and verify-ledger.
-- SPEC-0016: agent-lint's rules.
-- SPEC-0017: the corpus gates. The corpus pages stay unspecced, as recorded.
-- SPEC-0018: the hook guards.
-- SPEC-0023: the plant lint engines.
-- SPEC-0026: install behavior that SPEC-0001's form could not carry.
+A plant grown before 8.8.0 needs no conversion. A plan without
+`Design readiness` is not governed, and a brief that names no increment is not
+plan work, so nothing changes until the plant's next planning pass adds the
+line. The always-loaded surface stays at 66 813 bytes.
 
-SPEC-0002, SPEC-0005 and SPEC-0001 gained contracts or rows. Every new
-contract is `covered` by an existing test, so no test was written to pay the
-debt. Live contracts went from 445 to 771. Each spec's §11 lists what no test
-asserts and the disagreements between code and docs found while writing it.
-Those wait for the owner's decision.
+### Specs and tests
 
-### Owed a decision
+SPEC-0005 gains seven contracts for design readiness and review outcomes
+(X968 to X974), each shown by a mutant it kills, and its effort contract
+changes with the owner's decision. Live contracts rose from 771 to 778.
 
-- `tests/gate_pool.py` holds up to twice `GATE_JOBS` slots when a run mixes CPU
-  and I/O steps, while its docstring says `GATE_JOBS` caps the total.
-- `tools/brief.py`'s docstring promises exit 2 for an unknown role, and the
-  code exits 1.
+### A correction to 8.7.2
+
+The 8.7.2 entry says that `tools/brief.py` exits 1 for an unknown role while
+its docstring promises 2. That was wrong: run, it exits 2 with one stderr
+line, as documented. The claim was inferred from the code without running it.
+The 8.7.2 entry stays as written.

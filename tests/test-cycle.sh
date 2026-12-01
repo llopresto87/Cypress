@@ -163,6 +163,133 @@ rc=0; out="$(C "$P" --unit u 2>&1)" || rc=$?
   && ok "X514 CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT: the placed tool reads the spawn log brief.py wrote" \
   || bad "X514 CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT" "rc $rc; $(diff <(echo "$out") "$FX/fresh.out" | head -20)"
 
+# X968 to X974 (SPEC-0005 "Design readiness"): a plan whose §0 sets
+# `Design readiness: from 1` governs its RED and GREEN increments. One plant,
+# the fixture plan with that floor, increment 1 consequential and 2 routine,
+# and a spec whose two contracts they cite.
+P="$T/design"; setup "$P"
+PLAN="$P/docs/graph/plans/grill.md"; SPEC="$P/docs/graph/specs/SPEC-0001-design.md"
+edit() { "$PY" -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); t=p.read_text(); assert sys.argv[2] in t, sys.argv[2]; p.write_text(t.replace(sys.argv[2], sys.argv[3], 1))' "$@"; }
+edit "$PLAN" "## 9. Implementation Plan" $'## 0. Metadata\n- Design readiness: from 1\n\n## 9. Implementation Plan'
+edit "$PLAN" "- Files touched: \`tests/test_alpha.sh\`" $'- Design: consequential — the transition and its refusal path\n- Files touched: `tests/test_alpha.sh`'
+edit "$PLAN" "- Files touched: \`tests/test_beta.sh\`" $'- Design: routine — existing behavior\n- Files touched: `tests/test_beta.sh`'
+mkdir -p "$P/docs/graph/specs"
+cat > "$SPEC" <<'SPECEOF'
+---
+status: draft
+---
+## 0. Metadata
+- **Trust path:** no
+## 4. Functional contracts
+### Contract: ALPHA
+- **Then:** alpha is correct
+- **Check:** run — command
+### Contract: BETA
+- **Then:** beta is correct
+- **Check:** run — command
+## 9. Acceptance criteria
+- [ ] AC-1: alpha holds
+SPECEOF
+
+# X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN
+x=0; out="$(C "$P" --unit u)"
+grep -qx 'held: increment 1 — design readiness: no reconciled design recorded' <<<"$out" || x=1
+grep -qx 'held: increment 3 — design readiness: name `Design: routine — basis` or `consequential — basis` in §9' <<<"$out" || x=1
+! grep -q '^ready RED' <<<"$out" || x=1
+grep -q '^ruling pass: not owed — no unruled question entry; increment(s) 1, 2, .* held for design readiness (record-design)$' <<<"$out" || x=1
+cp "$PLAN" "$T/governed.md"; edit "$PLAN" "- Design readiness: from 1" ""
+grep -q '^ready RED tester: increments 1, 2, 8' <<<"$(C "$P" --unit u)" || x=1   # no floor: the plan is not governed
+cp "$T/governed.md" "$PLAN"
+[[ $x == 0 ]] && ok "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN: from the floor, an increment with no recorded design, or no Design line, is held and named; without the floor nothing is held" \
+  || bad "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN" "$out"
+
+# X969 CYCLE_DRIVER_RECORDS_DESIGN_READINESS
+x=0; rc=0; err="$(C "$P" record-design 1 --unit u --evidence reconciled 2>&1)" || rc=$?
+[[ $rc -eq 2 ]] && grep -q 'consequential design needs --challenge' <<<"$err" || x=1
+[[ ! -f "$P/$REC" ]] || x=1
+C "$P" record-design 1 2 --unit u --evidence "plan §8" --challenge "press of the plan" >/dev/null || x=1
+grep -qE '^design 1 [0-9a-f]{64} plan §8$' "$P/$REC" && grep -qx 'challenge 1 press of the plan' "$P/$REC" \
+  && grep -qE '^design 2 [0-9a-f]{64} plan §8$' "$P/$REC" || x=1
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+[[ $x == 0 ]] && ok "X969 CYCLE_DRIVER_RECORDS_DESIGN_READINESS: record-design writes one design line per increment and the challenge; a consequential design without one is refused and writes nothing" \
+  || bad "X969 CYCLE_DRIVER_RECORDS_DESIGN_READINESS" "rc $rc; $err; $(cat "$P/$REC" 2>&1)"
+
+# X970 CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES
+x=0
+edit "$SPEC" "run — command" "run — command → pass (2026-12-01)"
+edit "$SPEC" "- [ ] AC-1" "- [x] AC-1"
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+edit "$SPEC" "alpha is correct" "alpha refuses an invalid state"
+out="$(C "$P" --unit u)"
+grep -qx 'held: increment 1 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$out" || x=1
+grep -q '^ready RED tester: increment 2 ' <<<"$out" || x=1
+C "$P" record-design 1 --unit u --evidence "amended §4" --challenge "press of the plan" >/dev/null || x=1
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1   # recorded again, it is ready again
+[[ "$(grep -c '^design 1 ' "$P/$REC")" == 1 ]] && grep -qE '^design 1 [0-9a-f]{64} amended §4$' "$P/$REC" || x=1
+[[ $x == 0 ]] && ok "X970 CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES: a run result and a ticked criterion keep the design; a changed contract holds only its increment until its design is recorded again" \
+  || bad "X970 CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES" "$out"
+
+# X971 CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES
+x=0; r1="$(printf '%040d' 1)"; r2="$(printf '%040d' 2)"
+cat >> "$P/docs/graph/plans/spawns.jsonl" <<'LOGEOF'
+{"spawn_id":"review-1","role":"reviewer","unit":"u","increments":[1],"review_revision":"0000000000000000000000000000000000000001"}
+{"spawn_id":"review-2","role":"reviewer","unit":"u","increments":[1],"review_revision":"0000000000000000000000000000000000000002"}
+LOGEOF
+rc=0; err="$(C "$P" record-review 1 --unit u --spawn review-1 --revision "$r2" --verdict accepted 2>&1)" || rc=$?   # not the revision it was briefed on
+[[ $rc -eq 2 ]] && [[ "$err" == "cycle: review-1: no matching independent review brief for increment 1, this unit and revision" ]] || x=1
+C "$P" record-review 1 --unit u --spawn review-1 --revision "$r1" --verdict blocked >/dev/null 2>&1 && x=1    # blocked names no cause
+C "$P" record-review 1 --unit u --spawn review-1 --revision "$r1" --verdict blocked --cause implementation:stale-state >/dev/null || x=1
+grep -qx "review 1 review-1 reviewer $r1 blocked implementation:stale-state" "$P/$REC" || x=1
+out="$(C "$P" --unit u)"
+grep -qx 'review outcomes (reviewer): 0/1 recorded first passes accepted; 1 blocking pass(es) among 1 recorded; unrecorded not counted' <<<"$out" || x=1
+! grep -q 'reopen causal decision' <<<"$out" || x=1   # one implementation cause at one revision holds nothing
+[[ $x == 0 ]] && ok "X971 CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES: record-review writes the outcome of a logged review brief at its revision; the report counts first passes by role" \
+  || bad "X971 CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES" "$out; $(cat "$P/$REC")"
+
+# X972 CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE
+x=0
+C "$P" record-review 1 --unit u --spawn review-2 --revision "$r2" --verdict blocked --cause implementation:stale-state >/dev/null || x=1
+out="$(C "$P" --unit u)"
+grep -q '^held: increment 1 — design readiness: reopen causal decision: implementation:stale-state (review-2)$' <<<"$out" || x=1
+rc=0; C "$P" record-design 1 --unit u --evidence again --challenge again >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 2 ]] || x=1
+cp "$P/$REC" "$T/rec.bak"; echo "review 1 review-3 reviewer $r1 accepted design:x" >> "$P/$REC"
+rc=0; C "$P" --unit u >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1    # a cause on an accepted review is malformed
+cp "$T/rec.bak" "$P/$REC"
+[[ $x == 0 ]] && ok "X972 CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE: the same cause at a second revision holds the increment and record-design refuses until a resolution is named" \
+  || bad "X972 CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE" "$out"
+
+# X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT
+x=0; printf 'Do the task.\n' > "$P/part.txt"
+Bf() { (cd "$P" && "$PY" docs/graph/brief.py --spawn-id "$1" --task t --route r --part part.txt "${@:2}"); }
+rc=0; err="$(Bf d1 --role implementer --kind increment --increments 2 --unit u 2>&1 >/dev/null)" || rc=$?
+[[ $rc -eq 0 ]] || x=1
+rc=0; err="$(Bf d2 --role implementer --kind increment --increments 1 --unit u 2>&1 >/dev/null)" || rc=$?
+[[ $rc -eq 2 ]] && grep -q '^brief: design readiness refused: increment 1: reopen causal decision' <<<"$err" || x=1
+C "$P" record-design 1 --unit u --evidence again --challenge again --resolution "shared state owner ruled" >/dev/null || x=1
+grep -qx 'resolved 1 review-1' "$P/$REC" && grep -qx 'resolution 1 shared state owner ruled' "$P/$REC" || x=1
+! grep -q 'reopen causal decision' <<<"$(C "$P" --unit u)" || x=1
+rc=0; err="$(Bf d3 --role implementer --kind increment --increments 1 --unit u 2>&1 >"$T/d3.md")" || rc=$?
+[[ $rc -eq 0 ]] && grep -q '^effort: medium (consequential design; capped at medium)' <<<"$err" \
+  && grep -q '^- increment 1: consequential; design [0-9a-f]\{64\}; the transition and its refusal path; reconciled: again; independent challenge: again$' "$T/d3.md" || x=1
+Bf d4 --role implementer --kind fix >/dev/null 2>&1 || x=1   # no increments: not plan work, not governed
+[[ $x == 0 ]] && ok "X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT: an implementer brief for a held increment is refused; a ready one carries its design basis at medium; a brief naming no increment is not governed" \
+  || bad "X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT" "rc $rc; $err"
+
+# X974 BRIEF_RECORDS_THE_REVIEWED_REVISION
+x=0; r3="$(printf '%040d' 3)"
+Bf rv3 --role reviewer --kind first --increments 1 --unit u --revision "$r3" >/dev/null 2>&1 || x=1
+"$PY" - "$P/docs/graph/plans/spawns.jsonl" "$r3" <<'PY' || x=1
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])][-1]
+assert r["spawn_id"] == "rv3" and r["review_revision"] == sys.argv[2] and r["unit"] == "u" and r["increments"] == [1], r
+PY
+Bf rv4 --role implementer --kind fix --increments 1 --unit u --revision "$r3" >/dev/null 2>&1 && x=1   # only a review role
+Bf rv5 --role reviewer --kind first --increments 1 --unit u --revision abc >/dev/null 2>&1 && x=1        # not a 40/64 hex
+C "$P" record-review 1 --unit u --spawn rv3 --revision "$r3" --verdict accepted >/dev/null || x=1
+[[ $x == 0 ]] && ok "X974 BRIEF_RECORDS_THE_REVIEWED_REVISION: a review brief logs the exact revision, unit and increments record-review checks; another role or a malformed revision is refused" \
+  || bad "X974 BRIEF_RECORDS_THE_REVIEWED_REVISION" "see above"
+
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so
 # and prints no empty cycle that reads as "nothing to do".

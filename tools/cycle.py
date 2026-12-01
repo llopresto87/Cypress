@@ -45,9 +45,15 @@ matches its hash (the GREEN is re-briefed from the recorded RED); 2 with one
 stderr line `cycle: <file>[:<line>]: <reason>` on malformed input or a
 refused write, and no report.
 
-`record-red` and `record-tip` are the only writes, each atomic (a temporary
-file and a rename). The record's line format has one home,
-`delegation.green-self-test` in method/delegation-cycle-economy.md.
+`record-red`, `record-tip`, `record-design` and `record-review` are the only
+writes, each atomic (a temporary file and a rename). The record's line format
+has one home, `delegation.green-self-test` in method/delegation-cycle-economy.md.
+A plan whose §0 carries `Design readiness: from N` governs its RED and GREEN
+increments from N (`specify.implementation-readiness`): each needs a recorded,
+current design before it is ready. The record says the design was reconciled;
+the tool does not judge whether it is right.
+  cycle.py record-design N [N ...] --unit U --evidence REF [--challenge REF] [--resolution REF]
+  cycle.py record-review N --unit U --spawn ID --revision HASH --verdict accepted|blocked [--cause ORIGIN:KEY]...
 """
 
 import argparse
@@ -61,8 +67,14 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KINDS = ("red", "test", "wrong", "ruled", "expected-red", "not-run", "fail")
+KINDS = ("red", "test", "wrong", "ruled", "expected-red", "not-run", "fail",
+         "design", "challenge", "resolution", "resolved", "review")
 HEADER = "# batch record (delegation.green-self-test): written by cycle.py record-red and record-tip"
+DESIGN_RE = re.compile(r"^\s*-\s*Design readiness:\s*(.*?)\s*$", re.M)
+RISK_RE = re.compile(r"^(routine|consequential)\s+[—–-]\s+(.+)$")
+CAUSE_RE = re.compile(r"^(requirement|design|specialist|context|plan|implementation|integration|verification|capability|emergent):[a-z0-9][a-z0-9-]*$")
+REVISION_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+UPSTREAM = {"requirement", "design", "specialist", "context", "plan", "capability"}
 NAMED_RE = re.compile(r"\bincrements?\s+(\d+(?:\s*(?:,|and|to|-|–)\s*\d+)*)", re.I)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SLUG_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
@@ -134,6 +146,59 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def design_floor(gl, sections: dict) -> int | None:
+    """Absent is a legacy plan; malformed is not a waiver."""
+    values = DESIGN_RE.findall(gl.mask_fences(sections.get(0, "")))
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(r"from [1-9][0-9]*", values[0]):
+        raise Refusal("§0 Design readiness must occur once as `from N` (positive increment number)")
+    return int(values[0].split()[1])
+
+
+def meaningful(value: str) -> bool:
+    return bool(value.strip()) and not value.strip().startswith("<") and value.strip().lower() not in {"none", "n/a", "pending", "tbd", "—"}
+
+
+def spec_design(gl, path: Path, slugs: set[str]) -> tuple[list[str], bool]:
+    """Design input, not status/evidence progress. Use the plan engine's own
+    section and contract readers; capture common design sections conservatively."""
+    text = gl.strip_comments(read_utf8(path, str(path)))
+    status = gl.spec_status(text)
+    if status not in {"draft", "active", "implemented"}:
+        raise Refusal(f"{path.name}: design spec status {status!r} cannot authorize work")
+    secs = gl.sections(text)
+    meta = gl.mask_fences(secs.get(0, ""))
+    trust = bool(re.search(r"^\s*-\s*\*\*Trust path:\*\*\s*yes\b", meta, re.M | re.I))
+    common = [line.strip() for line in meta.splitlines()
+              if re.match(r"^\s*-\s*\*\*(Trust path|Contract form|Sign-offs):\*\*", line, re.I)]
+    body = secs.get(4, "")
+    matches = list(gl.CONTRACT_DECL_RE.finditer(gl.mask_fences(body)))
+    selected = {}
+    for i, m in enumerate(matches):
+        slug = m.group(1)
+        if slug not in slugs:
+            continue
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        # Stop at the next non-contract subsection, e.g. declared values.
+        heading = re.search(r"^###\s", gl.mask_fences(body[m.end():end]), re.M)
+        if heading:
+            end = m.end() + heading.start()
+        block = body[m.start():end].strip()
+        # Only the result on a Check line changes during ordinary execution.
+        block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*run[^\n]*?)\s*→[^\n]*$", r"\1", block, flags=re.M)
+        block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*review)\s*[—–-][^\n]*$", r"\1", block, flags=re.M)
+        if slug in selected:
+            raise Refusal(f"{path.name}: duplicate contract {slug}")
+        selected[slug] = block
+    if set(selected) != slugs:
+        raise Refusal(f"{path.name}: missing design contracts {', '.join(sorted(slugs - set(selected)))}")
+    # Ticking an acceptance criterion records progress, not a design change.
+    secs[9] = re.sub(r"^(\s*-\s*)\[[xX]\]", r"\1[ ]", secs.get(9, ""), flags=re.M)
+    common += [f"§{n}: {secs.get(n, '').strip()}" for n in (1, 2, 3, 5, 6, 7, 8, 9)]
+    return common + [selected[s] for s in sorted(selected)], trust
+
+
 class Cycle:
     def __init__(self, plan: Path, unit: str):
         self.plan = plan.resolve()
@@ -163,8 +228,11 @@ class Cycle:
     def _read_plan(self):
         gl = self.gl
         text = gl.strip_comments(self.plan.read_text(encoding="utf-8", errors="replace"))
+        self.plan_sections = gl.sections(text)
+        self.design_floor = design_floor(gl, self.plan_sections)
         fails: list[str] = []
-        incs = gl.increments(gl.sections(text).get(9, ""), fails, self.plan)
+        incs = gl.increments(self.plan_sections.get(9, ""), fails, self.plan)
+        self.inc_blocks = {n: (title, block) for n, title, block in incs}
         if not incs:
             # SPEC-0011 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: an empty
             # cycle would read as "nothing to do"
@@ -196,6 +264,8 @@ class Cycle:
         self.red: dict[int, dict[str, str]] = {}
         self.tests: dict[int, set[str]] = {}
         self.wrong: dict[int, str] = {}
+        self.design: dict[int, dict] = {}
+        self.reviews: list[dict] = []
         self.ruled: set[tuple[str, int, str, str]] = set()
         self.expected: set[str] = set()
         self.not_run: set[str] = set()
@@ -203,6 +273,7 @@ class Cycle:
         if not self.record_path.is_file():
             return
         shown = self.rel(self.record_path)
+        extra: list[tuple[str, int, str, str]] = []
         for i, raw in enumerate(read_utf8(self.record_path, shown).splitlines(), 1):
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -214,7 +285,9 @@ class Cycle:
                 raise Refusal(f"{where}: unknown kind {kind!r} ({', '.join(KINDS)})")
             if not rest:
                 raise Refusal(f"{where}: {kind} carries nothing")
-            if kind == "red":
+            if kind in ("design", "challenge", "resolution", "resolved", "review"):
+                self._read_design_line(kind, rest, where, extra)
+            elif kind == "red":
                 f = rest.split(" ", 2)
                 if len(f) < 3 or not SHA_RE.match(f[1]):
                     raise Refusal(f"{where}: red is `red <increment> <sha256> <path>`")
@@ -239,6 +312,45 @@ class Cycle:
                 self.expected.add(rest)
             else:
                 self.not_run.add(rest)
+        for kind, n, value, where in extra:
+            if n not in self.design:
+                raise Refusal(f"{where}: {kind} for increment {n}, which has no design line")
+            if kind == "resolved":
+                self.design[n]["resolved"].append(value)
+            elif self.design[n][kind]:
+                raise Refusal(f"{where}: a second {kind} for increment {n}")
+            else:
+                self.design[n][kind] = value
+
+    def _read_design_line(self, kind: str, rest: str, where: str, extra: list):
+        """`design N <sha256> <evidence>`, `challenge N <ref>`, `resolution N <ref>`,
+        `resolved N <spawn>`, `review N <spawn> <role> <revision> <verdict> [<cause>...]`."""
+        if kind == "design":
+            f = rest.split(" ", 2)
+            if len(f) < 3 or not SHA_RE.match(f[1]) or not meaningful(f[2]):
+                raise Refusal(f"{where}: design is `design <increment> <sha256> <evidence>`")
+            n = self._known(f[0], where)
+            if n in self.design:
+                raise Refusal(f"{where}: a second design line for increment {n}")
+            self.design[n] = dict(increment=n, digest=f[1], evidence=f[2], challenge="",
+                                  resolution="", resolved=[])
+        elif kind in ("challenge", "resolution", "resolved"):
+            f = rest.split(" ", 1)
+            if len(f) < 2 or not meaningful(f[1]):
+                raise Refusal(f"{where}: {kind} is `{kind} <increment> <reference>`")
+            extra.append((kind, self._known(f[0], where), f[1], where))
+        else:
+            f = rest.split(" ")
+            if (len(f) < 5 or f[2] not in ("reviewer", "security") or not REVISION_RE.match(f[3])
+                    or f[4] not in ("accepted", "blocked") or (f[4] == "blocked") != (len(f) > 5)
+                    or not all(CAUSE_RE.match(c) for c in f[5:])):
+                raise Refusal(f"{where}: review is `review <increment> <spawn> reviewer|security "
+                              f"<revision> accepted|blocked [<origin>:<key>...]`, causes only when blocked")
+            n = self._known(f[0], where)
+            if any(r["increment"] == n and r["spawn"] == f[1] for r in self.reviews):
+                raise Refusal(f"{where}: a second review line for increment {n} from {f[1]}")
+            self.reviews.append(dict(increment=n, spawn=f[1], role=f[2], revision=f[3],
+                                     verdict=f[4], causes=f[5:]))
 
     def _read_spawns(self):
         self.in_flight: dict[int, tuple[str, str]] = {}
@@ -316,6 +428,68 @@ class Cycle:
             return 1
         return 0
 
+    def governed(self, n: int) -> bool:
+        return self.design_floor is not None and n >= self.design_floor and self.phase[n] in ("RED", "GREEN")
+
+    def design_basis(self, n: int) -> tuple[str, str, str]:
+        title, block = self.inc_blocks[n]
+        f = self.gl.fields(block)
+        value = f.get("Design", "")
+        m = RISK_RE.fullmatch(value)
+        if not m or not meaningful(m.group(2)):
+            raise Refusal(f"increment {n}: name `Design: routine — basis` or `consequential — basis` in §9")
+        risk, basis = m.groups()
+        refs: dict[str, set[str]] = {}
+        for sid, slug in self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", "")):
+            refs.setdefault(sid, set()).add(slug)
+        # RED/GREEN may contain an authorized contained reproduction instead of a spec;
+        # its plan basis and evidence are the governing artifacts in that lane.
+        parts = ["design-v1", str(n), title, block.strip()]
+        parts += [f"§{s}: {self.plan_sections.get(s, '').strip()}" for s in (4, 6, 8, 11)]
+        consequential = self.label[n] in ("medium-hard", "hard")
+        for sid, slugs in sorted(refs.items()):
+            candidates = sorted((self.plan.parent.parent / "specs").glob(sid + "-*.md"))
+            if len(candidates) != 1:
+                raise Refusal(f"increment {n}: expected one spec {sid} in {self.plan.parent.parent / 'specs'}")
+            content, trust = spec_design(self.gl, candidates[0], slugs)
+            consequential = consequential or trust
+            parts += [sid] + content
+        if consequential and risk != "consequential":
+            raise Refusal(f"increment {n}: hard or trust design requires consequential classification")
+        digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+        return risk, digest, basis
+
+    def review_holds(self, n: int) -> list[str]:
+        acknowledged = set(self.design.get(n, {}).get("resolved", []))
+        rows = [r for r in self.reviews if r["increment"] == n and r["verdict"] == "blocked"]
+        seen: dict[str, set[str]] = {}
+        holds = []
+        for r in rows:
+            for cause in r["causes"]:
+                revisions = seen.setdefault(cause, set())
+                revisions.add(r["revision"])
+                if r["spawn"] not in acknowledged and (cause.split(":", 1)[0] in UPSTREAM or len(revisions) > 1):
+                    holds.append(f"{cause} ({r['spawn']})")
+        return sorted(set(holds))
+
+    def design_hold(self, n: int) -> str:
+        if not self.governed(n):
+            return ""
+        try:
+            risk, digest, _ = self.design_basis(n)
+        except (Refusal, OSError, UnicodeError) as e:
+            why = str(e)
+            return why[len(f"increment {n}: "):] if why.startswith(f"increment {n}: ") else why
+        row = self.design.get(n)
+        if not row:
+            return "no reconciled design recorded"
+        if row["digest"] != digest:
+            return "approved design is stale; reconcile affected changes and record-design again"
+        if risk == "consequential" and not meaningful(row["challenge"]):
+            return "independent consequential design challenge not recorded"
+        holds = self.review_holds(n)
+        return "reopen causal decision: " + ", ".join(holds) if holds else ""
+
     def state(self):
         nums = sorted(self.order, key=self.order.get)
         recorded = self.recorded()
@@ -338,10 +512,14 @@ class Cycle:
                     why.append((3, f"condition 3: tip failure {tid} attributed to it"))
             if why:
                 held[n] = min(why, key=lambda w: w[0])[1]
-            elif n not in self.committed:
+            elif n not in self.committed or (self.governed(n) and self.review_holds(n)):
+                design = self.design_hold(n)
                 via = next((d for d in self.deps[n] if d in held), None)
-                if via is not None:
-                    held[n] = f"with increment {via}, which it depends on"
+                if design:
+                    held[n] = f"design readiness: {design}"
+                elif via is not None:
+                    prefix = "design readiness: " if held[via].startswith("design readiness:") else ""
+                    held[n] = prefix + f"with increment {via}, which it depends on"
         unattributed = [e for e in holding if not any(self.touches(e, n) for n in nums)]
 
         flight: dict[int, str] = {}
@@ -420,14 +598,31 @@ class Cycle:
         out += mismatches
         out += [f"question: {e['id']} in {e['file']} touches no increment by number, file or contract "
                 f"— the lead attributes it" for e in unattributed]
+        if self.design_floor is not None:
+            for role in ("reviewer", "security"):
+                rows = [r for r in self.reviews if r["role"] == role]
+                first = {}
+                for r in rows:
+                    first.setdefault(r["increment"], r["verdict"])
+                accepted = sum(v == "accepted" for v in first.values())
+                blocked = sum(r["verdict"] == "blocked" for r in rows)
+                out.append(f"review outcomes ({role}): {accepted}/{len(first)} recorded first passes accepted; "
+                           f"{blocked} blocking pass(es) among {len(rows)} recorded; unrecorded not counted")
         why = []
         if unruled:
             why.append("unruled " + ", ".join(e["id"] + (" (provisional)" if e["provisional"] else "")
                                               for e in unruled))
-        if held:
-            why.append("held increments " + ", ".join(map(str, sorted(held))))
-        out.append(f"ruling pass: owed — {'; '.join(why)}" if why
-                   else "ruling pass: not owed — no unruled question entry and nothing held")
+        ruling_held = [n for n in held if not held[n].startswith("design readiness:")]
+        if ruling_held:
+            why.append("held increments " + ", ".join(map(str, sorted(ruling_held))))
+        design_held = sorted(n for n in held if held[n].startswith("design readiness:"))
+        if why:
+            out.append(f"ruling pass: owed — {'; '.join(why)}")
+        elif design_held:
+            out.append("ruling pass: not owed — no unruled question entry; increment(s) "
+                       + ", ".join(map(str, design_held)) + " held for design readiness (record-design)")
+        else:
+            out.append("ruling pass: not owed — no unruled question entry and nothing held")
         return out, 1 if mismatches else 0
 
     # ---- writes ----------------------------------------------------------------
@@ -440,6 +635,14 @@ class Cycle:
         rows += [(4, 0, t, f"expected-red {t}") for t in self.expected]
         rows += [(5, 0, t, f"not-run {t}") for t in self.not_run]
         rows += [(6, n, t, f"fail {n} {t}") for n, t in self.fails]
+        for n, r in self.design.items():
+            rows.append((7, n, "0", f"design {n} {r['digest']} {r['evidence']}"))
+            rows += [(7, n, str(k), f"{kind} {n} {r[kind]}")
+                     for k, kind in ((1, "challenge"), (2, "resolution")) if r[kind]]
+            rows += [(7, n, "3 " + x, f"resolved {n} {x}") for x in sorted(r["resolved"])]
+        rows += [(8, i, "", " ".join(["review", str(r["increment"]), r["spawn"], r["role"],
+                                      r["revision"], r["verdict"], *r["causes"]]))
+                 for i, r in enumerate(self.reviews)]
         text = "\n".join([HEADER] + [r[3] for r in sorted(rows)]) + "\n"
         self.unit_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.record_path.with_name(f".{self.record_path.name}.tmp")
@@ -502,9 +705,54 @@ class Cycle:
         return (f"recorded: tip — {len(self.expected)} expected-red, {len(self.not_run)} not run, "
                 f"{len(self.fails)} failure(s) attributed in {rec}")
 
+    def record_design(self, nums: list[int], evidence: str, challenge: str, resolution: str) -> str:
+        evidence, challenge, resolution = (" ".join(v.split()) for v in (evidence, challenge, resolution))
+        if not meaningful(evidence):
+            raise Refusal("record-design needs the reconciled design evidence reference")
+        new = {}
+        for n in dict.fromkeys(nums):
+            if n not in self.order or not self.governed(n):
+                raise Refusal(f"increment {n}: not governed by the plan's design readiness floor")
+            risk, digest, _ = self.design_basis(n)
+            if risk == "consequential" and not meaningful(challenge):
+                raise Refusal(f"increment {n}: consequential design needs --challenge evidence")
+            if any(not e["ruled"] and not e["provisional"] and self.touches(e, n) for e in self.entries):
+                raise Refusal(f"increment {n}: resolve its held questions before recording readiness")
+            holds = self.review_holds(n)
+            if holds and not meaningful(resolution):
+                raise Refusal(f"increment {n}: resolve causal findings with --resolution: {', '.join(holds)}")
+            resolved = set(self.design.get(n, {}).get("resolved", []))
+            if holds:
+                resolved.update(r["spawn"] for r in self.reviews if r["increment"] == n and r["verdict"] == "blocked")
+            new[n] = dict(increment=n, digest=digest, evidence=evidence, challenge=challenge,
+                          resolution=resolution, resolved=sorted(resolved))
+        self.design.update(new)
+        self.write_record()
+        return "recorded: design readiness for increments " + ", ".join(map(str, new))
+
+    def record_review(self, n: int, spawn: str, revision: str, verdict: str, causes: list[str]) -> str:
+        if not spawn or any(c.isspace() for c in spawn):
+            raise Refusal("record-review --spawn is one spawn id, without spaces")
+        if n not in self.order or not self.governed(n):
+            raise Refusal(f"increment {n}: not governed by the plan's design readiness floor")
+        rows = [r for r in self.spawns if r.get("spawn_id") == spawn and r.get("unit") == self.unit_dir.name
+                and isinstance(r.get("increments"), list) and n in r["increments"]
+                and r.get("role") in ("reviewer", "security") and r.get("review_revision") == revision]
+        if not rows:
+            raise Refusal(f"{spawn}: no matching independent review brief for increment {n}, this unit and revision")
+        if any(r["increment"] == n and r["spawn"] == spawn for r in self.reviews):
+            raise Refusal(f"{spawn}: outcome already recorded for increment {n}")
+        if not REVISION_RE.fullmatch(revision) or (verdict == "blocked") != bool(causes) \
+                or not all(CAUSE_RE.fullmatch(c) for c in causes):
+            raise Refusal("record-review needs a 40/64 hex revision and stable ORIGIN:KEY causes only for blocked")
+        self.reviews.append(dict(increment=n, spawn=spawn, role=rows[-1]["role"], revision=revision,
+                                 verdict=verdict, causes=sorted(set(causes))))
+        self.write_record()
+        return f"recorded: {rows[-1]['role']} {verdict} for increment {n} ({spawn})"
+
 
 def main(argv: list[str]) -> int:
-    cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip") else None
+    cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip", "record-design", "record-review") else None
     ap = argparse.ArgumentParser(prog=f"cycle.py{' ' + cmd if cmd else ''}", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     if cmd == "record-red":
@@ -516,6 +764,17 @@ def main(argv: list[str]) -> int:
     elif cmd == "record-tip":
         ap.add_argument("--not-run", action="append", default=[])
         ap.add_argument("--fail", nargs=2, action="append", default=[], metavar=("N", "ID"))
+    elif cmd == "record-design":
+        ap.add_argument("increments", nargs="+", type=int)
+        ap.add_argument("--evidence", required=True)
+        ap.add_argument("--challenge", default="")
+        ap.add_argument("--resolution", default="")
+    elif cmd == "record-review":
+        ap.add_argument("increment", type=int)
+        ap.add_argument("--spawn", required=True)
+        ap.add_argument("--revision", required=True)
+        ap.add_argument("--verdict", choices=("accepted", "blocked"), required=True)
+        ap.add_argument("--cause", action="append", default=[])
     ap.add_argument("--unit", required=True, help="the unit of work: docs/graph/plans/<unit>/")
     ap.add_argument("--plan", default=str(HERE / "plans" / "grill.md"))
     args = ap.parse_args(argv[1:] if cmd else argv)
@@ -528,6 +787,12 @@ def main(argv: list[str]) -> int:
             return 0
         if cmd == "record-tip":
             print(cyc.record_tip(args.not_run, args.fail))
+            return 0
+        if cmd == "record-design":
+            print(cyc.record_design(args.increments, args.evidence, args.challenge, args.resolution))
+            return 0
+        if cmd == "record-review":
+            print(cyc.record_review(args.increment, args.spawn, args.revision, args.verdict, args.cause))
             return 0
         lines, rc = cyc.report()
     except Refusal as e:
