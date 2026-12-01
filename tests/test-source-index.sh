@@ -2572,8 +2572,8 @@ def x460(base):
                      ("re-install", reinstall_arm), ("owned-path", owned_path_arm)):
         arm(name, fn)
     check(not problems, " || ".join(problems))
-    return ("the seed skill placed byte-identical and projected, the four tasks load it; the plant's tools/ card "
-            "untouched; a re-install restores it; beside a path route it loads by phrase")
+    return ("the seed skill placed byte-identical and projected; the plant's tools/ card untouched; a re-install "
+            "restores it; the four tasks load it and the phrasings by phrase, with and without a path route")
 
 
 def seed_copy(base, fake_tool):
@@ -2636,9 +2636,12 @@ def x467(base):
               f"the report is not after the stamp line and before the NEXT STEP notices and the banner — {r.ctx()}")
         return ls, hi[0]
 
+    # The git-plant arm and the no-build arm read one install into one Git work tree.
+    plant = git_target(base, "git-plant")
+    first = install(plant)
+
     def main_arm():
-        t = git_target(base, "git-plant")
-        r = install(t)
+        t, r = plant, first
         ls, h = ordered(r)
         report = []
         for l in ls[h + 1:]:
@@ -2665,11 +2668,9 @@ def x467(base):
                                                                "plant with no governed repository")
 
     def no_build_arm():
-        t = git_target(base, "checked")
-        r = install(t)
-        check(r.rc == 0, f"setup install exited {r.rc}")
+        check(first.rc == 0, f"setup install exited {first.rc}")
         for args in (("--check",), ("--expertise", "propose"), ("--no-such-option",)):
-            r2 = install(t, *args)
+            r2 = install(plant, *args)
             check(head not in r2.lines(), f"`install.sh claude-code {' '.join(args)}` printed the build head — "
                                           f"{r2.ctx()}")
 
@@ -3177,6 +3178,18 @@ def deploy_files():
     }
 
 
+_DEPLOY_BUILD = {}
+
+
+def deploy_build(base):
+    """The `build --json` answer over one plant of `deploy_files()`, made under
+    the first asking case's base and shared: X963 reads its Compose links and
+    X966 its nginx links, and neither writes to the plant or the answer."""
+    if "doc" not in _DEPLOY_BUILD:
+        _DEPLOY_BUILD["doc"] = query(Plant(base, "deploy", files=deploy_files()), "build")
+    return _DEPLOY_BUILD["doc"]
+
+
 @case("X963", "YAML_AND_COMPOSE_PATHS_ARE_LINKS")
 def x963(base):
     """A YAML file is read by its keys: in a Compose file `build:` or
@@ -3187,8 +3200,7 @@ def x963(base):
     `image:` tag, a scheme-led scalar, a comment, an uncommitted secret and
     a scalar naming no inventory path make no link and no unresolved record."""
     problems = []
-    p = Plant(base, "compose", files=deploy_files())
-    d = query(p, "build")
+    d = deploy_build(base)
     if language_in(d, "compose.yaml") != "yaml":
         problems.append(f"(a) compose.yaml is language {language_in(d, 'compose.yaml')!r}, not yaml")
     want_link(problems, "(a) build context", d, "compose.yaml", "Dockerfile", "certain", "exact")
@@ -3308,8 +3320,7 @@ def x966(base):
     Compose bind mount maps it to (maybe); a path no mount maps (an image file,
     a rendered directory, a secrets path) names no file."""
     problems = []
-    p = Plant(base, "edge", files=deploy_files())
-    d = query(p, "build")
+    d = deploy_build(base)
     for f in ("deploy/nginx/nginx.conf", "deploy/nginx/snippets/headers.conf", "deploy/nginx/templates/site.conf.template"):
         if language_in(d, f) != "nginx":
             problems.append(f"(a) {f} is language {language_in(d, f)!r}, not nginx")

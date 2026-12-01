@@ -159,7 +159,7 @@ printf 'Write the RED test for increment 1.\n' > "$T/part.txt"
    --task "write the RED test for increment 1" --route "protocol.test-first RED names tester" \
    --effort "low (fixture)" --part "$T/part.txt" >/dev/null 2>&1)
 rc=0; out="$(C "$P" --unit u 2>&1)" || rc=$?
-[[ $rc -eq 0 && "$out" == "$(cat "$FX/fresh.out")" ]] && grep -q '"tools/cycle.py"' "$ROOT/manifest.json" \
+[[ $rc -eq 0 && "$out" == "$(cat "$FX/fresh.out")" ]] \
   && ok "X514 CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT: the placed tool reads the spawn log brief.py wrote" \
   || bad "X514 CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT" "rc $rc; $(diff <(echo "$out") "$FX/fresh.out" | head -20)"
 

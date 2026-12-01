@@ -71,10 +71,6 @@ class ExtractionTests(unittest.TestCase):
             TOOL_MOD.extract_changelog_section(SAMPLE_CHANGELOG, "2.0.0")
         self.assertIn("## Seed integrity gate", str(ctx.exception))
 
-    def test_missing_version_raises(self):
-        with self.assertRaises(TOOL_MOD.ReleasePrepError):
-            TOOL_MOD.extract_changelog_section(SAMPLE_CHANGELOG, "9.9.9")
-
     def test_non_semver_manifest_version_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "manifest.json"

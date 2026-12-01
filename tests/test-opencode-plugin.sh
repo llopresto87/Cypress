@@ -4,7 +4,7 @@
 # return, composing no text, writing no file and deciding nothing (SPEC-0003,
 # ADR-0024). Two parts:
 #
-#   P1-P8  structural, always run: what the plugin imports, how it spawns, the
+#   P2-P8  structural, always run: what the plugin imports, how it spawns, the
 #          timeout, the guard around each hook registration, the PYTHON line
 #          install.sh rewrites.
 #   F1-F7  a fixture run, when `bun` is on PATH: the plugin is loaded against a
@@ -15,7 +15,7 @@
 #          step as passed in part; with CYPRESS_REQUIRE_BUN=1 (the CI job that
 #          installs bun) a missing bun fails the file instead.
 #
-# Contracts held here: X520 OPENCODE_PLUGIN_IS_A_THIN_ENVELOPE (P1-P8),
+# Contracts held here: X520 OPENCODE_PLUGIN_IS_A_THIN_ENVELOPE (P2-P8),
 # X521 OPENCODE_PLUGIN_INJECTS_THE_CORES_TEXT_ONCE (F1, F2, F4) and
 # X522 OPENCODE_SHELL_GUARD_REFUSES_WITH_THE_CORES_REASON (F3, F5, F6, F7) and
 # X930 OPENCODE_PLUGIN_CASES_RUN_IN_CI (the require-bun mode).
@@ -32,9 +32,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-
-[[ -f "$PLUGIN" ]] || fail "P1 plugin not found: $PLUGIN"
-echo "  P1 the plugin file exists — OK"
 
 # --- structural ---------------------------------------------------------------
 python3 - "$PLUGIN" "$CORES" <<'PY' || fail "structural checks (named above)"
@@ -156,7 +153,7 @@ if ! command -v "$BUN" >/dev/null 2>&1; then
   if [[ "${CYPRESS_REQUIRE_BUN:-}" == 1 ]]; then
     fail "F1-F7 fixture run: bun is not on PATH and CYPRESS_REQUIRE_BUN=1 requires it; the fixture half cannot run"
   fi
-  echo "  F1-F7 fixture run: SKIPPED — bun is not on PATH, so the plugin cannot be loaded here; only P1-P8 ran"
+  echo "  F1-F7 fixture run: SKIPPED — bun is not on PATH, so the plugin cannot be loaded here; only P2-P8 ran"
   echo "SKIPPED-PART: fixture half skipped: bun not found"
   echo "test-opencode-plugin: PASS (structural only; the fixture run was SKIPPED)"
   exit 0

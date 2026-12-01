@@ -122,3 +122,15 @@ once plants carry a body of contained-lane work`.
 - Kernel: `core/AGENTS.md` §0, §3.1, §4
 - Gate: `tests/test-tier-lanes.sh`
 - CHANGELOG: 7.14.0
+
+## Amendment, 2026-11-30
+
+The gate named under Consequences and References, `tests/test-tier-lanes.sh`,
+is retired. Since 7.33.0 it held only one half of what the Consequences
+paragraph describes: that `tiers.contained-lane` and `canonize.why-record` each
+have exactly one owner node. That check now lives in `tests/seed-lint.py`,
+where `ADOPTED_RULE_HOMES` maps `tiers.contained-lane` to `core/method/tiers.md`
+and `canonize.why-record` to `protocols/canonize.md`, and
+`check_adopted_rule_homes` fails when either key has a second owner or leaves
+its home. The retired step counted owners and so missed a key moved to another
+node; the seed-lint check names the move. The body above stays as written.

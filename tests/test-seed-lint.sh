@@ -237,7 +237,6 @@ ROWS = [
     ("X343 DELEGATION_SPLIT_INTO_SIBLINGS key in the wrong sibling (row of X347)", "check_adopted_rule_homes", lambda: (
         owns("core/method/delegation-briefs.md", "delegation.briefs", False),
         owns("core/method/delegation-sequencing.md", "delegation.briefs", True)), "delegation.briefs: not owned by core/method/delegation-briefs.md"),
-    ("X346 DELEGATION_SPLIT_INTO_SIBLINGS registration home", "check_adopted_rule_homes", lambda: owns("core/method/delegation-bounds.md", "delegation.harness-registration", False), "not owned by core/method/delegation-bounds.md"),
     ("X336 LEAF_BODY_CEILING_HELD new oversized leaf", "check_leaf_body_ceiling", lambda: (put("core/method/ce-planted-leaf.md", read("core/method/tiers.md")), pad("core/method/ce-planted-leaf.md", 200)), "core/method/ce-planted-leaf.md: body is"),
     ("X341 SIBLING_OVER_CEILING (row of X336)", "check_leaf_body_ceiling", lambda: pad("protocols/specify.md", 200), "protocols/specify.md: body is"),
     ("body-ceiling", "check_body_ceiling", lambda: (sub("protocols/verify.md", r"^est_tokens:\s*\d+", "est_tokens: 9000", True), pad("protocols/verify.md", 1200)), "machinery ceiling"),

@@ -15,14 +15,24 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # seed_tree <dst>: the seed's own files laid into <dst>, without .git. In a Git
 # checkout these are the files Git lists (tracked, or untracked and not
 # ignored), so a working copy's ignored clutter is not copied; elsewhere, all.
+# The archive goes through a file, never a pipe: bsdtar's extractor stops at the
+# end-of-archive blocks and closes the pipe while the creator may still be
+# writing its last record's padding, and that creator, which ignores SIGPIPE,
+# then exits 1 ("tar: Write error") whenever the reader lags, as under the
+# gate's parallel load.
 seed_tree() {
+    local tarball rc=0
+    tarball="$(mktemp "$WORK/seed-tree.XXXXXX")" || return 1
     if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         (cd "$ROOT" && git ls-files -co --exclude-standard -z \
             | while IFS= read -r -d '' f; do if [[ -e "$f" || -L "$f" ]]; then printf '%s\0' "$f"; fi; done \
-            | tar --null -T - -cf -) | (cd "$1" && tar xf -)
+            | tar --null -T - -cf "$tarball") || rc=1
     else
-        (cd "$ROOT" && tar cf - --exclude=./.git .) | (cd "$1" && tar xf -)
+        (cd "$ROOT" && tar cf "$tarball" --exclude=./.git .) || rc=1
     fi
+    [[ $rc -ne 0 ]] || (cd "$1" && tar xf "$tarball") || rc=1
+    rm -f "$tarball"
+    return "$rc"
 }
 
 # assert_shared_kernel DIR LABEL: exactly one of CLAUDE.md/AGENTS.md is a
@@ -43,27 +53,24 @@ assert_shared_kernel() {
         || fail "$label: CLAUDE.md and AGENTS.md content differs"
 }
 
-# --- K1/K4 (+K6) ------------------------------------------------------------
+# --- K1/K4 (+K6) and K2 ------------------------------------------------------
 # Asserts SPEC-0001 ONE_KERNEL_BODY (K1/K4/K5), SPEC-0001 COPY_MODE_ISOLATES
 # (K2) and SPEC-0001 SYMLINK_MODE_IS_UNIFORM (K3).
-D="$WORK/k1"; mkdir -p "$D"
-"$ROOT/install.sh" claude-code --project-dir "$D" --copy >/dev/null 2>&1 \
-    || fail "K1/K4: claude-code install did not succeed"
-assert_shared_kernel "$D" "K1/K4"
-# K6: the placed kernel is byte-identical to the seed's core/AGENTS.md.
-cmp -s "$ROOT/core/AGENTS.md" "$D/CLAUDE.md" \
-    || fail "K6 VIOLATED — the placed kernel is not byte-identical to core/AGENTS.md"
-echo "K1/K4/K6: one real kernel body + one project-local symlink, byte-identical to core/AGENTS.md — OK"
-
-# --- K2 ----------------------------------------------------------------
-# --copy isolates the plant: install from a seed copy, edit the copy's kernel,
-# and the plant must not see it. The real seed is never edited.
+# K2: --copy isolates the plant: install from a seed copy, edit the copy's
+# kernel, and the plant must not see it. The real seed is never edited.
 SEEDCOPY="$WORK/seedcopy-k2"; mkdir -p "$SEEDCOPY"
 seed_tree "$SEEDCOPY" \
     || fail "K2: copying the seed without .git failed"
 T="$WORK/k2-plant"; mkdir -p "$T"
 "$SEEDCOPY/install.sh" claude-code --project-dir "$T" --copy >/dev/null 2>&1 \
     || fail "K2: install from SEEDCOPY did not succeed"
+# K1/K4/K6 read that same claude-code --copy install, before K2 edits the copy's
+# kernel: the copy's core/AGENTS.md is still the seed's own bytes.
+assert_shared_kernel "$T" "K1/K4"
+# K6: the placed kernel is byte-identical to the seed's core/AGENTS.md.
+cmp -s "$ROOT/core/AGENTS.md" "$T/CLAUDE.md" \
+    || fail "K6 VIOLATED — the placed kernel is not byte-identical to core/AGENTS.md"
+echo "K1/K4/K6: one real kernel body + one project-local symlink, byte-identical to core/AGENTS.md — OK"
 SENTINEL_K2="CYPRESS-KERNEL-SENTINEL-K2-$$"
 printf '\n%s\n' "$SENTINEL_K2" >> "$SEEDCOPY/core/AGENTS.md"
 grep -q "$SENTINEL_K2" "$T/CLAUDE.md" "$T/AGENTS.md" 2>/dev/null \

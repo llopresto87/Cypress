@@ -39,6 +39,9 @@ pass_counts() {   # pass_counts <text>...: the first line is the PASS headline a
   head -1 "$TMP/out" | grep -q '^session metrics: PASS' || fail "first line is not 'session metrics: PASS'"
   local t; for t in "$@"; do head -1 "$TMP/out" | grep -qE "(^|[^0-9])$t" || fail "the PASS line does not count '$t'"; done
 }
+# labels -> the --labels output in $TMP/labels.out, run once per invocation: it comes
+# from the shipped deliver node, not from any changelog.
+labels() { [ -f "$TMP/labels.out" ] || { run 0 --root "$(groot labels)" --labels; cp "$TMP/out" "$TMP/labels.out"; }; }
 no_headline() { ! grep -qE '^session metrics: (PASS|FAIL)' "$TMP/out" || fail "a run that judged no entry printed a headline"; }
 # metrics [Label=value ...] -> a filled nine-line block; a value DROP removes the line.
 metrics() {
@@ -292,11 +295,8 @@ case_all_zero_entries_named() {
 case_tokens_line() {
   CASE="METRICS_OPTIONAL_LINE_MAY_BE_ABSENT METRICS_TOKENS_LINE_READ"
   local r f; r="$(groot tokens)"; f="$r/changelog.md"
-  { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; } >"$f"
-  run 0 --root "$r" --since "$SINCE"
-  pass_counts "1 filled"
-  run 0 --root "$r" --labels
-  grep -qx 'Tokens' "$TMP/out" || fail "--labels does not print Tokens"
+  labels
+  grep -qx 'Tokens' "$TMP/labels.out" || fail "--labels does not print Tokens"
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics
     echo '- Tokens: input 1200, cache write 300 (5m 300, 1h 0), cache read 9000, output 400 — 3 of 4 spawns recorded'; } >"$f"
   run 0 --root "$r" --since "$SINCE"
@@ -312,16 +312,16 @@ case_tokens_line() {
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; echo '- Tokens:'; } >"$f"
   run 1 --root "$r" --since "$SINCE"
   has_finding "$(lineof "$f" '- Tokens:')" METRICS_LINE_EMPTY Tokens
-  echo "  X504 the optional Tokens line may be absent; present, it is read and its shape held — OK"
+  echo "  X504 the optional Tokens line, present, is read and its shape held; empty, it fails (absent: X620) — OK"
 }
 
 # X620
 case_test_counts() {
-  CASE="METRICS_TEST_COUNTS_MAY_BE_ABSENT METRICS_TEST_COUNTS_READ"
+  CASE="METRICS_TEST_COUNTS_MAY_BE_ABSENT METRICS_TEST_COUNTS_READ METRICS_OPTIONAL_LINE_MAY_BE_ABSENT"
   local r f l; r="$(groot counts)"; f="$r/changelog.md"
-  run 0 --root "$r" --labels
+  labels
   for l in "Tests written" "Dropped at RED" "Refused by worth check" "Tests removed"; do
-    grep -qxF "$l" "$TMP/out" || fail "--labels does not print '$l'"
+    grep -qxF "$l" "$TMP/labels.out" || fail "--labels does not print '$l'"
   done
   # the older form: a delivery written before the counts existed passes unchanged.
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; } >"$f"
@@ -355,10 +355,9 @@ PY
 case_not_checked_count() {
   CASE="METRICS_NOT_CHECKED_COUNT_READ"
   local r f; r="$(groot notchecked)"; f="$r/changelog.md"
-  run 0 --root "$r" --labels
-  grep -qxF "Not checked by worth check" "$TMP/out" || fail "--labels does not print 'Not checked by worth check'"
+  labels
+  grep -qxF "Not checked by worth check" "$TMP/labels.out" || fail "--labels does not print 'Not checked by worth check'"
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; } >"$f"
-  run 0 --root "$r" --since "$SINCE"
   python3 "$SM" --root "$r" --all --json >"$TMP/out" 2>&1 || fail "--all exited non-zero"
   grep -qF '"Not checked by worth check": "not recorded"' "$TMP/out" \
     || fail "an absent Not checked line does not read 'not recorded'"

@@ -203,12 +203,13 @@ stderr ([pre-Bash check](../../DOCUMENTATION.md#enf-pre-bash-guard)):
 Kill by a recorded pid (`kill -TERM $(cat job.pid)`) passes; `pkill`,
 `killall` and `kill … $(pgrep …)` do not, because no bound repairs signalling
 the wrong process. The script itself can only exit 0 or 2, and every failure
-path inside it (not Bash, no command, unparseable stdin, internal error)
-exits 0 with one line on stderr, so a bug in the guard degrades to no guard
-and can never block every call. A script that is missing is the wiring's
-case: both guard commands test that the file exists and, when it does not,
-allow the call with one stderr line, `cypress: hook script missing: <path>;
-the guard is off. Re-run install.sh to restore it.` `install.sh claude-code
+path inside it exits 0: a call that is not Bash, has no command or arrives as
+unparseable stdin is allowed with nothing on stderr, and an internal error
+writes one line, so a bug in the guard degrades to no guard and can never
+block every call. A script that is missing is the wiring's case: both guard
+commands test that the file exists and, when it does not, allow the call with
+one stderr line, `cypress: hook script missing: <path>; the guard is off.
+Re-run install.sh to restore it.` `install.sh claude-code
 --check` fails naming the event, matcher and path of a missing guard script,
 and does not run the guard. A plant still wired by an earlier seed runs the
 guard with no existence test, so a missing script makes the interpreter exit 2

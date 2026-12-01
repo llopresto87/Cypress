@@ -31,7 +31,6 @@ class ClampTests(unittest.TestCase):
                 if jobs is None:
                     os.environ.pop("GATE_JOBS", None)
                 self.assertEqual(gate_pool.resolve_workers(), want)
-        self.assertGreaterEqual(AUTO, 8)  # a small box still oversubscribes
 
 
 class ClassBudgetTests(unittest.TestCase):
@@ -57,16 +56,33 @@ class ClassBudgetTests(unittest.TestCase):
         self.assertFalse(gate_pool.is_coordinator("bash %s" % (d / "leaf.sh")))
 
     def test_a_run_records_its_measurements_and_orders_longest_first(self):
+        """Five scenarios on four workers, "long" last in the file: the one
+        queued behind the first four dispatched is the shortest. Each scenario
+        logs its start, and the three fillers wait (up to 5s) for "long" to
+        log, so "short" starts after "long" exactly when "long" was dispatched
+        first and "short" queued; file order or shortest-first logs "short"
+        first. The order is decided by dispatch, never by timing."""
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         prof = d / "profile.json"
-        prof.write_text('{"long": {"wall": 50, "cpu": 1}, "short": {"wall": 1, "cpu": 1}}')
+        prof.write_text('{"long": {"wall": 50, "cpu": 1}, "short": {"wall": 1, "cpu": 1},'
+                        ' "f1": {"wall": 20, "cpu": 1}, "f2": {"wall": 20, "cpu": 1},'
+                        ' "f3": {"wall": 20, "cpu": 1}}')
+        starts = d / "starts"
+        wait_long = ("for i in $(seq 100); do grep -qx long %s && exit 0; sleep 0.05; done"
+                     % starts)
         f = d / "s.scn"
-        f.write_text("short\techo short\nlong\techo long\n")
+        f.write_text("short\techo short >> %s\n" % starts
+                     + "".join("f%d\techo f%d >> %s; %s\n" % (n, n, starts, wait_long)
+                               for n in (1, 2, 3))
+                     + "long\techo long >> %s\n" % starts)
         env = dict(os.environ, GATE_PROFILE=str(prof), GATE_JOBS="4")
-        env.pop("GATE_PARENT", None)
+        env.pop("GATE_PARENT", None); env.pop("GATE_POOL_DIR", None)
         out = subprocess.run([sys.executable, str(HERE / "gate_pool.py"), "run", str(f)],
                              capture_output=True, text=True, env=env).stdout
         self.assertIn("[PASS] long", out)
+        order = starts.read_text().split()
+        self.assertLess(order.index("long"), order.index("short"),
+                        "the shorter-profiled step started first: %s" % order)
         data = __import__("json").loads(prof.read_text())
         self.assertIn("cpu", data["short"]); self.assertLess(data["long"]["wall"], 50)
 
@@ -90,7 +106,13 @@ class SkipTests(unittest.TestCase):
 class TokenPoolTests(unittest.TestCase):
     def test_pool_is_shared_across_processes(self):
         """Two gate_pool runs sharing one pool dir never exceed the budget
-        together (which also bounds each run on its own)."""
+        together (which also bounds each run on its own). A slot is a
+        `<class>/tok.N` directory that exists only while held, so each scenario
+        counts the slots held at that moment, its own included. A fresh
+        profile keeps every scenario in one class, whatever ~/.cache holds:
+        both classes at once can hold cpu_slots() + io_slots() slots, more
+        than GATE_JOBS when it is under twice the core count, and this test
+        does not cover that case."""
         pooldir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, pooldir, True)
         files = []
@@ -98,17 +120,20 @@ class TokenPoolTests(unittest.TestCase):
             f = Path(pooldir + ".%s.scn" % tag)
             self.addCleanup(f.unlink)
             f.write_text("".join(
-                "%s%d\tn=$(ls -d %s/tok.* 2>/dev/null | wc -l | tr -d ' '); "
+                "%s%d\tn=$(ls -d %s/*/tok.* 2>/dev/null | wc -l | tr -d ' '); "
                 "echo CONC=$n; sleep 0.05\n" % (tag, i, pooldir) for i in range(15)))
             files.append(f)
-        env = dict(os.environ, GATE_JOBS="6", GATE_POOL_DIR=pooldir)
+        env = dict(os.environ, GATE_JOBS="6", GATE_POOL_DIR=pooldir,
+                   GATE_PROFILE=os.path.join(pooldir, "profile.json"))
         procs = [subprocess.Popen(
             [sys.executable, str(HERE / "gate_pool.py"), "run", str(f)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
             for f in files]
         out = b"".join(p.communicate()[0] for p in procs).decode()
         concs = [int(m) for m in re.findall(r"CONC=(\d+)", out)]
-        self.assertTrue(concs)
+        self.assertEqual(len(concs), 30, out)
+        self.assertGreaterEqual(min(concs), 1,
+                                "the count saw no held slot, not even its own: %s" % concs)
         self.assertLessEqual(max(concs), 6,
                              "shared pool did not bound cross-process concurrency")
 

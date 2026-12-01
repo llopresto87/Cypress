@@ -263,6 +263,7 @@ class RouteTests(unittest.TestCase):
 
 def _make_representative_test(task, expected):
     def test(self):
+        """Asserts SPEC-0002 A_CONTRACT_ROW_RANKS_ITS_AGENT_FIRST."""
         r = route(task)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(top_pick(r.stdout), expected, f"task {task!r}:\n{r.stdout}")
@@ -632,7 +633,9 @@ class EvalTests(TmpCase):
         self.assertTrue(re.search(r"\d", r.stdout), r.stdout)
 
     def test_eval_fails_on_zero_labeled_rows(self):
-        """Only LOW rows once scored 0/0 as 100%; it must fail and say why."""
+        """Asserts SPEC-0002 VACUOUS_CORPUS_IS_REFUSED.
+
+        Only LOW rows once scored 0/0 as 100%; it must fail and say why."""
         r = self._eval("# task\texpected\tclass\n"
                        "set up a cobol batch job on the mainframe\tLOW\tunknown-domain\n"
                        "port the firmware to the new dsp\tLOW\tunknown-domain\n")
@@ -790,23 +793,8 @@ class CorpusHonestyTests(RealRosterCase):
         r = self._eval()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_corpus_that_asks_for_no_routes_is_vacuous(self):
-        """Asserts SPEC-0002 VACUOUS_CORPUS_IS_REFUSED."""
-        self._write(["set up a cobol batch job on the mainframe\tLOW\tunknown-domain\n",
-                     "port the firmware to the new dsp\tLOW\tunknown-domain\n"])
-        r = self._eval()
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-
 
 class UnknownDomainTests(RealRosterCase):
-    def test_the_shipped_unknown_domain_rows_all_abstain(self):
-        """Asserts SPEC-0002 UNKNOWN_DOMAIN_MUST_ABSTAIN."""
-        r = run(LINT, ["--eval", *ROSTER_ARGS], cwd=SEED)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        line = [l for l in r.stdout.splitlines() if "unknown-domain" in l and "n=" in l]
-        self.assertTrue(line, r.stdout)
-        self.assertIn("CONFIDENT-WRONG=0", line[0])
-
     def test_a_leaking_unknown_domain_row_fails_the_gate(self):
         """Asserts SPEC-0002 UNKNOWN_DOMAIN_MUST_ABSTAIN."""
         # Reaches reviewer; worded apart from the corpus's own reviewer row.

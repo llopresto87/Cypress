@@ -89,21 +89,6 @@ case_required() {
   echo "  only nodes are projected — notes and index pages are not roster entries — OK"
 }
 
-# A customized kernel body is fast-forwarded, never silently.
-case_kernel() {
-  local TARGET; TARGET="$(mktemp -d)"; _CLEAN+=("$TARGET")
-  "$ROOT/install.sh" claude-code --project-dir "$TARGET" --copy --force >/dev/null
-  KERNEL="$TARGET/AGENTS.md"
-  [[ -L "$KERNEL" ]] && KERNEL="$TARGET/CLAUDE.md"
-  printf '\n<!-- deviation.kernel-body: a line this plant decided to keep -->\n' >> "$KERNEL"
-  KOUT="$("$ROOT/install.sh" claude-code --project-dir "$TARGET" --copy --force 2>&1)"
-  grep -q 'OVERWRITTEN' <<<"$KOUT" || {
-    echo "kernel fast-forward discarded a customized body without announcing it" >&2; exit 1; }
-  grep -q 'deviation' <<<"$KOUT" || {
-    echo "kernel overwrite notice does not name the deviation it discarded" >&2; exit 1; }
-  echo "  customized kernel overwrite announced with its deviation — OK"
-}
-
 # Under --symlink the graph home is a tree of symlinks; the roster must still project.
 case_symlink() {
   local SYM; SYM="$(mktemp -d)"; _CLEAN+=("$SYM")
@@ -141,7 +126,7 @@ case_check() {
 if [ "${1:-}" = "__case" ]; then "$2"; exit $?; fi
 
 SCN="$(mktemp)"
-for c in case_required case_kernel case_symlink case_check; do
+for c in case_required case_symlink case_check; do
   printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
 done
 rc=0

@@ -6,8 +6,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="${PYTHON:-python3}"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"; T2="$(mktemp -d)"; trap 'rm -rf "$T" "$T2"' EXIT
 bash "$ROOT/install.sh" claude-code --project-dir "$T" >/dev/null 2>&1
+cp -R "$T/." "$T2/"   # X517's plant: this install, copied before any case writes into it
 B="$T/docs/graph/brief.py"
 fail=0; ok() { echo "  $1 — OK"; }; bad() { echo "  $1 — FAIL: $2"; fail=1; }
 [[ -f "$B" ]] && ok "installed at docs/graph/brief.py" || { bad "installed" "missing"; exit 1; }
@@ -334,7 +335,6 @@ grep -qF -- "- increment 7 is reviewed for the guide's wording: confirm it, or n
 # composed before the table existed (hashes captured from the prior tip); a row
 # changed to another class adds one Model line
 x517=0
-T2="$T/x517"; mkdir -p "$T2"; bash "$ROOT/install.sh" claude-code --project-dir "$T2" >/dev/null 2>&1
 printf 'Do the task.\n' > "$T2/part.txt"
 "$PY" - "$T2/docs/graph/brief.py" "$ROOT/tests/fixtures/brief-class/before.sha256" "$T2" "$PY" <<'PY' || x517=1
 import hashlib, importlib.util, subprocess, sys
@@ -591,6 +591,7 @@ got="$(mg 34 implementer merged 17)"
   || { bad "X748 DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF" "bug origin on the same increment: $got"; x748=1; }
 [[ $x748 == 0 ]] && ok "X748 DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF: a design-origin §10 row composes the merged brief; the same row of origin bug owes a tester"
 rm -f "$WV"
-rc=0; (cd "$T" && "$PY" docs/graph/brief.py --role nobody --spawn-id s --task t --route r --part part.txt) >/dev/null 2>&1 || rc=$?
-[[ $rc -ne 0 ]] && ok "unknown role refused" || bad "unknown role" "exit 0"
+rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --role nobody --spawn-id s --task t --route r --part part.txt 2>&1 >/dev/null)" || rc=$?
+[[ $rc -ne 0 ]] && grep -qF "no agent charter named 'nobody'" <<<"$err" \
+  && ok "unknown role refused, naming the role" || bad "unknown role" "rc $rc: $err"
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

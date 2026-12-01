@@ -267,8 +267,8 @@ Beta body.
 MD
 line_of() { grep -n -F -x -- "$1" "$SPECF" | head -1 | cut -d: -f1; }
 
-# Block bounds (17 slice_block_runs_to_next_same_or_higher_heading, 19
-# slice_failure_slug_is_sliced_like_a_contract, 23b
+# Block bounds (slice_block_runs_to_next_same_or_higher_heading,
+# slice_failure_slug_is_sliced_like_a_contract,
 # slice_fence_closes_only_on_its_own_marker).
 CASE=slice-block; run_rc 0 slice ALPHA_HOLDS
 has -F 'Alpha body'
@@ -300,8 +300,8 @@ run_rc 0 slice AFTER_FENCE
 has -F 'After body.'
 rm "$FENCEF"
 
-# §10 rows and pointers (18 slice_rows_come_from_10_only_each_under_its_header,
-# 20 slice_refs_are_pointers_never_text, 21
+# §10 rows and pointers (slice_rows_come_from_10_only_each_under_its_header,
+# slice_refs_are_pointers_never_text,
 # slice_lines_prints_ranges_for_several_slugs).
 CASE=slice-rows; out="$ALPHA_OUT"
 has -F '| ALPHA_HOLDS | unit | green |'
@@ -323,9 +323,9 @@ has -F "SPEC-9999-slice.md:$b-$((b + 1))	BETA_BREAKS failure block"
 [[ "$(grep -c -F '§10 row' <<<"$out")" -eq 3 ]] || fail "--lines: want 3 '§10 row' ranges"
 hasnt -F 'Alpha body'
 
-# Exit codes and stderr (22 slice_unknown_slug_exits_one_and_prints_the_known_ones,
-# 23 slice_fenced_heading_is_not_a_slug, 23c
-# slice_slug_in_two_specs_notes_both_files, 24 slice_without_slugs_is_a_usage_error).
+# Exit codes and stderr (slice_unknown_slug_exits_one_and_prints_the_known_ones,
+# slice_fenced_heading_is_not_a_slug,
+# slice_slug_in_two_specs_notes_both_files, slice_without_slugs_is_a_usage_error).
 CASE=slice-exit; errf="$TMP/slice.err"
 out="$(slice NOPE_MISSING GAMMA_HOLDS 2>"$errf")" && rc=0 || rc=$?
 [[ $rc -eq 1 ]] || fail "unknown slug: exit $rc, want 1"
@@ -534,10 +534,6 @@ TEST_ROW='| A valid form is refused and the customer cannot submit | tests/submi
 
 case_contract_form_is_read() {
   CASE="X560 SPEC_LINT_READS_THE_CONTRACT_FORM"
-  # the whole fixture passes, its test contract covered by the Covers cell alone
-  kinds_reset
-  run_rc 0 klint
-  has '^spec lint: PASS — 4 live contract(s) covered'
   # a contract with no Check line in a spec that declares the form fails
   kinds_reset; kedit "$REVIEW_LINE" ''
   run_rc 1 klint

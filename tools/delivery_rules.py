@@ -125,6 +125,10 @@ FORBIDDEN = [
     ("a test that passes on its first run has authorized nothing",
      "a first-run green is classified, never forced red (protocol.test-first, RED)",
      "any"),
+    ("every functional contract maps to at least one test",
+     "a contract owes the evidence its kind declares, a test only where one "
+     "is owed (test-first.proportionate-checks)",
+     "any"),
     ("every increment in those classes gets at least one mutant",
      "mutation is not a quota: each changed enforcement point gets a "
      "plausible mutant, survivors classified (delegation.mutation-at-end)",

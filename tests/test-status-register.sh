@@ -50,11 +50,18 @@ CLEANITEM
 #    `accepted` (kind inferred from decisions/), a spec `active` with a
 #    "see frontmatter" metadata bullet, a deviation `standing` with ends_when,
 #    a body "## Status" pointer, and files that carry no lifecycle at all.
+#    The PASS line names the root it scanned and says what it covers.
 run 0 --root "$FIX/clean"
 grep -q "status register: PASS" "$TMP/out" || fail "clean tree did not report PASS"
 grep -q "12 file(s) scanned, 9 status-carrying" "$TMP/out" \
   || fail "clean tree counted wrong (no-status nodes / plain files must be scanned, not carrying)"
-echo "  clean tree passes; pointers and status-less files are not findings — OK"
+CASE=REGISTER_PASS_LINE_STATES_ITS_SCOPE
+grep -q "$FIX/clean" "$TMP/out" \
+  || fail "the PASS line does not name the root it actually scanned"
+grep -qi "covers" "$TMP/out" \
+  || fail "the PASS line does not state that the verdict covers the status-carrying files only"
+CASE=""
+echo "  clean tree passes; pointers and status-less files are not findings; the PASS line names its root and states what it covers — OK"
 
 # 2. Every violation class fails, each naming its file, line and reason. One
 #    run over the planted tree, one assertion per fixture, and an exact total
@@ -225,7 +232,7 @@ grep -q "import contract: OK" "$TMP/out" || fail "import contract assertions did
 echo "  scan()/lint()/summarize() importable — the hook reuse contract — OK"
 
 
-# Cases 12-15: the declared default scope (no --root). Each function name is
+# Cases 12-14: the declared default scope (no --root). Each function name is
 # its contract slug.
 # --- 12. the default scope is the graph, not whatever the CWD contains -----
 caseREGISTER_DEFAULT_ROOT_PREFERS_THE_GRAPH() {
@@ -295,18 +302,5 @@ caseREGISTER_EXPLICIT_ROOT_IS_HONOURED_VERBATIM() {
 }
 caseREGISTER_EXPLICIT_ROOT_IS_HONOURED_VERBATIM
 echo "  an explicit --root is honoured verbatim, exclusion and all — OK"
-
-# --- 15. the PASS line says what it covers ---------------------------------
-caseREGISTER_PASS_LINE_STATES_ITS_SCOPE() {
-  CASE=REGISTER_PASS_LINE_STATES_ITS_SCOPE
-  run 0 --root "$FIX/clean"
-  grep -q "$FIX/clean" "$TMP/out" \
-    || fail "the PASS line does not name the root it actually scanned"
-  grep -qi "covers" "$TMP/out" \
-    || fail "the PASS line does not state that the verdict covers the status-carrying files only"
-  CASE=""
-}
-caseREGISTER_PASS_LINE_STATES_ITS_SCOPE
-echo "  the PASS line names its root and states what it covers — OK"
 
 echo "test-status-register: PASS"

@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.7.1
+- Version documented: 8.7.2
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -1328,9 +1328,10 @@ classified, so it stays current with the file. Grouped by what they check:
     including the lifecycle status, `deviation` and `plant:` block rules, the
     `--plan` entry that prints each node's file beside its id, the
     `--plan-json` document, `--show` and the tier ladder.
-    `graph-route-eval.sh` runs `graph-lint.py --eval` over the node-route
-    corpus, `tests/graph-routes.golden.tsv`, in a fresh install and gates
-    each corpus class on its `GRAPH_*` ratchets.
+    `test_graph_lint.py` (`test_graph_eval_gates_per_class`) runs
+    `graph-lint.py --eval` over the node-route corpus,
+    `tests/graph-routes.golden.tsv`, in a fresh install and gates each
+    corpus class on its `GRAPH_*` ratchets.
 16. `agent-lint.py --lint` and `--eval` (against `agents/`).
 17. `test_agent_lint.py`: agent-lint CLI-contract regression (stdlib
     `unittest`, no third-party dependency).

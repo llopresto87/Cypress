@@ -138,7 +138,6 @@ Input: tools/source_paths.py (walked)
 1 maybe tests/test-code-anchor.sh  <- tools/source_paths.py [path-literal path-literal:31] maybe: path-literal at tests/test-code-anchor.sh:31
 ...
 Always run: tests/gate_pool.py (no-code-edge)
-Always run: tests/test-tier-lanes.sh (no-code-edge)
 ...
 Floor: 14 maybe row(s) every input reaches (opaque holders and their dependents):
 1 maybe tests/legal-lint.py  <- - [opaque walks-tree:255] maybe: walks-tree at tests/legal-lint.py:255

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """spec-lint: mechanical proof that "specs are executable" (kernel §3.1).
 
-The spec rule says every functional contract maps to at least one test,
-and tests reuse the contract's stable UPPER_SNAKE_SLUG. Two passes make
+The spec rule says every functional contract names the evidence that proves
+it: a `test` contract (and every contract of a legacy spec) maps to at least
+one test, which reuses or covers the contract's stable UPPER_SNAKE_SLUG, and a
+run, review or covered contract owes its declared evidence. Two passes make
 that a gate instead of an aspiration:
 
   SHAPE — every spec on disk, whatever its status:

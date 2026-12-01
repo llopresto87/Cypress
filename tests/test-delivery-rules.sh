@@ -11,8 +11,17 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 PY=python3
 
-# X524 MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT: installed prompts carry the rule
+# Two installs serve every case: $T/plant (claude-code, its own Git work tree)
+# and $T/oc (opencode). A case that edits an installed agent file saves it first
+# and puts it back after, so the next case reads the prompt the install composed.
 mkdir "$T/plant"; ( cd "$T/plant" && git init -q && bash "$ROOT/install.sh" claude-code >/dev/null 2>&1 )
+mkdir "$T/oc"; bash "$ROOT/install.sh" opencode --project-dir "$T/oc" >/dev/null 2>&1
+mkdir "$T/saved"
+save() { cp "$1" "$T/saved/$(basename "$1")"; }
+put_back() { cp "$T/saved/$(basename "$1")" "$1"; }
+
+# X524 MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT: installed prompts carry the
+# rule (check_dir reads them for retired sentences in the same pass, X910)
 "$PY" "$ROOT/tools/delivery_rules.py" "$T/plant/.claude/agents" || fail "installed prompts lack the rule"
 echo "  X524 MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT: installed roles carry the rule — OK"
 
@@ -32,21 +41,23 @@ done
 echo "  a prompt without the rule fails naming role and rule — OK"
 
 # a plant check reports it
+save "$T/plant/.claude/agents/04-tester.md"
 cp -R "$T/agents-04-tester/." "$T/plant/.claude/agents/"
 out="$(cd "$T/plant" && bash "$ROOT/install.sh" claude-code --check 2>&1)" && rc=0 || rc=$?
 grep -q "lacks rule test-first.proportionate-checks" <<<"$out" || fail "--check silent about the gap ($out)"
+put_back "$T/plant/.claude/agents/04-tester.md"
 echo "  install.sh --check reports the missing rule — OK"
 
 # X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: the opencode projection names
 # each agent file by its callable name (tester.md, not 04-tester.md); one table
 # finds the role in either directory, and install.sh opencode --check runs it.
-mkdir "$T/oc"; bash "$ROOT/install.sh" opencode --project-dir "$T/oc" >/dev/null 2>&1
 out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/oc/.opencode/agents" 2>&1)" \
   || fail "X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: installed opencode prompts read as lacking the rule ($out)"
 out="$(bash "$ROOT/install.sh" opencode --check --project-dir "$T/oc" 2>&1)" \
   || fail "X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: --check failed a fresh opencode plant ($out)"
 grep -q "opencode agents carry every must-reach rule" <<<"$out" \
   || fail "X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: --check does not say it read the must-reach rules ($out)"
+save "$T/oc/.opencode/agents/tester.md"
 "$PY" - "$T/oc/.opencode/agents/tester.md" <<'PYEOF'
 import sys
 p = sys.argv[1]; s = open(p).read()
@@ -59,12 +70,13 @@ grep -q "the loaded prompt of tester lacks rule test-first.proportionate-checks"
   || fail "X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: --check does not name the opencode tester ($out)"
 ! grep -q "of architect lacks\|of reviewer lacks" <<<"$out" \
   || fail "X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: roles that carry the rule were named ($out)"
+put_back "$T/oc/.opencode/agents/tester.md"
 echo "  X662 OPENCODE_CHECK_HOLDS_THE_MUST_REACH_RULES: opencode agents are read by callable name; --check names the role that lacks the rule — OK"
 
 # X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: FORBIDDEN holds the retired
 # sentences of the rule before 8.5.0; a fresh install's prompts (claude-code and
-# opencode) carry none; one restored sentence is named by role and sentence, by
-# the tool and by install.sh <host> --check.
+# opencode) carry none, read by the X524 and X662 runs above; one restored
+# sentence is named by role and sentence, by the tool and by install.sh <host> --check.
 "$PY" - "$ROOT" <<'PYEOF' || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: the table lacks a retired sentence"
 import sys
 sys.path.insert(0, sys.argv[1] + "/tools")
@@ -76,12 +88,6 @@ for want in ("is written only when a failing test asks for it", "the test name n
 for s, why, roles in d.FORBIDDEN:
     assert why.strip() and (roles == "any" or (roles and all(isinstance(r, str) for r in roles))), s
 PYEOF
-mkdir "$T/ocf"; bash "$ROOT/install.sh" opencode --project-dir "$T/ocf" >/dev/null 2>&1
-out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/ocf/.opencode/agents" 2>&1)" \
-  || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: a fresh opencode install carries a retired sentence ($out)"
-mkdir "$T/plant2"; ( cd "$T/plant2" && git init -q && bash "$ROOT/install.sh" claude-code >/dev/null 2>&1 )
-out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/plant2/.claude/agents" 2>&1)" \
-  || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: a fresh install carries a retired sentence ($out)"
 restore() {  # $1 file: put one retired sentence back, wrapped across a line as a node holds it
   "$PY" - "$1" <<'PYEOF'
 import sys
@@ -93,24 +99,26 @@ except FileNotFoundError:
 open(p, "w").write(s + "\nProduction code is written only when a failing test\nasks for it.\n")
 PYEOF
 }
-cp -R "$T/plant2/.claude/agents" "$T/agents-forbidden"; restore "$T/agents-forbidden/03-reviewer.md"
+cp -R "$T/plant/.claude/agents" "$T/agents-forbidden"; restore "$T/agents-forbidden/03-reviewer.md"
 out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/agents-forbidden" 2>&1)" \
   && fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: a restored retired sentence passed"
 grep -q "of reviewer carries the retired sentence 'is written only when a failing test asks for it'" <<<"$out" \
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: role or sentence not named ($out)"
 ! grep -q "of tester\|of architect" <<<"$out" \
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: a clean role was named ($out)"
-restore "$T/plant2/.claude/agents/03-reviewer.md"
-out="$(cd "$T/plant2" && bash "$ROOT/install.sh" claude-code --check 2>&1)" \
+save "$T/plant/.claude/agents/03-reviewer.md"; restore "$T/plant/.claude/agents/03-reviewer.md"
+out="$(cd "$T/plant" && bash "$ROOT/install.sh" claude-code --check 2>&1)" \
   && fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: claude-code --check passed a retired sentence"
 grep -q "of reviewer carries the retired sentence" <<<"$out" \
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: claude-code --check silent ($out)"
-restore "$T/ocf/.opencode/agents/tester.md"
-out="$(bash "$ROOT/install.sh" opencode --check --project-dir "$T/ocf" 2>&1)" \
+put_back "$T/plant/.claude/agents/03-reviewer.md"
+save "$T/oc/.opencode/agents/tester.md"; restore "$T/oc/.opencode/agents/tester.md"
+out="$(bash "$ROOT/install.sh" opencode --check --project-dir "$T/oc" 2>&1)" \
   && fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: opencode --check passed a retired sentence"
 grep -q "of tester carries the retired sentence" <<<"$out" \
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: opencode --check does not name the tester ($out)"
-echo "  X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: fresh prompts carry no retired sentence; a restored one is named by role, in the tool and both --check runs — OK"
+put_back "$T/oc/.opencode/agents/tester.md"
+echo "  X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: the table holds the retired sentences; a restored one is named by role, in the tool and both --check runs — OK"
 
 # X911 FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE: the seed's method surface
 # (agents/, protocols/, skills/, core/, templates/) holds no retired sentence,

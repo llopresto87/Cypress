@@ -1028,7 +1028,7 @@ place_kernel() {
     # file loaded by every session is GONE from the new body. A flag meaning
     # "yes, overwrite, stop asking" must not also mean "and don't mention what
     # you destroyed" — the louder the re-install, the more this line is needed.
-    # Pinned by tests/test-unified-graph-install.sh, which asserts the notice
+    # Pinned by tests/test-install-placement.sh M4, which asserts the notice
     # survives --force and names the deviation.
     if [[ $deviated -eq 1 ]]; then
         local _bak; _bak="$(ls -1dt "$realfile".bak-* 2>/dev/null | head -1)"

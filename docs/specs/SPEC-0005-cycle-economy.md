@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.24 (the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.25 (three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -1093,6 +1093,56 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **Then:** none contains, case-insensitively, a phrase from §6 "Pending
   phrases"; a finding names the file and the phrase
 
+### Contract: REGISTRATION_POINTER
+- **Test file:** `tests/test-seed-lint.sh` (check in `tests/seed-lint.py`)
+- **Given:** each file `REGISTRATION_REFERRERS` in `tests/seed-lint.py`
+  lists: the protocols, agents and template that dispatch or brief a
+  specialist, the install and graft prompts, `INSTALL.md`, `README.md`,
+  `install.sh`, the integration READMEs and Claude Code's `agent-lint.py`
+- **When:** seed-lint runs
+- **Then:** each holds the key `delegation.harness-registration`, whose home
+  is `core/method/delegation-bounds.md` (`REGISTRATION_HOME`), so every
+  surface that sends work to a specialist points at the fact that an
+  installed agent cannot be spawned until the host has registered it
+- **And:** a referrer that does not hold the key is a finding that begins
+  `REGISTRATION_POINTER: <file>`
+
+### Contract: HOOK_REACH
+- **Test file:** `tests/test-seed-lint.sh` (check in `tests/seed-lint.py`)
+- **Given:** every `.md`, `.json`, `.py`, `.sh` and `.ts` file under
+  `documentation/`, `core/`, `agents/`, `protocols/`, `skills/`,
+  `templates/` and `integrations/`, and `DOCUMENTATION.md`
+- **When:** seed-lint reads each line together with the line after it
+- **Then:** no line says that hooks as a class do not reach a subagent. A
+  hook phrase (`hooks do not reach`, `hooks never fire`, `no hook crosses`
+  and their variants) whose clause, read to its end across one line break,
+  names a subagent, a worker or the spawn boundary is a finding that begins
+  `HOOK_REACH: <file>:<line>` and quotes the phrase. Tool hooks fire inside a
+  subagent on Claude Code (the 7.29.0 host-fact correction), so the sentence
+  is false wherever it ships
+- **And:** a narrower true sentence is no finding: a hook named by its subject
+  (`The route hook does not reach a subagent's turn.`), hooks named by the
+  event they inject (`Prompt-injecting hooks do not reach a subagent's
+  turn.`), and a singular hook not qualified as the class of tool, settings
+  or configured hooks (`The hook does not reach its timeout.`)
+
+### Contract: KNOWLEDGE_PATHS
+- **Test file:** `tests/test-seed-lint.sh` (check in `tests/seed-lint.py`)
+- **Given:** a plant keeps its knowledge collections under
+  `docs/graph/<collection>/`, and seed-lint's `_KNOWLEDGE` list names them:
+  `libraries`, `sources`, `runbooks`, `product`, `architecture`, `api`,
+  `data`, `evaluations`, `prompts`, `best-practices`, `tools`, and `specs`
+- **When:** seed-lint reads every `.md`, `.json`, `.py` and `.sh` file under
+  `core/`, `agents/`, `protocols/`, `skills/`, `templates/` and
+  `integrations/`, and `manifest.json`, `README.md` and `INSTALL.md`; and,
+  separately, every such file under the seed's own `docs/` and
+  `CHANGELOG.md`
+- **Then:** no line of the first set names `docs/<collection>/` for a
+  collection of the list, and no line of the second names one other than
+  `specs`, whose `docs/specs/` is the seed's own tree. A match is a finding
+  that begins `KNOWLEDGE_PATHS: <file>:<line>` and quotes the path, because
+  `docs/<collection>/` without `graph/` is a path no plant has
+
 ### Kernel: the session-record pointer (added for 7.31.0)
 
 The rule itself (§6 "Session record") is doctrine held by review; its two homes
@@ -1582,7 +1632,7 @@ is outside the set: the map names the model.
 | `delegation.effort-scale` | the two tables above |
 | `delegation.green-self-test` | GREEN needs no separate tester spawn. The implementer runs the RED tests itself and never edits a test or fixture file. A test that looks wrong is a question-file entry, and the implementer moves to work the question does not touch. When the orchestrator observes a RED, it records a `sha256sum` of every test and fixture file the RED spawn wrote, in the batch record. Before it commits a GREEN file set, and before the batch-tip run, it re-checks those hashes. A GREEN writer's pathspec commit never includes a test or fixture path. A mismatch, or a GREEN handback listing a test path, is a block: the GREEN is re-briefed from the recorded RED. The ban covers the implementer's REFACTOR too: test cleanup it finds is a question-file entry for the next tester spawn, which does it with the suite green. The merged T2 path (`tiers.execution-paths`), where one implementer writes the test and the code, is unchanged |
 | `delegation.tip-cadence` | per increment: its targeted tests plus every cross-cutting gate its files hit (named in its `Gate:`). The full suite runs once, at the batch tip, and must pass before anything leaves the branch. Failures are compared by test id. Until the tip passes, a landed increment is "landed, tip pending". (7.31.0, R0.15:) under waves the tip runs once per cycle, after its GREEN wave. (R0.1, R0.12:) a failure whose test id is on the batch's expected-red list does not fail the tip; the list, its test-id grain, the `not run` ids of an aborted step, and the rule that nothing leaves the branch until a tip with neither are `delegation.waves` (§6 "Waves") |
-| `delegation.mutation-at-end` | one batched mutation pass per spec, after its last increment, on the investigation class, effort by the derivation rule. Mandatory for security, data-integrity and money contracts: the mutant plan is drawn from the commit log and every increment in those classes gets at least one mutant. Sampled elsewhere; the owner may widen the sample, or skip it outside the mandatory classes, and the choice is recorded |
+| `delegation.mutation-at-end` | one batched mutation pass per spec, after its last increment, on the investigation class, effort by the derivation rule. Mandatory for security, data-integrity and money contracts: the mutant plan is drawn from the commit log and the candidates design, review and security named, and every enforcement point those classes changed gets at least one plausible mutant; each survivor is classified before anything is written (`core/method/mutation-economy.md`). Sampled elsewhere; the owner may widen the sample, or skip it outside the mandatory classes, and the choice is recorded |
 | `delegation.question-file` | the shared question file and the ruling pass (shapes below) |
 | `delegation.ruling-amendment` | the architect writes its own spec amendment from a ruling when no other live lane holds the spec. Plan rows it lists for the session, which owns the plan. Every amendment names its question id in the spec's changelog and bumps the spec's version. A ruling that relaxes or removes a contract, or amends one on a security, data-integrity or money surface, is not self-amended: it goes to the owner, and to `security` for a security surface, before the held work is re-briefed. After a ruling pass, one tester `amend` spawn (low) carries all its test amendments and the test questions held meanwhile, then one implementer `fix` (low) |
 
@@ -1910,6 +1960,8 @@ for `DELEGATION_SPLIT_INTO_SIBLINGS`; they are not repeated here.
 | `stewardship-posture.session-record` | `core/method/stewardship-posture.md` | (added for 7.31.0) harness memory is not a home: what counts as a learning, when and where the session writes it, reading the newest record at session start, migrating a harness's existing entries (§6 "Session record") |
 | `canonize.session-record` | `protocols/canonize.md` | (added for 7.31.0) canonize takes the session record as a named input, files each item or records why not, appends its status, and hands back the retirable harness entries (§6 "Session record") |
 | `delegation.model-map` | `core/method/delegation-model-classes.md` | (added for 7.35.0) the plant's model map is the one home of the model each host runs for a class and an effort; nodes and briefs name the class (§6 "Model class token") |
+| `tiers.contained-lane` | `core/method/tiers.md` | (added 2026-11-30, ADR-0006 and its amendment of that date) T2's contained lane: a defect small enough that a reproduction seen failing and a why-record are its proportional authorization |
+| `canonize.why-record` | `protocols/canonize.md` | (added 2026-11-30, ADR-0006 and its amendment of that date) canonize writes the why-record a contained-lane task owes: one ADR or one changelog line carrying defect, cause, fix and pinning test |
 
 Homes with no new key, reviewed rather than checked:
 - The works-claim rule sharpens `engineering-posture.host-parity` ("Validate
@@ -2057,6 +2109,9 @@ pass 0).
 | HANDBACK_STARTS_AT_STATUS | `HANDBACK_STARTS_AT_STATUS: templates/prompts/handback-payload.md`; ``has 0 lines matching '^- expertise_gap:'`` |
 | BOOTSTRAP_STEP2_LOADS_A_MENU | `step 2 differs from SPEC-0005` |
 | ADOPTED_RULES_NOT_PENDING | `adopted rule still reads as pending` |
+| REGISTRATION_POINTER | `REGISTRATION_POINTER: <file>` |
+| HOOK_REACH | `HOOK_REACH: <file>:<line>` |
+| KNOWLEDGE_PATHS | `KNOWLEDGE_PATHS: <file>:<line>` |
 | GRILL_WAVES_LEVELS_FROM_DEPENDS_ON | `waves: 3 wave(s), 5 increment(s)`; `wave 2: increment 4 (RED)` |
 | GRILL_WAVES_OVERLAP_IS_A_WARNING | `WARN §9 increments 1 and 3 may run together and both name tests/test_forms.py` |
 | GRILL_WAVES_UNSCHEDULED_WITHOUT_PHASE | `waves: unscheduled`; `WARN §9 increment 2: no Phase: field` |
@@ -2933,6 +2988,14 @@ who judges it.)
       key or any other value, for a plant's own agents as well.
       Contracts: maps to AGENT_DECLARES_MODEL_CLASS
 
+### Text rules (added 2026-11-30)
+
+- [ ] **AC-34.** Every surface that sends work to a specialist names the
+      registration fact; no shipped or front-door file says hooks do not
+      reach subagents; no shipped file, and no seed document, names a
+      knowledge collection outside `docs/graph/`.
+      Contracts: maps to REGISTRATION_POINTER, HOOK_REACH, KNOWLEDGE_PATHS
+
 ## 10. Test mapping
 
 (Owned by `tester`. Drafted 2026-09-26 by `tester` before any case existed,
@@ -3046,7 +3109,7 @@ gives.
 | LEDGER_REGROWS | X340 case_ce_leaf_ratchet_member_added: a set member added on a synthetic lock gives exit 1 | tests/test-ratchet-lint.sh | fixture (scope), `tools/ratchet-lint.py` | green |
 | SIBLING_OVER_CEILING | X341, a row of X336 | tests/test-seed-lint.sh | fixture (scope), `check_leaf_body_ceiling` | green |
 | DELEGATION_SPLIT_INTO_SIBLINGS | X343, a row of X347: a delegation key in the wrong sibling | tests/test-seed-lint.sh | fixture (scope), `check_adopted_rule_homes` | green |
-| DELEGATION_SPLIT_INTO_SIBLINGS | X346 registration-home (the existing case, repointed to `core/method/delegation-bounds.md`) | tests/test-seed-lint.sh | fixture (scope), the existing registration check | green |
+| DELEGATION_SPLIT_INTO_SIBLINGS | (none) the `delegation.harness-registration` entry in `ADOPTED_RULE_HOMES`; the check itself is held by X348 and X343 | tests/seed-lint.py | real-tree, `check_adopted_rule_homes` | green |
 | VERBATIM_DRIFT | (none) one-time scratch record at each split's gate (§5) | — | manual record | pending |
 | ADOPTED_RULE_HOMES | X347 case_ce_home_key_owned_twice | tests/test-seed-lint.sh | fixture (scope), `check_adopted_rule_homes` (batch 1b) | green |
 | ADOPTED_RULE_HOMES | X348 case_ce_home_key_missing | tests/test-seed-lint.sh | fixture (scope), `check_adopted_rule_homes` (batch 1b) | green |
@@ -3097,8 +3160,10 @@ gives.
 | SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED | (none) the `SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED` rows of seed-lint's `TEXT_RULES`; red id: `SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED: protocols/specify.md does not hold 'no test-design spawn and no tester sign-off'`; seen red first | tests/seed-lint.py | real-tree | green |
 | REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC | (none) the `REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC` rows of seed-lint's `TEXT_RULES`; red id: `REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC: agents/03-reviewer.md does not hold "re-opens the contract's kind"`; seen red first | tests/seed-lint.py | real-tree | green |
 | NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST | (none) the `NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST` rows of seed-lint's `TEXT_RULES`; red id: `NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST: protocols/specify.md:1: 'every functional contract maps to at least one test'`; seen red first | tests/seed-lint.py | real-tree | green |
-| MUST_REACH_RULE_IS_IN_EACH_NAMED_ROLE_PROMPT | X524 installed prompts carry the rule; removing it from each of four roles fails naming role and rule; `--check` in a plant reports it; seen red first by that removal | tests/test-delivery-rules.sh | integration | green |
-| FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT | X910 the table holds the retired sentences; fresh claude-code and opencode prompts carry none; one sentence restored across a line break in the reviewer is named by role and sentence by the tool and by `claude-code --check`, in the opencode tester by `opencode --check`; seen red first (no `FORBIDDEN` table, then 13 findings on the 8.5.0 install) | tests/test-delivery-rules.sh | integration | green |
+| REGISTRATION_POINTER | (none) the `REGISTRATION_POINTER` row of seed-lint's `TEXT_RULES` over the files of `REGISTRATION_REFERRERS`; the rule predates this contract, which was written over it on 2026-11-30, so no red was recorded for it here | tests/seed-lint.py | real-tree | green |
+| HOOK_REACH | (none) the `HOOK_REACH` row of seed-lint's `TEXT_RULES` and its clause reader `_hook_reach_claim`; the rule predates this contract (2026-11-30), so no red was recorded for it here | tests/seed-lint.py | real-tree | green |
+| KNOWLEDGE_PATHS | (none) the two `KNOWLEDGE_PATHS` rows of seed-lint's `TEXT_RULES`; the rule predates this contract (2026-11-30), so no red was recorded for it here | tests/seed-lint.py | real-tree | green |
+| FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT | X910 the table holds the retired sentences; fresh claude-code and opencode prompts carry none (read by the X524 and X662 runs: `check_dir` reads both tables in one pass); one sentence restored across a line break in the reviewer is named by role and sentence by the tool and by `claude-code --check`, in the opencode tester by `opencode --check`; seen red first (no `FORBIDDEN` table, then 13 findings on the 8.5.0 install) | tests/test-delivery-rules.sh | integration | green |
 | FORBIDDEN_SENTENCE_IS_IN_NO_METHOD_SOURCE | X911 `--tree` on the seed passes; a planted sentence is named by file and sentence; seen red first (eight findings on the 8.5.0 tree); `--scan` names a sentence wrapped across a line in a plant node and passes the cleaned tree, seen red first (no `--scan` arm) | tests/test-delivery-rules.sh | integration | green |
 | SPEC_LINT_READS_THE_CONTRACT_FORM | X560 case_contract_form_is_read: a missing Check line and an unknown kind fail, named; the spec without the form line or Check lines owes legacy rows; a legacy spec's labelled run owes its result while the unlabelled contract keeps its slug link; seen red first | tests/test-spec-lint.sh | fixture | green |
 | SPEC_LINT_HOLDS_EACH_KIND_TO_ITS_EVIDENCE | X561 case_each_kind_owes_its_evidence: run without result or command, review without spawn id, covered naming a missing or comment-only test, and the declared-values table's Check line; drafts pass with the plan form; seen red first | tests/test-spec-lint.sh | fixture | green |
@@ -3139,10 +3204,10 @@ gives.
 | GRILL_WAVES_UNSCHEDULED_WITHOUT_PHASE | X372, a row of X373: only increment 1 carries `Phase: RED`; increment 2 prints `(no phase)` and one `WARN §9 increment 2: no Phase: field`, exit 0 (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
 | GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X373 case_waves_not_computed_forward_dependency: the not-computed header, no wave line, exit 1, and the plain lint's forward-dependency line (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
 | GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X374, a row of X373: the same for a dependency on an increment that does not exist (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
-| GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X375, a row of X373: the not-computed header prints and `--warn` exits 0 (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
+| GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X373 prints the not-computed header; that `--warn` exits 0 over a forward dependency is X377's replay of case 12's `--warn` record with `--waves` (the former X375 row, removed as their duplicate: a mutant making `--warn` exit 1 is killed by X377 alone) | tests/test-grill-lint.sh | fixture (scope) | green |
 | GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X376, a row of X373: the invented contract of case 7 leaves the wave lines printed, exit 1 (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
 | GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT | X380, a row of X373: two inline increments carrying one number print `waves: not computed — §9 has duplicate increment numbers`, no wave line, and the plain lint's exit status (R0.13; in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope) | green |
-| GRILL_WAVES_LEAVES_THE_GATE_UNCHANGED | X377 case_waves_existing_plans_same_exit: the `lint` helper records each plan and flag set cases 1 to 32 lint; the block lints each again with and without `--waves` and asserts the same exit status, every plain line present in the `--waves` output in the same relative order, and no line beginning `Traceback` (R0.7; in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope); guard | green |
+| GRILL_WAVES_LEAVES_THE_GATE_UNCHANGED | X377 case_waves_existing_plans_same_exit: the `lint` helper records each plan and flag set cases 1 to 32 lint (case 16 removed: case 22 holds the orphan rule at any name and depth); the block lints each again with and without `--waves` and asserts the same exit status, every plain line present in the `--waves` output in the same relative order, and no line beginning `Traceback` (R0.7; in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope); guard | green |
 | GRILL_WAVES_LEAVES_THE_GATE_UNCHANGED | X378, a row of X377: no plain run of a recorded plan prints a `waves:` line, a `  wave ` line, an overlap warning or a phase warning (in the collecting block, R0.3) | tests/test-grill-lint.sh | fixture (scope); guard | green |
 | GRILL_BATCHES_FOLLOW_THE_EFFORT_TABLE | X486 case_batches_from_effort_table: the scheduled fixture plan prints `batches: 5 spawn(s) for 5 increment(s) — 2 tester, 2 implementer, 1 prose`, exit 0 | tests/test-grill-lint.sh | fixture (scope) | green |
 | GRILL_BATCHES_FOLLOW_THE_EFFORT_TABLE | X487, a row of X486: increment 4 with no dependency joins increment 1 in one RED tester line at size 7 | tests/test-grill-lint.sh | fixture (scope) | green |
@@ -3169,6 +3234,7 @@ gives.
 | BATCH_PAUSED_FOR_ONE_INCREMENT | (none) the reviewer at verify, against the batch record's per-increment holds | — | review | pending |
 | KERNEL_POINTS_AT_THE_SESSION_RECORD | (none) seed-lint on the real tree (increment 10's check); red id: the finding line naming `core/AGENTS.md §3.2` | tests/seed-lint.py | real-tree, the kernel check | green |
 | KERNEL_POINTS_AT_THE_SESSION_RECORD | X381 case_ce_kernel_session_record_pointer: on a copy, the sentence removed from §3.2 gives the `core/AGENTS.md §3.2` line | tests/test-seed-lint.sh | fixture (scope), the kernel check | green |
+| ADOPTED_RULE_HOMES | (none) the `tiers.contained-lane` and `canonize.why-record` entries in `ADOPTED_RULE_HOMES`, moved there on 2026-11-30 when the tier-lanes gate, which counted their owners, retired (ADR-0006's amendment of that date); the check itself is held by X347 and X348 | tests/seed-lint.py | real-tree, `check_adopted_rule_homes` | green |
 | ADOPTED_RULE_HOMES | (none) the `stewardship-posture.session-record` and `canonize.session-record` entries in `ADOPTED_RULE_HOMES` (increment 10); red ids: `stewardship-posture.session-record: not owned by core/method/stewardship-posture.md, its one home under SPEC-0005 (owned by no node)` and `canonize.session-record: not owned by protocols/canonize.md, its one home under SPEC-0005 (owned by no node)`; the check itself is held by X347 and X348 | tests/seed-lint.py | real-tree, `check_adopted_rule_homes` | green |
 | KERNEL_POINTER_TRIMMED | X381 case_ce_kernel_session_record_pointer: dropping the sentence fails naming `core/AGENTS.md §3.2` | tests/test-seed-lint.sh | fixture (scope) | green |
 | SESSION_RECORD_NOT_KEPT | (none) `judgment`: canonize's walk, and the librarian's "no session record" or missing-item finding, which the delivery shows | — | review | pending |
@@ -3188,6 +3254,8 @@ gives.
 | Mutation scope | "every increment gets a mutant" has two readings | Ruled at ruling pass 0: every increment inside the mandatory classes; held for confirmation | owner | the owner's answer |
 | Plant-authored agents and the required `effort:` | agent-lint ships into plants | Ruled at ruling pass 0: every agent; informational | owner | the owner's answer, if any |
 | The ledger freezes membership, not size | a member may still grow to `MACHINERY_BODY_CEILING` | Accepted under simple; noted by the tester | architect | a later round |
+| Fixture rows for the three text rules contracted on 2026-11-30 | `tests/test-seed-lint.sh` plants a violation of each (`registration-referrer`, `hook-reach`, `hook-reach-true-claims`, `knowledge-path-shipped`, `knowledge-path-self`), but those rows carry no X label, so a §10 row citing them cannot bind under seed-lint's label check | Only the real-tree rows map them; each fixture row is a §10 row once it carries a label | steward | the session labelling the five fixture rows |
+| §6 "Finding fragments" no longer matches seed-lint's text for four rows | `adopted rule still reads as pending`, `step 2 differs from SPEC-0005`, `delegation split` and `names method/delegation.md beside <key>` occur nowhere in `tests/seed-lint.py` (read 2026-11-30); its findings now begin with the rule's slug, or read `<key>: not owned by <home>`, and the old second ADOPTED_RULE_HOMES fragment is STALE_POINTER's `<key>; point at <home>` | The contracts hold; only the fragment column is stale | architect | an amendment that rewrites the four fragments from the current findings |
 
 ## 12. Changelog
 
@@ -3774,3 +3842,20 @@ kept outside the seed.
   the same match over every Markdown file under a root, so the graft's
   evidence-first migration and `skill-corpus/evidence-first-conversion` find
   the retired rule in a plant's own pages (X911 extended, seen red first).
+- 2026-11-30 — the seed suite's evidence-first shrink (owner-confirmed): the X375 row recast to
+  X373 plus X377 (X375 removed as their duplicate, a `--warn` mutant killed by X377 alone);
+  X377's row notes case 16 removed (case 22 holds the orphan rule); the X910 row names the
+  X524 and X662 runs that read fresh prompts for both tables; X346 re-pointed to the real-tree
+  ADOPTED_RULE_HOMES entry; the duplicated MUST_REACH row ("four roles") removed, the test
+  removes the rule from three. No contract changed.
+- 2026-11-30 — version 0.25, by the owner's decision of 2026-11-30 to pay the
+  spec debt found by the evidence-first conversion of the seed's suite. Added
+  REGISTRATION_POINTER, HOOK_REACH and KNOWLEDGE_PATHS, back-written from the
+  seed-lint text rules of the same names and the fixture rows that plant a
+  violation of each; their §6 finding fragments; AC-34; and three real-tree
+  §10 rows. The fixture rows carry no X label, so they are an open question
+  (§11) rather than rows. Listed `tiers.contained-lane` and
+  `canonize.why-record` in §6 "Adopted rule homes", where `ADOPTED_RULE_HOMES`
+  holds them since ADR-0006's amendment of 2026-11-30, with their §10 row.
+  Recorded in §11 that four §6 finding fragments no longer match seed-lint's
+  text. No existing contract changed; no behavior changed.

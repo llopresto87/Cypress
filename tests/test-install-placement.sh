@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Destination placement: every byte install.sh puts into a target goes through
 # one canonical writer, so every destination is recoverable, symlink-safe,
-# idempotent and auditable. The destination set is DISCOVERED from a real
-# install, so a destination added later is held to the same contract.
+# idempotent and auditable. The destination set is DISCOVERED from real
+# installs (every host, plus github-copilot alone for the destinations placed
+# only without .claude/settings.json), so a destination added later is held to
+# the same contract.
 #   M2  a destination symlink never authorizes a write to its referent
 #   M3  identical reruns make no backup churn
 #   M7  every written file is recoverable from a timestamped sibling
@@ -20,7 +22,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # at each call on purpose, so it splits into five tool arguments.
 EVERY_HOST="claude-code opencode codex github-copilot prime-agent"
 WORK="$(mktemp -d)"
-trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK" ${PLANT_CACHE_OWNED:+"$PLANT_CACHE_OWNED"}' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -75,81 +77,98 @@ load_cond() {  # COND_FILES <- files of a github-copilot DIR not in FILES
         case " ${FILES[*]} " in *" $_l "*) ;; *) COND_FILES+=("$_l") ;; esac
     done < <(placed_files "$1")
 }
+# sweep_set DIR CONDDIR -> the destination set M7 and M2 sweep, one
+# "dir<TAB>rel" line each: every FILES entry under DIR, then every COND_FILES
+# entry under CONDDIR. The conditional destinations (the Copilot hooks, and
+# AGENTS.md as a real kernel body) are placed only while .claude/settings.json
+# is absent, so the every-host install never holds them.
+sweep_set() {
+    local rel
+    for rel in "${FILES[@]}"; do printf '%s\t%s\n' "$1" "$rel"; done
+    for rel in ${COND_FILES[@]+"${COND_FILES[@]}"}; do printf '%s\t%s\n' "$2" "$rel"; done
+}
 
-# M7 + M1-unmaintained + M8 over the COMPLETE destination set. M3 runs in the
-# dispatcher, on BASE itself, before the pool (an identical re-run needs the
-# target's own path: the codex snippet names it, so a copy cannot carry it).
+# M7 + M1-unmaintained + M8 over the COMPLETE destination set: the every-host
+# install's, swept on a BASE copy, and the conditional one, swept on a
+# BASECOPILOT copy re-run as github-copilot alone. M3 runs in the dispatcher, on
+# BASE itself, before the pool (an identical re-run needs the target's own
+# path: the codex snippet names it, so a copy cannot carry it).
 # Asserts SPEC-0001 SINGLE_WRITER (the recoverability half), SPEC-0001
-# BACKUP_BEFORE_REPLACE and, on the customized tree the M7 re-run leaves,
+# BACKUP_BEFORE_REPLACE and, on the customized trees the M7 re-runs leave,
 # SPEC-0001 EVERY_BACKUP_IS_CLASSIFIABLE.
 case_recover() {
-    local T="$WORK/recover"
-    # A BASE copy: the M7 re-run rewrites every marked file, the codex snippet's
+    local T="$WORK/recover" TC="$WORK/recover-copilot"
+    # Copies: the M7 re-run rewrites every marked file, the codex snippet's
     # path among them, so the copy's other path changes nothing it checks.
-    mkdir -p "$T" && cp -a "$BASE/." "$T/" || fail "M7: copying BASE failed"
+    mkdir -p "$T" "$TC" && cp -a "$BASE/." "$T/" && cp -a "$BASECOPILOT/." "$TC/" \
+        || fail "M7: copying BASE and BASECOPILOT failed"
     load_files "$T"
+    load_cond "$TC"
     [[ ${#FILES[@]} -gt 100 ]] || fail "discovered only ${#FILES[@]} placed files — discovery is broken"
     # M7: mark every placed file at head AND tail (a truncated backup keeps
     # one end), then re-run once. Symlinks and installer state are skipped.
     # One interpreter does the per-file I/O; the classification stays here.
     SENTINEL='CYPRESS-PLANT-SENTINEL-DO-NOT-LOSE'
-    local marked rel tag
-    marked="$(for rel in "${FILES[@]}"; do
-                  [[ -L "$T/$rel" ]] && continue
+    local marked dir rel tag name
+    marked="$(sweep_set "$T" "$TC" | while IFS=$'\t' read -r dir rel; do
+                  [[ -L "$dir/$rel" ]] && continue
                   is_installer_state "$rel" && continue
-                  printf '%s\n' "$rel"
+                  printf '%s\t%s\n' "$dir" "$rel"
               done | python3 -c '
 import os, sys
-root, s = sys.argv[1], sys.argv[2].encode()
+s = sys.argv[1].encode()
 n = 0
-for rel in sys.stdin.read().splitlines():
-    path = os.path.join(root, rel)
+for line in sys.stdin.read().splitlines():
+    path = os.path.join(*line.split("\t"))
     with open(path, "rb") as f:
         body = f.read().rstrip(b"\n")
     with open(path + ".marked", "wb") as f:
         f.write(b"# " + s + b"\n" + body + b"\n# " + s + b"\n")
     os.replace(path + ".marked", path)
     n += 1
-print(n)' "$T" "$SENTINEL")" || fail "M7: marking the placed files failed"
+print(n)' "$SENTINEL")" || fail "M7: marking the placed files failed"
     [[ "$marked" -gt 100 ]] || fail "marked only $marked files — the sweep is not covering the install"
 
     "$ROOT/install.sh" $EVERY_HOST --project-dir "$T" --copy --legal-corpus yes >"$WORK/m7-rerun.log" 2>&1 \
         || { tail -25 "$WORK/m7-rerun.log" >&2; fail "re-run over a customized plant did not succeed"; }
+    "$ROOT/install.sh" github-copilot --project-dir "$TC" --copy >"$WORK/m7-rerun-copilot.log" 2>&1 \
+        || { tail -25 "$WORK/m7-rerun-copilot.log" >&2; fail "github-copilot re-run over a customized plant did not succeed"; }
 
     # Per non-link file: INTACT (the edit survived), NOBAK (no .bak-*), or WEAK
     # (the backups do not carry both sentinels between them).
     local lost=() unmaintained=() unrecoverable=() verdicts
-    verdicts="$(for rel in "${FILES[@]}"; do
-                    [[ -L "$T/$rel" ]] || printf '%s\n' "$rel"
+    verdicts="$(sweep_set "$T" "$TC" | while IFS=$'\t' read -r dir rel; do
+                    [[ -L "$dir/$rel" ]] || printf '%s\t%s\n' "$dir" "$rel"
                 done | python3 -c '
 import glob, os, sys
-root, s = sys.argv[1], sys.argv[2].encode()
+s = sys.argv[1].encode()
 def lines_with(path):
     try:
         with open(path, "rb") as f:
             return sum(1 for line in f.read().split(b"\n") if s in line)
     except OSError:
         return 0
-for rel in sys.stdin.read().splitlines():
-    path = os.path.join(root, rel)
+for line in sys.stdin.read().splitlines():
+    path = os.path.join(*line.split("\t"))
     if lines_with(path):
-        print("INTACT\t" + rel)
+        print("INTACT\t" + line)
         continue
     baks = glob.glob(glob.escape(path) + ".bak-*")
     if not baks:
-        print("NOBAK\t" + rel)
+        print("NOBAK\t" + line)
     elif sum(lines_with(b) for b in baks) < 2:
-        print("WEAK\t" + rel)' "$T" "$SENTINEL")" || fail "M7: reading the re-run's result failed"
-    while IFS=$'\t' read -r tag rel; do
+        print("WEAK\t" + line)' "$SENTINEL")" || fail "M7: reading the re-run's result failed"
+    while IFS=$'\t' read -r tag dir rel; do
+        name="$rel"; [[ "$dir" == "$TC" ]] && name="$rel (github-copilot alone)"
         if [[ "$tag" == INTACT ]]; then
             # Edit intact: correct only for add-if-missing files.
-            is_plant_owned "$rel" || unmaintained+=("$rel")
+            is_plant_owned "$rel" || unmaintained+=("$name")
             continue
         fi
         is_installer_state "$rel" && continue
         case "$tag" in
-            NOBAK) lost+=("$rel") ;;
-            WEAK)  unrecoverable+=("$rel") ;;   # a backup must keep BOTH sentinels
+            NOBAK) lost+=("$name") ;;
+            WEAK)  unrecoverable+=("$name") ;;   # a backup must keep BOTH sentinels
         esac
     done <<<"$verdicts"
     if [[ ${#unrecoverable[@]} -gt 0 ]]; then
@@ -168,21 +187,23 @@ for rel in sys.stdin.read().splitlines():
         fail "every installer destination must be recoverable (one canonical writer)"
     fi
 
-    # M8 on the same tree: every seed-owned destination now carries a plant
+    # M8 on the same trees: every seed-owned destination now carries a plant
     # edit and was backed up by the re-run, so every backup the writer
     # produces is on disk. Asserts SPEC-0001 EVERY_BACKUP_IS_CLASSIFIABLE; the
     # UNMAPPED exit is held by X390 in tests/test-graft-tools.sh.
     local report audit_rc
-    if report="$(python3 "$ROOT/tools/graft-audit.py" "$T" "$ROOT" 2>&1)"; then audit_rc=0; else audit_rc=$?; fi
-    if grep -q "UNMAPPED backup" <<<"$report"; then
-        echo "M8 VIOLATED — graft-audit.py cannot classify backups the writer produced:" >&2
-        grep -A 20 "UNMAPPED backup" <<<"$report" >&2
-        fail "every installer destination must map to a seed source or a named class"
-    fi
-    grep -q "backups audited: [1-9]" <<<"$report" \
-        || fail "M8: the audit saw no backups at all — it cannot be certifying anything"
-    [[ $audit_rc -eq 0 ]] \
-        || fail "M8: graft-audit.py exited $audit_rc on a plant whose backups it classified without complaint"
+    for dir in "$T" "$TC"; do
+        if report="$(python3 "$ROOT/tools/graft-audit.py" "$dir" "$ROOT" 2>&1)"; then audit_rc=0; else audit_rc=$?; fi
+        if grep -q "UNMAPPED backup" <<<"$report"; then
+            echo "M8 VIOLATED — graft-audit.py cannot classify backups the writer produced in ${dir##*/}:" >&2
+            grep -A 20 "UNMAPPED backup" <<<"$report" >&2
+            fail "every installer destination must map to a seed source or a named class"
+        fi
+        grep -q "backups audited: [1-9]" <<<"$report" \
+            || fail "M8: the audit of ${dir##*/} saw no backups at all — it cannot be certifying anything"
+        [[ $audit_rc -eq 0 ]] \
+            || fail "M8: graft-audit.py exited $audit_rc on ${dir##*/}, whose backups it classified without complaint"
+    done
 }
 
 # M3 under --symlink (place_kernel once ping-ponged there), then M9 on the same
@@ -218,66 +239,76 @@ case_symchurn() {
     fi
 }
 
-# M2: a destination symlink never authorizes a write to its referent.
+# M2: a destination symlink never authorizes a write to its referent, over the
+# same destination set as M7: the every-host install's, attacked in A, and the
+# conditional one, attacked in AC and installed as github-copilot alone.
 # Asserts SPEC-0001 SYMLINK_IS_REPLACED_NOT_FOLLOWED.
 case_m2() {
     load_files "$BASE"
-    local A="$WORK/attack" OUT="$WORK/outside" rel victim
-    mkdir -p "$A" "$OUT"
+    load_cond "$BASECOPILOT"
+    local A="$WORK/attack" AC="$WORK/attack-copilot" OUT="$WORK/outside" dir rel victim name total
+    total=$(( ${#FILES[@]} + ${#COND_FILES[@]} ))
+    mkdir -p "$A" "$AC" "$OUT"
     # One referent outside the target per destination, named by its path with
-    # '/' as '_', and a link to it at the destination.
-    printf '%s\n' "${FILES[@]}" | python3 -c '
+    # '/' as '_' (the two sets are disjoint), and a link to it at the destination.
+    sweep_set "$A" "$AC" | python3 -c '
 import os, sys
-a, out = sys.argv[1], sys.argv[2]
-for rel in sys.stdin.read().splitlines():
+out = sys.argv[1]
+for line in sys.stdin.read().splitlines():
+    a, rel = line.split("\t")
     victim = os.path.join(out, rel.replace("/", "_"))
     with open(victim, "w", encoding="utf-8") as f:
         f.write("PRECIOUS-REFERENT %s\n" % rel)
     os.makedirs(os.path.dirname(os.path.join(a, rel)), exist_ok=True)
-    os.symlink(victim, os.path.join(a, rel))' "$A" "$OUT" || fail "M2: building the hostile target failed"
+    os.symlink(victim, os.path.join(a, rel))' "$OUT" || fail "M2: building the hostile targets failed"
     ( cd "$OUT" && find . -type f | sort | xargs cksum ) > "$WORK/victims.before"
-    # Refusing a link that leaves the target is also safe: record it, replace
-    # the link with a real file, and re-run until the install completes. Any
-    # other abort is a failure.
-    local refused=() attempts=0 blocked
-    while :; do
-        attempts=$((attempts + 1))
-        "$ROOT/install.sh" $EVERY_HOST --project-dir "$A" --copy --legal-corpus yes >"$WORK/m2.log" 2>&1 && break
-        [[ $attempts -le 40 ]] || fail "M2: the installer never completed against a hostile target in $attempts attempts"
-        blocked="$(grep -oE '[^ ]+ is a symlink leaving the target' "$WORK/m2.log" \
-                   | head -1 | sed 's/ is a symlink.*//' || true)"
-        if [[ -z "$blocked" ]]; then
-            tail -20 "$WORK/m2.log" >&2
-            fail "M2: install aborted against a hostile target for a reason other than a refused symlink (see log above)"
-        fi
-        refused+=("$blocked")
-        rm -f "$A/$blocked"
-        if [[ "$blocked" == "docs/graph/models.md" ]]; then
-            # A bare placeholder has no `## Map` table, so SPEC-0001
-            # MODEL_MAP_UNREADABLE dies before the next attempt even starts.
-            # The shipped template has a valid (if unfilled) map, so the
-            # loop can keep proving the symlink-replacement contract.
-            cp "$ROOT/templates/docs/models.md" "$A/$blocked"
-        else
-            printf 'placeholder\n' > "$A/$blocked"
-        fi
-    done
+    # Refusing a link that leaves the target is also safe: record it as
+    # dir/rel, replace the link with a real file, and re-run until the install
+    # completes. Any other abort is a failure.
+    local refused=()
+    hostile_install() {  # DIR INSTALL-ARGS...
+        local d="$1" attempts=0 blocked; shift
+        while :; do
+            attempts=$((attempts + 1))
+            "$ROOT/install.sh" "$@" --project-dir "$d" --copy >"$WORK/m2.log" 2>&1 && return 0
+            [[ $attempts -le 40 ]] || fail "M2: the installer never completed against hostile target ${d##*/} in $attempts attempts"
+            blocked="$(grep -oE '[^ ]+ is a symlink leaving the target' "$WORK/m2.log" \
+                       | head -1 | sed 's/ is a symlink.*//' || true)"
+            if [[ -z "$blocked" ]]; then
+                tail -20 "$WORK/m2.log" >&2
+                fail "M2: install aborted against hostile target ${d##*/} for a reason other than a refused symlink (see log above)"
+            fi
+            refused+=("$d/$blocked")
+            rm -f "$d/$blocked"
+            if [[ "$blocked" == "docs/graph/models.md" ]]; then
+                # A bare placeholder has no `## Map` table, so SPEC-0001
+                # MODEL_MAP_UNREADABLE dies before the next attempt even starts.
+                # The shipped template has a valid (if unfilled) map, so the
+                # loop can keep proving the symlink-replacement contract.
+                cp "$ROOT/templates/docs/models.md" "$d/$blocked"
+            else
+                printf 'placeholder\n' > "$d/$blocked"
+            fi
+        done
+    }
+    hostile_install "$A" $EVERY_HOST --legal-corpus yes
+    hostile_install "$AC" github-copilot
 
     local clobbered=()
     local line
-    for rel in "${FILES[@]}"; do
+    while IFS=$'\t' read -r dir rel; do
         victim="$OUT/${rel//\//_}"
         line=""; { IFS= read -r line < "$victim"; } 2>/dev/null || true
         [[ "$line" == "PRECIOUS-REFERENT $rel" ]] || clobbered+=("$rel")
-    done
+    done < <(sweep_set "$A" "$AC")
     ( cd "$OUT" && find . -type f | sort | xargs cksum ) > "$WORK/victims.after"
     if ! diff -q "$WORK/victims.before" "$WORK/victims.after" >/dev/null; then
         echo "M2 VIOLATED — the referents outside the target are not byte-identical after the install:" >&2
         diff "$WORK/victims.before" "$WORK/victims.after" >&2 || true
         fail "an install must not modify any file outside --project-dir"
     fi
-    [[ $(wc -l < "$WORK/victims.before") -eq ${#FILES[@]} ]] \
-        || fail "M2: digested $(wc -l < "$WORK/victims.before") referents for ${#FILES[@]} destinations — the sweep is not covering the attack"
+    [[ $(wc -l < "$WORK/victims.before") -eq $total ]] \
+        || fail "M2: digested $(wc -l < "$WORK/victims.before") referents for $total destinations — the sweep is not covering the attack"
     if [[ ${#clobbered[@]} -gt 0 ]]; then
         echo "M2 VIOLATED — ${#clobbered[@]} destination(s) were written THROUGH a symlink:" >&2
         printf '  %s\n' "${clobbered[@]}" >&2
@@ -287,25 +318,28 @@ for rel in sys.stdin.read().splitlines():
     # Coverage: each destination was refused, replaced, or is add-if-missing.
     was_refused() { local r; for r in ${refused[@]+"${refused[@]}"}; do [[ "$r" == "$1" ]] && return 0; done; return 1; }
     local replaced=0 skipped=()
-    for rel in "${FILES[@]}"; do
-        was_refused "$rel" && continue
-        if [[ -L "$A/$rel" ]]; then
-            is_plant_owned "$rel" || skipped+=("$rel")
+    while IFS=$'\t' read -r dir rel; do
+        was_refused "$dir/$rel" && continue
+        name="$rel"; [[ "$dir" == "$AC" ]] && name="$rel (github-copilot alone)"
+        if [[ -L "$dir/$rel" ]]; then
+            is_plant_owned "$rel" || skipped+=("$name")
         else
             replaced=$((replaced + 1))
         fi
-    done
+    done < <(sweep_set "$A" "$AC")
     if [[ ${#skipped[@]} -gt 0 ]]; then
         echo "M2 VIOLATED — ${#skipped[@]} destination(s) still hold the attacker's symlink and are not add-if-missing:" >&2
         printf '  %s\n' "${skipped[@]}" >&2
         fail "M2 must exercise every destination it reports on"
     fi
     # A floor on the set actually tested; a fall is a coverage regression.
-    [[ $replaced -ge 300 ]] || fail "M2 exercised only $replaced destinations of ${#FILES[@]} (floor 300, ${#refused[@]} refused)"
-    echo "  M2: $replaced destinations had the link object replaced, ${#refused[@]} refused, $(( ${#FILES[@]} - replaced - ${#refused[@]} )) add-if-missing"
+    [[ $replaced -ge 300 ]] || fail "M2 exercised only $replaced destinations of $total (floor 300, ${#refused[@]} refused)"
+    echo "  M2: $replaced destinations had the link object replaced, ${#refused[@]} refused, $(( total - replaced - ${#refused[@]} )) add-if-missing"
 }
 
-# M4: --force suppresses the per-file warning and never the backup.
+# M4: --force suppresses the per-file warning and never the backup, and never
+# the kernel notice: a customized kernel body is fast-forwarded and announced
+# as OVERWRITTEN, naming the deviation it discarded (install.sh place_kernel).
 # Asserts SPEC-0001 FORCE_SUPPRESSES_WARNING_NOT_BACKUP.
 case_m4() {
     local F="$WORK/forced" G="$WORK/unforced" victim out
@@ -323,6 +357,10 @@ case_m4() {
     done
     ! grep -q "backed up existing" <<<"$out" \
         || fail "M4: --force still announced a backup: $(grep 'backed up existing' <<<"$out" | head -3)"
+    grep -q 'OVERWRITTEN' <<<"$out" \
+        || fail "M4: kernel fast-forward discarded a customized body without announcing it"
+    grep -q 'deviation' <<<"$out" \
+        || fail "M4: kernel overwrite notice does not name the deviation it discarded"
     # ...and without --force the backup is announced.
     printf '\n# edit\n' >> "$G/.claude/settings.json"
     out="$("$ROOT/install.sh" claude-code --project-dir "$G" --copy 2>&1 >/dev/null || true)"
@@ -431,44 +469,6 @@ case_m10() {
     [[ "$(find "$ins_tgt/elsewhere" -name '*.md' | wc -l)" -gt 5 ]] \
         || fail "M10 (7): nothing was placed through the inside-the-target symlink"
     echo "  M10 (7): a symlinked directory that stays inside the target still receives its nodes — OK"
-}
-
-# M7b / M2b: the conditional destinations (copilot hooks appear only while
-# .claude/settings.json is absent), held to the same two properties.
-case_cond() {
-    load_files "$BASE"
-    load_cond "$BASECOPILOT"
-    local COND_SENTINEL="CYPRESS-COND-SENTINEL" TB="$WORK/cond-recover" rel bak found
-    mkdir -p "$TB" && cp -a "$BASECOPILOT/." "$TB/" || fail "M7b setup copy failed"
-    for rel in "${COND_FILES[@]}"; do
-        printf '\n# %s\n' "$COND_SENTINEL" >> "$TB/$rel"
-    done
-    "$ROOT/install.sh" github-copilot --project-dir "$TB" --copy >/dev/null 2>&1 \
-        || fail "M7b re-install over a customized plant failed"
-    for rel in "${COND_FILES[@]}"; do
-        grep -q "$COND_SENTINEL" "$TB/$rel" 2>/dev/null && continue   # untouched
-        found=0
-        for bak in "$TB/$rel".bak-*; do
-            [[ -e "$bak" ]] || continue
-            grep -q "$COND_SENTINEL" "$bak" 2>/dev/null && { found=1; break; }
-        done
-        [[ $found -eq 1 ]] || fail "M7b VIOLATED — $rel replaced a plant edit with no recoverable backup"
-    done
-
-    local TS="$WORK/cond-symlink" OUT="$WORK/cond-outside" victim
-    mkdir -p "$TS" "$OUT"
-    for rel in "${COND_FILES[@]}"; do
-        victim="$OUT/$(echo "$rel" | tr '/' '_')"
-        printf 'PRECIOUS-OUTSIDE-FILE\n' > "$victim"
-        mkdir -p "$TS/$(dirname "$rel")"
-        ln -s "$victim" "$TS/$rel"
-    done
-    "$ROOT/install.sh" github-copilot --project-dir "$TS" --copy >/dev/null 2>&1 || true
-    for rel in "${COND_FILES[@]}"; do
-        victim="$OUT/$(echo "$rel" | tr '/' '_')"
-        [[ "$(cat "$victim")" == "PRECIOUS-OUTSIDE-FILE" ]] \
-            || fail "M2b VIOLATED — installing wrote THROUGH the symlink at $rel and destroyed $victim, a file outside --project-dir."
-    done
 }
 
 # M12, SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK: `--check` runs each wired context
@@ -712,18 +712,25 @@ case_orphan_flag() {
 # is shared and read-only; a case that changes the corpus copies it first.
 FIX="$ROOT/tests/fixtures/corpus-placement"
 # make_seed copies the files Git sees in the working tree (tracked or not yet
-# added; ignored ones are no part of the seed), else the whole tree.
+# added; ignored ones are no part of the seed), else the whole tree. The archive
+# goes through a file, never a pipe: bsdtar's extractor can close the pipe before
+# the creator writes its last record's padding, and the creator then exits 1
+# ("tar: Write error") on a complete copy (seed_tree in test-install-kernel-modes.sh).
 make_seed() {
-    local S="$1" f
+    local S="$1" f tarball rc=0
     mkdir -p "$S"
+    tarball="$(mktemp "$WORK/make-seed.XXXXXX")" || return 1
     if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         ( cd "$ROOT" && git ls-files -co --exclude-standard \
             | grep -v -e '^library-corpus/' -e '^skill-corpus/' -e '^tool-corpus/' -e '/__pycache__/' \
             | while IFS= read -r f; do [[ -e "$f" || -L "$f" ]] && printf '%s\n' "$f"; done \
-            | tar cf - -T - ) | ( cd "$S" && tar xf - )
+            | tar cf "$tarball" -T - ) || rc=1
     else
-        ( cd "$ROOT" && tar cf - --exclude .git --exclude __pycache__ . ) | ( cd "$S" && tar xf - )
+        ( cd "$ROOT" && tar cf "$tarball" --exclude .git --exclude __pycache__ . ) || rc=1
     fi
+    [[ $rc -ne 0 ]] || ( cd "$S" && tar xf "$tarball" ) || rc=1
+    rm -f "$tarball"
+    [[ $rc -eq 0 ]] || return "$rc"
     rm -rf "$S/library-corpus" "$S/skill-corpus" "$S/tool-corpus"
     cp -R "$FIX/seed/." "$S/"
 }
@@ -1206,14 +1213,14 @@ fi
 #     case concurrently under the gate's shared budget. ------------------------
 export ROOT
 # The shared install cache (tests/helpers/plant.sh): bases are built here,
-# before the pool, so concurrent cases only copy them.
-PLANT_CACHE="$WORK/plant-cache"; export PLANT_CACHE
-BASECOPILOT="$WORK/base-copilot"; mkdir -p "$BASECOPILOT"
+# before the pool, so concurrent cases only copy them. BASECOPILOT is one.
+plant_cache_init
+BASECOPILOT="$(plant_dir github-copilot --copy)"
 # The selective-placement seed: a copy of this seed carrying the synthetic corpus.
 ESEED="$WORK/expertise-seed"
 # The independent setup runs beside the every-host BASE install and its M3 re-run.
 plant_base claude-code --copy & _pid_cc=$!
-"$ROOT/install.sh" github-copilot --project-dir "$BASECOPILOT" --copy >/dev/null 2>&1 & _pid_cop=$!
+plant_base github-copilot --copy & _pid_cop=$!
 make_seed "$ESEED" & _pid_seed=$!
 BASE="$WORK/base"; mkdir -p "$BASE"
 "$ROOT/install.sh" $EVERY_HOST --project-dir "$BASE" --copy --legal-corpus yes >/dev/null 2>&1 \
@@ -1235,6 +1242,7 @@ fi
 wait "$_pid_cc" || fail "baseline install claude-code --copy did not succeed"
 wait "$_pid_cop" || fail "baseline install github-copilot --copy did not succeed"
 wait "$_pid_seed" || fail "copying the seed for the selective-placement cases failed"
+# M7 and M2 sweep COND_FILES; a Copilot hook outside it would be swept by neither.
 load_cond "$BASECOPILOT"
 for _h in .github/hooks/route-hook.py .github/hooks/route.json \
           .github/hooks/status-hook.py .github/hooks/status.json; do
@@ -1351,7 +1359,7 @@ echo "  M11 EVERY_RESOLVER_PATH_IS_INSTALLED: every route-resolver path ($(grep 
 
 export BASE BASECOPILOT ESEED
 SCN="$(mktemp)"
-for c in case_recover case_symchurn case_m2 case_m4 case_m10 case_cond case_hook_check case_retired_flag case_orphan_flag \
+for c in case_recover case_symchurn case_m2 case_m4 case_m10 case_hook_check case_retired_flag case_orphan_flag \
          case_expertise_propose case_expertise_place case_expertise_refused case_expertise_silence \
          case_expertise_plant_edits case_expertise_check case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"

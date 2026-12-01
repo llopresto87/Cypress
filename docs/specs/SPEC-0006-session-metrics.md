@@ -1039,7 +1039,7 @@ its survivor, or records a coverage loss:
 | METRICS_LEADING_BOM_IGNORED | X417 case_other_entry_is_a_note: arm (d), the file starts with the byte-order mark, `--entry 1` | tests/test-session-metrics.sh | unit (fixture) | green |
 | METRICS_LABELS_FROM_DELIVER_NODE | X412 case_labels_from_node: the Wall time node built in the case from `protocols/deliver.md` | tests/test-session-metrics.sh | unit (fixture) | green |
 | METRICS_SHIPPED_DELIVER_NODE_PARSES | X413 case_shipped_deliver_node: the labels and the `--since … --entry` command line | tests/test-session-metrics.sh | unit (real tree) | green |
-| METRICS_OPTIONAL_LINE_MAY_BE_ABSENT | X504 case_tokens_line: an entry without `Tokens` passes against the shipped node; an empty optional line fails; seen red first | tests/test-session-metrics.sh | unit (fixture) | green |
+| METRICS_OPTIONAL_LINE_MAY_BE_ABSENT | X620 case_test_counts: the older-form entry with no `Tokens` line passes against the shipped node and `--all --json` does not fill Tokens; X504 case_tokens_line: an empty optional line fails; seen red first | tests/test-session-metrics.sh | unit (fixture) | green |
 | METRICS_TOKENS_LINE_READ | X504 case_tokens_line: the filled shape and `not recorded: <reason>` pass, `about 10k` is `METRICS_TOKENS_UNREADABLE`, `--all --json` reports the line; seen red first | tests/test-session-metrics.sh | unit (fixture) | green |
 | METRICS_TEST_COUNTS_MAY_BE_ABSENT | X620 case_test_counts: the older-form entry passes against the shipped node and reads each count `not recorded`; seen red first | tests/test-session-metrics.sh | unit (fixture) | green |
 | METRICS_TEST_COUNTS_READ | X620 case_test_counts: the filled counts pass and are reported verbatim, `a few` is `METRICS_COUNT_UNREADABLE`; seen red first | tests/test-session-metrics.sh | unit (fixture) | green |
@@ -1247,3 +1247,6 @@ its survivor, or records a coverage loss:
   gains the optional count line `Not checked by worth check`
   (METRICS_NOT_CHECKED_COUNT_READ, X721, seen red first). An older delivery
   without it passes unchanged.
+- 2026-11-30 — the seed suite's evidence-first shrink (owner-confirmed): METRICS_OPTIONAL_LINE_MAY_BE_ABSENT's
+  "no Tokens line passes" arm is X620's identical run (X504's duplicate removed); the three
+  `--labels` runs share one. No contract changed.
