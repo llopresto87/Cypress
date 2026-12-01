@@ -1679,6 +1679,19 @@ TEXT_RULES = (
     # logic under a run or review contract its evidence would not catch re-opens the kind
     ("REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC", "require", lambda: ["agents/03-reviewer.md"],
      re.escape("re-opens the contract's kind"), {"collapse": True}),
+    # a brief names what the worker reads apart from what it writes; a dependency found widens reading only
+    *[("BRIEF_SEPARATES_READING_FROM_WRITING", "require", lambda f=f: [f], re.escape(s), {"collapse": True})
+      for f, s in (("core/method/delegation-briefs.md", "The write list bounds edits, not understanding"),
+                   ("core/method/delegation-briefs.md", "never an edit outside the write list"),
+                   ("agents/02-implementer.md", "Reading beyond your write scope is expected"))],
+    # a sibling manifestation outside the write scope is recorded for its owner, not edited
+    ("SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED", "require", lambda: ["protocols/recover.md"],
+     re.escape("A sibling manifestation outside that scope is recorded for its owner"), {"collapse": True}),
+    # an increment is one coherent behavior; a part names its composing increment; a transitional state its end
+    *[("PLAN_SLICES_BY_COHERENT_BEHAVIOR", "require", lambda: ["protocols/grill.md"], re.escape(s),
+       {"collapse": True}) for s in (
+        "An increment is one coherent behavior", "checks the composed behavior at its integration boundary",
+        "names the increment that completes it")],
     # no surface says every contract maps to a test: a contract is proved by its kind
     ("NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST", "forbid",
      lambda: _files(("documentation",), ("README.md", "DOCUMENTATION.md", "INSTALL_PROMPT.md",

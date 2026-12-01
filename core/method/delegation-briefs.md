@@ -19,6 +19,7 @@ load_when:
   - "worker has no shell, who runs --plan for it, can the product or designer agent route itself"
   - "a worker's context compacted mid-task, re-brief after compaction"
   - "the worker says the brief is wrong, an environment claim in a brief"
+  - "what the worker reads beyond the files it writes, callers and consumers"
 prevents: Briefs that drop the embedded graph discipline, carry stale environment claims, paraphrase owner words, harden preferences into bans, or paste long handbacks through context, and workers that continue past their own compaction without the graph they loaded.
 est_tokens: 1748
 ---
@@ -97,6 +98,17 @@ because the caller's belief carries no more weight than the worker's evidence.
 read-only. It names each concurrent writer and the files it holds, so the
 worker can tell its own failures and edits from another lane's and edits
 only the files it owns.
+
+**Name what the worker reads apart from what it writes.** The write list
+bounds edits, not understanding. Beside the paths it may write, a brief names
+by path or slug what the change must be right against: the contracts the step
+touches, the callers that reach the change, the consumers of its result, the
+owner of the state it touches and the point that enforces its invariant. It
+points at them; it does not copy them. A reference earns its place when it
+could change a decision or protect an invariant, so the list stays short. A
+worker that finds a dependency the brief did not name reads it at its source;
+a change it needs there is a question-file entry (`delegation.question-file`)
+or a handback naming its owner, never an edit outside the write list.
 
 **Carry each constraint at its stated strength.** "Avoid X where you
 can" is a preference the worker weighs against the goal; "no X" is a

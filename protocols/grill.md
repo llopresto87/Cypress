@@ -296,6 +296,18 @@ dependencies, and, where a test is owed, the tester can write it from §10
 as designed. An increment missing any of them is re-sliced, and so is one
 that touches many files to add several behaviors.
 
+**Slice by behavior.** An increment is one coherent behavior, with its
+boundary, its owner and its evidence. One behavior is not split across
+increments to make each look smaller, and unrelated changes are not packed
+into one to save a spawn. Where several increments each build part of one
+behavior, the last of them names the others in `Depends on:`, and its `Gate:`
+checks the composed behavior at its integration boundary: parts that pass one
+by one do not show that the whole works. An increment that leaves a planned
+transitional state says so in `Behavior added:`, with the invariants it keeps
+and what stays unexposed until the end, and names the increment that completes it.
+The reviewer reads that state as planned rather than as a defect, and nothing
+reports the behavior done before the completing increment lands.
+
 No plan schedules a pass to shrink the tests its own design produced: the
 design already merged the overlaps. A shrink increment is planned only for
 tests no design produced (an inherited suite, or one written before the

@@ -109,25 +109,30 @@ property it violates, the evidence, the consequence, and the owner of its
 cause. Fixes are grouped by the mechanism that caused them, the sibling paths
 that mechanism reaches are inspected, and the repair lands where the cause
 lives: the requirement, the design, the brief, the plan, the code or the
-evidence, each within its owner's write scope. The re-review covers the
-assumptions a fix invalidated as well as the fix: `recheck` for a local fix,
-`recheck-wide` for one that changes a shared mechanism. A cause that comes
-back reopens the decision that owns it; renaming the finding or spawning
+evidence, each within its owner's write scope. A sibling manifestation outside
+that scope is recorded for its owner as a plan §11 entry or a question-file
+entry, never fixed by an edit outside the write scope. The re-review covers
+the assumptions a fix invalidated as well as the fix: `recheck` for a local
+fix, `recheck-wide` for one that changes a shared mechanism. A cause that
+comes back reopens the decision that owns it; renaming the finding or spawning
 again does not reset the attempts. The security review stays independent.
 
 In a plan governed by `specify.implementation-readiness`, the independent
 review is composed with `brief.py --increments N --unit U --revision HASH`,
-where HASH is the reviewed commit or the exact tree fingerprint, and its result
-is recorded with `cycle.py record-review N --unit U --spawn ID --revision HASH
---verdict accepted|blocked [--cause ORIGIN:KEY ...]`. A blocking result names
-each cause as a stable key under one origin: requirement, design, specialist,
-context, plan, implementation, integration, verification, capability or
-emergent. A cause from upstream of the implementation (requirement, design,
-specialist, context, plan, capability), or the same cause at two revisions,
-holds the increment until its owner resolves it and the session records the
-design again with `--resolution REF`. That acknowledges the findings; it is
-neither an acceptance nor a new attempt budget. The cycle report counts the
-recorded first passes by role; an outcome nobody recorded is unknown.
+where HASH is the reviewed commit or the exact tree fingerprint, and its
+result is recorded with `cycle.py record-review N --unit U --spawn ID
+--revision HASH --verdict accepted|blocked [--cause ORIGIN:KEY ...]`. A
+blocking result names each cause as a stable key under one origin:
+requirement, design, specialist, context, plan, implementation, integration,
+verification, capability or emergent. A cause from upstream of the
+implementation (requirement, design, specialist, context, plan, capability),
+or the same cause at two revisions, holds the increment until its owner
+resolves it and the session records the design again with `--resolution REF`.
+That acknowledges the findings; it is neither an acceptance nor a new attempt
+budget. The cycle report counts the recorded first passes by role, names each
+landed GREEN increment no recorded review covers, counts the blocking passes
+per increment and flags a cause first named after a fix; an outcome nobody
+recorded is unknown, never a pass.
 
 ## The three-attempt boundary
 

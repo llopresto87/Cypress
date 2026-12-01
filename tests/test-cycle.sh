@@ -290,6 +290,23 @@ C "$P" record-review 1 --unit u --spawn rv3 --revision "$r3" --verdict accepted 
 [[ $x == 0 ]] && ok "X974 BRIEF_RECORDS_THE_REVIEWED_REVISION: a review brief logs the exact revision, unit and increments record-review checks; another role or a malformed revision is refused" \
   || bad "X974 BRIEF_RECORDS_THE_REVIEWED_REVISION" "see above"
 
+# X975 CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT
+x=0
+for s in ALPHA BETA; do G "$P" commit -q --allow-empty -m "feat(core): $s — implements SPEC-0001"; done   # lands 1 to 4
+out="$(C "$P" --unit u)"
+grep -qx 'review unrecorded: increment(s) 3, 4 landed with no recorded reviewer outcome; the first-pass ratios leave them out' <<<"$out" || x=1
+grep -qx 'correction rounds: increment 1 — 2 blocking pass(es) recorded' <<<"$out" || x=1
+! grep -q '^cause after a fix' <<<"$out" || x=1   # the same cause again is a recurrence, not a new one
+r4="$(printf '%040d' 4)"
+echo '{"spawn_id":"review-4","role":"reviewer","unit":"u","increments":[1],"review_revision":"'"$r4"'"}' >> "$P/docs/graph/plans/spawns.jsonl"
+C "$P" record-review 1 --unit u --spawn review-4 --revision "$r4" --verdict blocked --cause integration:caller-path >/dev/null || x=1
+out="$(C "$P" --unit u)"
+grep -qx 'correction rounds: increment 1 — 3 blocking pass(es) recorded' <<<"$out" || x=1
+[[ "$(grep -c '^cause after a fix' <<<"$out")" == 1 ]] \
+  && grep -qx 'cause after a fix: increment 1 — integration:caller-path (review-4), first named after an earlier blocking pass' <<<"$out" || x=1
+[[ $x == 0 ]] && ok "X975 CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT: a landed GREEN with no reviewer outcome is named, blocking passes are counted per increment, and a cause first named after a fix is flagged" \
+  || bad "X975 CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT" "$out"
+
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so
 # and prints no empty cycle that reads as "nothing to do".

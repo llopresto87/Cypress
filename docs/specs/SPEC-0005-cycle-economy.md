@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.26 (design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.27 (a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -1538,6 +1538,21 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
 - **And:** a malformed design or review line in the record is refused as
   CYCLE_DRIVER_REFUSES_MALFORMED_INPUT refuses any other
 
+
+### Contract: CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed plan whose GREEN increments 3 and 4 have landed with no
+  recorded reviewer outcome, and whose increment 1 has blocking reviews at
+  several revisions
+- **When:** `cycle.py --unit u` runs
+- **Then:** the report prints `review unrecorded: increment(s) 3, 4 landed
+  with no recorded reviewer outcome; the first-pass ratios leave them out`, a
+  RED increment never among them, and `correction rounds: increment N — <b>
+  blocking pass(es) recorded`, counting blocked reviews only
+- **And:** a cause a blocking review names for the first time after an earlier
+  blocking pass prints `cause after a fix: increment N — <cause> (<spawn>),
+  first named after an earlier blocking pass`; a cause named again is a
+  recurrence (CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE), not flagged here
 ### Contract: BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a governed plan
@@ -1561,6 +1576,41 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   `review_revision`, `unit` and `increments`, which `record-review` checks
 - **And:** `--revision` with another role, without increments, or that is not
   40 or 64 hex is refused (exit 2)
+
+### Reading scope and slicing by behavior (added 2026-12-01)
+
+The owner decided on 2026-12-01 that a worker's write list does not bound
+what it must understand, that a finding's sibling outside that list is
+recorded for its owner rather than edited, and that a plan slices its work by
+coherent behavior. All three are doctrine; seed-lint holds their wording.
+
+### Contract: BRIEF_SEPARATES_READING_FROM_WRITING
+- **Test file:** `tests/seed-lint.py`
+- **Given:** `core/method/delegation-briefs.md` and `agents/02-implementer.md`
+- **When:** seed-lint reads them, whitespace collapsed
+- **Then:** the briefs node says the write list bounds edits, not
+  understanding, that a brief names what the change must be right against apart
+  from the paths it may write, and that a dependency the worker finds is read at
+  its source and is never an edit outside the write list
+- **And:** the implementer's preconditions say reading beyond its write scope
+  is expected and writing there is not
+
+### Contract: PLAN_SLICES_BY_COHERENT_BEHAVIOR
+- **Test file:** `tests/seed-lint.py`
+- **Given:** `protocols/grill.md`
+- **When:** seed-lint reads it, whitespace collapsed
+- **Then:** `grill.increment-shape` says an increment is one coherent behavior,
+  that the last of several increments building one behavior checks the composed
+  behavior at its integration boundary, and that an increment leaving a planned
+  transitional state names the increment that completes it
+
+### Contract: SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED
+- **Test file:** `tests/seed-lint.py`
+- **Given:** `protocols/recover.md`
+- **When:** seed-lint reads it, whitespace collapsed
+- **Then:** "Review findings: correct the cause" says a sibling manifestation
+  outside the fix's write scope is recorded for its owner, as a plan §11 entry
+  or a question-file entry, and is never fixed by an edit outside that scope
 
 ## 5. Non-functional requirements
 
@@ -3121,6 +3171,23 @@ who judges it.)
       BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT,
       BRIEF_RECORDS_THE_REVIEWED_REVISION
 
+### Reading scope and slicing by behavior (added 2026-12-01)
+
+- [x] **AC-36.** A brief names what its worker must read apart from what it may
+      write, and a dependency found mid-task widens reading, never the write
+      list; a plan's increment is one coherent behavior, the composed behavior
+      is checked where its parts meet, and a transitional state names the
+      increment that completes it.
+      Contracts: maps to BRIEF_SEPARATES_READING_FROM_WRITING,
+      PLAN_SLICES_BY_COHERENT_BEHAVIOR
+- [x] **AC-37.** The cycle report names every landed GREEN increment no
+      recorded review covers, counts blocking passes per increment and flags a
+      cause first named after a fix, so no outcome is silently left out of the
+      first-pass ratios; a finding's sibling outside the write scope is
+      recorded for its owner, not edited.
+      Contracts: maps to CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT,
+      SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED
+
 ## 10. Test mapping
 
 (Owned by `tester`. Drafted 2026-09-26 by `tester` before any case existed,
@@ -3266,8 +3333,12 @@ gives.
 | CYCLE_DRIVER_KEEPS_A_DESIGN_UNTIL_IT_CHANGES | X970 a run result and a ticked criterion keep the design; a changed contract holds its increment alone until recorded again; killed a mutant that hashes ticks | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES | X971 `record-review` writes the review line of a logged review brief and the report counts first passes; another revision is refused with its line; killed a mutant without the log check | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE | X972 a cause at a second revision holds the increment and `record-design` refuses without `--resolution`; a cause on an accepted review is malformed; killed a mutant that ignores recurrence | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT | X975 landed GREEN increments with no reviewer outcome are named, blocking passes counted per increment, a cause first named after a fix flagged and a recurring one not; killed four mutants (no unrecorded line, RED rows listed, accepted passes counted, a recurring cause flagged) | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT | X973 a held increment refuses the implementer brief; a ready one carries its design basis at medium; a brief naming no increment composes; killed a mutant that governs nothing | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_RECORDS_THE_REVIEWED_REVISION | X974 the review brief logs revision, unit and increments; another role and a malformed revision are refused; killed a mutant that logs no revision | tests/test-cycle.sh | integration (installed plant) | green |
+| BRIEF_SEPARATES_READING_FROM_WRITING | (none) the `BRIEF_SEPARATES_READING_FROM_WRITING` rows of seed-lint's `TEXT_RULES`; red id: `BRIEF_SEPARATES_READING_FROM_WRITING: core/method/delegation-briefs.md does not hold 'The write list bounds edits, not understanding'`; seen red first | tests/seed-lint.py | real-tree | green |
+| PLAN_SLICES_BY_COHERENT_BEHAVIOR | (none) the `PLAN_SLICES_BY_COHERENT_BEHAVIOR` rows of seed-lint's `TEXT_RULES`; red id: `PLAN_SLICES_BY_COHERENT_BEHAVIOR: protocols/grill.md does not hold 'An increment is one coherent behavior'`; seen red first | tests/seed-lint.py | real-tree | green |
+| SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED | (none) the `SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED` row of seed-lint's `TEXT_RULES`; red id: `SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED: protocols/recover.md does not hold 'A sibling manifestation outside that scope is recorded for its owner'`; seen red first | tests/seed-lint.py | real-tree | green |
 | REVIEW_BRIEF_NAMES_THE_SECURITY_PASS | X503 a review naming `app/trusted/session.py` with `app/trusted/gate.py` uncommitted prints both; a review of `app/ui/page.py` prints nothing; `--log` blocks until a security spawn follows; seen red first | tests/test-brief.sh | fixture | green |
 | IMPLEMENTER_WRITES_A_DESIGN_NOTE | (none) the `IMPLEMENTER_WRITES_A_DESIGN_NOTE` row of seed-lint's `TEXT_RULES`; red id: `IMPLEMENTER_WRITES_A_DESIGN_NOTE: agents/02-implementer.md does not hold 'restart of the component that holds state'`; seen red first | tests/seed-lint.py | real-tree | green |
 | RED_TEST_HOLDS_ITS_EVIDENCE | (none) the `RED_TEST_HOLDS_ITS_EVIDENCE` row of seed-lint's `TEXT_RULES`; red id: `RED_TEST_HOLDS_ITS_EVIDENCE: skills/test-first/SKILL.md does not hold 'again after rebuilding the component that holds the state'`; seen red first | tests/seed-lint.py | real-tree | green |
@@ -4005,4 +4076,14 @@ kept outside the seed.
   `fix` are medium when labelled medium-hard or hard, `trust` wins over `fix`,
   a reviewer `recheck-wide` is medium, and a security-path implementer stays at
   medium; X502 and X517's golden hashes for the four changed rows moved with it.
-
+- 2026-12-01 — version 0.27, by the owner's decision of 2026-12-01 to close
+  the code and prompt gaps the first-pass correctness work left. Added the
+  "Reading scope and slicing by behavior" block of §4
+  (BRIEF_SEPARATES_READING_FROM_WRITING, PLAN_SLICES_BY_COHERENT_BEHAVIOR,
+  SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED, each held by seed-lint
+  `TEXT_RULES` rows seen red before the text) and, in "Design readiness",
+  CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT (X975, which killed four
+  mutants): the cycle report names the landed GREEN increments no recorded
+  review covers, counts blocking passes per increment and flags a cause first
+  named after a fix. AC-36, AC-37 and their §10 rows. No existing contract
+  changed; the report gains lines and drops none.

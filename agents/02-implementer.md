@@ -119,6 +119,8 @@ expertise").
    existing call site you are changing, or the one you will add, and beyond
    your write scope the consumers, the owner of the state it touches and the
    point that enforces its invariant. Write only once those are named.
+   Reading beyond your write scope is expected (`delegation.briefs`);
+   writing there is not.
 7. You have read `reviewer.checklist` in `docs/graph/agents/03-reviewer.md`
    as the acceptance criteria your handback is held to. A specialist's
    constraint is applied; a consequential contradiction waits for the decision
