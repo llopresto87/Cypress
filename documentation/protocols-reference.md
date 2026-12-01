@@ -29,7 +29,7 @@ All 17 protocols are tier 2 nodes with `origin: seed`, `kind: protocol`.
 |----------|----|--------------|----------|-------|-----------|
 | brainstorm | `protocol.brainstorm` | `brainstorm.mode-selection`, `brainstorm.entry-and-exit`, `brainstorm.output-landing` | — | skill.brainstorm-socratic, skill.brainstorm-internal, humanizer, specify, grill, from-scratch | 1244 |
 | specify | `protocol.specify` | `rule.spec`, `specify.flow`, `specify.revision-discipline` | — | brainstorm, grill, specify-joint-pass | 2127 |
-| specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude` | — | specify, grill | 1101 |
+| specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude`, `specify.implementation-readiness` | — | specify, grill | 1101 |
 | grill | `protocol.grill` | `rule.grill`, `grill.flow`, `grill.revise`, `grill.increment-shape`, `grill.press`, `grill.plan-approval`, `grill.legal-checkpoint`, `grill.audit` | — | specify, specify-joint-pass, test-first, agent.devils-advocate | 4396 |
 | test-first | `protocol.test-first` | `rule.test-first`, `test-first.cycle`, `test-first.characterize-first`, `test-first.known-bug`, `test-first.security-path` | — | verify, specify, skill.test-first, skill.holistic-editing | 5607 |
 | verify | `protocol.verify` | `rule.verify`, `verify.gate-states`, `verify.gate-classes`, `verify.risk-depth`, `verify.null-result`, `verify.composition`, `verify.silent-substitutes`, `verify.test-first` | — | test-first, recover, canonize, deliver, skill.validate-knowledge, verify-new-gates, verify-disagreement | 5706 |

@@ -73,9 +73,12 @@ Produce a short threat model in `docs/graph/decisions/` for every
 sensitive feature, filled from `docs/graph/templates/threat-model.template.md`;
 the template owns the section list (assets, actors, trust boundaries,
 entry points, flows, abuse cases, controls, detection, residual risk,
-verification plan). Report a one-paragraph summary for grill.md section 11
-(Risks and Mitigations) in your handback; the session writes grill.md
-(`rule.grill`).
+verification plan). Tie each material threat to its control, the paths it
+reaches, the point that enforces it, the work that owns it and its evidence
+in the spec and the plan, and name any design assumption the threat model
+breaks (`specify.implementation-readiness`). Report a one-paragraph summary
+for grill.md section 11 (Risks and Mitigations) in your handback; the session
+writes grill.md (`rule.grill`).
 
 ## Hard requirements you enforce
 

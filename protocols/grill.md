@@ -330,6 +330,12 @@ or §13 is an assumption with no home — resolve it or move it to §12.
 A value that needs human input is marked **do-not-guess** in §12 and
 left for sign-off, because a guessed value would read as settled.
 
+**Readiness.** This press is where `specify.implementation-readiness` is
+applied: the consequential constraints are reconciled into §6 to §9 and §11,
+the mechanisms the plan relies on are challenged as they actually are, and
+the session records each approved design with `cycle.py record-design`. Only
+the work that depends on an open question waits.
+
 **Environment parity.** A plan that changes a deploy chain reads, once
 and from source, the versions each environment pins for the images and
 tools the chain touches, and records any drift as a §11 risk or a §9

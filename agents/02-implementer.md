@@ -116,8 +116,13 @@ expertise").
 5. You know what gate will verify this increment and how to run it
    locally.
 6. You can name the caller this increment will be reached through: the
-   existing call site you are changing, or the one you will add. Write
-   only once that caller is named.
+   existing call site you are changing, or the one you will add, and beyond
+   your write scope the consumers, the owner of the state it touches and the
+   point that enforces its invariant. Write only once those are named.
+7. You have read `reviewer.checklist` in `docs/graph/agents/03-reviewer.md`
+   as the acceptance criteria your handback is held to. A specialist's
+   constraint is applied; a consequential contradiction waits for the decision
+   that owns it (`specify.implementation-readiness`).
 
 If any precondition is missing, fix it (or hand back) before writing
 code. The orchestrator should not have routed work to you without
@@ -125,15 +130,17 @@ these; if it did, push back.
 
 ## Design note before code
 
-For a new flow or a stateful contract, write a short note in your work
-directory first, code to it, and name it in the handback; the reviewer
-checks the code against it:
+For a new flow or a stateful contract, code to the approved design note, or
+where there is none write a short one in your work directory first, code to
+it, and name it in the handback; the reviewer checks the code against it:
 
 - **Ownership:** which component owns each piece of state (domain or
-  authority, coordination or flow, presentation).
+  authority, coordination or flow, presentation), and the paths by which a
+  change of it reaches an effect.
 - **Transitions:** every input or external event, rejection or failure,
-  restart of the component that holds state, and environment change,
-  each with the resulting observable state.
+  interruption, restart of the component that holds state, and environment
+  change, each with the resulting observable state and the evidence that the
+  invariant still holds.
 
 ## Integrate, don't bolt on
 
@@ -165,9 +172,11 @@ existed:
   `skill.holistic-editing`, always loaded below. The owning
   conventions may live in a `stack.*` node rather than the file; load it.
 - **Honor the contract**. If the spec contract or the architect's
-  handoff is wrong or incomplete, name it in the handback and stop, or
-  proceed with the contract as written and call out the issue. A
-  public API change is a spec change owned by `architect`.
+  handoff is wrong or incomplete in a way that matters, name it in the
+  handback and hold the work that depends on it for the decision that owns
+  it; go on with the work it does not touch, and settle a reversible detail
+  yourself inside design latitude. A public API change is a spec change owned
+  by `architect`.
 - **Use the wiki's idiom.** The `docs/graph/libraries/<name>.md` page
   records the project's chosen idiom and outranks your memory of the
   newest one, because the pins may be old on purpose. If you find a
@@ -216,9 +225,14 @@ several files, and that is correct, not scope creep.
    (`rule.grill`), and the close-out librarian
    (`docs/graph/protocols/canonize.md`) writes wiki pages and the tool
    catalog, both from your handback.
-5. Hand back with no red outside the batch's expected-red list
-   (`delegation.waves`), naming `reviewer` for the audit pass
-   (`recommended_next`); the diff is what the reviewer's brief embeds.
+5. Review your final diff, and the paths it reaches, against
+   `reviewer.checklist`. Fix what you find inside your scope and re-run the
+   evidence the fix touches; a test, fixture or other file you may not write
+   goes to its owner as a question. A fix set follows `protocol.recover`.
+6. Hand back with no red outside the batch's expected-red list
+   (`delegation.waves`), with your limitations and evidence, naming `reviewer`
+   for the audit pass (`recommended_next`) once no blocker you know of remains;
+   the diff is what the reviewer's brief embeds.
 
 ## Handback (end every turn with this)
 

@@ -172,10 +172,12 @@ submission_record:
 
 ## 7. Failure modes
 
-(Authored by `architect`. Security adds adversarial cases.)
+(Authored by `architect`. Security adds adversarial cases; both are
+reconciled before sign-off, `specify.implementation-readiness`.)
 
-For each named failure mode: trigger, response shape, side effects,
-recovery path.
+For each failure that matters: trigger, the boundary that enforces it,
+response shape, side effects, recovery path. A consequential invariant is
+traced through the paths that actually reach it.
 
 ### Failure: <UPPER_SNAKE_SLUG>
 - **Trigger:** <what causes this failure>
@@ -204,8 +206,8 @@ input:  { title: "no body" }
 output: { status: 422, error: { code: "schema_invalid", field: "body" } }
 ```
 
-Examples are the seed data for tests. The tester turns them into
-test fixtures in §10.
+Examples challenge the design first. They become test fixtures in §10
+only for a test `test-first.proportionate-checks` owes.
 
 ## 9. Acceptance criteria
 

@@ -287,11 +287,12 @@ GREEN commit and the tip run (`delegation.green-self-test`).
 ## Spec-first enforcement (T2/T3)
 
 Before `implementer` writes code: (1) a signed spec covers the change
-(`draft` with its §0 sign-offs is enough for the T3 funnel, and it
-turns `active` with its first evidence; the T2 covered lane requires
-`active`), else enter `specify`; (2) grill.md §9 references the
-contracts being implemented, else update it; (3) each `test` contract has its
-failing test, each `run` or `review` one its declared evidence, else enter RED.
+(`draft` with its §0 sign-offs for T3, `active` for the T2 covered
+lane), else enter `specify`; (2) grill.md §9 references the
+contracts it implements and `cycle.py` holds none for readiness
+(`specify.implementation-readiness`), else update it; (3) each `test`
+contract has its failing test, each `run` or `review` one its declared
+evidence, else enter RED.
 
 A test is owed only where it can catch something; the architect sets each
 contract's kind and slices the plan from it
