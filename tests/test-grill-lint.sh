@@ -228,10 +228,6 @@ expect_rc 0 '2 Persist submissions  <- 1' -- lint --list
 # 15. an index row pointing at a file that does not exist
 write_plan; write_ledger
 rm "$G/plans/grill/increment-02-persist-submissions.md"; fails 'increment 2'
-# 16. an increment file nobody indexes
-write_plan; write_ledger
-cp "$G/plans/grill/increment-01-validate-schema.md" "$G/plans/grill/increment-07-orphaned.md"
-fails 'plans/grill/increment-07-orphaned.md is not indexed'
 # 17. the required fields are enforced inside the increment's own file
 write_plan
 write_ledger "### Increment 2 — Persist submissions
@@ -413,7 +409,7 @@ case_waves_overlap_brace_pair() {
     'sched "F3=\`tests/test_{forms,store}.py\`"; wrun; lacks "may run together"; rc 0'
 }
 case_waves_not_computed_forward_dependency() {
-  # X373 GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT; rows X374-X376, X380, and
+  # X373 GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT; rows X374, X376, X380, and
   # X371-X372 (GRILL_WAVES_UNSCHEDULED_WITHOUT_PHASE)
   row X373 'GRILL_WAVES_NOT_COMPUTED_ON_DEPENDENCY_DEFECT: a forward dependency stops the report; the plain defect line prints' \
     'sched "D1=increment 2"; wrun --waves; has_re "$NOT_COMPUTED"; waves_are ""
@@ -421,8 +417,6 @@ case_waves_not_computed_forward_dependency() {
   row X374 'the same for a dependency on a missing increment' \
     'sched "D1=increment 9"; wrun --waves; has_re "$NOT_COMPUTED"; waves_are ""
      has_re "increment 9, which does not exist"; rc 1'
-  row X375 'under --warn the not-computed report exits 0' \
-    'sched "D1=increment 2"; wrun --waves --warn; has_re "$NOT_COMPUTED"; rc 0'
   row X376 'a non-dependency defect leaves the wave lines; exit 1' \
     'sched C1=SPEC-0001/REJECT_EVERYTHING C2=SPEC-0001/REJECT_EVERYTHING; wrun --waves
      waves_are "$WAVES_5"; lacks "^waves: not computed"; rc 1'

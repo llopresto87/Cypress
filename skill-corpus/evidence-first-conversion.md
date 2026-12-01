@@ -65,8 +65,8 @@ here is a graft defect: go back to the graft's Phase 7, not around it.
 
 ### 2. Sweep the old rule out of the plant's own pages
 
-Replaces: leaving plant nodes that still teach "a failing test authorizes
-production logic" beside machinery that no longer does.
+Replaces: leaving plant nodes that still teach the old rule, that a failing
+test is what authorizes all production logic, beside machinery that no longer does.
 
 Run `python3 <SEED>/tools/delivery_rules.py --scan <plant>/docs/graph`. It
 reads every Markdown file, the plant's own nodes, expertise and runbooks

@@ -42,13 +42,18 @@ done
 # --- (1) the ancestor must be unreachable from the nested plant
 cd "$WORK/outer/sub/child"
 
-if out=$(python3 .claude/agent-lint.py --route "anything at all please" 2>&1); then
-  if grep -q "ancestor-owned" <<<"$out"; then
-    fail "agent-lint --route resolved the ANCESTOR repository's roster"
-  fi
+# With no roster of its own, the plant's router refuses: exit 2 and the FATAL
+# line. Any other exit (0 routed somewhere, 1 crashed) is a finding.
+rc=0; out=$(python3 .claude/agent-lint.py --route "anything at all please" 2>&1) || rc=$?
+if [[ "$rc" != 2 ]] || ! grep -q "FATAL: no .claude/agents/ or docs/graph/agents/ roster found" <<<"$out"; then
+  fail "agent-lint --route did not refuse for want of a roster of its own (exit $rc): $out"
 fi
-if out=$(python3 .claude/agent-lint.py --lint 2>&1); then
-  fail "agent-lint --lint reported on a roster the plant does not own: $out"
+if grep -q "ancestor-owned" <<<"$out"; then
+  fail "agent-lint --route resolved the ANCESTOR repository's roster"
+fi
+rc=0; out=$(python3 .claude/agent-lint.py --lint 2>&1) || rc=$?
+if [[ "$rc" != 2 ]] || ! grep -q "FATAL: no .claude/agents/ or docs/graph/agents/ roster found" <<<"$out"; then
+  fail "agent-lint --lint did not refuse for want of a roster of its own (exit $rc): $out"
 fi
 
 for probe in "status-hook.py:find_register" "route-hook.py:find_lint"; do

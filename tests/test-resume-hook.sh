@@ -18,20 +18,25 @@ printf '%s\n' "$HANDBACK" > "$S/agent-aten.jsonl"
 for kind in rate_limit server_error; do
     printf '%s\n{"type":"assistant","isApiErrorMessage":true,"error":"%s","message":{"role":"assistant","content":[{"type":"text","text":"API Error"}]}}\n' "$TOOLRES" "$kind" > "$S/agent-a$kind.jsonl"
 done
+# The path-like id `../../etc` names `agent-../../etc.jsonl`. A real `agent-..`
+# directory makes that path reach "$S/etc.jsonl", a cold worker that handed back,
+# so a hook that built the path before checking the id would refuse the message.
+mkdir "$S/agent-.."
+printf '%s\n' "$HANDBACK" > "$S/etc.jsonl"
 "$PY" - "$S" <<'PY'
 import os, sys, time
 t = time.time() - 2 * 3600
-for n in ("acold", "arate_limit", "aserver_error"):
-    os.utime(f"{sys.argv[1]}/agent-{n}.jsonl", (t, t))
+for n in ("agent-acold", "agent-arate_limit", "agent-aserver_error", "etc"):
+    os.utime(f"{sys.argv[1]}/{n}.jsonl", (t, t))
 t10 = time.time() - 10 * 60
 os.utime(f"{sys.argv[1]}/agent-aten.jsonl", (t10, t10))
 PY
 fail=0
-run() {  # name expected_exit stdin
-    local name="$1" want="$2" input="$3" got=0
+run() {  # name expected_exit stdin [quiet: stderr must be empty too]
+    local name="$1" want="$2" input="$3" quiet="${4:-}" got=0
     printf '%s' "$input" | "$PY" "$HOOK" >"$W/out" 2>"$W/err" || got=$?
-    if [[ "$got" == "$want" ]]; then echo "  $name — OK"; else
-        echo "  $name — FAIL (exit $got, want $want): $(cat "$W/err")"; fail=1; fi
+    if [[ "$got" == "$want" && ( -z "$quiet" || ! -s "$W/err" ) ]]; then echo "  $name — OK"; else
+        echo "  $name — FAIL (exit $got, want $want${quiet:+ and empty stderr}): $(cat "$W/err")"; fail=1; fi
 }
 env() { printf '{"tool_name":"SendMessage","transcript_path":"%s","tool_input":{"to":"%s","message":"%s"}}' "$W/proj/sess.jsonl" "$1" "$2"; }
 run "cold worker that handed back, new work: refused" 2 "$(env acold 'Implement increment 12')"
@@ -44,7 +49,7 @@ run "unknown worker: allowed"                   0 "$(env anone 'Implement increm
 run "another tool: allowed"                     0 '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 run "unparseable stdin: allowed"                0 'not json'
 run "no transcript path: allowed"               0 '{"tool_name":"SendMessage","tool_input":{"to":"acold","message":"x"}}'
-run "path-like id: allowed, never resolved"     0 "$(env '../../etc' 'x')"
+run "path-like id: allowed, never resolved"     0 "$(env '../../etc' 'x')" quiet
 printf '%s' "$(env acold 'Implement increment 12')" | "$PY" "$HOOK" 2>"$W/err" >/dev/null || true
 grep -q 'continuation:' "$W/err" && grep -q 'delegation.continuation' "$W/err" && grep -q 'handed back' "$W/err" \
   && echo "  refusal names the declaration and the rule — OK" \

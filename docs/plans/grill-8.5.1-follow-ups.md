@@ -413,6 +413,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 25
 
+### Increment 27: The seed's own suite converted to evidence-first, and its spec debt paid
+- Spec contracts: SPEC-0005/REGISTRATION_POINTER, SPEC-0005/HOOK_REACH, SPEC-0005/KNOWLEDGE_PATHS
+- Files touched: `tests/` (the shrink: 37 owner-confirmed removals and merges, with item 8 reverted because it would have left a SPEC-0007 clause with no evidence; the instrument fixes: X499 never ran, the gate-pool concurrency count saw nothing, the K2 tar pipe raced on macOS and two siblings shared it, the resume-hook traversal case and the nested-checkout `--route` and `--lint` arms could not fail), `tools/gate-registry.py`, `tests/run.sh`, `tests/seed-lint.py`, `tests/helpers/plant.sh`, `integrations/claude-code/{bound-hook.py,README.md}` (documentation only), `docs/specs/SPEC-0012` to `SPEC-0014`, `SPEC-0016` to `SPEC-0018`, `SPEC-0023` and `SPEC-0026` (new, back-written), and amendments to `SPEC-0001`, `SPEC-0002`, `SPEC-0003`, `SPEC-0005`, `SPEC-0006`, `SPEC-0008`, `docs/decisions/adr-0006-t2-contained-lane.md` (amendment)
+- Tests to write (RED): none — every removal named its survivor and was shown by a mutant or a tree diff; every new contract is covered by a test the suite already had; the instrument fixes each failed against a mutant the old test passed
+- Behavior added: none in the shipped doctrine. The owner decided on 2026-11-30 to apply `skill-corpus/evidence-first-conversion` to the seed's own suite: one survey, two numbered lists confirmed by the owner, the confirmed removals and merges, and the spec debt it found paid as back-written specs covered by existing tests. The gate fell from 59 steps to 57; base installs per gate from 16 to 9. What each new spec could not cover is recorded in its §11 as owed a decision
+- Gate: `python3 tests/seed-lint.py`, `python3 templates/knowledge-graph/spec-lint.py --specs docs/specs --root . --uncovered-budget 1 --comment-only-budget 20`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: hard
+- Phase: GREEN
+- Depends on: increment 26
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -447,3 +458,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-11: increment 24 appended for a harvest from a grown plant: the owner decided that the plant's stack readers ship in the seed's source index. The harvest's prose and corpus fold-backs carry no spec contract and are not increments here.
 - 2026-11-30: increment 25 appended for the owner's instruction of 2026-11-30 that evidence authorizes a change and the default is no new test (ADR-0035). It changes the doctrine the seed ships into a plant; the seed's own gate changes only where a shipped node or tool moved and its existing check followed.
 - 2026-11-30: increment 26 appended for point release 8.7.1: the evidence-first conversion for plants grown before 8.7.0, proposed by the graft only where the base needs it.
+- 2026-11-30: increment 27 appended: the seed's own suite converted with the evidence-first conversion skill, by the owner's two confirmed lists, and the spec debt it found paid as eight back-written specs (SPEC-0012 to SPEC-0014, SPEC-0016 to SPEC-0018, SPEC-0023, SPEC-0026).

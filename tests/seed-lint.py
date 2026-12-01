@@ -174,6 +174,9 @@ ADOPTED_RULE_HOMES = {
     "delegation.waves": "core/method/delegation-sequencing.md",
     "stewardship-posture.session-record": "core/method/stewardship-posture.md",
     "canonize.session-record": "protocols/canonize.md",
+    # ADR-0006: T2's contained lane and its why-record, one owner each.
+    "tiers.contained-lane": "core/method/tiers.md",
+    "canonize.why-record": "protocols/canonize.md",
 }
 # The trees a plant receives; the text rules read their Markdown.
 SHIPPED_RULE_ROOTS = ("core", "agents", "protocols", "skills", "templates",

@@ -650,16 +650,10 @@ MD
 collect_case GT26 case_audit_token_matches_at_word_edges "an explicit token matches at word edges, not inside a word"
 
 # ---- --engine refuses to report a check it did not run --------------------
-case_audit_malformed_engine_fails_loudly() {
+# (a malformed pair is X389's, first and second position)
+case_audit_missing_engine_file_fails_loudly() {
   # GT27
   set -e
-  out="$(python3 "$AUDIT" "$TMP/sig/plant" "$TMP/sig/seedroot" --date 20260101 \
-          --engine="$TMP/sig/seedroot/protocols/alpha.md" 2>&1)" && rc=0 || rc=$?
-  [ "${rc:-0}" -ne 0 ] || fail "a malformed --engine did not fail"
-  grep -q -- "--engine wants <plant-file>:<seed-file>" <<<"$out" \
-      || { printf '%s\n' "$out" >&2; fail "a malformed --engine did not say what was wrong"; }
-  grep -q "engine check skipped" <<<"$out" \
-      && fail "a malformed --engine still announced itself as a skip"
   out="$(python3 "$AUDIT" "$TMP/sig/plant" "$TMP/sig/seedroot" --date 20260101 \
           --engine="$TMP/nope.py:$TMP/also-nope.py" 2>&1)" && rc=0 || rc=$?
   [ "${rc:-0}" -ne 0 ] || fail "an --engine naming a missing file did not fail"
@@ -667,7 +661,7 @@ case_audit_malformed_engine_fails_loudly() {
   grep -qi "graph engine" <<<"$out" && fail "--engine omitted still reported an engine verdict"
   return 0
 }
-collect_case GT27 case_audit_malformed_engine_fails_loudly "malformed --engine fails loudly; omitted stays silent"
+collect_case GT27 case_audit_missing_engine_file_fails_loudly "an --engine naming a missing file fails; omitted stays silent"
 
 # ---- the node schema is machinery too, and can cross a graft stale --------
 case_audit_schema_currency() {
@@ -795,26 +789,6 @@ case_engine_reconcile_stale_grill_lint() {
   cmp -s "$d"/grill-lint.py.bak-* "$EW/x383.stale" || { echo "the backup does not hold the older body"; return 1; }
 }
 
-case_engine_reconcile_spec_lint_keeps_test_globs() {
-  # X384 ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE
-  local d="$EW/x384" rc
-  mkdir -p "$d"
-  # the plant's own TEST_GLOBS, and a body older than the seed's (every line
-  # naming KNOWN_STATUSES gone), so the reconcile has a body to adopt
-  python3 - "$KG/spec-lint.py" "$d/spec-lint.py" <<'PY' || { echo "fixture: the seed's spec-lint.py has no multi-line TEST_GLOBS or no KNOWN_STATUSES"; return 1; }
-import re, sys
-src = open(sys.argv[1]).read()
-new, n = re.subn(r"^TEST_GLOBS = \[.*?\n\]", 'TEST_GLOBS = ["checks/**/*.py"]', src, count=1, flags=re.S | re.M)
-assert n == 1 and "KNOWN_STATUSES" in new
-open(sys.argv[2], "w").write("".join(l for l in new.splitlines(True) if "KNOWN_STATUSES" not in l))
-PY
-  python3 "$ENGINE" "$d/spec-lint.py" "$KG/spec-lint.py" >"$EW/x384.out" 2>&1; rc=$?
-  [ "$rc" -eq 0 ] || { echo "a spec-lint.py reconciled with no --preserve exited $rc: $(tr '\n' ' ' <"$EW/x384.out")"; return 1; }
-  grep -qx 'TEST_GLOBS = \["checks/\*\*/\*\.py"\]' "$d/spec-lint.py" && ! grep -q '"spec/\*\*/\*\.\*"' "$d/spec-lint.py" \
-    || { echo "the plant's TEST_GLOBS was not kept"; return 1; }
-  grep -q "KNOWN_STATUSES" "$d/spec-lint.py" || { echo "the seed's spec-lint.py body was not adopted"; return 1; }
-}
-
 case_engine_reconcile_explicit_preserve_wins() {
   # X385 ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE (guard: passes on the unmodified tool)
   local d="$EW/x385" rc
@@ -873,7 +847,6 @@ case_engine_audit_malformed_first_pair_fails() {
 }
 
 collect_case X383 case_engine_reconcile_stale_grill_lint "ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE: a stale grill-lint.py adopts the seed's body with no --preserve, one backup"
-collect_case X384 case_engine_reconcile_spec_lint_keeps_test_globs "ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE: spec-lint.py keeps the plant's TEST_GLOBS with no --preserve"
 collect_case X385 case_engine_reconcile_explicit_preserve_wins "ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE: an explicit --preserve wins over the per-engine set"
 collect_case X386 case_engine_reconcile_other_name_takes_graph_lint_set "ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE: an engine under another name takes the graph-lint.py set"
 collect_case X387 case_engine_audit_one_line_per_pair "ENGINE_AUDIT_CHECKS_EVERY_PAIR: two --engine pairs print two lines, each naming its plant file"
@@ -882,7 +855,7 @@ collect_case X389 case_engine_audit_malformed_first_pair_fails "ENGINE_AUDIT_CHE
 # ---- round 7.32.0: graft-audit false alarms, graft ledger, graft run -------
 # Labels: GA-C1..GA-C4 are graft-audit's four false alarms
 # (GA-C3 runs under X390, with X391 and X392 as its rows, and asserts SPEC-0001
-# EVERY_BACKUP_IS_CLASSIFIABLE; the others are contained, no spec owns them); GL-a..GL-d are tools/graft-ledger.py;
+# EVERY_BACKUP_IS_CLASSIFIABLE; the others are SPEC-0012's); GL-a..GL-d are tools/graft-ledger.py;
 # GR-a..GR-g are tools/graft-run.py. Every fixture is synthetic.
 LEDGER="$ROOT/tools/graft-ledger.py"
 RUN="$ROOT/tools/graft-run.py"

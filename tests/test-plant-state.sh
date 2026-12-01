@@ -20,7 +20,7 @@
 #       (SPEC-0001 HARVEST_CANDIDATE_FORM_IS_PLACED)
 #   S10 a re-install leaves a plant's older engine alone
 #       (SPEC-0001 EXISTING_PLANT_RECEIVES_CURRENT_ENGINES; graft half in
-#        test-graft-tools.sh X383-X387)
+#        test-graft-tools.sh X383, X385-X387)
 #   S11 unknown stamp keys survive; a non-object stamp is backed up and named
 #       (SPEC-0001 UNKNOWN_STAMP_KEYS_SURVIVE, STAMP_NOT_AN_OBJECT)
 #   S12 a stamp cut off inside a field, or not UTF-8, takes the preflight
@@ -88,34 +88,6 @@ done
 rm -rf "$WORK"
 }
 
-caseALL_NAMES_SKIPPED_FROZEN_HOSTS() {
-local WORK; WORK="$(mktemp -d)"
-# S8 (SPEC-0001, ADR-0009); the WARNING is FROZEN_PROJECTION_LEFT_STALE.
-P="$WORK/frozen"; base "$P" codex
-[[ "$(field "$P/.cypress/seed.json" tools)" == *codex* ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — the stamp does not record codex"
-[[ -d "$P/.codex" ]] || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — no .codex/ to compare"
-tree_sum() { (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec cksum {} + | LC_ALL=C sort); }
-before="$(tree_sum "$P/.codex")"
-err="$WORK/all.err"
-"$ROOT/install.sh" all --project-dir "$P" >/dev/null 2>"$err" \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: install.sh all failed"; }
-grep -i 'not refreshed' "$err" | grep -qF 'codex' \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name codex as not refreshed"; }
-grep -qF 'install.sh all codex' "$err" \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name the command that refreshes codex (install.sh all codex)"; }
-grep -i 'not refreshed' "$err" | grep -qF 'WARNING' \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip is not printed as a WARNING"; }
-! grep -q 'DEPRECATED' "$err" \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip path printed the DEPRECATED notice for a host that all did not install"; }
-[[ "$before" == "$(tree_sum "$P/.codex")" ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: install.sh all changed .codex/, which it no longer installs"
-[[ " $(field "$P/.cypress/seed.json" tools) " == *" codex "* ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the stamp forgot codex (ADAPTERS_ACCUMULATE)"
-echo "  ALL_NAMES_SKIPPED_FROZEN_HOSTS: all names the skipped frozen host and leaves it untouched — OK"
-rm -rf "$WORK"
-}
-
 case_s6() {
 local WORK; WORK="$(mktemp -d)"
 # S6: the record never contradicts the disk.
@@ -147,12 +119,17 @@ rm -rf "$L/docs/graph/legal/corpus"
 [[ "$(field "$L/.cypress/seed.json" legal_corpus)" == "no" ]] \
     || fail "S6: deliberate removal then 'no' did not record 'no'"
 
-# A value outside yes/no, or a jurisdiction that is not a country code, is refused.
+# A value outside yes/no, or a jurisdiction that is not a country code, is
+# refused, and the refusal on stderr names the rule and the value it got.
 B="$WORK/bad"; mkdir -p "$B"
-"$ROOT/install.sh" claude-code --project-dir "$B" --legal-corpus foo >/dev/null 2>&1 \
+err="$("$ROOT/install.sh" claude-code --project-dir "$B" --legal-corpus foo 2>&1 >/dev/null)" \
     && fail "S6: --legal-corpus took a value other than yes/no"
-"$ROOT/install.sh" claude-code --project-dir "$B" --legal-jurisdiction italy >/dev/null 2>&1 \
+grep -qF -- "--legal-corpus must be yes or no (got: foo)" <<<"$err" \
+    || fail "S6: the --legal-corpus refusal did not name the bad value: $err"
+err="$("$ROOT/install.sh" claude-code --project-dir "$B" --legal-jurisdiction italy 2>&1 >/dev/null)" \
     && fail "S6: --legal-jurisdiction took a non-country-code"
+grep -qF -- "--legal-jurisdiction must be a two-letter country code (got: italy)" <<<"$err" \
+    || fail "S6: the --legal-jurisdiction refusal did not name the bad value: $err"
 rm -rf "$WORK"
 }
 
@@ -365,11 +342,17 @@ rm -rf "$WORK"
 
 case_stamp_keys() {
 local WORK; WORK="$(mktemp -d)"
+# One `install.sh all` over a plant the stamp records codex in, its stamp
+# carrying two keys the installer does not own, holds two sub-cases; each
+# reports on its own, so a failure of one does not hide the other.
 # S11: a key the installer does not own is carried forward: JSON-equal value,
 # original order, after the installer's own keys. `zz_note` sits before the
 # installer's keys and `aa_annotation` after, so neither sorting nor the
 # fixture's own position passes by accident.
 # codex is outside `all`, so the tools list only keeps it if adapters accumulate.
+# S8 (SPEC-0001, ADR-0009): `all` names the frozen host it skips, codex, in a
+# WARNING and leaves .codex/ byte-identical; the WARNING is
+# FROZEN_PROJECTION_LEFT_STALE.
 local T="$WORK/stamp-keys"; base "$T" claude-code codex --legal-corpus no
 python3 - "$T/.cypress/seed.json" <<'PY' || fail "S11: could not write the stamp fixture"
 import json, sys
@@ -380,9 +363,29 @@ out.update(d)
 out["aa_annotation"] = {"reviewed_by": "owner", "rounds": [1, 2], "ok": True}
 open(p, "w", encoding="utf-8").write(json.dumps(out, indent=2) + "\n")
 PY
-"$ROOT/install.sh" all --project-dir "$T" >/dev/null 2>&1 \
-    || fail "S11: install.sh all over a stamp carrying two unknown keys failed"
-python3 - "$T/.cypress/seed.json" <<'PY' || fail "S11 UNKNOWN_STAMP_KEYS_SURVIVE: see the line above"
+[[ "$(field "$T/.cypress/seed.json" tools)" == *codex* ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — the stamp does not record codex"
+[[ -d "$T/.codex" ]] || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — no .codex/ to compare"
+tree_sum() { (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec cksum {} + | LC_ALL=C sort); }
+local before; before="$(tree_sum "$T/.codex")"
+local err="$WORK/all.err" bad=0
+"$ROOT/install.sh" all --project-dir "$T" >/dev/null 2>"$err" \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS and S11: install.sh all over a stamp recording codex and carrying two unknown keys failed"; }
+( grep -i 'not refreshed' "$err" | grep -qF 'codex' \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name codex as not refreshed"; }
+grep -qF 'install.sh all codex' "$err" \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name the command that refreshes codex (install.sh all codex)"; }
+grep -i 'not refreshed' "$err" | grep -qF 'WARNING' \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip is not printed as a WARNING"; }
+! grep -q 'DEPRECATED' "$err" \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip path printed the DEPRECATED notice for a host that all did not install"; }
+[[ "$before" == "$(tree_sum "$T/.codex")" ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: install.sh all changed .codex/, which it no longer installs"
+[[ " $(field "$T/.cypress/seed.json" tools) " == *" codex "* ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the stamp forgot codex (ADAPTERS_ACCUMULATE)"
+echo "  ALL_NAMES_SKIPPED_FROZEN_HOSTS: all names the skipped frozen host and leaves it untouched — OK"
+) || bad=1
+python3 - "$T/.cypress/seed.json" <<'PY' || { echo "FAIL: S11 UNKNOWN_STAMP_KEYS_SURVIVE: see the line above" >&2; bad=1; }
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 keys = list(d)
@@ -404,6 +407,7 @@ if d.get("tools", "").split() != ["claude-code", "codex", "opencode", "prime-age
     sys.exit(f"S11: the installed adapters did not accumulate: {d.get('tools')!r}, "
              "expected 'claude-code codex opencode prime-agent'")
 PY
+[[ $bad -eq 0 ]] || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS or S11 UNKNOWN_STAMP_KEYS_SURVIVE failed: see the lines above"
 # STAMP_NOT_AN_OBJECT: a JSON array stamp is moved to a .bak-<ts> sibling, a
 # stamp is written from the installer's own keys, one warning names the backup.
 local N="$WORK/stamp-array"; base "$N" claude-code
@@ -484,12 +488,12 @@ SCN="$(mktemp)"
 trap 'rm -rf "$PLANT_CACHE" "$SCN"' EXIT
 for b in "claude-code" "claude-code --legal-corpus yes --legal-jurisdiction it" \
     "claude-code --legal-corpus no" "claude-code codex --legal-corpus no" \
-    "claude-code --legal-corpus yes" prime-agent codex; do
+    "claude-code --legal-corpus yes" prime-agent; do
   printf 'plant-state base %s\t%s\n' "$b" "source \"$ROOT/tests/helpers/plant.sh\" && plant_base $b" >> "$SCN"
 done
 python3 "$ROOT/tests/gate_pool.py" run "$SCN" || { echo "plant-state: FAIL — a base install failed" >&2; exit 1; }
 : > "$SCN"
-for c in case_s1_s2_s5 caseALL_NAMES_SKIPPED_FROZEN_HOSTS case_s6 case_plan_records case_corpus_linkmodes case_corpus_surplus case_drift case_s7 case_engine_upgrade case_stamp_keys case_jurisdiction_resolved_once; do
+for c in case_s1_s2_s5 case_s6 case_plan_records case_corpus_linkmodes case_corpus_surplus case_drift case_s7 case_engine_upgrade case_stamp_keys case_jurisdiction_resolved_once; do
   printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
 done
 rc=0

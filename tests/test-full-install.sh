@@ -138,9 +138,6 @@ case_plant_facts_flags() {
 case_opencode() {
   local T; T="$(mktemp -d)"
   fresh_copy "$T" opencode --copy
-  need "$T/.opencode/agents/orchestrator.md" opencode
-  need "$T/.opencode/plugins/cypress.ts" opencode
-  need "$T/.opencode/hooks/route-hook.py" opencode
   # E23 OPENCODE_LEAD_PLAYS_THE_ORCHESTRATOR: the default agent is a primary file carrying the charter and its always-loaded nodes
   grep -qx 'mode: primary' "$T/.opencode/agents/orchestrator.md" || die "E23 OPENCODE_LEAD_PLAYS_THE_ORCHESTRATOR: orchestrator.md is not mode: primary"
   grep -q '^## Always loaded: ' "$T/.opencode/agents/orchestrator.md" || die "E23 OPENCODE_LEAD_PLAYS_THE_ORCHESTRATOR: orchestrator.md carries no always-loaded section"
@@ -234,15 +231,18 @@ case_claude_code_ampersand_path() {
   rm -rf "$W"
 }
 
+# The base is a first install.sh github-copilot into an empty target; its
+# stderr is $PLANT_BASE.err.
 case_github_copilot() {
-  local T ERR; T="$(mktemp -d)"; ERR="$(mktemp)"
-  "$ROOT/install.sh" github-copilot --project-dir "$T" --copy --force >/dev/null 2>"$ERR" \
-    || { cat "$ERR" >&2; die "LEGACY_INSTALL_STILL_SUCCEEDS: install.sh github-copilot exited non-zero"; }
-  assert_one_deprecated_line "$ERR" github-copilot
+  local T; T="$(mktemp -d)"
+  plant_base github-copilot --copy \
+    || die "LEGACY_INSTALL_STILL_SUCCEEDS: install.sh github-copilot exited non-zero"
+  plant_copy "$T"
+  assert_one_deprecated_line "$PLANT_BASE.err" github-copilot
   need "$T/.github/copilot-instructions.md" github-copilot
   need "$T/.github/prompts/recover.prompt.md" github-copilot
   assert_cmd_roster "$T/.github/prompts" .prompt.md "github-copilot prompts"
-  rm -rf "$T" "$ERR"
+  rm -rf "$T"
 }
 
 case_prime_agent() {
@@ -261,19 +261,6 @@ assert "rlmMaxDepth" not in cfg, "rlmMaxDepth in project settings is silently ig
 EOF
   assert_cmd_roster "$T/.prime/agent/prompts" .md "prime-agent prompts"
   rm -rf "$T"
-}
-
-# A copy-mode install over stale kernels fast-forwards BOTH bodies and leaves a
-# backup, so graft-audit sees the overwrite.
-case_graft_stale_kernel() {
-  local D; D="$(mktemp -d)"
-  printf '# OLD STALE KERNEL 5.x\nstale body\n' > "$D/AGENTS.md"
-  printf '# OLD STALE KERNEL 5.x\nstale body\n' > "$D/CLAUDE.md"
-  "$ROOT/install.sh" claude-code --project-dir "$D" --copy >/dev/null
-  cmp -s "$D/AGENTS.md" "$ROOT/core/AGENTS.md" || die "stale-kernel graft: AGENTS.md not fast-forwarded"
-  cmp -s "$D/CLAUDE.md" "$ROOT/core/AGENTS.md" || die "stale-kernel graft: CLAUDE.md not fast-forwarded"
-  [[ -n "$(find "$D" -maxdepth 1 -name '*.bak-*')" ]] || die "stale-kernel graft: no .bak left"
-  rm -rf "$D"
 }
 
 # A seed under a glob-metachar path lands files at the declared destinations.
@@ -623,7 +610,9 @@ PY
 # their caller's model. Asserts SPEC-0001 OPENCODE_NO_MAP_ROW_NO_MODEL_LINE.
 case_opencode_no_map_row() {
   local D OUT G A f name n why; D="$(mktemp -d)"; OUT="$(mktemp)"
-  "$ROOT/install.sh" opencode --project-dir "$D" --copy >"$OUT" 2>/dev/null || die "E9: a fresh install.sh opencode exited non-zero"
+  # The base is a fresh install.sh opencode; its stdout is $PLANT_BASE.out.
+  plant_base opencode --copy || die "E9: a fresh install.sh opencode exited non-zero"
+  plant_copy "$D"
   G="$D/docs/graph"; A="$D/.opencode/agents"; n=0; local bad=0
   for f in "$G"/agents/*.md; do
     name="$(basename "$f")"
@@ -632,7 +621,7 @@ case_opencode_no_map_row() {
     why="$(expect_projection "$f" "$A/${name#[0-9][0-9]-}" - 2>&1)" || { bad=$((bad + 1)); [[ $bad -gt 1 ]] || arm_fail "unfilled template: $why"; }
   done
   [[ $bad -le 1 ]] || arm_fail "unfilled template: $bad of $n projections carry a model: line"
-  [[ "$(grep -F 'docs/graph/models.md' "$OUT" | grep -cw -- "$n")" -eq 1 ]] \
+  [[ "$(grep -F 'docs/graph/models.md' "$PLANT_BASE.out" | grep -cw -- "$n")" -eq 1 ]] \
     || arm_fail "stdout has no single line naming docs/graph/models.md and the $n agents with no model: line"
   map_edit "$G/models.md" cell authoring high '`provider-a/model-x`'
   map_edit "$G/models.md" cell authoring medium '-'
@@ -750,16 +739,17 @@ case_prime_hook_scripts_placed() {
 # re-install over a plant whose docs/graph/graph-lint.py predates `--plan-json`
 # places the newer hooks (place_file) and leaves the engine alone, because the
 # engine is plant-owned and upgrading it is graft's job (adr-0014). So (a) the
-# engine, PROJECT CONFIG included, is byte-unchanged; (b) the placed route-hook
-# names the gap: the pointer line and one notice line naming graph-lint.py,
-# --plan-json and graft (SPEC-0003 ENGINE_OLDER_THAN_HOOK_IS_NAMED), never a
-# silent pointer line alone. (c) After graft's engine step,
-# tools/graft-graph-engine.py <plant engine> <seed engine> as graft-run step 4
-# calls it, the engine accepts --plan-json, the hook injects a route, and the
-# plant's KINDS member and KIND_PREFIX survive, so a reconcile that copies the
-# seed engine wholesale fails (c).
+# engine, PROJECT CONFIG included, is byte-unchanged. The placed route-hook is
+# the seed's byte for byte (the harness cmp below), so that it names the gap
+# over the kept engine is X177's in tests/test-prompt-hooks.sh (SPEC-0003
+# ENGINE_OLDER_THAN_HOOK_IS_NAMED), the seed's hook over the same v7.36.0
+# engine. (c) After graft's engine step, tools/graft-graph-engine.py <plant
+# engine> <seed engine> as graft-run step 4 calls it, the engine accepts
+# --plan-json, the hook injects a route, and the plant's KINDS member and
+# KIND_PREFIX survive, so a reconcile that copies the seed engine wholesale
+# fails (c).
 case_reinstall_engine_serves_hooks() {
-  local T h old inj eng before lines; T="$(mktemp -d)"; ARM_FAILS=()
+  local T h old inj eng before; T="$(mktemp -d)"; ARM_FAILS=()
   before="$(mktemp)"
   fresh_copy "$T" claude-code --copy
   old="$(git -C "$ROOT" show v7.36.0:templates/knowledge-graph/graph-lint.py)" \
@@ -780,19 +770,8 @@ case_reinstall_engine_serves_hooks() {
   cmp -s "$before" "$eng" \
     || arm_fail "(a) the plain re-install changed docs/graph/graph-lint.py; the engine is plant-owned and graft's to upgrade (adr-0014)"
   if (cd "$T" && python3 docs/graph/graph-lint.py "--plan-json=start a new project from nothing" >/dev/null 2>&1); then
-    die "E13: harness: the engine left in place accepts --plan-json, so arm (b) tests nothing"
+    die "E13: harness: the engine left in place accepts --plan-json, so arm (c) tests nothing"
   fi
-  # (b) the placed hook over that engine names the gap rather than routing to nothing.
-  inj="$(cd "$T" && printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"e13-before","prompt":"start a new project from nothing, the repo is empty"}' \
-    | python3 .claude/route-hook.py 2>/dev/null)" || arm_fail "(b) the placed route-hook exited non-zero"
-  inj="$(printf '%s' "$inj" | python3 -c 'import json,sys
-t=sys.stdin.read()
-try: print(json.loads(t)["hookSpecificOutput"]["additionalContext"], end="")
-except Exception: print(t, end="")')"
-  lines="$(printf '%s\n' "$inj" | sed '/^$/d' | wc -l | tr -d ' ')"
-  { [[ "$lines" == "2" ]] && grep -qF 'Route first:' <<<"$(head -n1 <<<"$inj")" \
-      && tail -n1 <<<"$inj" | grep -F 'graph-lint.py' | grep -F -e '--plan-json' | grep -qF 'graft'; } \
-    || arm_fail "(b) over the kept older engine the placed route-hook does not name the gap (expected the pointer line and one notice line naming graph-lint.py, --plan-json and graft): ${inj:0:300}"
   # (c) graft's engine step, as graft-run step 4 calls it, makes the hook route.
   python3 "$ROOT/tools/graft-graph-engine.py" "$eng" "$ROOT/templates/knowledge-graph/graph-lint.py" >/dev/null 2>&1 \
     || arm_fail "(c) tools/graft-graph-engine.py refused the v7.36.0 engine"
@@ -1218,16 +1197,16 @@ fi
 
 main() {
   local c h rc=0
-  PLANT_CACHE="$(mktemp -d)"; export PLANT_CACHE
+  plant_cache_init
   SCN="$(mktemp)"; BTMP="$(mktemp -d)"
-  trap 'rm -rf "$PLANT_CACHE" "$SCN" "$BTMP"' EXIT
+  trap 'rm -rf ${PLANT_CACHE_OWNED:+"$PLANT_CACHE_OWNED"} "$SCN" "$BTMP"' EXIT
   # Shared bases, built once before the pool so concurrent cases only copy them.
   for h in $EVERY_HOST all; do plant_base "$h" --copy; done
   plant_base claude-code opencode --copy   # two cases share it (E19, X700)
   for c in \
     case_claude_code case_plant_facts_flags case_opencode case_codex \
     case_claude_code_ampersand_path case_github_copilot case_prime_agent \
-    case_graft_stale_kernel case_glob_metachar case_no_symlink_churn \
+    case_glob_metachar case_no_symlink_churn \
     case_universal_router case_copilot_projection_tools case_seed_stamp \
     caseALL_EXCLUDES_LEGACY_HOSTS case_pre_growth_pointer case_code_anchor_tool \
     case_session_metrics_in_plant case_source_index_placed \

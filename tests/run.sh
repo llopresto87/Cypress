@@ -135,7 +135,6 @@ add_step python3 "$ROOT/tests/test_agent_lint.py"
 add_step python3 "$ROOT/tests/test_router_reach.py"
 
 # --- the seed's own tree -----------------------------------------------------
-add_step bash "$ROOT/tests/test-tier-lanes.sh"
 add_step bash "$ROOT/tests/test-seed-lint.sh"
 add_step python3 "$ROOT/tests/seed-lint.py"
 add_step python3 "$ROOT/tests/legal-lint.py"
@@ -145,8 +144,6 @@ add_step python3 "$ROOT/tools/agnosticism-lint.py" --root "$ROOT" --tracked --te
 add_step python3 "$ROOT/tools/roster-justification.py" --gaps
 add_step python3 "$ROOT/integrations/claude-code/agent-lint.py" --lint --dir "$ROOT/agents"
 add_step python3 "$ROOT/integrations/claude-code/agent-lint.py" --eval --dir "$ROOT/agents"
-# graph-lint.py --eval over the node-route corpus, run in a fresh temp install.
-add_step bash "$ROOT/tests/graph-route-eval.sh"
 # The budget is read on its own line: a step inside a heredoc is invisible to
 # tools/gate-registry.py.
 SPEC_BUDGET="$(python3 -c 'import pathlib,re,sys; print((re.search(r"^SPEC_UNCOVERED_BUDGET = (\d+)", pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), re.M) or [0,"0"])[1])' "$ROOT/tests/seed-lint.py")"

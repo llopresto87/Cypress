@@ -433,13 +433,6 @@ class StagedAdoptionTests(_TmpCase):
             "|---|---|---|---|\n", encoding="utf-8")
         return graph
 
-    def test_default_mode_fails(self):
-        graph = self._unregistered()
-        r = run_lint(graph)
-        out = r.stdout + r.stderr
-        self.assertNotEqual(r.returncode, 0, f"the check must fail by default:\n{out}")
-        self.assertIn("no row in libraries/index.md", out, out)
-
     def test_warn_reports_the_same_finding_and_exits_zero(self):
         graph = self._unregistered()
         r = run_lint(graph, "--warn")
@@ -739,21 +732,6 @@ class StatusAndPlantTests(unittest.TestCase):
         self.assertIn("environment_class 'sorta-prod' not in", r.stderr)
 
 
-class RootlessPlanTests(unittest.TestCase):
-    """`--plan` on a rootless graph with no match exits 0 with an empty LOAD."""
-
-    def test_plan_without_root_and_without_match_does_not_crash(self):
-        tmp = Path(tempfile.mkdtemp(prefix="graph-lint-rootless-")); self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        g = build_graph(tmp, {"subsystem.only": node_md("subsystem.only", "subsystem", owns=["only.fact"])})
-        # graph without a root: strip the root node build_graph may have added
-        for f in (g / "nodes").glob("root.md"):
-            f.unlink()
-        r = subprocess.run([sys.executable, str(g / "graph-lint.py"), "--plan", "zebra quux nonsense"],
-                           cwd=str(g), capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout, r"(?m)^LOAD 0 ~0t$")
-
-
 # --------------------------------------------------------------------------
 # --plan output helpers
 # --------------------------------------------------------------------------
@@ -842,10 +820,6 @@ def skipped(out: str) -> dict:
     return {nid: (kind, via) for nid, _, kind, via in skip_entries(out)}
 
 
-def not_loaded_section(out: str) -> set:
-    return set(skipped(out))
-
-
 # --------------------------------------------------------------------------
 # The `expertise` kind and the lazy `composes:` edge
 # --------------------------------------------------------------------------
@@ -883,11 +857,6 @@ class ComposesContractTests(_TmpCase):
     def lint(self, nodes, **kw):
         kw.setdefault("libraries", ["dotnet"])
         return run_lint(build_graph(self.tmp, nodes, **kw))
-
-    def test_expertise_family_lints_clean(self):
-        """The shape every other case mutates is itself valid."""
-        r = self.lint(expertise_family())
-        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_composes_target_must_resolve(self):
         nodes = expertise_family()
@@ -933,7 +902,8 @@ class ComposesContractTests(_TmpCase):
     def test_requires_composes_pair_is_not_a_cycle(self):
         """`parent composes child` + `child requires parent` is the INTENDED
         shape: the eager edge points up, the lazy one down. Checking the union
-        would reject every well-formed family."""
+        would reject every well-formed family. The family is the shape every
+        other case mutates, so this also proves it is itself valid."""
         r = self.lint(expertise_family())
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("cycle", r.stderr)
@@ -1138,16 +1108,6 @@ class DescentTests(_TmpCase):
         self.assertEqual(skipped(out).get("expertise.serilog"), ("composed", "expertise.dotnet"), out)
         self.assertIn(" composed by expertise.dotnet, no specific term: ", out)
 
-    def test_plan_descends_from_required_node(self):
-        """Asserts SPEC-0002 COMPOSED_CHILD_NEEDS_ITS_OWN_PHRASE (descent from a
-        parent that loaded through another node's `requires:`).
-
-        The parent is not an entry here: it arrives through the named
-        subsystem's `requires`, and the task holds the child's phrase."""
-        out = self.plan("in subsystem.orders, add a log sink")
-        self.assertIn('composed by expertise.dotnet on "log sink"', out)
-        self.assertIn("subsystem.orders", load_section(out), out)
-
     def test_plan_reports_not_loaded_with_reason(self):
         """Peers and un-composed children share one NOT LOADED section, each
         line carrying why it stayed out."""
@@ -1163,26 +1123,6 @@ class DescentTests(_TmpCase):
         self.assertIn(SKIP_HEAD, out.splitlines())
         self.assertEqual(skipped(out).get("subsystem.billing"), ("peer", "subsystem.orders"), out)
         self.assertEqual(skipped(out).get("expertise.serilog", ("",))[0], "composed", out)
-
-    def test_plan_without_composes_is_unchanged(self):
-        """Golden over the resolved ID sets of a graph with no `composes:`,
-        captured from the tool before composes existed."""
-        nodes = {
-            "root": node_md("root", "root", requires=["subsystem.orders"],
-                            owns=["root.map"]),
-            "subsystem.orders": node_md(
-                "subsystem.orders", "subsystem", requires=["stack.dotnet"],
-                peers=["subsystem.billing"], owns=["orders.responsibility"],
-                load_when=["orders service", "editing src/Orders/**"]),
-            "stack.dotnet": node_md("stack.dotnet", "stack",
-                                    owns=["dotnet.conventions"]),
-            "subsystem.billing": node_md("subsystem.billing", "subsystem",
-                                         owns=["billing.responsibility"],
-                                         load_when=["billing service"]),
-        }
-        out = self.plan("in the orders service, fix the mapping", nodes)
-        self.assertEqual(set(load_section(out)), {"subsystem.orders", "stack.dotnet"})
-        self.assertEqual(not_loaded_section(out), {"subsystem.billing"})
 
 
 # --------------------------------------------------------------------------
@@ -2994,7 +2934,37 @@ class NodeRouterLadderTests(_TmpCase):
 class NodeRouteEvalTests(unittest.TestCase):
     """SPEC-0002 GRAPH_EVAL_GATES_PER_CLASS and the corpus-honesty contracts
     widened to the node router: `graph-lint.py --eval <tsv>` over the graph a
-    fresh install places."""
+    fresh install places.
+
+    The seed's corpus and its breached copy are each evaluated once, on the
+    installed graph, in setUpClass; the cases that read them share the two
+    results."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._class_tmp.cleanup)
+        plant = _INSTALL["plant"]
+        cls.seed_result = cls.breached = cls.breached_result = None
+        cls.bait, cls.bait_loaded = None, []
+        if _INSTALL["result"].returncode != 0 or not SEED_NODE_CORPUS.exists():
+            return  # each case's own assertion names the failed install or the missing corpus
+        cls.seed_result = run_plant_tool(plant, "--eval", str(SEED_NODE_CORPUS))
+        # The breached copy: one forbidden id added to an adversarial row the
+        # router loads, so GRAPH_ADVERSARIAL_FORBIDDEN_MAX breaches on the
+        # measured graph.
+        rows = corpus_rows(SEED_NODE_CORPUS)
+        bait = next((i for i, row in enumerate(rows) if row[3] == "adversarial"), None)
+        if bait is None:
+            return
+        cls.bait = list(rows[bait])
+        doc = json.loads(run_plant_tool(plant, f"--plan-json={rows[bait][0]}").stdout)
+        cls.bait_loaded = [e["id"] for e in doc["load"]]
+        if cls.bait_loaded:
+            rows[bait][2] = ",".join([x for x in rows[bait][2].split(",") if x != "-"]
+                                     + [cls.bait_loaded[0]])
+            cls.breached = write_corpus(Path(cls._class_tmp.name) / "breached.tsv", rows)
+            cls.breached_result = run_plant_tool(plant, "--eval", str(cls.breached))
 
     def setUp(self):
         self.plant = _INSTALL["plant"]
@@ -3010,16 +2980,11 @@ class NodeRouteEvalTests(unittest.TestCase):
         return write_corpus(self.tmp / "corpus.tsv", rows)
 
     def breached_corpus(self) -> Path:
-        """A copy of the seed's corpus with one forbidden id added to an
-        adversarial row the router loads: GRAPH_ADVERSARIAL_FORBIDDEN_MAX
-        breaches on the measured graph."""
-        rows = corpus_rows(SEED_NODE_CORPUS)
-        bait = next(i for i, row in enumerate(rows) if row[3] == "adversarial")
-        doc = json.loads(run_plant_tool(self.plant, f"--plan-json={rows[bait][0]}").stdout)
-        loaded = [e["id"] for e in doc["load"]]
-        self.assertTrue(loaded, f"harness: the bait row must load something: {rows[bait]!r}")
-        rows[bait][2] = ",".join([x for x in rows[bait][2].split(",") if x != "-"] + [loaded[0]])
-        return write_corpus(self.tmp / "breached.tsv", rows)
+        """The breached copy setUpClass wrote; its seed-graph result is
+        `breached_result`."""
+        self.assertIsNotNone(self.bait, f"harness: {SEED_NODE_CORPUS} holds no adversarial row")
+        self.assertTrue(self.bait_loaded, f"harness: the bait row must load something: {self.bait!r}")
+        return self.breached
 
     def test_graph_eval_gates_per_class(self):
         """GRAPH_EVAL_GATES_PER_CLASS: the seed's corpus exits 0 with every
@@ -3027,13 +2992,14 @@ class NodeRouteEvalTests(unittest.TestCase):
         router loads exits 1 naming the breached ratchet. Also asserts
         GRAPH_ROUTE_RATCHET_BREACHED (§7), on the measured graph."""
         self.assertTrue(SEED_NODE_CORPUS.exists(), f"missing corpus: {SEED_NODE_CORPUS}")
-        r = self.evaluate(SEED_NODE_CORPUS)
+        r = self.seed_result
         self.assertEqual(r.returncode, 0, f"--eval exited {r.returncode}:\n{r.stdout}\n{r.stderr}")
         for cls in CORPUS_CLASSES:
             self.assertRegex(r.stdout, rf"(?m)^.*\b{re.escape(cls)}\b.*\d", f"no line for {cls}")
         for label in ("recall", "covered", "mean", "irrelevant", "forbidden", "abstain"):
             self.assertIn(label, r.stdout.lower(), f"--eval prints no {label!r} figure:\n{r.stdout}")
-        r = self.evaluate(self.breached_corpus())
+        self.breached_corpus()
+        r = self.breached_result
         self.assertEqual(r.returncode, 1, f"{r.stdout}\n{r.stderr}")
         self.assertIn("GRAPH_ADVERSARIAL_FORBIDDEN_MAX", r.stdout + r.stderr)
 
@@ -3062,7 +3028,7 @@ class NodeRouteEvalTests(unittest.TestCase):
             self.assertRegex(r.stdout, rf"(?m)^.*\b{re.escape(cls)}\b.*\d", f"no line for {cls}")
         self.assertRegex(r.stdout, r"(?im)^[^\d\n]*\bnot gated\b[^\d\n]*$",
                          f"no digit-free line saying the ratchets are not gated:\n{out}")
-        seed = self.evaluate(breached)
+        seed = self.breached_result
         self.assertEqual(seed.returncode, 1, f"{seed.stdout}\n{seed.stderr}")
         self.assertIn("GRAPH_ADVERSARIAL_FORBIDDEN_MAX", seed.stdout + seed.stderr)
 
@@ -3070,7 +3036,8 @@ class NodeRouteEvalTests(unittest.TestCase):
         """EVERY_NUMBER_NAMES_ITS_CORPUS (node router): every line of the
         report that carries a figure names one class, and no line averages
         classes."""
-        r = self.evaluate(SEED_NODE_CORPUS)
+        self.assertTrue(SEED_NODE_CORPUS.exists(), f"missing corpus: {SEED_NODE_CORPUS}")
+        r = self.seed_result
         self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
         figured = [l for l in r.stdout.splitlines() if re.search(r"\d", l)]
         self.assertTrue(figured, r.stdout)
@@ -3203,8 +3170,6 @@ class TrustMarkerTests(_TmpCase):
         self.assertNotIn("crosscut.privacy", lint.stdout + lint.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class PlanRoleTests(unittest.TestCase):
@@ -3226,3 +3191,7 @@ class PlanRoleTests(unittest.TestCase):
         plain = load_section(plan_output(graph, task).stdout)
         self.assertIn("agent.implementer", plain)
         self.assertTrue(r.stdout.startswith(f"LOAD {len(load)} "), r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

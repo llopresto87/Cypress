@@ -204,6 +204,9 @@ install without replacing a page the plant edited or owns.
     last step. This spec owns only where that write stands against its own
     rules: outside SINGLE_WRITER's census, and the one exception to
     IDENTICAL_RERUN_IS_INERT (adr-0029, amendment 8.1.2)
+  - (written 2026-11-30 over existing behavior, held in SPEC-0026) the plant facts,
+    adoption, Copilot `--check` verdicts, command rosters, legal flag refusals
+    and engine-reconciliation rules listed in SPEC-0026 §2
 - **Out of scope:**
   - the anchor file `docs/graph/code-anchor.py` writes: SPEC-0003 owns it,
     because the session-start hooks read it and canonize writes it; the
@@ -2276,15 +2279,14 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
       after the plant writes its record and edits the form, `install.sh all`
       changes neither and writes no backup beside either; maps to
       HARVEST_CANDIDATE_FORM_IS_PLACED
-
 ## 10. Test mapping
 
 | Contract / Failure | Test case | Test file | Level | Status |
 |---|---|---|---|---|
-| SINGLE_WRITER | M7 sweep over the discovered destination set | tests/test-install-placement.sh | integration | green |
+| SINGLE_WRITER | M7 sweep over the discovered destination set, the destinations a github-copilot-only install places (its four `.github/hooks/` files, and `AGENTS.md` as a real file) included | tests/test-install-placement.sh | integration | green |
 | SINGLE_WRITER | check_install_write_sites — the exception set is exhaustive, by count as well as by shape | tests/seed-lint.py | unit | green |
-| BACKUP_BEFORE_REPLACE | M7 sweep | tests/test-install-placement.sh | integration | green |
-| SYMLINK_IS_REPLACED_NOT_FOLLOWED | M2 attack over every destination | tests/test-install-placement.sh | integration | green |
+| BACKUP_BEFORE_REPLACE | M7 sweep (both discovered sets: every host, and github-copilot alone) | tests/test-install-placement.sh | integration | green |
+| SYMLINK_IS_REPLACED_NOT_FOLLOWED | M2 attack over every destination, the github-copilot-only ones included | tests/test-install-placement.sh | integration | green |
 | IDENTICAL_RERUN_IS_INERT | M3 churn check (names the churned files) | tests/test-install-placement.sh | integration | green |
 | SYMLINK_MODE_IS_UNIFORM | M9 link-uniformity check, inside case_symchurn | tests/test-install-placement.sh | integration | green |
 | EVERY_BACKUP_IS_CLASSIFIABLE | M8 audit-totality check: every backup of a real install classifies; the UNMAPPED exit is held by X390's second arm | tests/test-install-placement.sh | integration | green |
@@ -2293,9 +2295,12 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | COPY_MODE_ISOLATES | K2 case | tests/test-install-kernel-modes.sh | integration | green |
 | SYMLINK_MODE_IS_UNIFORM | K3 case | tests/test-install-kernel-modes.sh | integration | green |
 | DECISIONS_SURVIVE_SILENCE | S1 case | tests/test-plant-state.sh | integration | green |
+| DECISIONS_SURVIVE_SILENCE | S4 and the S6/drift arms of case_drift: a recorded `legal_corpus: yes` reads `yes` after a later `install.sh opencode` that passes no corpus flag; on a fresh `install.sh claude-code` with no flag, `legal_corpus` and `legal_jurisdiction` read `undecided`, never `no`, each named in a NEXT STEP line, and a later flagless `install.sh opencode` leaves `legal_corpus` `undecided` with no corpus placed (the `undecided` clause: silence writes `undecided` and decides nothing) | tests/test-plant-state.sh | integration | green |
 | ADAPTERS_ACCUMULATE | S2/S5 cases, both orders | tests/test-plant-state.sh | integration | green |
 | RECORD_AGREES_WITH_DISK | S6 refusal case | tests/test-plant-state.sh | integration | green |
 | CORPUS_IS_WHOLE_OR_ABSENT | S6 whole-corpus case | tests/test-plant-state.sh | integration | green |
+| CORPUS_IS_WHOLE_OR_ABSENT | S6 inside case_corpus_linkmodes: `install.sh claude-code --legal-corpus yes --symlink` exits 0 and the plant holds no fewer corpus pages than the seed ships, files and links counted, backups not; the only `--symlink` arm of this contract (the copy mode is the S6 whole-corpus case). It does not assert that the pages are links, so it is no row of SYMLINK_MODE_IS_UNIFORM | tests/test-plant-state.sh | integration | green |
+| CORPUS_IS_WHOLE_OR_ABSENT | S6 surplus, case_corpus_surplus: a page the plant ingested under `docs/graph/legal/corpus/national/` beside the whole corpus does not refuse a later `install.sh codex --copy`, is named in its log (`beyond the`), and is still on disk afterwards (the surplus clause) | tests/test-plant-state.sh | integration | green |
 | CONTRADICTORY_CORPUS_TRANSITION | S6 refusal leaves disk and record untouched | tests/test-plant-state.sh | integration | green |
 | PREFLIGHT_REFUSES_BEFORE_WRITING | D1 inside case_block_declared and case_block_readonly: the preflight refuses before any write (`.claude`-as-a-file, read-only target) | tests/test-install-adoption.sh | integration | green |
 | PREFLIGHT_SCOPED_TO_WRITTEN_TREES | D6 case_unrelated_trees: unwritable trees and an escaping directory link outside the written set do not refuse the install, and are unchanged afterwards | tests/test-install-adoption.sh | integration | green |
@@ -2306,15 +2311,15 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | ALL_EXCLUDES_LEGACY_HOSTS | E1 caseALL_EXCLUDES_LEGACY_HOSTS: `all` places three hosts, and the stamp lists exactly those | tests/test-full-install.sh | integration | green |
 | LEGACY_INSTALL_PRINTS_DEPRECATED | E2 case_codex, case_github_copilot: one DEPRECATED line naming the tool and ADR-0009; that a maintained host prints none is held by E1 caseALL_EXCLUDES_LEGACY_HOSTS | tests/test-full-install.sh | integration | green |
 | LEGACY_INSTALL_STILL_SUCCEEDS | E3 case_codex, case_github_copilot: exit 0, two destinations each, `--print-config` stdout clean | tests/test-full-install.sh | integration | green |
-| ALL_NAMES_SKIPPED_FROZEN_HOSTS | S8 caseALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip and its refresh command named, `.codex/` byte-identical, stamp keeps codex | tests/test-plant-state.sh | integration | green |
-| FROZEN_PROJECTION_LEFT_STALE | S8 caseALL_NAMES_SKIPPED_FROZEN_HOSTS (the same case holds the warning and the untouched tree) | tests/test-plant-state.sh | integration | green |
+| ALL_NAMES_SKIPPED_FROZEN_HOSTS | S8 inside case_stamp_keys (the same `install.sh all` as S11's first arm, over a `claude-code codex` plant): the skip and its refresh command named, `.codex/` byte-identical, stamp keeps codex | tests/test-plant-state.sh | integration | green |
+| FROZEN_PROJECTION_LEFT_STALE | S8 inside case_stamp_keys (the same sub-case holds the warning and the untouched tree) | tests/test-plant-state.sh | integration | green |
 | CHECK_WITHOUT_COPILOT_SAYS_SO | D3 caseCHECK_WITHOUT_COPILOT_SAYS_SO: `all --check` exits 0 and says no generated views are in scope, on a target with no record and on a plant whose record carries neither github-copilot nor opencode (`install.sh claude-code codex`) | tests/test-install-adoption.sh | integration | green |
 | ALL_CHECK_INCLUDES_RECORDED_COPILOT | D4 caseALL_CHECK_INCLUDES_RECORDED_COPILOT: a Copilot-recording plant is checked by `all --check`, in sync exits 0 with "up to date", drifted exits non-zero with STALE, no not-refreshed warning. The DEPRECATED notice of this run is held by E2 (LEGACY_INSTALL_PRINTS_DEPRECATED) | tests/test-install-adoption.sh | integration | green |
 | HOST_TIERS_AGREE | E4 caseHOST_TIERS_AGREE, two rows: the tier arrays and `all` disagree; codex leaves every tier while still dispatched. `check_host_tiers` fails naming `install.sh` | tests/test-seed-lint.sh | unit | green |
 | SESSION_RECORD_FORM_IS_PLACED | S9 inside case_plan_records: a fresh `install.sh claude-code` holds `docs/graph/plans/sessions/_session-record.template.md` byte-identical to the seed's form; after a plant record and an edit to the placed form, `install.sh all` leaves both byte-identical, with no backup beside either | tests/test-plant-state.sh | integration | green |
 | HARVEST_CANDIDATE_FORM_IS_PLACED | S14 inside case_plan_records: a fresh `install.sh claude-code` holds `docs/graph/plans/_harvest-candidates.template.md` byte-identical to the seed's form and no `harvest-candidates.md`; after a plant `harvest-candidates.md` and an edit to the placed form, `install.sh all` leaves both byte-identical, with no backup beside either; the leak check admits the form by name ; green on the real tree from its first run, because the installer already placed the form, so no RED was seen there; each check was proved instead by mutating a temp copy of the seed (the seed without the form, an installer that does not place it, a placed form one byte off, an install that creates the record, a reinstall that overwrites the edited form, one that backs it up, another seed leaf leaking into `plans/`), and each mutation failed on its own S14 message | tests/test-plant-state.sh | integration | green |
 | ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE | X383 case_engine_reconcile_stale_grill_lint: a stale `grill-lint.py` (the seed's copy with every line naming `waves` removed), reconciled with no `--preserve`, exits 0, equals the seed's file byte for byte, and leaves one `.bak-*` holding the older body | tests/test-graft-tools.sh | unit | green |
-| ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE | X384 case_engine_reconcile_spec_lint_keeps_test_globs: a `spec-lint.py` with the plant's own `TEST_GLOBS` and an older body, reconciled with no `--preserve`, exits 0, keeps the plant's `TEST_GLOBS` and adopts the seed's body | tests/test-graft-tools.sh | unit | green |
+| ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE | X644 case_engine_keeps_the_plant_test_layout: the v8.4.0 `spec-lint.py` configured with the plant's own `TEST_GLOBS` and `SKIP_DIRS`, reconciled with no `--preserve`, exits 0, keeps both and adopts the seed's body (`FORM_RE` arrives); `SKIP_DIRS` is SPEC-0010's clause, the `TEST_GLOBS` one is this contract's | tests/test-graft-tools.sh | unit | green |
 | ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE | X385 case_engine_reconcile_explicit_preserve_wins: `--preserve=ROOT_ID` on a `graph-lint.py` whose plant changed `ROOT_ID` and `KIND_PREFIX` keeps the plant's `ROOT_ID` and takes the seed's `KIND_PREFIX`; guard | tests/test-graft-tools.sh | unit | green |
 | ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE | X386 case_engine_reconcile_other_name_takes_graph_lint_set: the same plant file named `project-lint.py`, reconciled with no `--preserve`, exits 0 and keeps both `ROOT_ID` and `KIND_PREFIX`; guard | tests/test-graft-tools.sh | unit | green |
 | ENGINE_AUDIT_CHECKS_EVERY_PAIR | X387 case_engine_audit_one_line_per_pair: `graft-audit.py` with two `--engine` pairs, a current `graph-lint.py` and a stale `grill-lint.py`, prints two engine-currency lines, the current one naming `graph-lint.py` and the `graph engine STALE` one naming `grill-lint.py` | tests/test-graft-tools.sh | unit | green |
@@ -2370,7 +2375,7 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | SEED_ONLY_FILES_NEVER_PLACED | X394 check_seed_only_stays_home: a copied `install.sh` that places a file from `$SEED_ROOT/docs/` that is not itself seed-only (`docs/decisions/index.md`) is a finding naming `install.sh` that says it sources a file under `$SEED_ROOT/docs` | tests/test-seed-lint.sh | unit | green |
 | SEED_ONLY_FILES_NEVER_PLACED | X395 check_seed_only_stays_home: a copied `manifest.json` whose `tools` map drops `tools/code-anchor.py`, which `install.sh` places, is a finding naming `manifest.json` | tests/test-seed-lint.sh | unit | green |
 | PRIME_HOOK_SCRIPTS_ARE_PLACED | E12 case_prime_hook_scripts_placed: a fresh `install.sh prime-agent --copy` places `.prime/agent/hooks/route-hook.py` and `status-hook.py` byte-identical to `integrations/claude-code/`; `adapter_dirs prime-agent` names `.prime/agent/hooks`; a re-install over an older copy replaces it with a `.bak-` backup; no `.claude/` is created | tests/test-full-install.sh | integration; red on arrival (nothing placed under `.prime/agent/hooks/`); the no-`.claude/` arm passes today | green |
-| REINSTALL_ENGINE_SERVES_THE_HOOKS | E13 case_reinstall_engine_serves_hooks: over a `claude-code --copy` plant whose engine is the `v7.36.0` graph-lint.py with `plantkind` added to `KINDS` and `KIND_PREFIX = {"plantkind": "pk"}`, and older hook scripts, a plain `install.sh claude-code --copy`: (a) the engine is byte-unchanged; (b) the placed route-hook's first-prompt injection is the pointer line and one notice line naming `graph-lint.py`, `--plan-json` and `graft`; then `tools/graft-graph-engine.py` on the engine: (c) it accepts `--plan-json`, the hook injects `Router suggestion`, and `KINDS` holds `plantkind` and `KIND_PREFIX` equals the plant's | tests/test-full-install.sh | integration; red on arrival in (b) only (the hook has no notice path); (a) and (c) pass today, guards: (a) against an installer that touches the engine, (c) against a reconcile that copies the seed engine wholesale | green |
+| REINSTALL_ENGINE_SERVES_THE_HOOKS | E13 case_reinstall_engine_serves_hooks: over a `claude-code --copy` plant whose engine is the `v7.36.0` graph-lint.py with `plantkind` added to `KINDS` and `KIND_PREFIX = {"plantkind": "pk"}`, and older hook scripts, a plain `install.sh claude-code --copy` places a route-hook byte-identical to the seed's, and (a) the engine is byte-unchanged; then `tools/graft-graph-engine.py` on the engine: (c) it accepts `--plan-json`, the hook injects `Router suggestion`, and `KINDS` holds `plantkind` and `KIND_PREFIX` equals the plant's. That the placed hook names the gap over the kept engine is X177 (SPEC-0003 ENGINE_OLDER_THAN_HOOK_IS_NAMED), the same hook bytes over the same v7.36.0 engine | tests/test-full-install.sh | integration; guards: (a) against an installer that touches the engine, (c) against a reconcile that copies the seed engine wholesale | green |
 | EXPERTISE_PROPOSAL_WRITES_NOTHING | M15 case_expertise_propose: over the synthetic manifests, `install.sh claude-code --expertise propose` exits 0 and prints the §6 lines for a Maven, an npm and a stack-keyed skill match; the target is byte-identical and carries no `.cypress/`, kernel or adapter; M16 holds that `corpus-match.py` is not placed | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | EXPERTISE_PROPOSAL_WRITES_NOTHING | test_proposes_every_ecosystem_and_its_stack_pages | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
 | EXPERTISE_PROPOSAL_WRITES_NOTHING | test_empty_proposal_is_never_silent | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
@@ -2500,7 +2505,8 @@ the way M5 is, below.
 
 **M5** (generated and copied files share destination safety) has no test of its
 own and needs none: the M7 and M2 sweeps run over the destination set
-*discovered* from a real install, which includes every generated file, so a
+*discovered* from real installs (every host, and github-copilot alone for the
+destinations placed only without `.claude/settings.json`), which includes every generated file, so a
 bypass or an unsafe generated write fails them by construction. This spec's M1
 is covered by the same sweeps, for the same reason.
 
@@ -3155,3 +3161,55 @@ only version surface it has, and it moves with each entry here.
   legal checkpoint says. Added EVERY_ROSTER_AGENT_IS_LAUNCHABLE (X920) and
   UNLAUNCHABLE_ROSTER_AGENT_FAILS_THE_ROSTER_GATE (X921), each seen red first:
   no agent's `subagent` rules named `legal`, so opencode could not launch it.
+- 2026-11-30 — the owner confirmed on 2026-11-30 the seed suite's
+  evidence-first shrink, which maps a seed test with no §10 row to the
+  contract that already states what it asserts, each read against the
+  contract's Given/When/Then before its row was written. §10 only; no contract
+  text changed. Added: DECISIONS_SURVIVE_SILENCE, S4 and the S6/drift arms of
+  `case_drift` (a recorded `yes` survives a flagless run; silence records
+  `undecided`); CORPUS_IS_WHOLE_OR_ABSENT, S6 inside `case_corpus_linkmodes`
+  (the whole corpus under `--symlink`) and S6 surplus in
+  `case_corpus_surplus` (the surplus clause), all in
+  `tests/test-plant-state.sh`. Re-pointed: ENGINE_RECONCILE_PICKS_CONFIG_BY_ENGINE's
+  X384 row to X644 `case_engine_keeps_the_plant_test_layout` in
+  `tests/test-graft-tools.sh`, which asserts the same `TEST_GLOBS` clause and
+  fails under the mutants X384 caught, X384 having been removed; and the S8
+  rows of ALL_NAMES_SKIPPED_FROZEN_HOSTS and FROZEN_PROJECTION_LEFT_STALE to S8
+  inside `case_stamp_keys`, where that check now runs. The X384 named in the
+  two 2026-09-28 entries above stays as written.
+- 2026-11-30 — the seed suite's evidence-first shrink: REINSTALL_ENGINE_SERVES_THE_HOOKS keeps
+  arms (a) and (c); its old arm (b), the placed hook naming the gap over the kept engine,
+  is X177 (SPEC-0003 ENGINE_OLDER_THAN_HOOK_IS_NAMED) on the same hook bytes, shown by a
+  route-hook mutant X177 alone fails. No contract changed.
+- 2026-11-30 — added the 23 contracts under "Back-written on 2026-11-30" in
+  §4, with AC-30 to AC-34, a §2 scope line and three §11 rows, back-written
+  from the existing tests by the owner's decision of 2026-11-30 to pay the
+  spec debt found by the evidence-first conversion of the seed's suite; no
+  behavior changed. Each carries a `Check: covered` line naming its case in
+  `tests/test-full-install.sh`, `tests/test-install-adoption.sh` or
+  `tests/test-plant-state.sh`; no §10 row maps them yet (§11). The S6 tail
+  of `case_s6` now asserts the refusal text BAD_LEGAL_FLAG_VALUE_REFUSED
+  states. RECORDED_CORPUS_RESTORED_AND_ANNOUNCED states the `yes` direction
+  only RECORD_AGREES_WITH_DISK's Note described, and
+  CORPUS_LANDS_WHOLE_UNDER_SYMLINK the `--symlink` arm, counted as files or
+  links. No existing contract changed. On the same day M7 and M2 in
+  `tests/test-install-placement.sh` came to sweep the destinations a
+  github-copilot-only install places (its four `.github/hooks/` files, and
+  `AGENTS.md` as a real file) as well as every host's, replacing M7b, M2b and
+  `case_cond`; the SINGLE_WRITER, BACKUP_BEFORE_REPLACE and
+  SYMLINK_IS_REPLACED_NOT_FOLLOWED rows and the M5 paragraph of §10 say so. A
+  mutant `install.sh` that places `route.json` with a raw `cp`, no backup and
+  following a symlink, fails exactly M7 and M2.
+- 2026-11-30 — added ENGINE_RECONCILE_UNIONS_AN_EXTENDED_SET,
+  ENGINE_RECONCILE_KEEPS_A_PLANT_AHEAD and
+  ENGINE_RECONCILE_KEPT_VALUE_KEEPS_ITS_COMMENT, with AC-35, back-written from
+  GT01, GT03 and GT04 in `tests/test-graft-tools.sh` by the same decision of
+  2026-11-30. SPEC-0012, which holds the other graft tools, leaves
+  `tools/graft-graph-engine.py` to this spec. Each carries a `Check: covered`
+  line; the GT labels do not bind a §10 row (§11). No behavior changed.
+- 2026-11-30 — the 26 back-written contracts of the block "Back-written on
+  2026-11-30" (with AC-30 to AC-35, its §2 bullet and three §11 rows) moved,
+  text unchanged, to SPEC-0026-install-back-written, a kinds-form spec: a
+  `Check:` line in this legacy spec turned every unlabelled contract into kind
+  `test` for the plan lint, so the covered contracts live where that form is
+  native. The entries above that added them stay as written.

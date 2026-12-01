@@ -222,7 +222,8 @@ unfill "$p"
 ga "$p"; rc_is 0 "an honestly-empty plant could not pass by establishing its absences"
 
 # 46 (47, 48 folded): an ABSENT row still owes artifacts, grounding and staffing
-# SPEC-0001 AUDIT_ABSENT_ROW_STILL_CHECKS_DECLARED_ARTIFACTS AUDIT_ABSENT_ROW_STILL_CHECKS_GROUNDING AUDIT_ABSENT_ROW_STILL_CHECKS_STAFFING
+# SPEC-0013; held by tools/growth-audit.py lint_inventory, which checks an ABSENT
+# row's declared artifacts, grounding and staffing (needs_staffing) as it does a COVERED one's
 absent_gfm "$TMP/x46" 'it["expect"] = [{"path": "docs/graph/best-practices/gfm.md"}]'
 ga "$TMP/x46"; rc_is 1 "an ABSENT row that owes a file it does not have passed the gate"
 has "UNGROWN" "an ABSENT row's missing planned artifact was not reported UNGROWN"
@@ -244,7 +245,7 @@ has "UNSTAFFED" "an ABSENT core row that records no staffing decision was not UN
 has "framework gfm" "the unstaffed row was not named"
 
 # 49. an empty inventory is the cheapest green, so it is fatal
-# SPEC-0001 AUDIT_EMPTY_INVENTORY_IS_A_FATAL_FINDING
+# SPEC-0013; held by tools/growth-audit.py lint_inventory's empty-inventory finding
 fixture renamed "$TMP/x49"; patch_record "$TMP/x49" 'r["inventory"] = []'
 ga "$TMP/x49"; rc_is 1 "a record with an empty inventory passed the gate"
 has ".cypress/coverage.json" "the empty-inventory finding did not name the record"
@@ -252,9 +253,11 @@ has "inventory" "the empty-inventory finding did not say what was empty"
 lacks "coverage complete" "a record holding nothing still summarised as coverage complete"
 
 # 50. an UNKNOWN collection is carried, not dropped
-# SPEC-0001 AUDIT_UNKNOWN_COLLECTION_ROW_IS_CARRIED
+# SPEC-0013; held by tools/growth-audit.py lint_collections (UNKNOWN is reported,
+# never a failure) and lint_disclosure (SILENT)
 fixture renamed "$TMP/x50"
-# the disclosure below writes changelog.md, so its row is honestly COVERED (SPEC-0001 §11)
+# the disclosure below writes changelog.md, where growth-audit.py's SILENT rule
+# wants the UNKNOWN row named, so the changelog.md row is honestly COVERED
 patch_record "$TMP/x50" 'by("collections", "legal/").update(status="UNKNOWN",
     blocker="regulatory applicability is the owner'"'"'s determination")
 by("collections", "changelog.md").update(status="COVERED",
@@ -278,7 +281,8 @@ has "regulatory applicability is the owner's determination" "the UNKNOWN finding
 has "coverage complete (1 named blocker(s) carried)" "the carried blocker did not reach the summary count"
 
 # 51. a cited line number has to exist in the file
-# SPEC-0001 AUDIT_CITED_LINE_NUMBER_MUST_EXIST
+# SPEC-0013; held by tools/growth-audit.py lint_inventory through
+# source_paths.cite_problem (DANGLING)
 absent_gfm "$TMP/x51" 'it["evidence"] = ["docs/graph/index.md:999999"]'
 ga "$TMP/x51"; rc_is 1 "a citation pointing past the end of the file passed the gate"
 has "DANGLING" "a citation past the end of a real file was not reported DANGLING"
@@ -764,38 +768,38 @@ patch_record "$TMP/rawbase" '(g/"sources/normalized").mkdir(parents=True, exist_
 by("collections", "sources/").update(status="COVERED", leaves=1, evidence=["docs/graph/sources/normalized/react.md"])'
 S=react-2026-09-11.html D=upstream-doc-2026-09-10.html
 # 52. a named path that does not resolve is reported, sibling or not
-# SPEC-0001 AUDIT_NAMED_RAW_PATH_IS_TESTED_NOT_ASSUMED
+# SPEC-0013; held by tools/growth-audit.py raw_retained (UNJUSTIFIED)
 raw_case react "raw/$D" "$S"; rc_is 1 "a dangling raw: path behind a stem match passed the gate"
 has "UNJUSTIFIED  collection sources/" "a raw: naming a path that does not exist passed because a same-stem sibling was on disk"
 has "normalized/react.md" "the page whose raw: named a missing snapshot was not named"
 has "$D" "the token that did not resolve was not named"
 # 53. a named path that DOES resolve is never reported missing
-# SPEC-0001 AUDIT_EXISTING_RAW_PATH_IS_NOT_REPORTED_MISSING
+# SPEC-0013; held by tools/growth-audit.py raw_retained
 raw_case react "raw/$D" "$D"
 lacks "normalized/react.md" "a raw: path that is on disk was reported missing (no stem sibling to save it)"
 lacks "does not exist" "the tool asserted a path does not exist without having opened it"
 # 54. every token of a multi-token value must resolve
-# SPEC-0001 AUDIT_EVERY_NAMED_RAW_PATH_MUST_RESOLVE
+# SPEC-0013; held by tools/growth-audit.py raw_retained (UNJUSTIFIED)
 raw_case react "raw/$D (the abstract page), raw/upstream-appendix-2026-09-10.html" "$D" "$S"
 rc_is 1 "a raw: value with one unresolvable token passed the gate"
 has "UNJUSTIFIED  collection sources/" "a multi-token raw: with one broken token passed because the value was not a bare path"
 has "upstream-appendix-2026-09-10.html" "the token that did not resolve was not named"
 lacks "$D" "the finding named a token that DID resolve"
 # 55. a recorded reason is still provenance; with no reason the page is reported
-# SPEC-0001 AUDIT_RAW_PROSE_REASON_IS_STILL_ACCEPTED
+# SPEC-0013; held by tools/growth-audit.py raw_retained
 raw_case react "withheld - the Open Group copyright terms forbid redistribution; posix-spec.html is named in the index row instead"
 lacks "normalized/react.md" "a page that recorded WHY no snapshot was kept was reported"
 lacks "posix-spec.html" "a filename inside the prose, with no raw/ prefix, was read as a path token and tested"
 raw_page "$TMP/raw" react ""; ga "$TMP/raw"
 has "normalized/react.md retains no raw snapshot" "the guard is vacuous — this page is not reached by the check at all"
 # 56. the sibling scan still satisfies a page that names no path
-# SPEC-0001 AUDIT_RAW_SIBLING_SATISFIES_A_PAGE_THAT_NAMES_NO_PATH
+# SPEC-0013; held by tools/growth-audit.py raw_retained
 raw_case react "" "$S"
 lacks "normalized/react.md" "a page naming no path, with its snapshot on disk, was reported"
 rm -f "$TMP/raw/docs/graph/sources/raw/$S"; ga "$TMP/raw"
 has "normalized/react.md retains no raw snapshot" "the sibling scan is vacuous — the page passes with no snapshot either"
 # 57. the finding names the resolved path it tested, so `ls` reproduces it
-# SPEC-0001 AUDIT_RAW_FINDING_NAMES_THE_PATH_IT_TESTED
+# SPEC-0013; held by tools/growth-audit.py raw_retained (UNJUSTIFIED)
 raw_case vue "raw/missing-snapshot-2026-09-10.html" vue-2026-09-11.html
 has "UNJUSTIFIED  collection sources/" "the fixture produced no UNJUSTIFIED finding to inspect"
 has "docs/graph/sources/raw/missing-snapshot-2026-09-10.html" "the finding did not name the resolved path it opened, only the token and the directory"
@@ -826,12 +830,12 @@ domain_plant() {
 }
 
 # --- 58 (59, 60 folded): --plan migrates a planned record one way only ---
-# SPEC-0001 AUDIT_PLAN_RAISES_DOMAIN_GROUNDING AUDIT_PLAN_UNIONS_HANDWRITTEN_EXPECT
+# SPEC-0013; held by tools/growth-audit.py do_plan (--plan)
 scn_x58() {
 local p="$TMP/x58"
 domain_plant "$p"
 # 59: an objective whose record already carries grounding true
-# SPEC-0001 AUDIT_PLAN_NEVER_LOWERS_GROUNDING
+# SPEC-0013; held by tools/growth-audit.py do_plan (--plan)
 patch_record "$p" 'r["inventory"].append({"kind": "objective", "name": "O9", "slug": "o9",
     "evidence": ["docs/graph/index.md:1"], "grounded_by": ["widget-catalog"],
     "grounding": {"required": True, "sources": []}})'
@@ -851,7 +855,7 @@ check_record "$p" 'assert r["inventory"][0]["grounding"]["required"] is True' \
 }
 
 # --- 61. a domain row owes a grounded best-practices page and its node ---
-# SPEC-0001 AUDIT_DOMAIN_ROW_OWES_GROUNDED_PAGE
+# SPEC-0013; held by tools/growth-audit.py KIND_PLAN["domain"] and lint_inventory
 scn_x61() {
 local p="$TMP/x61"
 domain_plant "$p"; plan "$p"
@@ -887,7 +891,7 @@ fixture planned "$p"
 patch_record "$p" "ob = 'O2'
 $KG_DOMAIN"
 # 62. one objectives.md serves every row, so it must NAME this one
-# SPEC-0001 AUDIT_OBJECTIVE_ARTIFACT_MUST_NAME_THE_ROW
+# SPEC-0013; held by tools/growth-audit.py lint_inventory through file_names_row (UNGROWN)
 ga "$p"
 has "UNGROWN      objective O2" "an objective whose one artifact never names it was not caught"
 has "names no section for 'O2'" "the objective's unnamed-row finding did not name the row it missed"
@@ -895,7 +899,7 @@ patch_record "$p" 'o = g/"plans/objectives.md"
 o.write_text(o.read_text() + "\n## O2. Keep a codebase inside a context window" + body("The context objective, derived from executable source."))'
 ga "$p"; lacks "objective O2" "an objective the file DOES name in a section was still reported"
 # 63. grounded_by must name a domain row in this record whose grounding is required
-# SPEC-0001 AUDIT_OBJECTIVE_GROUNDED_BY_RESOLVES_TO_A_REQUIRED_DOMAIN
+# SPEC-0013; held by tools/growth-audit.py lint_inventory's grounded_by check (UNGROUNDED)
 rm -rf "$q"; cp -a "$p" "$q"
 patch_record "$q" 'by("inventory", "O2").pop("grounded_by", None)'
 ga "$q"
@@ -909,7 +913,7 @@ ga "$q"; has "whose grounding is not required" "grounded_by resting on an ungrou
 }
 
 # --- 64. the objective kind goes green, and answers no staffing question ---
-# SPEC-0001 AUDIT_OBJECTIVE_IS_NOT_STAFFED
+# SPEC-0013; held by tools/growth-audit.py STAFFED_KINDS and needs_staffing
 scn_x64() {
 local p="$TMP/x64"
 fixture absent "$p"
@@ -925,7 +929,8 @@ has "coverage complete" "the objective plant did not summarise as complete"
 }
 
 # --- 65. a row's plan must cover what its kind owes (ADR-0003 residual B) ---
-# SPEC-0001 AUDIT_ROW_PLAN_COVERS_WHAT_ITS_KIND_OWES
+# SPEC-0013; held by tools/growth-audit.py lint_inventory's owed-path check
+# against the current KIND_PLAN (BLANK)
 scn_x65() {
 local p="$TMP/x65"
 fixture planned "$p"
@@ -1132,14 +1137,21 @@ git -C "$p" add -A
 git -C "$p" -c user.name=t -c user.email=t@example.invalid commit -qm plant
 mkdir -p "$c"
 # In a Git checkout the seed copy is the files Git lists (tracked, or untracked
-# and not ignored), so a working copy's ignored clutter is not copied.
+# and not ignored), so a working copy's ignored clutter is not copied. The
+# archive goes through a file, never a pipe: bsdtar's extractor can close the
+# pipe before the creator writes its last record's padding, and the creator then
+# exits 1 ("tar: Write error") on a complete copy (seed_tree in
+# test-install-kernel-modes.sh).
 if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   (cd "$ROOT" && git ls-files -co --exclude-standard -z \
     | while IFS= read -r -d '' f; do if [[ -e "$f" || -L "$f" ]]; then printf '%s\0' "$f"; fi; done \
-    | tar --null -T - -cf -) | tar -C "$c" -xf -
+    | tar --null -T - -cf "$c.tar") || fail "GROWTH_AUDIT_PRINTS_THE_BUILD_REPORT: archiving the seed failed"
 else
-  tar -C "$ROOT" --exclude=./.git --exclude=__pycache__ --exclude=./.seed-worktrees -cf - . | tar -C "$c" -xf -
+  tar -C "$ROOT" --exclude=./.git --exclude=__pycache__ --exclude=./.seed-worktrees -cf "$c.tar" . \
+    || fail "GROWTH_AUDIT_PRINTS_THE_BUILD_REPORT: archiving the seed failed"
 fi
+tar -C "$c" -xf "$c.tar" || fail "GROWTH_AUDIT_PRINTS_THE_BUILD_REPORT: extracting the seed copy failed"
+rm -f "$c.tar"
 python3 - "$p" "$ROOT" "$c" <<'PY' || fail "GROWTH_AUDIT_PRINTS_THE_BUILD_REPORT: the case named above failed"
 import json, shutil, subprocess, sys
 from pathlib import Path

@@ -24,15 +24,14 @@ when a step has no entry, or an entry names a step that no longer runs. Adding a
 gate without saying what it can miss is itself a defect, and this is the check
 that says so.
 
-It also holds the runner's own shell contract, because every classification
-above is worth nothing if the runner cannot fail. Deleting the `e` from
-`set -euo pipefail` was measured to take a run with three FAIL lines in its log
-— a 9 744-byte kernel, over budget — to EXIT=0, without touching a single
-numeric literal, so `ratchet-lint` never fired either. Suffixing one gate line
-with `|| true` does the same to that gate, and the step parser stops its tail
-group at `|`, so the registry went on counting it. Both are one token, and
-neither is a number, a step name or a registry entry: nothing else in the tree
-was looking at them.
+Every classification above is worth nothing if the runner cannot fail.
+Deleting the `e` from `set -euo pipefail` was measured to take a run with three
+FAIL lines in its log — a 9 744-byte kernel, over budget — to EXIT=0, without
+touching a single numeric literal, so `ratchet-lint` never fired either; that
+`set` line is held by `check_run_sh_shell_contract` in tests/seed-lint.py.
+Suffixing one gate line with `|| true` does the same to that gate, and the step
+parser stops its tail group at `|`, so the registry went on counting it. That
+token is not a number, a step name or a registry entry, so this tool refuses it.
 
 Usage:
     python3 tools/gate-registry.py --lint      # every run.sh step is classified
@@ -68,11 +67,6 @@ RUN_SH_STEP_DIRS = ("tests", "tools", "integrations", "templates")
 GATES: dict[str, tuple[str, str, str, str]] = {
     "test-unified-graph-install.sh": (
         "every knowledge artifact lands under one docs/graph/ root", TEMP, "none", ""),
-    "test-tier-lanes.sh": (
-        "tiers.contained-lane and canonize.why-record each have exactly one "
-        "owner node", REAL, "semantic",
-        "it counts owners; whether the owning node states the lane correctly "
-        "is a judgment it cannot check"),
     "test-spec-lint.sh": (
         "the spec linter finds shape defects", FIXTURES, "scope",
         "proves the linter works against planted fixtures; the seed's own "
@@ -339,7 +333,16 @@ GATES: dict[str, tuple[str, str, str, str]] = {
         "real YAML — anchors, flow style, type coercion — is reachable here "
         "only on a host that happens to have PyYAML installed"),
     "test_graph_lint.py": (
-        "the graph linter's CLI contract", FIXTURES, "scope", ""),
+        "the graph linter's CLI contract; and node routing, per corpus class, "
+        "gated on the GRAPH_* ratchets over the graph a fresh install places "
+        "(test_graph_eval_gates_per_class: the seed's corpus exits 0, one "
+        "planted breach exits 1)", FIXTURES, "scope",
+        "the corpus half is also self-reference: its contract rows are copied "
+        "from the steward plant's curated router tables (the corpus header "
+        "records it), so that class is a consistency check; the paraphrase "
+        "rows are owner prompts kept held out by the overlap check, and the "
+        "adversarial rows were written against the router they bait. A grown "
+        "plant's graph is not measured here"),
     "agent-lint.py --lint": (
         "roster frontmatter, and can_delegate == (spawn tool in tools)", REAL, "none", ""),
     "agent-lint.py --eval": (
@@ -353,15 +356,6 @@ GATES: dict[str, tuple[str, str, str, str]] = {
         "df globally and can drop unrelated routes — but it is slack, not a "
         "measurement. PARAPHRASE_FLOOR and the adversarial budget now carry "
         "none"),
-    "graph-route-eval.sh": (
-        "node routing, per corpus class, gated on the GRAPH_* ratchets", TEMP, "self-reference",
-        "the corpus is scored against the graph a fresh install places, and its "
-        "contract rows are copied from the steward plant's curated router tables "
-        "(the corpus header records it), so that class is a consistency check; "
-        "the paraphrase rows are owner prompts "
-        "kept held out by the overlap check, and the adversarial rows were "
-        "written against the router they bait. A grown plant's graph is not "
-        "measured here"),
     "test_agent_lint.py": (
         "the router's CLI contract and the corpus-honesty rules", REAL, "scope",
         "ROSTER resolves to the seed's own agents/ and --eval runs against the "
@@ -609,12 +603,11 @@ def prose_step_problems() -> list[str]:
 def runner_contract_problems() -> list[str]:
     """What the runner must be, for any verdict below it to mean anything.
 
-    Three one-token routes to a green gate, none of which the step parser can
+    Two one-token routes to a green gate, neither of which the step parser can
     see, because it is looking at which gates are listed rather than at whether
-    the shell will act on what they return:
+    the shell will act on what they return (a weakened `set -euo pipefail` is
+    the third, held by `check_run_sh_shell_contract` in tests/seed-lint.py):
 
-      - `set -euo pipefail` weakened: a failing step no longer ends the run, and
-        the EXIT trap returns the status of the last command instead.
       - a gate line suffixed `|| true` (or `|| :`, or `; true`): the step runs,
         is parsed, is classified, and cannot fail.
       - a gate under a directory outside the parser's own alternation: invisible
@@ -622,13 +615,6 @@ def runner_contract_problems() -> list[str]:
     """
     raw = RUN_SH.read_text(encoding="utf-8")
     problems = []
-
-    if not re.search(r"^set -euo pipefail$", raw, re.M):
-        problems.append(
-            "tests/run.sh does not carry `set -euo pipefail` on a line of its "
-            "own — without it a red step does not end the run, and the gate "
-            "reports the exit status of whatever ran last")
-
     dirs = "|".join(RUN_SH_STEP_DIRS)
     for n, line in enumerate(raw.splitlines(), 1):
         stripped = re.sub(r"\s+#.*$", "", line.strip())

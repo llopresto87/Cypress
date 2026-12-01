@@ -16,8 +16,8 @@
 # security control, a test that reaches a file on a marked trust path (read
 # through the plant's source index), the word list only where neither speaks,
 # a failing line that never leads with removal, and an assertion the check
-# cannot see reported as not judged. X900 to X902 run in a plant installed into
-# a `git init`ed directory, as a plant's source index needs. X940 to X943 gate
+# cannot see reported as not judged. X900 to X902 run in a copy of the base
+# install made its own Git work tree, as a plant's source index needs. X940 to X943 gate
 # the security review of 2026-11-11: the removal list holds every test back when
 # the trust paths were not read in full, the failing line offers the §10 origin
 # and the trust marking, and a Test cell is matched as the plant's spec lint
@@ -136,7 +136,7 @@ check_kind X584 WORTH_NEVER_FLAGS_BY_NAME_OR_LENGTH any 'promises logic|length i
   || bad "X580 WORTH_FLAGS_A_READ_BACK_TEST" "--json exit $rc, owed 1: $(head -c 300 "$T/json.err")"
 
 # X580: the line a reader acts on names the test, why, and what to do.
-rc=0; out="$(WC "$P" 2>&1)" || rc=$?
+rc=0; out="$(WC "$P" 2>&1)" || rc=$?; plain="$out"   # X585 reads this run too
 line="$(grep -F 'tests/python/test_readback.py::test_page_carries_the_label  ' <<<"$out" || true)"
 want='tests/python/test_readback.py::test_page_carries_the_label  reads back "value=\"Send\"" that the same file/change adds; only assertion(s): 1; keep it with a line "# worth-check: keep — <reason>" above the test if it earns its place'
 [[ $rc -eq 1 && "$line" == "$want" ]] \
@@ -188,7 +188,7 @@ rc=0; out="$(WC "$T/q" 2>&1)" || rc=$?
   || bad "X584 WORTH_NEVER_FLAGS_BY_NAME_OR_LENGTH" "rc $rc: $out"
 
 # X585 WORTH_UNREAD_FILE_IS_NOT_CHECKED
-rc=0; out="$(WC "$P" 2>&1)" || rc=$?
+out="$plain"
 grep -qx 'tests/other/test_cli.sh  not checked (shell)' <<<"$out" \
   && grep -qx 'tests/other/label_test.go  not checked (go)' <<<"$out" \
   && ! grep -qi 'clean' <<<"$out" \
@@ -746,14 +746,13 @@ v="$(kv 'nav read in the describe body carries help' 'page read beside a build h
   || bad "X812 WORTH_DESCRIBE_BODY_READ_IS_A_READ" "want flagged spared spared, got: $v"
 
 # X900 to X903: the sparing by declaration (the owner's decision of 2026-11-11).
-# The owner's check: in a plant installed into a `git init`ed directory, with a
+# The owner's check: in a plant that is its own Git work tree, with a
 # spec whose §10 rows record origin security control and a crosscut node that
 # marks app/auth/** and config/auth.json as trust paths, tests pinning
 # JWT_ALGORITHMS == ["RS256"] and LOCKOUT_THRESHOLD == 5 are spared (i) by
 # their §10 row and (ii) by the trust-path file they import or read; the same
 # two pins with neither, their names free of the word list, are flagged.
-G="$T/g"; mkdir -p "$G"; git -C "$G" init -q
-bash "$ROOT/install.sh" claude-code --project-dir "$G" >/dev/null 2>&1 || true
+G="$T/g"; cp -R "$T/base" "$G"; git -C "$G" init -q
 mkdir -p "$G/app/auth" "$G/config" "$G/tests" "$G/docs/graph/nodes" "$G/docs/graph/specs"
 printf 'JWT_ALGORITHMS = ["RS256"]\nLOCKOUT_THRESHOLD = 5\n' > "$G/app/auth/settings.py"
 printf 'JWT_ALGORITHMS = ["RS256"]\nLOCKOUT_THRESHOLD = 5\nJWT_LEEWAY = 30\nRETRY_LABEL = "Retry"\n' > "$G/app/rules.py"

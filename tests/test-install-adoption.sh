@@ -14,8 +14,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok()   { echo "  $1 — OK"; }
 tmpw() { W="$(mktemp -d)"; trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT; }
 # Shared first installs: the dispatcher builds each base once into $PLANT_CACHE
-# (BASES below); a case copies one. A case that asserts what a FIRST install
-# prints reads the base's own log, which is that first install's output.
+# (BASES below; under tests/run.sh the cache is shared with the other install
+# suites); a case copies one. A case that asserts what a FIRST install prints
+# reads the base's own log, which is that first install's output.
 source "$ROOT/tests/helpers/plant.sh"
 base() { local d="$1"; shift; plant_base "$@" || fail "base install $* failed"; plant_copy "$d"; }
 # The adopted base: claude-code over a project carrying its own AGENTS.md.
@@ -57,7 +58,10 @@ case_both() {
       grep -q "${k%%:*}-SENTINEL-${k##*:}" "$bak" || fail "${k%%:*}.md's own body is not in its backup"
       grep -qF "$bak" <<<"$out" || fail "the warning does not name the ${k%%:*}.md backup: $out"
   done
-  ok "both differing pre-existing kernels recoverable from distinct, named backups"
+  # A copy-mode install fast-forwards BOTH bodies to the seed kernel.
+  cmp -s "$T/AGENTS.md" "$ROOT/core/AGENTS.md" || fail "stale-kernel graft: AGENTS.md not fast-forwarded"
+  cmp -s "$T/CLAUDE.md" "$ROOT/core/AGENTS.md" || fail "stale-kernel graft: CLAUDE.md not fast-forwarded"
+  ok "both differing pre-existing kernels fast-forwarded and recoverable from distinct, named backups"
 }
 
 # D1 PREFLIGHT_REFUSES_BEFORE_WRITING, DESTINATION_PATH_OCCUPIED (here) and
@@ -369,14 +373,14 @@ case_d5_recreated_list() {  # one plant, three checks, each in a subshell so one
 
 # Run alone (no dispatcher), a case gets a cache of its own, removed after it.
 if [ "${1:-}" = "__case" ] && [ -z "${PLANT_CACHE:-}" ]; then
-  PLANT_CACHE="$(mktemp -d)"; export PLANT_CACHE
-  rc=0; bash "$SELF" __case "$2" || rc=$?; rm -rf "$PLANT_CACHE"; exit "$rc"
+  plant_cache_init
+  rc=0; bash "$SELF" __case "$2" || rc=$?; rm -rf ${PLANT_CACHE_OWNED:+"$PLANT_CACHE_OWNED"}; exit "$rc"
 fi
 if [ "${1:-}" = "__case" ]; then "$2"; exit $?; fi
 
-PLANT_CACHE="$(mktemp -d)"; export PLANT_CACHE
+plant_cache_init
 SCN="$(mktemp)"
-trap 'rm -rf "$PLANT_CACHE" "$SCN"' EXIT
+trap 'rm -rf ${PLANT_CACHE_OWNED:+"$PLANT_CACHE_OWNED"} "$SCN"' EXIT
 # The bases, built once each before the cases, which only copy them.
 for b in claude-code github-copilot opencode codex prime-agent "claude-code codex" "all github-copilot"; do
   printf 'install-adoption base %s\t%s\n' "$b" "source \"$ROOT/tests/helpers/plant.sh\" && plant_base $b" >> "$SCN"
