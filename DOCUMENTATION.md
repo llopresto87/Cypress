@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.8.0
+- Version documented: 8.8.1
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -605,7 +605,10 @@ two revisions, or a cause comes from upstream of the code, the increment waits
 until the decision that owns the cause is resolved. `brief.py` refuses an
 implementer or tester brief for a held increment. A plan without the line, and
 work that names no increment, behave as before
-([`specify.implementation-readiness`](protocols/specify-joint-pass.md)).
+([`specify.implementation-readiness`](protocols/specify-joint-pass.md)). The
+report never drops an outcome from its first-pass ratios: it names each landed
+GREEN increment with no recorded review, counts the blocking passes per
+increment and flags a cause first named after a fix.
 
 #### GREEN runs its own tests
 

@@ -608,6 +608,24 @@ class Cycle:
                 blocked = sum(r["verdict"] == "blocked" for r in rows)
                 out.append(f"review outcomes ({role}): {accepted}/{len(first)} recorded first passes accepted; "
                            f"{blocked} blocking pass(es) among {len(rows)} recorded; unrecorded not counted")
+            # what the ratios leave out is named, never dropped: a landed GREEN with no reviewer outcome
+            reviewed = {r["increment"] for r in self.reviews if r["role"] == "reviewer"}
+            unrecorded = [n for n in sorted(self.committed, key=self.order.get)
+                          if self.governed(n) and self.phase[n] == "GREEN" and n not in reviewed]
+            if unrecorded:
+                out.append("review unrecorded: increment(s) " + ", ".join(map(str, unrecorded))
+                           + " landed with no recorded reviewer outcome; the first-pass ratios leave them out")
+            for n in sorted({r["increment"] for r in self.reviews}, key=self.order.get):
+                rows = [r for r in self.reviews if r["increment"] == n]
+                blocking = [r for r in rows if r["verdict"] == "blocked"]
+                if blocking:
+                    out.append(f"correction rounds: increment {n} — {len(blocking)} blocking pass(es) recorded")
+                seen: set[str] = set()
+                for r in blocking:
+                    if seen:   # a cause first named after an earlier blocking pass: the fix may have brought it
+                        out += [f"cause after a fix: increment {n} — {c} ({r['spawn']}), first named after "
+                                f"an earlier blocking pass" for c in r["causes"] if c not in seen]
+                    seen.update(r["causes"])
         why = []
         if unruled:
             why.append("unruled " + ", ".join(e["id"] + (" (provisional)" if e["provisional"] else "")

@@ -1,72 +1,64 @@
-## 8.8.0 — first-pass correctness: a reconciled design before the code, a reviewed diff before the review (2026-12-01)
+## 8.8.1 — what a worker reads, how a plan slices, and what the review ratios leave out (2026-12-01)
 
-The owner decided on 2026-12-01 to bring first-pass correctness into the seed.
-Too much was found only at review, when a design question or a defect the
-implementer could have caught costs a full round to fix. This release moves
-that work earlier, where its owner can do it. It adds no gate, no universal
-approval stage and no new test owed by a plant.
+A comparison of 8.8.0 against the first-pass correctness brief it came from
+found gaps. Four of them need only code and prompts, and the owner decided on
+2026-12-01 to close those four. This release adds no gate, no approval stage
+and no increment field.
 
-### A design is reconciled and recorded before the work it governs
+### What a worker reads is not what it may write
 
-- `specify.implementation-readiness` (in `protocols/specify-joint-pass.md`)
-  says that before a spec is signed and a plan pressed, the specialists'
-  constraints are reconciled into the contracts, design, plan and evidence. The
-  architect traces each consequential path through its actual callers,
-  authority, effects and recovery, and someone other than the author challenges
-  it. That is the existing press, not an extra spawn.
-- A plan opts in with `Design readiness: from N` in its §0. The grill template
-  starts new plans `from 1`, and each RED or GREEN row from N names
-  `Design: routine — <basis>` or `Design: consequential — <basis>`.
-- `cycle.py record-design` records the reconciled design against a fingerprint
-  of the plan row, the plan's shared design sections and the cited contracts.
-  `cycle.py` holds an increment whose design is missing or stale, and
-  `brief.py` refuses its implementer or tester brief. Ticking an acceptance
-  criterion or recording a run's result does not make a design stale.
-- `brief.py --revision` names the exact revision a reviewer reads, and
-  `cycle.py record-review` records the verdict against it, with a stable cause
-  key for each blocker. A cause that recurs at a second revision, or one from
-  upstream of the code, holds the increment until its owner resolves it. The
-  report counts recorded first passes by role.
-- The new batch-record lines keep the one-fact-per-line form
-  `delegation.green-self-test` gives every record line.
+`method.delegation-briefs` now says the write list bounds edits, not
+understanding. Beside the paths a worker may write, a brief names by path or
+slug what the change must be right against: the contracts, the callers that
+reach it, the consumers of its result, the owner of the state and the point
+that enforces the invariant. A dependency the worker finds on its own is read
+at its source. A change it needs there goes to the question file or to its
+owner, never into an edit outside the write list. The implementer's
+preconditions point at the rule.
 
-### The implementer reviews its own diff
+### A plan slices by behavior
 
-The implementer owns correctness before independent review. It reads its diff,
-and the callers and consumers the diff reaches, against `reviewer.checklist`
-and fixes what it finds within its scope before it hands back. The sentence is
-a delivery rule: `delivery_rules.py` refuses an architect, implementer or
-reviewer prompt without it. A review finding goes to the owner of its cause,
-grouped by mechanism (`protocol.recover`, "Review findings: correct the
-cause").
+`grill.increment-shape` now says an increment is one coherent behavior: one
+behavior is not split to make increments look smaller, and unrelated changes
+are not packed together to save a spawn. When several increments build one
+behavior, the last of them checks the composed behavior at its integration
+boundary. An increment that leaves a planned transitional state says what it
+keeps and what stays unexposed, and names the increment that completes it, so
+the reviewer reads it as planned.
 
-### Effort for consequential work
+### Siblings outside the write scope are recorded
 
-The owner decided that the low implementer default of 2026-11-10 no longer
-covers consequential work. Consequential designs, a new flow, a
-trust-surface change, and an increment or fix set labelled medium-hard or hard
-now run at medium, rather than relying on downstream review; settled work and
-local fixes stay low. The next tuning compares the whole cycle's cost first. `trust` wins over `fix` for an implementer, a
-security-path implementer stays at its medium cap, and a reviewer gains
-`recheck-wide` for a correction that changes shared behavior or an accepted
-assumption.
+`protocol.recover` says a finding's sibling manifestation outside the fix's
+write scope is recorded for its owner, as a plan §11 entry or a question-file
+entry, rather than fixed by an edit outside that scope.
+
+### The review ratios name what they leave out
+
+In a plan with a readiness floor, the `cycle.py` report keeps its first-pass
+ratios and adds three lines. It names every landed GREEN increment that has
+no recorded reviewer outcome, rather than leaving it silently out of the ratio.
+It counts the blocking passes per increment. It flags a cause first named
+after an earlier blocking pass, because the fix may have brought it in. A
+cause named again stays a recurrence and holds the increment, as in 8.8.0.
+
+### What is measured and what is not
+
+8.8.0 and 8.8.1 change the workflow. Neither is shown yet to raise first-pass
+acceptance or lower correction cost. No plant's correction cycles were
+surveyed for a baseline, and no trial has compared the lifecycle before and
+after. The 8.8.0 effort change rests on the owner's decision, not on a
+`docs/skills/lever-trial.md` run. Until such evidence exists, the improvement
+is expected, not observed.
 
 ### Growth
 
-A plant grown before 8.8.0 needs no conversion. A plan without
-`Design readiness` is not governed, and a brief that names no increment is not
-plan work, so nothing changes until the plant's next planning pass adds the
-line. The always-loaded surface stays at 66 813 bytes.
+A plant on 8.8.0 needs no conversion. The new report lines appear only in a
+plan with `Design readiness`, and the doctrine changes are prose.
 
 ### Specs and tests
 
-SPEC-0005 gains seven contracts for design readiness and review outcomes
-(X968 to X974), each shown by a mutant it kills, and its effort contract
-changes with the owner's decision. Live contracts rose from 771 to 778.
-
-### A correction to 8.7.2
-
-The 8.7.2 entry says that `tools/brief.py` exits 1 for an unknown role while
-its docstring promises 2. That was wrong: run, it exits 2 with one stderr
-line, as documented. The claim was inferred from the code without running it.
-The 8.7.2 entry stays as written.
+SPEC-0005 0.27 gains four contracts. Three are wording rules held by
+`tests/seed-lint.py`, seen red before the text. The fourth,
+CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT, is X975 in `tests/test-cycle.sh`,
+which killed four mutants of the new report code. Live contracts rose from 778
+to 782. Plan increment 29.

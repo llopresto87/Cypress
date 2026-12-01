@@ -435,6 +435,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 27
 
+### Increment 29: Reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out
+- Spec contracts: SPEC-0005/BRIEF_SEPARATES_READING_FROM_WRITING, SPEC-0005/PLAN_SLICES_BY_COHERENT_BEHAVIOR, SPEC-0005/SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED, SPEC-0005/CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT
+- Files touched: `core/method/delegation-briefs.md`, `agents/02-implementer.md`, `protocols/{grill,recover}.md`, `tools/cycle.py`, `tests/{seed-lint.py,test-cycle.sh}`, `docs/specs/SPEC-0005-cycle-economy.md`, `DOCUMENTATION.md`
+- Tests to write (RED): six `TEXT_RULES` rows in `tests/seed-lint.py` across the three prose contracts, seen red (seven findings) before the text; X975 in `tests/test-cycle.sh`, shown by four mutants of `cycle.py` it kills
+- Behavior added: the owner decided on 2026-12-01 to close two gaps the first-pass correctness work left. A brief names what its worker must read (contracts, callers, consumers, state owner, enforcement point) apart from the paths it may write, and a dependency found mid-task widens reading, never the write list; a plan's increment is one coherent behavior, the last of several parts checks the composed behavior at its integration boundary, and a transitional state names the increment that completes it; a finding's sibling outside the write scope is recorded for its owner, not edited; the cycle report names landed GREEN increments no recorded review covers, counts blocking passes per increment and flags a cause first named after a fix
+- Gate: `python3 tests/seed-lint.py`, `python3 templates/knowledge-graph/spec-lint.py --specs docs/specs --root . --uncovered-budget 1 --comment-only-budget 20`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 28
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -471,3 +482,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-30: increment 26 appended for point release 8.7.1: the evidence-first conversion for plants grown before 8.7.0, proposed by the graft only where the base needs it.
 - 2026-11-30: increment 27 appended: the seed's own suite converted with the evidence-first conversion skill, by the owner's two confirmed lists, and the spec debt it found paid as eight back-written specs (SPEC-0012 to SPEC-0014, SPEC-0016 to SPEC-0018, SPEC-0023, SPEC-0026).
 - 2026-12-01: increment 28 appended: first-pass correctness (design readiness, implementer self-review, review outcomes, implementer effort for consequential work), by the owner's decision of 2026-12-01.
+- 2026-12-01: increment 29 appended: a worker's reading scope apart from its write list, slicing by coherent behavior, out-of-scope siblings recorded for their owner, and the review ratios naming what they leave out, by the owner's decision of 2026-12-01.
