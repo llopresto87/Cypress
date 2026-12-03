@@ -55,6 +55,7 @@ run the verification gates before merge	tester
 make the failing test pass	implementer
 write the code to turn the red test green	implementer
 implement the minimum behavior to satisfy the test	implementer
+apply a local styling fix to one screen of the established design	implementer
 # --- architect ---
 design the data model for the orders service	architect
 choose a framework and write the adr for the split	architect
@@ -142,6 +143,7 @@ which claim does this finished deliverable omit that its sources support	devils-
 design the interface layout and its loading empty error states	ui-ux-designer
 define the design tokens and component system for the app	ui-ux-designer
 run a usability heuristics audit of the checkout ui	ui-ux-designer
+establish the visual direction for a new product interface	ui-ux-designer
 # --- legal ---
 which recorded external rules apply to this finding	legal
 check every citation in this compliance document against the corpus	legal
@@ -245,3 +247,10 @@ check yesterday's merge for anything that breaks the delegation caps	multi-agent
 #  to lean on security/architect vocabulary while the work stays retrieval.)
 we need the vendor's own signed documentation before we design with their crypto	research-scout	adversarial
 the graph router picks the wrong node for legal questions	docs-librarian	adversarial
+# Added 2026-12-03 with the interface-quality reconstruction (8.9.0), by reading
+# the designer's and implementer's triggers. Clear functional requirements do not
+# settle the visual design, so the first row is the designer's although it leans
+# on product's vocabulary; a contained styling fix stays with the implementer
+# although it leans on the designer's screen and styling vocabulary.
+the requirements for the new booking screen are clear but nobody has decided how it should look	ui-ux-designer	adversarial
+fix the misaligned button styling on the existing settings screen	implementer	adversarial

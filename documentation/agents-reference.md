@@ -124,7 +124,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
 - **tier (graph load-tier):** 2
 - **owns (facts):** `orchestrator.charter`, `orchestrator.tier-paths`, `orchestrator.delegation-brief`
 - **requires:** `method.tiers`
-- **always loads (composed into the Claude Code agent file):** `method.tiers`, `method.delegation`, `method.delegation-continuation`, `method.decision-economy`, `method.minimum-sufficient-work`
+- **always loads (composed into the Claude Code agent file):** `method.tiers`, `method.delegation`, `method.delegation-continuation`, `method.decision-economy`, `method.minimum-sufficient-work` section 5
 - **peers:** `agent.architect`, `agent.tester`, `agent.implementer`, `agent.reviewer`, `agent.docs-librarian`
 - **routing_triggers:**
   - "route this task to the right specialist"
@@ -184,14 +184,17 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "turn the red test green in the code"
   - "implement the minimum behavior to satisfy the test"
   - "wire the green code into the existing module"
+  - "apply a local styling fix inside the established design"
 - **Golden routing tasks** (`agents/_routes.golden.tsv`, every row expecting `implementer`, with its class):
   - "make the failing test pass" — `contract`
   - "write the code to turn the red test green" — `contract`
   - "implement the minimum behavior to satisfy the test" — `contract`
+  - "apply a local styling fix to one screen of the established design" — `contract`
   - "make the failing test pass and nothing else" — `contract`
   - "the model evaluation harness has a race condition" — `adversarial`
+  - "fix the misaligned button styling on the existing settings screen" — `adversarial`
 
-**Charter.** The implementer makes the change its evidence asks for: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist (a failing test for a `test` contract, the plan's `Run:` or `Review:` for a `run` or `review` one, the named check for a `covered` one), turns the RED tests green or produces the run its §9 row names, and runs the declared runs and covered checks itself. With none of these it hands back naming `tester` or `architect`. It loads the evidence rule (`test-first.proportionate-checks`), whose default is no new test, and characterizes untested code first only where the behavior it depends on is uncertain and unprotected. On the merged path (`tiers.execution-paths`), for a low-band increment off trust paths or a mechanical single-contract T2 RED, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
+**Charter.** The implementer makes the change its evidence asks for: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist (a failing test for a `test` contract, the plan's `Run:` or `Review:` for a `run` or `review` one, the named check for a `covered` one), turns the RED tests green or produces the run its §9 row names, and runs the declared runs and covered checks itself. With none of these it hands back naming `tester` or `architect`. It loads the evidence rule (`test-first.proportionate-checks`), whose default is no new test, and characterizes untested code first only where the behavior it depends on is uncertain and unprotected. On the merged path (`tiers.execution-paths`), for a low-band increment off trust paths or a mechanical single-contract T2 RED, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size and not the quality a required interface owes: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. On a production-facing interface it realizes the intended design rather than a functional equivalent, settles the reversible visual details the design leaves open, looks at the render where its tools allow and says so where they do not. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
 
 ### 7.4 `reviewer`
 
@@ -352,7 +355,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
 - **Delegation:** Task-less leaf with `can_delegate: false` and no `Task` tool; stops and hands back at any out-of-domain boundary
 - **tools:** `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `WebSearch`, `WebFetch`
 - **tier (graph load-tier):** 2
-- **owns (facts):** `product.charter`, `product.first-useful-slice`, `product.accessibility-floor`
+- **owns (facts):** `product.charter`, `product.first-useful-slice`, `product.accessibility-floor`, `product.desired-experience`
 - **requires:** —
 - **always loads (composed into the Claude Code agent file):** `method.design-governance`
 - **peers:** `agent.architect`, `agent.tester`, `agent.ui-ux-designer`
@@ -367,7 +370,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "write down what done means for the invoice feature so we can argue about it now" — `paraphrase`
   - "decide what done means for the gdpr data-export screen" — `adversarial`
 
-**Charter.** The product-minded technical lead clarifies what the user is trying to do and designs the smallest coherent solution. It works goal → outcome → flow → states → acceptance, in that order. It authors the user-facing sections of every spec (§3 user-facing behavior and §9 acceptance criteria) and owns user flows, the first useful slice, and the accessibility floor. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself and measures what a claim about the user rests on, and never builds, installs or writes a file. It is a Task-less leaf.
+**Charter.** The product-minded technical lead clarifies what the user is trying to do and designs the smallest coherent solution. It works goal → outcome → flow → states → acceptance, in that order. It authors the user-facing sections of every spec (§3 user-facing behavior and §9 acceptance criteria) and owns user flows, the desired experience (audience, usage context, density, clarity, tone, trust, friction, consistency), the first useful slice, and the accessibility floor; it leaves visual detail to `ui-ux-designer`. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself and measures what a claim about the user rests on, and never builds, installs or writes a file. It is a Task-less leaf.
 
 ### 7.10 `docs-librarian`
 
@@ -604,13 +607,13 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
 *Source file: `agents/13-ui-ux-designer.md`*
 
 - **id:** `agent.ui-ux-designer`
-- **Role:** Senior interface & interaction designer. The definitive authority on information architecture, screen/flow design, interaction states, design tokens and the component system, visual hierarchy, and usability-heuristics audits — and on how the accessibility floor is met in the interface.
+- **Role:** Senior interface & interaction designer. The definitive authority on visual direction, information architecture, screen/flow design, interaction states, design tokens and the component system, visual hierarchy, and usability-heuristics audits — and on how the accessibility floor is met in the interface.
 - **model class:** `opus`
 - **effort (default):** `medium`
 - **Delegation:** Task-less leaf with `can_delegate: false` and no `Task` tool; stops and hands back at any out-of-domain boundary
 - **tools:** `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `WebSearch`, `WebFetch`
 - **tier (graph load-tier):** 2
-- **owns (facts):** `ui-ux-designer.charter`, `ui-ux-designer.design-spec`, `ui-ux-designer.heuristics`
+- **owns (facts):** `ui-ux-designer.charter`, `ui-ux-designer.direction`, `ui-ux-designer.design-spec`, `ui-ux-designer.heuristics`
 - **requires:** —
 - **always loads (composed into the Claude Code agent file):** `method.design-governance`
 - **peers:** `agent.product`, `agent.architect`, `agent.implementer`
@@ -619,14 +622,17 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "create the component library and design tokens"
   - "audit the ui against usability heuristics"
   - "design the screen flows and visual hierarchy"
+  - "establish the visual direction for a new interface"
 
 - **Golden routing tasks** (`agents/_routes.golden.tsv`, every row expecting `ui-ux-designer`, with its class):
   - "design the interface layout and its loading empty error states" — `contract`
   - "define the design tokens and component system for the app" — `contract`
   - "run a usability heuristics audit of the checkout ui" — `contract`
+  - "establish the visual direction for a new product interface" — `contract`
   - "users cannot find the export button and keep calling support" — `paraphrase`
+  - "the requirements for the new booking screen are clear but nobody has decided how it should look" — `adversarial`
 
-**Charter.** Authors implementable design specs under `docs/graph/design/` that map to spec §3 and §9. Distinct from `product`, which owns the user outcome and the accessibility floor itself, and from `implementer`, which writes the code. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself and measures what a design claim rests on (a contrast ratio, a token's value), and never builds, installs or writes a file. Frontmatter fields above are taken verbatim from `agents/13-ui-ux-designer.md`; that file is the single source of truth for the charter.
+**Charter.** Sets the visual direction of a new interface or a substantial redesign before any component (`ui-ux-designer.direction`), deriving it from the product, audience, purpose, environment and any existing identity, with no aesthetic required and no invented identity, claim or capability. Authors implementable design specs under `docs/graph/design/` that map to spec §3 and §9, each opening with its direction. Distinct from `product`, which owns the user outcome and the accessibility floor itself, and from `implementer`, which writes the code. Its shell is for lookup and measurement only: it runs the plant's routing and lookup tools itself and measures what a design claim rests on (a contrast ratio, a token's value), and never builds, installs or writes a file. Frontmatter fields above are taken verbatim from `agents/13-ui-ux-designer.md`; that file is the single source of truth for the charter.
 
 ### 7.19 `legal`
 

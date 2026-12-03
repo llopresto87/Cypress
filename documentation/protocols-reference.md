@@ -29,7 +29,7 @@ All 17 protocols are tier 2 nodes with `origin: seed`, `kind: protocol`.
 |----------|----|--------------|----------|-------|-----------|
 | brainstorm | `protocol.brainstorm` | `brainstorm.mode-selection`, `brainstorm.entry-and-exit`, `brainstorm.output-landing` | — | skill.brainstorm-socratic, skill.brainstorm-internal, humanizer, specify, grill, from-scratch | 1244 |
 | specify | `protocol.specify` | `rule.spec`, `specify.flow`, `specify.revision-discipline` | — | brainstorm, grill, specify-joint-pass | 2127 |
-| specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude`, `specify.implementation-readiness` | — | specify, grill | 1101 |
+| specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude`, `specify.implementation-readiness` | — | specify, grill | 2022 |
 | grill | `protocol.grill` | `rule.grill`, `grill.flow`, `grill.revise`, `grill.increment-shape`, `grill.press`, `grill.plan-approval`, `grill.legal-checkpoint`, `grill.audit` | — | specify, specify-joint-pass, test-first, agent.devils-advocate | 4396 |
 | test-first | `protocol.test-first` | `rule.test-first`, `test-first.cycle`, `test-first.characterize-first`, `test-first.known-bug`, `test-first.security-path` | — | verify, specify, skill.test-first, skill.holistic-editing | 5607 |
 | verify | `protocol.verify` | `rule.verify`, `verify.gate-states`, `verify.gate-classes`, `verify.risk-depth`, `verify.null-result`, `verify.composition`, `verify.silent-substitutes`, `verify.test-first` | — | test-first, recover, canonize, deliver, skill.validate-knowledge, verify-new-gates, verify-disagreement | 5706 |
@@ -260,7 +260,7 @@ and the work goes on.
 |---|---|---|---|---|
 | 0 | the design-latitude classification; identifier; §0 §1 §2 | orchestrator | the goal | — |
 | 1 | §3 | `product` | §2 | — |
-| 2 | §4 §5 §6 §7 §8 | `architect` | §3 | — |
+| 2 | §4 §5 §6 §7 §8; the design leaf where consequential visual or interaction decisions are open | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
 | 3 | §9 (maps to §4 slugs) | `product` | §4 | 4 |
 | 4 | §10; review of every §4 kind | `tester`, only where a test is owed | §4 §7 §8 | 3 |
 | 5 | adversarial §7 / §5 | `security`, sensitive surface only | §4 §7 | 3–4 |
@@ -327,7 +327,8 @@ test-first phase.
 - **load_when:** "write the spec and the plan together, joint specify and
   grill pass"; "design latitude, creative balanced or simple, how much
   design freedom"; "out of scope under simple, the owner did not ask for
-  it"
+  it"; "may the designer or implementer choose colors, typography and
+  layout without approval"
 - **command:** none; it is entered from `specify` or `grill`
 
 ### What it does
@@ -342,10 +343,11 @@ change has, and every later step is held to that value.
 `creative` lets the design propose new structure, concepts or scope,
 each surfaced as a decision the owner can refuse. `balanced` allows new
 structure where the change needs it and no concept the goal did not ask
-for. `simple` is the smallest design that meets the goal: no new gates,
-kinds, agents or renamed concepts, and when in doubt a thing is out of
-scope. The session classifies the value the way it classifies a tier,
-from the request, its tone and what the work is for, and states it with
+for. `simple` is the smallest functional scope, architecture and
+structure that meet the goal: no new gates, kinds, agents or renamed
+concepts, and when in doubt a function or structure is out of scope,
+while no reversible visual decision inside that scope is refused. The
+session classifies the value the way it classifies a tier, from the request, its tone and what the work is for, and states it with
 its reason. It asks the owner only when the request leaves the value in
 doubt, once, at the start of the spec definition. The value is a plan §6
 row whose first cell begins `Design latitude:`, with the session's reason
@@ -353,20 +355,39 @@ or the owner's quote and the date. Judgment checks it at the press, at each ruli
 every brief; anything outside it goes to the question file, and only the
 owner widens the scope.
 
+The latitude bounds functional scope, architecture and structural
+expansion, not the quality a required interface owes: `simple` asks for
+the smallest solution, not a simplistic visual experience. Inside the
+approved scope, reversible visual decisions (typography, color,
+composition, hierarchy, spacing, layout and responsive behavior,
+component appearance, surface treatment, iconography, decorative
+elements, interaction feedback, motion, visual identity) belong to the
+designer and, where the design leaves them open, to the implementer. They
+need no owner approval, ADR or spec amendment. A visual decision becomes
+a scope question only when it materially changes functionality,
+navigation semantics, security, accessibility, privacy, an architectural
+boundary, a dependency commitment, operating cost or a recorded owner
+constraint.
+
 ### The joint pass (`specify.joint-pass`)
 
 | Step | Owner | Writes | Needs | Parallel with |
 |---|---|---|---|---|
 | 0 | session | latitude classification; spec §0–§2; plan §0, §2–§4, §1 | — | `research-scout` (plan §5) |
 | 1 | `product` | spec §3 | 0 | the scouts |
-| 2 | `architect` | spec §4–§8; plan §5 synthesis, §6–§9 with effort labels, phases, batch plan | 1, the scouts | — |
+| 2 | `architect` ∥ `ui-ux-designer` (consequential visual or interaction decisions open) | architect: spec §4–§8; plan §5 synthesis, §6–§9 with effort labels, phases, batch plan; designer: the design leaf | 1, the scouts | each other |
 | 3 | `product` ∥ `tester` ∥ `security` (sensitive surface) ∥ `reliability` | spec §9, §10, §5/§7; plan §10, §11 | 2 | each other |
 | 4 | `devils-advocate` | beside plan §6 and §11 | 3 | — |
 | 5 | session | spec §11, §12, sign-offs; plan §12–§15 | 4 | — |
 
 Section ownership does not change. A testability failure in step 3 is a
 `recover` attempt back to the architect. When only one document is
-being written, `specify.flow` and `grill.flow` apply.
+being written, `specify.flow` and `grill.flow` apply. A design leaf is
+reconciled with the contracts, and a gap goes to the architect. A plan row that
+realizes an agreed visual design names its leaves in an optional
+`Visual design:` field, whose bytes join the row's design fingerprint: a
+material change to that design re-opens only the decisions that depend on
+it, and routine styling the implementer settles inside it does not.
 
 ## grill
 

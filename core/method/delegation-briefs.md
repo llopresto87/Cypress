@@ -20,6 +20,7 @@ load_when:
   - "a worker's context compacted mid-task, re-brief after compaction"
   - "the worker says the brief is wrong, an environment claim in a brief"
   - "what the worker reads beyond the files it writes, callers and consumers"
+  - "brief for interface work, which design files and visual identity to name"
 prevents: Briefs that drop the embedded graph discipline, carry stale environment claims, paraphrase owner words, harden preferences into bans, or paste long handbacks through context, and workers that continue past their own compaction without the graph they loaded.
 est_tokens: 1748
 ---
@@ -109,6 +110,14 @@ could change a decision or protect an invariant, so the list stays short. A
 worker that finds a dependency the brief did not name reads it at its source;
 a change it needs there is a question-file entry (`delegation.question-file`)
 or a handback naming its owner, never an edit outside the write list.
+
+**Interface work names its visual context.** A brief for work on a
+production-facing interface adds to that reading list, by path: the
+established visual identity, the related existing interfaces, the governing
+design leaves under `docs/graph/design/`, the components and tokens to reuse,
+the intended direction, the binding experiential constraints, the visual
+decisions left to the worker (`specify.design-latitude`), and the evidence
+acceptance needs. A brief for other work names none of them.
 
 **Carry each constraint at its stated strength.** "Avoid X where you
 can" is a preference the worker weighs against the goal; "no X" is a

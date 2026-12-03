@@ -307,6 +307,68 @@ grep -qx 'correction rounds: increment 1 — 3 blocking pass(es) recorded' <<<"$
 [[ $x == 0 ]] && ok "X975 CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT: a landed GREEN with no reviewer outcome is named, blocking passes are counted per increment, and a cause first named after a fix is flagged" \
   || bad "X975 CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT" "$out"
 
+# X976 to X978 (SPEC-0005 "Visual design"): a §9 row's optional `Visual design:`
+# line names docs/graph/design/ leaves whose bytes join its design. A fresh
+# plant holding the governed plan and the spec as X970 left them.
+cp "$SPEC" "$T/spec.md"
+P="$T/visual"; setup "$P"
+PLAN="$P/docs/graph/plans/grill.md"; D="$P/docs/graph/design"
+cp "$T/governed.md" "$PLAN"; mkdir -p "$P/docs/graph/specs" "$D"
+cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
+printf '# Checkout\n\nPrimary action: filled, brand colour.\n' > "$D/checkout.md"
+printf '# Settings\n\nDense list.\n' > "$D/settings.md"
+
+# X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: the literal is the
+# digest 8.8.1's cycle.py recorded for this row, so no plant's recorded design
+# goes stale on upgrade
+x=0
+C "$P" record-design 1 2 --unit u --evidence "plan §8" --challenge "press of the plan" >/dev/null || x=1
+grep -qx 'design 2 066a040a0697c8c140c4a984a64fe8e8d7436ce2d84c0fb0c369fcb9d345b524 plan §8' "$P/$REC" || x=1
+[[ $x == 0 ]] && ok "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: a row naming no design leaf records the digest the release before recorded" \
+  || bad "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN" "$(grep '^design 2 ' "$P/$REC")"
+
+# X977 CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES
+x=0
+edit "$PLAN" "- Design: routine — existing behavior" $'- Design: routine — existing behavior\n- Visual design: docs/graph/design/checkout.md'
+C "$P" record-design 2 --unit u --evidence "checkout leaf" >/dev/null || x=1
+printf 'Dense list, two columns.\n' >> "$D/settings.md"                        # a leaf no row names
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+printf 'Primary action: outlined.\n' >> "$D/checkout.md"
+out="$(C "$P" --unit u)"
+grep -qx 'held: increment 2 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$out" || x=1
+grep -q '^ready RED tester: increment 1 ' <<<"$out" || x=1
+C "$P" record-design 2 --unit u --evidence "checkout leaf, outlined" >/dev/null || x=1
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+[[ $x == 0 ]] && ok "X977 CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES: a changed leaf holds the increment naming it until record-design runs again; a leaf no row names holds nothing" \
+  || bad "X977 CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES" "$out"
+
+# X978 CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES: the
+# escaping path names a file that exists, so only the containment refuses it
+x=0
+edit "$PLAN" "docs/graph/design/checkout.md" "design/missing.md"
+rc=0; err="$(C "$P" record-design 2 --unit u --evidence again 2>&1)" || rc=$?
+[[ $rc -eq 2 && "$err" == "cycle: increment 2: Visual design design/missing.md: no such file under docs/graph/design/" ]] || x=1
+edit "$PLAN" "design/missing.md" "design/../specs/SPEC-0001-design.md"
+rc=0; err2="$(C "$P" record-design 2 --unit u --evidence again 2>&1)" || rc=$?
+[[ $rc -eq 2 && "$err2" == "cycle: increment 2: Visual design design/../specs/SPEC-0001-design.md is outside docs/graph/design/" ]] || x=1
+abs="$P/docs/graph/specs/SPEC-0001-design.md"
+edit "$PLAN" "design/../specs/SPEC-0001-design.md" "$abs"
+rc=0; err3="$(C "$P" record-design 2 --unit u --evidence again 2>&1)" || rc=$?
+[[ $rc -eq 2 && "$err3" == "cycle: increment 2: Visual design $abs is outside docs/graph/design/" ]] || x=1
+ln -s ../specs/SPEC-0001-design.md "$D/out.md"                                  # a symlink out
+edit "$PLAN" "$abs" "design/out.md"
+rc=0; err4="$(C "$P" record-design 2 --unit u --evidence again 2>&1)" || rc=$?
+[[ $rc -eq 2 && "$err4" == "cycle: increment 2: Visual design design/out.md is outside docs/graph/design/" ]] || x=1
+edit "$PLAN" "design/out.md" '`design/missing.md`'                            # the template's backticked form
+rc=0; err5="$(C "$P" record-design 2 --unit u --evidence again 2>&1)" || rc=$?
+[[ $rc -eq 2 && "$err5" == "cycle: increment 2: Visual design design/missing.md: no such file under docs/graph/design/" ]] || x=1
+grep -q '^design 2 .* checkout leaf, outlined$' "$P/$REC" && ! grep -q ' again$' "$P/$REC" || x=1   # nothing written
+mv "$D" "$P/shared-design"; ln -s ../../shared-design "$D"                    # the design directory itself a symlink
+edit "$PLAN" '`design/missing.md`' '`design/checkout.md`'
+C "$P" record-design 2 --unit u --evidence "linked design" >/dev/null 2>&1 || x=1
+[[ $x == 0 ]] && ok "X978 CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES: a missing leaf (bare or backticked), a .. path, an absolute path and a symlink out of docs/graph/design/ are refused, naming the increment and the path, and nothing is written; a leaf under a symlinked design directory is not refused" \
+  || bad "X978 CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES" "$err; $err2; $err3; $err4; $err5"
+
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so
 # and prints no empty cycle that reads as "nothing to do".

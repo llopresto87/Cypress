@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.8.1
+- Version documented: 8.9.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -247,8 +247,10 @@ part it needs. The first four leaves below sit beside
 `core/method/design-posture.md`:
 
 - [Minimum sufficient work](core/method/minimum-sufficient-work.md): how much
-  work a task deserves, which goal wins when goals conflict, the effort level
-  the owner declares, and increments kept homogeneous in risk.
+  work a task deserves once the required result and its quality are fixed,
+  which goal wins when goals conflict, the quality a production-facing
+  interface owes before anything counts as polish, the effort level the owner
+  declares, and increments kept homogeneous in risk.
 - [Decision economy](core/method/decision-economy.md): every operation serves
   a decision, work stops when the result is trusted, and the choice between
   asking and assuming.
@@ -420,7 +422,7 @@ brief; playing the role in the chat does not count.
 | `reliability` | Deploy, observability, rollback, capacity, cost; infra from scratch. |
 | `data-ml` | Datasets, pipelines, model selection, evaluation, synthetic data. |
 | `product` | User outcome, UX, acceptance criteria, accessibility. |
-| `ui-ux-designer` | Interface layout, interaction states, design tokens/component system, screen flows, usability-heuristics audits. |
+| `ui-ux-designer` | Visual direction for a new interface or a substantial redesign; interface layout, interaction states, design tokens/component system, screen flows, usability-heuristics audits. Styling inside an established design stays with the implementer. |
 | `docs-librarian` | `docs/graph/` health, fact ownership, wiki leaves, catalogs, close-out. |
 | `research-scout` | Internet research; ingest libraries/specs into the wiki. |
 | `devils-advocate` | Hostile pass over a *finished* claim-bearing deliverable; refutes from primary sources. |
@@ -598,8 +600,11 @@ A plan can set a readiness floor with `Design readiness: from N` in its §0.
 From that increment on, a RED or GREEN increment is held until the session has
 recorded its reconciled design with `record-design`, and it is held again when
 the plan rows, shared design sections or spec contracts that design rests on
-change. Ticking an acceptance criterion or recording a run's result does not
-count as a change. `record-review` records an independent review's verdict
+change. A row that realizes an agreed visual design can name its leaves under
+`docs/graph/design/` in an optional `Visual design:` field, and an edit to one
+of those leaves holds the row the same way; styling the implementer settles in
+code inside that design does not. Ticking an acceptance criterion or recording
+a run's result does not count as a change. `record-review` records an independent review's verdict
 against the revision the reviewer was briefed on. When the same cause blocks
 two revisions, or a cause comes from upstream of the code, the increment waits
 until the decision that owns the cause is resolved. `brief.py` refuses an
@@ -868,11 +873,25 @@ work is for. It asks the owner only when the request leaves the value in
 doubt, once, at the start of the spec definition. `creative` lets the design propose new structure, concepts or
 scope, each recorded as a decision the owner can refuse. `balanced` allows new
 structure where the change needs it and no concept the goal did not ask for.
-`simple` is the smallest design that meets the goal: when it is unclear whether
-something is in scope, it is not. The value is recorded as a
+`simple` is the smallest functional scope, architecture and structure that meet
+the goal: when it is unclear whether a function or structure is in scope, it is
+not, and no reversible visual decision inside that scope is refused. The value is recorded as a
 `Design latitude:` row in the plan's §6. The press, each ruling pass and every
 brief are held to it by judgment, since no tool reads the row. Anything outside
 the latitude goes to the question file, and only the owner can widen it.
+
+The latitude bounds what the change does and adds: functional scope,
+architecture, new structure. It does not bound how well a required interface
+looks or reads, so `simple` asks for the smallest solution, not a simplistic
+visual experience. Inside the approved scope, reversible visual decisions such
+as typography, color, layout, spacing, component appearance, iconography,
+interaction feedback and motion belong to the designer and, where the design
+leaves them open, to the implementer, with no owner approval, ADR or spec
+amendment. A visual decision turns into a scope question only when it
+materially changes functionality, navigation, security, accessibility,
+privacy, an architectural boundary, a dependency, operating cost or a recorded
+owner constraint. Where consequential visual decisions are still open, the
+designer works beside the architect in step 2.
 
 ## 8. Skills, templates, and briefs
 
@@ -2000,4 +2019,4 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-adopted-not-pending"></a>An adopted rule is not worded as still pending | `tests/seed-lint.py` (`PENDING_PHRASES`) | **soft**, and only in the seed's own gate | It matches a fixed list of phrases in the shipped Markdown; pending wording outside that list passes | [§14 Tests and gates](#14-tests-and-gates) |
 | <a id="enf-menu-rule"></a>A session opens a listed leaf only when its "load when" serves the task | `skills/context-router/SKILL.md`, `templates/prompts/graph-session-bootstrap.md` | **judgment**: the session, then whoever reads its NOT LOADED list | Nothing counts what a session opened. `graph-lint.py --plan` suggests a load set and exits 0 | [context-router skill](skills/context-router/SKILL.md) |
 | <a id="enf-red-hashes"></a>A GREEN spawn leaves the RED tests unchanged | `core/method/delegation-cycle-economy.md` | **detective**: the orchestrator compares its recorded `sha256sum` of each RED test and fixture file before a GREEN commit and before the batch-tip run; **judgment** for whether it records and compares them (the session) | No tool records or compares the hashes, so a session that skips the step sees no red | [delegation cycle economy](core/method/delegation-cycle-economy.md) |
-| <a id="enf-design-latitude"></a>Work stays within the recorded design latitude | `protocols/specify-joint-pass.md` | **judgment**: the press, each ruling pass and each brief | No tool reads the `Design latitude:` row or compares a design with it | [specify joint pass](protocols/specify-joint-pass.md) |
+| <a id="enf-design-latitude"></a>Work stays within the recorded design latitude, which bounds scope and leaves reversible visual decisions to the designer and implementer | `protocols/specify-joint-pass.md` | **judgment**: the press, each ruling pass and each brief | No tool reads the `Design latitude:` row or compares a design with it, and none tells a reversible visual decision from a scope change | [specify joint pass](protocols/specify-joint-pass.md) |

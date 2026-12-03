@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "name": "cypress",
   "fullName": "Contextual Yield Protocol for Routed Expert Seed Systems",
-  "version": "8.8.1",
+  "version": "8.9.0",
   "supersedes": "general_expert_prompts@1.0.0",
   "created": "2026-05-23",
   "description": "CYPRESS (Contextual Yield Protocol for Routed Expert Seed Systems) — a project-agnostic multi-agent seed for single- or multi-repository programs. It is a pure graph system: the entire method surface — protocols, skills, agent charters, method/posture nodes, and template artifacts — installs into the plant's unified docs/graph/ as seed-owned routable nodes (origin: seed), activated progressively by the router; the always-loaded kernel is a small bootstrap (identity, tiers, rule anchors, boundaries), and tool directories hold only harness projections (agents, skills). Its tool-neutral INSTALL_PROMPT.md keeps user chat in orchestration/planning, dispatches investigation-class read-only scouts and authoring-class authors/reviewers, and grows the graph while leaving the application unbuilt and Git state unpublished.",
@@ -17,7 +17,7 @@
     "Scale-agnostic: the same method governs a single repo or a program of several.",
     "Tool-agnostic: the same kernel runs in Claude Code, opencode, Codex, Copilot, and Prime Agent.",
     "Toolcraft: when an operation recurs across sessions, build a durable, tested tool and catalog it in docs/graph/tools/; one-offs stay disposable.",
-    "Minimum sufficient work: produce the smallest body of work that reliably delivers the required result — every operation serves a named decision, effort scales with uncertainty and consequence (the tiers), structure/artifacts/delegation earn their lifecycle rent, and work stops when the result is sufficiently trusted. Depth in docs/graph/method/minimum-sufficient-work.md, docs/graph/method/decision-economy.md and docs/graph/method/engineering-posture.md §8; grow, graft, and harvest each audit their own additions against it.",
+    "Minimum sufficient work: fix the required result and its quality first, then produce the smallest body of work that reliably delivers it (efficiency optimizes the path and never redefines the outcome downward; a production-facing interface's required quality is completeness, not polish) — every operation serves a named decision, effort scales with uncertainty and consequence (the tiers), structure/artifacts/delegation earn their lifecycle rent, and work stops when the result is sufficiently trusted. Depth in docs/graph/method/minimum-sufficient-work.md, docs/graph/method/decision-economy.md and docs/graph/method/engineering-posture.md §8; grow, graft, and harvest each audit their own additions against it.",
     "Design for responsibility: give each part one coherent responsibility, keep cohesive things together, and point dependencies at stable contracts rather than volatile detail — at the smallest structure that fits; the goal is correct separation, not the most of it. Structure is named at plan time (grill §9) and audited at review. Depth in docs/graph/method/design-posture.md.",
     "Settled facts, for the plant: everything the seed ships serves the plant it grows. Where a model would otherwise work something out, the seed ships the answer, a tool that prints it or a fact recorded at a known path, and a session uses a fact the graph states instead of re-deriving or re-checking it. Only facts about the plant's own code can go stale: canonize records the code anchor, the session-start hook compares against it once, and where the code moved, the code wins and the node is fixed in the same change. Depth in docs/graph/skills/context-router.md (rule.knowledge)."
   ],
@@ -34,7 +34,7 @@
     "core/method/delegation-wave-integrity.md": "method.delegation-wave-integrity node — the written lane table, a hash baseline diffed after a wave, and worker output written as it goes so an interruption loses nothing. Installed to docs/graph/method/.",
     "core/method/delegation-continuation.md": "method.delegation-continuation node — when a finished or rate-limited agent is continued, when a fresh brief replaces it, and what a continuation message carries. Installed to docs/graph/method/.",
     "core/method/engineering-posture.md": "method.engineering-posture node — general engineering principles, and the seed-wide voice rule (§8). Installed to docs/graph/method/.",
-    "core/method/minimum-sufficient-work.md": "method.minimum-sufficient-work node — how much work a task deserves, the declared effort level, risk-homogeneous increments. Installed to docs/graph/method/.",
+    "core/method/minimum-sufficient-work.md": "method.minimum-sufficient-work node — how much work a task deserves once the required result and its quality are fixed, required interface quality, the declared effort level, risk-homogeneous increments. Installed to docs/graph/method/.",
     "core/method/decision-economy.md": "method.decision-economy node — every operation serves a decision, stop when trusted, ask or assume. Installed to docs/graph/method/.",
     "core/method/host-parity.md": "method.host-parity node — authoring host is not the execution target, real CI for works claims, inspection writes nothing. Installed to docs/graph/method/.",
     "core/method/bounded-execution.md": "method.bounded-execution node — a command that may outlive its session is detached, logged and ended by a marker. Installed to docs/graph/method/.",
@@ -71,7 +71,7 @@
     {
       "file": "agents/03-reviewer.md",
       "name": "reviewer",
-      "role": "Audits diffs against spec, plan, wiki, conventions."
+      "role": "Audits diffs against spec, plan, wiki, conventions, and the interface quality a change owes."
     },
     {
       "file": "agents/04-tester.md",
@@ -96,12 +96,12 @@
     {
       "file": "agents/08-product.md",
       "name": "product",
-      "role": "User outcome, flows, accessibility, spec §3/§9 author."
+      "role": "User outcome, desired experience, flows, accessibility, spec §3/§9 author."
     },
     {
       "file": "agents/13-ui-ux-designer.md",
       "name": "ui-ux-designer",
-      "role": "Definitive interface and interaction design: IA, screen flows, interaction states, design tokens/components, usability heuristics; authors design specs in docs/graph/design/."
+      "role": "Definitive visual, interface and interaction design: visual direction for a new interface or a substantial redesign, IA, screen flows, interaction states, design tokens/components, usability heuristics; authors design specs in docs/graph/design/."
     },
     {
       "file": "agents/09-docs-librarian.md",
@@ -183,7 +183,7 @@
     {
       "file": "protocols/specify-joint-pass.md",
       "name": "specify-joint-pass",
-      "role": "One joint specify-and-grill pass, held to a design latitude (creative, balanced or simple) the session classifies like a tier, asks the owner about only in doubt, and records in the plan."
+      "role": "One joint specify-and-grill pass, held to a design latitude (creative, balanced or simple) the session classifies like a tier, asks the owner about only in doubt, and records in the plan; it bounds scope and structure, never the quality a required interface owes."
     },
     {
       "file": "protocols/grill.md",

@@ -50,8 +50,10 @@ writes, each atomic (a temporary file and a rename). The record's line format
 has one home, `delegation.green-self-test` in method/delegation-cycle-economy.md.
 A plan whose §0 carries `Design readiness: from N` governs its RED and GREEN
 increments from N (`specify.implementation-readiness`): each needs a recorded,
-current design before it is ready. The record says the design was reconciled;
-the tool does not judge whether it is right.
+current design before it is ready. A row's optional `Visual design:` line
+names docs/graph/design/ leaves whose bytes join that design, so a changed leaf
+holds the increment; a path outside that directory is refused. The record says
+the design was reconciled; the tool does not judge whether it is right.
   cycle.py record-design N [N ...] --unit U --evidence REF [--challenge REF] [--resolution REF]
   cycle.py record-review N --unit U --spawn ID --revision HASH --verdict accepted|blocked [--cause ORIGIN:KEY]...
 """
@@ -431,6 +433,27 @@ class Cycle:
     def governed(self, n: int) -> bool:
         return self.design_floor is not None and n >= self.design_floor and self.phase[n] in ("RED", "GREEN")
 
+    def visual_design(self, n: int) -> list[Path]:
+        """The design leaves a §9 row's optional `Visual design:` line names,
+        relative to docs/graph/ (`design/x.md`, or `docs/graph/design/x.md`, bare
+        or in backticks); a path that is not a file under docs/graph/design/ is
+        refused."""
+        value = self.gl.fields(self.inc_blocks[n][1]).get("Visual design", "")
+        graph = self.plan.parent.parent
+        root = (graph / "design").resolve()
+        leaves: set[Path] = set()
+        for name in re.split(r"[,\s]+", value.strip()):
+            name = name.strip("`")
+            if not name or name.lower() == "none":
+                continue
+            path = (graph / name.removeprefix("docs/graph/")).resolve()
+            if root not in path.parents:
+                raise Refusal(f"increment {n}: Visual design {name} is outside docs/graph/design/")
+            if not path.is_file():
+                raise Refusal(f"increment {n}: Visual design {name}: no such file under docs/graph/design/")
+            leaves.add(path)
+        return sorted(leaves)
+
     def design_basis(self, n: int) -> tuple[str, str, str]:
         title, block = self.inc_blocks[n]
         f = self.gl.fields(block)
@@ -456,6 +479,10 @@ class Cycle:
             parts += [sid] + content
         if consequential and risk != "consequential":
             raise Refusal(f"increment {n}: hard or trust design requires consequential classification")
+        leaves = self.visual_design(n)
+        if leaves:  # appended only when named, so a row without the line keeps its digest
+            root = (self.plan.parent.parent / "design").resolve()  # a symlinked design/ still names design/x.md
+            parts += ["visual-design-v1"] + [x for p in leaves for x in ("design/" + p.relative_to(root).as_posix(), sha256(p))]
         digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
         return risk, digest, basis
 
