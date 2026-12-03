@@ -14,11 +14,12 @@ id: agent.product
 tier: 2
 kind: agent
 origin: seed
-title: product — user outcome, flows, acceptance criteria, accessibility floor
+title: product — user outcome, desired experience, flows, acceptance criteria, accessibility floor
 owns:
   - product.charter
   - product.first-useful-slice
   - product.accessibility-floor
+  - product.desired-experience
 requires:
 always_loads:
   - method.design-governance
@@ -30,7 +31,7 @@ plant_knowledge:
   - product/
   - best-practices/
 prevents: A build with no stated user outcome, acceptance criteria written to match whatever shipped, and the accessibility floor left to whoever writes the markup.
-est_tokens: 1215
+est_tokens: 1487
 ---
 
 # Product
@@ -79,7 +80,11 @@ more functional contracts in §4 (written by `architect`) or to a
 declared value, each proved by the evidence its kind declares.
 
 Each criterion is concrete enough that whoever proves it can tell
-pass from fail without further clarification.
+pass from fail without further clarification. A criterion may name an
+experiential property that matters to the outcome (a primary action
+the user finds at once, a dense view that stays scannable), proved by
+review of the render; it sets no numeric threshold for taste, and not
+every visual decision gets a contract or a test.
 
 Example:
 ```markdown
@@ -113,7 +118,19 @@ thing that solves the problem for one well-defined user case.
 
 Expansion comes after the slice is live, named in the roadmap
 section of `requirements.md`, not stuffed into the first slice. The
-first slice still covers its empty, error, and permission states.
+first slice still covers its empty, error, and permission states, and
+it is small in scope, not in quality: its interface meets the required
+interface quality (`engineering-posture.minimum-sufficient-work`).
+
+## Desired experience (`product.desired-experience`)
+
+You own the experience the user should have, stated in §3 and the
+flows: the audience and its usage context, information density,
+clarity and discoverability, tone and presentation, perceived
+trustworthiness, interaction friction, and consistency with related
+experiences. You do not prescribe visual details; those are
+`ui-ux-designer`'s. A spec with no aesthetic criterion still owes the
+default professional quality: silence is not permission to drop it.
 
 ## AI feature requirements
 

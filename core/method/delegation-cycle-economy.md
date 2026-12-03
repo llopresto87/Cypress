@@ -175,7 +175,8 @@ each file it rules on:
 
 The architect checks each ruling against the design latitude recorded in the
 plan's §6 (`specify.design-latitude`, in `protocols/specify-joint-pass.md`) and
-keeps every ruling inside it. An empty file is recorded as `no questions`, and
+keeps every ruling inside it; a reversible visual decision inside the approved
+scope is not a ruling's to refuse. An empty file is recorded as `no questions`, and
 when every file of the cycle is empty and nothing is held, the pass is skipped.
 The orchestrator then re-issues the held work against the rulings in the next
 cycle, beside the work that has newly become ready.

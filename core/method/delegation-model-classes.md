@@ -143,6 +143,13 @@ medium-hard or hard → high; a `first` review of trust-claimed files reads
 | docs-librarian | `grow-close-out`: the close-out that ends a grow or a graft | high |
 | product | `ruling`: one product ruling | low |
 | product | `spec`: spec §3 and §9 | medium |
+| ui-ux-designer | `visual-original`: an original visual design with no adequate established direction, or a substantial redesign | high |
+
+Interface design effort follows design uncertainty, creative responsibility and
+consequence, never the number of files (the owner's decision of 2026-12-03, a
+policy change not yet measured). The `visual-original` row carries it; every
+other designer spawn keeps the definition default, `medium`, and the caps and
+the earlier owner decisions above are untouched.
 
 The model class of each role and kind, beside it, is the role's `model:` until a measured trial moves a row, and the owner with it; `brief.py --kind` prints `model: <class>` and adds a `Model:` line only for a row unlike the role's `model:`.
 
@@ -168,6 +175,7 @@ The model class of each role and kind, beside it, is the role's `model:` until a
 | docs-librarian | `grow-close-out` | opus |
 | product | `ruling` | opus |
 | product | `spec` | opus |
+| ui-ux-designer | `visual-original` | opus |
 
 On a host with no per-spawn setting, a derived value unlike the definition's
 default adds `host applies: definition default <value>` to the logged line.

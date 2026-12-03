@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.27 (a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -266,10 +266,16 @@ creative, balanced, or as simple a feature implementation as possible. It reads
 the value from the request, its tone and what the work is trying to accomplish,
 the way it names a tier, and asks the owner at the start only when in doubt. The
 value is recorded in the plan with its source. Every later design step, press
-and ruling is held to it. Anything outside it is not built. It goes to the
-batch's question file, the ruling refuses it under `simple`, and only the owner
-can widen the scope. The owner then sees one joint specify-and-grill pass, in
-which each specialist writes its spec part and its plan part together.
+and ruling is held to it. The latitude bounds functional scope, architecture
+and structure: what the change does and what it adds. It does not bound the
+quality a required interface owes, so `simple` asks for the smallest solution,
+not a simplistic visual experience. Anything outside it is not built. It goes
+to the batch's question file, the ruling refuses it under `simple`, and only
+the owner can widen the scope. A reversible visual decision inside the approved
+scope is never refused as out of scope; it is a scope question only when it
+materially changes what `specify.design-latitude` lists. The owner then sees
+one joint specify-and-grill pass, in which each specialist writes its spec part
+and its plan part together.
 
 ### 3.4 Any agent opening a node that lists other nodes
 
@@ -1491,8 +1497,9 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
 - **When:** `cycle.py record-design N [N ...] --unit u --evidence REF
   [--challenge REF]` runs
 - **Then:** the record holds `design N <sha256> <evidence>` per increment, the
-  hash taken over the §9 row, the plan's §4, §6, §8 and §11 and the cited spec
-  contracts, and `challenge N <ref>` when one was given; the increments are
+  hash taken over the §9 row, the plan's §4, §6, §8 and §11, the cited spec
+  contracts and the bytes of each design leaf the row's optional `Visual
+  design:` line names, and `challenge N <ref>` when one was given; the increments are
   ready
 - **And:** a consequential design without `--challenge` is refused (exit 2)
   and writes nothing; an increment labelled medium-hard or hard, or citing a
@@ -1576,6 +1583,48 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   `review_revision`, `unit` and `increments`, which `record-review` checks
 - **And:** `--revision` with another role, without increments, or that is not
   40 or 64 hex is refused (exit 2)
+
+### Visual design (added 2026-12-03)
+
+The owner decided on 2026-12-03 that interface visual quality is no longer
+suppressed, and that a material change to the design leaf governing an
+increment's interface must not leave the implementation's assumptions silently
+stale. A §9 row may carry an optional `Visual design:` line naming one or more
+leaves under `docs/graph/design/` (`design/checkout.md`, or
+`docs/graph/design/checkout.md`), comma- or space-separated. Nothing requires
+the line, and no row is refused for omitting it.
+
+### Contract: CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** governed increments with recorded designs, one whose row names a
+  design leaf, and a second leaf no row names
+- **When:** the unnamed leaf changes, then the named one
+- **Then:** the unnamed leaf's change holds nothing; the named leaf's change
+  prints `held: increment N — design readiness: approved design is stale;
+  reconcile affected changes and record-design again` for the increment naming
+  it alone
+- **And:** `record-design` run again makes it ready
+
+### Contract: CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed row with no `Visual design:` line
+- **When:** `record-design` records it
+- **Then:** the digest is the one the 8.8.1 release recorded for the same row,
+  so no design recorded before the line existed goes stale on upgrade
+
+### Contract: CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed row whose `Visual design:` line names, bare or in
+  backticks, a missing leaf or a path that resolves outside
+  `docs/graph/design/` (`..`, an absolute path, a symlink out)
+- **When:** `record-design` runs for it, or the report reads it
+- **Then:** `record-design` exits 2 with `cycle: increment N: Visual design
+  <path>: no such file under docs/graph/design/` or `cycle: increment N: Visual
+  design <path> is outside docs/graph/design/`, the path named without its
+  backticks, and writes nothing; the report holds the increment with the same
+  reason
+- **And:** where `docs/graph/design/` is itself a symlink to a directory, a
+  leaf under it is a design leaf, recorded and not refused
 
 ### Reading scope and slicing by behavior (added 2026-12-01)
 
@@ -1685,7 +1734,16 @@ Global posture is the plan's §4; only what binds these checks is listed.
 |---|---|---|
 | `creative` | the design may propose new structure, concepts or scope, each surfaced as a decision | the press checks each proposal is recorded as a decision the owner can refuse |
 | `balanced` | new structure where the change needs it; no new concepts the goal did not ask for | the press checks every new concept traces to the goal |
-| `simple` | the smallest design that meets the goal; no new gates, kinds, agents or renamed concepts; when unsure whether something is in scope, it is not | the press and every ruling refuse anything outside the adopted scope and send it to the question file |
+| `simple` | the smallest functional scope, architecture and structure that meet the goal; no new gates, kinds, agents or renamed concepts; when unsure whether a function or structure is in scope, it is not | the press and every ruling refuse a functional, architectural or structural addition outside the adopted scope and send it to the question file; neither refuses a reversible visual decision inside that scope |
+
+The latitude bounds functional scope, architecture and structural expansion
+only, never the quality a required interface owes
+(`engineering-posture.minimum-sufficient-work`): `simple` authorizes the
+smallest solution, not a simplistic visual experience. Inside the approved
+scope, reversible visual decisions belong to `ui-ux-designer` and, where the
+design leaves them open, to the implementer, with no owner approval, ADR or
+spec amendment. The home lists those decisions and the material changes that
+make a visual decision a scope question after all.
 
 Classified by the session the way it classifies a tier, from the request, its
 tone and what the work is trying to accomplish, and stated with the reason in
@@ -2109,7 +2167,7 @@ for `DELEGATION_SPLIT_INTO_SIBLINGS`; they are not repeated here.
 | `delegation.mutation-at-end` | `core/method/mutation-economy.md` | one mutation pass per spec; the mandatory classes; survivors classified |
 | `delegation.question-file` | `core/method/delegation-cycle-economy.md` | the shared question file and the batch ruling pass |
 | `delegation.ruling-amendment` | `core/method/delegation-cycle-economy.md` | the architect writes its own amendment, within limits |
-| `specify.design-latitude` | `protocols/specify-joint-pass.md` | the design-latitude guard |
+| `specify.design-latitude` | `protocols/specify-joint-pass.md` | the design-latitude guard over functional scope and structure, not interface quality |
 | `specify.joint-pass` | `protocols/specify-joint-pass.md` | the joint specify and grill pass |
 | `engineering-posture.no-write-inspection` | `core/method/host-parity.md` | inspection never writes; a loop re-checks what a failure protected |
 | `context-router.menu` | `skills/context-router/SKILL.md` | the menu rule |
@@ -2984,6 +3042,9 @@ who judges it.)
 - [ ] **AC-16.** The joint-pass leaf classifies the design latitude before
       spec §3 and asks the owner only when the request leaves it in doubt, and
       the press and the ruling pass say they check against the recorded value.
+      It says the latitude bounds functional scope, architecture and structure,
+      not the quality a required interface owes, and that no press or ruling
+      refuses a reversible visual decision inside the approved scope.
       It describes the joint pass (§6 table) as one pass in which each
       specialist writes its spec part and its plan part, and
       `grill.flow` and `specify.flow` point at it.
@@ -3188,6 +3249,16 @@ who judges it.)
       Contracts: maps to CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT,
       SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED
 
+### Visual design (added 2026-12-03)
+
+- [x] **AC-38.** A change to a design leaf a governed row names holds that
+      increment until its design is recorded again, a leaf no row names holds
+      nothing, a row without the line keeps the digest it had before, and a
+      named path that is not a file under `docs/graph/design/` is refused.
+      Contracts: maps to CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES,
+      CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN,
+      CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES
+
 ## 10. Test mapping
 
 (Owned by `tester`. Drafted 2026-09-26 by `tester` before any case existed,
@@ -3334,6 +3405,9 @@ gives.
 | CYCLE_DRIVER_RECORDS_REVIEW_OUTCOMES | X971 `record-review` writes the review line of a logged review brief and the report counts first passes; another revision is refused with its line; killed a mutant without the log check | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_REOPENS_A_RECURRING_CAUSE | X972 a cause at a second revision holds the increment and `record-design` refuses without `--resolution`; a cause on an accepted review is malformed; killed a mutant that ignores recurrence | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_NAMES_WHAT_THE_RATIOS_LEAVE_OUT | X975 landed GREEN increments with no reviewer outcome are named, blocking passes counted per increment, a cause first named after a fix flagged and a recurring one not; killed four mutants (no unrecorded line, RED rows listed, accepted passes counted, a recurring cause flagged) | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES | X977 an unnamed leaf's change holds nothing, a named leaf's change holds its increment alone, and record-design clears it; owed because a stale interface assumption reaches the implementer silently and no other check reads the leaf; seen red first; killed a mutant that hashes every leaf | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN | X976 a row without the line records the 8.8.1 digest (a literal taken with that release's `cycle.py`); owed because a moved digest would hold every governed increment of every upgraded plant; killed a mutant that always appends the leaf marker | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES | X978 a missing leaf (bare and backticked), a `..` path and an absolute path to an existing spec, and a symlink out are refused naming increment and path, writing nothing; a leaf under a symlinked `docs/graph/design/` is recorded (the backticked and symlinked-directory cases seen red first, 2026-12-03); owed because a path out of the design leaves would silently fingerprint an unrelated file; seen red first; killed a mutant without the containment check | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT | X973 a held increment refuses the implementer brief; a ready one carries its design basis at medium; a brief naming no increment composes; killed a mutant that governs nothing | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_RECORDS_THE_REVIEWED_REVISION | X974 the review brief logs revision, unit and increments; another role and a malformed revision are refused; killed a mutant that logs no revision | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_SEPARATES_READING_FROM_WRITING | (none) the `BRIEF_SEPARATES_READING_FROM_WRITING` rows of seed-lint's `TEXT_RULES`; red id: `BRIEF_SEPARATES_READING_FROM_WRITING: core/method/delegation-briefs.md does not hold 'The write list bounds edits, not understanding'`; seen red first | tests/seed-lint.py | real-tree | green |
@@ -4087,3 +4161,54 @@ kept outside the seed.
   review covers, counts blocking passes per increment and flags a cause first
   named after a fix. AC-36, AC-37 and their §10 rows. No existing contract
   changed; the report gains lines and drops none.
+- 2026-12-03 — version 0.28, by the owner's decision of 2026-12-03 that
+  interface visual quality is no longer suppressed. Added the "Visual design"
+  block of §4 (CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES,
+  CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN,
+  CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES; X976 to
+  X978, each killing its own mutant), AC-38 and their §10 rows, and amended
+  CYCLE_DRIVER_RECORDS_DESIGN_READINESS: the design hash also takes the bytes
+  of the leaves a row's optional `Visual design:` line names, and a row without
+  it hashes as before. The brief's design basis line names those leaves after
+  the hash (presentation, inspected; no test). The ui-ux-designer kind
+  `visual-original` (high) is a row of `delegation.effort`'s table, which
+  BRIEF_DERIVES_THE_SPAWN_EFFORT already reads; that contract is unchanged, and
+  X517's golden hashes gain the row's line.
+- 2026-12-03 — version 0.29, the latitude's reach, by the owner's decision of
+  2026-12-03 (ADR-0036) that design latitude bounds functional scope,
+  architecture and structural expansion only. Still `active`; no contract,
+  Check line or §10 row changed. Before this entry the spec stated the rule
+  without a bound on what it reached: §6 "Design latitude" gave the `simple`
+  row alone, "the smallest design that meets the goal; no new gates, kinds,
+  agents or renamed concepts; when unsure whether something is in scope, it is
+  not", held by "the press and every ruling refuse anything outside the adopted
+  scope and send it to the question file"; §3.3 said "Anything outside it is not
+  built. It goes to the batch's question file, the ruling refuses it under
+  `simple`, and only the owner can widen the scope"; and nothing said the scope
+  was functional, so a ruling could refuse typography, layout or color under
+  `simple`. Now §3.3 and §6 "Design latitude" say, as
+  `protocols/specify-joint-pass.md` does, that the latitude bounds functional
+  scope, architecture and structure and never the quality a required interface
+  owes; that `simple` authorizes the smallest solution, not a simplistic visual
+  experience; and that no press or ruling refuses a reversible visual decision
+  inside the approved scope, which is a scope question only when it materially
+  changes what the home lists. The three values and the table's shape are
+  unchanged; the `simple` row is reworded in place, here and in the home, so
+  its own cells carry the bound: "the smallest functional scope, architecture
+  and structure that meet the goal; no new gates, kinds, agents or renamed
+  concepts; when unsure whether a function or structure is in scope, it is
+  not", held by "the press and every ruling refuse a functional, architectural
+  or structural addition outside the adopted scope and send it to the question
+  file; neither refuses a reversible visual decision inside that scope". AC-16 gains the same clause (detective, judged by the reviewer at
+  verify), and the adopted-rule-homes row for `specify.design-latitude` names
+  the bound.
+- 2026-12-03 — version 0.30, by `architect`, closing a review of the 0.28
+  block. Still `active`. CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES
+  now says a `Visual design:` path may sit in backticks, as the plan template's
+  example does, and is named without them, and that a leaf under a
+  `docs/graph/design/` that is itself a symlink to a directory is recorded;
+  before, the backticked form was refused as outside the design leaves and the
+  symlinked directory stopped `record-design` with a traceback. X978 gains
+  both cases, seen red first, and the absolute-path and symlink-out cases the
+  contract already named; its §10 row says so. The digest of a row naming a
+  leaf in an ordinary `docs/graph/design/` is unchanged.

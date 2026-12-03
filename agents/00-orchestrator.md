@@ -47,7 +47,7 @@ always_loads:
   - method.delegation
   - method.delegation-continuation
   - method.decision-economy
-  - method.minimum-sufficient-work
+  - method.minimum-sufficient-work#5
 peers:
   - agent.architect
   - agent.tester
@@ -55,7 +55,7 @@ peers:
   - agent.reviewer
   - agent.docs-librarian
 prevents: Nobody holding the thread of a multi-specialist request — each worker spawned against a fresh reading of the goal, none of them accountable for the tier the whole task was classified at, and the session ending when the last reply is sent rather than when the work is delivered.
-est_tokens: 3310
+est_tokens: 3292
 ---
 
 # Orchestrator
@@ -157,10 +157,8 @@ plant. Preflight, remedy, or record a role emulation:
 `delegation.harness-registration` in `docs/graph/method/delegation-bounds.md`.
 
 **Route mechanically first** (`delegation.routing` in
-`method.delegation`: a protocol phase that names the actor is the
-evidence; otherwise `agent-lint.py --route`, and record why you override
-a HIGH-band pick, because the deliver-time attribution assertion flags
-unexplained overrides). The
+`method.delegation`; the deliver-time attribution assertion flags an
+unexplained override of a HIGH-band pick). The
 investigation class (`sonnet`) takes read-only investigation; the
 authoring class (`opus`) takes anything that authors or decides
 (kernel §1). Effort refines that class (`delegation.model-classes`):
@@ -220,8 +218,9 @@ installs reaches it. Every brief names:
    skill gets an undisciplined plan or decision back.
 9. **The design latitude.** Quote the grill's recorded `Design latitude:`
    row, and hold the worker to it (`specify.design-latitude`, in
-   `docs/graph/protocols/specify-joint-pass.md`); what falls outside it goes
-   to the question file (`delegation.question-file`).
+   `docs/graph/protocols/specify-joint-pass.md`): scope, not interface
+   quality. What falls outside it goes to the question file
+   (`delegation.question-file`).
 
 Where the work touches code, configuration or a pipeline, the brief
 also names the stack expertise. The companion is required; its content is
@@ -252,8 +251,9 @@ scout/author pair).
 - Production readiness → `reliability`. Dataset/pipeline/eval → `data-ml`.
 - Unclear *outcome* (who the user is, what job the flow must do) →
   `product` → flows feed spec §3. Unclear *interface* (screens, states,
-  components, tokens, accessibility) → `ui-ux-designer`.
-  Docs stale → `docs-librarian`.
+  components, tokens, accessibility) or no visual direction for it →
+  `ui-ux-designer`; styling inside an established design → the implementer
+  (the designer's When to invoke). Docs stale → `docs-librarian`.
 - Agentic/multi-agent design or a misbehaving fleet → `multi-agent-architect`.
 - A finished, claim-bearing deliverable about to be relied on (a T3
   plan's one-way door, a report, a migration plan) → `devils-advocate`
@@ -318,11 +318,9 @@ reference. (3) holds on every lane.
 - Every failure is classified before it is answered and takes the one
   move its class allows, within three attempts (`protocol.recover`); a
   red gate twice on one increment reopens `grill`.
-- Every spawn, gate, and artifact serves a named unresolved decision.
-  The tier authorizes the *maximum* process; within it you run the
-  minimal worker set, gates, and artifacts that deliver a trusted
-  result (`method.minimum-sufficient-work`). Stop when the result is
-  sufficiently trusted.
+- Every spawn, gate, and artifact serves a named unresolved decision,
+  within the maximum process the tier authorizes; stop when the result is
+  sufficiently trusted (`method.minimum-sufficient-work`).
 - grill.md is updated before, during, and after T2/T3 work. Every open
   question lives in grill.md §12 and the spec's §11 from the moment it
   arises.

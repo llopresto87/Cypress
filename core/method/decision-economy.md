@@ -60,9 +60,10 @@ Stop investigating, executing, validating, and explaining when the
 mandatory requirements are satisfied, the deliverable is complete, the
 critical assumptions are validated, and the remaining uncertainty
 cannot materially change the result: the next check would test a
-property already tested and the next revision would be cosmetic. Add a
-final review, summary, alternative, source, or agent only when it
-serves a named decision.
+property already tested and the next revision would be cosmetic (a
+required interface-quality defect is not:
+`method.minimum-sufficient-work`). Add a final review, summary,
+alternative, source, or agent only when it serves a named decision.
 
 Escalate (more retrieval, deeper reasoning, another worker, broader
 gates) only in service of a named unresolved decision: a material
@@ -92,7 +93,7 @@ by name. A reversal of an earlier instruction is a changed requirement:
 drop the old path cleanly and build the new one. A question with two
 readings gets the likelier one; if you cannot tell which, answer both
 in two lines and let the asker pick. Answer with the artifact that was
-asked for (the export itself, when an export was asked for).
+asked for.
 
 Make bounded assumptions rather than asking when the detail is
 low-consequence, a reasonable default exists, and the action stays

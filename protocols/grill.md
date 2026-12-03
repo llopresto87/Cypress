@@ -323,7 +323,8 @@ a revision pass it presses only what moved.
 
 **Design latitude.** Check every §6 decision and every §9 increment
 against the plan's `Design latitude:` row. What the latitude allows,
-and what the press does with anything outside it, is
+the reversible visual decisions it leaves to the designer and the
+implementer, and what the press does with anything outside it, is
 `specify.design-latitude` in `docs/graph/protocols/specify-joint-pass.md`.
 
 **Spec ↔ plan alignment.** Every contract in the spec's §4 appears in

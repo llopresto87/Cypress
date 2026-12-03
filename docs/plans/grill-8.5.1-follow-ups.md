@@ -74,6 +74,7 @@ no external dependency — the seed's code gains no library, and no §9 row depe
 | The route and status text travel as synthetic messages with `resume: false` | the prompt edit has no effect, a keyed entry sits in the system section, a synthetic message is appended history | SPEC-0003 `OPENCODE_PLUGIN_INJECTS_THE_CORES_TEXT_ONCE` | reversible | none | 2026-11-10 |
 | The guard refuses through the permission hook's `deny` and message | the reason reaches the model | SPEC-0003 `OPENCODE_SHELL_GUARD_REFUSES_WITH_THE_CORES_REASON` | reversible | none | 2026-11-10 |
 | The version is 8.4.0 | a behaviour change for existing opencode plants | `docs/skills/seed-release.md` | reversible | none | 2026-11-10 |
+| Interface quality is required completeness; design latitude bounds scope, not visual quality | the owner's decision of 2026-12-03 | ADR-0036; SPEC-0005 `CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES` | reversible | ADR-0036 | 2026-12-03 |
 
 ## 7. Options Considered
 | Option | Benefits | Costs | Risks | Outcome |
@@ -446,6 +447,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 28
 
+### Increment 30: Interface quality is required completeness, and a visual design joins the design fingerprint
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN, SPEC-0005/CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES, SPEC-0005/CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES
+- Files touched: `docs/decisions/adr-0036-interface-quality-is-required-completeness.md` (new), `docs/decisions/index.md`, `core/method/{minimum-sufficient-work,delegation,delegation-briefs,delegation-cycle-economy,delegation-model-classes}.md`, `agents/{00-orchestrator,02-implementer,03-reviewer,08-product,13-ui-ux-designer}.md`, `agents/_routes.golden.tsv`, `protocols/{grill,specify,specify-joint-pass}.md`, `templates/grill.template.md`, `templates/docs/design/README.md`, `tools/{cycle,brief}.py`, `tests/test-cycle.sh`, `tests/fixtures/brief-class/before.sha256`, `docs/specs/SPEC-0005-cycle-economy.md`, `manifest.json`, `README.md`, `DOCUMENTATION.md`, `documentation/{README,agents-reference,host-capability-matrix,protocols-reference}.md`
+- Tests to write (RED): X976 to X978 in `tests/test-cycle.sh`; X977 and X978 seen red first, X976 a guard that holds the digest the release before recorded; each killed a mutant of `cycle.py` (one that hashes every leaf, one that always appends the leaf marker, one without the containment check). All three pass
+- Behavior added: the owner decided on 2026-12-03 that interface quality is required completeness and that design latitude bounds functional scope, not visual quality (ADR-0036). The required result, its quality included, is fixed before the work is sized; reversible visual decisions inside the approved scope belong to the designer and, where the design leaves them open, to the implementer; the orchestrator routes a missing visual direction to `ui-ux-designer`, and an original design or substantial redesign spawns it at high effort (`--kind visual-original`), a policy change by owner decision, not yet measured. A §9 row's optional `Visual design:` line names the `docs/graph/design/` leaves that govern its interface; they join that increment's design fingerprint, so a changed leaf holds the increment until record-design runs again, a row without the line keeps the digest the release before recorded, and a path outside the design leaves is refused
+- Gate: `bash tests/test-cycle.sh`, `python3 tests/seed-lint.py`, `python3 templates/knowledge-graph/spec-lint.py --specs docs/specs --root . --uncovered-budget 1 --comment-only-budget 20`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 29
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -483,3 +495,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-30: increment 27 appended: the seed's own suite converted with the evidence-first conversion skill, by the owner's two confirmed lists, and the spec debt it found paid as eight back-written specs (SPEC-0012 to SPEC-0014, SPEC-0016 to SPEC-0018, SPEC-0023, SPEC-0026).
 - 2026-12-01: increment 28 appended: first-pass correctness (design readiness, implementer self-review, review outcomes, implementer effort for consequential work), by the owner's decision of 2026-12-01.
 - 2026-12-01: increment 29 appended: a worker's reading scope apart from its write list, slicing by coherent behavior, out-of-scope siblings recorded for their owner, and the review ratios naming what they leave out, by the owner's decision of 2026-12-01.
+- 2026-12-03: increment 30 appended: interface quality is required completeness, design latitude bounds scope and not visual quality (ADR-0036), the `visual-original` effort kind for `ui-ux-designer` (a policy change by owner decision, not yet measured), and a §9 row's optional `Visual design:` leaves joining its design fingerprint, by the owner's decision of 2026-12-03. Contracts covered: SPEC-0005 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN, CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES and CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES; files touched as listed in the increment. Gates run: `bash tests/test-cycle.sh` PASS (X976 to X978 OK), `grill-lint.py` on this plan PASS, `python3 tests/seed-lint.py` PASS. A §6 row records the decision against ADR-0036.

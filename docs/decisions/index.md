@@ -43,6 +43,7 @@ which is the installed *application* knowledge graph. ADR bodies use
 | [0033](adr-0033-opencode-first-class-on-opencode-2.md) | opencode is a first-class host and the seed targets OpenCode 2 only; supersedes ADR-0009's opencode row | accepted | 2026-11-10 | grill-8.4.0-opencode-2 | all |
 | [0034](adr-0034-a-test-is-owed-only-where-it-can-catch-something.md) | a test is owed only where it can catch something; the architect sets how each contract is checked; amends ADR-0023 in part | accepted | 2026-11-10 | grill-8.5.0-tester-surfaces | all |
 | [0035](adr-0035-evidence-authorizes-a-change.md) | evidence authorizes a change and the default is no new test; test-first where a test is owed; amends ADR-0034 in part | accepted | 2026-11-30 | owner instruction of 2026-11-30 | all |
+| [0036](adr-0036-interface-quality-is-required-completeness.md) | interface quality is required completeness; design latitude bounds scope, not visual quality | accepted | 2026-12-03 | owner instruction of 2026-12-03 | all |
 
 ADRs **0001–0003** were decided inline in the plan-of-record
 [`../plans/agent-routing-and-delegation.md`](../plans/agent-routing-and-delegation.md)

@@ -54,7 +54,7 @@ only the project's roster. The words are otherwise interchangeable.
 | `reliability`         | Deploy, observability, rollback, capacity, cost; infra from scratch. |
 | `data-ml`             | Datasets, pipelines, model selection, evaluation, synthetic data. |
 | `product`             | User outcome, UX, acceptance criteria, accessibility.             |
-| `ui-ux-designer`      | Interface/interaction design: flows, states, tokens, components, heuristics audits. |
+| `ui-ux-designer`      | Visual direction, interface/interaction design: flows, states, tokens, components, heuristics audits. |
 | `docs-librarian`      | `docs/graph/` health, fact ownership, wiki leaves, catalogs, close-out. |
 | `research-scout`      | Internet research; ingest libraries/specs into the wiki.          |
 | `devils-advocate`     | Hostile pass over a *finished* claim-bearing deliverable; refutes from primary sources. |

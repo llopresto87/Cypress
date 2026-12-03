@@ -740,7 +740,8 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
             if consequential and risk != "consequential":
                 raise ValueError(f"increment {n}: trust/concurrency work needs consequential design and an independent challenge")
             row = c.design[n]
-            out.append((n, risk, digest, basis, row["evidence"], row["challenge"]))
+            leaves = ", ".join(c.rel(p) for p in c.visual_design(n))
+            out.append((n, risk, digest, basis, row["evidence"], row["challenge"], leaves))
         return out, consequential or any(r[1] == "consequential" for r in out), trust
     except Exception as e:
         raise SystemExit(f"brief: design readiness refused: {e}") from None
@@ -905,8 +906,9 @@ def main() -> int:
         out += ["", f"Review the exact revision {a.revision}; record any later change as a new review, not this one."]
     if design:
         out += ["", "## Reconciled design basis (verify against actual paths before editing)", ""]
-        for n, risk, digest, basis, evidence, challenge in design:
-            out.append(f"- increment {n}: {risk}; design {digest}; {basis}; reconciled: {evidence}"
+        for n, risk, digest, basis, evidence, challenge, leaves in design:
+            out.append(f"- increment {n}: {risk}; design {digest}"
+                       + (f" (visual design: {leaves})" if leaves else "") + f"; {basis}; reconciled: {evidence}"
                        + (f"; independent challenge: {challenge}" if challenge else ""))
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     owed = evidence_owed(Path(a.plan), a.increments) if a.increments else []
@@ -933,7 +935,7 @@ def main() -> int:
     if a.revision:
         rec["review_revision"] = a.revision
     if design:
-        rec["design"] = {str(n): digest for n, _risk, digest, _basis, _evidence, _challenge in design}
+        rec["design"] = {str(n): digest for n, _risk, digest, *_ in design}
     if notice:
         rec["notice"] = notice
     if merged:

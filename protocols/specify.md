@@ -89,7 +89,7 @@ pass (`delegation.harness-registration`).
 |---|---|---|---|---|
 | 0 | the design-latitude classification (`specify.design-latitude`); identifier; §0 Metadata, §1 Summary, §2 Scope | orchestrator, in-session | brainstorm output or the clear goal | — |
 | 1 | §3 User-facing behavior | `product` | §2 | — |
-| 2 | §4 Contracts, §5 NFRs, §6 Data shapes, §7 Failure modes, §8 Examples | `architect` | §3 | — |
+| 2 | §4 Contracts, §5 NFRs, §6 Data shapes, §7 Failure modes, §8 Examples; the design leaf where consequential visual or interaction decisions are open (`specify.joint-pass`) | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
 | 3 | §9 Acceptance criteria | `product` — each criterion maps to §4 slugs | §4 | phase 4 |
 | 4 | §10 Test design; review of every §4 kind | `tester`, only when the bullet below owes one | §4, §7, §8 | phase 3 |
 | 5 | adversarial failure modes into §7, abuse cases into §5 | `security`, when the surface is sensitive | §4, §7 | phases 3–4 |
