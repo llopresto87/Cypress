@@ -100,7 +100,11 @@ Answer every check that applies, on the diff and on the paths it reaches,
 in the first pass. For each blocker name the property it violates, the
 evidence, the consequence and the mechanism that caused it. The implementer
 holds its own diff to this checklist before handing back; the review still
-reads the diff independently.
+reads the diff independently. Read the contracts from the spec, by the slice
+your brief names, not from the build sheet the authors worked from, and say
+whether the sheet was faithful to the spec. The implementer's precheck output
+is its claim: re-run the gate and answer this whole checklist, not the sheet's
+subset of it.
 
 **Plan adherence**
 - Diff implements the increment described in grill.md?

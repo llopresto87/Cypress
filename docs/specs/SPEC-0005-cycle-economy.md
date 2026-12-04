@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -1693,6 +1693,50 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   created or updated` with `- <path>: <what changed>` for each one under it (the
   session records excluded), or `- none`
 - **And:** a REF git cannot read is refused (exit 2)
+
+### Contract: CYCLE_DRIVER_RUNS_A_GATE_QUIETLY
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** §9 rows whose `Gate:` names commands in backticks: one that passes
+  with a test summary, one that collects no test, one that fails with an assertion
+  and an error, and one that names no command
+- **When:** `cycle.py gate N --unit U` runs for each
+- **Then:** a pass prints one line with the command, its exit and the counts it
+  reported; a run that collected no test fails (exit 1) and says so; a failure
+  prints each failing test as `assertion:` or `error:` and the path of the full
+  log under `plans/<unit>/gates/`; a row with no command is refused (exit 2)
+
+### Contract: CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed plan whose §0 carries `Build sheets: from 1`, a
+  consequential RED and a routine RED, each with its own GREEN
+- **When:** the report runs with no sheet, with the `--init` skeleton, with a
+  completed sheet and a recorded design, with a decision that names no §6 row or
+  ADR, and with the floor line removed
+- **Then:** each RED is held with `build sheet: no build sheet`, then for its open
+  decision, then is ready, then is held for the decision with no home; without the
+  floor nothing is owed; `sheet N` prints the projection (the slice command, the
+  change map, the evidence, the gate) and writes nothing, and `--init` refuses to
+  overwrite a sheet
+- **And:** a malformed floor line is refused, and the authored sheet's bytes join
+  the design fingerprint only where the sheet exists
+
+### Contract: CYCLE_DRIVER_PRECHECKS_A_HANDBACK
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a committed plant, a stray changed file and an authored sheet with an
+  acceptance item
+- **When:** `cycle.py precheck N --unit U` runs
+- **Then:** it prints the gate's line, a `scope:` line naming the changed file the
+  row does not name, and the sheet's acceptance items to answer in the handback
+
+### Contract: GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS
+- **Test file:** `tests/test-brief.sh`
+- **Given:** a plan with a design readiness floor
+- **When:** a tester, implementer, reviewer or security brief is composed without
+  `--increments`, with `--no-increment REASON`, as a tester `amend`, and with an
+  increment; then `--log --per-increment` runs with one ledger row
+- **Then:** the first is refused (exit 2) and the others compose; the per-increment
+  lines sum spawns, rework kinds and tokens by `unit increments`, and group the
+  briefs that name none
 
 ### Contract: BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT
 - **Test file:** `tests/test-cycle.sh`
@@ -3431,6 +3475,16 @@ who judges it.)
       TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS,
       BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT
 
+### Build sheets and rework (added 2026-12-04, plan 9.1)
+
+- [x] **AC-40.** A consequential or split increment is held until its build sheet
+      is complete, a gate runs in one quiet call that fails on nothing
+      collected, the author's precheck names out-of-scope files, and every
+      governed brief names its increments so cost and rework read per increment.
+      Contracts: maps to CYCLE_DRIVER_RUNS_A_GATE_QUIETLY,
+      CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET,
+      CYCLE_DRIVER_PRECHECKS_A_HANDBACK, GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS
+
 ## 10. Test mapping
 
 (Owned by `tester`. Drafted 2026-09-26 by `tester` before any case existed,
@@ -3590,6 +3644,10 @@ gives.
 | TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS | X954 a timestamped transcript stores its span and `--log` prints it as informational worker time; one without timestamps stores none; owed because a duration that is inferred would be a fabricated measurement | tests/test-brief.sh | fixture | green |
 | TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS | X957 a recheck over a claimed trust path prints no cheaper class and one off it prints the row's class; owed because the cheaper recheck row must never reach a trust-path review | tests/test-brief.sh | fixture | green |
 | BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT | X958 a changed graph file and an untracked source file land in their two lists with their slots, and an unknown ref is refused; owed because a list read from git is what replaces the hand-written one | tests/test-brief.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_RUNS_A_GATE_QUIETLY | X983 a pass with counts, nothing collected failing, failures classed as assertion or error with the log path, a row with no command refused; owed because a quiet gate that hid a failure or an empty run is a false green | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET | X984 no sheet, an open decision, a complete sheet, a decision with no home, no floor; owed because the hold is what makes the sheet exist before the code | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_PRECHECKS_A_HANDBACK | X985 gate line, out-of-scope file, acceptance items | tests/test-cycle.sh | integration (installed plant) | green |
+| GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS | X959 refusal, the two waivers, an increment brief, the per-increment sums | tests/test-brief.sh | fixture | green |
 | BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK | X955 an implementer brief for a unit with evidence carries the reuse step, one without evidence and a reviewer brief carry none; owed because the paragraph must not appear in briefs that never use it | tests/test-brief.sh | fixture | green |
 | BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT | X973 a held increment refuses the implementer brief; a ready one carries its design basis at medium; a brief naming no increment composes; killed a mutant that governs nothing | tests/test-cycle.sh | integration (installed plant) | green |
 | BRIEF_RECORDS_THE_REVIEWED_REVISION | X974 the review brief logs revision, unit and increments; another role and a malformed revision are refused; killed a mutant that logs no revision | tests/test-cycle.sh | integration (installed plant) | green |
@@ -4420,3 +4478,10 @@ kept outside the seed.
   (X958) reads the delivery's two file lists from git. The reviewer `recheck` class row
   moved to the investigation class by the owner's decision of 2026-12-04, which changes
   the one golden hash X517 holds for it.
+- 2026-12-04 — version 0.32, by the owner's approval of plan 9.1. Added
+  CYCLE_DRIVER_RUNS_A_GATE_QUIETLY (X983),
+  CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET (X984),
+  CYCLE_DRIVER_PRECHECKS_A_HANDBACK (X985) and
+  GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS (X959), AC-40 and their §10 rows.
+  CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN now proposes the merged spawn for a RED batch
+  that owes no tester.

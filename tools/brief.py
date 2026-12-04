@@ -911,6 +911,77 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
     return owed, hardest, cites
 
 
+def build_sheet_section(plan: Path, unit: str, increments: str, role: str) -> list[str]:
+    """The build sheet of each briefed increment, projected now (plan 9.1): the tester
+    and implementer get the projection and the authored part's path; the reviewer and
+    security get only the spec slice to read, so they judge from the spec itself and
+    not from the sheet both authors worked from. Advisory: an unreadable plan adds nothing."""
+    try:
+        cy = _load("cypress_cycle", "cycle.py")
+        c = cy.Cycle(plan, unit)
+        nums = [int(x) for x in increments.split(",") if x.strip() and int(x) in c.order]
+    except Exception:
+        return []
+    if not nums:
+        return []
+    if role in ("reviewer", "security"):
+        cmds = [line for n in nums for line in c.projection(n) if line.startswith("contracts: ")]
+        return ["", "## Read the contracts from the spec", "",
+                "Judge the change against the spec's own text, read by contract; the build sheet is the authors' "
+                "plan and is itself checked: say whether it was faithful to the spec.", ""] + [f"- {x}" for x in cmds]
+    out = ["", "## Build sheet (read it first)", ""]
+    for n in nums:
+        out += c.projection(n) + [""]
+    return out
+
+
+def plan_governed(plan: Path) -> bool:
+    """Whether the plan carries a design readiness floor (`Design readiness: from N`)."""
+    try:
+        return bool(re.search(r"^\s*-\s*Design readiness:\s*from\s+\d+", plan.read_text(encoding="utf-8"), re.M))
+    except OSError:
+        return False
+
+
+def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
+    """`--log --per-increment`: spawns, rework spawns and token sums by increment, from
+    the spawn log's `unit` and `increments` and the token ledger. A spawn naming
+    several increments is counted under their group, never split by a guess."""
+    ledger = token_ledger(plan)
+    held = {}
+    for line in ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else []:
+        try:
+            r = json.loads(line)
+            held[r["spawn_id"]] = r
+        except (ValueError, KeyError, TypeError):
+            continue
+    last = {r["spawn_id"]: r for r in rows if r.get("spawn_id") and not r.get("direct")}
+    groups: dict[str, dict] = {}
+    for sid, r in last.items():
+        key = (f"{r.get('unit')} {','.join(map(str, r.get('increments', [])))}"
+               if r.get("increments") else "no increment named")
+        g = groups.setdefault(key, {"spawns": 0, "rework": 0, "roles": {}, "tok": {k: 0 for k in COUNTS}, "unrec": 0})
+        g["spawns"] += 1
+        g["roles"][r["role"]] = g["roles"].get(r["role"], 0) + 1
+        if r.get("kind") in ("fix", "amend", "recheck", "recheck-wide"):
+            g["rework"] += 1
+        t = held.get(sid)
+        if not t:
+            g["unrec"] += 1
+            continue
+        for k in COUNTS:
+            if isinstance(t.get(k), int):
+                g["tok"][k] += t[k]
+    out = ["Per increment (from the spawn log and the token ledger):"]
+    for key, g in sorted(groups.items()):
+        roles = ", ".join(f"{k}×{v}" for k, v in sorted(g["roles"].items()))
+        t = g["tok"]
+        out.append(f"- {key}: {g['spawns']} spawn(s) ({roles}), rework {g['rework']}; input {t['input']}, "
+                   f"cache write {t['cache_write']}, cache read {t['cache_read']}, output {t['output']}"
+                   + (f"; {g['unrec']} spawn(s) with no ledger row" if g["unrec"] else ""))
+    return out
+
+
 def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: str,
                       alone: str, security_path: bool):
     """(approved rows, consequential, trust reasons), read from the cycle state
@@ -974,6 +1045,7 @@ def main() -> int:
     if "--log" in sys.argv[1:]:
         lp = argparse.ArgumentParser()
         lp.add_argument("--log", action="store_true")
+        lp.add_argument("--per-increment", action="store_true")
         lp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
         rows = read_log(Path(lp.parse_args().plan))
         last = {r["spawn_id"]: r for r in rows if r.get("spawn_id")}
@@ -985,6 +1057,8 @@ def main() -> int:
             print(f"brief: no spawns logged at {spawn_log(Path(lp.parse_args().plan))}", file=sys.stderr)
             return 1
         print("\n".join(metrics_lines(Path(lp.parse_args().plan), rows)))
+        if lp.parse_args().per_increment:
+            print("\n".join(per_increment_lines(Path(lp.parse_args().plan), rows)))
         owed = [r for i, r in enumerate(rows) if r.get("role") == "reviewer" and r.get("trust")
                 and not any(x.get("role") == "security" for x in rows[i + 1:])]
         unreviewed = [r for i, r in enumerate(rows) if r.get("direct")
@@ -1016,6 +1090,10 @@ def main() -> int:
     ap.add_argument("--increments", default="", help="the §9 increments of this batch, N[,N]; with --unit")
     ap.add_argument("--unit", default="", help="the unit of work, for the batch-size notice")
     ap.add_argument("--alone", default="", help="a security or concurrency GREEN batched alone: the reason")
+    ap.add_argument("--no-increment", default="",
+                    help="this brief belongs to no single increment of the governed plan: the reason")
+    ap.add_argument("--tester-reason", default="",
+                    help="why a tester spawn is briefed for increments that owe none (the merged path is the default)")
     ap.add_argument("--revision", default="", help="exact reviewed commit or tree fingerprint; post-implementation review")
     a = ap.parse_args()
     if a.revision and (a.role not in ("reviewer", "security") or not a.increments
@@ -1024,6 +1102,16 @@ def main() -> int:
         return 2
     if bool(a.increments) != bool(a.unit):
         print("brief: --increments and --unit go together", file=sys.stderr)
+        return 2
+    # In a plan with a readiness floor, an increment's work names its increments, so
+    # its cost, rework and review outcome can be read per increment (plan 9.1, WS8).
+    # Work that spans a cycle (a test amendment carrying rulings, a findings RED)
+    # or belongs to no increment says so.
+    if a.role in ("tester", "implementer", "reviewer", "security") and not a.increments \
+            and a.kind not in ("amend", "findings") and not a.no_increment.strip() and plan_governed(Path(a.plan)):
+        print("brief: this plan has a design readiness floor, so a tester, implementer, reviewer or security "
+              "brief names its --increments and --unit; give --no-increment REASON for work that spans none",
+              file=sys.stderr)
         return 2
     try:
         body = charter(a.role)
@@ -1092,9 +1180,12 @@ def main() -> int:
                 owed, cites = ["unread"], []
             if cites and not owed:
                 s = "s" if "," in a.increments else ""
-                print(f"brief: increment{s} {a.increments} {'are' if s else 'is'} in the low-risk band off trust "
-                      f"paths: one implementer spawn writes its test and code (--role implementer --kind merged; "
-                      f"tiers.execution-paths)", file=sys.stderr)
+                msg = (f"increment{s} {a.increments} {'are' if s else 'is'} in the low-risk band off trust "
+                       f"paths: one implementer spawn writes its test and code (--role implementer --kind merged; "
+                       f"tiers.execution-paths)")
+                if not a.tester_reason.strip():   # a separate tester here is a spawn no rule owes
+                    raise SystemExit(f"brief: {msg}; to brief a tester anyway, give --tester-reason")
+                print(f"brief: {msg}; tester briefed because: {a.tester_reason.strip()}", file=sys.stderr)
         if not a.effort:
             a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust)
         if consequential and a.role == "implementer":
@@ -1160,6 +1251,8 @@ def main() -> int:
                 "on this interpreter and platform, inside its freshness; then cite that result under `gates:`. "
                 "On `run`, run the gate. "
                 "A result you produced never stands in for a check that must be independent."]
+    if a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security"):
+        out += build_sheet_section(Path(a.plan), a.unit, a.increments, a.role)
     owed = evidence_owed(Path(a.plan), a.increments) if a.increments else []
     if owed:
         out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""] + owed

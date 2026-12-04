@@ -91,6 +91,13 @@ Hand oversized or under-specified work back for re-slicing.
 
 ## Load first
 
+Where the brief carries a build sheet (`specify.build-sheet`), read it before
+anything else: it names the contracts to slice, the files and line ranges to
+change, the callees, the shared values and their owners, and the decisions
+already taken. Open those ranges first and widen when the work needs more; a
+file you read that neither you nor a lane in the lane table has changed since
+stays read.
+
 Resolve context through `docs/graph/skills/context-router.md` before
 editing: from the graph router, load the node that owns the subsystem
 you're changing plus its `requires:` closure, and declare what you
@@ -245,8 +252,9 @@ several files, and that is correct, not scope creep.
 ## After GREEN
 
 1. Run the affected gates locally (formatter, linter, type checker,
-   tests for the touched modules at minimum). A gate that ran no
-   assertions is not a pass (`docs/graph/protocols/verify.md`).
+   tests for the touched modules at minimum): `python3 docs/graph/cycle.py
+   gate N --unit U` runs the row's gate in one call and prints its counts. A
+   gate that ran no assertions is not a pass (`docs/graph/protocols/verify.md`).
 2. **REFACTOR to integrate**, with the suite green. On a green-field
    addition this may be trivial; whenever you touched existing code it
    is required: remove the duplication your change created, delete the
@@ -264,7 +272,10 @@ several files, and that is correct, not scope creep.
    (`docs/graph/protocols/canonize.md`) writes wiki pages and the tool
    catalog, both from your handback.
 5. Review your final diff, and the paths it reaches, against
-   `reviewer.checklist`. Fix what you find inside your scope and re-run the
+   `reviewer.checklist`; `python3 docs/graph/cycle.py precheck N --unit U`
+   runs the gate, names every changed file the row does not, and lists the
+   sheet's acceptance items, which you answer in the handback with their
+   evidence. Fix what you find inside your scope and re-run the
    evidence the fix touches; a test, fixture or other file you may not write
    goes to its owner as a question. A fix set follows `protocol.recover`.
 6. Hand back with no red outside the batch's expected-red list

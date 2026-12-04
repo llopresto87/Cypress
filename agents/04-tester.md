@@ -98,7 +98,8 @@ pass wrote (`test-first.security-path`).
 
 Steps 1 to 4 in detail:
 
-1. Read the §10 tests the increment cites and their contracts
+1. Read the increment's build sheet first where the brief carries one,
+   then the §10 tests the increment cites and their contracts
    (`spec-lint.py --slice --refs SLUG`). The set was designed at
    specify. You may drop or merge a designed case that reads back a
    value or duplicates another; remove one of yours that catches nothing
@@ -118,6 +119,13 @@ Steps 1 to 4 in detail:
      the test survives refactoring.
    - Use real data shapes from the spec §6 and the project's
      fixtures in `docs/graph/data/` where applicable.
+   - **A shared value is asserted by its class in the build sheet**
+     (`specify.build-sheet`). A value the contract fixes is pinned in the
+     test from the spec's §8 cases: the spec is its owner and the test the
+     oracle. A value the contract leaves free is not asserted; the test
+     asserts the behavior it drives, so a later change to the value is not
+     a test amendment. A value is read from the code under test only to
+     iterate, never as the expected answer.
 3. Run the tests and confirm each fails for the right reason.
 4. Set each §10 row you wrote to `red`, its test as `file::name`.
 5. Hand back naming `implementer` for GREEN (`recommended_next`); the

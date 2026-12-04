@@ -10,6 +10,7 @@ owns:
   - specify.joint-pass
   - specify.design-latitude
   - specify.implementation-readiness
+  - specify.build-sheet
 requires:
 peers:
   - protocol.specify
@@ -138,7 +139,28 @@ leaf alone. Ticking an
 acceptance criterion, a run's result or a status change is progress, not a
 design change, and does not invalidate it. The fingerprint records that a
 judgment was made, not that it is right. No new gate, approval stage or test
-is owed by this rule.
+is owed by this rule, apart from the build sheet below, which a plan takes on
+with its own floor.
+
+**The build sheet** (`specify.build-sheet`). A plan whose §0 carries
+`Build sheets: from N` (a new plan carries `from 1`) owes, from N, a completed
+sheet for every consequential row and every RED whose GREEN goes to another
+worker; a routine or contained row owes none. The sheet makes the increment's
+design concrete before its test or code, so the tester and the implementer build
+from one reading instead of meeting at review. It stores only what is authored:
+the interfaces the spec or §6 fixes and the callees by path and range; each
+shared value with its owner and its class (fixed by the contract, so the test
+pins it from the spec's §8 cases, or free, so the test asserts the behavior it
+drives); a pointer to the §6 row or ADR that holds each decision, never the
+decision itself; the visual direction; and the reviewer checklist items that
+apply, written as checks. The contract text, the change map, the evidence and
+the gate are printed at brief time by `cycle.py sheet N --unit U` and never
+stored. The architect spawn before a cycle's REDs completes that cycle's sheets
+(`cycle.py sheet N --unit U --init` writes the skeleton), answering every open
+question in its home; an `open:` line, a missing section or a decision with no
+home in §6 or an ADR holds the increment. The authored part joins the
+design fingerprint. Questions found during implementation still go to the
+question file (`delegation.question-file`).
 
 ## Neighbours
 

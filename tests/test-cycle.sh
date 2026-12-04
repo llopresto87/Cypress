@@ -272,8 +272,9 @@ grep -qx 'resolved 1 review-1' "$P/$REC" && grep -qx 'resolution 1 shared state 
 rc=0; err="$(Bf d3 --role implementer --kind increment --increments 1 --unit u 2>&1 >"$T/d3.md")" || rc=$?
 [[ $rc -eq 0 ]] && grep -q '^effort: medium (consequential design; capped at medium)' <<<"$err" \
   && grep -q '^- increment 1: consequential; design [0-9a-f]\{64\}; the transition and its refusal path; reconciled: again; independent challenge: again$' "$T/d3.md" || x=1
-Bf d4 --role implementer --kind fix >/dev/null 2>&1 || x=1   # no increments: not plan work, not governed
-[[ $x == 0 ]] && ok "X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT: an implementer brief for a held increment is refused; a ready one carries its design basis at medium; a brief naming no increment is not governed" \
+Bf d4 --role implementer --kind fix --no-increment "a contained fix outside the plan" >/dev/null 2>&1 || x=1   # names none, says why: not governed
+rc=0; Bf d5 --role implementer --kind fix >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1   # silent about its increments: refused
+[[ $x == 0 ]] && ok "X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT: an implementer brief for a held increment is refused; a ready one carries its design basis at medium; a brief naming no increment, with its reason, is not governed, and without one is refused" \
   || bad "X973 BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT" "rc $rc; $err"
 
 # X974 BRIEF_RECORDS_THE_REVIEWED_REVISION
@@ -419,7 +420,8 @@ grep -q '^  direct execution: not eligible: the plant marks no trust path' <<<"$
 [[ ! -e "$P/$REC" ]] || x=1
 printf -- '---\nid: crosscut.vault\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: vault\nowns:\n  - vault.menu\nload_when:\n  - "app/vault/**"\nest_tokens: 100\n---\n\nVault.\n' > "$P/docs/graph/nodes/crosscut.vault.md"
 marked="$(C "$P" --unit u --next)"            # a plant that marks its trust paths, none of them touched
-grep -q '^next: spawn tester for increments 1,2,8 (kind red, label low); effort: low' <<<"$marked" || x=1
+grep -q '^next: spawn implementer for increments 1,2,8 (kind merged, label low) (no tester owed: one implementer writes the test, sees it fail, then the code); effort: low' <<<"$marked" || x=1
+grep -q -- '--role implementer --kind merged --label low --increments 1,2,8' <<<"$marked" || x=1
 grep -q '^  direct execution: candidate: one file (docs/guide.md), no spec contract, no trust claim' <<<"$marked" || x=1
 [[ $x == 0 ]] && ok "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN: --next names each ready batch's spawn with its parameters and the record command after it; the plain report is a prefix and nothing is written" \
   || bad "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN" "$nxt"
@@ -480,6 +482,83 @@ aff="$(cd "$P" && CYCLE_PACK_AFFINITY=1 "$PY" docs/graph/cycle.py --unit u | gre
 [[ "$aff" == *"increments 1, 8 (hardest low"* && "$aff" == *"increment 2 (hardest low"* ]] || x=1
 [[ $x == 0 ]] && ok "X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED: the default batch is the effort table's; the opt-in arm gives an increment citing another spec its own batch" \
   || bad "X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED" "$aff"
+
+# X983 CYCLE_DRIVER_RUNS_A_GATE_QUIETLY: `gate N` runs the commands of the row's
+# Gate: line, prints one line with the counts on a pass, fails a run that
+# collected no test, and on failure names each failing test as an error or an
+# assertion with the full log's path
+x=0; P="$T/p983"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+"$PY" - "$PL" <<'PY'
+import sys
+p = sys.argv[1]; b = open(p).read().split("### Increment ")
+b[1] = b[1].replace("- Phase: RED", "- Gate: `printf '%s\\n' '== 2 passed, 1 skipped in 0.1s =='`\n- Phase: RED", 1)
+b[2] = b[2].replace("- Phase: RED", "- Gate: `printf '%s\\n' '== no tests ran in 0.1s =='`\n- Phase: RED", 1)
+b[3] = b[3].replace("- Phase: GREEN", "- Gate: `printf '%s\\n' 'FAILED t.py::a - AssertionError: 1 != 2' 'ERROR t.py::b - ImportError: x' '== 1 failed, 1 error =='; exit 1`\n- Phase: GREEN", 1)
+open(p, "w").write("### Increment ".join(b))
+PY
+grep -q '^pass: .* exit 0; 2 passed, 1 skipped$' <<<"$(C "$P" gate 1 --unit u)" || x=1
+rc=0; o="$(C "$P" gate 2 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q 'no test was collected' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 3 --unit u)" || rc=$?
+[[ $rc -eq 1 ]] && grep -q '^  assertion: t.py::a' <<<"$o" && grep -q '^  error: t.py::b' <<<"$o" && grep -q '; log docs/graph/plans/u/gates/increment-3-1-' <<<"$o" || x=1
+rc=0; C "$P" gate 4 --unit u >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1          # no command in its Gate:
+[[ $x == 0 ]] && ok "X983 CYCLE_DRIVER_RUNS_A_GATE_QUIETLY: a pass is one line with its counts, nothing collected fails, a failure names each test as error or assertion with the log path" \
+  || bad "X983 CYCLE_DRIVER_RUNS_A_GATE_QUIETLY" "$o"
+
+# X984 CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET: from the plan's
+# `Build sheets:` floor, a consequential row or a RED whose GREEN goes to another
+# worker is held until its authored sheet exists with every section, no open
+# decision and every decision pointing at §6 or an ADR; a routine row with no
+# split, and every row of a plan without the line, owes none; `sheet N` prints
+# the projection and never writes it
+x=0; P="$T/p984"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+edit "$PL" "## 9. Implementation Plan" $'## 0. Metadata\n- Design readiness: from 1\n- Build sheets: from 1\n\n## 9. Implementation Plan'
+edit "$PL" "- Files touched: \`tests/test_alpha.sh\`" $'- Design: consequential — the transition and its refusal path\n- Files touched: `tests/test_alpha.sh`'
+edit "$PL" "- Files touched: \`tests/test_beta.sh\`" $'- Design: routine — existing behavior\n- Files touched: `tests/test_beta.sh`'
+mkdir -p "$P/docs/graph/specs"; cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
+C "$P" record-design 1 2 --unit u --evidence e --challenge c >/dev/null 2>&1 || true
+out="$(C "$P" --unit u)"
+grep -q '^held: increment 1 — design readiness: build sheet: no build sheet' <<<"$out" || x=1
+grep -q "^contracts: python3 docs/graph/spec-lint.py --slice --refs ALPHA" <<<"$(C "$P" sheet 1 --unit u)" || x=1
+[[ ! -e "$P/docs/graph/plans/u/build" ]] || x=1                                     # the projection writes nothing
+C "$P" sheet 1 --unit u --init >/dev/null || x=1
+grep -q '^held: increment 1 — design readiness: build sheet: the build sheet holds 1 open decision' <<<"$(C "$P" --unit u)" || x=1
+S="$P/docs/graph/plans/u/build/increment-1.md"
+"$PY" - "$S" <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p).read()
+t = re.sub(r"## Decisions\n.*?\n(?=## )", "## Decisions\n- refusal path owner → §6 row 2\n\n", t, flags=re.S)
+open(p, "w").write(t)
+PY
+C "$P" sheet 2 --unit u --init >/dev/null || x=1
+"$PY" - "$P/docs/graph/plans/u/build/increment-2.md" <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"## Decisions\n.*?\n(?=## )", "## Decisions\n- none\n\n", t, flags=re.S))
+PY
+C "$P" record-design 1 2 --unit u --evidence "sheet done" --challenge c >/dev/null || x=1
+! grep -q '^held: increment 1 ' <<<"$(C "$P" --unit u)" || x=1
+printf -- '- a choice with no home\n' >> "$S"
+"$PY" - "$S" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(t.replace("- refusal path owner → §6 row 2", "- refusal path owner → §6 row 2\n- retry budget chosen in the sheet", 1))
+PY
+grep -q 'has no home in §6 or an ADR' <<<"$(C "$P" --unit u)" || x=1
+edit "$PL" $'- Build sheets: from 1\n' ""                                                     # no floor: nothing owed
+! grep -q 'build sheet' <<<"$(C "$P" --unit u)" || x=1
+[[ $x == 0 ]] && ok "X984 CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET: from the floor a consequential or split row is held until its authored sheet is complete and every decision has a home; the projection writes nothing; without the floor nothing is owed" \
+  || bad "X984 CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET" "$(C "$P" --unit u 2>&1 | grep -E 'held|ready')"
+
+# X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: `precheck N` runs the gate, names each
+# changed file the row does not name, and lists the sheet's acceptance items as
+# questions for the handback
+x=0; P="$T/p985"; cp -R "$T/p983" "$P"; G "$P" add -A; G "$P" commit -qm base
+echo x > "$P/stray.txt"
+mkdir -p "$P/docs/graph/plans/u/build"; printf '# s\n## Interfaces\n- none\n## Shared values\n- none\n## Decisions\n- none\n## Acceptance\n- the refusal path is tested\n' > "$P/docs/graph/plans/u/build/increment-1.md"
+o="$(C "$P" precheck 1 --unit u)"
+grep -q '^pass: ' <<<"$o" && grep -q '^scope: 1 changed file(s) outside the row.s files.*stray.txt' <<<"$o" && grep -q '^  - the refusal path is tested$' <<<"$o" || x=1
+[[ $x == 0 ]] && ok "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: the gate, the changed files the row does not name, and the sheet's acceptance items in one call" \
+  || bad "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK" "$o"
 
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so
