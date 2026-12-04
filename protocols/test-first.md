@@ -68,10 +68,11 @@ If any of these is missing, back up to the protocol that produces it
 
 **The T2 contained lane substitutes, it does not waive.** A contained
 change has no spec over its surface, so the first two conditions are
-met differently: the *defect and its reproduction* stand in for the
-contract text, and a grill.md entry line stands in for the §9 increment
-row. Everything below this point (the evidence the change owes, the
-reproduction seen failing before the fix, REFACTOR, the independent
+met differently: the *defect and its reproduction* (for a change that is
+no defect, the state, the target and a check seen telling them apart) stand
+in for the contract text, and a grill.md entry line stands in for the §9
+increment row. Everything below this point (the evidence the change owes, a
+defect's reproduction seen failing before the fix, REFACTOR, the independent
 REVIEW) applies unchanged. The lane buys its way out of `specify` and the
 grill pass, never out of the evidence (`tiers.contained-lane`).
 

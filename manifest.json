@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "name": "cypress",
   "fullName": "Contextual Yield Protocol for Routed Expert Seed Systems",
-  "version": "9.0.0",
+  "version": "9.0.1",
   "supersedes": "general_expert_prompts@1.0.0",
   "created": "2026-05-23",
   "description": "CYPRESS (Contextual Yield Protocol for Routed Expert Seed Systems) — a project-agnostic multi-agent seed for single- or multi-repository programs. It is a pure graph system: the entire method surface — protocols, skills, agent charters, method/posture nodes, and template artifacts — installs into the plant's unified docs/graph/ as seed-owned routable nodes (origin: seed), activated progressively by the router; the always-loaded kernel is a small bootstrap (identity, tiers, rule anchors, boundaries), and tool directories hold only harness projections (agents, skills). Its tool-neutral INSTALL_PROMPT.md keeps user chat in orchestration/planning, dispatches investigation-class read-only scouts and authoring-class authors/reviewers, and grows the graph while leaving the application unbuilt and Git state unpublished.",
   "principles": [
-    "Risk-proportional tiers: every task is classified T0 (question) / T1 (trivial non-behavioral edit, in-session) / T2 (contained change, minimal workers — reached either by an active spec contract, the covered lane, or by being small, local and reversible with no spec over it, the contained lane, where a reproduction seen failing and a recorded why are the proportional authorization) / T3 (spec-bearing work, full funnel) before acting; process depth follows the tier, misclassifying down is the violation, escalating up is normal.",
+    "Risk-proportional tiers: every task is classified T0 (question) / T1 (trivial non-behavioral edit, in-session) / T2 (contained change, minimal workers — reached either by an active spec contract, the covered lane, or by being small, local and reversible with no spec over it, the contained lane, where the evidence for the change (a reproduction seen failing for a defect; the state, the target and a check for a change that is no defect) and a recorded why are the proportional authorization) / T3 (spec-bearing work, full funnel) before acting; process depth follows the tier, misclassifying down is the violation, escalating up is normal.",
     "Spec-driven: every non-trivial behavior has an executable spec in docs/graph/specs/, written before the code; a T2 contained change is pinned by its reproduction and why-record instead.",
     "Evidence-first, test-first where a test is owed: evidence authorizes production code (an existing check, a declared run or review, or a new test that fails first, RED-GREEN-REFACTOR-COMMIT); the default is no new test.",
     "Unified graph: All maintained knowledge lives below docs/graph/ — project facts and the method surface (protocol/skill/agent/method nodes, origin: seed). The router (graph-lint.py --plan) routes each task, Tier 1 (index.md) is the fallback map, Tier 2 owns facts (machinery included), Tier 3 provides source-backed depth and template artifacts. Load minimally; declare what you skip; connect every leaf; one home per fact. The kernel is a bootstrap: of how to work, only identity, tiers, the eight rule anchors and the boundaries are always loaded.",
@@ -28,7 +28,7 @@
     "core/method/delegation-model-classes.md": "method.delegation-model-classes node — the class and reasoning effort each step runs on, and the plant's model map (docs/graph/models.md, delegation.model-map) that names the model each host runs per class and effort. Installed to docs/graph/method/.",
     "core/method/delegation-light-variants.md": "method.delegation-light-variants node — a low-budget variant of a specialist for small mechanical work, and when it escalates. Installed to docs/graph/method/.",
     "core/method/delegation-cycle-economy.md": "method.delegation-cycle-economy node — effort-sized batches, GREEN self-test, tip cadence, the question file and ruling pass. Installed to docs/graph/method/.",
-    "core/method/delegation-briefs.md": "method.delegation-briefs node — what every brief carries across the spawn boundary, and that every worker runs its own route. Installed to docs/graph/method/.",
+    "core/method/delegation-briefs.md": "method.delegation-briefs node — what every brief carries across the spawn boundary, the route the brief composer computes once, and that every worker owns its route. Installed to docs/graph/method/.",
     "core/method/delegation-sequencing.md": "method.delegation-sequencing node — spawn order by dependency, RED waves ahead of GREEN (delegation.waves), and one writer per file set. Installed to docs/graph/method/.",
     "core/method/delegation-bounds.md": "method.delegation-bounds node — spawn allowlists and depth, host registration, the turn, and the spawn trace. Installed to docs/graph/method/.",
     "core/method/delegation-wave-integrity.md": "method.delegation-wave-integrity node — the written lane table, a hash baseline diffed after a wave, and worker output written as it goes so an interruption loses nothing. Installed to docs/graph/method/.",
@@ -223,7 +223,7 @@
     {
       "file": "protocols/canonize.md",
       "name": "canonize",
-      "role": "The single end-of-task close-out spawn (kernel §3.7 + §3.8): one docs-librarian brief persists knowledge of interest into the graph, files the session record, and catalogs durable tools in docs/graph/tools. T0/T1 tasks satisfy it with a one-line self-record in the compact delivery."
+      "role": "The end-of-task close-out (kernel §3.7 + §3.8), at the depth five mechanical probes give: where the work needs a specialist, one docs-librarian brief persists knowledge of interest into the graph, files the session record, and catalogs durable tools in docs/graph/tools. T0/T1 tasks satisfy it with a one-line self-record in the compact delivery."
     },
     {
       "file": "protocols/deliver.md",

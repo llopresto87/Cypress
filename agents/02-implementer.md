@@ -70,8 +70,9 @@ contracts, and dependencies are decided upstream of you.
   Removing a test); a defect's reproduction stays. The reviewer stays independent.
 - **Contained-lane handback.** Hand back the defect, its cause, the fix,
   and the evidence that pins it (the reproduction seen failing then
-  passing: an existing check, the recorded run, or the test where one was
-  owed) (`test-first.proportionate-checks`):
+  passing, or for a change that is no defect the state, the target and the
+  check seen telling them apart: an existing check, the recorded run, or the
+  test where one was owed) (`test-first.proportionate-checks`):
   it feeds the close-out's why-record (`tiers.contained-lane`). When a
   contained change would widen past one surface, into a new dependency,
   or into an interface or format, hand back and say the tier moved; the

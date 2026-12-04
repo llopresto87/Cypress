@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 9.0.0
+- Version documented: 9.0.1
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -20,8 +20,10 @@
 > This master guide is the overview; those files are the reference.
 > Feature guides: [`source-index.md`](documentation/source-index.md) (the
 > source index) and [`corpus-placement.md`](documentation/corpus-placement.md)
-> (placing corpus pages); [`whats-new-8.md`](documentation/whats-new-8.md)
-> lists what 8.0, 8.1 and 8.2 added, with a link to each guide.
+> (placing corpus pages); [`whats-new-9.md`](documentation/whats-new-9.md)
+> lists what 9.0 changed in how work is carried out, and
+> [`whats-new-8.md`](documentation/whats-new-8.md) what 8.0, 8.1 and 8.2 added,
+> with a link to each guide.
 
 ## Table of contents
 
@@ -220,7 +222,7 @@ What it buys and what it never buys:
 
 | Still owed | Waived |
 |------------|--------|
-| A reproduction seen failing before the fix and passing after — §3.4 in full | The spec document, its §0 sign-offs, the `specify` pass |
+| The evidence for the change: for a defect, a reproduction seen failing before the fix and passing after (§3.4 in full); for a change that is no defect, the state read, the target and a check seen telling them apart | The spec document, its §0 sign-offs, the `specify` pass |
 | The **why-record** at close-out: defect → cause → fix → the evidence that pins it, as a short ADR when a real choice was made, otherwise a `changelog.md` entry | The grill refutation spawn, the architect pass, the devil's-advocate pass |
 | A `grill.md` line on entry, so the plan-of-record still records what happened | The full `grill` pass |
 | The independent reviewer audit, and the gates the blast radius earns | Nothing — gate depth follows radius, never the lane |
@@ -489,9 +491,11 @@ write one (it joins only the project's roster).
   mechanize it stays unwired until a plant's deliveries carry the attribution
   lines (`protocols/deliver.md`). A tier-down misclassification is therefore caught by
   a reader, not refused by a gate.
-- Token accounting is a record, not a budget: `brief.py --tokens <spawn_id>`
-  appends a spawn's host-reported token counts, or `not recorded` with its
-  reason, to `docs/graph/plans/tokens.jsonl`. `brief.py --log` sums them into
+- Token accounting is a record, not a budget: `brief.py --tokens-all <transcript
+  dir>` appends every spawn's host-reported token counts (and its worker time,
+  where the host stamps its records) in one call, and `brief.py --tokens
+  <spawn_id>` one spawn's; a count the host does not report stays `not
+  recorded`, in `docs/graph/plans/tokens.jsonl`. `brief.py --log` sums them into
   the delivery's optional Tokens line and prints the countable Session metrics
   lines (`protocols/deliver.md`).
 
@@ -542,6 +546,14 @@ because a worker starts clean and sees no session-start output: a fact the
 graph states is settled, and facts about code are current only where the brief
 carries a code-anchor line saying no code changed.
 
+Where `brief.py` could run the router for the brief's exact task line and role,
+it adds a third block, ROUTE: the nodes to load and a fingerprint that binds
+them to the task line, the role and the state of the graph. The worker checks
+the fingerprint with `brief.py --route-check`, which runs no router, loads those
+nodes whole, and routes itself when the check fails or its work reaches past
+the route. A router that cannot run, or that answers with a caveat, leaves the
+block out, and the worker routes itself as before.
+
 ### 6.7 What a "turn" is
 
 A worker hands back exactly once per [turn](#term-turn) (never per tool call),
@@ -559,7 +571,7 @@ eight sibling leaves. Open the one that answers the question in hand.
 | [`delegation-model-classes.md`](core/method/delegation-model-classes.md) | the model class and reasoning effort each step kind runs on, the model map (`delegation.model-map`), the `effort:` key, and the model class per role and task kind |
 | [`delegation-light-variants.md`](core/method/delegation-light-variants.md) | a low-budget variant of a specialist for small mechanical work, and when it escalates to the full agent |
 | [`delegation-cycle-economy.md`](core/method/delegation-cycle-economy.md) | one step per spawn, effort labels and batch sizes, GREEN running its own tests, the tip cadence, the question file and the ruling pass |
-| [`delegation-briefs.md`](core/method/delegation-briefs.md) | what every brief carries across the spawn boundary, and that every worker runs its own route |
+| [`delegation-briefs.md`](core/method/delegation-briefs.md) | what every brief carries across the spawn boundary, the route the brief composer computes once, and that every worker owns its route |
 | [`delegation-sequencing.md`](core/method/delegation-sequencing.md) | spawn order by dependency, RED waves ahead of GREEN, and one writer per file set |
 | [`delegation-wave-integrity.md`](core/method/delegation-wave-integrity.md) | a parallel wave run as one passage: the table of each worker's write set, the wave baseline, and output that survives an interrupted spawn |
 | [`delegation-continuation.md`](core/method/delegation-continuation.md) | when to resume an agent that already handed back and when to brief a fresh one, a usage limit included |
@@ -590,6 +602,16 @@ allows, and `--alone <reason>` records a GREEN batched alone on purpose. The
 notice never refuses a brief.
 
 #### The cycle driver reads the cycle's state
+
+`cycle.py --next` adds, for each ready batch, the spawn it authorizes with every
+parameter a tool decides (role, kind, label, effort, model class, shared files
+and specs, evidence owed, the record command after the handback, the states the
+batch moves through, and whether the session could make the change itself), and
+names what stays the lead's judgment. `cycle.py evidence record|check` keeps the
+results of suite and gate runs, so a run is skipped only when its command, its
+environment and every file it reads are unchanged, the result is fresh, no
+failure or outside dependency was recorded on those inputs, and the check need
+not be independent of its author (`delegation.evidence-reuse`).
 
 `docs/graph/cycle.py --unit <unit>` prints the state of a build cycle in one
 read: ready batches, held increments with their condition, the expected-red
@@ -772,8 +794,10 @@ touched. Specs use stable section numbers (§1–§12) so
 agents and tooling can index into them. Code without a spec is in remediation
 mode; a spec without code is an unimplemented feature. The exception is T2's
 contained lane ([§4.1](#41-t2s-contained-lane)): a small, single-surface,
-reversible change with no spec over it carries its contract in a reproduction
-seen failing before the fix and its why in the close-out record, and enters `specify` only if it leaves
+reversible change with no spec over it carries its contract in its evidence (a
+reproduction seen failing before the fix, or for a change that is no defect the
+state, the target and a check seen telling them apart) and its why in the
+close-out record, and enters `specify` only if it leaves
 the lane.
 
 ### 7.2 Test-driven development (TDD)
@@ -2008,7 +2032,8 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-spec-before-code"></a>A spec is written before the code it covers | `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **judgment** for whether a behavior needed a spec first (the session); **soft** for a written spec's shape | No tool sees whether the spec came before the code | [specify protocol](protocols/specify.md) |
 | <a id="enf-test-before-code"></a>A change starts from its declared evidence, and a test, where one is owed, is written failing before the code it authorizes | `protocols/test-first.md`, `agents/02-implementer.md`, `core/method/tiers.md` | **judgment**: the session, the implementer, then the reviewer | No tool sees the order in which a test and its code were written, or whether a declared run would show the change wrong. On the merged path one implementer writes both, and the order rests on the two runs its hand-back reports. The implementer's precondition is charter text | [test-first protocol](protocols/test-first.md) |
 | <a id="enf-verify-gates"></a>Gates sized to the change run before work is called done | `protocols/verify.md` | **soft** for each gate that is run; **judgment** for which gates run (the session, which takes `source-index.py affected-tests`, run once after GREEN, as the recommended floor of the focused tests) | A gate that was not run shows no red | [verify protocol](protocols/verify.md) |
-| <a id="enf-canonize"></a>Each T2 or T3 task ends with a close-out at the depth its probes give | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out spawn ran, or what it recorded | [canonize protocol](protocols/canonize.md) |
+| <a id="enf-direct-execution"></a>A file the session edits itself is off every known trust path and is followed by a review | `tools/brief.py` (`--direct`, `--log`), `core/method/delegation-light-variants.md` | **soft**: `--direct` refuses a file a trust marking claims, or a plant whose markings it cannot read; **detective**: `--log` blocks the delivery until a reviewer spawn follows the edit | Whether the change is mechanical is the session's judgment, and an edit never logged with `--direct` is seen only by the attribution assertion | [tiers](core/method/tiers.md) |
+| <a id="enf-canonize"></a>Each T2 or T3 task ends with a close-out at the depth its probes give | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out ran at the right depth, or what it recorded: the five probes are the session's own report | [canonize protocol](protocols/canonize.md) |
 | <a id="enf-attribution"></a>Each unit of delivered work names the specialist that produced it | `protocols/deliver.md`, `tools/brief.py` (the spawn log) | **detective**: the assertion runs at delivery, after the work | The top session runs the assertion on its own work. The `Stop` hook that could hold it is not wired, on purpose (ADR-0003) | [deliver protocol](protocols/deliver.md) |
 | <a id="enf-brief-block"></a>Each brief embeds the canonical graph-discipline text verbatim | `templates/prompts/graph-session-bootstrap.md`, `tests/seed-lint.py` | **soft** for byte identity in the seed's templates; **judgment** for a brief a session writes (the session) | Seed-lint compares the templates in the seed, never the briefs a session writes from them | [delegation node](core/method/delegation-briefs.md) |
 | <a id="enf-charter-duties"></a>An agent keeps the duties its charter states, such as the legal agent reasoning only from its corpus | `agents/*.md` | **soft**: a contract in the agent's prose | The model can depart from its charter, and nothing reads its output against it | [agents reference](documentation/agents-reference.md) |

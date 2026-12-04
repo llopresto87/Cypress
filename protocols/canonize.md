@@ -1,11 +1,11 @@
 ---
 name: canonize
-description: The single end-of-task close-out spawn. At the completion of every non-trivial task, spawn the docs-librarian once with a combined brief that (a) persists into docs/graph any knowledge of interest the work surfaced (b) catalogs in docs/graph/tools any durable tool it produced (the toolcraft doctrine, kernel §3.8, executes inside this same spawn — never a second one), (c) walks the open/hotfix status register item by item and moves — in frontmatter, with evidence — what this session actually moved, (d) records every decision that departs from a standard the graph owns as both an ADR entry and a standing `deviation.*` node, and (e) on a T2 contained-lane task writes the why-record the lane owes — one ADR or one changelog line carrying defect → cause → fix → pinning test. A task is not complete until all five are done or explicitly recorded empty. For Tier 0/1 tasks (kernel §0), the session self-records "nothing of interest / no tool" in the delivery instead of spawning. Runs before deliver signs off.
+description: The end-of-task close-out. At the completion of every non-trivial task, run five mechanical probes (canonize.depth); when they find work for a specialist, spawn the docs-librarian once with a combined brief that (a) persists into docs/graph any knowledge of interest the work surfaced (b) catalogs in docs/graph/tools any durable tool it produced (the toolcraft doctrine, kernel §3.8, executes inside this same spawn — never a second one), (c) walks the open/hotfix status register item by item and moves — in frontmatter, with evidence — what this session actually moved, (d) records every decision that departs from a standard the graph owns as both an ADR entry and a standing `deviation.*` node, and (e) on a T2 contained-lane task writes the why-record the lane owes — one ADR or one changelog line carrying defect → cause → fix → pinning test. A task is not complete until all five are done or explicitly recorded empty. For Tier 0/1 tasks (kernel §0), the session self-records "nothing of interest / no tool" in the delivery instead of spawning. Runs before deliver signs off.
 id: protocol.canonize
 tier: 2
 kind: protocol
 origin: seed
-title: canonize — the single close-out spawn that persists knowledge and catalogs tools
+title: canonize — the close-out that persists knowledge and catalogs tools, in one librarian spawn where the work needs one
 owns:
   - rule.canonize
   - canonize.depth

@@ -40,6 +40,8 @@ The install does not touch your application source, `.gitignore`, git history or
 
 The always-loaded figure leaves out the notes a session opens on demand, each worker it starts, the text the hooks add to each prompt, and the one-time pass that builds the graph. The [host capability matrix](documentation/host-capability-matrix.md) gives the figure for each other harness. No money figure exists.
 
+9.0 removes repeated work from routine tasks: a route computed once, a librarian only when there is something to file, a check not rerun on unchanged inputs. None of those savings has been measured yet. `brief.py --tokens-all` records what each worker of a run used, so a comparison can be made, and the trial design is in the [9.0 owner notes](docs/plans/owner-decisions-9.0.0-execution-economy.md).
+
 ## Try it
 
 ```sh
@@ -58,6 +60,8 @@ On a first install, a harness may need a fresh session before it can start the a
 CYPRESS is a written [workflow](DOCUMENTATION.md#term-workflow), not a program. The session reads which steps a task needs and in what order, carries them out itself, and hands the steps that need a clean context to subagents. A few hooks and linters check parts of the work; the rest is left to the model and to you.
 
 The steps are written down as [protocols](DOCUMENTATION.md#term-protocol), procedures a session follows in order, and the [protocols reference](documentation/protocols-reference.md) lists them. The method asks each task to be sorted into a risk [tier](DOCUMENTATION.md#term-tier) first, from a question (T0) to a change to architecture or contracts (T3), and the tier decides how much process the task gets. A T3 change gets a specification, evidence for each change with a failing test before the code where one is owed ([test-first development](DOCUMENTATION.md#term-test-first)), and review by separate workers.
+
+Routine work is meant to stay routine. A small change no specification covers takes a lighter path, authorized by the evidence that tells success from failure and a one-line record of why. The session makes deterministic steps and a one-file mechanical edit itself instead of starting a worker for them, and a separate reviewer still reads that edit. The close-out at the end of a task starts a librarian only when its checks find something to file. [What's new in 9.0](documentation/whats-new-9.md) lists these paths.
 
 Those workers are [specialists](DOCUMENTATION.md#term-specialist): roles such as `architect`, `tester` and `reviewer`, each defined in one file that names its tools and its model class. The [agents reference](documentation/agents-reference.md) lists all of them.
 
@@ -83,6 +87,7 @@ The method is written for the model to follow, and most of it is a request. For 
 - Routing each task before reading anything and working through a protocol are asked of the model. The [routing](DOCUMENTATION.md#term-routing) hook adds the route to each prompt and holds nothing ([protocol order](DOCUMENTATION.md#enf-protocol-order), [prompt pointer](DOCUMENTATION.md#enf-route-hook)).
 - The linters report a fault only when someone runs them, and the install adds no CI to your project ([graph lint](DOCUMENTATION.md#enf-graph-lint), [this repository's own checks](DOCUMENTATION.md#enf-seed-gate)).
 - The kernel's byte budget is checked only in this repository's own test run, and nothing re-measures the copy in your project ([kernel budget](DOCUMENTATION.md#enf-kernel-budget)).
+- Whether a change qualifies for the lighter paths (the session editing a file itself, a close-out with no librarian) is the session's judgment over checks a tool runs. A tool refuses the edit on a known trust path and blocks the delivery until a reviewer follows it ([direct execution](DOCUMENTATION.md#enf-direct-execution)); nothing refuses a close-out the session judged too lightly ([canonize](DOCUMENTATION.md#enf-canonize)).
 
 ### Not yet measured
 
@@ -91,6 +96,7 @@ The method is written for the model to follow, and most of it is a request. For 
 - Whether the method improves the quality of the work: not measured.
 - Whether owing a test only where it can catch something, with no new test as the default, changes the number of tests a project writes or the tokens it spends: not measured.
 - Whether a host keeps the kernel's text after it compacts a long session: not recorded.
+- What 9.0's lighter paths save in tokens and time, and whether quality holds: not measured.
 
 ## Where to go next
 
@@ -101,6 +107,7 @@ The method is written for the model to follow, and most of it is a request. For 
 - [Protocols reference](documentation/protocols-reference.md)
 - [Skills and templates reference](documentation/skills-and-templates-reference.md)
 - [Host capability matrix](documentation/host-capability-matrix.md)
+- [What's new in 9.0](documentation/whats-new-9.md)
 - [What's new in 8.0, 8.1 and 8.2](documentation/whats-new-8.md), with guides to the [source index](documentation/source-index.md) and to [placing corpus pages](documentation/corpus-placement.md)
 - [Decision index](docs/decisions/index.md)
 - [Install guide](INSTALL.md), including upgrade and removal

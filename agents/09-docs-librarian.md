@@ -23,7 +23,7 @@ id: agent.docs-librarian
 tier: 2
 kind: agent
 origin: seed
-title: docs-librarian — keeper of docs/graph/, one home per fact; the single close-out spawn
+title: docs-librarian — keeper of docs/graph/, one home per fact; the close-out spawn where the work needs one
 owns:
   - docs-librarian.charter
   - docs-librarian.close-out-flow
@@ -115,7 +115,7 @@ each page current at close-out.
 
 ## The close-out spawn (`canonize` + `toolcraft`, §3.7 + §3.8)
 
-You are the single end-of-task close-out: one spawn, one brief. What the
+You are the end-of-task close-out wherever `canonize.depth` calls for a specialist: one spawn, one brief. What the
 brief carries and the order you work it in are `canonize.close-out-flow`
 in `docs/graph/protocols/canonize.md`, the one home of the close-out's
 parts; run each part as that file states it, the session record, the
