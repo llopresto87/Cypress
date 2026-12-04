@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 8.9.0
+- Version documented: 9.0.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -159,7 +159,7 @@ full statement of each rule lives in (and only in) its owning node.
 | 3.4 | **test-first** | Evidence authorizes production code: an existing check, a declared run or review, or, only where one is owed, a new test that fails first (RED → GREEN → REFACTOR → COMMIT). The default is no new test. | `protocol.test-first` (`rule.test-first`) |
 | 3.5 | **verify**     | Gates proportional to blast radius run, and assert something, before "done"; a gate that did not run is recorded as absent. | `protocol.verify` (`rule.verify`) |
 | 3.6 | **deliver**    | Every session ends in a cold-pickup delivery with an attribution assertion over the spawn log (detective — §6.4). | `protocol.deliver` (`rule.deliver`) |
-| 3.7 | **canonize**   | Every T2/T3 task ends with one docs-librarian close-out spawn that persists what the work taught — or records "nothing of interest, because …". | `protocol.canonize` (`rule.canonize`) |
+| 3.7 | **canonize**   | Every T2/T3 task ends with a close-out that persists what the work taught, by one docs-librarian spawn where it needs one and mechanically where it does not — or records "nothing of interest, because …". | `protocol.canonize` (`rule.canonize`) |
 | 3.8 | **toolcraft**  | Recurring operations become durable, tested, cataloged tools; one-offs stay disposable. | `skill.toolcraft` (`rule.toolcraft`) |
 
 Each of these eight `rule.*` keys is required to live in exactly its mapped home;
@@ -192,8 +192,8 @@ proportionality, decided out loud before acting. Depth lives in
 | Tier | The task is… | Execution path |
 |------|--------------|----------------|
 | **T0** | a question — nothing changes | Resolve minimal nodes, read, answer with citations. No spawn. Compact delivery. |
-| **T1** | a trivial edit with **no** behavior, contract, or spec surface (typo, comment, formatting) | The session edits directly — the one in-session authoring exception. One focused gate. Compact delivery with a one-line canonize self-record. |
-| **T2** | a **contained change**, reached by either lane: *covered* — already authorized by an active spec + plan; or *contained* — small, local, reversible, with no spec over the surface | Spawn the minimal worker set (where a test is owed, one test-first worker may own RED→GREEN in one context). Close-out spawn + full delivery. No brainstorm, no specify pass, no grill refutation. |
+| **T1** | a trivial edit with **no** behavior, contract, or spec surface (typo, comment, formatting) | The session edits directly. One focused gate. Compact delivery with a one-line canonize self-record. |
+| **T2** | a **contained change**, reached by either lane: *covered* — already authorized by an active spec + plan; or *contained* — small, local, reversible, with no spec over the surface | Spawn the minimal worker set (where a test is owed, one test-first worker may own RED→GREEN in one context), or make a one-file mechanical edit directly. Close-out at the depth the work decides + full delivery. No brainstorm, no specify pass, no grill refutation. |
 | **T3** | change beyond what the contained lane holds — architecture, contracts, dependencies, ambiguity — **and anything no other row clearly covers** | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All *doing* delegated to clean-context specialists. |
 
 ### 4.1 T2's contained lane
@@ -201,10 +201,14 @@ proportionality, decided out loud before acting. Depth lives in
 Most maintenance is a small defect fix in code no spec covers. Sending all of
 it to T3 buys a specify pass and a grill pass to authorize three lines — paid
 often enough that the funnel stops being believed. The contained lane makes the
-authorization proportional: **a reproduction seen failing before the fix, plus
-a recorded why**, instead of a spec document. The reproduction is an existing
-check, a recorded run, or a test where
-[`test-first.proportionate-checks`](skills/test-first/SKILL.md) owes one.
+authorization proportional: **the evidence that tells success from failure,
+plus a recorded why**, instead of a spec document. For a defect that is a
+reproduction seen failing before the fix; for a change that is no defect (a
+bounded visual adjustment, a declarative value, a local refinement) it is the
+state read, the authorized target and a check run after, with no failing run
+manufactured. The evidence is an existing check, a recorded run or review, or a
+test where [`test-first.proportionate-checks`](skills/test-first/SKILL.md) owes
+one.
 
 It opens only when every condition holds — one surface (no contract, public
 interface, persisted format, or schema); no new dependency; reversible by revert
@@ -403,9 +407,11 @@ field, so the caller can ask `research-scout` to build the node.
 ### 6.1 Sessions route; workers do
 
 The host session is the orchestrator: it routes, plans, briefs, verifies,
-communicates, and accepts. For T2/T3, every piece of *doing* (investigating a
+communicates, and accepts. For T2/T3, every piece of *doing* that needs
+expertise, design judgment or independent assurance (investigating a
 subsystem, writing a spec, a test, code, or a doc) goes to a clean-context
-specialist from the roster. Delegation is a real spawn with a purpose-made
+specialist from the roster; deterministic operations and a one-file mechanical
+edit are the session's own (`tiers.direct-execution`). Delegation is a real spawn with a purpose-made
 brief; playing the role in the chat does not count.
 
 ### 6.2 The 20 specialists
@@ -749,7 +755,7 @@ path, and there is no separate `implement` protocol).
 | `verify-new-gates` | A sibling leaf of `verify`: what makes a closed status honest, and what a new gate owes. |
 | `verify-disagreement` | A sibling leaf of `verify`: a check that disagrees with its subject, behavior-preserving changes, and a suite that passes over a known defect. |
 | `recover` | Classified, bounded failure recovery: classify → one move per class → three attempts → escalate. Each retry of a deterministic failure changes one thing. |
-| `canonize` | The single close-out spawn: persist knowledge and catalog tools in one librarian brief. |
+| `canonize` | The close-out: persist knowledge and catalog tools in one librarian brief, or mechanically where the probes of `canonize.depth` find nothing for a librarian. |
 | `deliver` | Cold-pickup session summary — compact for T0/T1, full for T2/T3. |
 | `harvest` | Meta-loop plant → seed; runs only when the user starts it. |
 | `graft` | Meta-loop seed → existing plant; runs only when the user starts it. |
@@ -954,7 +960,8 @@ three scopes.
 
 ### 9.1 canonize (per task, kernel §3.7 + §3.8)
 
-`canonize` is the single close-out spawn. One docs-librarian brief makes a
+`canonize` is the close-out. Its probes decide the depth (no spawn when nothing
+needs a librarian); where one is needed, a single docs-librarian brief makes a
 task incomplete until its knowledge of interest (new/changed facts, sharp
 edges, corrected assumptions, provenance, failed `load_when:` triggers) is
 persisted into `docs/graph/` and any durable tool it produced is cataloged in
@@ -1472,7 +1479,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 757 lines (`protocols/graft.md`) and the median is 166 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 757 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -1747,7 +1754,7 @@ Each entry covers one word that the front door (the README, the install guide, t
 <a id="term-canonize"></a>
 
 - **Forms:** canonize, canonized, close-out
-- **Here:** The one close-out spawn that ends every T2 and T3 task and records in the [knowledge graph](#term-knowledge-graph) what the work taught. The [canonize protocol](protocols/canonize.md) owns the rule.
+- **Here:** The close-out (one librarian spawn where the work needs one) that ends every T2 and T3 task and records in the [knowledge graph](#term-knowledge-graph) what the work taught. The [canonize protocol](protocols/canonize.md) owns the rule.
 - **Field:** no standard meaning; the ecclesiastical and literary senses do not apply
 - **Implemented at:** `protocols/canonize.md`, `core/AGENTS.md`, `agents/09-docs-librarian.md`
 - **Enforcement:** The word itself is not a control. The close-out is **judgment**, in the [canonize row](#enf-canonize)
@@ -2001,7 +2008,7 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-spec-before-code"></a>A spec is written before the code it covers | `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **judgment** for whether a behavior needed a spec first (the session); **soft** for a written spec's shape | No tool sees whether the spec came before the code | [specify protocol](protocols/specify.md) |
 | <a id="enf-test-before-code"></a>A change starts from its declared evidence, and a test, where one is owed, is written failing before the code it authorizes | `protocols/test-first.md`, `agents/02-implementer.md`, `core/method/tiers.md` | **judgment**: the session, the implementer, then the reviewer | No tool sees the order in which a test and its code were written, or whether a declared run would show the change wrong. On the merged path one implementer writes both, and the order rests on the two runs its hand-back reports. The implementer's precondition is charter text | [test-first protocol](protocols/test-first.md) |
 | <a id="enf-verify-gates"></a>Gates sized to the change run before work is called done | `protocols/verify.md` | **soft** for each gate that is run; **judgment** for which gates run (the session, which takes `source-index.py affected-tests`, run once after GREEN, as the recommended floor of the focused tests) | A gate that was not run shows no red | [verify protocol](protocols/verify.md) |
-| <a id="enf-canonize"></a>Each T2 or T3 task ends with one close-out spawn | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out spawn ran, or what it recorded | [canonize protocol](protocols/canonize.md) |
+| <a id="enf-canonize"></a>Each T2 or T3 task ends with a close-out at the depth its probes give | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out spawn ran, or what it recorded | [canonize protocol](protocols/canonize.md) |
 | <a id="enf-attribution"></a>Each unit of delivered work names the specialist that produced it | `protocols/deliver.md`, `tools/brief.py` (the spawn log) | **detective**: the assertion runs at delivery, after the work | The top session runs the assertion on its own work. The `Stop` hook that could hold it is not wired, on purpose (ADR-0003) | [deliver protocol](protocols/deliver.md) |
 | <a id="enf-brief-block"></a>Each brief embeds the canonical graph-discipline text verbatim | `templates/prompts/graph-session-bootstrap.md`, `tests/seed-lint.py` | **soft** for byte identity in the seed's templates; **judgment** for a brief a session writes (the session) | Seed-lint compares the templates in the seed, never the briefs a session writes from them | [delegation node](core/method/delegation-briefs.md) |
 | <a id="enf-charter-duties"></a>An agent keeps the duties its charter states, such as the legal agent reasoning only from its corpus | `agents/*.md` | **soft**: a contract in the agent's prose | The model can depart from its charter, and nothing reads its output against it | [agents reference](documentation/agents-reference.md) |

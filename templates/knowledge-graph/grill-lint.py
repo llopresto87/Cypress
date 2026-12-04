@@ -696,11 +696,14 @@ def effort_labels(graph: list[tuple], efforts: dict[int, str]) -> dict[int, str 
 
 def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
          label: dict[int, str | None], order: dict[int, int],
-         warns: list[str]) -> list[tuple[list[int], str]]:
+         warns: list[str], specs: dict[int, set[str]] | None = None) -> list[tuple[list[int], str]]:
     """The batches the effort table gives `members` of one phase, in §9 order:
     (increments, `increments 1, 4 (hardest low, size 7)`) per spawn. The one
     packing of `delegation.effort-scale`: `--batches` packs a wave, `cycle.py`
-    the increments ready now."""
+    the increments ready now. With `specs` (each increment's cited spec ids, the
+    opt-in context-affinity arm), a unit joins the batch before it only when
+    the two cite a common spec; otherwise it starts its own batch, so unrelated
+    work is not combined merely to fill a size."""
     # units: increments joined by a shared file, in §9 order
     parent = {n: n for n in members}
 
@@ -747,7 +750,12 @@ def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
                     if i:
                         after_prev.add(len(batches))
                     batches.append(c)
-            elif batches and len(batches) - 1 not in after_prev \
+            elif specs is not None and (hit := next(
+                    (i for i, b in enumerate(batches) if i not in after_prev and i + 1 not in after_prev
+                     and len(b) + len(unit) <= min(cap(b), cap(unit))
+                     and any(specs.get(x, set()) & specs.get(y, set()) for x in b for y in unit)), None)) is not None:
+                batches[hit].extend(unit)
+            elif specs is None and batches and len(batches) - 1 not in after_prev \
                     and len(batches[-1]) + len(unit) <= min(cap(batches[-1]), cap(unit)):
                 batches[-1].extend(unit)
             else:

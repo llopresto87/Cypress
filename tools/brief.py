@@ -223,9 +223,12 @@ def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: 
     return f"{head.group(1)} ({role} definition default)" if head else ""
 
 
-def routes_expertise(task: str, role: str) -> bool:
+def routes_expertise(task: str, role: str, load_ids: list | None = None) -> bool:
     """Whether the worker's own route of `task` loads an expertise or subsystem
-    node. A route that cannot run counts as routing one: the warning is advice."""
+    node, read from the route the brief already computed when there is one. A
+    route that cannot run counts as routing one: the warning is advice."""
+    if load_ids is not None:
+        return any(i.startswith(("expertise.", "subsystem.")) for i in load_ids)
     try:
         r = subprocess.run([sys.executable, str(GRAPH / "graph-lint.py"), f"--plan-json={task}",
                             "--role", role], capture_output=True, text=True, timeout=60)
@@ -301,6 +304,7 @@ def transcript_usage(path: Path) -> dict:
     its id and only the last record holds the final output count); a
     `<synthetic>` record is the host's, not a model response. No usage gives {}."""
     last = {}
+    stamps = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             r = json.loads(line)
@@ -308,6 +312,11 @@ def transcript_usage(path: Path) -> dict:
             continue
         if not isinstance(r, dict):
             continue
+        try:  # the host's own record time, when it writes one; never inferred
+            t = datetime.datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
+            stamps.append(t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc))
+        except (KeyError, ValueError):
+            pass
         m = r.get("message")
         if r.get("type") != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict) \
                 or m.get("model") == "<synthetic>":
@@ -321,6 +330,8 @@ def transcript_usage(path: Path) -> dict:
             "cache_read": ("cache_read_input_tokens",), "output": ("output_tokens",)}
     out = {"model": ", ".join(sorted({m.get("model") for m in last.values() if m.get("model")})) or NR,
            "source": "claude-code transcript"}
+    if len(stamps) >= 2:
+        out["seconds"] = int((max(stamps) - min(stamps)).total_seconds())
     for key, where in host.items():
         vals = []
         for m in last.values():
@@ -354,7 +365,7 @@ def record_tokens(argv: list) -> int:
     if not isinstance(usage, dict):
         print("brief: --tokens takes a JSON object", file=sys.stderr)
         return 2
-    extra = sorted(set(usage) - set(TOKEN_KEYS[1:]))
+    extra = sorted(set(usage) - set(TOKEN_KEYS[1:]) - {"seconds"})
     if extra:
         print(f"brief: --tokens: {', '.join(extra)} is outside the ledger's keys "
               f"({', '.join(TOKEN_KEYS[1:])}); no price is stored", file=sys.stderr)
@@ -385,11 +396,205 @@ def record_tokens(argv: list) -> int:
         return 2
     rec = {k: usage.get(k, NR) for k in TOKEN_KEYS}
     rec["spawn_id"] = sid
+    if isinstance(usage.get("seconds"), int) and not isinstance(usage.get("seconds"), bool):
+        rec["seconds"] = usage["seconds"]
     with open(ledger, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     print(f"tokens: {sid} — {rec['model']} — input {rec['input']}, cache write {rec['cache_write']} "
           f"(5m {rec['cache_write_5m']}, 1h {rec['cache_write_1h']}), cache read {rec['cache_read']}, "
           f"output {rec['output']} — source: {rec['source']}")
+    return 0
+
+
+def record_all_tokens(argv: list) -> int:
+    """`--tokens-all DIR`: the ledger rows of every logged spawn that has none,
+    read in one call from the Claude Code subagent transcripts under DIR. A
+    transcript belongs to the spawn whose id it names exactly once; a spawn
+    with no transcript, or with several, stays unrecorded and is named, never
+    estimated. The same rows `--tokens ID --transcript` writes, in one pass."""
+    tp = argparse.ArgumentParser(prog="brief.py --tokens-all")
+    tp.add_argument("--tokens-all", required=True, metavar="DIR")
+    tp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
+    a = tp.parse_args(argv)
+    plan, root = Path(a.plan), Path(a.tokens_all)
+    if not root.is_dir():
+        print(f"brief: --tokens-all: {root} is not a directory", file=sys.stderr)
+        return 2
+    ledger = token_ledger(plan)
+    held = set()
+    try:
+        for l in ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else []:
+            if l.strip():
+                held.add(json.loads(l)["spawn_id"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"brief: {ledger} is not a JSON record ledger ({e}); the ledger is append-only, "
+              f"so repair it by hand", file=sys.stderr)
+        return 2
+    owed = [i for i in dict.fromkeys(r["spawn_id"] for r in read_log(plan)
+                                     if r.get("spawn_id") and not r.get("direct")) if i not in held]
+    texts = {}   # the first user record of each transcript: the spawn prompt, which names its spawn_id
+    for f in sorted(root.rglob("*.jsonl")):
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                r = json.loads(line) if line.strip() else None
+                if isinstance(r, dict) and r.get("type") == "user":
+                    texts[f] = json.dumps(r.get("message", ""), ensure_ascii=False)
+                    break
+        except (OSError, UnicodeError, ValueError):
+            continue
+    done, missing = [], []
+    rows = []
+    for sid in owed:
+        # the header brief.py writes first: "You are `ROLE`, a CYPRESS specialist. spawn_id: ID"
+        hit = [f for f, t in texts.items()
+               if re.search(rf"a CYPRESS specialist\. spawn_id: {re.escape(sid)}(?![\w.-])", t)]
+        if len(hit) != 1:
+            missing.append(f"{sid} ({'no transcript' if not hit else 'several transcripts'})")
+            continue
+        usage = transcript_usage(hit[0])
+        if not any(k in usage for k in COUNTS):
+            missing.append(f"{sid} (no usage)")
+            continue
+        rec = {k: usage.get(k, NR) for k in TOKEN_KEYS}
+        rec["spawn_id"] = sid
+        if isinstance(usage.get("seconds"), int):
+            rec["seconds"] = usage["seconds"]
+        rows.append(rec)
+        done.append(sid)
+    if rows:
+        with open(ledger, "a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    print(f"tokens: recorded {len(done)} of {len(owed)} unrecorded spawn{'s' if len(owed) != 1 else ''}"
+          + (f"; not recorded: {', '.join(missing)}" if missing else ""))
+    return 0
+
+
+def graph_state() -> str:
+    """The state of the graph a route depends on: every node and tool file under
+    docs/graph except the plans, whose churn does not move a route, and the
+    ledgers and caches. One hash, so a changed node, a new node or a new
+    router all change it. Not bound: plant paths outside docs/graph the router
+    also reads (a `repo:` it resolves, a plant-declared record); the window from
+    composition to the worker's check is short, and a worker that finds a stale
+    fact widens its route as step 4 says."""
+    import hashlib
+    h = hashlib.sha256()
+    for f in sorted(GRAPH.rglob("*")):
+        rel = f.relative_to(GRAPH).as_posix()
+        if not f.is_file() or rel.startswith("plans/") or "__pycache__" in rel or f.suffix in (".jsonl", ".pyc"):
+            continue
+        h.update(rel.encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def route_fingerprint(task: str, role: str, state: str, load: list) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps([task, role, state, load], ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def precompute_route(task: str, role: str):
+    """(fingerprint, load ids) from one run of the router, or None when it cannot
+    be run or read: the brief then carries no ROUTE block and the worker routes
+    itself, which is the fail-closed answer."""
+    lint = GRAPH / "graph-lint.py"
+    if not lint.is_file():
+        return None
+    try:
+        r = subprocess.run([sys.executable, str(lint), f"--plan-json={task}", "--role", role],
+                           capture_output=True, text=True, timeout=60, cwd=str(GRAPH.parent.parent))
+        doc = json.loads(r.stdout)
+        load = [n["id"] for n in doc["load"]]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or doc.get("notices"):   # a notice (unresolved term, truncation) means the router had a caveat
+        return None
+    return route_fingerprint(task, role, graph_state(), load), load
+
+
+def route_check(argv: list) -> int:
+    """`--route-check FP --task T --role R`: `route ok` when the graph and the
+    task line and role match what the fingerprint was bound to. It hashes files
+    and runs no router."""
+    cp = argparse.ArgumentParser(prog="brief.py --route-check")
+    cp.add_argument("--route-check", required=True, metavar="FP")
+    cp.add_argument("--task", required=True)
+    cp.add_argument("--role", required=True)
+    cp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
+    a = cp.parse_args(argv)
+    rows = [r for r in read_log(Path(a.plan)) if r.get("route_fp") == a.route_check]
+    if not rows:
+        print("route stale: no spawn logged this fingerprint; run step 1")
+        return 1
+    r = rows[-1]
+    if r.get("task") != a.task or r.get("role") != a.role:
+        print("route mismatch: the task line or role differs from the one routed; run step 1")
+        return 1
+    if route_fingerprint(a.task, a.role, graph_state(), r.get("route_load", [])) != a.route_check:
+        print("route stale: the graph changed since the brief was composed; run step 1")
+        return 1
+    print("route ok")
+    return 0
+
+
+def changed_files(argv: list) -> int:
+    """`--files REF`: the delivery's "Files changed" and "Documentation created or
+    updated" lists, read from git (the commits since REF, the staged, unstaged and
+    untracked files) instead of written again by hand. Each path carries a
+    `<purpose>` slot, the one part the session writes."""
+    fp = argparse.ArgumentParser(prog="brief.py --files")
+    fp.add_argument("--files", required=True, metavar="REF", help="the commit the session started from")
+    a = fp.parse_args(argv)
+    plant = GRAPH.parent.parent
+    paths: set[str] = set()
+    for args in (["diff", "--name-only", a.files], ["ls-files", "--others", "--exclude-standard"]):
+        r = subprocess.run(["git", "-C", str(plant), *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"brief: --files: git {' '.join(args)} failed: {r.stderr.strip().splitlines()[-1:] or ['?']}",
+                  file=sys.stderr)
+            return 2
+        paths.update(p for p in r.stdout.splitlines() if p)
+    docs = sorted(p for p in paths if p.startswith("docs/graph/") and not p.startswith("docs/graph/plans/sessions/"))
+    code = sorted(p for p in paths if p not in docs and not p.startswith("docs/graph/plans/sessions/"))
+    print("## Files changed")
+    print("\n".join(f"- {p}: <purpose>" for p in code) or "- none")
+    print("\n## Documentation created or updated")
+    print("\n".join(f"- {p}: <what changed>" for p in docs) or "- none")
+    return 0
+
+
+def record_direct(argv: list) -> int:
+    """`--direct UNIT --why CONDITION`: the attribution record of a unit the
+    session executed itself under `tiers.direct-execution`. It is logged under
+    role `session` with `direct: true`, so the attribution assertion finds the
+    unit, `--log` prints it as `produced_by: session`, and the Spawns line
+    counts it apart from every spawn. No specialist is named for it."""
+    dp = argparse.ArgumentParser(prog="brief.py --direct")
+    dp.add_argument("--direct", required=True, metavar="UNIT")
+    dp.add_argument("--why", required=True, help="the tiers.direct-execution condition that held")
+    dp.add_argument("--file", required=True, help="the one plant-relative file the session edited")
+    dp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
+    a = dp.parse_args(argv)
+    if not a.direct.strip() or not a.why.strip():
+        print("brief: --direct needs the unit and the condition that held", file=sys.stderr)
+        return 2
+    try:
+        reasons = trust_reasons({0: [a.file]})
+    except Exception as e:
+        reasons = [f"the trust-path claims cannot be read ({e.__class__.__name__})"]
+    if reasons:
+        print(f"brief: --direct refused for {a.file}: {reasons[0]}; spawn the worker it would have had "
+              f"(tiers.direct-execution)", file=sys.stderr)
+        return 2
+    plan = Path(a.plan)
+    n = 1 + sum(1 for r in read_log(plan) if r.get("direct"))
+    rec = {"spawn_id": f"direct.{n}", "role": "session", "direct": True, "task": a.direct, "file": a.file,
+           "route": f"direct: {a.why}", "effort": "",
+           "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    log = spawn_log(plan)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    print(f"direct.{n} — produced_by: session — route: direct: {a.why}")
     return 0
 
 
@@ -401,7 +606,9 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
     """The Session metrics lines the spawn log and the token ledger decide
     (protocols/deliver.md): Spawns, Serial waits and Tokens, in the form
     session-metrics.py reads. The lines that need judgment stay the lead's."""
-    last = {r["spawn_id"]: r for r in rows if r.get("spawn_id")}
+    every = {r["spawn_id"]: r for r in rows if r.get("spawn_id")}
+    direct = [r for r in every.values() if r.get("direct")]
+    last = {k: r for k, r in every.items() if not r.get("direct")}
     groups: dict[tuple, int] = {}
     for r in last.values():
         try:
@@ -411,8 +618,10 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
             cls = "class not recorded"
         eff = (r.get("effort") or "").split(" ")[0] or "effort not recorded"
         groups[(r["role"], cls, eff)] = groups.get((r["role"], cls, eff), 0) + 1
-    out = [f"- Spawns: {len(last)} (" + ", ".join(f"{role}×{n} {cls}/{eff}"
-                                                  for (role, cls, eff), n in sorted(groups.items())) + ")"]
+    parts = [f"{role}×{n} {cls}/{eff}" for (role, cls, eff), n in sorted(groups.items())]
+    if direct:  # in-session work is not a spawn and is never counted as one (tiers.direct-execution)
+        parts.append(f"session×{len(direct)} direct, no spawn")
+    out = [f"- Spawns: {len(last)} (" + ", ".join(parts) + ")"]
     issues: list[list[str]] = []
     prev = None
     for r in last.values():
@@ -453,6 +662,10 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
                    f"(5m {total('cache_write_5m')}, 1h {total('cache_write_1h')}), cache read "
                    f"{total('cache_read')}, output {total('output')} — {len(held)} of {len(last)} "
                    f"spawn{'s' if len(last) != 1 else ''} recorded")
+    timed = [r["seconds"] for r in held.values() if isinstance(r.get("seconds"), int)] if held else []
+    if timed:  # informational: no rule, gate or decision reads it
+        out.append(f"- Worker time (informational): {sum(timed)} s summed over {len(timed)} of {len(last)} "
+                   f"spawns from the host's timestamps; parallel spawns overlap, so it is not elapsed time")
     return out
 
 
@@ -748,6 +961,14 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
 
 
 def main() -> int:
+    if "--route-check" in sys.argv[1:]:
+        return route_check(sys.argv[1:])
+    if "--files" in sys.argv[1:]:
+        return changed_files(sys.argv[1:])
+    if "--direct" in sys.argv[1:]:
+        return record_direct(sys.argv[1:])
+    if "--tokens-all" in sys.argv[1:]:
+        return record_all_tokens(sys.argv[1:])
     if "--tokens" in sys.argv[1:]:
         return record_tokens(sys.argv[1:])
     if "--log" in sys.argv[1:]:
@@ -766,10 +987,15 @@ def main() -> int:
         print("\n".join(metrics_lines(Path(lp.parse_args().plan), rows)))
         owed = [r for i, r in enumerate(rows) if r.get("role") == "reviewer" and r.get("trust")
                 and not any(x.get("role") == "security" for x in rows[i + 1:])]
+        unreviewed = [r for i, r in enumerate(rows) if r.get("direct")
+                      and not any(x.get("role") == "reviewer" for x in rows[i + 1:])]
+        for r in unreviewed:
+            print(f"BLOCK: {r['spawn_id']} is a direct edit of {r.get('file', 'a file')} and no reviewer spawn "
+                  f"follows it in the spawn log (tiers.direct-execution)", file=sys.stderr)
         for r in owed:
             print(f"BLOCK: {r['spawn_id']} reviewed trust-path files ({', '.join(r['trust'])}) and no "
                   f"security spawn follows it in the spawn log (test-first.security-path)", file=sys.stderr)
-        return 1 if owed else 0
+        return 1 if owed or unreviewed else 0
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--role", required=True)
     ap.add_argument("--spawn-id", required=True)
@@ -827,7 +1053,8 @@ def main() -> int:
         print(f"brief: spawn_id {a.spawn_id} is already logged for role {clash[-1]['role']!r}; "
               f"mint a new one (delegation.tracing)", file=sys.stderr)
         return 2
-    trust = trust_claims(changed_paths(plant, part)) if a.role == "reviewer" else []
+    reviewed = changed_paths(plant, part) if a.role == "reviewer" else []
+    trust = trust_claims(reviewed) if a.role == "reviewer" else []
     if trust:
         print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(trust)}", file=sys.stderr)
     merged = []
@@ -879,7 +1106,16 @@ def main() -> int:
         return 2
     if a.effort:
         print(f"effort: {a.effort} — pass it as this spawn's effort", file=sys.stderr)
-    model = derive_class(a.role, PICKED[0]) if PICKED[0] else ""
+    # A review keeps its definition's class unless the tools establish it is off every
+    # trust path: the paths it covers are known, the plant marks its trust paths, and
+    # the claims were read and name none. Any doubt keeps the stronger class.
+    cheaper_ok = not (trust or a.security_path)
+    if a.role == "reviewer" and cheaper_ok:
+        try:
+            cheaper_ok = bool(reviewed) and not trust_reasons({0: reviewed})
+        except Exception:
+            cheaper_ok = False
+    model = derive_class(a.role, PICKED[0]) if PICKED[0] and cheaper_ok else ""
     if model:
         print(f"model: {model} — pass it as this spawn's model", file=sys.stderr)
     out = [f"You are `{a.role}`, a CYPRESS specialist. spawn_id: {a.spawn_id}",
@@ -891,6 +1127,11 @@ def main() -> int:
     if a.charter:
         out += ["", "## Your charter", "", body]
     out += ["", "```", graph.rstrip("\n"), "```", "", "```", comp.rstrip("\n"), "```"]
+    routed = precompute_route(a.task, a.role)
+    if routed:
+        route_block = (fenced(BOOTSTRAP, "ROUTE").replace("{{fingerprint}}", routed[0])
+                       .replace("{{load}}", ", ".join(routed[1])).replace("{{role}}", a.role))
+        out += ["", "```", route_block.rstrip("\n"), "```"]
     if security:
         out += ["", "```", security.rstrip("\n"), "```"]
     out += ["", "## Task", "", part.rstrip("\n"), "",
@@ -911,10 +1152,18 @@ def main() -> int:
                        + (f" (visual design: {leaves})" if leaves else "") + f"; {basis}; reconciled: {evidence}"
                        + (f"; independent challenge: {challenge}" if challenge else ""))
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
+    if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
+        out += ["", "## Check reuse", "",
+                "Before you run a gate the session already ran and recorded, run `python3 docs/graph/cycle.py "
+                f"evidence check --unit {a.unit} --command <the gate, exactly as the session ran it> --tree --not-by "
+                "implementer`. It answers `reuse` only when no file git sees has changed since the session's run, "
+                "on this interpreter and platform, inside its freshness; then cite that result under `gates:`. "
+                "On `run`, run the gate. "
+                "A result you produced never stands in for a check that must be independent."]
     owed = evidence_owed(Path(a.plan), a.increments) if a.increments else []
     if owed:
         out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""] + owed
-    if not routes_expertise(a.task, a.role):
+    if not routes_expertise(a.task, a.role, routed[1] if routed else None):
         print("brief: the task line routes no expertise.* or subsystem.* node; name the files it "
               "touches or their stack in --task, so the worker loads that expertise "
               "(graph-session-bootstrap.md, Stack expertise)", file=sys.stderr)
@@ -940,6 +1189,8 @@ def main() -> int:
         rec["notice"] = notice
     if merged:
         rec["merged"] = merged
+    if routed:
+        rec["route_fp"], rec["route_load"] = routed
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     if a.out:

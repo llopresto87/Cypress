@@ -6,6 +6,7 @@ origin: seed
 title: delegation light variants — a low-budget variant of a specialist for small mechanical work, and when it escalates
 owns:
   - delegation.light-variants
+  - delegation.direct-execution
 requires:
 peers:
   - method.delegation
@@ -13,6 +14,7 @@ peers:
 load_when:
   - "light variant, light reviewer or tester, one-line-fix implementer"
   - "small mechanical work on the investigation class, when a light variant escalates"
+  - "can the session make this edit itself, direct execution, does a one-line declarative change need an implementer spawn"
 prevents: A cheap variant handed a security surface or a design question it cannot carry, or small work sent to the full agent for want of a bounded brief.
 est_tokens: 717
 ---
@@ -63,3 +65,35 @@ routes it to the base agent or splits it into briefs of one source each. A
 brief that asks a variant to transcribe from several sources is not small
 either, and the variant's decline is the correct outcome. The cost of the
 re-route belongs to the brief.
+
+## Direct execution (`delegation.direct-execution`)
+
+The session, not a worker, does what carries no specialist value, and says
+so in the record. Its two shapes (`tiers.direct-execution` names them):
+
+- **Deterministic operations**, on any tier: reading execution state
+  (`cycle.py`, `brief.py --log`, the status register), running a verification
+  command the plan or the runbook already names, recording evidence and batch
+  facts through their tools, composing a brief through `brief.py`, resolving an
+  artifact reference, and moving a record the tools derive. A model turn that
+  only translates one tool's answer into the next predictable command is the
+  waste this removes; a tool that can print the command prints it.
+- **A bounded mechanical change**, on T2's contained lane only, and only when
+  every one of these holds: one file; the request or the plan states the exact
+  target, so no design judgment is left; the change is declarative or
+  mechanical (a value, a selector, a flag, a rename); it touches no trust path
+  (`test-first.security-path`), no migration and no dependency; no spec owns
+  it. The lane's evidence still owes its run, the why-record still lands at
+  close-out, and the independent reviewer still reads the diff. The review
+  brief computes the trust claims from the uncommitted changes and the paths
+  its task part names (`brief.py`), so the session composes the review before
+  it commits the edit, and a mistaken "off every trust path" surfaces at review
+  instead of being trusted.
+
+The session logs such a unit with `python3 docs/graph/brief.py --direct "<unit>"
+--why "<the conditions that held>"`: role `session`, printed as `produced_by:
+session`, counted apart from every spawn in the Session metrics Spawns line.
+Any doubt in any condition sends the unit to the worker it would have had.
+Direct execution never replaces security classification, a spec obligation,
+owner authorization, design readiness or the independent review, and the
+session never accepts its own edit in place of a review the tier requires.

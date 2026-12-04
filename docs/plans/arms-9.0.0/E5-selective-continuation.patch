@@ -1,0 +1,13 @@
+--- a/core/method/delegation-continuation.md
++++ b/core/method/delegation-continuation.md
+@@ -35,5 +35,9 @@
+    within its configured prompt-cache lifetime;
+    or
+-2. a usage or rate limit stopped it mid-turn (below).
++2. a usage or rate limit stopped it mid-turn (below); or
++3. the follow-up is a contained correction of its own just-handed-back diff,
++   or the next increment of its own lane, no other lane wrote its files, no
++   ruling superseded its reading, `code-anchor.py --compare` shows no moved
++   code, and its last call is within its cache lifetime.
+ 
+ New work is never case 1, however close to the old: a next step in the same

@@ -29,7 +29,7 @@ process is a violation. Full discipline and execution paths:
 |------|--------------|------|
 | **T0** | a question — nothing changes | read minimal nodes, answer with citations |
 | **T1** | a trivial edit, no behavior/contract/spec surface | edit in-session; one focused gate |
-| **T2** | a contained change: authorized by an active spec + plan, or small, local, reversible with no spec over it, where a reproduction seen failing + a recorded why are the proportional authorization | minimal worker set + close-out |
+| **T2** | a contained change: authorized by an active spec + plan, or small, local, reversible with no spec over it, where the evidence for the change + a recorded why are the proportional authorization | minimal worker set (or direct execution of a mechanical edit) + close-out |
 | **T3** | change beyond what that holds (architecture, contracts, dependencies, ambiguity) and anything no other row covers | full funnel, all doing delegated |
 
 Hard edges: an edit that *could* alter behavior, an interface, a
@@ -41,14 +41,14 @@ Any doubt in any of them is T3.
 ## 1. Sessions route; workers do
 
 The session is the orchestrator: it routes, plans, briefs, verifies,
-and accepts, and never spawns `orchestrator` to do that for it. For T2/T3 every piece of *doing* goes to a clean-context
+and accepts, and never spawns `orchestrator` to do that for it. For T2/T3 every piece of *doing*, apart from `tiers.direct-execution`, goes to a clean-context
 specialist from the roster — `architect`,
 `implementer`, `reviewer`, `tester`, `security`, `pentest`,
 `reliability`, `data-ml`, `product`, `ui-ux-designer`, `docs-librarian`,
 `research-scout`, `devils-advocate`, `legal`, `multi-agent-architect`,
 `growth-orchestrator`, `growth-scout`, `seed-installer`, `tool-smith`,
 each an `agent.*` node routed by its own triggers. New work goes to a
-fresh worker, not an old one (`delegation.continuation`). Compose every
+fresh worker, outside case 3 of `delegation.continuation`. Compose every
 brief with `python3 docs/graph/brief.py`: it embeds the blocks of
 `docs/graph/templates/prompts/graph-session-bootstrap.md` and the handback
 contract, the only enforcement that crosses the spawn boundary. Roster,
@@ -111,9 +111,10 @@ attribution assertion over the spawn log. Owner: `protocol.deliver`
 (`rule.deliver`).
 
 ### 3.7 The canonize rule
-Every T2/T3 task ends with one docs-librarian close-out spawn that
-persists what the work taught into the graph — or records "nothing of
-interest, because …". Owner: `protocol.canonize` (`rule.canonize`).
+Every T2/T3 task ends with a close-out that persists what the work taught
+into the graph, by a docs-librarian spawn where it needs one and mechanically
+where it does not (`canonize.depth`), or records "nothing of interest,
+because …". Owner: `protocol.canonize` (`rule.canonize`).
 
 ### 3.8 The toolcraft rule
 Recurring operations become durable, tested, cataloged tools; one-offs

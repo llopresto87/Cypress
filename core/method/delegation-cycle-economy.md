@@ -51,7 +51,7 @@ batches `python3 docs/graph/cycle.py --unit U` prints as ready, packed by the ta
 (`grill-lint.py --batches` packs the static waves), one worker per batch (`brief.py --increments N,N --unit U` notices a batch
 smaller than the table while more is ready), parallel where the wave allows, and splits a
 security or concurrency GREEN out by hand (the planner cannot read it). A worker does only its batch; the next batch gets a fresh
-worker, never a running or finished one (`delegation.continuation`).
+worker, unless `delegation.continuation` case 3 lets the worker that just handed back continue.
 
 ## Effort labels and batch sizes (`delegation.effort-scale`)
 
@@ -131,7 +131,7 @@ light variant still escalates (`delegation.light-variants`). The ruling pass
 ratifies or reverses the reading, and a reversal re-briefs the work built on
 it to a fresh worker (`delegation.continuation`). A reading that would change a
 contract, or leave such a question open, holds the work that depends on it as
-any other entry does.
+any other entry does. Entries that show one underlying decision are one entry naming each place it shows, and a settled ruling is not reopened by a new instance of it.
 
 The path is `docs/graph/plans/<unit of work>/questions/batch-<N>.md`, beside the
 overflow notes, where `<N>` is the batch number the brief names. The file is

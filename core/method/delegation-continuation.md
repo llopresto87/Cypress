@@ -24,8 +24,8 @@ A worker's turn ends when it hands back (`delegation.turn`, in
 `method.delegation-bounds`). This node decides when the next piece of that line
 of work goes to the same worker and when it goes to a fresh one.
 
-**Continue a worker in two cases only; otherwise brief a fresh one.** Where the
-host can continue a worker with its context intact, the default is still a
+**Continue a worker in three cases only; otherwise brief a fresh one.** Where
+the host can continue a worker with its context intact, the default is still a
 fresh worker with a full brief, carrying forward whatever the earlier worker
 established. Continue the earlier worker only when:
 
@@ -33,22 +33,22 @@ established. Continue the earlier worker only when:
    built (the files it read, the reasoning behind its edits), so that a fresh
    brief would have to rebuild most of that context, and its last call is
    within its configured prompt-cache lifetime;
-   or
-2. a usage or rate limit stopped it mid-turn (below).
+2. a usage or rate limit stopped it mid-turn (below); or
+3. the follow-up is a contained correction of its own just-handed-back diff, or
+   the next increment of its own lane, a hash baseline taken at its handback
+   (`delegation.wave-baseline`) shows its files unchanged by anyone else, no
+   ruling superseded its reading, and its last call is within its cache lifetime.
 
-New work is never case 1, however close to the old: a next step in the same
-lane, a fix-up after a review finding, a RED amendment after a ruling, and a
-ruling pass each go to a fresh worker whose brief names the paths (the finding,
-the diff, the spec, the question file).
+Anything else is new work, however close to the old: a fix-up after a review
+finding on another worker's diff, a RED amendment after a ruling, and a ruling
+pass each go to a fresh worker whose brief names the paths (the finding, the
+diff, the spec, the question file).
 
-The cost is the reason. A continued worker replays its whole accumulated
-context on every call, and once any prompt cache the host keeps for it has
-expired, that replay is paid in full; it also carries state the
-follow-up may act on although it is no longer true (file contents other lanes
-have since changed, instructions a ruling superseded). A fresh brief carries
-only what the follow-up needs. The owner decided on 2026-10-14 that an agent is
+The cost is the reason: a continued worker replays its whole context on every
+call, in full once its cache expired, and carries state that may no longer be
+true; a fresh brief carries only what the follow-up needs. The owner decided on 2026-10-14 that an agent is
 resumed only for a small change that needs its whole context or after a usage
-limit, and briefed fresh otherwise.
+limit, and on 2026-12-04 that case 3 joins them, its saving unmeasured.
 
 On Claude Code, `.claude/resume-hook.py` holds the cold case mechanically,
 reading the worker's transcript, not a guess. A worker idle past its

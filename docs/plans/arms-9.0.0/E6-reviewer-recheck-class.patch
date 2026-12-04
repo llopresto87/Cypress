@@ -1,0 +1,9 @@
+--- a/core/method/delegation-model-classes.md
++++ b/core/method/delegation-model-classes.md
+@@ -167,5 +167,5 @@
+ | reviewer | `first-trust` | opus |
+ | reviewer | `first` | opus |
+-| reviewer | `recheck` | opus |
++| reviewer | `recheck` | sonnet |
+ | reviewer | `recheck-wide` | opus |
+ | architect | `contract` | opus |

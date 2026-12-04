@@ -37,6 +37,14 @@ HANDBACK
   (`delegation.tracing`); the host pairs this reply with that spawn, and the
   deliver-time attribution assertion reads that log. Your own graph route
   goes in `graph_route:` as ids.
+- **A routine ending is short, and an absent field reads as `none`.** A
+  `complete` handback with nothing blocking leaves out `failure_class`, and
+  leaves out `out_of_domain_needed`, `expertise_gap`, `tools_built` and
+  `skills_built` when each is `none`; `graph_route:` is `as routed` plus what
+  the worker loaded beyond it or skipped, when the brief carried a ROUTE block
+  that checked ok, because the spawn log already holds the route's ids. A blocked, failed or review ending fills every field that
+  carries a caveat, a failure or a limit: the saving is in the empty fields,
+  never in a caveat.
 - **Every field is its shortest sufficient form.** Paths and identifiers,
   not narration — the payload is a routing header the caller re-reads
   each time a worker returns, not a report; findings go in the report body.
