@@ -144,22 +144,29 @@ with its own floor.
 
 **The build sheet** (`specify.build-sheet`). A plan whose §0 carries
 `Build sheets: from N` (a new plan carries `from 1`) owes, from N, a completed
-sheet for every consequential row and every RED whose GREEN goes to another
-worker; a routine or contained row owes none. The sheet makes the increment's
+sheet for every consequential row and every RED/GREEN pair whose test an
+independent tester writes (`cycle.py` reads that from the one test-owner
+determination, `tiers.execution-paths`); a routine or contained row owes none,
+and a merged or no-test pair owes none for having a RED row and a GREEN row. The sheet makes the increment's
 design concrete before its test or code, so the tester and the implementer build
 from one reading instead of meeting at review. It stores only what is authored:
-the interfaces the spec or §6 fixes and the callees by path and range; each
-shared value with its owner and its class (fixed by the contract, so the test
-pins it from the spec's §8 cases, or free, so the test asserts the behavior it
-drives); a pointer to the §6 row or ADR that holds each decision, never the
-decision itself; the visual direction; and the reviewer checklist items that
-apply, written as checks. The contract text, the change map, the evidence and
-the gate are printed at brief time by `cycle.py sheet N --unit U` and never
-stored. The architect spawn before a cycle's REDs completes that cycle's sheets
+the interfaces the spec or §6 fixes; each shared value with its owner and its
+class (fixed by the contract, so the test pins it from the spec's §8 cases;
+free, so the test asserts the behavior it drives; external, citing its
+authority; or iteration-only); a pointer to the §6 row or ADR that holds each
+decision, never the decision itself; for a user-facing interface, a `visual:`
+reference to a design leaf the row names; and the reviewer checklist items that
+apply, written as checks. A section that does not apply says `n/a — <why>`;
+nothing is invented to fill it. The contract text, the change map (callers,
+consumers, covering tests), the evidence and the gate are printed at brief time
+by `cycle.py sheet N --unit U` and never stored. The architect spawn before a cycle's REDs completes that cycle's sheets
 (`cycle.py sheet N --unit U --init` writes the skeleton), answering every open
-question in its home; an `open:` line, a missing section or a decision with no
-home in §6 or an ADR holds the increment. The authored part joins the
-design fingerprint. Questions found during implementation still go to the
+question in its home; an `open:` line, an empty or placeholder section, an unclassified shared
+value, or a decision that resolves to no §6 row or filed ADR holds the
+increment and refuses `record-design`. The authored part joins the design
+fingerprint, and a design-v1 digest, which never hashed a sheet, no longer
+authorizes a row that owes or holds one. The tool checks form and resolution;
+the architect judges that the design is right. Questions found during implementation still go to the
 question file (`delegation.question-file`).
 
 ## Neighbours

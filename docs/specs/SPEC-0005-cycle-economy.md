@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -1701,9 +1701,16 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   and an error, and one that names no command
 - **When:** `cycle.py gate N --unit U` runs for each
 - **Then:** a pass prints one line with the command, its exit and the counts it
-  reported; a run that collected no test fails (exit 1) and says so; a failure
-  prints each failing test as `assertion:` or `error:` and the path of the full
-  log under `plans/<unit>/gates/`; a row with no command is refused (exit 2)
+  reported; a run that collected no test, executed only skips or printed no
+  recognized test summary does not pass (exit 1) unless the row's `Gate:` says
+  `non-test`; a timeout fails and records nothing; a failure prints each failing
+  test as `assertion:` or `error:`, how many more were not shown, and the path of
+  the full log under `plans/<unit>/gates/` (created exclusively, never
+  overwritten); a row with no command is refused (exit 2)
+- **And:** a pass is recorded in the evidence ledger by the tree's identity and
+  reused by the next `gate` or `precheck` on the same command, tree and
+  environment inside its freshness, and not after an input changed or with
+  `--rerun`
 
 ### Contract: CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET
 - **Test file:** `tests/test-cycle.sh`
@@ -1713,8 +1720,12 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   completed sheet and a recorded design, with a decision that names no §6 row or
   ADR, and with the floor line removed
 - **Then:** each RED is held with `build sheet: no build sheet`, then for its open
-  decision, then is ready, then is held for the decision with no home; without the
-  floor nothing is owed; `sheet N` prints the projection (the slice command, the
+  decision, placeholder, empty section, bare `none`, unclassified shared value,
+  user-facing interface without a visual reference, or a decision resolving to no
+  §6 row or filed ADR, then is ready; a sheet is owed for a consequential row or
+  for a pair whose test an independent tester writes, and not for a merged or
+  no-test pair; a legacy digest does not authorize a row whose sheet is required
+  or exists; a changed sheet voids the approval; without the floor nothing is owed; `sheet N` prints the projection (the slice command, the
   change map, the evidence, the gate) and writes nothing, and `--init` refuses to
   overwrite a sheet
 - **And:** a malformed floor line is refused, and the authored sheet's bytes join
@@ -1725,8 +1736,52 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
 - **Given:** a committed plant, a stray changed file and an authored sheet with an
   acceptance item
 - **When:** `cycle.py precheck N --unit U` runs
-- **Then:** it prints the gate's line, a `scope:` line naming the changed file the
-  row does not name, and the sheet's acceptance items to answer in the handback
+- **Then:** it prints the gate's line (reused when the ledger holds a valid pass),
+  a `scope:` line naming each file changed since the worker's brief (its recorded
+  HEAD, committed or not) that the row does not name, files dirty before the brief
+  and files another live lane names as not attributed, `scope: NOT ESTABLISHED`
+  (exit 1) when git cannot support the attribution, and the sheet's acceptance
+  items to answer in the handback
+
+### Contract: CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a governed plan with a `Build sheets:` floor and a RED/GREEN pair
+  per contract, with and without a trust map marking the pair's files
+- **When:** the report runs, a legacy-digest approval meets a written sheet, and
+  a RED's `Tests to write` becomes `none`
+- **Then:** scheduling, the brief and the sheet's eligibility read one
+  determination (`none`, `merged`, `tester`, or unread, which counts as
+  `tester`): a pair owes a sheet only where a tester is owed, a RED that cites no
+  test is never ready and its GREEN is not held for it, and a legacy digest does
+  not authorize a row whose sheet exists
+
+### Contract: CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** gates that print only skips, print no recognized summary, are
+  declared `non-test`, fail twenty-five tests, exceed the timeout, or pass twice
+- **When:** `cycle.py gate N` runs for each
+- **Then:** skips-only and unrecognized output are `NOT ESTABLISHED` (exit 1), a
+  declared non-test gate passes, omitted failures are counted with the log named,
+  a timeout fails and records no evidence, a failure with only errors and no assertion says the test may never have reached the contract, a repeated pass on the same tree is
+  `reused` until an input changes or `--rerun`, and no log is overwritten
+
+### Contract: CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a spawn row with the HEAD and dirty files recorded at its brief, a
+  file committed outside the row after it, and a repository without git
+- **When:** `cycle.py precheck N` runs
+- **Then:** the committed stray file is named, the file dirty before the brief
+  is named as not attributed, and without git the scope is `NOT ESTABLISHED`
+  (exit 1), never clean
+
+### Contract: CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a landed governed GREEN with a reviewer spawn only, then a blocked
+  recorded pass, then an accepted one, then a later change to its files
+- **When:** the report runs, and with `--accepted`
+- **Then:** the first holds (exit 1 under `--accepted`), the blocked pass and the
+  accepted revision since changed are named as `acceptance held:`, and a current
+  accepted outcome releases it
 
 ### Contract: GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS
 - **Test file:** `tests/test-brief.sh`
@@ -1736,7 +1791,9 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   increment; then `--log --per-increment` runs with one ledger row
 - **Then:** the first is refused (exit 2) and the others compose; the per-increment
   lines sum spawns, rework kinds and tokens by `unit increments`, and group the
-  briefs that name none
+  briefs that name none; a count a spawn's ledger row lacks is `unavailable` or
+  marked partial, never zero, and `--per-increment` prints the log's wall-clock span apart from summed worker time; a tester RED brief for a row that cites no test is
+  refused without `--tester-reason`
 
 ### Contract: BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT
 - **Test file:** `tests/test-cycle.sh`
@@ -3647,6 +3704,10 @@ gives.
 | CYCLE_DRIVER_RUNS_A_GATE_QUIETLY | X983 a pass with counts, nothing collected failing, failures classed as assertion or error with the log path, a row with no command refused; owed because a quiet gate that hid a failure or an empty run is a false green | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET | X984 no sheet, an open decision, a complete sheet, a decision with no home, no floor; owed because the hold is what makes the sheet exist before the code | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_PRECHECKS_A_HANDBACK | X985 gate line, out-of-scope file, acceptance items | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE | X986 a sheet follows the tester determination, a no-test RED is not ready, a legacy digest does not bypass a sheet | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION | X987 skips-only, unreadable, timeout, non-test, omitted failures, reuse | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE | X988 committed stray, dirty-before, no git | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME | X989 spawn alone, blocked, stale revision, accepted | tests/test-cycle.sh | integration (installed plant) | green |
 | GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS | X959 refusal, the two waivers, an increment brief, the per-increment sums | tests/test-brief.sh | fixture | green |
 | BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK | X955 an implementer brief for a unit with evidence carries the reuse step, one without evidence and a reviewer brief carry none; owed because the paragraph must not appear in briefs that never use it | tests/test-brief.sh | fixture | green |
 | BRIEF_HOLDS_AN_UNREADY_GOVERNED_INCREMENT | X973 a held increment refuses the implementer brief; a ready one carries its design basis at medium; a brief naming no increment composes; killed a mutant that governs nothing | tests/test-cycle.sh | integration (installed plant) | green |

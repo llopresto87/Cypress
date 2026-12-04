@@ -120,7 +120,8 @@ again does not reset the attempts. The security review stays independent.
 In a plan governed by `specify.implementation-readiness`, the independent
 review is composed with `brief.py --increments N --unit U --revision HASH`,
 where HASH is the reviewed commit or the exact tree fingerprint, and its
-result is recorded with `cycle.py record-review N --unit U --spawn ID
+result, which is what accepts the increment (the brief prints the exact command
+for its spawn id and revision), is recorded with `cycle.py record-review N --unit U --spawn ID
 --revision HASH --verdict accepted|blocked [--cause ORIGIN:KEY ...]`. A
 blocking result names each cause as a stable key under one origin:
 requirement, design, specialist, context, plan, implementation, integration,

@@ -511,39 +511,44 @@ rc=0; C "$P" gate 4 --unit u >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1   
 # split, and every row of a plan without the line, owes none; `sheet N` prints
 # the projection and never writes it
 x=0; P="$T/p984"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
-edit "$PL" "## 9. Implementation Plan" $'## 0. Metadata\n- Design readiness: from 1\n- Build sheets: from 1\n\n## 9. Implementation Plan'
+edit "$PL" "## 9. Implementation Plan" $'## 0. Metadata\n- Design readiness: from 1\n- Build sheets: from 1\n\n## 6. Decisions Made\n| Decision | Rationale | Evidence | Reversibility | Refutation | ADR | Date |\n|---|---|---|---|---|---|---|\n| a | b | c | reversible | — | — | 2026-12-01 |\n| d | e | f | reversible | — | — | 2026-12-01 |\n\n## 9. Implementation Plan'
 edit "$PL" "- Files touched: \`tests/test_alpha.sh\`" $'- Design: consequential — the transition and its refusal path\n- Files touched: `tests/test_alpha.sh`'
 edit "$PL" "- Files touched: \`tests/test_beta.sh\`" $'- Design: routine — existing behavior\n- Files touched: `tests/test_beta.sh`'
 mkdir -p "$P/docs/graph/specs"; cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
 C "$P" record-design 1 2 --unit u --evidence e --challenge c >/dev/null 2>&1 || true
 out="$(C "$P" --unit u)"
 grep -q '^held: increment 1 — design readiness: build sheet: no build sheet' <<<"$out" || x=1
-grep -q "^contracts: python3 docs/graph/spec-lint.py --slice --refs ALPHA" <<<"$(C "$P" sheet 1 --unit u)" || x=1
+grep -q "^contracts: python3 docs/graph/spec-lint.py --slice --refs --body ALPHA" <<<"$(C "$P" sheet 1 --unit u)" || x=1
+grep -q '^  confirmed dependents: ' <<<"$(C "$P" sheet 1 --unit u)" && grep -q 'where to start reading, not where to stop' <<<"$(C "$P" sheet 1 --unit u)" || x=1
 [[ ! -e "$P/docs/graph/plans/u/build" ]] || x=1                                     # the projection writes nothing
 C "$P" sheet 1 --unit u --init >/dev/null || x=1
 grep -q '^held: increment 1 — design readiness: build sheet: the build sheet holds 1 open decision' <<<"$(C "$P" --unit u)" || x=1
 S="$P/docs/graph/plans/u/build/increment-1.md"
-"$PY" - "$S" <<'PY'
-import sys, re
-p = sys.argv[1]; t = open(p).read()
-t = re.sub(r"## Decisions\n.*?\n(?=## )", "## Decisions\n- refusal path owner → §6 row 2\n\n", t, flags=re.S)
-open(p, "w").write(t)
-PY
-C "$P" sheet 2 --unit u --init >/dev/null || x=1
-"$PY" - "$P/docs/graph/plans/u/build/increment-2.md" <<'PY'
-import sys, re
-p = sys.argv[1]; t = open(p).read()
-open(p, "w").write(re.sub(r"## Decisions\n.*?\n(?=## )", "## Decisions\n- none\n\n", t, flags=re.S))
-PY
+sheet() {  # sheet FILE INTERFACES SHARED DECISIONS ACCEPTANCE: each argument is that section's one bullet
+  printf '# s\n## Interfaces\n- %s\n## Shared values\n- %s\n## Decisions\n- %s\n## Acceptance\n- %s\n' "$2" "$3" "$4" "$5" > "$1"
+}
+NA='n/a — nothing here applies to this row'
+OK_ACC='the refusal path is covered by a failing test first'
+held() { grep -q "$1" <<<"$(C "$P" --unit u)" || { x=1; echo "missing: $1" >&2; }; }
+sheet "$S" '<each interface the spec fixes>' "$NA" "$NA" "$OK_ACC"; held 'still holds a template placeholder'
+sheet "$S" "$NA" "$NA" 'none' "$OK_ACC";                            held 'says `none` without a reason'
+sheet "$S" "$NA" "$NA" "refusal path owner → §6 row 9" "$OK_ACC";   held 'cites §6 row 9, but §6 holds 2'
+sheet "$S" "$NA" "$NA" "retention → ADR-0042" "$OK_ACC";            held 'ADR-0042, which is not filed'
+sheet "$S" "$NA" "retry limit — owner: src/a.py" "$NA" "$OK_ACC";   held 'a shared value needs'
+sheet "$P/docs/graph/plans/u/build/increment-2.md" "$NA" "retry limit — owner: src/b.py — free" "$NA" "$OK_ACC"
+sheet "$S" "$NA" "retry limit — owner: src/a.py — free" "$NA" "$OK_ACC"; held 'one fact has one home'
+sheet "$P/docs/graph/plans/u/build/increment-2.md" "$NA" "$NA" "$NA" "$OK_ACC"
+sheet "$S" "login screen (user-facing)" "$NA" "$NA" "$OK_ACC";      held 'a user-facing interface names no visual direction'
+sheet "$S" "$NA" "$NA" "$NA" "ok";                                  held 'an acceptance item is not a check'
+sheet "$S" "$NA" "$NA" "refusal path owner → §6 row 2" "$OK_ACC"
+sheet "$P/docs/graph/plans/u/build/increment-2.md" "$NA" "$NA" "$NA" "$OK_ACC"
+C "$P" sheet 2 --unit u --init >/dev/null 2>&1 || true               # --init refuses to overwrite
 C "$P" record-design 1 2 --unit u --evidence "sheet done" --challenge c >/dev/null || x=1
 ! grep -q '^held: increment 1 ' <<<"$(C "$P" --unit u)" || x=1
-printf -- '- a choice with no home\n' >> "$S"
-"$PY" - "$S" <<'PY'
-import sys
-p = sys.argv[1]; t = open(p).read()
-open(p, "w").write(t.replace("- refusal path owner → §6 row 2", "- refusal path owner → §6 row 2\n- retry budget chosen in the sheet", 1))
-PY
-grep -q 'has no home in §6 or an ADR' <<<"$(C "$P" --unit u)" || x=1
+sheet "$S" "$NA" "$NA" "refusal path owner → §6 row 1" "$OK_ACC"      # a changed sheet voids the approval
+held 'approved design is stale'
+sheet "$S" "$NA" "$NA" "refusal path owner → §6 row 2" "$OK_ACC"
+sheet "$S" "$NA" "$NA" "a choice with no home" "$OK_ACC";           held 'has no home in §6 or an ADR'
 edit "$PL" $'- Build sheets: from 1\n' ""                                                     # no floor: nothing owed
 ! grep -q 'build sheet' <<<"$(C "$P" --unit u)" || x=1
 [[ $x == 0 ]] && ok "X984 CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET: from the floor a consequential or split row is held until its authored sheet is complete and every decision has a home; the projection writes nothing; without the floor nothing is owed" \
@@ -559,6 +564,104 @@ o="$(C "$P" precheck 1 --unit u)"
 grep -q '^pass: ' <<<"$o" && grep -q '^scope: 1 changed file(s) outside the row.s files.*stray.txt' <<<"$o" && grep -q '^  - the refusal path is tested$' <<<"$o" || x=1
 [[ $x == 0 ]] && ok "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: the gate, the changed files the row does not name, and the sheet's acceptance items in one call" \
   || bad "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK" "$o"
+
+# X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE: a RED/GREEN pair owes a build sheet
+# only where an independent tester is owed; a merged pair, however many plan rows it
+# has, owes none for that reason; a legacy design digest never authorizes a row whose
+# sheet is required or written; a RED whose row cites no test is not ready
+x=0; P="$T/split"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+cp "$T/governed.md" "$PL"; mkdir -p "$P/docs/graph/specs"; cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
+edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
+grep -q '^held: increment 2 — design readiness: build sheet: no build sheet' <<<"$(C "$P" --unit u)" || x=1   # no trust map: a tester is owed
+printf -- '---\nid: crosscut.gate\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: gate\nowns:\n  - gate.menu\nload_when:\n  - "app/trusted/**"\nest_tokens: 100\n---\n\nGate.\n' > "$P/docs/graph/nodes/crosscut.gate.md"
+! grep -q '^held: increment 2 — design readiness: build sheet' <<<"$(C "$P" --unit u)" || x=1                  # merged: none owed
+C "$P" record-design 2 --unit u --evidence e >/dev/null || x=1
+v2="$(sed -n 's/^design 2 \([0-9a-f]\{64\}\) e$/\1/p' "$P/$REC")"
+legacy="$(cd "$P" && "$PY" -c 'import importlib.util as u,pathlib;s=u.spec_from_file_location("c","docs/graph/cycle.py");m=u.module_from_spec(s);s.loader.exec_module(m);print(m.Cycle(pathlib.Path("docs/graph/plans/grill.md"),"u").legacy_digest(2))')"
+sed -i.bak "s/^design 2 $v2 /design 2 $legacy /" "$P/$REC"
+! grep -q '^held: increment 2 ' <<<"$(C "$P" --unit u)" || x=1                                               # legacy stays valid with no sheet
+mkdir -p "$P/docs/graph/plans/u/build"; printf '# s\n## Interfaces\n- n/a — the row changes no interface\n' > "$P/docs/graph/plans/u/build/increment-2.md"
+grep -q '^held: increment 2 — design readiness: approved design is stale' <<<"$(C "$P" --unit u)" || x=1       # a sheet now exists: the legacy digest no longer authorizes
+edit "$PL" "- Tests to write (RED): beta.case_one" "- Tests to write (RED): none"
+! grep -q '^ready RED tester: .*2' <<<"$(C "$P" --unit u)" || x=1                                               # no test owed: no RED writer
+[[ $x == 0 ]] && ok "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE: a sheet is owed for an independent tester and not for a merged or no-test pair; a legacy digest does not bypass a sheet; no RED writer for a row with no test" \
+  || bad "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE" "$(C "$P" --unit u 2>&1 | grep -E 'held|ready')"
+
+# X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: a run that
+# executed only skips, an unrecognized format and a timeout are not passes; a
+# declared non-test gate is; omitted failures are counted; a pass is reused through
+# the ledger until an input changes, and a timeout records nothing
+x=0; P="$T/p987"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+"$PY" - "$PL" <<'PY'
+import sys
+p = sys.argv[1]; b = open(p).read().split("### Increment ")
+def gate(i, g): b[i] = b[i].replace("- Effort:", f"- Gate: {g}\n- Effort:", 1)
+gate(1, "`printf '%s\\n' '== 2 passed in 0.1s =='`")
+gate(2, "`printf '%s\\n' '== 3 skipped in 0.1s =='`")
+gate(3, "`echo all good`")
+gate(4, "`echo built` non-test")
+gate(5, "`for i in $(seq 1 25); do echo \"FAILED t.py::t$i - AssertionError: x\"; done; exit 1`")
+gate(6, "`sleep 5`")
+gate(7, "`printf '%s\\n' 'ERROR t.py::a - ImportError: x' '== 1 error =='; exit 1`")
+open(p, "w").write("### Increment ".join(b))
+PY
+G "$P" add -A; G "$P" commit -qm gates
+rc=0; o="$(C "$P" gate 2 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q 'behavioral verification is not established' <<<"$o" && grep -q '^NOT ESTABLISHED' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 3 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q 'counts not read' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 4 --unit u)" || rc=$?; [[ $rc -eq 0 ]] && grep -q '^pass: `echo built`' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 5 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q '… 5 more failure(s) not shown' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 6 --unit u --timeout 1)" || rc=$?; [[ $rc -eq 1 ]] && grep -q '^FAIL: `sleep 5` exit .*killed at the timeout' <<<"$o" || x=1
+rc=0; o="$(C "$P" gate 7 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q 'every failure is an error and none an assertion' <<<"$o" || x=1   # a RED that never reached the contract
+! grep -q 'sleep 5' "$P/docs/graph/plans/u/evidence.jsonl" || x=1                                                 # a timeout records nothing
+grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u)" || x=1
+grep -q '^reused: ' <<<"$(C "$P" gate 1 --unit u)" || x=1                                                      # same tree: no second run
+grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u --rerun)" || x=1
+echo changed > "$P/tests/stray.txt"
+grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u)" || x=1                                                        # an input changed: it runs
+echo again >> "$P/tests/stray.txt"
+grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u --by implementer)" || x=1
+grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u --not-by implementer)" || x=1                                    # an author's pass never stands in for an independent run
+grep -q '^reused: ' <<<"$(C "$P" gate 1 --unit u --not-by security)" || x=1
+[[ $(ls "$P/docs/graph/plans/u/gates" | sort | uniq -d | wc -l) -eq 0 ]] || x=1                                   # no log was overwritten
+[[ $x == 0 ]] && ok "X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: skips-only, an unreadable format and a timeout are not passes, a non-test gate is, omitted failures are counted, and a pass is reused until an input changes" \
+  || bad "X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION" "$o"
+
+# X988 CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE: the files changed since the brief's
+# recorded HEAD, committed or not, are the worker's; a file dirty before the brief
+# is named as not attributed; with no git the scope is not established, never clean
+x=0; P="$T/p988"; cp -R "$T/p987" "$P"
+rm -f "$P/tests/stray.txt"; echo pre > "$P/pre.txt"
+base="$(git -C "$P" rev-parse HEAD)"
+printf '{"spawn_id":"s1","role":"implementer","unit":"u","increments":[1],"base_head":"%s","base_dirty":["pre.txt"]}\n' "$base" > "$P/docs/graph/plans/spawns.jsonl"
+echo out > "$P/committed-stray.txt"; G "$P" add committed-stray.txt; G "$P" commit -qm "stray"
+o="$(C "$P" precheck 1 --unit u)"
+grep -q '^scope: 1 changed file(s) outside the row.s files.*committed-stray.txt' <<<"$o" && grep -q 'dirty before the brief was composed: pre.txt' <<<"$o" || x=1
+rc=0; o="$(cd "$P" && mv .git ../p988.git && "$PY" docs/graph/cycle.py precheck 1 --unit u 2>&1)" || rc=$?; mv "$P/../p988.git" "$P/.git"
+[[ $rc -eq 1 ]] && grep -q '^scope: NOT ESTABLISHED' <<<"$o" || x=1
+[[ $x == 0 ]] && ok "X988 CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE: a committed out-of-scope file is found, a file dirty before the brief is not blamed, and a failed git read is not a clean scope" \
+  || bad "X988 CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE" "$o"
+
+# X989 CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME: a landed governed GREEN is
+# accepted by its own recorded, current, accepted outcome and by nothing else: a reviewer
+# spawn alone, a blocked pass and an accepted revision since changed each hold it
+x=0; P="$T/p989"; cp -R "$T/split" "$P"; PL="$P/docs/graph/plans/grill.md"
+cp "$T/governed.md" "$PL"; edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
+mkdir -p "$P/src"; echo a > "$P/src/alpha.py"; G "$P" add -A; G "$P" commit -qm "feat(core): ALPHA — implements SPEC-0001"
+rev="$(git -C "$P" rev-parse HEAD)"
+printf '{"spawn_id":"r1","role":"reviewer","unit":"u","increments":[3],"review_revision":"%s"}\n' "$rev" > "$P/docs/graph/plans/spawns.jsonl"
+rc=0; C "$P" --unit u --accepted >/dev/null || rc=$?; [[ $rc -eq 1 ]] || x=1                                         # a reviewer spawn is not an outcome
+C "$P" record-design 1 2 3 4 --unit u --evidence e --challenge c >/dev/null 2>&1 || true
+C "$P" record-review 3 --unit u --spawn r1 --revision "$rev" --verdict blocked --cause implementation:wrong-branch >/dev/null || x=1
+grep -q 'acceptance held: increment 3: the last recorded reviewer pass (r1) is blocked' <<<"$(C "$P" --unit u)" || x=1
+printf '{"spawn_id":"r2","role":"reviewer","unit":"u","increments":[3],"review_revision":"%s"}\n' "$rev" >> "$P/docs/graph/plans/spawns.jsonl"
+C "$P" record-review 3 --unit u --spawn r2 --revision "$rev" --verdict accepted >/dev/null || x=1
+grep -q 'acceptance held: increment 3' <<<"$(C "$P" --unit u)" && x=1
+echo b > "$P/src/alpha.py"; G "$P" commit -qam "later change"
+grep -q 'acceptance held: increment 3: the reviewer accepted .*src/alpha.py has changed since' <<<"$(C "$P" --unit u)" || x=1
+printf -- '---\nid: crosscut.src\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: src\nowns:\n  - src.menu\nload_when:\n  - "src/**"\nest_tokens: 100\n---\n\nSrc.\n' > "$P/docs/graph/nodes/crosscut.src.md"
+grep -q 'acceptance held: increment 3: no recorded security outcome' <<<"$(C "$P" --unit u)" || x=1          # a trust-path row owes a security outcome
+[[ $x == 0 ]] && ok "X989 CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME: no outcome, a blocked pass and a stale accepted revision each hold a landed GREEN; a current accepted outcome releases it" \
+  || bad "X989 CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME" "$(C "$P" --unit u 2>&1 | grep -E 'accept|review')"
 
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so

@@ -59,8 +59,14 @@ or the interface quality the change owes; a preference between valid
 solutions is no finding, and a style preference outside design fidelity
 is at most a nit. You review the diff and
 the gate evidence the builder reports under `gates:`; the builder runs the
-builds and test suites (`toolcraft.bounded-execution`), so a doubt about a
-gate is a finding that names the run to make. Probe a suspected bypass by reading its callers, or in a
+builds and test suites (`toolcraft.bounded-execution`). Your independence is
+in judgment, not in repeating a deterministic command: judge whether the
+reported evidence proves the property for the revision you review (its
+command, its inputs, a recorded pass that `cycle.py gate N --unit U` reuses
+for this tree, interpreted counts that show tests executed). Where that
+evidence is absent, stale, unreadable or too weak for the contract, the
+doubt is a finding that names the run to make, and a check whose value is
+its independence is run fresh, never taken from the author. Probe a suspected bypass by reading its callers, or in a
 scratch script that needs no build. For a hard operations finding, fold
 in a bounded `reliability` pass (Task, depth 1).
 
@@ -103,8 +109,8 @@ holds its own diff to this checklist before handing back; the review still
 reads the diff independently. Read the contracts from the spec, by the slice
 your brief names, not from the build sheet the authors worked from, and say
 whether the sheet was faithful to the spec. The implementer's precheck output
-is its claim: re-run the gate and answer this whole checklist, not the sheet's
-subset of it.
+is its claim: judge its evidence as above and answer this whole checklist, not
+the sheet's subset of it.
 
 **Plan adherence**
 - Diff implements the increment described in grill.md?

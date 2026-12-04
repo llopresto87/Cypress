@@ -100,7 +100,7 @@ Steps 1 to 4 in detail:
 
 1. Read the increment's build sheet first where the brief carries one,
    then the §10 tests the increment cites and their contracts
-   (`spec-lint.py --slice --refs SLUG`). The set was designed at
+   (`spec-lint.py --slice --refs --body SLUG`). The set was designed at
    specify. You may drop or merge a designed case that reads back a
    value or duplicates another; remove one of yours that catches nothing
    before delivery (`protocol.test-first`, Removing a test); its §10 row
