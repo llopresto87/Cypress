@@ -83,6 +83,7 @@ KINDS = ("red", "test", "wrong", "ruled", "expected-red", "not-run", "fail",
          "design", "challenge", "resolution", "resolved", "review")
 HEADER = "# batch record (delegation.green-self-test): written by cycle.py record-red and record-tip"
 DESIGN_RE = re.compile(r"^\s*-\s*Design readiness:\s*(.*?)\s*$", re.M)
+SHEET_RE = re.compile(r"^\s*-\s*Build sheets:\s*(.*?)\s*$", re.M)
 RISK_RE = re.compile(r"^(routine|consequential)\s+[—–-]\s+(.+)$")
 CAUSE_RE = re.compile(r"^(requirement|design|specialist|context|plan|implementation|integration|verification|capability|emergent):[a-z0-9][a-z0-9-]*$")
 REVISION_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -280,6 +281,10 @@ class Cycle:
         text = gl.strip_comments(self.plan.read_text(encoding="utf-8", errors="replace"))
         self.plan_sections = gl.sections(text)
         self.design_floor = design_floor(gl, self.plan_sections)
+        sheets = SHEET_RE.findall(gl.mask_fences(self.plan_sections.get(0, "")))
+        if sheets and (len(sheets) != 1 or not re.fullmatch(r"from [1-9][0-9]*", sheets[0])):
+            raise Refusal("§0 Build sheets must occur once as `from N` (positive increment number)")
+        self.sheet_floor = int(sheets[0].split()[1]) if sheets else None
         fails: list[str] = []
         incs = gl.increments(self.plan_sections.get(9, ""), fails, self.plan)
         self.inc_blocks = {n: (title, block) for n, title, block in incs}
@@ -537,6 +542,9 @@ class Cycle:
             parts += [sid] + content
         if consequential and risk != "consequential":
             raise Refusal(f"increment {n}: hard or trust design requires consequential classification")
+        sheet = self.sheet_path(n)
+        if narrow and sheet.is_file():   # the authored part only; the projection is never hashed
+            parts += ["build-sheet-v1", sha256(sheet)]
         leaves = self.visual_design(n)
         if leaves:  # appended only when named, so a row without the line keeps its digest
             root = (self.plan.parent.parent / "design").resolve()  # a symlinked design/ still names design/x.md
@@ -565,6 +573,10 @@ class Cycle:
         except (Refusal, OSError, UnicodeError) as e:
             why = str(e)
             return why[len(f"increment {n}: "):] if why.startswith(f"increment {n}: ") else why
+        if self.sheet_required(n):   # the sheet's own gaps first: they say what to write
+            probs = self.sheet_problems(n)
+            if probs:
+                return "build sheet: " + probs[0]
         row = self.design.get(n)
         if not row:
             return "no reconciled design recorded"
@@ -795,6 +807,15 @@ class Cycle:
                 m = re.search(r"hardest (\S+?)[,)]", describe)
                 label = m.group(1) if m else ""
                 role, kind = self.gl.WORKER[ph], kinds[ph]
+                merged_note = ""
+                if ph == "RED" and brief is not None:
+                    try:   # the merged path is the default where no tester is owed (tiers.execution-paths)
+                        owed, _h, cites = brief.who_writes_the_test(self.plan, nums, "", False)
+                        if cites and not owed:
+                            role, kind = "implementer", "merged"
+                            merged_note = " (no tester owed: one implementer writes the test, sees it fail, then the code)"
+                    except (Exception, SystemExit):
+                        pass
                 extra = ""
                 files = sorted({f for n in members for f in self.tokens.get(n, [])})
                 try:
@@ -805,7 +826,9 @@ class Cycle:
                     extra = "; effort and model: decided at compose (a trust path, or one not ruled out)"
                 elif brief is not None and role in ("tester", "implementer"):
                     try:
-                        effort = brief.derive_effort(role, kind, label, False, [])
+                        effort = brief.derive_effort(role, "increment" if kind == "merged" else kind, label, False, [])
+                        if kind == "merged":
+                            effort = effort.replace(f"{role} increment", f"{role} merged", 1)
                         cls = brief.derive_class(role, brief.PICKED[0]) if brief.PICKED[0] else ""
                         extra = f"; effort: {effort}" + (f"; model: {cls}" if cls else "")
                     except (SystemExit, Exception):
@@ -827,7 +850,7 @@ class Cycle:
                     except Exception:
                         owed = ""
                 out.append(f"next: spawn {role} for increments {nums} (kind {kind or 'prose'}, label {label or 'unlabelled'})"
-                           f"{extra}; design: {ready_design}{owed}")
+                           f"{merged_note}{extra}; design: {ready_design}{owed}")
                 role_arg = role if ph != "prose" else "<the role the batch's files call for>"
                 out.append(f"  compose: python3 docs/graph/brief.py --role {role_arg}"
                            + (f" --kind {kind}" if kind else "")
@@ -842,6 +865,131 @@ class Cycle:
         else:
             out.append("next: nothing to spawn; resolve the held lines above or run the ruling pass if owed")
         return out
+
+    # ---- the build sheet, the gate and the precheck (plan 9.1) -------------------
+    def sheet_path(self, n: int) -> Path:
+        return self.unit_dir / "build" / f"increment-{n}.md"
+
+    def sheet_required(self, n: int) -> bool:
+        """A completed sheet is owed where it pays: a governed row whose design is
+        consequential, or a RED or GREEN whose test and code go to two workers."""
+        if not self.governed(n) or self.sheet_floor is None or n < self.sheet_floor:
+            return False
+        value = self.gl.fields(self.inc_blocks[n][1]).get("Design", "")
+        m = RISK_RE.fullmatch(value)
+        if m and m.group(1) == "consequential":
+            return True
+        if self.phase[n] == "RED" and self.own_greens.get(n):
+            return True
+        return self.phase[n] == "GREEN" and any(n in g for g in self.own_greens.values())
+
+    def sheet_problems(self, n: int) -> list[str]:
+        """Why the authored sheet does not yet let the increment start."""
+        p = self.sheet_path(n)
+        if not p.is_file():
+            return [f"no build sheet ({self.rel(p)}; cycle.py sheet {n} --unit {self.unit_dir.name} --init)"]
+        text = read_utf8(p, self.rel(p))
+        out = []
+        for head in SHEET_SECTIONS:
+            if not re.search(rf"^## {re.escape(head)}\s*$", text, re.M):
+                out.append(f"the build sheet has no `## {head}` section")
+        opened = [l.strip() for l in text.splitlines() if re.match(r"^\s*(?:-\s*)?open:", l, re.I)]
+        if opened:
+            out.append(f"the build sheet holds {len(opened)} open decision(s): {opened[0][:80]}")
+        dec = re.search(r"^## Decisions\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+        for line in (dec.group(1).splitlines() if dec else []):
+            if line.strip().startswith("-") and "none" != line.strip("- ").strip().lower() \
+                    and not re.search(r"§6|ADR-\d+|adr-\d+", line):
+                out.append(f"a decision in the build sheet has no home in §6 or an ADR: {line.strip()[:80]}")
+        return out
+
+    def projection(self, n: int) -> list[str]:
+        """What `sheet N` prints at brief time and never stores: the contracts to read
+        and how, the change map, the evidence and the gate, then the authored sheet."""
+        title, block = self.inc_blocks[n]
+        f = self.gl.fields(block)
+        slugs = [s for _sid, s in self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", ""))]
+        out = [f"build sheet: increment {n} — {title}",
+               "contracts: " + (f"python3 docs/graph/spec-lint.py --slice --refs {' '.join(slugs)}" if slugs
+                                else "none (a contained-lane row: its cause, boundary and evidence are in the row)")]
+        files = sorted(self.tokens.get(n, []))
+        out.append("change map: " + (", ".join(files) if files else "no file named in the row"))
+        if files and (HERE / "source-index.py").is_file():
+            out.append("  callers, consumers and covering tests: python3 docs/graph/source-index.py affected-tests "
+                       + " ".join(files))
+        fx = {k.split("(")[0].strip(): v.strip() for k, v in f.items()}
+        ev = "; ".join(f"{k}: {fx[k]}" for k in ("Tests to write", "Run", "Review") if fx.get(k))
+        out.append("evidence: " + (ev or "the row names none"))
+        out.append(f"gate: {f.get('Gate', 'not named')}  (cycle.py gate {n} --unit {self.unit_dir.name})")
+        p = self.sheet_path(n)
+        need = self.sheet_required(n)
+        if p.is_file():
+            probs = self.sheet_problems(n)
+            out.append(f"authored part: {self.rel(p)}" + (" — " + "; ".join(probs) if probs else " — complete"))
+        else:
+            out.append("authored part: " + ("owed (consequential, or test and code split between two workers): "
+                                            f"cycle.py sheet {n} --unit {self.unit_dir.name} --init"
+                                            if need else "not owed for this row (routine, contained, or before the plan's `Build sheets:` floor)"))
+        return out
+
+    def init_sheet(self, n: int) -> str:
+        p = self.sheet_path(n)
+        if p.exists():
+            raise Refusal(f"{self.rel(p)} already exists")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        title = self.inc_blocks[n][0]
+        p.write_text(SHEET_TEMPLATE.format(n=n, title=title), encoding="utf-8")
+        return f"wrote {self.rel(p)}: fill each section; an `open:` line holds the increment until it is answered"
+
+    def run_gate(self, n: int, log_dir: Path) -> tuple[int, list[str]]:
+        """Run the commands the row's `Gate:` names in backticks, quietly: one line
+        per command with what it ran and the counts it reports, and on failure the
+        failing tests by class and the full log's path. Zero tests collected fails."""
+        import datetime as _dt
+        f = self.gl.fields(self.inc_blocks[n][1])
+        cmds = re.findall(r"`([^`]+)`", f.get("Gate", ""))
+        if not cmds:
+            raise Refusal(f"increment {n}: its `Gate:` names no command in backticks")
+        log_dir.mkdir(parents=True, exist_ok=True)
+        lines, worst = [], 0
+        for i, cmd in enumerate(cmds, 1):
+            r = subprocess.run(cmd, shell=True, cwd=str(self.top), capture_output=True, text=True)
+            text = r.stdout + r.stderr
+            stamp = _dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+            log = log_dir / f"increment-{n}-{i}-{stamp}.log"
+            log.write_text(text, encoding="utf-8")
+            counts, zero = gate_counts(text)
+            ok = r.returncode == 0 and not zero
+            lines.append(f"{'pass' if ok else 'FAIL'}: `{cmd}` exit {r.returncode}; {counts}"
+                         + ("" if ok else f"; log {self.rel(log)}"))
+            if zero:
+                lines.append("  no test was collected: a gate that ran nothing has not passed")
+            if not ok:
+                worst = 1
+                lines += ["  " + x for x in gate_failures(text)[:20]]
+        return worst, lines
+
+    def precheck(self, n: int, log_dir: Path) -> tuple[int, list[str]]:
+        """The author's own check before handback, in one call: the gate, the diff
+        against the row's files, and the acceptance items of its sheet as questions.
+        The reviewer reads it as the author's claim and runs its own checklist."""
+        rc, out = self.run_gate(n, log_dir)
+        named = set(self.tokens.get(n, []))
+        r = git(self.top, "status", "--porcelain", "--untracked-files=all")
+        changed = sorted({l[3:].split(" -> ")[-1].strip('"') for l in r.stdout.splitlines()} if r.returncode == 0 else set())
+        outside = [p for p in changed if not any(self.gl.shared_file(p, t) for t in named)
+                   and not p.startswith("docs/graph/plans/")]
+        out.append("scope: " + (f"{len(outside)} changed file(s) outside the row's files, each owing a reason in the "
+                                f"handback: {', '.join(outside[:8])}" if outside else "every changed file is one the row names"))
+        p = self.sheet_path(n)
+        if p.is_file():
+            acc = re.search(r"^## Acceptance\s*$(.*?)(?=^## |\Z)", read_utf8(p, self.rel(p)), re.M | re.S)
+            items = [l.strip()[1:].strip() for l in (acc.group(1).splitlines() if acc else []) if l.strip().startswith("-")]
+            if items:
+                out.append("answer in the handback, each with its evidence (the author's claim; the reviewer checks it):")
+                out += [f"  - {x}" for x in items]
+        return rc, out
+
 
     # ---- writes ----------------------------------------------------------------
     def write_record(self):
@@ -986,6 +1134,76 @@ def evidence_identity(top: Path, command: str, env: str, inputs: list[str]) -> s
     return h.hexdigest()
 
 
+SHEET_SECTIONS = ("Interfaces", "Shared values", "Decisions", "Acceptance")
+SHEET_TEMPLATE = """# Build sheet: increment {n} — {title}
+
+<!-- The authored part of this increment's build sheet (plan 9.1). The contract
+text, the change map, the evidence and the gate are printed by
+`cycle.py sheet {n} --unit <unit>` at brief time and are not copied here. An
+`open:` line holds the increment until it is answered; a decision's home is a
+§6 row or an ADR, and this file points at it. -->
+
+## Interfaces
+- <each interface the spec or §6 fixes that this increment adds or changes: name, parameters, types, errors; or "none">
+- callees: <path:start-end of each existing function or endpoint it calls>
+
+## Shared values
+- <value> — owner: <file> — fixed by the contract (pin it in the test from the spec's §8 cases) | free (assert the behavior it drives, never the value)
+
+## Decisions
+- <decision> → <§6 row or ADR-NNNN>
+- open: <a question still unanswered; the increment is held until it is answered>
+
+## Acceptance
+- <each reviewer checklist item that applies, written as a check the implementer answers before handback>
+"""
+
+
+def gate_counts(text: str) -> tuple[str, bool]:
+    """(the counts a test runner reported, whether it collected nothing), read from
+    pytest, JUnit/Maven/Gradle, Jest/Vitest and go test summaries; `counts not read`
+    when none matches, which is not a failure by itself."""
+    found = []
+    zero = False
+    m = re.findall(r"(\d+) (passed|failed|skipped|errors?|deselected|xfailed)", text)
+    if re.search(r"=+ .*(passed|failed|error|no tests ran).* =+", text):
+        if m:
+            found.append(", ".join(f"{a} {b}" for a, b in m[-4:]))
+        if re.search(r"no tests ran|collected 0 items", text):
+            zero = True
+    mv = re.findall(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", text)
+    if mv:
+        t = mv[-1]
+        found.append(f"{t[0]} run, {t[1]} failures, {t[2]} errors, {t[3]} skipped")
+        zero = zero or t[0] == "0"
+    js = re.search(r"Tests:\s+(.*?\d+ total)", text)
+    if js:
+        found.append(js.group(1))
+        zero = zero or bool(re.search(r"\b0 total", js.group(1)))
+    if re.search(r"^ok\s+\S+", text, re.M) or re.search(r"^FAIL\s+\S+", text, re.M):
+        found.append("go test: " + ", ".join(re.findall(r"^(ok|FAIL)\s+\S+", text, re.M)[:3]))
+    if re.search(r"no tests to run|No tests found", text):
+        zero = True
+    return ("; ".join(found) or "counts not read"), zero
+
+
+def gate_failures(text: str) -> list[str]:
+    """Each failing test with its class: `error` (the test did not run to its
+    assertion: an import, a fixture, a compile error) or `assertion` (it ran and
+    the behavior differed), so a RED failing for the wrong reason shows."""
+    out = []
+    for m in re.finditer(r"^(FAILED|ERROR) (\S+)(?: - (.*))?$", text, re.M):
+        msg = m.group(3) or ""
+        cls = "error" if m.group(1) == "ERROR" or ("Error" in msg and "AssertionError" not in msg) else "assertion"
+        out.append(f"{cls}: {m.group(2)}" + (f" — {m.group(3)[:120]}" if m.group(3) else ""))
+    for m in re.finditer(r"^\[ERROR\]\s+(\S+)\s.*?<<< (FAILURE|ERROR)!", text, re.M):
+        out.append(f"{'assertion' if m.group(2) == 'FAILURE' else 'error'}: {m.group(1)}")
+    if not out:
+        tail = [l for l in text.strip().splitlines() if l.strip()][-8:]
+        out = ["(no test summary read; the last lines of the log follow)"] + tail
+    return out
+
+
 def known_roles() -> set[str]:
     """The roles a result may be recorded by: every agent the graph's roster holds,
     and `session` for the orchestrating session itself."""
@@ -1128,7 +1346,8 @@ def evidence_main(argv: list[str]) -> int:
 def main(argv: list[str]) -> int:
     if argv and argv[0] == "evidence":
         return evidence_main(argv[1:])
-    cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip", "record-design", "record-review") else None
+    cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip", "record-design", "record-review",
+                                          "sheet", "gate", "precheck") else None
     ap = argparse.ArgumentParser(prog=f"cycle.py{' ' + cmd if cmd else ''}", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     if cmd == "record-red":
@@ -1151,6 +1370,10 @@ def main(argv: list[str]) -> int:
         ap.add_argument("--revision", required=True)
         ap.add_argument("--verdict", choices=("accepted", "blocked"), required=True)
         ap.add_argument("--cause", action="append", default=[])
+    elif cmd in ("sheet", "gate", "precheck"):
+        ap.add_argument("increment", type=int)
+        if cmd == "sheet":
+            ap.add_argument("--init", action="store_true", help="write the authored part's skeleton")
     if not cmd:
         ap.add_argument("--next", action="store_true",
                         help="after the report, the spawn each ready batch authorizes, parameters filled in")
@@ -1170,6 +1393,15 @@ def main(argv: list[str]) -> int:
         if cmd == "record-design":
             print(cyc.record_design(args.increments, args.evidence, args.challenge, args.resolution))
             return 0
+        if cmd in ("sheet", "gate", "precheck"):
+            if args.increment not in cyc.order:
+                raise Refusal(f"increment {args.increment} is not in §9")
+            if cmd == "sheet":
+                print(cyc.init_sheet(args.increment) if args.init else "\n".join(cyc.projection(args.increment)))
+                return 0
+            rc, lines = (cyc.run_gate if cmd == "gate" else cyc.precheck)(args.increment, cyc.unit_dir / "gates")
+            print("\n".join(lines))
+            return rc
         if cmd == "record-review":
             print(cyc.record_review(args.increment, args.spawn, args.revision, args.verdict, args.cause))
             return 0

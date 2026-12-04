@@ -17,6 +17,7 @@ index into them.
 - Owner:
 - Current phase:
 - Design readiness: from 1
+- Build sheets: from 1
 - Related files:
 - Related documentation:
 - Related ADRs:

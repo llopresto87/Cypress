@@ -550,9 +550,12 @@ x749=0; got="$(mg 12 implementer merged 14)"
   || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "above band, stateful, no test: $got"; x749=1; }
 [[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
 x575=0; got="$(mg 12 tester red 1 --label low)"
-[[ "${got%%|*}" == 0 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths)" <<<"$got" \
+[[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason" <<<"$got" \
   || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "eligible: $got"; x575=1; }
-[[ $x575 == 0 ]] && ok "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH: a tester brief for a low-band increment off trust paths names the merged path to the caller; a trust-path one does not"
+got="$(mg 12b tester red 1 --label low --tester-reason "the fixture is shared with two other suites")"
+[[ "${got%%|*}" == 0 ]] && grep -qF "tester briefed because: the fixture is shared with two other suites" <<<"$got" \
+  || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "with a reason: $got"; x575=1; }
+[[ $x575 == 0 ]] && ok "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH: a tester brief for a low-band increment off trust paths is refused, naming the merged path, unless a reason is given; a trust-path one composes"
 # X730 to X731 (SPEC-0008): a contained-lane defect (no spec contract over it)
 # keeps one worker writing its reproduction test and the fix; a bug-origin §10
 # row in a spec'd increment still owes a tester (X573)
@@ -565,7 +568,7 @@ r = [json.loads(l) for l in open(sys.argv[1])][-1]
 assert r["spawn_id"] == "e8.13" and r["merged"] == [12], r
 PY
 got="$(mg 14 tester red 12 --label low)"
-[[ "${got%%|*}" == 0 ]] && grep -qF "brief: increment 12 is in the low-risk band off trust paths" <<<"$got" \
+[[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 12 is in the low-risk band off trust paths" <<<"$got" \
   || { bad "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF" "tester notice: $got"; x730=1; }
 [[ $x730 == 0 ]] && ok "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF: a contained-lane defect composes one implementer brief that writes the reproduction test, sees it fail, then fixes"
 x731=0; got="$(mg 15 implementer merged 13)"
@@ -718,4 +721,26 @@ rc=0; (cd "$G958" && "$PY" docs/graph/brief.py --files nosuchref >/dev/null 2>&1
 rm -rf "$G958"
 [[ $x958 == 0 ]] && ok "X958 BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT: the two delivery file lists come from git with only the purpose left to write; an unknown ref is refused" \
   || bad "X958 BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT" "$got"
+# X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS: in a plan with a readiness floor a
+# tester, implementer, reviewer or security brief names its increments, unless its
+# kind spans a cycle or a reason is given; --log --per-increment groups spawns and
+# tokens by the increments they name
+x959=0; G9="$T/docs/graph/plans/g959"; mkdir -p "$G9"
+"$PY" - "$FC/grill.md" "$G9/grill.md" <<'PY'
+import sys
+t = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(t.replace("## 9. Implementation Plan", "## 0. Metadata\n- Design readiness: from 99\n\n## 9. Implementation Plan", 1))
+PY
+b9() { (cd "$T" && "$PY" docs/graph/brief.py --task t --route r --effort "low (x)" --part part.txt --plan "$G9/grill.md" "$@" 2>&1 >/dev/null); }
+rc=0; err="$(b9 --role implementer --spawn-id g9.i.1)" || rc=$?
+[[ $rc -eq 2 ]] && grep -q 'names its --increments and --unit' <<<"$err" || x959=1
+b9 --role implementer --spawn-id g9.i.2 --no-increment "a whole-suite refactor" >/dev/null || x959=1
+b9 --role tester --kind amend --spawn-id g9.t.1 >/dev/null || x959=1
+b9 --role implementer --spawn-id g9.i.3 --increments 3 --unit u >/dev/null || x959=1
+printf '{"spawn_id": "g9.i.3", "model": "m", "input": 10, "cache_write": 20, "cache_write_5m": 20, "cache_write_1h": 0, "cache_read": 30, "output": 5, "source": "x"}\n' > "$G9/tokens.jsonl"
+pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/grill.md" 2>/dev/null || true)"
+grep -qx -- '- u 3: 1 spawn(s) (implementer×1), rework 0; input 10, cache write 20, cache read 30, output 5' <<<"$pi" || x959=1
+grep -q '^- no increment named: 2 spawn(s)' <<<"$pi" || x959=1
+[[ $x959 == 0 ]] && ok "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS: a governed brief without increments is refused unless its kind spans a cycle or a reason is given; --per-increment sums spawns and tokens by increment" \
+  || bad "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS" "$err / $pi"
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

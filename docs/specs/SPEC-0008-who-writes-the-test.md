@@ -164,8 +164,10 @@ names it and which shares a contract with it) is read with it.
 ### Contract: TESTER_BRIEF_NAMES_THE_MERGED_PATH
 - **Given:** a low-band RED off trust paths
 - **When:** a tester brief is composed for it
-- **Then:** it exits 0 and stderr names the merged path:
-  `one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths)`
+- **Then:** it exits 2 and stderr names the merged path:
+  `one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason`
+- **And:** with `--tester-reason R` it composes (exit 0) and stderr records the
+  reason, so a tester no rule owes is a decision someone stated
 
 ### Contract: DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF
 - **Given:** a plant that marks a trust path, and a low-band RED off trust
@@ -310,7 +312,7 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 | LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE | X574 the band line moved in the installed node | tests/test-brief.sh | integration (fresh install) | green |
 | CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF | X730 a contained-lane defect: merged brief composed and logged; the tester notice | tests/test-brief.sh | integration (fresh install) | green |
 | CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS | X731 a contained-lane defect on a trust path | tests/test-brief.sh | integration (fresh install) | green |
-| TESTER_BRIEF_NAMES_THE_MERGED_PATH | X575 the notice on a tester brief | tests/test-brief.sh | integration (fresh install) | green |
+| TESTER_BRIEF_NAMES_THE_MERGED_PATH | X575 the refusal on a tester brief, and the brief composed with a reason | tests/test-brief.sh | integration (fresh install) | green |
 | WRITER_REMOVES_A_TEST_THAT_CATCHES_NOTHING | X603 the installed charters' pointer resolves to a section holding each removal rule | tests/test-worth-check.sh | integration (fresh install) | green |
 | MUTATION_PASS_REPORTS_EACH_TEST | X604 the installed mutation-at-end section: a line per test, mandatory classes unchanged | tests/test-worth-check.sh | integration (fresh install) | green |
 | DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF | X748 a design-origin §10 row composes; the same row of origin bug owes a tester | tests/test-brief.sh | integration (fresh install) | green |
@@ -391,3 +393,7 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
   added with X749, seen failing against the composer that weighed the tester
   reasons before asking whether the increment cites a test, then green once
   the composer asks that first. No other contract changed.
+- 2026-12-04, by the owner's approval of plan 9.1 (WS9): a tester brief for
+  increments that owe no tester is refused unless `--tester-reason` says why;
+  before, it composed with a notice. TESTER_BRIEF_NAMES_THE_MERGED_PATH amended,
+  X575 extended, X730's tester case now expects the refusal.

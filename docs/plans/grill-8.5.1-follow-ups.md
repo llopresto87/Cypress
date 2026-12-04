@@ -469,6 +469,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 30
 
+### Increment 32: Do each increment once: build sheets, a quiet gate, the author's precheck and per-increment records
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_RUNS_A_GATE_QUIETLY, SPEC-0005/CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET, SPEC-0005/CYCLE_DRIVER_PRECHECKS_A_HANDBACK, SPEC-0005/GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS, SPEC-0008/TESTER_BRIEF_NAMES_THE_MERGED_PATH
+- Files touched: `tools/{cycle,brief}.py`, `tests/{test-cycle,test-brief}.sh`, `protocols/specify-joint-pass.md`, `agents/{02-implementer,03-reviewer,04-tester}.md`, `templates/grill.template.md`, `docs/specs/{SPEC-0005-cycle-economy,SPEC-0008-who-writes-the-test}.md`, `documentation/protocols-reference.md`, `docs/plans/plan-9.1-worker-economy.md`, `manifest.json`, `CHANGELOG.md`
+- Tests to write (RED): X983 to X985 in `tests/test-cycle.sh`, X959 in `tests/test-brief.sh`; X575, X730, X973 and X980 amended to the new refusals and the merged proposal
+- Behavior added: the owner's plan of 2026-12-04 (`docs/plans/plan-9.1-worker-economy.md`), after a devil's-advocate press that changed its design (Part H): a plan with `Build sheets: from N` holds a consequential or split increment until its authored build sheet is complete; `cycle.py sheet` projects the contracts, change map, evidence and gate at brief time; `cycle.py gate` and `precheck` run the gate quietly and the author's check in one call; governed briefs name their increments and `brief.py --log --per-increment` reads cost and rework per increment; a tester brief that owes no tester is refused without a reason; the reviewer reads the contracts from the spec and judges the sheet's fidelity; the tester pins only contract-fixed values
+- Gate: `bash tests/test-cycle.sh`, `bash tests/test-brief.sh`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 31
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -508,3 +519,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-01: increment 29 appended: a worker's reading scope apart from its write list, slicing by coherent behavior, out-of-scope siblings recorded for their owner, and the review ratios naming what they leave out, by the owner's decision of 2026-12-01.
 - 2026-12-03: increment 30 appended: interface quality is required completeness, design latitude bounds scope and not visual quality (ADR-0036), the `visual-original` effort kind for `ui-ux-designer` (a policy change by owner decision, not yet measured), and a §9 row's optional `Visual design:` leaves joining its design fingerprint, by the owner's decision of 2026-12-03. Contracts covered: SPEC-0005 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN, CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES and CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES; files touched as listed in the increment. Gates run: `bash tests/test-cycle.sh` PASS (X976 to X978 OK), `grill-lint.py` on this plan PASS, `python3 tests/seed-lint.py` PASS. A §6 row records the decision against ADR-0036.
 - 2026-12-04: increment 31 appended: execution economy (narrower design fingerprint, one-call token ledger, direct execution, close-out depth), by the owner's brief of 2026-12-04 (ADR-0037).
+- 2026-12-04: increment 32 appended: build sheets, quiet gate, precheck and per-increment records (plan 9.1).
