@@ -548,6 +548,8 @@ x749=0; got="$(mg 12 implementer merged 14)"
 [[ "${got%%|*}" == 2 ]] && grep -q "increments 14 cite no §10 test; brief the GREEN with --kind increment" <<<"$got" \
   && ! grep -q "owe.* a tester RED spawn" <<<"$got" \
   || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "above band, stateful, no test: $got"; x749=1; }
+got="$(mg 12c tester red 14 --label low)"      # the tester path reads the same determination: no test cited, no RED writer
+[[ "${got%%|*}" == 2 ]] && grep -q "cite no §10 test, so no RED writer is owed" <<<"$got" || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "tester for a no-test row: $got"; x749=1; }
 [[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
 x575=0; got="$(mg 12 tester red 1 --label low)"
 [[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason" <<<"$got" \
@@ -690,6 +692,8 @@ tok --tokens o.9.tester.80 --transcript agent-t.jsonl >/dev/null 2>&1 || x954=1
 grep '"o.9.tester.80"' "$TL" | grep -q '"seconds": 125' || x954=1
 grep '"o.9.tester.50"' "$TL" | grep -q '"seconds"' && x954=1
 (cd "$T" && "$PY" docs/graph/brief.py --log 2>/dev/null) | grep -q '^- Worker time (informational): 125 s summed over 1 of .* not elapsed time' || x954=1
+printf '{"spawn_id":"o.9.tester.81","role":"tester","task":"t","route":"r","effort":"low (x)","at":"2026-12-04T10:10:00+00:00"}\n' >> "$T/docs/graph/plans/spawns.jsonl"
+(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment 2>/dev/null) | grep -q '^- Span of the log (informational): [0-9]* s from the first composition .*no billed cost is computed' || x954=1
 [[ $x954 == 0 ]] && ok "X954 TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS: a timestamped transcript stores its span and --log prints it as informational worker time; one with no timestamps stores none" \
   || bad "X954 TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS" "$(grep o.9.tester.80 "$TL")"
 # X955 BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK: an implementer or tester brief for a
@@ -741,6 +745,9 @@ printf '{"spawn_id": "g9.i.3", "model": "m", "input": 10, "cache_write": 20, "ca
 pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/grill.md" 2>/dev/null || true)"
 grep -qx -- '- u 3: 1 spawn(s) (implementer×1), rework 0; input 10, cache write 20, cache read 30, output 5' <<<"$pi" || x959=1
 grep -q '^- no increment named: 2 spawn(s)' <<<"$pi" || x959=1
+b9 --role implementer --spawn-id g9.i.4 --increments 4 --unit u >/dev/null || x959=1                  # no ledger row: unavailable, not zero
+pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/grill.md" 2>/dev/null || true)"
+grep -q -- '^- u 4: .*input unavailable, cache write unavailable.*1 of 1 spawn(s) with no ledger row' <<<"$pi" || x959=1
 [[ $x959 == 0 ]] && ok "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS: a governed brief without increments is refused unless its kind spans a cycle or a reason is given; --per-increment sums spawns and tokens by increment" \
   || bad "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS" "$err / $pi"
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

@@ -32,8 +32,10 @@ well-defined step and its inputs (the contract slugs, the test paths, the
 diff), so the worker spends its tokens on the work, not on rediscovering
 context. From a spec the brief names only the slugs the step touches and
 copies no spec text: the worker reads them with `python3
-docs/graph/spec-lint.py --slice --refs SLUG...` (bootstrap step 2), which
-prints the block, its §10 rows and the §6/§7 headings it cites. The orchestrator re-slices an
+docs/graph/spec-lint.py --slice --refs --body SLUG...` (bootstrap step 2), which
+prints the block, its §10 rows, the §6/§7 sections it cites (each bounded, with a
+pointer to the rest) and the §9 criteria naming it; without `--body` the cited
+sections are headings only. The orchestrator re-slices an
 oversized step *before* spawning, per `docs/graph/plans/grill.md` §9
 (increment shape).
 

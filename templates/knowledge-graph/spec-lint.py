@@ -64,7 +64,7 @@ Usage:
   python3 docs/graph/spec-lint.py           # gate: exit 1 on a defect
   python3 docs/graph/spec-lint.py --list    # dump contract -> tests map
   python3 docs/graph/spec-lint.py --warn    # report but always exit 0
-  python3 docs/graph/spec-lint.py --slice [--refs] [--lines] SLUG...
+  python3 docs/graph/spec-lint.py --slice [--refs [--body]] [--lines] SLUG...
 """
 from __future__ import annotations
 
@@ -705,7 +705,7 @@ def cited_refs(block: str, nums: dict[str, Head]) -> list[Head]:
     return sorted(refs)
 
 
-def slice_specs(slugs: list[str], refs: bool, as_lines: bool) -> int:
+def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False) -> int:
     """--slice: print each slug's block, §10 rows and, with refs, pointers.
     A heading is matched by the same CONTRACT_RE / FAILURE_RE the gate uses,
     but the two do not read the same text: the reader skips headings inside
@@ -759,6 +759,17 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool) -> int:
             if refs:
                 for n, level, text in cited_refs("\n".join(lines[h[0] - 1:end]), nums):
                     out.append(f"{name}:{n}\t{'#' * level} {text}")
+                    if body and not as_lines:   # the cited section itself, bounded, so no second lookup is owed
+                        last = section_end(heads, (n, level, text), len(lines))
+                        shown = min(last, n + BODY_CAP - 1)
+                        out += lines[n:shown]
+                        if shown < last:
+                            out.append(f"# … {last - shown} more line(s) of this section: {name}:{shown + 1}-{last}")
+            if body and not as_lines and nums.get("9"):
+                crit = [lines[i] for i in range(nums["9"][0], section_end(heads, nums["9"], len(lines)))
+                        if slug in lines[i]]
+                if crit:
+                    out += ["", f"<!-- §9 acceptance criteria naming {slug} -->"] + crit
     for slug in slugs:
         if slug in missing:
             print(f"spec lint: no `### Contract: {slug}` or `### Failure: {slug}` "
@@ -772,6 +783,7 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool) -> int:
     return 1 if missing or misnamed else 0
 
 
+BODY_CAP = 80       # lines of a cited section `--body` prints before pointing at the rest
 PLAN_FIELD_RE = re.compile(r"^- (Spec contracts|Tests to write \(RED\)):(.*)$", re.M)
 
 
@@ -842,9 +854,9 @@ def main() -> int:
         slugs = [a for i, a in enumerate(sys.argv[1:], 1)
                  if not a.startswith("--") and sys.argv[i - 1] not in valued]
         if not slugs:
-            print("spec lint: usage — --slice [--refs] [--lines] SLUG...", file=sys.stderr)
+            print("spec lint: usage — --slice [--refs [--body]] [--lines] SLUG...", file=sys.stderr)
             return 2
-        return slice_specs(slugs, "--refs" in sys.argv, "--lines" in sys.argv)
+        return slice_specs(slugs, "--refs" in sys.argv, "--lines" in sys.argv, "--body" in sys.argv)
 
     if not SPECS.is_dir():
         print("spec lint: SKIP — no docs/graph/specs/ directory")

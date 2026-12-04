@@ -316,6 +316,8 @@ for h in '### 6.2 The record' '#### 6.3.1 The detail' '## 7. Failure modes'; do
 done
 hasnt -F 'Record text.'
 hasnt -F '## 5.'
+run_rc 0 slice ALPHA_HOLDS --refs --body                # opt-in: the cited section's own text, so no second lookup is owed
+has -F 'Record text.'
 run_rc 0 slice --lines ALPHA_HOLDS BETA_BREAKS
 a="$(line_of '### Contract: ALPHA_HOLDS')"; b="$(line_of '### Failure: BETA_BREAKS')"
 has -F "SPEC-9999-slice.md:$a-$((a + 5))	ALPHA_HOLDS contract block"

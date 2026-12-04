@@ -1,6 +1,6 @@
 # CYPRESS Documentation
 
-Human-readable documentation for the CYPRESS seed system (version 9.1.0).
+Human-readable documentation for the CYPRESS seed system (version 9.2.0).
 
 ## Start here
 

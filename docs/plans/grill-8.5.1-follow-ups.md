@@ -480,6 +480,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 31
 
+### Increment 33: Complete the mechanisms of 9.1: one evidence lifecycle, interpreted gates, substantive sheets, one test-owner decision, scoped precheck and recorded acceptance
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_RUNS_A_GATE_QUIETLY, SPEC-0005/CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET, SPEC-0005/CYCLE_DRIVER_PRECHECKS_A_HANDBACK, SPEC-0005/CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE, SPEC-0005/CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION, SPEC-0005/CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE, SPEC-0005/CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME, SPEC-0005/GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS
+- Files touched: `tools/{cycle,brief}.py`, `templates/knowledge-graph/spec-lint.py`, `tests/{test-cycle,test-brief,test-spec-lint}.sh`, `protocols/{specify-joint-pass,deliver,recover}.md`, `agents/{02-implementer,03-reviewer,04-tester}.md`, `core/method/{delegation-wave-integrity,delegation-cycle-economy}.md`, `docs/specs/SPEC-0005-cycle-economy.md`, `CHANGELOG.md`, `manifest.json`
+- Tests to write (RED): X986 to X989 in `tests/test-cycle.sh`; X984, X749 and X959 extended; the `--body` slice case in `tests/test-spec-lint.sh`
+- Behavior added: the owner's consolidation brief of 2026-12-04 over 9.1.0: `cycle.py gate` and `precheck` share the evidence ledger and read exit 0 as verification only where a test run is shown; build sheets are checked for substance and owed by the one test-owner determination; a legacy digest no longer authorizes a row whose sheet exists; precheck scope is bounded by the brief's recorded HEAD; a governed GREEN is accepted by its recorded current outcome (`--accepted`); the slice reader can print the cited sections (`--body`); per-increment tokens say unavailable, not zero. Efficiency effects are expected, not measured.
+- Gate: `bash tests/test-cycle.sh`, `bash tests/test-brief.sh`, `bash tests/test-spec-lint.sh`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 32
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -520,3 +531,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-03: increment 30 appended: interface quality is required completeness, design latitude bounds scope and not visual quality (ADR-0036), the `visual-original` effort kind for `ui-ux-designer` (a policy change by owner decision, not yet measured), and a §9 row's optional `Visual design:` leaves joining its design fingerprint, by the owner's decision of 2026-12-03. Contracts covered: SPEC-0005 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN, CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES and CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES; files touched as listed in the increment. Gates run: `bash tests/test-cycle.sh` PASS (X976 to X978 OK), `grill-lint.py` on this plan PASS, `python3 tests/seed-lint.py` PASS. A §6 row records the decision against ADR-0036.
 - 2026-12-04: increment 31 appended: execution economy (narrower design fingerprint, one-call token ledger, direct execution, close-out depth), by the owner's brief of 2026-12-04 (ADR-0037).
 - 2026-12-04: increment 32 appended: build sheets, quiet gate, precheck and per-increment records (plan 9.1).
+- 2026-12-04: increment 33 appended: the 9.2.0 consolidation of the 9.1 mechanisms, by the owner's brief of 2026-12-04.

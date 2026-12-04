@@ -248,6 +248,13 @@ role, routing line, effort, and any emulation. Then run these checks:
   the logged route carries no rationale, flag it.
 - **A trust-path review with no later `security` spawn → BLOCK.** `--log`
   names it and exits 1 (`test-first.security-path`).
+- **A governed increment with no current accepted outcome → BLOCK.** In a plan
+  with a readiness floor, a reviewer or security spawn accepts nothing by
+  existing: `cycle.py --unit U --accepted` exits 1 while a landed GREEN has no
+  recorded `accepted` outcome (`record-review`) for its own revision, its last
+  pass is blocked, or its files changed after the reviewed revision. A trust-path
+  row also needs a recorded `security` outcome. Work that predates the floor is
+  not counted, and no outcome is manufactured for it.
 - **Role emulation → FLAG unless logged.** A worker that ran as a generic
   type wearing a specialist's role is composed with `--emulated "<reason>"`,
   so its record says so; an unlogged emulation looks like the real role, and

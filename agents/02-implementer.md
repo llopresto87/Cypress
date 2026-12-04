@@ -273,9 +273,10 @@ several files, and that is correct, not scope creep.
    catalog, both from your handback.
 5. Review your final diff, and the paths it reaches, against
    `reviewer.checklist`; `python3 docs/graph/cycle.py precheck N --unit U`
-   runs the gate, names every changed file the row does not, and lists the
-   sheet's acceptance items, which you answer in the handback with their
-   evidence. Fix what you find inside your scope and re-run the
+   runs the gate (or reuses a recorded pass for this exact tree), sorts the
+   files changed since your brief into the row's own and the rest, and lists
+   the sheet's acceptance items, which you answer in the handback with their
+   evidence. A gate that cannot show a test executed has not passed. Fix what you find inside your scope and re-run the
    evidence the fix touches; a test, fixture or other file you may not write
    goes to its owner as a question. A fix set follows `protocol.recover`.
 6. Hand back with no red outside the batch's expected-red list

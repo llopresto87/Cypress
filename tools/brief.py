@@ -932,6 +932,9 @@ def build_sheet_section(plan: Path, unit: str, increments: str, role: str) -> li
     out = ["", "## Build sheet (read it first)", ""]
     for n in nums:
         out += c.projection(n) + [""]
+    out.append("Reads: this map is where to start, not where to stop. A file you already read stays current until "
+               "`git status --short` or `git diff --name-only HEAD` names it; read it again for a different region, "
+               "an edit, a change another lane made, or after compaction, not to reconfirm the same bytes.")
     return out
 
 
@@ -960,7 +963,7 @@ def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
     for sid, r in last.items():
         key = (f"{r.get('unit')} {','.join(map(str, r.get('increments', [])))}"
                if r.get("increments") else "no increment named")
-        g = groups.setdefault(key, {"spawns": 0, "rework": 0, "roles": {}, "tok": {k: 0 for k in COUNTS}, "unrec": 0})
+        g = groups.setdefault(key, {"spawns": 0, "rework": 0, "roles": {}, "tok": {k: 0 for k in COUNTS}, "unrec": 0, "missing": set()})
         g["spawns"] += 1
         g["roles"][r["role"]] = g["roles"].get(r["role"], 0) + 1
         if r.get("kind") in ("fix", "amend", "recheck", "recheck-wide"):
@@ -970,15 +973,33 @@ def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
             g["unrec"] += 1
             continue
         for k in COUNTS:
-            if isinstance(t.get(k), int):
+            if isinstance(t.get(k), int) and not isinstance(t.get(k), bool):
                 g["tok"][k] += t[k]
+            else:
+                g["missing"].add(k)     # an unavailable count is not a zero
     out = ["Per increment (from the spawn log and the token ledger):"]
     for key, g in sorted(groups.items()):
         roles = ", ".join(f"{k}×{v}" for k, v in sorted(g["roles"].items()))
         t = g["tok"]
-        out.append(f"- {key}: {g['spawns']} spawn(s) ({roles}), rework {g['rework']}; input {t['input']}, "
-                   f"cache write {t['cache_write']}, cache read {t['cache_read']}, output {t['output']}"
-                   + (f"; {g['unrec']} spawn(s) with no ledger row" if g["unrec"] else ""))
+        def cell(k):
+            if g["unrec"] == g["spawns"]:
+                return "unavailable"
+            return f"{t[k]}" + (" (partial: a spawn's count is missing)" if k in g["missing"] or g["unrec"] else "")
+        out.append(f"- {key}: {g['spawns']} spawn(s) ({roles}), rework {g['rework']}; input {cell('input')}, "
+                   f"cache write {cell('cache_write')}, cache read {cell('cache_read')}, output {cell('output')}"
+                   + (f"; {g['unrec']} of {g['spawns']} spawn(s) with no ledger row" if g["unrec"] else ""))
+    try:   # the wall-clock span the log can show, apart from summed worker time
+        ends = [(datetime.datetime.fromisoformat(r["at"]),
+                 datetime.timedelta(seconds=held.get(k, {}).get("seconds", 0)
+                                    if isinstance(held.get(k, {}).get("seconds", 0), int) else 0))
+                for k, r in last.items()]
+        if len(ends) > 1:
+            span = int((max(a + d for a, d in ends) - min(a for a, _ in ends)).total_seconds())
+            out.append(f"- Span of the log (informational): {span} s from the first composition to the last recorded "
+                       f"worker end, lead waiting included; token counts are context processed, not cost: cache reads "
+                       f"are not uncached input and no billed cost is computed")
+    except (KeyError, TypeError, ValueError):
+        pass
     return out
 
 
@@ -1178,6 +1199,10 @@ def main() -> int:
                 owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path)
             except (Exception, SystemExit):  # a notice never blocks a tester brief
                 owed, cites = ["unread"], []
+            if not cites and owed != ["unread"] and a.kind in ("", "red", "red-trust") and not a.tester_reason.strip():
+                raise SystemExit(f"brief: increments {a.increments} cite no §10 test, so no RED writer is owed "
+                                 f"(test-first.proportionate-checks); brief the GREEN with --kind increment, or give "
+                                 f"--tester-reason for a tester duty that is not RED writing")
             if cites and not owed:
                 s = "s" if "," in a.increments else ""
                 msg = (f"increment{s} {a.increments} {'are' if s else 'is'} in the low-risk band off trust "
@@ -1235,7 +1260,10 @@ def main() -> int:
                 "- then write the code that turns it green; the reviewer stays a separate spawn",
                 "- in the report body, record both observations: the failing run and the passing run"]
     if a.revision:
-        out += ["", f"Review the exact revision {a.revision}; record any later change as a new review, not this one."]
+        out += ["", f"Review the exact revision {a.revision}; record any later change as a new review, not this one.",
+                "The session records your verdict, which is what accepts the increment (a spawn alone accepts nothing): "
+                f"`python3 docs/graph/cycle.py record-review N --unit {a.unit} --spawn {a.spawn_id} --revision {a.revision} "
+                "--verdict accepted|blocked [--cause ORIGIN:KEY]...`; state your verdict and each blocking finding's cause plainly in the handback."]
     if design:
         out += ["", "## Reconciled design basis (verify against actual paths before editing)", ""]
         for n, risk, digest, basis, evidence, challenge, leaves in design:
@@ -1245,9 +1273,9 @@ def main() -> int:
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
         out += ["", "## Check reuse", "",
-                "Before you run a gate the session already ran and recorded, run `python3 docs/graph/cycle.py "
-                f"evidence check --unit {a.unit} --command <the gate, exactly as the session ran it> --tree --not-by "
-                "implementer`. It answers `reuse` only when no file git sees has changed since the session's run, "
+                "`cycle.py gate N` and `precheck N` already consult this ledger and record what they run. To ask directly, "
+                f"run `python3 docs/graph/cycle.py evidence check --unit {a.unit} --command <the gate, exactly as it ran> "
+                "--tree --not-by implementer`. It answers `reuse` only when no file git sees has changed since that run, "
                 "on this interpreter and platform, inside its freshness; then cite that result under `gates:`. "
                 "On `run`, run the gate. "
                 "A result you produced never stands in for a check that must be independent."]
@@ -1274,6 +1302,14 @@ def main() -> int:
            "brief": a.out, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     if a.increments:
         rec.update(unit=a.unit, increments=[int(x) for x in a.increments.split(",") if x.strip()], kind=a.kind)
+        if a.role in ("implementer", "tester"):   # the lane baseline cycle.py precheck bounds its scope by
+            try:
+                head = subprocess.run(["git", "-C", str(plant), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+                dirty = changed_paths(plant, "")
+                if head.returncode == 0:
+                    rec["base_head"], rec["base_dirty"] = head.stdout.strip(), dirty
+            except (OSError, subprocess.SubprocessError):
+                pass
     if a.revision:
         rec["review_revision"] = a.revision
     if design:
