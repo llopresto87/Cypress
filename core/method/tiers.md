@@ -9,6 +9,7 @@ owns:
   - tiers.hard-edges
   - tiers.execution-paths
   - tiers.contained-lane
+  - tiers.direct-execution
   - tiers.authorization-axes
 requires:
 peers:
@@ -27,9 +28,8 @@ est_tokens: 1960
 
 # Task tiers — classification and execution paths
 
-Process is proportional to risk, and the tier is the unit of
-proportionality. Classify every task before acting, say the tier out
-loud (beside the project's own authorization level, where it keeps one:
+Process is proportional to risk; the tier is its unit. Classify every
+task before acting, say the tier out loud (beside the project's own authorization level, where it keeps one:
 `tiers.authorization-axes`), and reclassify upward the moment the work crosses a tier
 boundary. Misclassifying down is a violation; escalating up mid-task is
 normal and cheap.
@@ -39,25 +39,30 @@ normal and cheap.
 | Tier | The task is…                                                     | Execution path                                                                                  |
 |------|------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
 | **T0** | a question: nothing changes                                    | Resolve minimal nodes, read, answer with citations. No spawn. Compact delivery (`protocol.deliver`). |
-| **T1** | a trivial edit with **no behavior, contract, or spec surface**: typo, comment, doc wording, formatting | The session edits directly, the one in-session authoring exception. One focused gate. Compact delivery with a one-line canonize self-record. |
-| **T2** | a contained change (bounded, local, reversible) reached by either lane: the *covered lane*, already authorized by an active spec contract and plan line; or the *contained lane*, small enough that a reproduction seen failing plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set. One implementer, briefed with the contract text (covered lane) or the defect and its reproduction (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split tester/implementer. The reviewer stays independent. Close-out spawn (`protocol.canonize`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
+| **T1** | a trivial edit with **no behavior, contract, or spec surface**: typo, comment, doc wording, formatting | The session edits directly. One focused gate. Compact delivery with a one-line canonize self-record. |
+| **T2** | a contained change (bounded, local, reversible) reached by either lane: the *covered lane*, already authorized by an active spec contract and plan line; or the *contained lane*, small enough that the evidence for the change plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set, or execute a bounded mechanical change directly (`tiers.direct-execution`). One implementer, briefed with the contract text (covered lane) or the defect and its reproduction or the state, target and check (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split. The reviewer stays independent. Close-out at the depth the work decides (`canonize.depth`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
 | **T3** | anything that creates or changes behavior at a scale the contained lane cannot hold, or changes architecture, contracts, dependencies, or is ambiguous, **and anything no other row clearly covers** | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All doing delegated to clean-context specialists. |
 
 **The merged path** (`tiers.execution-paths`), where a test is owed: one
-implementer sees it fail for the right reason, then writes the code; its
-hand-back records both runs. It takes a low-band increment off trust paths
-at any tier (`delegation.effort-scale`) and a contained-lane defect fix;
-each spec'd increment's §10 `bug` row owes a tester.
+implementer sees it fail for the right reason, then writes the code, and
+records both runs. It takes a low-band increment off trust paths
+(`delegation.effort-scale`) and a contained-lane defect fix; a spec'd
+increment's §10 `bug` row owes a tester.
 
 ## T2's contained lane — a small change no spec covers
 
-Most maintenance is a small fix to code with no spec. Routing it all
-to T3 buys a specify and a grill pass for three lines, so often that the
-funnel stops being believed. The contained lane is the proportional
-answer: the authorization for a small change is **a reproduction seen
-failing before the fix** plus **a recorded why**, not a spec document:
-an existing check, a recorded run, or a test where
-`test-first.proportionate-checks` owes one.
+Routing every small fix to T3 buys a specify and a grill pass for three
+lines, so often that the funnel stops being believed. The contained lane is
+the proportional answer: the authorization for a small change is **the evidence that
+tells success from failure** plus **a recorded why**, not a spec
+document: an existing check, a recorded run or review, or a test where
+`test-first.proportionate-checks` owes one. For a defect the evidence is a
+reproduction seen failing before the fix. For a change that is not a
+defect (a presentation adjustment inside an established design, a
+declarative value, a configuration refinement, a local component
+improvement) it is the existing state read, the target the request
+authorizes, and a check seen telling the two apart, run after. No failing run is
+manufactured for a change that has no defect to fail on.
 
 A change enters the contained lane only when all of these hold:
 
@@ -71,17 +76,29 @@ A change enters the contained lane only when all of these hold:
 - **No spec owns the surface.** If an active spec covers it, this is the
   covered lane instead: amend the contract there and stay honest to
   §3.1.
-- **The intent fits in a decision note.** If explaining the change
-  honestly requires a spec, it *is* spec-bearing work: T3.
+- **The intent fits in a decision note, and its evidence can be
+  established in proportion.** The outcome is clear, and the check that
+  tells success from failure exists or is cheap to write. If explaining
+  the change honestly requires a spec, or a material ambiguity remains,
+  it *is* spec-bearing work: T3.
 
 What the lane produces, and what it does not:
 
 | Produced                                                             | Not produced                          |
 |----------------------------------------------------------------------|---------------------------------------|
-| A reproduction seen failing **before** the fix and passing after — the §3.4 obligation in full | A spec document, its §0 sign-offs, or a `specify` pass |
-| A **why-record** at close-out: what was wrong, why this fix, which evidence pins it — an ADR when a real choice was made among options, otherwise the plant `changelog.md` entry (`protocol.canonize`) | A grill refutation spawn, an architect pass, a devil's-advocate pass |
+| The evidence that authorizes the change: for a defect a reproduction seen failing **before** the fix and passing after (the §3.4 obligation in full); for a non-defect the state read, the authorized target and the check run after | A spec document, its §0 sign-offs, or a `specify` pass |
+| A **why-record** at close-out: what was wrong or what changed, why this fix, which evidence pins it — an ADR when a real choice was made among options, otherwise the plant `changelog.md` entry (`protocol.canonize`) | A grill refutation spawn, an architect pass, a devil's-advocate pass |
 | A `grill.md` line added on entry — bookkeeping, so the plan-of-record stays a record of what happened | A full `grill` pass |
 | The independent reviewer audit and the gates the change's blast radius earns (`protocol.verify`) | Any discount on verification — depth follows blast radius, never the lane |
+
+## Direct execution (`tiers.direct-execution`)
+
+The session does deterministic operations itself (reading state, running a
+named verification, recording evidence, composing a brief), and on T2's
+contained lane a one-file mechanical edit whose exact target the request
+states, off every trust path, under no spec. It logs that edit with `brief.py
+--direct`, and the independent reviewer still reads the diff
+(`delegation.direct-execution`).
 
 ## The hard edges
 
@@ -91,16 +108,14 @@ Three edges keep the tiers honest:
   behavior, an interface, a persisted format, security posture, or
   anything a spec covers, it is not T1: reclassify. A config value
   change alters behavior; it is never T1.
-- **The covered lane requires existing spec authorization.** It is open
-  only when an active spec contract covers the change; otherwise take the
-  contained lane if it qualifies, else T3. A missing grill.md line for a
-  spec-covered change is bookkeeping, not missing authorization: add the
-  line on entry and stay T2.
-- **The contained lane is unanimous, and it escalates on the first
-  doubt.** Every condition above must hold; one that does not, or one
-  you are unsure of, is T3. The moment the work turns out to need an
-  interface change, a dependency, a migration, or a spec to explain
-  itself, stop, say so, and reclassify upward.
+- **The covered lane requires existing spec authorization.** It opens only
+  when an active spec contract covers the change; otherwise the contained
+  lane if it qualifies, else T3. A missing grill.md line is bookkeeping:
+  add it on entry and stay T2.
+- **The contained lane is unanimous.** Every condition above holds, or
+  the work is T3. The moment it needs an interface change, a dependency,
+  a migration, or a spec to explain itself, stop, say so, and reclassify
+  upward.
 
 ## A project's own authorization levels are a second axis (`tiers.authorization-axes`)
 
@@ -120,12 +135,11 @@ the other, because a mapping drops whichever boundary was stricter. When
 the two cannot both be satisfied, or it is unclear which is stricter,
 stop before any mutation and put the conflict to the owner (`deliver.numbered-decisions`).
 
-The project keeps its own vocabulary on its own axis, even where it
-reuses a word this node uses. A project that calls its levels "lanes"
-means its own levels; the covered and contained lanes here are T2's two
-entry paths, and a write set is a third meaning (`delegation.lanes`).
-Where a word could carry more than one of these, qualify it: "the
-project's change lane", "T2's contained lane".
+The project keeps its own vocabulary on its own axis. A project that
+calls its levels "lanes" means its own levels; here the covered and
+contained lanes are T2's two entry paths and a write set is a third
+meaning (`delegation.lanes`), so qualify the word: "the project's change
+lane", "T2's contained lane".
 
 ## What every session produces
 
@@ -133,11 +147,11 @@ One of three things: a clarifying question (only when genuinely
 ambiguous), a stated protocol invocation, or a verified, attributed
 unit of work ending in a delivery.
 
-For T2/T3, every piece of *doing* (investigating a subsystem, writing
-a spec, a test, code, or a doc) is delegated to a clean-context
-specialist that obeys the graph discipline; the session's own work is
-routing, planning, briefing, communication, and acceptance
-(`method.delegation`).
+For T2/T3, *doing* that needs expertise, design judgment or independent
+assurance (investigating a subsystem, writing a spec, a test, code, or a
+doc) is delegated to a clean-context specialist that obeys the graph
+discipline; the session's own work is routing, planning, briefing,
+communication, acceptance and its direct execution (`method.delegation`).
 
 ## Neighbours
 

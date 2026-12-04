@@ -59,9 +59,15 @@ agent, the product and design roles and a plant's own agents included, can use
 the plant's read-only routing and lookup tools (`graph-lint.py --plan`, the
 `source-index` queries and `agent-lint.py --route`) to load the nodes and
 expertise its work needs; that superseded the arrangement in which the caller
-ran `--plan` for a worker whose grant had no shell. How a worker runs its
-route, and why the caller never routes on its behalf, is the caller-owed item
-"Every worker runs its own route" in
+ran `--plan` for a worker whose grant had no shell. `brief.py` runs the router
+once while it composes a brief and adds a ROUTE block whose fingerprint binds
+the result to the task line, the role and the state of the graph. The worker
+checks the fingerprint with one call that runs no router, loads the nodes
+whole, and routes itself as before when the check says stale or mismatch, when
+it touches a stack the route lacks, or when it finds a dependency the route
+missed: the route is the caller's computation, the worker still owns its
+context. How a worker uses it, and why a closure belongs to the task line that
+composed it, is the caller-owed item "Every worker owns its route" in
 `docs/graph/templates/prompts/graph-session-bootstrap.md`. The grant is for
 looking up and measuring: a role that does not build runs no build, test or
 write through it. A new agent is born with the grant (the agent template),

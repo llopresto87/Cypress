@@ -24,10 +24,20 @@ a failure's attribution and a ruling are the lead's and the architect's, and
 the record only carries what they decided.
 
 Usage:
-  python3 docs/graph/cycle.py --unit UNIT [--plan P]
+  python3 docs/graph/cycle.py --unit UNIT [--plan P] [--next]
+  python3 docs/graph/cycle.py evidence record|check --unit UNIT --command CMD --input PATH... [--env E]
+      [--result pass|fail] [--by ROLE] [--fresh-for SECONDS | --external] [--not-by ROLE]...
   python3 docs/graph/cycle.py record-red N --unit UNIT --file PATH... --test ID... [--ruling RID]
   python3 docs/graph/cycle.py record-red N --unit UNIT --wrong "REASON"
   python3 docs/graph/cycle.py record-tip --unit UNIT [--not-run ID]... [--fail N ID]...
+
+`--next` adds, per ready batch, the spawn it authorizes with every parameter the
+tools decide filled in (role, kind, label, effort, model class, evidence owed, the
+record command after the handback) and names what stays the lead's judgment.
+`evidence record|check` keeps the results of checks in `plans/<unit>/evidence.jsonl`:
+a result is reused only when the command, the stated environment and the bytes of
+every named input are the same, it is within its freshness, it did not depend on
+external state, and it was not made by a role the check excludes (`verify.reuse`).
 
 The plan is read by the nearest grill-lint.py that carries `plan_graph` and
 `pack`: the plant's own, else the seed template placed beside it under
@@ -146,6 +156,44 @@ def read_utf8(path: Path, shown: str) -> str:
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# Cells of a shared plan table that record progress, not design: a Refutation
+# verdict that leaves the decision standing, and a Date. Dropped from the
+# readiness digest (design-v2) only when the cell's text is one of these exact
+# forms; any other verdict (a refutation however worded, a partial one) and any
+# row the reader cannot split safely (an escaped pipe, a cell count that differs
+# from the header) is hashed whole, so a doubt holds the increment.
+PROGRESS_CELLS = {
+    "refutation": re.compile(r"^(?:|—|-|n/a|not pressed|could-not-refute(?:\s+\S+)?|waived by owner \d{4}-\d{2}-\d{2})$",
+                             re.I),
+    "date": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+}
+
+
+def design_section(text: str) -> str:
+    """A shared plan section as the readiness digest reads it: a progress cell
+    in one of its exact forms is left out, every other line and cell is kept."""
+    out, header = [], None
+    for line in text.strip().splitlines():
+        s = line.strip()
+        if not (s.startswith("|") and s.endswith("|")):
+            header = None
+            out.append(line)
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        names = [c.lower() for c in cells]
+        if any(n in PROGRESS_CELLS for n in names):
+            header = names
+            out.append(line)
+            continue
+        if header is None or "\\|" in s or len(cells) != len(header):
+            out.append(line)
+            continue
+        kept = [c for c, h in zip(cells, header)
+                if not (h in PROGRESS_CELLS and PROGRESS_CELLS[h].match(c))]
+        out.append("|" + "|".join(kept) + "|")
+    return "\n".join(out)
 
 
 def design_floor(gl, sections: dict) -> int | None:
@@ -455,6 +503,15 @@ class Cycle:
         return sorted(leaves)
 
     def design_basis(self, n: int) -> tuple[str, str, str]:
+        return self._design_basis(n, True)
+
+    def legacy_digest(self, n: int) -> str:
+        """The digest design-v1 recorded: a row recorded before design-v2 stays
+        ready until its inputs change, so no plant's recorded design goes stale
+        by upgrading."""
+        return self._design_basis(n, False)[1]
+
+    def _design_basis(self, n: int, narrow: bool) -> tuple[str, str, str]:
         title, block = self.inc_blocks[n]
         f = self.gl.fields(block)
         value = f.get("Design", "")
@@ -467,8 +524,9 @@ class Cycle:
             refs.setdefault(sid, set()).add(slug)
         # RED/GREEN may contain an authorized contained reproduction instead of a spec;
         # its plan basis and evidence are the governing artifacts in that lane.
-        parts = ["design-v1", str(n), title, block.strip()]
-        parts += [f"§{s}: {self.plan_sections.get(s, '').strip()}" for s in (4, 6, 8, 11)]
+        parts = ["design-v2" if narrow else "design-v1", str(n), title, block.strip()]
+        parts += [f"§{s}: {(design_section if narrow and s in (6, 11) else str.strip)(self.plan_sections.get(s, ''))}"
+                  for s in (4, 6, 8, 11)]
         consequential = self.label[n] in ("medium-hard", "hard")
         for sid, slugs in sorted(refs.items()):
             candidates = sorted((self.plan.parent.parent / "specs").glob(sid + "-*.md"))
@@ -510,7 +568,7 @@ class Cycle:
         row = self.design.get(n)
         if not row:
             return "no reconciled design recorded"
-        if row["digest"] != digest:
+        if row["digest"] not in (digest, self.legacy_digest(n)):
             return "approved design is stale; reconcile affected changes and record-design again"
         if risk == "consequential" and not meaningful(row["challenge"]):
             return "independent consequential design challenge not recorded"
@@ -607,7 +665,7 @@ class Cycle:
         worker = self.gl.WORKER
         for ph in ("RED", "prose", "GREEN"):
             if ready[ph]:
-                for _b, describe in self.gl.pack(ready[ph], ph, self.tokens, self.label, self.order, []):
+                for _b, describe in self.pack_ready(ready[ph], ph):
                     out.append(f"ready {ph} {worker[ph]}: {describe}")
         if not any(ready.values()):
             out.append("ready: nothing is ready to spawn")
@@ -669,6 +727,121 @@ class Cycle:
         else:
             out.append("ruling pass: not owed — no unruled question entry and nothing held")
         return out, 1 if mismatches else 0
+
+    def pack_ready(self, members: list[int], ph: str):
+        """The batches of `delegation.effort-scale`; with CYCLE_PACK_AFFINITY=1 the
+        opt-in context-affinity arm (a unit joins the batch before it only when
+        both cite a common spec), when the plant's engine supports it."""
+        import inspect
+        kw = {}
+        if os.environ.get("CYCLE_PACK_AFFINITY") == "1" \
+                and "specs" in inspect.signature(self.gl.pack).parameters:
+            kw["specs"] = {n: {c.split("/")[0] for c in self._refs_of(n)} for n in members}
+        return self.gl.pack(members, ph, self.tokens, self.label, self.order, [], **kw)
+
+    def direct_eligibility(self, members: list[int], brief) -> str:
+        """What the tools can establish about `tiers.direct-execution` for a batch:
+        one increment, one file, no spec contract, no trust claim. Whether the
+        change is mechanical stays the lead's judgment, so the answer is at most
+        a candidate."""
+        if len(members) != 1:
+            return "not eligible: a batch of several increments is a spawn"
+        n = members[0]
+        files = self.tokens.get(n, [])
+        if len(files) != 1:
+            return f"not eligible: increment {n} names {len(files)} files, not one"
+        if self._refs_of(n):
+            return f"not eligible: increment {n} cites a spec contract, so it is not the contained lane"
+        if brief is None:
+            return "not established: brief.py is not beside cycle.py, so trust claims were not read"
+        try:
+            reasons = brief.trust_reasons({0: files})
+        except Exception:
+            return "not established: the trust claims could not be read"
+        if reasons:   # the same fail-closed reading `brief.py --direct` refuses on
+            return f"not eligible: {reasons[0]}"
+        return f"candidate: one file ({files[0]}), no spec contract, no trust claim; the lead confirms the change is mechanical"
+
+    def _refs_of(self, n: int) -> set[str]:
+        f = self.gl.fields(self.inc_blocks[n][1])
+        return {f"{sid}/{slug}" for sid, slug in self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", ""))}
+
+    def next_actions(self) -> list[str]:
+        """`--next`: for each batch the report names ready, the one spawn it
+        authorizes, with everything the tools already decide filled in (role,
+        kind, label, model class, effort, evidence owed, design state, and the
+        record command that follows its handback). Only the task line, the
+        routing rationale and the task part stay the lead's judgment; the
+        lines name them and decide none. Nothing runs."""
+        try:
+            spec = importlib.util.spec_from_file_location("cypress_brief", HERE / "brief.py")
+            brief = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(brief)
+        except Exception:
+            brief = None
+        ready = self.state()[5]
+        kinds = {"RED": "red", "GREEN": "increment", "prose": ""}
+        then = {"RED": "cycle.py record-red N --unit U --file F --test ID (one per increment)",
+                "GREEN": "cycle.py record-tip --unit U after the batch tip run",
+                "prose": "none: a prose batch records no RED"}
+        moves = {"RED": "in flight → RED observed (record-red) or wrong (record-red --wrong) or held (question entry)",
+                 "GREEN": "in flight → committed (landed) → tip (record-tip; a failure is attributed with --fail) "
+                          "→ review outcome (record-review, where the plan has a readiness floor)",
+                 "prose": "in flight → committed"}
+        out: list[str] = []
+        for ph in ("RED", "prose", "GREEN"):
+            for members, describe in self.pack_ready(ready[ph], ph):
+                nums = ",".join(map(str, members))
+                m = re.search(r"hardest (\S+?)[,)]", describe)
+                label = m.group(1) if m else ""
+                role, kind = self.gl.WORKER[ph], kinds[ph]
+                extra = ""
+                files = sorted({f for n in members for f in self.tokens.get(n, [])})
+                try:
+                    on_trust = bool(brief.trust_reasons({0: files})) if brief is not None and files else True
+                except Exception:
+                    on_trust = True
+                if role in ("tester", "implementer") and on_trust:
+                    extra = "; effort and model: decided at compose (a trust path, or one not ruled out)"
+                elif brief is not None and role in ("tester", "implementer"):
+                    try:
+                        effort = brief.derive_effort(role, kind, label, False, [])
+                        cls = brief.derive_class(role, brief.PICKED[0]) if brief.PICKED[0] else ""
+                        extra = f"; effort: {effort}" + (f"; model: {cls}" if cls else "")
+                    except (SystemExit, Exception):
+                        extra = "; effort: unread (run brief.py --kind)"
+                shared = sorted(set.intersection(*(set(self.tokens[n]) for n in members))) if len(members) > 1 else []
+                specs = sorted(set.intersection(*({c.split("/")[0] for c in self._refs_of(n)} for n in members))) \
+                    if len(members) > 1 else []
+                affinity = ("; affinity: " + (f"shared files {', '.join(shared[:3])}" if shared else "")
+                            + (" and " if shared and specs else "") + (f"specs {', '.join(specs)}" if specs else "")
+                            ) if (shared or specs) else ("; affinity: none shared, size follows the effort table"
+                                                          if len(members) > 1 else "")
+                extra += affinity
+                ready_design = "ready" if self.design_floor is not None else "no readiness floor"
+                owed = ""
+                if brief is not None:
+                    try:
+                        n_owed = len(brief.evidence_owed(self.plan, nums))
+                        owed = f"; evidence owed: {n_owed} item(s)" if n_owed else "; evidence owed: none"
+                    except Exception:
+                        owed = ""
+                out.append(f"next: spawn {role} for increments {nums} (kind {kind or 'prose'}, label {label or 'unlabelled'})"
+                           f"{extra}; design: {ready_design}{owed}")
+                role_arg = role if ph != "prose" else "<the role the batch's files call for>"
+                out.append(f"  compose: python3 docs/graph/brief.py --role {role_arg}"
+                           + (f" --kind {kind}" if kind else "")
+                           + (f" --label {label}" if label and label != "unlabelled" else "")
+                           + f" --increments {nums} --unit {self.unit_dir.name} --spawn-id <mint> --task <task line> --route <route> --part <file>")
+                out.append(f"  after the handback: {then[ph]}")
+                out.append(f"  transitions: {moves[ph]}")
+                out.append(f"  direct execution: {self.direct_eligibility(members, brief)}")
+        if out:
+            out.append("judgment left to the lead: the task line, the routing rationale, the task part, a security-path flag, "
+                       "and any increment the lead holds or reclassifies")
+        else:
+            out.append("next: nothing to spawn; resolve the held lines above or run the ruling pass if owed")
+        return out
 
     # ---- writes ----------------------------------------------------------------
     def write_record(self):
@@ -796,7 +969,165 @@ class Cycle:
         return f"recorded: {rows[-1]['role']} {verdict} for increment {n} ({spawn})"
 
 
+def evidence_identity(top: Path, command: str, env: str, inputs: list[str]) -> str:
+    """What a check's result depends on, as one hash: the command, the stated
+    environment, and the bytes (not the commit) of every input file, a directory
+    taken file by file. A changed input, command or environment is a new identity."""
+    h = hashlib.sha256()
+    h.update(json.dumps([command, env], ensure_ascii=False).encode() + b"\0")
+    for name in sorted(inputs):
+        p = (top / name)
+        files = sorted(f for f in p.rglob("*") if f.is_file() and ".git" not in f.parts) if p.is_dir() \
+            else [p] if p.is_file() else []
+        if not files:
+            raise Refusal(f"evidence input {name}: no such file or directory")
+        for f in files:
+            h.update(f.relative_to(top).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def known_roles() -> set[str]:
+    """The roles a result may be recorded by: every agent the graph's roster holds,
+    and `session` for the orchestrating session itself."""
+    roles = {"session"}
+    for f in (HERE / "agents").glob("*.md"):
+        m = re.search(r"^name:\s*(\S+)\s*$", f.read_text(encoding="utf-8", errors="replace"), re.M)
+        if m:
+            roles.add(m.group(1))
+    return roles
+
+
+def evidence_main(argv: list[str]) -> int:
+    """`cycle.py evidence record|check`: reuse of a check result whose inputs have
+    not changed (`delegation.evidence-reuse`). A record holds the command, the
+    identity, the result, the role that ran it, when, and how long it stays fresh;
+    a check says `reuse` only when every one of those still holds, and `run: <reason>`
+    otherwise. Every doubt answers `run`."""
+    import datetime
+    import platform
+    ap = argparse.ArgumentParser(prog="cycle.py evidence")
+    ap.add_argument("action", choices=("record", "check"))
+    ap.add_argument("--unit", required=True)
+    ap.add_argument("--plan", default=str(HERE / "plans" / "grill.md"))
+    ap.add_argument("--command", required=True, help="the exact command the check ran")
+    ap.add_argument("--input", action="append", default=[],
+                    help="a plant-relative file or directory the result depends on")
+    ap.add_argument("--tree", action="store_true",
+                    help="every file git tracks and every untracked file it does not ignore, outside "
+                         "docs/graph/plans/; ignored inputs (installed dependencies, env files, generated code) "
+                         "are not in it and belong in --env")
+    ap.add_argument("--env", default="",
+                    help="what the result depends on outside the inputs: runtime and dependency versions, "
+                         "flags, ignored files; the interpreter and platform are added to it. Required to "
+                         "record; a check without it tries each environment recorded for the same command, "
+                         "still bound to this interpreter and platform")
+    ap.add_argument("--result", choices=("pass", "fail"), help="record: the result, required")
+    ap.add_argument("--by", default="", help="record: the role that ran it (a roster role or `session`), required")
+    ap.add_argument("--fresh-for", type=int, default=0, help="record: seconds the result stays valid")
+    ap.add_argument("--external", action="store_true",
+                    help="record: the result depends on external state, time, credentials, a deployment or "
+                         "nondeterminism; it is never reused")
+    ap.add_argument("--not-by", action="append", default=[],
+                    help="check: refuse a record made by this role (independence)")
+    a = ap.parse_args(argv)
+    try:
+        plan = Path(a.plan)
+        if "/" in a.unit or a.unit in ("", ".", ".."):
+            raise Refusal(f"--unit {a.unit!r}: one directory name under the plan's directory")
+        if a.action == "record" and not a.env.strip():
+            raise Refusal("record needs --env: what the result depends on outside its inputs")
+        if a.env and not a.env.strip():
+            raise Refusal("--env cannot be blank")
+        top = HERE.parent.parent.resolve()
+        for name in a.input:
+            if Path(name).is_absolute() or ".." in Path(name).parts:
+                raise Refusal(f"evidence input {name}: give a path relative to the plant root")
+        inputs = list(a.input)
+        if a.tree:
+            r = subprocess.run(["git", "-C", str(top), "ls-files", "--cached", "--others", "--exclude-standard"],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                raise Refusal("--tree needs a git checkout at the plant root")
+            # the plans hold this ledger and the batch record, which change with every record
+            inputs += [p for p in r.stdout.splitlines()
+                       if p and not p.startswith("docs/graph/plans/") and (top / p).is_file()]
+        if not inputs:
+            raise Refusal("name the inputs with --input, or take the whole tree with --tree")
+        here = f" | python {platform.python_version()} | {platform.platform()}"
+        path = plan.parent / a.unit / "evidence.jsonl"
+        raw = []
+        for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+            try:
+                raw.append(json.loads(line))
+            except ValueError:
+                raw.append(None)
+        if a.env:
+            envs = [a.env.strip()]
+        else:   # the environments recorded for this command, re-bound to this interpreter and platform
+            envs = sorted({str(r.get("env", "")).split(" | python ")[0] for r in raw
+                           if isinstance(r, dict) and r.get("command") == a.command and r.get("env")})
+        idents = {evidence_identity(top, a.command, e + here, inputs): e for e in envs}
+        env = (a.env.strip() + here) if a.env else ""
+        ident = next(iter(idents), "") if a.env else ""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if a.action == "record":
+            if a.result is None:
+                raise Refusal("record needs --result pass|fail")
+            if a.by not in known_roles():
+                raise Refusal(f"record needs --by ROLE, a roster role or `session` (got {a.by!r})")
+            if a.fresh_for <= 0 and not a.external:
+                raise Refusal("record needs --fresh-for SECONDS (how long the result stays valid), or --external")
+            rec = dict(id=ident, command=a.command, env=env,
+                       inputs=sorted(a.input) + (["--tree"] if a.tree else []), result=a.result,
+                       by=a.by, fresh_for=a.fresh_for, external=a.external,
+                       at=now.isoformat(timespec="seconds"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            print(f"recorded: {a.result} by {a.by} {ident[:12]} ({a.command})")
+            return 0
+        rows = []
+        for r in raw:
+            try:
+                if not isinstance(r, dict):
+                    raise ValueError
+                if r.get("id") in idents:
+                    r["_at"] = datetime.datetime.fromisoformat(r["at"])
+                    rows.append(r)
+            except (ValueError, KeyError, TypeError):
+                print(f"run: the ledger {path.name} holds a malformed record; nothing is reused from it")
+                return 1
+        ident = rows[0]["id"] if rows else (ident or "none")
+        if not rows:
+            print(f"run: no recorded result for these inputs, command and environment ({ident[:12]})")
+            return 1
+        if any(r.get("external") for r in rows):
+            print(f"run: a recorded result depends on external state ({ident[:12]})")
+            return 1
+        if any(r.get("result") != "pass" for r in rows):   # mixed results on one identity: nondeterminism
+            print(f"run: these inputs have a recorded failure, so a pass on them is not trusted ({ident[:12]})")
+            return 1
+        roles = known_roles()
+        usable = [r for r in rows if r.get("by") in roles and r.get("by") not in a.not_by]
+        if not usable:
+            print(f"run: no recorded result here was made by a known role outside "
+                  f"{', '.join(a.not_by) or 'the excluded ones'} ({ident[:12]})")
+            return 1
+        r = max(usable, key=lambda x: x["_at"])
+        age = (now - r["_at"]).total_seconds()
+        if age > int(r.get("fresh_for", 0)):
+            print(f"run: the recorded result is {int(age)} s old, fresh for {r.get('fresh_for')} s ({ident[:12]})")
+            return 1
+        print(f"reuse: pass by {r['by']} at {r['at']}, same inputs, command and environment ({ident[:12]})")
+        return 0
+    except Refusal as e:
+        print(f"cycle: {e}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str]) -> int:
+    if argv and argv[0] == "evidence":
+        return evidence_main(argv[1:])
     cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip", "record-design", "record-review") else None
     ap = argparse.ArgumentParser(prog=f"cycle.py{' ' + cmd if cmd else ''}", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -820,6 +1151,9 @@ def main(argv: list[str]) -> int:
         ap.add_argument("--revision", required=True)
         ap.add_argument("--verdict", choices=("accepted", "blocked"), required=True)
         ap.add_argument("--cause", action="append", default=[])
+    if not cmd:
+        ap.add_argument("--next", action="store_true",
+                        help="after the report, the spawn each ready batch authorizes, parameters filled in")
     ap.add_argument("--unit", required=True, help="the unit of work: docs/graph/plans/<unit>/")
     ap.add_argument("--plan", default=str(HERE / "plans" / "grill.md"))
     args = ap.parse_args(argv[1:] if cmd else argv)
@@ -840,6 +1174,8 @@ def main(argv: list[str]) -> int:
             print(cyc.record_review(args.increment, args.spawn, args.revision, args.verdict, args.cause))
             return 0
         lines, rc = cyc.report()
+        if getattr(args, "next", False):
+            lines += cyc.next_actions()
     except Refusal as e:
         print(f"cycle: {e}", file=sys.stderr)
         return 2

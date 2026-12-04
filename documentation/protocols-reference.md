@@ -36,7 +36,7 @@ All 17 protocols are tier 2 nodes with `origin: seed`, `kind: protocol`.
 | verify-new-gates | `protocol.verify-new-gates` | `verify.status-evidence`, `verify.tool-faults` | — | verify, verify-disagreement | 920 |
 | verify-disagreement | `protocol.verify-disagreement` | `verify.characterize`, `verify.measure-integrity` | — | verify, verify-new-gates | 1800 |
 | recover | `protocol.recover` | `recover.failure-classes`, `recover.three-attempt-boundary` | — | deliver, grill | 1948 |
-| canonize | `protocol.canonize` | `rule.canonize`, `canonize.close-out-flow`, `canonize.status-review`, `canonize.deviation-capture`, `canonize.why-record`, `canonize.session-record`, `canonize.harvest-candidates` | `skill.toolcraft` | agent.tool-smith, deliver, harvest, skill.adr-writer | 4272 |
+| canonize | `protocol.canonize` | `rule.canonize`, `canonize.depth`, `canonize.close-out-flow`, `canonize.status-review`, `canonize.deviation-capture`, `canonize.why-record`, `canonize.session-record`, `canonize.harvest-candidates` | `skill.toolcraft` | agent.tool-smith, deliver, harvest, skill.adr-writer | 4272 |
 | deliver | `protocol.deliver` | `rule.deliver`, `deliver.forms`, `deliver.attribution-assertion`, `deliver.numbered-decisions` | — | canonize, recover | 2795 |
 | ingest-library | `protocol.ingest-library` | `ingest-library.flow`, `ingest-library.refresh`, `ingest-library.corpus-first` | — | harvest, skill.library-wiki, skill.research-and-ingest | 2428 |
 | from-scratch | `protocol.from-scratch` | `from-scratch.phases`, `from-scratch.entry` | — | brainstorm, grill, ingest-library, canonize, initialize | 2532 |
@@ -108,8 +108,8 @@ How the protocols chain:
    RED → GREEN → REFACTOR → COMMIT where one is owed), calling **verify**
    at the end of each increment.
 6. **verify** runs the risk-proportional gates.
-7. **canonize** is the single close-out spawn; it executes the
-   **toolcraft** doctrine in the same pass.
+7. **canonize** is the close-out, one spawn where the work needs a librarian;
+   it executes the **toolcraft** doctrine in the same pass.
 8. **deliver** ends every session in a cold-pickup state, after the
    canonize close-out has run for T2/T3.
 9. **recover** is entered on any failure: the failure-discipline
@@ -1179,7 +1179,7 @@ not from zero.
 *Source: `protocols/canonize.md`*
 
 - **id:** `protocol.canonize`, tier 2
-- **owns:** `rule.canonize`, `canonize.close-out-flow`,
+- **owns:** `rule.canonize`, `canonize.depth`, `canonize.close-out-flow`,
   `canonize.status-review`, `canonize.deviation-capture`,
   `canonize.why-record`, `canonize.session-record`,
   `canonize.harvest-candidates`
@@ -1203,8 +1203,9 @@ Canonize is the single end-of-task close-out spawn. This node owns
 captured before a task is done. Work generates knowledge and
 capabilities; if either lives only in the session transcript, it dies
 with the session and the next agent rediscovers or rewrites it the hard
-way. Every T2/T3 task ends with **one** docs-librarian spawn, the
-close-out, that persists into `docs/graph/` the facts, sharp edges,
+way. Every T2/T3 task ends with a close-out whose depth the work decides
+(`canonize.depth`); where it needs a specialist it is **one** docs-librarian
+spawn, which persists into `docs/graph/` the facts, sharp edges,
 corrected assumptions, provenance, and missed `load_when:` triggers the
 work surfaced, and catalogs its durable tools (the toolcraft rule) in
 the same pass. Two doctrines, one execution: a second spawn with the

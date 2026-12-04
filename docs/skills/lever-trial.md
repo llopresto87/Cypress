@@ -33,6 +33,7 @@ A lever is one setting the method chooses for a worker: a row of the model-class
    - a new flow: a user-facing feature or stateful contract with its spec contracts and RED tests to write;
    - a trust-path change: new code on a trust surface, which takes the security pass;
    - a dependency upgrade: one library moved a major version, with the fixes it forces.
+   A trial of an execution-economy lever (a path, a spawn, a close-out, a route, a reuse rule) adds the kinds that lever can misroute: a read-only question; a mechanical edit; a declarative edit; a contained change that is no defect; a behavior-preserving refactor; an original interface; a task that leaves durable knowledge and one that leaves none; a task whose first review blocks; and adverse cases built to look contained while crossing a trust path, a contract or an unresolved ambiguity, which the lighter path must route out.
    Describe each task by its shape and stack, never by a project's name. Keep the set fixed across both arms and every run.
 3. **Run at least five times per arm per task.** Start each run from the same commit in a fresh worktree. Interleave the arms (A, B, A, B, ...) so a host change during the trial falls on both.
 4. **Write the rubric before grading.** For each task, list what a correct result does, what a partial one misses, and what counts as a defect, with a score per item. Commit the rubric before the first run.
@@ -47,7 +48,9 @@ Record per run, per increment where the run has several:
 - the mutation score, where the increment's contracts take a mutation pass;
 - findings that escape to a later increment: a defect a later review, test or run traces back to this one;
 - the rubric score from the blind grader;
-- the cost: the token ledger of each spawn, `docs/graph/brief.py --tokens <spawn_id> --usage FILE` or `--transcript PATH`, which appends host-reported counts to `tokens.jsonl` beside the spawn log. Compare arms on those counts as recorded. A count the host did not report stays `not recorded`; leave it so and say how many runs it affects.
+- the cost: the token ledger of each spawn, `docs/graph/brief.py --tokens-all DIR` for every spawn of a run in one call (or `--tokens <spawn_id> --usage FILE` / `--transcript PATH` for one), which appends host-reported counts to `tokens.jsonl` beside the spawn log. Compare arms on those counts as recorded. A count the host did not report stays `not recorded`; leave it so and say how many runs it affects.
+
+- the wall-clock, measured on the seed side and never by a plant tool: the run's elapsed time from the moment its first brief is issued to accepted delivery, read from the harness or the operator's clock, and each worker's span from the first to the last timestamp of its transcript. Parallel workers overlap, so the summed spans are worker time, not elapsed time; report both.
 
 Report counts and their spread per arm. State no price; the owner applies prices outside the record.
 

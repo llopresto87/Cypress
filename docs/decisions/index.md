@@ -44,6 +44,7 @@ which is the installed *application* knowledge graph. ADR bodies use
 | [0034](adr-0034-a-test-is-owed-only-where-it-can-catch-something.md) | a test is owed only where it can catch something; the architect sets how each contract is checked; amends ADR-0023 in part | accepted | 2026-11-10 | grill-8.5.0-tester-surfaces | all |
 | [0035](adr-0035-evidence-authorizes-a-change.md) | evidence authorizes a change and the default is no new test; test-first where a test is owed; amends ADR-0034 in part | accepted | 2026-11-30 | owner instruction of 2026-11-30 | all |
 | [0036](adr-0036-interface-quality-is-required-completeness.md) | interface quality is required completeness; design latitude bounds scope, not visual quality | accepted | 2026-12-03 | owner instruction of 2026-12-03 | all |
+| [0037](adr-0037-execution-economy-without-weaker-assurance.md) | execution economy without weaker assurance | accepted | 2026-12-04 | owner brief of 2026-12-04 | all |
 
 ADRs **0001–0003** were decided inline in the plan-of-record
 [`../plans/agent-routing-and-delegation.md`](../plans/agent-routing-and-delegation.md)

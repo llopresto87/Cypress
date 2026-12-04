@@ -71,9 +71,11 @@ file.
 
 ## Full form (Tier 2/3)
 
-Runs after the `canonize` close-out spawn has confirmed (or
+Runs after the `canonize` close-out (a spawn, or the probes of `canonize.depth` for a mechanical one) has confirmed (or
 record-emptied) knowledge and tools. Write the delivery once, as the
-`docs/graph/changelog.md` entry; give grill.md §15 one line that points at
+`docs/graph/changelog.md` entry, starting its two file lists from
+`python3 docs/graph/brief.py --files <the commit the session started from>`,
+which reads them from git and leaves only each path's purpose to write; give grill.md §15 one line that points at
 that entry's heading, and give the chat the summary with the same pointer.
 Title the changelog entry `Delivery — <title> — YYYY-MM-DD`,
 at whatever heading level the changelog uses; the tier may lead it, as in
@@ -162,6 +164,14 @@ identifier (a branch by its branch name, never by the environment it
 deploys to), because an approval given against an ambiguous name can land
 on the wrong target. Default on; the owner may waive it.
 
+Each fact is recorded once, at the boundary that decides it, and the other
+records point at it: a spawn at `brief.py` (the spawn log), a batch fact at
+`cycle.py` (the batch record), a count at the token ledger, a check result at
+the evidence ledger, a decision in its ADR or the grill.md §6 row, durable
+knowledge in its graph node, and the delivery's attribution and Spawns lines in
+`brief.py --log`. The delivery and grill.md §15 name those records and carry no
+second copy of what they hold.
+
 The metrics block is telemetry: `brief.py --log` prints the Spawns,
 Serial waits and Tokens lines from the spawn log, copied unchanged (a
 lead that knows the handback order replaces the inferred Serial waits value), and
@@ -183,8 +193,9 @@ as at the end, and append it to the grill.md §15 entry that increment's
 revision pass writes. The cost curve is then visible while it can still
 change, and a retrospective after the money is spent is too late to act
 on it. The Tokens line is the one optional line, summed from
-`docs/graph/plans/tokens.jsonl`, which `brief.py --tokens <spawn_id>` fills
-from a spawn's usage or transcript; a count unreported stays `not recorded`.
+`docs/graph/plans/tokens.jsonl`, which `brief.py --tokens-all <transcript dir>` fills for
+every unrecorded spawn in one call (`--tokens <spawn_id>` takes one spawn's usage or
+transcript); a count unreported stays `not recorded`.
 
 ## Quality bar
 
@@ -224,7 +235,7 @@ it. `python3 docs/graph/brief.py --log` prints one line per spawn from the
 spawn log `brief.py` wrote at compose time (`delegation.tracing`): spawn_id,
 role, routing line, effort, and any emulation. Then run these checks:
 
-- **A unit of work with no spawn record → BLOCK**, the same
+- **A unit of work with no spawn record → BLOCK** (a unit the session executed under `tiers.direct-execution` has its record: `brief.py --direct` logs it as `produced_by: session`), the same
   missing-proof-is-a-BLOCK rule the release gates use. You call that block
   yourself; a brief composed by hand leaves no record, which is why every
   brief goes through `brief.py`.

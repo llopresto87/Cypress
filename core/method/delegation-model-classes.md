@@ -26,14 +26,23 @@ est_tokens: 2464
 
 ## Route by model class
 
+A step a tool prints needs no model: an effort, a class, a batch, a ready list,
+a route, a fingerprint and a reusable check result come from `brief.py`,
+`cycle.py` and `graph-lint.py` before any class is chosen, and the class below
+is picked only for judgment those tools leave. A class follows the judgment the
+step needs, not the role's name: bounded mechanical work takes a light variant
+or the investigation class, and consequential design, security, adversarial and
+original visual work keep the authoring class at high effort.
+
 Read-only investigation and mechanical retrieval/normalization →
 **investigation class** (draft artifacts are finalized by an authoring-class
 librarian); authoring, implementation, judgment-heavy design, review, or
 adversarial validation → **authoring class**. The one exception is a light
 variant (`delegation.light-variants`, in `method.delegation-light-variants`): a light reviewer, a light tester
 or a one-line-fix implementer runs small, mechanical work on the investigation
-class (security surfaces excepted, below); every other authoring or review
-step stays in its class. This **model class** lives in each agent's `model:`
+class (security surfaces excepted, below), and the reviewer's `recheck` kind
+off every trust path runs there too (its table row); every other authoring or
+review step stays in its class. This **model class** lives in each agent's `model:`
 frontmatter. It is a distinct axis from the **task tier** (T0–T3, kernel §0)
 and the graph **load-tier** (the node `tier:` field): three independent axes
 that share the word loosely; only the risk axis is written `T0–T3`, and
@@ -166,7 +175,7 @@ The model class of each role and kind, beside it, is the role's `model:` until a
 | tester | `amend` | opus |
 | reviewer | `first-trust` | opus |
 | reviewer | `first` | opus |
-| reviewer | `recheck` | opus |
+| reviewer | `recheck` | sonnet |
 | reviewer | `recheck-wide` | opus |
 | architect | `contract` | opus |
 | architect | `ruling` | opus |

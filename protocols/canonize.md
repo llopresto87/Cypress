@@ -8,6 +8,7 @@ origin: seed
 title: canonize — the single close-out spawn that persists knowledge and catalogs tools
 owns:
   - rule.canonize
+  - canonize.depth
   - canonize.close-out-flow
   - canonize.status-review
   - canonize.deviation-capture
@@ -50,7 +51,8 @@ This node owns **the canonize rule**: knowledge of interest is captured
 before a task is done. Work generates knowledge and capabilities; if
 either lives only in the session transcript, it dies with the session and
 the next agent rediscovers or rewrites it the hard way. Every T2/T3 task
-ends with **one** docs-librarian spawn, the close-out, which persists into
+ends with a close-out whose depth the work decides (`canonize.depth`); when
+the work needs a specialist it is **one** docs-librarian spawn, which persists into
 `docs/graph/` the facts, sharp edges, corrected assumptions, provenance,
 and missed `load_when:` triggers the work surfaced; catalogs its durable
 tools (the toolcraft rule) in the same pass; moves the lifecycle status of
@@ -73,7 +75,9 @@ appends. The verification runbook belongs to whoever ran the gates
 ## When to invoke
 
 - At the completion of every **Tier 2/3** task (kernel §0), once,
-  before `deliver`.
+  before `deliver`, at the depth `canonize.depth` gives.
+- Never skipped for the spawn's absence: a close-out with no spawn is still
+  a close-out, and its probes are recorded.
 - Whenever the work surfaced a fact the graph does not own, contradicted
   one it does, or produced a tool a future session will run again.
 - **Tier 0/1 shortcut:** a question answered or a trivial non-behavioral
@@ -81,6 +85,51 @@ appends. The verification runbook belongs to whoever ran the gates
   "canonize: nothing of interest / no tool, because …", however minor the
   task, and that line satisfies the fail-closed doctrine. A T0/T1 task
   that surfaced something durable escalates: spawn the librarian.
+
+## Close-out depth (`canonize.depth`)
+
+The outcome is owed on every T2/T3 task: durable knowledge, decisions,
+status moves, verification records and reusable tools are not lost. The
+spawn is owed only where the outcome needs a specialist. The session decides
+from records it already holds, by five mechanical probes it runs once, each
+clear or naming what it found:
+
+1. **Handbacks.** Every handback is a `complete` ending with nothing blocking,
+   so its absent fields read as `none` (`handback-payload.md`); a handback of any
+   other ending with a field absent is not clear. None carries `tools_built`,
+   `skills_built`, `expertise_gap`, a corrected assumption, a decision that
+   departs from a graph-owned standard, a harvest-candidate flag or an overflow
+   note. A direct execution has no handback, so the session answers these for
+   it and says so in the delivery.
+2. **Moved code.** `python3 docs/graph/source-index.py anchors --moved`
+   lists no page.
+3. **Status.** `python3 docs/graph/status-register.py --open --hotfix` shows
+   no item the work closed, patched or parked.
+4. **Diff.** It adds no script, plugin or module outside the test tree.
+5. **Records.** Every item of every session record the task wrote has a line
+   in its "Canonize status", or the task wrote no record and none was owed.
+
+- **Mechanical close-out.** All five clear, the task made no choice
+  among options that wants an ADR, and the session can say the change
+  explains itself without a spec (the librarian's reclassification check,
+  answered in the delivery's canonize line): no librarian is spawned. The session
+  writes the why-record the contained lane owes as the one `changelog.md`
+  line it owns (defect → cause → fix → test or run; for a change that is
+  not a defect, state → target → check), runs `code-anchor.py --record`,
+  and writes the delivery's line `Canonize: mechanical — probes 1–5 clear`.
+- **Targeted close-out.** Probes 2, 3 or 5 name items and the rest are
+  clear: one librarian, whose brief carries only the candidate classes that
+  were found, and whose flow skips the steps of an absent class instead of
+  reporting each one empty.
+- **Specialist close-out.** Any other finding, any new durable knowledge, a
+  conflict between facts, a tool or skill candidate, a deviation, a real ADR
+  choice, a graph change that needs integration, and every grow and graft
+  close-out: the full flow below, unchanged.
+
+A probe the session cannot run, or any doubt about what one found, is a
+specialist close-out. The same checks that decide the depth are the
+evidence of the lighter paths: an absent librarian is never read as an
+absent canonization. A T0/T1 task keeps its one-line self-record.
 
 ## What the one brief carries
 
@@ -261,7 +310,7 @@ harvest-candidate row, and `harvest`'s agnosticism gate decides the rest).
    names nothing on disk; the brief hands that node to the librarian,
    which corrects it in the same close-out: one plant-relative path that
    exists, or no `repo:` line.
-2. **Spawn the docs-librarian once** (authoring-class; it owns
+2. **Spawn the docs-librarian once**, where `canonize.depth` calls for one (authoring-class; it owns
    `docs/graph/`) with a brief that embeds the canonical block from
    `docs/graph/templates/prompts/graph-session-bootstrap.md` plus the
    candidate lists. This spawn is fail-closed, and a `grow`/`graft`

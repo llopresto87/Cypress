@@ -179,6 +179,24 @@ rc=0; msg="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1 >/dev/null)" || rc=
 rc=0; (cd "$T" && "$PY" docs/graph/brief.py --log >/dev/null 2>&1) || rc=$?
 [[ $rc -eq 0 ]] || { bad "X503 REVIEW_BRIEF_NAMES_THE_SECURITY_PASS" "--log still blocks after the security spawn: rc $rc"; x503=1; }
 [[ $x503 == 0 ]] && ok "X503 REVIEW_BRIEF_NAMES_THE_SECURITY_PASS: a trust-path review names the pass; --log blocks until a security spawn follows"
+# X957 TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS: a recheck whose kind row names a
+# cheaper class keeps the reviewer's own class over a trust path, and takes the
+# row's class off it
+x957=0
+err="$(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.57 --task t --route r --part rev.txt 2>&1 >/dev/null)" || true
+grep -q '^model:' <<<"$err" && x957=1
+err2="$(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.58 --task t --route r --part rev-ui.txt 2>&1 >/dev/null)" || true
+grep -q '^model: sonnet (reviewer recheck' <<<"$err2" || x957=1
+err3="$(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.59 --task t --route r --part part.txt 2>&1 >/dev/null)" || true
+grep -q '^model:' <<<"$err3" && x957=1                      # no path known: the stronger class stays
+mkdir -p "$T2/src"; echo x > "$T2/src/a.py"; printf 'Re-check src/a.py.\n' > "$T2/rc.txt"
+err4="$(cd "$T2" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.60 --task t --route r --part rc.txt 2>&1 >/dev/null)" || true
+grep -q '^model:' <<<"$err4" && x957=1                      # a plant that marks no trust path: the stronger class stays
+rm -rf "$T2/src" "$T2/rc.txt"; rm -f "$T2/docs/graph/plans/spawns.jsonl"
+# the trust-path recheck owes the security pass, as any trust-path review does
+(cd "$T" && "$PY" docs/graph/brief.py --role security --spawn-id o.9.security.57 --task t --route r --part rev.txt >/dev/null 2>&1) || x957=1
+[[ $x957 == 0 ]] && ok "X957 TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS: a recheck over a trust path, over no known path, or in a plant that marks no trust path prints no cheaper class; off a marked trust path, the row's class" \
+  || bad "X957 TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS" "trust: $err / ui: $err2"
 rm -rf "$T/app" "$T/docs/graph/nodes/crosscut.gate.md"
 # X505 TOKEN_LEDGER_RECORDS_HOST_USAGE: host usage per spawn_id, beside the
 # spawn log, stored as given or `not recorded`; refusals leave it unchanged
@@ -227,6 +245,68 @@ out="$(tok --tokens o.9.tester.7 --transcript agent-a2.jsonl 2>&1)" || { bad "X5
 [[ "$out" == "tokens: o.9.tester.7 — not recorded — input not recorded, cache write not recorded (5m not recorded, 1h not recorded), cache read not recorded, output not recorded — source: claude-code transcript" ]] \
   || { bad "X506 TOKEN_LEDGER_READS_A_CLAUDE_CODE_TRANSCRIPT" "no usage: $out"; x506=1; }
 [[ $x506 == 0 ]] && ok "X506 TOKEN_LEDGER_READS_A_CLAUDE_CODE_TRANSCRIPT: one count per message id, 5m and 1h apart, no usage is not recorded"
+# X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL: every logged spawn with a
+# transcript naming it once gets its row in one call; one with none, or with
+# several, stays unrecorded and is named, and a second call adds nothing
+x951=0
+mkdir "$T/tr"
+for n in 61 62 63; do (cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id o.9.tester.$n --task t --route r --effort "low (x)" --part part.txt >/dev/null 2>&1) || true; done
+{ printf '{"type":"user","message":{"role":"user","content":"You are `tester`, a CYPRESS specialist. spawn_id: o.9.tester.61"}}\n'; u m1 claude-x 2 100 0 5 100 0; } > "$T/tr/agent-b1.jsonl"
+{ printf '{"type":"user","message":{"role":"user","content":"You are `tester`, a CYPRESS specialist. spawn_id: o.9.tester.62"}}\n'; u m1 claude-x 1 0 0 1 0 0; } > "$T/tr/agent-b2.jsonl"
+{ printf '{"type":"user","message":{"role":"user","content":"You are `tester`, a CYPRESS specialist. spawn_id: o.9.tester.62"}}\n'; u m1 claude-x 1 0 0 1 0 0; } > "$T/tr/agent-b3.jsonl"
+{ printf '{"type":"user","message":{"role":"user","content":"You are `reviewer`, a CYPRESS specialist. spawn_id: o.9.reviewer.99. Read the handback of spawn_id: o.9.tester.61"}}\n'; printf '{"type":"user","message":{"role":"user","content":"more"}}\n'; u m1 claude-x 1 0 0 1 0 0; } > "$T/tr/agent-b4.jsonl"
+out="$(tok --tokens-all tr 2>&1)" || { bad "X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL" "$out"; x951=1; }
+grep -q '"spawn_id": "o.9.tester.61"' "$TL" && ! grep -q '"spawn_id": "o.9.tester.62"' "$TL" && ! grep -q '"spawn_id": "o.9.tester.63"' "$TL" || x951=1
+grep -q 'o.9.tester.62 (several transcripts)' <<<"$out" && grep -q 'o.9.tester.63 (no transcript)' <<<"$out" || x951=1
+out2="$(tok --tokens-all tr 2>&1)"; grep -q '^tokens: recorded 0 of ' <<<"$out2" && grep -q '^tokens: recorded 1 of ' <<<"$out" || x951=1
+[[ $x951 == 0 ]] && ok "X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL: one call records every spawn a transcript names once; the others are named, never estimated" \
+  || bad "X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL" "$out / $out2"
+# X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: a unit the session
+# executed itself is logged under role `session` with its file, printed as
+# produced_by: session and counted apart from every spawn; a file on a trust path
+# is refused; --log blocks until a reviewer spawn follows the direct edit
+x952=0
+printf -- '---\nid: crosscut.gate\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: gate\nowns:\n  - gate.menu\nload_when:\n  - "app/trusted/**"\nest_tokens: 100\n---\n\nGate.\n' \
+  > "$T/docs/graph/nodes/crosscut.gate.md"
+sp0="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>/dev/null | grep '^- Spawns:' | sed 's/^- Spawns: \([0-9]*\) .*/\1/' || true)"
+out="$(cd "$T" && "$PY" docs/graph/brief.py --direct "rename the retry flag in ci.yml" --why "one declarative file, off trust paths, no spec" --file ci.yml 2>&1)" || x952=1
+[[ "$out" == "direct.1 — produced_by: session — route: direct: one declarative file, off trust paths, no spec" ]] || x952=1
+rc=0; log="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>"$T/err952")" || rc=$?
+grep -q '^- direct.1 — produced_by: session — route: direct: one declarative' <<<"$log" || x952=1
+grep -q "^- Spawns: $sp0 (.*session×1 direct, no spawn)" <<<"$log" || x952=1
+[[ $rc -eq 1 ]] && grep -q '^BLOCK: direct.1 is a direct edit of ci.yml and no reviewer spawn follows it' "$T/err952" || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.52 --task t --route r --part rev-ui.txt >/dev/null 2>&1) || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1 >/dev/null) | grep -q '^BLOCK: direct.1' && x952=1
+rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --direct "edit the session" --why "w" --file app/trusted/session.py 2>&1)" || rc=$?
+[[ $rc -eq 2 ]] && grep -q '^brief: --direct refused for app/trusted/session.py' <<<"$err" || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --direct "x" --why " " --file ci.yml >/dev/null 2>&1) && x952=1
+rm -f "$T/docs/graph/nodes/crosscut.gate.md"
+[[ $x952 == 0 ]] && ok "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: in-session work is logged under role session with its file and not counted as a spawn; a trust-path file is refused; --log blocks until a reviewer follows" \
+  || bad "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION" "$out / $(cat "$T/err952")"
+
+# X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE: a brief carries the router's result once,
+# bound by a fingerprint to the task line, the role and the graph; --route-check
+# says ok for the same task, role and graph and names stale or mismatch otherwise
+x953=0
+TASK="write a python test for retry backoff in retry/backoff.py"
+brief953="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id o.9.tester.70 --task "$TASK" --route r --effort "low (x)" --part part.txt 2>/dev/null)"
+fp="$(sed -n 's/^- fingerprint: \([0-9a-f]\{16\}\)$/\1/p' <<<"$brief953")"
+[[ -n "$fp" ]] && grep -q '^- load: .*protocol.test-first' <<<"$brief953" || x953=1
+rc() { (cd "$T" && "$PY" docs/graph/brief.py --route-check "$1" --task "$2" --role "$3" 2>&1); }
+[[ "$(rc "$fp" "$TASK" tester)" == "route ok" ]] || x953=1
+grep -q '^route mismatch' <<<"$(rc "$fp" "another task" tester)" || x953=1
+grep -q '^route mismatch' <<<"$(rc "$fp" "$TASK" reviewer)" || x953=1
+grep -q '^route stale: no spawn' <<<"$(rc 0123456789abcdef "$TASK" tester)" || x953=1
+printf '\nA new line.\n' >> "$T/docs/graph/protocols/test-first.md"
+grep -q '^route stale: the graph changed' <<<"$(rc "$fp" "$TASK" tester)" || x953=1
+"$PY" - "$T/docs/graph/plans/spawns.jsonl" <<'PY' || x953=1
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+r = [x for x in rows if x["spawn_id"] == "o.9.tester.70"][0]
+assert len(r["route_fp"]) == 16 and "protocol.test-first" in r["route_load"]
+PY
+[[ $x953 == 0 ]] && ok "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE: the brief carries one fingerprinted route; a changed task line, role or graph is named and sends the worker back to its own route" \
+  || bad "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE" "$fp"
 # X950 TOKEN_LEDGER_READS_A_REAL_SUBAGENT_TRANSCRIPT: the reader's sums over a
 # redacted real Claude Code subagent transcript (13 records, 7 messages, one
 # message streamed as up to three records) equal the totals computed apart from
@@ -596,4 +676,46 @@ rm -f "$WV"
 rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --role nobody --spawn-id s --task t --route r --part part.txt 2>&1 >/dev/null)" || rc=$?
 [[ $rc -ne 0 ]] && grep -qF "no agent charter named 'nobody'" <<<"$err" \
   && ok "unknown role refused, naming the role" || bad "unknown role" "rc $rc: $err"
+# X954 TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS: a transcript whose
+# records carry the host's timestamps stores the span as `seconds` and --log prints
+# it as informational worker time; a transcript without timestamps stores no such key
+x954=0
+(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id o.9.tester.80 --task t --route r --effort "low (x)" --part part.txt >/dev/null 2>&1) || true
+{ printf '{"type":"user","timestamp":"2026-12-04T10:00:00.000Z","message":{"role":"user","content":"go"}}\n'
+  printf '{"type":"assistant","timestamp":"2026-12-04T10:02:05.000Z","message":{"id":"m1","model":"claude-x","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}\n'; } > "$T/agent-t.jsonl"
+tok --tokens o.9.tester.80 --transcript agent-t.jsonl >/dev/null 2>&1 || x954=1
+grep '"o.9.tester.80"' "$TL" | grep -q '"seconds": 125' || x954=1
+grep '"o.9.tester.50"' "$TL" | grep -q '"seconds"' && x954=1
+(cd "$T" && "$PY" docs/graph/brief.py --log 2>/dev/null) | grep -q '^- Worker time (informational): 125 s summed over 1 of .* not elapsed time' || x954=1
+[[ $x954 == 0 ]] && ok "X954 TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS: a timestamped transcript stores its span and --log prints it as informational worker time; one with no timestamps stores none" \
+  || bad "X954 TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS" "$(grep o.9.tester.80 "$TL")"
+# X955 BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK: an implementer or tester brief for a
+# unit with recorded evidence carries the reuse paragraph; one without evidence, and
+# another role, carry none
+x955=0
+mkdir -p "$T/docs/graph/plans/u955"
+b0="$(cd "$T" && "$PY" docs/graph/brief.py --role implementer --spawn-id o.9.implementer.90 --task "edit a.py" --route r --effort "low (x)" --unit u955 --increments 1 --part part.txt 2>/dev/null || true)"
+grep -q '^## Check reuse' <<<"$b0" && x955=1
+echo '{}' > "$T/docs/graph/plans/u955/evidence.jsonl"
+b1="$(cd "$T" && "$PY" docs/graph/brief.py --role implementer --spawn-id o.9.implementer.91 --task "edit a.py" --route r --effort "low (x)" --unit u955 --increments 1 --part part.txt 2>/dev/null || true)"
+b2="$(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --spawn-id o.9.reviewer.92 --task "review a.py" --route r --effort "low (x)" --unit u955 --increments 1 --part part.txt 2>/dev/null || true)"
+grep -q 'evidence check --unit u955 .*--not-by implementer' <<<"$b1" || x955=1
+grep -q '^## Check reuse' <<<"$b2" && x955=1
+[[ $x955 == 0 ]] && ok "X955 BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK: a worker brief for a unit with recorded evidence carries the reuse step; others carry none" \
+  || bad "X955 BRIEF_POINTS_A_WORKER_AT_THE_EVIDENCE_CHECK" "${b1: -300}"
+# X958 BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT: --files REF prints the delivery's two
+# file lists from git, a docs/graph path under documentation, every other changed,
+# staged or untracked path under files changed, each with its purpose slot
+x958=0; G958="$T/g958"; cp -R "$T2" "$G958"
+git -C "$G958" init -q && git -C "$G958" add -A \
+  && git -C "$G958" -c user.email=t@t -c user.name=t -c gc.auto=0 -c maintenance.auto=false commit -qm base
+base="$(git -C "$G958" rev-parse HEAD)"
+mkdir -p "$G958/src"; echo x > "$G958/src/a.py"; echo n >> "$G958/docs/graph/index.md"
+got="$(cd "$G958" && "$PY" docs/graph/brief.py --files "$base" 2>&1)" || x958=1
+grep -qx -- '- src/a.py: <purpose>' <<<"$got" && grep -qx -- '- docs/graph/index.md: <what changed>' <<<"$got" || x958=1
+[[ "$(grep -c '^## ' <<<"$got")" == 2 ]] || x958=1
+rc=0; (cd "$G958" && "$PY" docs/graph/brief.py --files nosuchref >/dev/null 2>&1) || rc=$?; [[ $rc -eq 2 ]] || x958=1
+rm -rf "$G958"
+[[ $x958 == 0 ]] && ok "X958 BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT: the two delivery file lists come from git with only the purpose left to write; an unknown ref is refused" \
+  || bad "X958 BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT" "$got"
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

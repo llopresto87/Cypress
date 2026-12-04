@@ -59,13 +59,31 @@ COMPANION:
   the overflow note as you work and name it (handback-payload.md, Rules).
 ```
 
+Where `brief.py` ran the router for this exact task line and role, it adds a
+third block, bound by a fingerprint to the task line, the role and the state of
+the graph, so the worker does not run the same calculation again:
+
+```
+ROUTE (precomputed by brief.py for this task line and role):
+- fingerprint: {{fingerprint}}
+- load: {{load}}
+Run `python3 docs/graph/brief.py --route-check {{fingerprint}} --task "<the
+task line above>" --role {{role}}` once. `route ok` means the router already
+ran for this task line and role against this graph: load these nodes whole
+with their `requires:` closure, skip step 1, and report `graph_route: as
+routed` plus whatever you load beyond it or skip (the spawn log holds the ids). Any
+other answer (stale, mismatch, an error) means run step 1 as written. Steps 3
+and 4 still apply to the files you touch: a stack element the route lacks gets
+its own `--plan`, and a dependency you discover widens the route.
+```
+
 The caller also owes these, around the blocks:
 
-- **Every worker runs its own route** (`delegation.briefs`). The worker
-  runs steps 1 and 3 itself with the brief's exact task line, so the
-  caller does not paste a closure it routed: a closure belongs to the
-  task line that composed it, and a different task line composes a
-  different closure.
+- **Every worker owns its route** (`delegation.briefs`). Where the brief
+  carries a ROUTE block, the worker checks its fingerprint once and loads the
+  nodes it names; otherwise it runs steps 1 and 3 itself with the brief's exact
+  task line. A closure belongs to the task line that composed it, which is why
+  the fingerprint binds it, and why the worker still widens it on discovery.
 - **Stack expertise.** For work that touches code, configuration or a
   pipeline, the brief names the stack elements the worker's files use
   (read from their extensions, paths, manifests and lockfiles) and the

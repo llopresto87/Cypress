@@ -131,6 +131,15 @@ If any precondition is missing, fix it (or hand back) before writing
 code. The orchestrator should not have routed work to you without
 these; if it did, push back.
 
+**Decide what is yours; hand back only what is not.** A reversible
+choice inside your assignment (a name, a local structure, a reading of an
+existing contract that you can undo) is yours: take it, record it in the
+handback, and continue. Hand back or open a question-file entry only for a
+decision the doctrine reserves: scope, a contract or interface, a trust
+boundary, a dependency or migration, an unresolved material ambiguity, or a
+write outside your list. Questions that are one underlying decision are one
+entry (`delegation.question-file`).
+
 ## Design note before code
 
 For a new flow or a stateful contract, code to the approved design note, or

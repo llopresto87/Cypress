@@ -319,13 +319,47 @@ printf '# Checkout\n\nPrimary action: filled, brand colour.\n' > "$D/checkout.md
 printf '# Settings\n\nDense list.\n' > "$D/settings.md"
 
 # X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: the literal is the
-# digest 8.8.1's cycle.py recorded for this row, so no plant's recorded design
-# goes stale on upgrade
+# digest 8.8.1's cycle.py recorded for this row (design-v1). A row recorded then
+# stays ready after the upgrade; a row recorded now carries the design-v2 digest.
 x=0
 C "$P" record-design 1 2 --unit u --evidence "plan §8" --challenge "press of the plan" >/dev/null || x=1
-grep -qx 'design 2 066a040a0697c8c140c4a984a64fe8e8d7436ce2d84c0fb0c369fcb9d345b524 plan §8' "$P/$REC" || x=1
-[[ $x == 0 ]] && ok "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: a row naming no design leaf records the digest the release before recorded" \
+v2="$(sed -n 's/^design 2 \([0-9a-f]\{64\}\) plan §8$/\1/p' "$P/$REC")"
+[[ -n "$v2" && "$v2" != 066a040a0697c8c140c4a984a64fe8e8d7436ce2d84c0fb0c369fcb9d345b524 ]] || x=1
+sed -i.bak "s/^design 2 $v2 /design 2 066a040a0697c8c140c4a984a64fe8e8d7436ce2d84c0fb0c369fcb9d345b524 /" "$P/$REC"
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+sed -i.bak "s/^design 2 066a040a[0-9a-f]* /design 2 $v2 /" "$P/$REC"; rm -f "$P/$REC.bak"
+[[ $x == 0 ]] && ok "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: a row recorded with the release before's digest stays ready; a new record carries the design-v2 digest" \
   || bad "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN" "$(grep '^design 2 ' "$P/$REC")"
+
+# X979 CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS: a verdict landing in a shared
+# plan table's Refutation column, or a date, is progress and holds nothing; a
+# changed decision holds every increment it governs.
+x=0
+cp "$PLAN" "$T/plan.pre979"; cp "$P/$REC" "$T/rec.pre979"
+edit "$PLAN" "## 9. Implementation Plan" $'## 6. Decisions Made\n| Decision | Rationale | Evidence | Reversibility | Refutation | ADR | Date |\n|---|---|---|---|---|---|---|\n| Use queue | fits load | owner | one-way | — | — | 2026-12-01 |\n\n## 9. Implementation Plan'
+C "$P" record-design 1 2 --unit u --evidence "with §6" --challenge "press of the plan" >/dev/null || x=1
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+edit "$PLAN" "| one-way | — | — | 2026-12-01 |" "| one-way | could-not-refute spawn-7 | — | 2026-12-04 |"
+grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
+cp "$PLAN" "$T/plan.mid979"
+edit "$PLAN" "| could-not-refute spawn-7 |" "| refuted → specify reopened |"
+grep -qx 'held: increment 1 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$(C "$P" --unit u)" || x=1
+cp "$T/plan.mid979" "$PLAN"
+edit "$PLAN" "| could-not-refute spawn-7 |" "| partially refuted: drops on burst |"
+grep -qx 'held: increment 1 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$(C "$P" --unit u)" || x=1
+cp "$T/plan.mid979" "$PLAN"
+edit "$PLAN" "| Use queue | fits load |" "| Use queue | fits a \\| b |"
+C "$P" record-design 1 2 --unit u --evidence "pipe" --challenge "press" >/dev/null || x=1
+edit "$PLAN" "| Use queue | fits a \\| b |" "| Use queue | fits a \\| c |"
+grep -qx 'held: increment 1 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$(C "$P" --unit u)" || x=1
+cp "$T/plan.mid979" "$PLAN"
+C "$P" record-design 1 2 --unit u --evidence "with §6" --challenge "press of the plan" >/dev/null || x=1
+edit "$PLAN" "| Use queue | fits load |" "| Use queue | fits a different load |"
+out="$(C "$P" --unit u)"
+grep -qx 'held: increment 1 — design readiness: approved design is stale; reconcile affected changes and record-design again' <<<"$out" || x=1
+cp "$T/plan.pre979" "$PLAN"; cp "$T/rec.pre979" "$P/$REC"
+[[ $x == 0 ]] && ok "X979 CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS: a could-not-refute verdict or a date in a shared plan table keeps the design; a refuted or partly refuted verdict, a change behind an escaped pipe and a changed rationale hold it" \
+  || bad "X979 CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS" "$out"
 
 # X977 CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES
 x=0
@@ -368,6 +402,84 @@ edit "$PLAN" '`design/missing.md`' '`design/checkout.md`'
 C "$P" record-design 2 --unit u --evidence "linked design" >/dev/null 2>&1 || x=1
 [[ $x == 0 ]] && ok "X978 CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES: a missing leaf (bare or backticked), a .. path, an absolute path and a symlink out of docs/graph/design/ are refused, naming the increment and the path, and nothing is written; a leaf under a symlinked design directory is not refused" \
   || bad "X978 CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES" "$err; $err2; $err3; $err4; $err5"
+
+# X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN: --next adds, per ready batch, the
+# spawn it authorizes with role, kind, label, effort and the record command that
+# follows; the plain report is unchanged and nothing is written
+x=0; P="$T/p980"; setup "$P"
+plain="$(C "$P" --unit u)"; nxt="$(C "$P" --unit u --next)"
+[[ "$(head -n "$(wc -l <<<"$plain")" <<<"$nxt")" == "$plain" ]] || x=1
+grep -q '^next: spawn tester for increments 1,2,8 (kind red, label low); effort and model: decided at compose' <<<"$nxt" || x=1
+grep -q -- '--role tester --kind red --label low --increments 1,2,8 --unit u --spawn-id <mint>' <<<"$nxt" || x=1
+grep -q '^  after the handback: cycle.py record-red' <<<"$nxt" || x=1
+grep -q '^judgment left to the lead:' <<<"$nxt" || x=1
+grep -q '^  transitions: in flight → RED observed (record-red)' <<<"$nxt" || x=1
+grep -q '^  direct execution: not eligible: a batch of several increments is a spawn' <<<"$nxt" || x=1
+grep -q '^  direct execution: not eligible: the plant marks no trust path' <<<"$nxt" || x=1
+[[ ! -e "$P/$REC" ]] || x=1
+printf -- '---\nid: crosscut.vault\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: vault\nowns:\n  - vault.menu\nload_when:\n  - "app/vault/**"\nest_tokens: 100\n---\n\nVault.\n' > "$P/docs/graph/nodes/crosscut.vault.md"
+marked="$(C "$P" --unit u --next)"            # a plant that marks its trust paths, none of them touched
+grep -q '^next: spawn tester for increments 1,2,8 (kind red, label low); effort: low' <<<"$marked" || x=1
+grep -q '^  direct execution: candidate: one file (docs/guide.md), no spec contract, no trust claim' <<<"$marked" || x=1
+[[ $x == 0 ]] && ok "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN: --next names each ready batch's spawn with its parameters and the record command after it; the plain report is a prefix and nothing is written" \
+  || bad "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN" "$nxt"
+
+# X981 CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS: a recorded pass is
+# reused for the same command, environment and input bytes inside its freshness;
+# a changed input, command or environment, an expired result, an external-state
+# result, any recorded failure on the identity, an excluded or unknown author, and
+# a file nobody named under --tree each say `run`; careless records are refused
+x=0; P="$T/p981"; setup "$P"
+E() { (cd "$P" && "$PY" docs/graph/cycle.py evidence "$@" --unit u); }
+echo 'v1' > "$P/tests/in.txt"
+E record --command "make t" --input tests/in.txt --env py --by implementer --result pass --fresh-for 600 >/dev/null || x=1
+grep -q '^reuse: pass by implementer' <<<"$(E check --command "make t" --input tests/in.txt --env py)" || x=1
+grep -q '^run: no recorded result here was made by a known role outside implementer' <<<"$(E check --command "make t" --input tests/in.txt --env py --not-by implementer || true)" || x=1
+grep -q '^run: no recorded result' <<<"$(E check --command "make t2" --input tests/in.txt --env py || true)" || x=1
+grep -q '^run: no recorded result' <<<"$(E check --command "make t" --input tests/in.txt --env other || true)" || x=1
+echo 'v2' > "$P/tests/in.txt"
+grep -q '^run: no recorded result' <<<"$(E check --command "make t" --input tests/in.txt --env py || true)" || x=1
+echo 'v1' > "$P/tests/in.txt"
+E record --command "make t" --input tests/in.txt --env py --by session --result fail --fresh-for 600 >/dev/null || x=1
+grep -q '^run: these inputs have a recorded failure' <<<"$(E check --command "make t" --input tests/in.txt --env py --not-by session || true)" || x=1
+echo 'v3' > "$P/tests/in.txt"
+E record --command "make t" --input tests/in.txt --env py --by reviewer --result pass --fresh-for 1 >/dev/null || x=1
+sleep 2
+grep -q '^run: the recorded result is .* s old, fresh for 1 s' <<<"$(E check --command "make t" --input tests/in.txt --env py || true)" || x=1
+E record --command "deploy check" --input tests/in.txt --env py --by session --result pass --external >/dev/null || x=1
+grep -q '^run: a recorded result depends on external state' <<<"$(E check --command "deploy check" --input tests/in.txt --env py || true)" || x=1
+printf '{"id": "x"\n' >> "$P/docs/graph/plans/u/evidence.jsonl"
+grep -q '^run: the ledger evidence.jsonl holds a malformed record' <<<"$(E check --command "deploy check" --input tests/in.txt --env py || true)" || x=1
+rm "$P/docs/graph/plans/u/evidence.jsonl"
+for bad in "--by implementer --fresh-for 9" "--result pass --fresh-for 9" "--by o.9.implementer.3 --result pass --fresh-for 9" "--by session --result pass"; do
+  rc=0; E record --command "x" --input tests/in.txt --env py $bad >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+done
+rc=0; E check --command "x" --input tests/missing.txt --env py >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+rc=0; E check --command "x" --input "$P/tests/in.txt" --env py >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+rc=0; E check --command "x" --env py >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+rc=0; E check --command "x" --input tests/in.txt --env " " >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+E record --command "make all" --tree --env py --by session --result pass --fresh-for 600 >/dev/null || x=1
+grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --env py)" || x=1
+grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --not-by implementer)" || x=1   # a worker's check, no --env
+rc=0; E record --command "y" --input tests/in.txt --by session --result pass --fresh-for 9 >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
+echo 'new' > "$P/README.extra"
+grep -q '^run: no recorded result' <<<"$(E check --command "make all" --tree --env py || true)" || x=1
+[[ $x == 0 ]] && ok "X981 CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS: a pass is reused only for the same command, environment and input bytes inside its freshness, by a known role not excluded, with no failure or external result on the identity; careless records and inputs are refused" \
+  || bad "X981 CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS" "see the cases above"
+
+# X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED: by default the ready
+# RED batch is the table's; with CYCLE_PACK_AFFINITY=1 an increment citing a
+# different spec starts its own batch, and no other increment moves
+x=0; P="$T/p982"; setup "$P"
+python3 - "$P/docs/graph/plans/grill.md" <<'PY'
+import sys; p=sys.argv[1]; t=open(p).read()
+t=t.replace("- Spec contracts: SPEC-0001/BETA\n","- Spec contracts: SPEC-0002/BETA\n",1); open(p,"w").write(t)
+PY
+[[ "$(C "$P" --unit u | sed -n 2p)" == "ready RED tester: increments 1, 2, 8 (hardest low, size 7)" ]] || x=1
+aff="$(cd "$P" && CYCLE_PACK_AFFINITY=1 "$PY" docs/graph/cycle.py --unit u | grep '^ready RED')"
+[[ "$aff" == *"increments 1, 8 (hardest low"* && "$aff" == *"increment 2 (hardest low"* ]] || x=1
+[[ $x == 0 ]] && ok "X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED: the default batch is the effort table's; the opt-in arm gives an increment citing another spec its own batch" \
+  || bad "X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED" "$aff"
 
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so

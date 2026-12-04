@@ -8,6 +8,7 @@ owns:
   - delegation.lane-table
   - delegation.wave-baseline
   - delegation.durable-output
+  - delegation.evidence-reuse
 requires:
 peers:
   - method.delegation-sequencing
@@ -17,6 +18,7 @@ load_when:
   - "a write is needed outside the lane's paths"
   - "hash baseline before a wave, prove nobody wrote outside their lane"
   - "an interrupted spawn left nothing on disk, in-progress output file"
+  - "run the same check again, can a green result from earlier be reused, the batch-tip run repeats a worker's gate"
 prevents: An out-of-lane write that nobody detects, a shared file split across two lanes, an accepted uncommitted edit reverted as if a lane had made it, and an interrupted worker that leaves nothing on disk.
 est_tokens: 872
 ---
@@ -77,3 +79,28 @@ usage limit, a host restart or a stall then leaves durable partial output,
 marked as partial, that the resumed or the next worker continues from; one that
 writes only at the end leaves nothing. The report body's overflow note follows
 the same rule (`templates/prompts/handback-payload.md`).
+
+## Reusing a check result (`delegation.evidence-reuse`)
+
+Two runs of one check against the same inputs prove the same thing once. The
+session records each suite or gate run it makes itself with `python3
+docs/graph/cycle.py evidence record --unit U --command CMD --tree --env E --by
+session --result pass|fail --fresh-for SECONDS` (or `--external` when the result
+depends on external state, time, credentials, a deployment or nondeterminism,
+which is never reused). `--tree` takes every file git tracks or does not ignore;
+what it leaves out (installed dependencies, env files, generated code) goes into
+`--env`, with the runtime and dependency versions. The interpreter and platform
+are bound to the identity by the tool, and a commit hash is never part of it.
+
+Before it repeats such a check (the batch-tip run, the final run), the session
+asks `evidence check` with the same command and `--tree` and skips the run on
+`reuse`. A worker's brief names the same check for a gate the session already
+ran; a worker never records. A check with no `--env` tries the environments
+recorded for that command against this interpreter and platform. Any recorded
+failure or external result on the identity, a stale or unknown-author record,
+or a malformed ledger answers `run`.
+
+Reuse never stands in for assurance that must be independent. An independent
+review, the security pass and an adversarial check name `--not-by implementer`,
+and also `--not-by session` when the session authored the change (a `direct`
+row in the spawn log), so the author's own run never satisfies them.
