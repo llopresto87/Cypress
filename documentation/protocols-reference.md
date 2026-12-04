@@ -75,10 +75,11 @@ Hard edges (kernel): an edit that *could* alter behavior, an interface, a
 persisted format, security posture, or anything a spec covers is T2 or
 higher. The covered lane needs an active spec contract. The contained lane
 needs all five: one surface, no new dependency, reversible, no spec owns it,
-intent fits a decision note. Any doubt in any of them is T3. On the contained lane a
-reproduction seen failing before the fix is the contract (an existing
-check, a recorded run, or a test where one is owed) and the close-out's
-why-record is the history; depth in
+intent fits a decision note. Any doubt in any of them is T3. On the contained lane the
+evidence for the change is the contract (for a defect, a reproduction seen
+failing before the fix; for a change that is no defect, the state, the target
+and a check seen telling them apart) and the close-out's why-record is the
+history; depth in
 `method.tiers` (`tiers.contained-lane`).
 
 The **default T3 sequence** (kernel §2), verbatim:
@@ -604,10 +605,10 @@ it owes is enough to start; the T2 covered lane needs it `active`);
 grill.md §9 names the increments in dependency order, `grill-lint.py`
 green; the libraries are wikified. Missing one → back up to the
 protocol that produces it. The T2 **contained lane** substitutes rather
-than waives: the defect and its reproduction stand in for the contract
+than waives: the defect and its reproduction (or, for a change that is no
+defect, the state, the target and the check) stand in for the contract
 text, a grill.md entry line for the §9 row. The evidence the change
-owes, the reproduction seen failing before the fix, REFACTOR and the
-independent REVIEW apply unchanged.
+owes, REFACTOR and the independent REVIEW apply unchanged.
 
 ### The three evidence paths (`test-first.cycle`)
 
@@ -1198,7 +1199,7 @@ not from zero.
 
 ### What it does
 
-Canonize is the single end-of-task close-out spawn. This node owns
+Canonize is the end-of-task close-out. This node owns
 **the canonize rule** (`rule.canonize`): knowledge of interest is
 captured before a task is done. Work generates knowledge and
 capabilities; if either lives only in the session transcript, it dies
@@ -1210,8 +1211,8 @@ corrected assumptions, provenance, and missed `load_when:` triggers the
 work surfaced, and catalogs its durable tools (the toolcraft rule) in
 the same pass. Two doctrines, one execution: a second spawn with the
 same bootstrap and lint run would be pure coordination waste. On a T2
-**contained-lane** task the same spawn also writes the why-record the
-lane owes — one short ADR when a real choice was made, otherwise one
+**contained-lane** task the same close-out also writes the why-record the
+lane owes (the session writes it on a mechanical close-out) — one short ADR when a real choice was made, otherwise one
 `changelog.md` line carrying defect → cause → fix → pinning test
 (`canonize.why-record`). A contained change delivered without it is a
 behavior change nobody can trace to a reason.
@@ -1225,10 +1226,21 @@ grill.md (`rule.grill`), changelog.md, and the session records in
 appends. The verification runbook belongs to the tester worker that ran
 the gates.
 
+### Close-out depth (`canonize.depth`)
+
+Five mechanical probes decide how deep the close-out goes: the handbacks (a
+routine `complete` ending, nothing to file), the pages that cite moved code
+(`source-index.py anchors --moved`), the status register, new scripts in the
+diff, and the session records. All clear, with no ADR choice and a change that
+explains itself without a spec: the session records the outcome, writes the
+why-record line and the code anchor, with no spawn. Some probes name items: one
+librarian with a brief limited to them. Anything else, and every grow and graft
+close-out: the full flow below.
+
 ### When to invoke
 
 - At the completion of every Tier 2/3 task or increment, before
-  `deliver`.
+  `deliver`, at the depth the probes give.
 - Whenever the work surfaced a fact the graph does not own,
   contradicted one it does, or produced a tool a future session will
   run again.

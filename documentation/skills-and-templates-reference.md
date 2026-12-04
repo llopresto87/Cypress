@@ -1784,9 +1784,11 @@ its spawn_id, role and effort, so its handback starts at `status:`; at a
 LOW/NONE band it names the gap in `out_of_domain_needed`. The second ends the
 turn with the HANDBACK payload, naming the specialist in `recommended_next` at
 an out-of-domain boundary and writing an overflow note past the soft
-target. The caller does nothing for routing: every worker runs its
-own route (`delegation.briefs`), because a closure belongs to the task line
-that composed it. The caller does owe, around the blocks: **Stack expertise**, for work that
+target. `brief.py` adds a third block, ROUTE, when it ran the router for the
+exact task line and role: the worker checks its fingerprint with `brief.py
+--route-check` and loads those nodes, or routes itself when the check fails
+(`delegation.briefs`), because a closure belongs to the task line that composed
+it. The caller does owe, around the blocks: **Stack expertise**, for work that
 touches code, configuration or a pipeline, naming the stack elements the
 worker's files use and the `expertise.*` nodes that cover them (or saying none
 apply), so the worker loads them with its route instead of falling back on

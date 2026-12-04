@@ -102,7 +102,8 @@ environment variables), read on 2026-11-10.
   checked here, and the seed stores no price.
 - **Rule of thumb.** The lead gains from an hour when it waits on workers for
   more than five minutes at a time on metered billing. Workers stay on five
-  minutes while new work goes to fresh workers (`delegation.continuation`).
+  minutes while new work goes to fresh workers, outside the continuation cases
+  of `delegation.continuation`.
 
 The default install writes no cache setting. `install.sh claude-code
 --prompt-cache-ttl 1h` writes `"promptCacheTtl": "1h"` into

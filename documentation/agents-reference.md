@@ -133,7 +133,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "classify the request and pick the next step"
   - "classify this into a covered or contained lane and name the expertise it needs"
 
-**Charter.** The orchestrator answers the door and ends every session in a known state. On turn 0 it bounds context from the graph router, then classifies the task tier (T0–T3) and picks the matching protocol. For T2/T3 work it delegates all doing to clean-context specialists with a written, mandatory brief, routes mechanically first with `agent-lint --route`, and commissions a new expert when no specialist fits. It enforces the eight rules of `AGENTS.md` §3 in dependency order, requires one close-out spawn per T2/T3 task, and ends every session with a `deliver`.
+**Charter.** The orchestrator answers the door and ends every session in a known state. On turn 0 it bounds context from the graph router, then classifies the task tier (T0–T3) and picks the matching protocol. For T2/T3 work it delegates the doing that needs expertise or independence to clean-context specialists with a written, mandatory brief (it executes deterministic operations and a one-file mechanical contained edit itself, `tiers.direct-execution`), routes mechanically first with `agent-lint --route`, and commissions a new expert when no specialist fits. It enforces the eight rules of `AGENTS.md` §3 in dependency order, requires a close-out on every T2/T3 task at the depth `canonize.depth` gives, and ends every session with a `deliver`.
 
 ### 7.2 `architect`
 
