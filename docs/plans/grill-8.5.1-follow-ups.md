@@ -491,6 +491,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 32
 
+### Increment 34: The conversion tool reads the plan and the plant's engines around a write
+- Spec contracts: SPEC-0010/SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT, SPEC-0010/SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE
+- Files touched: `tools/spec-convert.py`, `tests/test-spec-convert.sh`, `docs/specs/SPEC-0010-spec-conversion.md`, `skill-corpus/evidence-first-conversion.md`, `CHANGELOG.md`, `manifest.json`
+- Tests to write (RED): X650 and X651 in `tests/test-spec-convert.sh`, each seen red first (X650 for the missing plan line, X651 for exit 0 where 3 is owed)
+- Behavior added: a plant converted six legacy specs on dry runs that said nothing about their plan or its own engines, and was left with a plan lint of 1,044 defects and a spec lint of 7 shape defects; the tool now prints a plan line in both modes (how many increments cite a contract the write gives the test kind) and, on a write, runs the plant's spec-lint and grill-lint before and after and exits 3 when one that passed now fails, naming the engine and the backup; it names no plant's own rule
+- Gate: `bash tests/test-spec-convert.sh`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 33
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 

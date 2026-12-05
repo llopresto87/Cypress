@@ -93,7 +93,13 @@ test no one would write today.
 A legacy spec is converted to the kinds form first, by the graft's shape
 migration (`<SEED>/tools/spec-convert.py --dry-run`, then `--write
 --steward-ratified`), and only when it is reopened or the worth check flags
-its tests. Then the plant's architect walks each `test` contract through the
+its tests. Read the dry run's `plan:` line first: the plant's grill-lint asks
+every increment that cites a test-kind contract to cite its §10 row, and a landed
+increment is a record that stays as written, so a spec whose increments have
+landed is converted when it is reopened. A `--write` runs the plant's spec-lint
+and grill-lint before and after and exits 3 when one that passed now fails; the
+spec stays written and its backup is named, for the steward to keep, fix or
+restore. Then the plant's architect walks each `test` contract through the
 evidence decision:
 
 - An existing test that actually asserts the contract (read its assertions,

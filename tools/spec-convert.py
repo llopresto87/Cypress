@@ -22,6 +22,19 @@ byte for byte. The report names each contract's present mapping (its §10 row,
 and the slug in the plant's tests as the plant's spec-lint.py TEST_GLOBS and
 SKIP_DIRS find it), which the architect keeps as evidence or replaces.
 
+Around the write it tells the steward what the conversion does to the plant:
+  plan:   how many increments of the plant's plan cite a contract the write
+          gives the test kind. The plant's grill-lint then asks each to cite
+          its §10 row, and a landed increment is a record that is not
+          rewritten, so a spec whose increments have landed is converted when
+          it is reopened. Both modes print it; the plan is read, never changed;
+  engines: on --write, the plant's docs/graph/spec-lint.py and grill-lint.py,
+          whichever it carries, are run from the plant root before the write
+          and again after it, whatever rules the plant added to them. One that
+          passed before and fails after makes the run exit 3, naming the
+          engine and the backup; the spec stays written, for the steward to
+          keep, fix or restore. The tool restores nothing itself.
+
 The judgment it leaves alone: re-labelling a contract run, review or covered,
 writing a declared-values table, designing a risk-based §10, setting the
 Trust path to yes for a security, data-integrity or money contract.
@@ -48,6 +61,7 @@ Usage:
 Exit 0: the report was printed, the spec was written, or it is already in the
 kinds form. Exit 1: the spec's shape is not recognised (named; nothing
 written). Exit 2: a usage error, a refused --write, or an unreadable path.
+Exit 3: the spec was written, and a plant engine that passed before fails after.
 Dependency-free.
 """
 from __future__ import annotations
@@ -56,6 +70,7 @@ import ast
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -77,6 +92,11 @@ DELIM_ROW_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 SPEC_NAME_RE = re.compile(r"^SPEC-.+\.md$")
 DEFAULT_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__",
                      "dist", "build", "target", ".next"}
+
+# the plan lint's own patterns (templates/knowledge-graph/grill-lint.py)
+INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+)\b", re.M)
+CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
+ENGINES = ("spec-lint.py", "grill-lint.py")
 
 FORM_LINE = "- **Contract form:** kinds"
 TRUST_LINE = "- **Trust path:** no"
@@ -382,6 +402,75 @@ def mapping_notes(spec: Path, s: dict, todo: list[str], root_arg) -> list[str]:
     return notes
 
 
+def plan_line(spec: Path, root: Path | None, slugs: list[str]) -> str:
+    """The `plan:` line: how many increments cite a contract the write gives the
+    test kind. The plan is read here and never changed."""
+    if root is None:
+        return " plan: not looked up (no plant root: pass --root)"
+    m = re.match(r"(SPEC-\d{4})", spec.name)
+    plans = root / "docs/graph/plans"
+    files = [f for f in [plans / "grill.md", *sorted((plans / "grill").glob("*.md"))] if f.is_file()]
+    if not (m and files):
+        return " plan: no plan under docs/graph/plans/ to read"
+    want, hit = set(slugs), set()
+    for f in files:
+        parts = INCREMENT_RE.split(f.read_text(encoding="utf-8", errors="replace"))
+        for i in range(1, len(parts) - 1, 2):      # [before, number, body, number, body, ...]
+            if any(sid == m.group(1) and slug in want
+                   for sid, slug in CONTRACT_REF_RE.findall(parts[i + 1])):
+                hit.add(int(parts[i]))
+    if not hit:
+        return " plan: no increment cites a contract of this spec"
+    ids = sorted(hit)
+    shown = ", ".join(str(n) for n in ids[:8]) + (f" +{len(ids) - 8} more" if len(ids) > 8 else "")
+    return (f" plan: {len(ids)} increment(s) cite a contract of this spec that the conversion gives "
+            f"the test kind ({'increment' if len(ids) == 1 else 'increments'} {shown}); the plant's "
+            f"grill-lint then asks each to cite its §10 row in `Tests to write (RED):`, and a landed "
+            f"increment is a record that stays as written, so a spec whose increments have landed is "
+            f"converted when it is reopened")
+
+
+def run_engine(root: Path, name: str):
+    """(exit code, output lines) of docs/graph/<name> run from the plant root,
+    or None when the plant does not carry it."""
+    engine = root / "docs/graph" / name
+    if not engine.is_file():
+        return None
+    try:
+        r = subprocess.run([sys.executable, str(engine)], cwd=root, capture_output=True,
+                           text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return (-1, [f"did not finish: {type(e).__name__}"])
+    return (r.returncode, [l for l in (r.stdout + r.stderr).splitlines() if l.strip()])
+
+
+def read_engines(root: Path | None) -> dict:
+    return {n: run_engine(root, n) for n in ENGINES} if root else {}
+
+
+def engine_report(root: Path | None, before: dict, after: dict) -> tuple[list[str], list[str]]:
+    """The report lines for the plant's engines around a write, and the names of
+    those that passed before and fail after."""
+    if root is None:
+        return [" plant engines: not read (no plant root: pass --root)"], []
+    present = [n for n in ENGINES if before.get(n) is not None]
+    if not present:
+        return [" plant engines: none of docs/graph/spec-lint.py or docs/graph/grill-lint.py to read"], []
+    out, failed = [], []
+    for n in present:
+        (b, _), (a, lines) = before[n], after[n]
+        line = f" plant engine: {n} exit {b} before, exit {a} after"
+        if b == 0 and a != 0:
+            out.append(line + " — FAILS after this write (it passed before)")
+            out += [f"    {l}" for l in lines[:3]]
+            failed.append(n)
+        elif b != 0 and a != 0:
+            out.append(line + " — failed before this write too, unchanged")
+        else:
+            out.append(line)
+    return out, failed
+
+
 def write(spec: Path, s: dict, inserts: list[tuple[int, str]]) -> str:
     lines = list(s["lines"])
     nl = "\r\n" if "\r\n" in s["text"] else "\n"
@@ -419,8 +508,12 @@ def main(argv: list[str]) -> int:
         return 0
     inserts, said = plan(s)
     notes = mapping_notes(spec, s, said["todo"], opts["root"])
+    root = plant_root(spec, opts["root"])
+    plan_text = plan_line(spec, root, said["todo"])
+    before = read_engines(root) if opts["write"] else {}
     if opts["write"]:
         bak = write(spec, s, inserts)
+        after = read_engines(root)
         head = f"spec-convert: {spec.name} (legacy form -> kinds form) — WRITTEN, backup {bak}"
     else:
         head = f"spec-convert: {spec.name} (legacy form -> kinds form) — DRY RUN, nothing written"
@@ -437,11 +530,19 @@ def main(argv: list[str]) -> int:
     if said["kept"]:
         print(" §4: kept as written, already labelled: "
               + ", ".join(f"{slug} ({kind})" for slug, kind in said["kept"]))
+    print(plan_text)
     print(UNCHANGED)
     print(JUDGMENT)
     if opts["write"]:
+        lines, failed = engine_report(root, before, after)
+        for line in lines:
+            print(line)
         print(f"spec-convert: next, from the plant root: python3 docs/graph/spec-lint.py; "
               f"the spec as it was is {bak}")
+        if failed:
+            print(f"spec-convert: {spec.name}: written, but {' and '.join(failed)} now fails; "
+                  f"the spec as it was is {bak}")
+            return 3
     return 0
 
 
