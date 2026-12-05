@@ -7,6 +7,10 @@
 #        write finds nothing to do
 #   X643 an unrecognised spec shape is a named error and nothing is written
 #   X649 graft-audit reads the conversion's backup as a shape migration
+#   X650 the report says how many plan increments cite a contract the
+#        conversion gives the test kind, and the plan is never changed
+#   X651 the write runs the plant's spec-lint and grill-lint before and after,
+#        and exits 3 when one that passed now fails
 # Every case runs on a temp copy of tests/fixtures/spec-convert/plant, whose
 # spec-lint.py is the seed's engine with the plant's own test layout.
 set -euo pipefail
@@ -182,11 +186,99 @@ case_backup_is_audited_as_a_shape_migration() {
     || { echo "a spec changed past the mechanical part still reads as a shape migration (exit $rc): $(tr '\n' ' ' <<<"$out")"; return 1; }
 }
 
+case_plan_impact_is_reported() {
+  # X650 SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT
+  local p s before rc
+  need_tool || return 1
+  p="$(plant x650)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
+  before="$(digest "$p")"
+  # increment 3 of the fixture plan cites SPEC-0501/ORDER_TOTAL_IS_SUMMED
+  python3 "$TOOL" --dry-run "$s" >"$TMP/x650a.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "the dry run exited $rc: $(flat "$TMP/x650a.out")"; return 1; }
+  grep -Fq ' plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 3);' "$TMP/x650a.out" \
+    && grep -Fq 'a landed increment is a record that stays as written, so a spec whose increments have landed is converted when it is reopened' "$TMP/x650a.out" \
+    || { echo "the dry run has no plan line naming increment 3 and the rule: $(flat "$TMP/x650a.out")"; return 1; }
+  [ "$(digest "$p")" = "$before" ] || { echo "the dry run changed a file in the plant"; return 1; }
+  # a spec no increment cites
+  python3 "$TOOL" --dry-run "$p/docs/graph/specs/SPEC-0502-refunds.md" >"$TMP/x650b.out" 2>&1 || true
+  grep -Fxq ' plan: no increment cites a contract of this spec' "$TMP/x650b.out" \
+    || { echo "a spec no increment cites has no 'no increment cites' line: $(flat "$TMP/x650b.out")"; return 1; }
+  # an increment file under plans/grill/ is read too
+  mkdir -p "$p/docs/graph/plans/grill"
+  printf -- '### Increment 4 — Refund\n- Spec contracts: SPEC-0502/REFUND_RESTORES_THE_BALANCE\n' > "$p/docs/graph/plans/grill/increment-04-refund.md"
+  before="$(digest "$p")"
+  python3 "$TOOL" --dry-run "$p/docs/graph/specs/SPEC-0502-refunds.md" >"$TMP/x650c.out" 2>&1 || true
+  grep -Fq ' plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 4);' "$TMP/x650c.out" \
+    || { echo "an increment file under plans/grill is not read: $(flat "$TMP/x650c.out")"; return 1; }
+  # no plant root: the plan is not looked up, and the line says so
+  mkdir -p "$TMP/x650loose"; cp "$s" "$TMP/x650loose/SPEC-0501-orders.md"
+  python3 "$TOOL" --dry-run "$TMP/x650loose/SPEC-0501-orders.md" >"$TMP/x650d.out" 2>&1 || true
+  grep -Fxq ' plan: not looked up (no plant root: pass --root)' "$TMP/x650d.out" \
+    || { echo "with no plant root the plan line does not say so: $(flat "$TMP/x650d.out")"; return 1; }
+  # the write prints the same line and leaves the plan as it was
+  cp "$p/docs/graph/plans/grill.md" "$TMP/x650.plan"
+  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x650e.out" 2>&1 || true
+  grep -Fq ' plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 3);' "$TMP/x650e.out" \
+    || { echo "the write has no plan line: $(flat "$TMP/x650e.out")"; return 1; }
+  cmp -s "$p/docs/graph/plans/grill.md" "$TMP/x650.plan" || { echo "the write changed the plan"; return 1; }
+}
+
+# stub_engine <path> <after|always|never>: a plant engine that fails once a spec
+# reads as the kinds form (after), always, or never
+stub_engine() {
+  local path="$1" mode="$2" bad
+  case "$mode" in
+    after)  bad='bool([f for f in glob.glob("docs/graph/specs/SPEC-*.md") if "**Contract form:** kinds" in open(f, encoding="utf-8").read()])' ;;
+    always) bad='True' ;;
+    never)  bad='False' ;;
+  esac
+  printf 'import glob, sys\nbad = %s\nprint("stub engine: FAIL, the kinds form is refused" if bad else "stub engine: PASS")\nsys.exit(1 if bad else 0)\n' "$bad" > "$path"
+}
+
+case_engines_are_read_around_a_write() {
+  # X651 SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE
+  local p s rc baks
+  need_tool || return 1
+  # a plant spec-lint that passes before and fails after: exit 3, spec written, backup named
+  p="$(plant x651a)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
+  stub_engine "$p/docs/graph/spec-lint.py" after
+  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x651a.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 3 ] || { echo "a spec-lint that fails only after the write exited $rc, want 3: $(flat "$TMP/x651a.out")"; return 1; }
+  grep -Fq 'plant engine: spec-lint.py exit 0 before, exit 1 after — FAILS after this write (it passed before)' "$TMP/x651a.out" \
+    && grep -q "the spec as it was is SPEC-0501-orders.md.bak-" "$TMP/x651a.out" \
+    || { echo "the run does not name the engine and the backup: $(flat "$TMP/x651a.out")"; return 1; }
+  grep -Fq '**Contract form:** kinds' "$s" || { echo "the spec was not left written"; return 1; }
+  baks="$(ls "$(dirname "$s")" | grep -c "^SPEC-0501-orders.md\.bak-")" || true
+  [ "$baks" -eq 1 ] || { echo "want one backup, found $baks"; return 1; }
+  # a plant grill-lint that fails only after, beside a spec-lint that passes both times
+  p="$(plant x651b)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
+  stub_engine "$p/docs/graph/spec-lint.py" never
+  stub_engine "$p/docs/graph/grill-lint.py" after
+  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x651b.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 3 ] && grep -Fq 'plant engine: spec-lint.py exit 0 before, exit 0 after' "$TMP/x651b.out" \
+    && grep -Fq 'plant engine: grill-lint.py exit 0 before, exit 1 after — FAILS after this write (it passed before)' "$TMP/x651b.out" \
+    || { echo "a grill-lint that fails only after exited $rc or the lines are wrong: $(flat "$TMP/x651b.out")"; return 1; }
+  # an engine that failed before and after: noted as unchanged, the run still exits 0
+  p="$(plant x651c)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
+  stub_engine "$p/docs/graph/spec-lint.py" always
+  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x651c.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] && grep -Fq 'plant engine: spec-lint.py exit 1 before, exit 1 after — failed before this write too, unchanged' "$TMP/x651c.out" \
+    || { echo "an engine failing before and after exited $rc or is not noted unchanged: $(flat "$TMP/x651c.out")"; return 1; }
+  # a plant with neither engine: the line says so, exit 0
+  p="$(plant x651d)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
+  rm -f "$p/docs/graph/spec-lint.py" "$p/docs/graph/grill-lint.py"
+  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x651d.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] && grep -Fxq ' plant engines: none of docs/graph/spec-lint.py or docs/graph/grill-lint.py to read' "$TMP/x651d.out" \
+    || { echo "a plant with no engine exited $rc or has no 'none' line: $(flat "$TMP/x651d.out")"; return 1; }
+}
+
 collect_case X640 case_dry_run_prints_the_mechanical_part "SPEC_CONVERT_DRY_RUN_PRINTS_THE_MECHANICAL_PART: the dry run prints the report, each contract's present mapping, and writes nothing"
 collect_case X641 case_write_needs_the_steward "SPEC_CONVERT_WRITE_NEEDS_THE_STEWARD: --write without --steward-ratified or without a spec path is refused, exit 2, nothing written"
 collect_case X642 case_write_adds_only_the_mechanical_part "SPEC_CONVERT_WRITES_ONLY_THE_MECHANICAL_PART: --write adds the form, trust and Check lines only, keeps one backup, and a second write does nothing"
 collect_case X643 case_unrecognised_shape_is_named "SPEC_CONVERT_NAMES_AN_UNRECOGNISED_SHAPE: no contract, no metadata section, or a contract heading in a fence is a named error, exit 1, nothing written"
 collect_case X649 case_backup_is_audited_as_a_shape_migration "SPEC_CONVERT_BACKUP_IS_AUDITED: graft-audit reads the conversion's backup as SHAPE-MIGRATED while only the mechanical lines differ, and as a knowledge overwrite once another line does"
+collect_case X650 case_plan_impact_is_reported "SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT: both modes name the increments that cite a contract the conversion gives the test kind, and the plan is never changed"
+collect_case X651 case_engines_are_read_around_a_write "SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE: the write runs the plant spec-lint and grill-lint before and after, exit 3 on a regression, unchanged noted, none said"
 
 [ "$CASE_FAILED" -eq 0 ] || exit 1
 echo "spec-convert: all cases passed"

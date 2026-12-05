@@ -68,7 +68,10 @@ From the seed, `python3 tools/spec-convert.py --dry-run <plant>/docs/graph/specs
 prints what the conversion would add and what it leaves to the architect, and
 writes nothing. After the steward ratifies, the same command with `--write
 --steward-ratified` adds those lines, keeps the spec as it was beside it, and
-says where. A graft rehearsal prints `worth: baseline holds N tests` in the
+says where. Both modes print a `plan:` line naming the plan's increments that cite
+a contract the conversion gives the test kind; the write also runs the plant's
+`spec-lint.py` and `grill-lint.py` before and after, and exits 3 when one that
+passed now fails. A graft rehearsal prints `worth: baseline holds N tests` in the
 graft that brings the worth check, and names the plant's own baseline as left
 as it is in any later graft.
 
@@ -114,6 +117,27 @@ as it is in any later graft.
 - **Then:** the backup is classed `SHAPE-MIGRATED` while the live spec is the
   backup plus the conversion's lines alone, and a knowledge overwrite once any
   other line differs
+
+### Contract: SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT
+- **Given:** a plant spec in the earlier form, and a plan under
+  `<root>/docs/graph/plans/` (`grill.md` and the increment files of `grill/`)
+- **When:** `spec-convert.py` runs, in either mode
+- **Then:** the report has one `plan:` line giving how many increments cite a
+  contract that the conversion gives the test kind, and which; the line says
+  that the plant's grill-lint then asks each to cite its §10 row and that a
+  landed increment is a record, so a spec whose increments have landed is
+  converted when it is reopened; with no such increment, no plan, or no plant
+  root, the line says so; the plan is read and never changed
+
+### Contract: SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE
+- **Given:** `--write --steward-ratified SPEC_PATH` on a plant that carries
+  `docs/graph/spec-lint.py` or `docs/graph/grill-lint.py`
+- **When:** it writes
+- **Then:** each of those engines is run from the plant root before the write
+  and again after it, and the report gives each exit; an engine that passed
+  before and fails after makes the run exit 3, names the engine and the backup,
+  and leaves the spec written for the steward to keep, fix or restore; an
+  engine that failed before is noted as unchanged and does not fail the run
 
 ### Contract: GRAFT_ENGINE_KEEPS_THE_PLANT_TEST_LAYOUT
 - **Given:** a plant whose `docs/graph/spec-lint.py` is the engine v8.4.0
@@ -164,6 +188,7 @@ tool runs it. Nothing here adds to the kernel or to an always-loaded prompt.
 the plant root; it defaults to three levels above a spec under
 `docs/graph/specs/`. Exit 0: reported, written, or already in the kinds form.
 Exit 1: unrecognised shape. Exit 2: usage, refused write, unreadable path.
+Exit 3: written, and a plant engine that passed before the write fails after it.
 
 ### What the write adds
 
@@ -180,14 +205,17 @@ excludes both from its engine-currency comparison.
 ## 7. Failure modes
 
 ### Failure: CONVERTED_SPEC_FAILS_THE_PLANT_LINT
-- **Trigger:** a converted spec keeps its legacy §10 while the plant's
-  spec-lint links a test-kind contract of a kinds-form spec by a §10 Covers row
-  only
-- **Response:** none now: while a kinds-form spec has no risk table, spec-lint
-  keeps the legacy row and the slug in the test as the link, so a converted
-  spec lints as it did before conversion; the Covers link applies once the
-  architect writes a risk-based §10
-- **Recovery:** not needed
+- **Trigger:** a plant engine rejects the converted spec, or the plan around it:
+  a rule the plant added (a spec that declares a second form of test mapping),
+  or the plan lint asking an increment that cites a test-kind contract to cite
+  its §10 row
+- **Response:** while a kinds-form spec has no risk table, spec-lint keeps the
+  legacy row and the slug in the test as the link, so a plain converted spec
+  lints as it did before; for the rest, the dry run reports the plan impact and
+  the write reads the plant's spec-lint and grill-lint before and after, exits 3
+  on a regression and names the engine and the backup
+- **Recovery:** the steward restores the backup, or the architect fixes the spec
+  or the plan; the tool never restores on its own
 
 ### Failure: BASELINE_HOLDS_A_TEST_THAT_CATCHES_NOTHING
 - **Trigger:** the first baseline records the read-back tests a plant has
@@ -202,6 +230,7 @@ spec-convert: SPEC-0501-orders.md (legacy form -> kinds form) — DRY RUN, nothi
  §0: add "- **Contract form:** kinds" and "- **Trust path:** no"   (set yes if a contract is security, data-integrity or money)
  §4: 3 contracts -> "- **Check:** test" each (present mapping kept as evidence: §10 row / slug in test)
     ORDER_TOTAL_IS_SUMMED: §10 row (test_order_total_is_summed, tests/test_orders.py); slug in test (tests/test_orders.py)
+ plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 3); the plant's grill-lint then asks each to cite its §10 row in `Tests to write (RED):`, and a landed increment is a record that stays as written, so a spec whose increments have landed is converted when it is reopened
  unchanged: Given/When/Then, §7, §9, §10 header (legacy §10 stays valid), changelog
  judgment, NOT done here: re-labelling a contract run / review / covered, a declared-values table, a risk-based §10: the plant's architect, after the steward ratifies
 ```
@@ -220,6 +249,9 @@ spec-convert: SPEC-0501-orders.md (legacy form -> kinds form) — DRY RUN, nothi
   NEW_ENGINES_LINT_EXISTING_RECORDS_UNCHANGED
 - [x] AC-4: the graft that brings the worth check records the baseline once;
   maps to GRAFT_RECORDS_THE_FIRST_WORTH_BASELINE
+- [x] AC-5: a conversion tells the steward what it does to the plan before the
+  write and what it did to the plant's engines after; maps to
+  SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT, SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE
 
 ## 10. Test mapping
 
@@ -234,11 +266,13 @@ plant's own test layout; the engine cases read the v8.4.0 engines from the tag.
 | SPEC_CONVERT_WRITES_ONLY_THE_MECHANICAL_PART | X642 two specs written, the added lines alone, one backup, the engine's reading, a second write | tests/test-spec-convert.sh | integration (fixture) | green |
 | SPEC_CONVERT_NAMES_AN_UNRECOGNISED_SHAPE | X643 no contract, no §0, a fenced contract, a missing path, --help | tests/test-spec-convert.sh | integration (fixture) | green |
 | SPEC_CONVERT_BACKUP_IS_AUDITED | X649 SHAPE-MIGRATED after the write, a knowledge overwrite after one more line | tests/test-spec-convert.sh | integration (fixture) | green |
+| SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT | X650 the plan line on a spec an increment cites, on one none cites, with no plant root, and the plan unchanged | tests/test-spec-convert.sh | integration (fixture) | green |
+| SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE | X651 a spec-lint that fails only after the write, a grill-lint that does, an engine failing before and after, and a plant with neither | tests/test-spec-convert.sh | integration (fixture) | green |
 | GRAFT_ENGINE_KEEPS_THE_PLANT_TEST_LAYOUT | X644 the v8.4.0 spec-lint.py with its own layout, reconciled and audited | tests/test-graft-tools.sh | integration (tag) | green |
 | GRAFTED_ENGINES_LINT_AS_A_FRESH_INSTALL | X645 a grafted plant and a fresh install, both lints, byte-identical | tests/test-graft-tools.sh | integration (temp install) | green |
 | NEW_ENGINES_LINT_EXISTING_RECORDS_UNCHANGED | X646 the seed's legacy specs and every grill plan under both engine pairs | tests/test-graft-tools.sh | integration (tag) | green |
 | GRAFT_RECORDS_THE_FIRST_WORTH_BASELINE | X647 the graft that brings the check; X648 a plant whose baseline is present | tests/test-graft-tools.sh | integration (stage) | green |
-| CONVERTED_SPEC_FAILS_THE_PLANT_LINT | none: an engine question for the owner, §11 | none | none | none |
+| CONVERTED_SPEC_FAILS_THE_PLANT_LINT | X642 the legacy §10 link keeps a plain conversion clean; X650 the plan impact; X651 the engines read around the write | tests/test-spec-convert.sh | integration (fixture) | green |
 | BASELINE_HOLDS_A_TEST_THAT_CATCHES_NOTHING | none: the owner decides per plant | none | none | none |
 
 ## 11. Open questions
@@ -246,7 +280,8 @@ plant's own test layout; the engine cases read the v8.4.0 engines from the tag.
 | Question | Why it matters | Current assumption | Owner | Resolves by |
 |---|---|---|---|---|
 | Should an independent tester review these cases? | they were written by the spawn that built the tool | reviewed on 2026-11-11 and signed (§0, §12) | tester | resolved |
-| Should the §10 row of CONVERTED_SPEC_FAILS_THE_PLANT_LINT name X642? | the row still says "an engine question for the owner, §11", while the changelog of 2026-11-10 resolved it and X642's last arm holds it | the row is stale; the behavior is tested | tester | the §10 row cites X642 |
+| Should the §10 row of CONVERTED_SPEC_FAILS_THE_PLANT_LINT name X642? | the row still says "an engine question for the owner, §11", while the changelog of 2026-11-10 resolved it and X642's last arm holds it | the row was stale; the behavior is tested | tester | resolved 2026-12-05: the §10 row cites X642, X650 and X651 |
+| Should an independent tester review X650 and X651? | they were written by the round that built the new contracts | read by the author only; the cases name each arm and fail before the code (§12, 2026-12-05) | tester | an independent read, signed in §0 and §12 |
 
 ## 12. Changelog
 
@@ -264,3 +299,15 @@ plant's own test layout; the engine cases read the v8.4.0 engines from the tag.
   reconcile and lint output compared byte for byte, the baseline by a graft
   rehearsal and a new read-back test that then fails. One stale §10 row is
   noted in §11.
+- 2026-12-05 — a plant (a 9.2.0 graft, six legacy specs) ran `--write` on all
+  six and left its plan lint with 1,044 defects and its spec lint with 7 shape
+  defects, after dry runs that had said nothing about either: the plan lint asks
+  an increment that cites a test-kind contract to cite its §10 row, and the plant
+  had added its own second form of test mapping, which its engine refuses beside
+  the kinds form. The plant restored every spec from its backup. Two contracts are
+  added, SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT and
+  SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE, and the failure mode
+  CONVERTED_SPEC_FAILS_THE_PLANT_LINT now has a response. The tool names no
+  plant's own rule: it reads the plant's engines, whatever they carry. The cases
+  are X650 and X651 in `tests/test-spec-convert.sh`, each seen failing for its
+  own reason before the code; the independent tester's read is open (§11).
