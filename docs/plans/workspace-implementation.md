@@ -2960,3 +2960,10 @@ package archive). Still absent: Windows and macOS Intel. Not verified: any
 window launch, Debian 12 or Ubuntu 24.04 execution, a Raspberry Pi, macOS
 Gatekeeper behavior on a cloned (not downloaded) binary, and redistribution
 clearance for these binaries in this public repository.
+
+CI run 47795559682 (commit c30e9e3) added and passed a macOS Intel job: Rust
+1.100.1 and the runner's CMake on an Intel runner, `cargo test` then a stripped
+release build (Mach-O x86_64, 5.4 MB), committed as `workspace/bin/macos-x86_64/`
+with its SHA-256. Unlike the Apple Silicon job it is not the pinned, sandboxed
+package flow, so its toolchain is unattested; it was never launched with a
+window, and the binary is unsigned.

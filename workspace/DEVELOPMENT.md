@@ -34,7 +34,7 @@ Known parity gaps outside macOS, none of them a design limit:
 - The AccessKit adapter is attached on macOS only; accessibility is deferred.
 - Window-active detection (attention notices) is macOS only.
 - Committed binaries: `bin/linux-x86_64/`, `bin/linux-aarch64/` and
-  `bin/macos-aarch64/`, taken from the `workspace-native.yml` run artifacts of
+  `bin/macos-aarch64/`, `bin/macos-x86_64/` (system toolchain, tests passed on an Intel runner, unattested), taken from the `workspace-native.yml` run artifacts of
   the commit named in the plan (Linux built in Debian 12 on native runners and
   tested there; macOS from the pinned package flow). `scripts/linux-cross-aarch64.sh`
   is a local fallback for the arm64 build. `scripts/linux-build.sh
