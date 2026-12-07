@@ -8,6 +8,7 @@ mod overlay;
 mod pane_controls;
 pub(crate) mod pane_header;
 mod pane_menu;
+mod drill;
 mod sidebar;
 mod status_bar;
 mod top_bar;
@@ -153,6 +154,25 @@ fn launcher_rows(
             .count()
     };
     launcher::build_rows(&registered, records, &active)
+}
+
+/// Opens "Search project" in the sidebar: Ctrl+Shift+K (Command+Shift+K on
+/// macOS), the shortcut the top bar's search field shows. Plain Ctrl+K stays with
+/// the terminal program.
+fn search_shortcut(key: Key, state: Shortcut) -> bool {
+    let command = if cfg!(target_os = "macos") {
+        Shortcut::Meta
+    } else {
+        Shortcut::Ctrl
+    };
+    let other = if cfg!(target_os = "macos") {
+        Shortcut::Ctrl
+    } else {
+        Shortcut::Meta
+    };
+    (key == Key::from_char('k') || key == Key::from_char('K'))
+        && state.contains(command | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | other)
 }
 
 #[derive(Clone)]
@@ -1775,6 +1795,18 @@ fn new_pane(
                         return true;
                     }
                 }
+                if search_shortcut(key, state) {
+                    if let Some(send) = inspector_actions {
+                        if let Some(stamp) = focus.gate_reader(id) {
+                            send.send(Action::Inspector(
+                                Some(stamp),
+                                None,
+                                inspector::Event::Open(inspector::Section::Search),
+                            ));
+                        }
+                        return true;
+                    }
+                }
                 if clipboard_copy_shortcut(key, state) && frame.has_focus() {
                     focus.paste.request_copy(id, &mut session.borrow_mut());
                     frame.redraw();
@@ -3081,6 +3113,32 @@ pub(crate) fn run(
     let mut status_bar = status_bar::StatusBar::new();
     root.fixed(&status_bar.widget, status_bar::STATUS_BAR_HEIGHT);
     root.end();
+    // The left sidebar IS the inspector: its drill-in page and the inspector panel
+    // (records, paging, query controls) are window-level widgets placed over the
+    // sidebar's column each layout pass, not a second panel in the work row. The
+    // page widget is created first so the panel draws on top of it.
+    let mut drill = sidebar.is_some().then(drill::Drill::new);
+    if let (Some(_), Some(inspector)) = (&drill, &mut inspector) {
+        work.remove(&inspector.panel);
+        window.add(&inspector.panel);
+        inspector.embed();
+    }
+    if let Some(drill) = &drill {
+        // Back and the section rows forward to the existing inspector events
+        // and their gates, like the sidebar's own clicks.
+        let focus = focus.clone();
+        drill.links.borrow_mut().activate = Box::new(move |click| {
+            let stamp = focus.selected.get().and_then(|id| focus.gate_reader(id));
+            if stamp.is_none() {
+                return;
+            }
+            let event = match click {
+                drill::Click::Back => inspector::Event::Close,
+                drill::Click::Section(section) => inspector::Event::Select(section),
+            };
+            send.send(Action::Inspector(stamp, None, event));
+        });
+    }
     window.end();
     // The Projects launcher is the window's topmost child, hidden until asked
     // for. It exists only where projects can be registered.
@@ -3227,6 +3285,8 @@ pub(crate) fn run(
     let mut chooser_origin: Option<Button> = None;
     let mut work_layout = None;
     let mut reader_width_applied = 0;
+    // The sidebar state the drill-in page last drew over (see the placement below).
+    let mut drill_seen_sidebar: Option<sidebar::State> = None;
     window.show();
     fit_window(&mut window, DEFAULT_WINDOW_SIZE);
     let startup_resize_epoch = inspector_resize_epoch.get();
@@ -5969,6 +6029,74 @@ pub(crate) fn run(
                 }
             }
         }
+        // The drill-in page and the inspector panel sit over the sidebar's column
+        // (or over the terminals' left edge when the sidebar is the rail) while a
+        // destination is open. Nothing here resizes a terminal.
+        if let (Some(drill), Some(sidebar), Some(inspector)) =
+            (&mut drill, &sidebar, &mut inspector)
+        {
+            let view = inspector.sidebar_view(window.w());
+            let open = inspector_placement != inspector::Placement::Hidden
+                && !choosing
+                && !reviewing
+                && view.project.is_some();
+            if open {
+                let (x, y, height) = (
+                    sidebar.widget.x(),
+                    sidebar.widget.y(),
+                    sidebar.widget.h(),
+                );
+                let width = sidebar::clamp_width(sidebar.state.borrow().width, window.w());
+                drill.set(|state| {
+                    state.destination = view.active;
+                    state.section = view.section;
+                    state.plant.clone_from(&view.plant);
+                });
+                if (
+                    drill.widget.x(),
+                    drill.widget.y(),
+                    drill.widget.w(),
+                    drill.widget.h(),
+                ) != (x, y, width, height)
+                {
+                    drill.widget.resize(x, y, width, height);
+                }
+                if !drill.widget.visible() {
+                    drill.widget.show();
+                }
+                let top = drill.content_top();
+                let panel = (x, y + top, width, (height - top).max(0));
+                if (
+                    inspector.panel.x(),
+                    inspector.panel.y(),
+                    inspector.panel.w(),
+                    inspector.panel.h(),
+                ) != panel
+                {
+                    inspector.panel.resize(panel.0, panel.1, panel.2, panel.3);
+                }
+                if !inspector.panel.visible() {
+                    inspector.panel.show();
+                }
+                // FLTK repaints only the damaged widget, so a sidebar redraw
+                // (a toggle, a restored layout, a plant change) would paint over
+                // the page and the panel stacked above it. Damage them with it.
+                let seen = sidebar.state.borrow().clone();
+                if drill_seen_sidebar.as_ref() != Some(&seen) {
+                    drill_seen_sidebar = Some(seen);
+                    drill.widget.redraw();
+                    inspector.panel.redraw();
+                }
+            } else {
+                drill_seen_sidebar = None;
+                if drill.widget.visible() {
+                    drill.widget.hide();
+                }
+                if inspector.panel.visible() {
+                    inspector.panel.hide();
+                }
+            }
+        }
         let work_area::Presentation {
             inspector_full,
             reader_visible,
@@ -6050,10 +6178,8 @@ pub(crate) fn run(
                         }
                     }
                     inspector.panel.hide();
-                } else {
-                    work.fixed(&inspector.panel, work_area::inspector_width(inspector_full));
-                    inspector.panel.show();
                 }
+                // Otherwise the panel is placed and shown with the drill-in page.
             }
             if let Some(reader) = &mut reader {
                 if reader_visible {

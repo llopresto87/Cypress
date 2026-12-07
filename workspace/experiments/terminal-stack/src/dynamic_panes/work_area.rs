@@ -31,15 +31,6 @@ pub(super) fn presentation(
     }
 }
 
-/// Width given to the inspector panel in the work row (0 when it fills the row).
-pub(super) fn inspector_width(inspector_full: bool) -> i32 {
-    if inspector_full {
-        0
-    } else {
-        inspector::SIDEBAR_WIDTH
-    }
-}
-
 /// Width given to the reader panel in the work row (0 when it fills the row).
 /// It is the user's dragged width, kept between the minimum and half the window.
 pub(super) fn reader_width(
@@ -62,12 +53,13 @@ pub(super) fn launch_bounds(
     let mut bounds = Bounds::of(window);
     // The left sidebar (or its rail) is always present beside the consoles.
     bounds.w -= sidebar_width;
-    // At launch the old reader closes and the lifecycle row is visible.
-    // The compact inspector overlay can hide the grid, but it does not reserve
-    // width once the console is shown.
-    if inspector
-        .is_some_and(|inspector| inspector.placement(window.w()) == inspector::Placement::Sidebar)
-    {
+    // At launch the old reader closes and the lifecycle row is visible. The
+    // sidebar's drill-in page sits over the sidebar and the terminals' edge and
+    // reserves no width, so an embedded inspector takes none off the grid.
+    if inspector.is_some_and(|inspector| {
+        !inspector.is_embedded()
+            && inspector.placement(window.w()) == inspector::Placement::Sidebar
+    }) {
         bounds.w -= inspector::SIDEBAR_WIDTH;
     }
     bounds.h -= TOOLBAR_HEIGHT + LIFECYCLE_HEIGHT;

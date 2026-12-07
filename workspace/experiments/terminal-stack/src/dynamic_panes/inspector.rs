@@ -253,6 +253,11 @@ impl Section {
         }
     }
 
+    /// The section's name as the old navigation list showed it.
+    pub(super) fn label(self) -> &'static str {
+        NAVIGATION[self.line() as usize - 1].0.trim()
+    }
+
     fn catalog_name(self) -> &'static str {
         match self {
             Self::Overview => "Overview records",
@@ -420,6 +425,9 @@ enum QueryMode {
 struct State {
     wide_open: bool,
     compact_open: bool,
+    /// The panel is hosted inside the left sidebar's drill-in page: it is open or
+    /// closed whatever the window width, and never fills the work area.
+    embedded: bool,
     project: Option<ProjectId>,
     selection: std::collections::HashMap<ProjectId, Section>,
     presentation: u64,
@@ -433,6 +441,7 @@ impl Default for State {
         Self {
             wide_open: true,
             compact_open: false,
+            embedded: false,
             project: None,
             selection: std::collections::HashMap::new(),
             presentation: 0,
@@ -445,6 +454,13 @@ impl Default for State {
 
 impl State {
     fn placement(&self, width: i32) -> Placement {
+        if self.embedded {
+            return if self.wide_open {
+                Placement::Sidebar
+            } else {
+                Placement::Hidden
+            };
+        }
         if width >= WIDE_AT {
             if self.wide_open {
                 Placement::Sidebar
@@ -460,7 +476,7 @@ impl State {
 
     fn set_open(&mut self, width: i32, open: bool) {
         let before = self.placement(width);
-        if width >= WIDE_AT {
+        if self.embedded || width >= WIDE_AT {
             self.wide_open = open;
         } else {
             self.compact_open = open;
@@ -995,6 +1011,28 @@ impl Inspector {
         self.state.placement(width)
     }
 
+    /// Hosts the panel inside the left sidebar's drill-in page. The sidebar draws
+    /// the plant, the destination and its sections, so the panel's own title,
+    /// project line and section list are hidden; what stays is the refresh button,
+    /// the resume button, the search controls, the records and their details.
+    pub(super) fn embed(&mut self) {
+        self.state.embedded = true;
+        self.state.wide_open = false;
+        self.state.compact_open = false;
+        self.title.set_label("");
+        self.project.hide();
+        self.navigation.hide();
+        self.panel.set_margin(6);
+        if !self.resume_reader.visible() {
+            self.project_row.hide();
+        }
+        self.panel.layout();
+    }
+
+    pub(super) fn is_embedded(&self) -> bool {
+        self.state.embedded
+    }
+
     pub(super) fn present_resume(&mut self, resume: Option<(u64, &str)>) {
         let serial = resume.map(|(serial, _)| serial);
         if self.resume_serial.replace(serial) != serial {
@@ -1004,6 +1042,15 @@ impl Inspector {
             } else {
                 self.resume_reader.hide();
                 self.resume_reader.set_tooltip("");
+            }
+            if self.state.embedded {
+                // The project line is hidden; the row exists only for the button.
+                if self.resume_reader.visible() {
+                    self.project_row.show();
+                } else {
+                    self.project_row.hide();
+                }
+                self.panel.layout();
             }
             self.project_row.layout();
         }
@@ -1136,6 +1183,13 @@ impl Inspector {
     }
 
     pub(super) fn focus_navigation(&mut self) -> bool {
+        if self.state.embedded {
+            // The section list lives in the sidebar page; focus goes to the
+            // records, or to the query box when there are no records.
+            return self.state.project.is_some()
+                && ((self.records.visible() && self.records.take_focus().is_ok())
+                    || (self.search_input.visible() && self.search_input.take_focus().is_ok()));
+        }
         self.state.project.is_some() && self.navigation.take_focus().is_ok()
     }
 
@@ -1180,6 +1234,26 @@ impl Inspector {
         } else {
             0
         };
+        if self.state.embedded {
+            // No section list in the panel: the records take the room.
+            if self.records.visible() {
+                let scrollbar = self.records.scrollbar_size();
+                let scrollbar = if scrollbar > 0 {
+                    scrollbar
+                } else {
+                    app::scrollbar_size()
+                };
+                let available =
+                    embedded_available_height(self.panel.h(), input_space, overview_space);
+                let record_height =
+                    embedded_record_height(self.catalog.visible().len(), available, scrollbar);
+                if self.records.h() != record_height {
+                    self.panel.fixed(&self.records, record_height);
+                    self.panel.layout();
+                }
+            }
+            return;
+        }
         let available = catalog_available_height(self.panel.h(), input_space, overview_space);
         let navigation_limit = if self.graph_overview.is_some() {
             64
@@ -3231,6 +3305,20 @@ impl Inspector {
 
 fn catalog_available_height(panel: i32, input_space: i32, overview_space: i32) -> i32 {
     (panel - 129 - input_space - overview_space).max(16)
+}
+
+/// Height the embedded panel can give its records: what is left after the
+/// margins, the refresh row, the query controls, the page buttons and a minimum
+/// of room for the details text.
+fn embedded_available_height(panel: i32, input_space: i32, overview_space: i32) -> i32 {
+    (panel - (12 + 28 + 4 + 30 + 60) - input_space - overview_space).max(16)
+}
+
+/// The embedded list shows every row of the page when the room allows, instead of
+/// the eight rows the beside-the-sidebar list was limited to.
+fn embedded_record_height(rows: usize, available: i32, scrollbar: i32) -> i32 {
+    let required = (rows.min(catalog::PAGE_SIZE) as i32 * 18).max(8) + scrollbar;
+    available.clamp(8, required.max(8))
 }
 
 fn catalog_record_height(rows: usize, available: i32, scrollbar: i32) -> i32 {

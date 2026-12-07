@@ -244,11 +244,11 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+    pub(super) fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self { x, y, w, h }
     }
 
-    fn contains(self, x: i32, y: i32) -> bool {
+    pub(super) fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 
@@ -608,11 +608,11 @@ pub(super) struct Sidebar {
     pub(super) links: Rc<RefCell<Links>>,
 }
 
-fn colour(rgb: theme::Rgb) -> Color {
+pub(super) fn colour(rgb: theme::Rgb) -> Color {
     theme::color(rgb)
 }
 
-fn chrome_measure(text: &str, size: i32, bold: bool) -> i32 {
+pub(super) fn chrome_measure(text: &str, size: i32, bold: bool) -> i32 {
     draw::set_font(
         if bold {
             theme::fonts::chrome_bold_font()
@@ -675,12 +675,17 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
+    /// Applies a change and redraws when it altered anything. Returns whether it
+    /// did, so a widget stacked above the sidebar can be redrawn with it (FLTK
+    /// repaints only the damaged widget, which would paint over the one above).
+    pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) -> bool {
         let before = self.state.borrow().clone();
         update(&mut self.state.borrow_mut());
-        if *self.state.borrow() != before {
+        let changed = *self.state.borrow() != before;
+        if changed {
             self.widget.redraw();
         }
+        changed
     }
 
     pub(super) fn width(&self) -> i32 {
@@ -879,7 +884,7 @@ fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, hit: Hit
 }
 
 /// Draws small-caps style section text: bold, small, with letter spacing.
-fn spaced_label(text: &str, x: i32, y: i32, h: i32, ink: Color) {
+pub(super) fn spaced_label(text: &str, x: i32, y: i32, h: i32, ink: Color) {
     draw::set_draw_color(ink);
     draw::set_font(theme::fonts::chrome_bold_font(), 11);
     let mut cx = x;
@@ -926,7 +931,7 @@ fn paint(widget: &Widget, state: &State) {
         spaced_label("ACTIVE PLANT", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
     }
     if let Some(card) = layout.card {
-        paint_card(x0, y0, card, state, layout.rail);
+        paint_card(x0, y0, card, &state.plant, layout.rail);
     }
     if let Some(label) = layout.group_label {
         spaced_label("ENGINEERING", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
@@ -1016,10 +1021,10 @@ fn paint(widget: &Widget, state: &State) {
     draw::pop_clip();
 }
 
-fn paint_card(x0: i32, y0: i32, card: Rect, state: &State, rail: bool) {
+pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, rail: bool) {
     let t = tokens();
     let (x, y) = (x0 + card.x, y0 + card.y);
-    match (&state.plant, rail) {
+    match (plant, rail) {
         (Some(plant), true) => {
             draw::set_draw_color(colour(t.accent_fill));
             draw::draw_rounded_rectf(x, y, card.w, card.h, 6);

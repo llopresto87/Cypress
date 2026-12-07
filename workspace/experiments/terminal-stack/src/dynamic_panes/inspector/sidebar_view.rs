@@ -10,7 +10,9 @@ pub(in crate::dynamic_panes) struct View {
     pub(in crate::dynamic_panes) plant: Option<Plant>,
     /// The destination of the inspected section (Overview before any choice).
     pub(in crate::dynamic_panes) active: Destination,
-    /// The collection browser is shown for this window width.
+    /// The inspected section itself (the drill-in page marks it).
+    pub(in crate::dynamic_panes) section: Section,
+    /// The drill-in page is open (the inspector panel is shown inside the sidebar).
     pub(in crate::dynamic_panes) browser_open: bool,
 }
 
@@ -87,6 +89,7 @@ impl Inspector {
             project,
             plant,
             active,
+            section: self.state.section().unwrap_or(Section::Overview),
             browser_open: self.placement(width) != Placement::Hidden,
         }
     }
