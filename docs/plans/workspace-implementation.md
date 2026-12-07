@@ -72,9 +72,10 @@ and this is not a completed canonize or release.
 - Committed binaries: `workspace/bin/<os>-<cpu>/` for `linux-x86_64`,
   `linux-aarch64`, `macos-aarch64`, `macos-x86_64` and `windows-x86_64`, each
   with a SHA-256 file and a `NOTICES.md`, launched by `workspace/cypress-workspace`
-  (`.cmd` on Windows). They were built before the later commits (the watcher,
-  readiness view, focus fix and paste for most of them) and are stale until they
-  are rebuilt from a green CI run and their notices regenerated. An older local
+  (`.cmd` on Windows). They are the artifacts of CI run 47818585983 on commit
+  32fa479, all six jobs green, with checksums verified and notices regenerated
+  (unchanged: the dependency set did not move). Any later source change makes
+  them stale again until rebuilt from a green run. An older local
   archive named in earlier entries is a snapshot of an earlier source, not a
   release.
 - First resume action: `git status --short`, then read this handoff and the
@@ -124,7 +125,7 @@ Open, in rough priority:
   pushed without the owner's go-ahead.
 
 Status: **experimental native application on three operating systems, committed
-binaries stale against the latest source, full initial-release acceptance open.**
+binaries from the last green CI run, full initial-release acceptance open.**
 Project registration, explicitly launched terminals, layout and stopped
 restoration, and read-only authored inspection are implemented; later entries
 record actual evidence and limitations.
@@ -3239,3 +3240,14 @@ lines unsubmitted after confirming, and a mouse selection followed by Ctrl+Shift
 put exactly that text on the clipboard. Not verified: native Wayland, Windows at
 runtime (cross-build only), and the macOS path after the change (CI only). The
 native window theme stays macOS-only on purpose.
+
+### Committed binaries refreshed — 2026-12-07
+
+All five binaries under `workspace/bin/` were replaced with the artifacts of CI
+run 47818585983 (commit 32fa479: watcher, readiness view, focus fix, process-group
+kill, paste). Every SHA-256 file was checked against its artifact, the macOS Apple
+Silicon binary was taken from the verified package archive, `notices.py --check`
+passed and `NOTICES.md` was regenerated unchanged, and the launcher ran `--version`
+on this Linux host. Still not verified: a window launched from any committed
+binary, and any run on Debian 12, Ubuntu 24.04, a Raspberry Pi, an interactive
+Windows desktop, or Gatekeeper and SmartScreen.
