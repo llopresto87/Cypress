@@ -3916,6 +3916,94 @@ mod tests {
     use super::*;
     use crate::pane_layout::{Axis, Layout};
 
+    /// The text of every span the production recogniser marks on a screen of
+    /// `lines`, as a program such as Claude Code draws them.
+    fn marked(lines: &[&str], alternate_screen: bool) -> Vec<String> {
+        use alacritty_terminal::{
+            event::VoidListener,
+            grid::Dimensions,
+            index::{Column, Line, Point},
+            term::{Config, Term},
+            vte::ansi::Processor,
+        };
+        struct Size(usize, usize);
+        impl Dimensions for Size {
+            fn total_lines(&self) -> usize {
+                self.1
+            }
+            fn screen_lines(&self) -> usize {
+                self.1
+            }
+            fn columns(&self) -> usize {
+                self.0
+            }
+        }
+        let mut term = Term::new(Config::default(), &Size(110, lines.len() + 3), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let mut text = String::new();
+        if alternate_screen {
+            text.push_str("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J");
+        }
+        for (row, line) in lines.iter().enumerate() {
+            text.push_str(&format!("\x1b[{};1H{line}", row + 1));
+        }
+        parser.advance(&mut term, text.as_bytes());
+        crate::hit_test::reference_spans(&term, plant_reference)
+            .iter()
+            .map(|span| {
+                (span.start..span.end)
+                    .map(|column| term.grid()[Point::new(Line(span.line), Column(column))].c)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn claude_code_output_shapes_mark_their_references_and_nothing_else() {
+        let lines = [
+            "\x1b[32m\u{23fa}\x1b[0m Read(docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md)",
+            "  \u{23bf}  Read 120 lines",
+            "  \u{23bf}  docs/graph/decisions/adr-0001-target-architecture.md",
+            "\u{23fa} I read **ADR-0001** and `\x1b[48;5;238mSPEC-0034\x1b[0m` (see ADR-0002).",
+            "  - SPEC-0040 covers growth, so",
+            "    ADR-0001 wraps here",
+            "  1. see ADR-0001 and SPEC-0007 in prose",
+            "\u{2502} SPEC-0007 \u{2502} active \u{2502}",
+            "\u{256d}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{256e}",
+            "\u{2502} > try the thing \u{2502}",
+            "\u{2570}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{256f}",
+            "  ? for shortcuts            Opus 4.1 \u{b7} 12% context",
+        ];
+        let expected = [
+            // A path: only the filename piece is accepted (see the test below).
+            "SPEC-0007-prompt-token-estimate-accuracy.md",
+            "adr-0001-target-architecture.md",
+            "ADR-0001",
+            "SPEC-0034",
+            "ADR-0002",
+            "SPEC-0040",
+            "ADR-0001",
+            "ADR-0001",
+            "SPEC-0007",
+            "SPEC-0007",
+        ];
+        for alternate in [false, true] {
+            assert_eq!(marked(&lines, alternate), expected, "alternate={alternate}");
+        }
+    }
+
+    #[test]
+    fn plant_relative_document_paths_are_recognised_only_by_their_file_name() {
+        // The full path is not one reference (its folder prefix is not an
+        // identifier), but its file name piece is, and the lookup by that name
+        // is project-local and read-only.
+        assert!(!plant_reference("docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md"));
+        assert!(plant_reference("SPEC-0007-prompt-token-estimate-accuracy.md"));
+        assert!(plant_reference("adr-0001-target-architecture.md"));
+        assert!(!plant_reference("README.md"));
+        assert!(!plant_reference("src/main.rs"));
+    }
+
     #[test]
     fn the_reading_measure_caps_only_a_wide_panel() {
         assert!(!caps_measure(445, 640));

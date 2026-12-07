@@ -270,7 +270,50 @@ fn authored_owner_offset(source: &LoadedSource, token: &str) -> Result<Option<u6
     Ok(titles.next().is_none().then_some(title.byte as u64))
 }
 
+/// The identifier a record file name starts with: `SPEC-0007` for
+/// `SPEC-0007-prompt-token-estimate-accuracy.md`. Only a name of the owner
+/// shape (kind, number, slug, `.md`) has one.
+fn file_name_identifier(token: &str) -> Option<&str> {
+    let stem = token.strip_suffix(".md")?;
+    let mut parts = stem.splitn(3, '-');
+    let (kind, number, slug) = (parts.next()?, parts.next()?, parts.next()?);
+    let valid = kind.bytes().all(|b| b.is_ascii_alphabetic())
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_alphanumeric())
+        && !slug.is_empty();
+    valid.then(|| &token[..kind.len() + 1 + number.len()])
+}
+
+/// A printed file name (the last piece of a path such as
+/// `docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md`) opens the
+/// owner record whose file name it is, found through its identifier. It opens
+/// nothing else: the owner's file name must equal the printed one.
 fn lookup_legacy_reference(
+    plant: &plant::Plant,
+    token: &str,
+    native_columns: Option<usize>,
+    paging: bool,
+    cancel: &AtomicBool,
+) -> io::Result<Completed> {
+    if let Some(id) = file_name_identifier(token) {
+        let done = lookup_identifier(plant, id, native_columns, paging, cancel)?;
+        if let Completed::Search(lookup) = &done {
+            let named = lookup.primary.is_some_and(|index| {
+                lookup.results.hits[index]
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(token))
+            });
+            if named {
+                return Ok(done);
+            }
+        }
+    }
+    lookup_identifier(plant, token, native_columns, paging, cancel)
+}
+
+fn lookup_identifier(
     plant: &plant::Plant,
     token: &str,
     native_columns: Option<usize>,
@@ -2737,6 +2780,40 @@ mod tests {
     }
 
     #[test]
+    fn a_printed_file_name_opens_only_the_owner_file_it_names() {
+        assert_eq!(
+            file_name_identifier("SPEC-0007-prompt-token-estimate-accuracy.md"),
+            Some("SPEC-0007")
+        );
+        assert_eq!(file_name_identifier("adr-0001-x.md"), Some("adr-0001"));
+        assert_eq!(file_name_identifier("SPEC-0007.md"), None);
+        assert_eq!(file_name_identifier("README.md"), None);
+        let root = std::env::temp_dir().join(format!("cypress-link-fname-{}", std::process::id()));
+        fs::create_dir_all(root.join(".cypress")).unwrap();
+        fs::create_dir_all(root.join("docs/graph/specs")).unwrap();
+        fs::write(root.join(".cypress/seed.json"), br#"{"seed":"cypress"}"#).unwrap();
+        fs::write(
+            root.join("docs/graph/specs/SPEC-0007-long-name.md"),
+            "# SPEC-0007 \u{2014} Title\n\nBody\n",
+        )
+        .unwrap();
+        let plant = plant::Plant::open(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let opens = |token: &str| {
+            let Completed::Search(lookup) =
+                lookup_legacy_reference(&plant, token, Some(90), true, &cancel).unwrap()
+            else {
+                panic!("expected lookup")
+            };
+            lookup.primary.is_some() && lookup.source.is_some_and(|source| source.is_ok())
+        };
+        assert!(opens("SPEC-0007-long-name.md"));
+        // A different slug is another file: it must not open this one.
+        assert!(!opens("SPEC-0007-other-name.md"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_long_table_row_does_not_stop_the_owner_from_opening() {
         let root = std::env::temp_dir().join(format!("cypress-link-longrow-{}", std::process::id()));
         fs::create_dir_all(root.join(".cypress")).unwrap();
@@ -2774,6 +2851,15 @@ mod tests {
             ("ADR-0001", Some("decisions/adr-0001-target-architecture.md")),
             ("ADR-0002", Some("decisions/adr-0002-q4-native-mtp-training.md")),
             ("ADR-001", None),
+            // The file-name piece of a printed path.
+            (
+                "SPEC-0007-prompt-token-estimate-accuracy.md",
+                Some("specs/SPEC-0007-prompt-token-estimate-accuracy.md"),
+            ),
+            (
+                "adr-0001-target-architecture.md",
+                Some("decisions/adr-0001-target-architecture.md"),
+            ),
         ];
         for (token, file) in expect {
             let Completed::Search(lookup) =
