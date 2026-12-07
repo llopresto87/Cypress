@@ -3251,3 +3251,43 @@ passed and `NOTICES.md` was regenerated unchanged, and the launcher ran `--versi
 on this Linux host. Still not verified: a window launched from any committed
 binary, and any run on Debian 12, Ubuntu 24.04, a Raspberry Pi, an interactive
 Windows desktop, or Gatekeeper and SmartScreen.
+
+### Visual refinement, revision 2 — owner direction and plan, 2026-12-07
+
+The owner supplied five 1920 by 1080 mockups and an interaction contract, now kept
+unchanged under `workspace/design/visual-reference-v2/` (README, five PNG and SVG
+files; the SVGs were checked for scripts and external links first). The owner's
+direction, in their words of 2026-12-07: follow the reference and remove no
+functionality that it does not show; add settings and theming; theming means changing
+the main palette colours, not custom themes; the interface theme and the terminal
+palette are separate settings; the settings panel follows the reference's design
+language. No theme files, no named user themes, no import or export.
+
+An independent read-only mapping against the code found that the left and right panel
+split already exists, so this is a restyle, a resize and a decoupling and not a rebuild.
+The reader is the one real behaviour change: today it is tied to console selection and
+the reference requires it to stay bound to the console and plant a reference was
+clicked from. Other findings: the toolbar and footer are built inline in a single
+`run()` in `dynamic_panes.rs`; neither panel is resizable; terminal references have no
+hover affordance and are disabled while a program tracks the mouse; preferences
+deliberately save no executable; there are no Claude Code or OpenCode presets; FLTK
+1.5.23 ships SVG support by default, so icons need no new dependency; fonts cannot be
+bundled because FLTK loads only fonts from disk files.
+
+Defaults chosen by the implementer from the mapping's proposals, not decided by the
+owner, and open to the owner's reversal at any time:
+- Harness: save only a harness kind (claude-code, opencode, shell) and look it up on
+  PATH when needed; custom executables stay unsaved.
+- Search shortcut is Ctrl+Shift+K, so plain Ctrl+K keeps reaching the terminal.
+- Windows dark title bar: enable the extra `windows-sys` feature (no new crate).
+- Reference links inside programs that capture the mouse: Shift+click.
+- Window minimise, maximise and close stay OS-native; fonts are the system sans and
+  monospace; no bundled font; a per-console palette override is out of scope.
+
+Phases, one writer on `dynamic_panes.rs` at a time: P0 mechanical extraction with no
+behaviour change; P1a interface theme tokens, icons and preferences v7; P1b terminal
+palette (parallel with P1a); P2 top bar and status bar; P3 pane headers; P4 left
+navigation and icon rail; P5 document inspector bound to its source console, with the
+link affordance; P6 Projects launcher; P7 Settings panel; P8 narrow-width rules and the
+real-application verification sweep. Accessibility remains the last job, gated on the
+owner's explicit go; existing accessibility must not regress.
