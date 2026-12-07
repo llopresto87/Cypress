@@ -33,7 +33,8 @@ Known parity gaps outside macOS, none of them a design limit:
   only for macOS, so plant surfaces do not refresh on change elsewhere.
 - The AccessKit adapter is attached on macOS only; accessibility is deferred.
 - Window-active detection (attention notices) is macOS only.
-- Committed binaries: only `bin/linux-x86_64/`. `scripts/linux-build.sh
+- Committed binaries: `bin/linux-x86_64/` and `bin/linux-aarch64/` (the latter
+  cross-compiled by `scripts/linux-cross-aarch64.sh`, never executed on arm64). `scripts/linux-build.sh
   --publish` builds one in a Debian 12 container (glibc 2.34 measured, 2.36
   enforced; Wayland first, X11 fallback) and records its SHA-256. The
   `workspace-native.yml` jobs build Linux aarch64 and (macOS arm64) the same

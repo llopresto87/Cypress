@@ -2938,3 +2938,10 @@ SHA-256, and `workspace/cypress-workspace` (`.cmd` on Windows) is the launcher
 that verifies the checksum and runs the binary for the current OS and CPU.
 Verified here: the launcher runs `--help` on Arch. Not verified: a window, any
 Debian 12 or Ubuntu 24.04 host, the other platforms' binaries, signing.
+
+The owner authorized pushing on 2026-12-07 and required both arm64 and x86_64
+builds. The aarch64 Linux binary was cross-compiled on this x86_64 host
+(`scripts/linux-cross-aarch64.sh`, Debian 12 arm64 libraries): a stripped 8.5 MB
+aarch64 ELF needing at most glibc 2.34 and 16 libraries, committed under
+`workspace/bin/linux-aarch64/` with its SHA-256. It has not been executed; no
+arm64 host was available. macOS Intel and Windows binaries remain absent.

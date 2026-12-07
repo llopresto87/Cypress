@@ -15,10 +15,9 @@ workspace\cypress-workspace.cmd        # Windows
 ```
 
 The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded
-SHA-256, and runs it. Committed today: Linux x86_64 (Debian 12 / Ubuntu 24.04
+SHA-256, and runs it. Committed today: Linux x86_64 and Linux aarch64 (the Raspberry Pi 4 build; cross-compiled, not yet executed on arm64 hardware) (Debian 12 / Ubuntu 24.04
 or newer, Wayland first with X11 fallback; needs the desktop's own pango, cairo,
-wayland-client, xkbcommon and X11 libraries). Not yet committed: Linux aarch64,
-macOS and Windows; the launcher says so when its binary is missing. The binary
+wayland-client, xkbcommon and X11 libraries). Not yet committed: macOS and Windows; the launcher says so when its binary is missing. The binary
 is unsigned and not notarized. Build from source with the contributor path
 below.
 
