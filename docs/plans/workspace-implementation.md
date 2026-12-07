@@ -3429,3 +3429,23 @@ Settings, keyboard entry to the sidebar) that were fixed; the app's click
 handling was verified only on X11 until the Wayland investigation above.
 Limits: nothing was verified on a real HDMI display, with a screen reader, on a
 Windows or macOS desktop, or with the native folder chooser on a real desktop.
+
+### Windows binary refreshed — 2026-12-08
+
+The committed `workspace/bin/windows-x86_64/cypress-workspace.exe` was the
+artifact of CI run 47818585983 and had fallen behind the day's GUI, painter and
+inspector work. It is now the artifact of run 47937745847 (commit 376ca4e, the
+`gui_beta` tip at the time): that run's Windows build and Windows run jobs
+passed — `--help`, the disposable ConPTY self-check and the unit-test suite on a
+Windows runner — as did both Linux jobs; both macOS jobs failed, as in run
+47936986885. The SHA-256 file matches the artifact. `NOTICES.md` was regenerated
+beside it: the only change is `dwmapi.dll` joining the system-DLL imports, the
+crate inventory unchanged. Under wine on this host the artifact answers
+`--help` and `--version`, and its unit tests pass 600 of 603, the three failures
+being wine-environment artefacts (two filesystem-confinement tests over Named
+Data Streams and 8.3 short names, one preference test) that the real Windows run
+does not have. A local rebuild from the same commit through `windows-build.sh`
+gave a byte-different, size-identical executable; the CI artifact is the one
+committed. Still carrying run 47818585983: the other four binaries. Still
+unverified: a window launched from any committed binary and an interactive
+Windows desktop.

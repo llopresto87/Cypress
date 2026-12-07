@@ -135,6 +135,7 @@ Read from the committed binary. These are provided by the operating system or th
 - `bcryptprimitives.dll`
 - `comctl32.dll`
 - `comdlg32.dll`
+- `dwmapi.dll`
 - `gdi32.dll`
 - `gdiplus.dll`
 - `kernel32.dll`
