@@ -31,6 +31,7 @@ mod recorded_usage;
 mod session_handoff;
 #[cfg(feature = "plant-link-check")]
 mod source_prefix;
+mod status_head;
 #[cfg(feature = "plant-link-check")]
 mod spec_contracts;
 #[cfg(feature = "plant-link-check")]

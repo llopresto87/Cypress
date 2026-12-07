@@ -1,0 +1,858 @@
+//! The reference's top bar: logo, Workspace and Projects tabs, a search field,
+//! the plants and consoles counter and three icon buttons.
+//!
+//! One custom-drawn widget with its own hit testing, so it never takes keyboard
+//! focus (a click on the bar must not route keystrokes anywhere, and must not
+//! disturb a launch in progress). It draws from the interface tokens at draw
+//! time, so a theme change needs only a redraw. It performs no action itself:
+//! a click calls the link installed by `run()`, which forwards to the existing
+//! controls and their focus and ownership gates.
+//!
+//! Window minimise, maximise and close stay with the operating system.
+use super::*;
+use crate::icons::{self, Icon};
+use crate::theme::tokens::tokens;
+use fltk::{enums::Color, widget::Widget};
+
+/// Height of the bar at 1x logical pixels. The mockups use 58 at 1920 wide.
+pub(super) const TOP_BAR_HEIGHT: i32 = 52;
+
+const PAD: i32 = 12;
+const GAP: i32 = 6;
+const BUTTON: i32 = 34;
+const TAB_HEIGHT: i32 = 32;
+const ICON: i32 = 18;
+const SEARCH_MAX: i32 = 380;
+const SEARCH_HEIGHT: i32 = 32;
+/// Below this width the search hint text is hidden.
+const HINT_BREAKPOINT: i32 = 1100;
+/// Below this width the search field collapses to an icon.
+const SEARCH_ICON_BREAKPOINT: i32 = 900;
+/// Below this width the wordmark and the counter text are dropped.
+const COMPACT_BREAKPOINT: i32 = 1000;
+const MARK_WIDTH: i32 = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Item {
+    Workspace,
+    Projects,
+    Search,
+    Theme,
+    LeftSidebar,
+    RightInspector,
+}
+
+impl Item {
+    /// Static text: FLTK keeps the pointer it is given for a tooltip.
+    pub(super) fn tooltip(self, mac: bool) -> &'static std::ffi::CStr {
+        match (self, mac) {
+            (Item::Workspace, _) => c"Workspace: return to the consoles",
+            (Item::Projects, _) => c"Projects: open a project in a new console",
+            (Item::Search, false) => c"Search in active plant \xc2\xb7 Ctrl+Shift+K",
+            (Item::Search, true) => c"Search in active plant \xc2\xb7 Cmd+Shift+K",
+            (Item::Theme, _) => c"Switch between the dark and light interface",
+            (Item::LeftSidebar, _) => {
+                c"Show or hide the plant navigation \xc2\xb7 Control+Shift+F9"
+            }
+            (Item::RightInspector, _) => c"Show or hide the document inspector",
+        }
+    }
+}
+
+/// The search shortcut hint. Plain Ctrl+K stays with the terminal (readline).
+pub(super) fn search_shortcut_label(mac: bool) -> &'static str {
+    if mac {
+        "Cmd+Shift+K"
+    } else {
+        "Ctrl+Shift+K"
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct State {
+    pub(super) plants: usize,
+    pub(super) consoles: usize,
+    /// The Projects tab is the active one (the launch form is open).
+    pub(super) projects_open: bool,
+    pub(super) left_open: bool,
+    pub(super) right_open: bool,
+    pub(super) dark: bool,
+    pub(super) search_enabled: bool,
+    pub(super) right_enabled: bool,
+    pub(super) left_enabled: bool,
+    pub(super) theme_enabled: bool,
+    hover: Option<Item>,
+    pressed: Option<Item>,
+}
+
+/// The text of the counter, with singular forms.
+pub(super) fn counter_text(plants: usize, consoles: usize) -> String {
+    let plant = if plants == 1 { "plant" } else { "plants" };
+    let console = if consoles == 1 { "console" } else { "consoles" };
+    format!("{plants} {plant} · {consoles} {console}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Rect {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) w: i32,
+    pub(super) h: i32,
+}
+
+impl Rect {
+    fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Layout {
+    pub(super) items: Vec<(Item, Rect)>,
+    pub(super) mark: Option<Rect>,
+    pub(super) wordmark: Option<Rect>,
+    pub(super) divider_left: Option<i32>,
+    pub(super) divider_right: Option<i32>,
+    pub(super) counter: Option<Rect>,
+    pub(super) search_hint: bool,
+}
+
+impl Layout {
+    pub(super) fn rect(&self, item: Item) -> Option<Rect> {
+        self.items
+            .iter()
+            .find(|(candidate, _)| *candidate == item)
+            .map(|(_, rect)| *rect)
+    }
+
+    fn hit(&self, x: i32, y: i32) -> Option<Item> {
+        self.items
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(item, _)| *item)
+    }
+}
+
+/// Text widths the layout needs. Real drawing measures with the chrome font;
+/// tests use a fixed width per character.
+pub(super) struct Measure<'a> {
+    pub(super) text: &'a dyn Fn(&str, i32, bool) -> i32,
+}
+
+/// Pure layout for a bar `width` wide. Nothing overlaps at any width from the
+/// window minimum up; elements are dropped in a fixed order as space runs out:
+/// search hint, wordmark and counter text, then the search field collapses to an
+/// icon.
+pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
+    let height = TOP_BAR_HEIGHT;
+    let mut out = Layout::default();
+    let compact = width < COMPACT_BREAKPOINT;
+    let mut x = PAD;
+    // Logo mark, then the wordmark when there is room for it.
+    out.mark = Some(Rect {
+        x,
+        y: (height - MARK_WIDTH) / 2,
+        w: MARK_WIDTH,
+        h: MARK_WIDTH,
+    });
+    x += MARK_WIDTH + 10;
+    if !compact {
+        let word = (measure.text)("CYPRESS", 17, true) + 6 * 3;
+        out.wordmark = Some(Rect {
+            x,
+            y: 0,
+            w: word,
+            h: height,
+        });
+        x += word + 14;
+    }
+    out.divider_left = Some(x);
+    x += 1 + 12;
+    // Tabs.
+    let tab_y = (height - TAB_HEIGHT) / 2;
+    let workspace_w = (measure.text)("Workspace", 13, true) + 28;
+    out.items.push((
+        Item::Workspace,
+        Rect {
+            x,
+            y: tab_y,
+            w: workspace_w,
+            h: TAB_HEIGHT,
+        },
+    ));
+    x += workspace_w + GAP;
+    let projects_w = 14 + ICON + 6 + (measure.text)("Projects", 13, false) + 8 + 12 + 12;
+    out.items.push((
+        Item::Projects,
+        Rect {
+            x,
+            y: tab_y,
+            w: projects_w,
+            h: TAB_HEIGHT,
+        },
+    ));
+    x += projects_w;
+    let left_end = x;
+
+    // Right cluster, from the right edge inwards.
+    let mut right = width - PAD;
+    let mut buttons = [Item::RightInspector, Item::LeftSidebar, Item::Theme];
+    // Keep the three buttons in reading order on screen: theme, left, right.
+    let mut placed = Vec::new();
+    for item in buttons.iter_mut() {
+        right -= BUTTON;
+        placed.push((
+            *item,
+            Rect {
+                x: right,
+                y: (height - BUTTON) / 2,
+                w: BUTTON,
+                h: BUTTON,
+            },
+        ));
+        right -= GAP;
+    }
+    placed.reverse();
+    out.items.extend(placed);
+    out.divider_right = Some(right + GAP / 2);
+    let mut right_edge = right;
+    if !compact {
+        let text = (measure.text)(counter, 13, false);
+        let counter_w = 12 + 8 + text;
+        right_edge -= 10;
+        out.counter = Some(Rect {
+            x: right_edge - counter_w,
+            y: 0,
+            w: counter_w,
+            h: height,
+        });
+        right_edge -= counter_w + 12;
+    }
+    // Search sits between the tabs and the right cluster. Prefer the window
+    // centre; clamp so it never touches either neighbour.
+    let free_left = left_end + 16;
+    let free_right = right_edge - 16;
+    let available = (free_right - free_left).max(0);
+    let collapsed = width < SEARCH_ICON_BREAKPOINT || available < 180;
+    let search_w = if collapsed {
+        BUTTON.min(available.max(BUTTON))
+    } else {
+        available.min(SEARCH_MAX)
+    };
+    if available >= BUTTON {
+        let centred = width / 2 - search_w / 2;
+        let sx = centred.clamp(free_left, (free_right - search_w).max(free_left));
+        out.items.push((
+            Item::Search,
+            Rect {
+                x: sx,
+                y: (height - SEARCH_HEIGHT) / 2,
+                w: search_w,
+                h: SEARCH_HEIGHT,
+            },
+        ));
+        out.search_hint = !collapsed && width >= HINT_BREAKPOINT && search_w >= 300;
+    }
+    out
+}
+
+pub(super) struct Links {
+    /// Called with the item a click completed on. Installed by `run()`.
+    pub(super) activate: Box<dyn FnMut(Item)>,
+}
+
+pub(super) struct TopBar {
+    pub(super) widget: Widget,
+    pub(super) state: Rc<RefCell<State>>,
+    pub(super) links: Rc<RefCell<Links>>,
+}
+
+fn mac() -> bool {
+    cfg!(target_os = "macos")
+}
+
+fn chrome_measure(text: &str, size: i32, bold: bool) -> i32 {
+    draw::set_font(
+        if bold {
+            theme::fonts::chrome_bold_font()
+        } else {
+            theme::fonts::chrome_font()
+        },
+        size,
+    );
+    draw::measure(text, false).0
+}
+
+fn colour(rgb: theme::Rgb) -> Color {
+    theme::color(rgb)
+}
+
+impl TopBar {
+    /// Create the bar in the current group. `activate` is replaced by `run()`
+    /// once the controls it forwards to exist.
+    pub(super) fn new(search_enabled: bool) -> Self {
+        let state = Rc::new(RefCell::new(State {
+            dark: theme::Theme::current() == theme::Theme::Dark,
+            search_enabled,
+            ..State::default()
+        }));
+        let links = Rc::new(RefCell::new(Links {
+            activate: Box::new(|_| {}),
+        }));
+        let mut widget = Widget::default();
+        let draw_state = state.clone();
+        widget.draw(move |widget| {
+            let state = draw_state.borrow().clone();
+            paint(widget, &state);
+        });
+        let handle_state = state.clone();
+        let handle_links = links.clone();
+        let mut cursor_widget = widget.clone();
+        widget.handle(move |widget, event| {
+            handle_event(
+                widget,
+                &mut cursor_widget,
+                &handle_state,
+                &handle_links,
+                event,
+            )
+        });
+        Self {
+            widget,
+            state,
+            links,
+        }
+    }
+
+    pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
+        let before = self.state.borrow().clone();
+        update(&mut self.state.borrow_mut());
+        if *self.state.borrow() != before {
+            self.widget.redraw();
+        }
+    }
+}
+
+fn current_layout(width: i32, state: &State) -> Layout {
+    let counter = counter_text(state.plants, state.consoles);
+    layout(
+        width,
+        &counter,
+        &Measure {
+            text: &chrome_measure,
+        },
+    )
+}
+
+fn handle_event(
+    widget: &mut Widget,
+    _cursor: &mut Widget,
+    state: &Rc<RefCell<State>>,
+    links: &Rc<RefCell<Links>>,
+    event: Event,
+) -> bool {
+    let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
+    let item_at = |widget: &Widget, state: &State| {
+        let (x, y) = at(widget);
+        current_layout(widget.w(), state)
+            .hit(x, y)
+            .filter(|item| enabled(*item, state))
+    };
+    match event {
+        Event::Enter | Event::Move | Event::Drag => {
+            let next = item_at(widget, &state.borrow());
+            let layout_rect =
+                next.and_then(|item| current_layout(widget.w(), &state.borrow()).rect(item));
+            let mut state = state.borrow_mut();
+            if state.hover != next {
+                state.hover = next;
+                widget.redraw();
+                if let (Some(item), Some(rect)) = (next, layout_rect) {
+                    fltk::misc::Tooltip::enter_area(
+                        widget,
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        item.tooltip(mac()),
+                    );
+                }
+            }
+            true
+        }
+        Event::Leave => {
+            let mut state = state.borrow_mut();
+            if state.hover.take().is_some() || state.pressed.take().is_some() {
+                widget.redraw();
+            }
+            true
+        }
+        // Consume the press so the click does not fall through, but never take
+        // keyboard focus (`Event::Focus` is left unhandled).
+        Event::Push => {
+            let next = item_at(widget, &state.borrow());
+            state.borrow_mut().pressed = next;
+            widget.redraw();
+            true
+        }
+        Event::Released => {
+            let released = item_at(widget, &state.borrow());
+            widget.redraw();
+            finish_click(state, links, released);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A click activates an item only when the button is released on the item it
+/// was pressed on. Releasing elsewhere, or after the pointer left the bar,
+/// activates nothing.
+fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, released: Option<Item>) {
+    let pressed = state.borrow_mut().pressed.take();
+    if let (Some(pressed), Some(released)) = (pressed, released) {
+        if pressed == released {
+            (links.borrow_mut().activate)(pressed);
+        }
+    }
+}
+
+fn enabled(item: Item, state: &State) -> bool {
+    match item {
+        Item::Search => state.search_enabled,
+        Item::RightInspector => state.right_enabled,
+        Item::LeftSidebar => state.left_enabled,
+        Item::Theme => state.theme_enabled,
+        _ => true,
+    }
+}
+
+fn paint(widget: &Widget, state: &State) {
+    let t = tokens();
+    let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
+    let layout = current_layout(w, state);
+    draw::push_clip(x0, y0, w, h);
+    draw::set_draw_color(colour(t.header));
+    draw::draw_rectf(x0, y0, w, h);
+    draw::set_draw_color(colour(t.border));
+    draw::draw_line(x0, y0 + h - 1, x0 + w, y0 + h - 1);
+
+    // Logo mark: the reference's tree glyph, 2 px strokes.
+    if let Some(mark) = layout.mark {
+        draw::set_draw_color(colour(t.link));
+        draw::set_line_style(draw::LineStyle::Solid, 2);
+        let px = |dx: i32| x0 + mark.x + dx * mark.w / 28;
+        let py = |dy: i32| y0 + mark.y + dy * mark.h / 28;
+        // M0 25 L13 0 L26 25 / M5 18 H21 / M13 0 V30 (the reference's path,
+        // translated to the mark's own box).
+        draw::draw_line(px(1), py(25), px(14), py(0));
+        draw::draw_line(px(14), py(0), px(27), py(25));
+        draw::draw_line(px(6), py(18), px(22), py(18));
+        draw::draw_line(px(14), py(0), px(14), py(28));
+        draw::set_line_style(draw::LineStyle::Solid, 0);
+    }
+    if let Some(word) = layout.wordmark {
+        draw::set_draw_color(colour(t.text_strong));
+        draw::set_font(theme::fonts::chrome_bold_font(), 17);
+        let mut cx = x0 + word.x;
+        for glyph in "CYPRESS".chars() {
+            let s = glyph.to_string();
+            draw::draw_text2(&s, cx, y0, draw::measure(&s, false).0 + 4, h, Align::Left);
+            cx += draw::measure(&s, false).0 + 3;
+        }
+    }
+    for divider in [layout.divider_left, layout.divider_right]
+        .into_iter()
+        .flatten()
+    {
+        draw::set_draw_color(colour(t.border));
+        draw::draw_line(x0 + divider, y0 + 16, x0 + divider, y0 + h - 16);
+    }
+
+    for (item, rect) in &layout.items {
+        let Rect {
+            x: rx,
+            y: ry,
+            w: rw,
+            h: rh,
+        } = *rect;
+        let (rx, ry) = (x0 + rx, y0 + ry);
+        let active = match item {
+            Item::Workspace => !state.projects_open,
+            Item::Projects => state.projects_open,
+            Item::LeftSidebar => state.left_open,
+            Item::RightInspector => state.right_open,
+            _ => false,
+        };
+        let live = enabled(*item, state);
+        let hovered = live && state.hover == Some(*item);
+        let pressed = live && state.pressed == Some(*item);
+        match item {
+            Item::Search => {
+                draw::set_draw_color(colour(t.input));
+                draw::draw_rounded_rectf(rx, ry, rw, rh, 6);
+                draw::set_draw_color(colour(if hovered { t.border_input } else { t.border }));
+                draw::draw_rounded_rect(rx, ry, rw, rh, 6);
+                let muted = colour(if live { t.muted } else { t.faint });
+                let collapsed = rw < 120;
+                icons::draw_in(
+                    Icon::Search,
+                    rx + if collapsed { 0 } else { 6 },
+                    ry,
+                    if collapsed { rw } else { 28 },
+                    rh,
+                    ICON,
+                    rgb_of(muted),
+                );
+                if !collapsed {
+                    draw::set_draw_color(muted);
+                    draw::set_font(theme::fonts::chrome_font(), 14);
+                    draw::draw_text2(
+                        "Search in active plant",
+                        rx + 36,
+                        ry,
+                        rw - 36 - 100,
+                        rh,
+                        Align::Left | Align::Inside,
+                    );
+                    if layout.search_hint {
+                        draw::set_draw_color(colour(t.faint));
+                        draw::set_font(theme::fonts::chrome_font(), 12);
+                        draw::draw_text2(
+                            search_shortcut_label(mac()),
+                            rx,
+                            ry,
+                            rw - 12,
+                            rh,
+                            Align::Right | Align::Inside,
+                        );
+                    }
+                }
+            }
+            Item::Workspace | Item::Projects => {
+                if active {
+                    draw::set_draw_color(colour(t.accent_fill));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                } else if hovered || pressed {
+                    draw::set_draw_color(colour(t.pane_header));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                }
+                let ink = colour(if active { t.link } else { t.text });
+                draw::set_draw_color(ink);
+                let bold = matches!(item, Item::Workspace) && active;
+                draw::set_font(
+                    if bold {
+                        theme::fonts::chrome_bold_font()
+                    } else {
+                        theme::fonts::chrome_font()
+                    },
+                    13,
+                );
+                if matches!(item, Item::Workspace) {
+                    draw::draw_text2("Workspace", rx, ry, rw, rh, Align::Center);
+                } else {
+                    icons::draw_in(
+                        Icon::Folder,
+                        rx + 8,
+                        ry,
+                        ICON + 6,
+                        rh,
+                        ICON,
+                        rgb_of(colour(if active { t.link } else { t.muted })),
+                    );
+                    draw::draw_text2(
+                        "Projects",
+                        rx + 14 + ICON + 6,
+                        ry,
+                        rw,
+                        rh,
+                        Align::Left | Align::Inside,
+                    );
+                    icons::draw_in(
+                        Icon::ChevronDown,
+                        rx + rw - 12 - 12,
+                        ry,
+                        14,
+                        rh,
+                        14,
+                        rgb_of(colour(if active { t.link } else { t.muted })),
+                    );
+                }
+            }
+            Item::Theme | Item::LeftSidebar | Item::RightInspector => {
+                if active {
+                    draw::set_draw_color(colour(t.accent_fill));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                    draw::set_draw_color(colour(t.accent_border));
+                    draw::draw_rounded_rect(rx, ry, rw, rh, 5);
+                } else if hovered || pressed {
+                    draw::set_draw_color(colour(t.pane_header));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                }
+                let icon = match item {
+                    Item::Theme => Icon::Sun,
+                    Item::LeftSidebar => {
+                        if state.left_open {
+                            Icon::SidebarLeftCollapse
+                        } else {
+                            Icon::SidebarLeftExpand
+                        }
+                    }
+                    _ => Icon::SidebarRight,
+                };
+                let ink = if !live {
+                    t.faint
+                } else if active {
+                    t.link
+                } else {
+                    t.muted
+                };
+                icons::draw_in(icon, rx, ry, rw, rh, ICON, ink);
+            }
+        }
+    }
+    if let Some(counter) = layout.counter {
+        let dot_x = x0 + counter.x + 4;
+        draw::set_draw_color(colour(t.accent_bright));
+        draw::draw_pie(dot_x, y0 + h / 2 - 4, 8, 8, 0.0, 360.0);
+        draw::set_draw_color(colour(t.muted));
+        draw::set_font(theme::fonts::chrome_font(), 13);
+        draw::draw_text2(
+            &counter_text(state.plants, state.consoles),
+            x0 + counter.x + 12 + 8,
+            y0,
+            counter.w - 20,
+            h,
+            Align::Left | Align::Inside,
+        );
+    }
+    draw::pop_clip();
+}
+
+fn rgb_of(color: Color) -> theme::Rgb {
+    color.to_rgb()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixed(text: &str, size: i32, bold: bool) -> i32 {
+        text.chars().count() as i32 * (size * 6 / 10 + i32::from(bold))
+    }
+
+    fn lay(width: i32, plants: usize, consoles: usize) -> Layout {
+        layout(
+            width,
+            &counter_text(plants, consoles),
+            &Measure { text: &fixed },
+        )
+    }
+
+    fn no_overlap(layout: &Layout, width: i32) {
+        let mut rects: Vec<(String, Rect)> = layout
+            .items
+            .iter()
+            .map(|(item, rect)| (format!("{item:?}"), *rect))
+            .collect();
+        for (name, rect) in [
+            ("mark", layout.mark),
+            ("wordmark", layout.wordmark),
+            ("counter", layout.counter),
+        ] {
+            if let Some(rect) = rect {
+                rects.push((name.into(), rect));
+            }
+        }
+        for (name, rect) in &rects {
+            assert!(
+                rect.x >= 0 && rect.x + rect.w <= width,
+                "{name} leaves the bar at width {width}: {rect:?}"
+            );
+        }
+        for (i, (a_name, a)) in rects.iter().enumerate() {
+            for (b_name, b) in &rects[i + 1..] {
+                let apart = a.x + a.w <= b.x || b.x + b.w <= a.x;
+                assert!(
+                    apart,
+                    "{a_name} {a:?} overlaps {b_name} {b:?} at width {width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_overlaps_from_the_window_minimum_up() {
+        for width in (730..=3440).step_by(7) {
+            no_overlap(&lay(width, 12, 24), width);
+        }
+        for width in [730, 900, 1000, 1100, 1920, 3440] {
+            let l = lay(width, 3, 4);
+            for item in [
+                Item::Workspace,
+                Item::Projects,
+                Item::Theme,
+                Item::LeftSidebar,
+                Item::RightInspector,
+            ] {
+                assert!(l.rect(item).is_some(), "{item:?} missing at width {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_widths_drop_elements_in_a_fixed_order() {
+        let wide = lay(1920, 3, 4);
+        assert!(wide.wordmark.is_some() && wide.counter.is_some());
+        assert!(wide.search_hint, "the hint shows when wide");
+        let mid = lay(1050, 3, 4);
+        assert!(!mid.search_hint, "the hint goes below 1100");
+        assert!(mid.wordmark.is_some(), "the wordmark survives to 1000");
+        let compact = lay(950, 3, 4);
+        assert!(compact.wordmark.is_none() && compact.counter.is_none());
+        assert!(compact.rect(Item::Search).is_some());
+        let minimum = lay(730, 3, 4);
+        let search = minimum.rect(Item::Search).expect("search stays reachable");
+        assert!(search.w <= BUTTON, "the field is an icon at the minimum");
+    }
+
+    #[test]
+    fn search_never_exceeds_its_maximum_and_prefers_the_centre() {
+        let l = lay(3440, 3, 4);
+        let search = l.rect(Item::Search).unwrap();
+        assert_eq!(search.w, SEARCH_MAX);
+        let centre = search.x + search.w / 2;
+        assert!(
+            (centre - 3440 / 2).abs() <= 1,
+            "centred when free: {centre}"
+        );
+    }
+
+    #[test]
+    fn hit_testing_matches_the_layout() {
+        let l = lay(1920, 3, 4);
+        for (item, rect) in &l.items {
+            assert_eq!(l.hit(rect.x + rect.w / 2, rect.y + rect.h / 2), Some(*item));
+        }
+        assert_eq!(l.hit(0, 0), None);
+    }
+
+    fn recorded() -> (
+        Rc<RefCell<State>>,
+        Rc<RefCell<Links>>,
+        Rc<RefCell<Vec<Item>>>,
+    ) {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        let links = Rc::new(RefCell::new(Links {
+            activate: Box::new(move |item| seen.borrow_mut().push(item)),
+        }));
+        (Rc::new(RefCell::new(State::default())), links, calls)
+    }
+
+    #[test]
+    fn a_click_activates_only_when_released_on_the_pressed_item() {
+        let (state, links, calls) = recorded();
+        state.borrow_mut().pressed = Some(Item::Theme);
+        finish_click(&state, &links, Some(Item::Theme));
+        assert_eq!(*calls.borrow(), [Item::Theme]);
+        // Pressed on one item, released on another: nothing.
+        state.borrow_mut().pressed = Some(Item::Theme);
+        finish_click(&state, &links, Some(Item::Search));
+        // Pressed, then released outside every item: nothing.
+        state.borrow_mut().pressed = Some(Item::Projects);
+        finish_click(&state, &links, None);
+        // Released without a press (the press was elsewhere): nothing.
+        finish_click(&state, &links, Some(Item::Workspace));
+        assert_eq!(*calls.borrow(), [Item::Theme]);
+        assert_eq!(state.borrow().pressed, None, "the press is always cleared");
+    }
+
+    /// The bar consumes pointer events but never takes keyboard focus, so a click
+    /// cannot move the input focus off a terminal, change who owns the window, or
+    /// cancel a launch in progress (the failure fixed in the launch-focus change).
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn clicking_the_bar_never_moves_focus_or_ownership() {
+        // FLTK is not safe to initialise from several display tests in one
+        // process (an earlier test's windows leave state this one blocks on), so
+        // the real work runs in a child copy of this test executable.
+        const CHILD: &str = "CYPRESS_TOP_BAR_FOCUS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::top_bar::tests::clicking_the_bar_never_moves_focus_or_ownership",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the focus child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "focus child failed:\n{log}");
+            assert!(log.contains("top-bar-focus-ok"), "focus child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 640, 120, "Top bar focus");
+        let mut field = fltk::input::Input::new(10, 70, 200, 24, None);
+        let bar = TopBar::new(true);
+        let mut widget = bar.widget.clone();
+        widget.resize(0, 0, 640, TOP_BAR_HEIGHT);
+        window.add(&widget);
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        field.take_focus().expect("the field takes focus");
+        let focus = Rc::new(Focus::default());
+        focus.attach_window(&window);
+        let owner_epoch = focus.ownership.epoch();
+        assert!(focus.observe_window());
+        let (observer, _) = (focus.clone(), ());
+        let activated = Rc::new(RefCell::new(0));
+        let count = activated.clone();
+        bar.links.borrow_mut().activate = Box::new(move |_| {
+            observer.observe_window();
+            *count.borrow_mut() += 1;
+        });
+        let before = app::focus().map(|w| w.as_widget_ptr());
+        assert_eq!(before, Some(field.as_widget_ptr()));
+        for event in [Event::Enter, Event::Push, Event::Released, Event::Leave] {
+            let _ = app::handle(event, &window);
+        }
+        assert_eq!(
+            app::focus().map(|w| w.as_widget_ptr()),
+            before,
+            "a click on the bar must leave the keyboard focus where it was"
+        );
+        assert!(widget.take_focus().is_err(), "the bar never accepts focus");
+        assert!(focus.observe_window());
+        assert_eq!(focus.ownership.epoch(), owner_epoch);
+        window.hide();
+        eprintln!("top-bar-focus-ok");
+    }
+
+    #[test]
+    fn counter_text_uses_singular_forms() {
+        assert_eq!(counter_text(1, 1), "1 plant · 1 console");
+        assert_eq!(counter_text(3, 4), "3 plants · 4 consoles");
+        assert_eq!(counter_text(0, 0), "0 plants · 0 consoles");
+    }
+
+    #[test]
+    fn the_search_hint_never_claims_plain_ctrl_k() {
+        assert_eq!(search_shortcut_label(false), "Ctrl+Shift+K");
+        assert_eq!(search_shortcut_label(true), "Cmd+Shift+K");
+        let tip = Item::Search.tooltip(false).to_str().unwrap();
+        assert!(tip.contains("Ctrl+Shift+K") && !tip.contains("Ctrl K"));
+        assert!(Item::Search
+            .tooltip(true)
+            .to_str()
+            .unwrap()
+            .contains("Cmd+Shift+K"));
+    }
+}

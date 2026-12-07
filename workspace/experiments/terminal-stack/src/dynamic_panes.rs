@@ -5,6 +5,8 @@ mod multiline_paste;
 mod chrome;
 mod pane_controls;
 mod pane_header;
+mod status_bar;
+mod top_bar;
 mod work_area;
 #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
 mod project_sync;
@@ -2467,7 +2469,16 @@ pub(crate) fn run(
             "CYPRESS Workspace"
         });
     palette.style_window(&mut window);
-    let mut outer = Flex::default_fill().column();
+    // `root` pins the status bar to the bottom whatever `outer` shows: while the
+    // launch form is open the console row is hidden and nothing in `outer` is
+    // flexible, which would otherwise lift the bar to sit under the form.
+    let mut root = Flex::default_fill().column();
+    let mut outer = Flex::default().column();
+    // The reference's top bar. It is the first child of `outer`; the toolbar
+    // below it is a temporary secondary strip that keeps every existing control
+    // reachable until the pane header (P3) and the settings panel (P7) take them.
+    let mut top_bar = top_bar::TopBar::new(inspector_enabled);
+    outer.fixed(&top_bar.widget, top_bar::TOP_BAR_HEIGHT);
     let chrome::Toolbar {
         mut toolbar,
         mut new_console,
@@ -2707,12 +2718,80 @@ pub(crate) fn run(
     outer.fixed(&find_bar.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&stop_confirmation.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&lifecycle, LIFECYCLE_HEIGHT);
+    {
+        // Top-bar clicks forward to the existing controls and their gates, so
+        // they never route keystrokes to a terminal and never cancel a launch
+        // that is not already being cancelled by the user.
+        let focus = focus.clone();
+        let state = top_bar.state.clone();
+        let mut inspector_toggle = inspector_toggle.clone();
+        let mut open_reference = open_reference.clone();
+        let mut theme_toggle = theme_toggle.clone();
+        let mut new_console = new_console.clone();
+        top_bar.links.borrow_mut().activate = Box::new(move |item| {
+            let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
+            match item {
+                top_bar::Item::Workspace => {
+                    // Leave the launch form and return to the consoles.
+                    if focus.launch.get().is_some() {
+                        send.send(Action::CancelLaunch);
+                    }
+                }
+                top_bar::Item::Projects => {
+                    // Until the launcher exists (P6), Projects is the existing
+                    // New console flow, which registers and opens a project.
+                    if focus.launch.get().is_none() {
+                        new_console.do_callback();
+                    }
+                }
+                top_bar::Item::Theme => theme_toggle.do_callback(),
+                top_bar::Item::LeftSidebar => {
+                    if let Some(button) = inspector_toggle.as_mut() {
+                        button.do_callback();
+                    }
+                }
+                top_bar::Item::RightInspector => {
+                    if state.borrow().right_open {
+                        if let Some(stamp) = stamp() {
+                            send.send(Action::Reader(stamp, None, None, reader::Event::Close));
+                        }
+                    } else if let Some(button) = open_reference.as_mut() {
+                        button.do_callback();
+                    }
+                }
+                top_bar::Item::Search => {
+                    // Open the existing "Search project" section for the
+                    // focused console's plant, revealing the inspector first.
+                    let hidden = !state.borrow().left_open;
+                    let stamp = stamp();
+                    if stamp.is_none()
+                        && !(focus.observe_window() && focus.launch.get().is_none())
+                    {
+                        return;
+                    }
+                    if hidden {
+                        send.send(Action::Inspector(stamp, None, inspector::Event::Toggle));
+                    }
+                    send.send(Action::Inspector(
+                        stamp,
+                        None,
+                        inspector::Event::Select(inspector::Section::Search),
+                    ));
+                }
+            }
+        });
+    }
     outer.fixed(&toolbar, TOOLBAR_HEIGHT);
     outer.fixed(&chooser, TOOLBAR_HEIGHT);
     if let Some(form) = &registration {
         outer.fixed(&form.panel, registration::HEIGHT);
     }
     outer.end();
+    // The reference's status bar closes the window. The footer row above it is a
+    // temporary secondary strip (see the toolbar note).
+    let mut status_bar = status_bar::StatusBar::new();
+    root.fixed(&status_bar.widget, status_bar::STATUS_BAR_HEIGHT);
+    root.end();
     window.end();
     window.make_resizable(true);
     let inspector_resize_epoch = Rc::new(Cell::new(0_u64));
@@ -5462,6 +5541,57 @@ pub(crate) fn run(
         };
         if footer_status.label() != footer_label {
             footer_status.set_label(footer_label);
+        }
+        {
+            // Top bar and status bar follow the state computed above. They are
+            // updated here, once per event-loop turn, and redraw only on change.
+            let mut plants: Vec<ProjectId> = Vec::new();
+            for project in panes.values().filter_map(|pane| pane.project) {
+                if !plants.contains(&project) {
+                    plants.push(project);
+                }
+            }
+            let consoles = panes.len();
+            let left_open = inspector_placement != inspector::Placement::Hidden;
+            let right_open = reader.as_ref().is_some_and(reader::Reader::is_open);
+            let projects_open = focus.launch.get().is_some();
+            let dark = theme::Theme::current() == theme::Theme::Dark;
+            top_bar.set(|state| {
+                state.plants = plants.len();
+                state.consoles = consoles;
+                state.projects_open = projects_open;
+                state.left_open = left_open;
+                state.right_open = right_open;
+                state.dark = dark;
+                state.left_enabled = inspector_toggle.is_some();
+                state.right_enabled = reader.is_some();
+                state.theme_enabled = registered_mode;
+            });
+            let selected_pane = focus.selected.get().and_then(|id| panes.get(&id));
+            let console = selected_pane.map(|pane| {
+                let plant = project
+                    .as_ref()
+                    .map(|(name, _)| name.as_str())
+                    .unwrap_or("Console");
+                let state = match pane.session.as_ref() {
+                    None => "Stopped",
+                    Some(session) => {
+                        let session = session.borrow();
+                        if session.user_stop_requested {
+                            "Stopped"
+                        } else if session.exit_status.is_some() {
+                            "Exited"
+                        } else {
+                            "Connected"
+                        }
+                    }
+                };
+                status_bar::console_text(plant, status_bar::console_number(&pane.title), state)
+            });
+            status_bar.set(status_bar::State {
+                branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
+                console,
+            });
         }
         let output_ready = focus
             .paste

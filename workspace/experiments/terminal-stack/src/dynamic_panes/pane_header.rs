@@ -47,6 +47,12 @@ pub(super) fn draw_console_header(
     );
     draw::draw_rect(x, y, w, h);
     if input && w > 2 && h > 2 {
+        // Two-tone ring: the outer line is the interface focus colour, the inner
+        // line contrasts with the terminal background, so the ring reads on a dark
+        // or a light terminal under either interface theme.
+        draw::set_draw_color(theme::color(theme::focus_ring_inner(
+            crate::terminal_palette::current().background,
+        )));
         draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
     }
     let title = title

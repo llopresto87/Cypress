@@ -575,18 +575,28 @@ mod tests {
     use crate::theme::Theme;
 
     #[test]
-    fn default_presets_match_the_colours_the_interface_themes_carried() {
-        for (preset, interface) in [(&DARK, &crate::theme::DARK), (&LIGHT, &crate::theme::LIGHT)] {
-            assert_eq!(preset.foreground, interface.terminal_text);
-            assert_eq!(preset.background, interface.terminal_background);
-            assert_eq!(preset.selection_background, interface.selection_background);
-            assert_eq!(preset.selection_text, interface.selection_text);
-            assert_eq!(preset.ansi, interface.terminal_ansi);
-            // The cursor used to be the chrome focus colour.
-            assert_eq!(preset.cursor, interface.focus);
-            // The link colour was the chrome link colour.
-            assert_eq!(preset.link, interface.link);
-        }
+    fn default_presets_keep_the_colours_the_interface_themes_carried() {
+        // The terminal colours used to live in the interface palette. They are
+        // pinned here so the default terminal pixels stay what they were.
+        assert_eq!(DARK.foreground, (225, 231, 227));
+        assert_eq!(DARK.background, (24, 28, 27));
+        assert_eq!(DARK.selection_background, (154, 195, 166));
+        assert_eq!(DARK.selection_text, (22, 30, 24));
+        assert_eq!(DARK.ansi[1], (196, 91, 91));
+        assert_eq!(DARK.ansi[15], (247, 250, 247));
+        assert_eq!(LIGHT.foreground, (32, 42, 37));
+        assert_eq!(LIGHT.background, (247, 249, 247));
+        assert_eq!(LIGHT.selection_background, (44, 94, 64));
+        assert_eq!(LIGHT.selection_text, (255, 255, 255));
+        assert_eq!(LIGHT.ansi[1], (149, 40, 47));
+        assert_eq!(LIGHT.ansi[15], (40, 60, 48));
+        assert_ne!(DARK.ansi, LIGHT.ansi);
+        // The cursor used to be the chrome focus colour and the link colour the
+        // chrome link colour. The interface palette has since been re-based on the
+        // reference tokens (P2), so these two are pinned to the values the terminal
+        // presets carried, which keeps default terminal pixels unchanged.
+        assert_eq!((DARK.cursor, DARK.link), ((134, 189, 155), (151, 211, 172)));
+        assert_eq!((LIGHT.cursor, LIGHT.link), ((56, 106, 74), (41, 96, 62)));
     }
 
     #[test]
@@ -726,17 +736,6 @@ mod tests {
     /// its chrome stay readable in all combinations.
     #[test]
     fn every_interface_and_terminal_pairing_stays_readable() {
-        // Pairings where the interface focus ring (drawn around the selected
-        // pane) falls below 3:1 on the terminal background. The ring colour is
-        // the interface theme's, owned by theme.rs, so this list records the
-        // gap instead of hiding it; it must shrink when the ring gets its own
-        // contrast fix (an outline that reads on either polarity).
-        const FOCUS_RING_GAPS: [&str; 3] = [
-            "Dark interface, light terminal",
-            "Light interface, dark terminal",
-            "Light interface, reference terminal",
-        ];
-        let mut focus_ring_gaps: Vec<String> = Vec::new();
         for interface in [Theme::Dark, Theme::Light] {
             for mode in Mode::ALL {
                 let palette = resolve(mode, interface, &Overrides::NONE);
@@ -761,10 +760,17 @@ mod tests {
                     contrast(palette.link, palette.background) >= 4.5,
                     "{name}: link"
                 );
-                // The interface focus ring is drawn around a terminal pane.
-                if contrast(chrome.focus, palette.background) < 3.0 {
-                    focus_ring_gaps.push(name.clone());
-                }
+                // The focus ring around a terminal pane is two-tone: its inner
+                // line is chosen against the terminal background, so it reads on
+                // every pairing (the outer line is the interface focus colour).
+                assert!(
+                    contrast(
+                        crate::theme::focus_ring_inner(palette.background),
+                        palette.background
+                    ) >= 3.0,
+                    "{name}: focus ring"
+                );
+                let _ = chrome;
                 // Block-cursor text is chosen by the renderer from the cursor,
                 // the cell text and its background: it must stay legible.
                 let text = crate::render::block_cursor_text_rgb(
@@ -792,7 +798,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(focus_ring_gaps, FOCUS_RING_GAPS, "focus ring gaps changed");
     }
 
     #[test]

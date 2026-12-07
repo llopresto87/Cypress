@@ -8,8 +8,8 @@ use fltk::{
     window::Window,
 };
 
-mod fonts;
-mod tokens;
+pub(crate) mod fonts;
+pub(crate) mod tokens;
 
 // Consumed by the chrome phases that follow (top bar, headers, navigation,
 // launcher, settings); nothing reads them yet.
@@ -155,6 +155,21 @@ pub(crate) fn selected() -> &'static Palette {
     Theme::current().palette()
 }
 
+/// The inner line of the two-tone focus ring around the pane that has keyboard
+/// input. The outer line is the interface focus colour; this one is whichever of
+/// a light or a dark tone contrasts more with the terminal background, so the
+/// ring reads on a dark or a light terminal whatever the interface theme is.
+pub(crate) fn focus_ring_inner(terminal_background: Rgb) -> Rgb {
+    const LIGHT_TONE: Rgb = (0xf2, 0xf6, 0xf4);
+    const DARK_TONE: Rgb = (0x0e, 0x15, 0x19);
+    let against = |tone| tokens::contrast_ratio(tone, terminal_background);
+    if against(LIGHT_TONE) >= against(DARK_TONE) {
+        LIGHT_TONE
+    } else {
+        DARK_TONE
+    }
+}
+
 pub(crate) const UI_FONT: Font = Font::Helvetica;
 pub(crate) const UI_BOLD_FONT: Font = Font::HelveticaBold;
 
@@ -197,91 +212,45 @@ pub(crate) struct Palette {
     pub(crate) link: Rgb,
     pub(crate) border: Rgb,
     pub(crate) focus: Rgb,
-    pub(crate) terminal_background: Rgb,
-    pub(crate) terminal_text: Rgb,
-    pub(crate) selection_background: Rgb,
-    pub(crate) selection_text: Rgb,
-    pub(crate) terminal_ansi: [Rgb; 16],
     button: Rgb,
     button_pressed: Rgb,
     accent: Rgb,
     accent_pressed: Rgb,
 }
 
+// The chrome colours below are the reference tokens (`tokens.rs`), so widgets
+// still bound to FLTK colour slots 16-31 match the custom-drawn top and status
+// bars. `muted` is the token blend brightened to keep 4.5:1 on the header.
 pub(crate) const DARK: Palette = Palette {
-    window: (22, 27, 30),
-    header: (29, 37, 42),
-    sidebar: (27, 34, 38),
-    reader: (32, 40, 44),
-    text: (231, 237, 236),
-    muted: (163, 180, 180),
-    link: (151, 211, 172),
-    border: (82, 98, 104),
-    focus: (134, 189, 155),
-    terminal_background: (24, 28, 27),
-    terminal_text: (225, 231, 227),
-    selection_background: (154, 195, 166),
-    selection_text: (22, 30, 24),
-    terminal_ansi: [
-        (26, 30, 29),
-        (196, 91, 91),
-        (111, 168, 122),
-        (199, 170, 98),
-        (105, 145, 193),
-        (174, 123, 181),
-        (105, 175, 177),
-        (215, 223, 216),
-        (103, 115, 107),
-        (233, 122, 120),
-        (145, 204, 154),
-        (228, 203, 127),
-        (142, 181, 228),
-        (206, 156, 214),
-        (142, 210, 210),
-        (247, 250, 247),
-    ],
-    button: (44, 55, 61),
-    button_pressed: (60, 74, 79),
-    accent: (43, 73, 58),
-    accent_pressed: (58, 92, 72),
+    window: DARK_TOKENS.window,
+    header: DARK_TOKENS.header,
+    sidebar: DARK_TOKENS.sidebar,
+    reader: DARK_TOKENS.sidebar,
+    text: DARK_TOKENS.text,
+    muted: DARK_TOKENS.muted,
+    link: DARK_TOKENS.link,
+    border: DARK_TOKENS.border,
+    focus: DARK_TOKENS.accent_bright,
+    button: DARK_TOKENS.pane_header,
+    button_pressed: DARK_TOKENS.border,
+    accent: DARK_TOKENS.accent_fill,
+    accent_pressed: DARK_TOKENS.accent_border,
 };
 
 pub(crate) const LIGHT: Palette = Palette {
-    window: (241, 245, 245),
-    header: (225, 232, 234),
-    sidebar: (235, 240, 241),
-    reader: (250, 252, 252),
-    text: (29, 39, 42),
-    muted: (72, 90, 94),
-    link: (41, 96, 62),
-    border: (123, 143, 147),
-    focus: (56, 106, 74),
-    terminal_background: (247, 249, 247),
-    terminal_text: (32, 42, 37),
-    selection_background: (44, 94, 64),
-    selection_text: (255, 255, 255),
-    terminal_ansi: [
-        (23, 31, 27),
-        (149, 40, 47),
-        (32, 107, 60),
-        (119, 86, 24),
-        (38, 77, 148),
-        (124, 54, 133),
-        (26, 96, 104),
-        (73, 89, 80),
-        (83, 99, 91),
-        (170, 43, 52),
-        (37, 120, 66),
-        (133, 87, 22),
-        (41, 87, 161),
-        (140, 62, 149),
-        (27, 105, 116),
-        (40, 60, 48),
-    ],
-    button: (223, 232, 234),
-    button_pressed: (207, 220, 223),
-    accent: (200, 226, 209),
-    accent_pressed: (182, 215, 193),
+    window: LIGHT_TOKENS.window,
+    header: LIGHT_TOKENS.header,
+    sidebar: LIGHT_TOKENS.sidebar,
+    reader: LIGHT_TOKENS.input,
+    text: LIGHT_TOKENS.text,
+    muted: LIGHT_TOKENS.muted,
+    link: LIGHT_TOKENS.link,
+    border: LIGHT_TOKENS.border,
+    focus: LIGHT_TOKENS.accent_bright,
+    button: LIGHT_TOKENS.pane_header,
+    button_pressed: LIGHT_TOKENS.border,
+    accent: LIGHT_TOKENS.accent_fill,
+    accent_pressed: LIGHT_TOKENS.accent_border,
 };
 
 impl Palette {
@@ -302,9 +271,6 @@ impl Palette {
             (Role::Link, self.link),
             (Role::Border, self.border),
             (Role::Focus, self.focus),
-            (Role::TerminalBackground, self.terminal_background),
-            (Role::TerminalText, self.terminal_text),
-            (Role::SelectionBackground, self.selection_background),
             (Role::Button, self.button),
             (Role::ButtonPressed, self.button_pressed),
             (Role::Accent, self.accent),
@@ -312,6 +278,9 @@ impl Palette {
         ] {
             app::set_color(role.color(), r, g, b);
         }
+        // The three terminal slots come from the terminal palette, which is its own
+        // setting and not part of the interface palette.
+        crate::terminal_palette::apply_slots();
     }
 
     pub(crate) fn style_window(&self, window: &mut Window) {
@@ -356,6 +325,29 @@ impl Palette {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_focus_ring_inner_tone_reads_on_every_terminal_background() {
+        // Black, white, mid grays and the preset terminal backgrounds.
+        for level in (0..=255u8).step_by(5) {
+            let background = (level, level, level);
+            let inner = focus_ring_inner(background);
+            // 3:1 is the bar for a UI indicator; even the worst case (a mid gray)
+            // clears it with a light or a dark tone.
+            assert!(
+                tokens::contrast_ratio(inner, background) >= 3.0,
+                "ring tone {inner:?} on {background:?}"
+            );
+        }
+        for background in [
+            (14, 21, 25),
+            (24, 28, 27),
+            (247, 249, 247),
+            (0x10, 0x17, 0x1b),
+        ] {
+            assert!(tokens::contrast_ratio(focus_ring_inner(background), background) >= 3.0);
+        }
+    }
+
     fn luminance((red, green, blue): Rgb) -> f64 {
         fn linear(channel: u8) -> f64 {
             let value = f64::from(channel) / 255.0;
@@ -395,16 +387,10 @@ mod tests {
             }
             assert_contrast(palette.muted, palette.reader, 4.5);
             assert_contrast(palette.link, palette.reader, 4.5);
-            assert_contrast(palette.terminal_text, palette.terminal_background, 4.5);
-            assert_contrast(palette.selection_text, palette.selection_background, 4.5);
-            assert_contrast(palette.focus, palette.terminal_background, 3.0);
             assert_contrast(palette.focus, palette.header, 3.0);
             assert_contrast(palette.focus, palette.accent, 3.0);
         }
-        assert_contrast(LIGHT.terminal_ansi[7], LIGHT.terminal_background, 4.5);
-        assert_contrast(LIGHT.terminal_ansi[15], LIGHT.terminal_background, 4.5);
         assert_ne!(DARK.border, DARK.focus);
         assert_ne!(LIGHT.border, LIGHT.focus);
-        assert_ne!(DARK.terminal_ansi, LIGHT.terminal_ansi);
     }
 }
