@@ -832,6 +832,16 @@ impl CatalogView {
         }
     }
 
+    /// The 1-based page and the page count of a ready list.
+    pub(super) fn page_position(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Ready { paths, page, .. } if !paths.is_empty() => {
+                Some((page + 1, paths.len().div_ceil(PAGE_SIZE)))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn paging(&self) -> (bool, bool) {
         match self {
             Self::Ready { paths, page, .. } => (*page > 0, (page + 1) * PAGE_SIZE < paths.len()),

@@ -9,6 +9,7 @@ use fltk::{
 };
 
 pub(crate) mod fonts;
+pub(crate) mod outlined;
 pub(crate) mod tokens;
 
 // Consumed by the chrome phases that follow (top bar, headers, navigation,
@@ -340,14 +341,6 @@ impl Palette {
         button.set_label_color(Role::Text.color());
         button.set_label_font(UI_FONT);
         button.set_label_size(12);
-    }
-
-    /// A quiet button: it sits on the surface it is on with muted text and only
-    /// fills while pressed, like the launcher's secondary actions.
-    pub(crate) fn style_ghost_button(&self, button: &mut Button, surface: Role) {
-        self.style_button(button);
-        button.set_color(surface.color());
-        button.set_label_color(Role::Muted.color());
     }
 
     /// A list (a browser) in the sidebar: flat, on the sidebar surface, with the

@@ -47,6 +47,7 @@ mod verification_gates;
 mod verification_records;
 
 use super::{reader::Context, ProjectId};
+use crate::icons::Icon;
 use crate::theme;
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect, Role};
 use fltk::{
@@ -69,6 +70,10 @@ use std::{
 const WIDE_AT: i32 = 1100;
 const OVERVIEW_DETAILS_HEIGHT: i32 = 84;
 const SEARCH_SCOPE_HEIGHT: i32 = 26;
+/// Room inside the filter field for the magnifier (left) and the clear mark (right).
+const FIELD_LEFT: i32 = 26;
+const FIELD_RIGHT: i32 = 24;
+const SEARCH_HINT: &str = "Search the project";
 pub(super) const SIDEBAR_WIDTH: i32 = 248;
 pub(super) const NODE_BASE: u64 = 1 << 61;
 const NAVIGATION_START: u64 = 4;
@@ -79,6 +84,7 @@ const FIRST_RECORD_NODE: u64 = NEXT_PAGE_NODE + 1;
 const SEARCH_QUERY_NODE: u64 = FIRST_RECORD_NODE + catalog::PAGE_SIZE as u64;
 const SEARCH_SUBMIT_NODE: u64 = SEARCH_QUERY_NODE + 1;
 const REFRESH_NODE: u64 = SEARCH_SUBMIT_NODE + 1;
+const REFRESH_TOOLTIP: &str = "Reload this list from the project folder";
 const NODES_PER_PRESENTATION: u64 = REFRESH_NODE + 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -576,6 +582,10 @@ pub(super) struct Inspector {
     details: Frame,
     records: HoldBrowser,
     record_buttons: Flex,
+    name_column: i32,
+    page_row: Flex,
+    page_caption: Frame,
+    search_hint: Rc<RefCell<String>>,
     previous_page: Button,
     next_page: Button,
     graph_view: Button,
@@ -640,10 +650,14 @@ impl Inspector {
         #[cfg(feature = "plant-link-check")]
         let refresh = {
             let mut button = Button::default().with_label("Refresh");
-            palette.style_ghost_button(&mut button, theme::Role::Sidebar);
-            button.set_tooltip("Refresh project metadata and the selected collection");
-            header.fixed(&button, 68);
+            theme::outlined::style(&mut button, theme::outlined::Face::Icon(Icon::Refresh));
+            button.set_tooltip(REFRESH_TOOLTIP);
+            header.fixed(&button, 30);
             button.hide();
+            button.handle(|button, event| {
+                theme::outlined::hover(button, event);
+                false
+            });
             let refresh = send.clone();
             button.set_callback(move |_| refresh(Event::Refresh));
             button
@@ -658,7 +672,7 @@ impl Inspector {
         project.set_label_font(theme::UI_BOLD_FONT);
         project.set_align(Align::Left | Align::Inside | Align::Clip);
         let mut resume_reader = Button::default().with_label("Resume Reader");
-        palette.style_button(&mut resume_reader);
+        theme::outlined::style(&mut resume_reader, theme::outlined::Face::Label);
         project_row.fixed(&resume_reader, 113);
         project_row.end();
         resume_reader.hide();
@@ -686,7 +700,8 @@ impl Inspector {
         let watch_focus = Rc::new(watch_focus);
         let resume_focus = watch_focus.clone();
         let close_inspector = send.clone();
-        resume_reader.handle(move |_, event| {
+        resume_reader.handle(move |button, event| {
+            theme::outlined::hover(button, event);
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 resume_focus();
             }
@@ -779,22 +794,72 @@ impl Inspector {
         search_scope_controls.end();
         search_scope_controls.hide();
 
+        let search_hint = Rc::new(RefCell::new(String::from(SEARCH_HINT)));
         let mut search_controls = Flex::default().row();
+        search_controls.set_pad(4);
+        // One rounded field: a magnifier, the input, a clear mark. The field
+        // paints the chrome and the input paints its own text area.
+        let mut field = Flex::default().row();
+        field.set_margins(FIELD_LEFT, 4, FIELD_RIGHT, 4);
         let mut search_input = Input::default();
         search_input.set_maximum_size(512);
         palette.style_input(&mut search_input);
         search_input.set_frame(FrameType::FlatBox);
-        search_input.set_color(theme::Role::Button.color());
+        search_input.set_color(theme::Role::Reader.color());
+        search_input.set_text_size(12);
         search_input.set_tooltip("Literal project search text");
+        field.end();
         let mut search_submit = Button::default().with_label("Search");
-        palette.style_ghost_button(&mut search_submit, theme::Role::Sidebar);
+        theme::outlined::style(&mut search_submit, theme::outlined::Face::Label);
+        search_submit.set_tooltip("Search the whole project for this text");
         search_controls.fixed(&search_submit, 76);
         search_controls.end();
         search_controls.hide();
-        let edit = send.clone();
-        search_input.set_trigger(CallbackTrigger::Changed);
-        search_input.set_callback(move |input| edit(Event::SearchEdited(input.value())));
+        let chrome_input = search_input.clone();
+        let chrome_hint = search_hint.clone();
+        field.draw(move |field| paint_field(field, &chrome_input, &chrome_hint.borrow()));
         let query_mode = Rc::new(Cell::new(QueryMode::Search));
+        let edit_mode = query_mode.clone();
+        let edit_revision = catalog_presentation.clone();
+        let edit_send = send.clone();
+        // The path, row and node filters work on rows already loaded, so they
+        // apply as the text changes; a project search runs only on submit.
+        let on_edit: Rc<dyn Fn(String)> = Rc::new(move |value| {
+            edit_send(match edit_mode.get() {
+                QueryMode::Search => Event::SearchEdited(value),
+                QueryMode::Graph => Event::GraphFilter(value, edit_revision.get()),
+                QueryMode::Paths | QueryMode::PlanRows => {
+                    Event::FilterCatalog(value, edit_revision.get())
+                }
+            });
+        });
+        search_input.set_trigger(CallbackTrigger::Changed);
+        let changed = on_edit.clone();
+        search_input.set_callback(move |input| {
+            changed(input.value());
+            if let Some(mut field) = input.parent() {
+                field.redraw();
+            }
+        });
+        let mut click_input = search_input.clone();
+        let clear_edit = on_edit.clone();
+        field.handle(move |field, event| {
+            if event != NativeEvent::Push {
+                return false;
+            }
+            let at = app::event_x() - field.x();
+            if at >= field.w() - FIELD_RIGHT && !click_input.value().is_empty() {
+                click_input.set_value("");
+                clear_edit(String::new());
+                field.redraw();
+                true
+            } else if at < FIELD_LEFT {
+                let _ = click_input.take_focus();
+                true
+            } else {
+                false
+            }
+        });
         let submit_mode = query_mode.clone();
         let submit_revision = catalog_presentation.clone();
         let submit = send.clone();
@@ -813,6 +878,9 @@ impl Inspector {
         search_input.handle(move |input, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 input_focus();
+                if let Some(mut field) = input.parent() {
+                    field.redraw();
+                }
             }
             if event == NativeEvent::KeyDown {
                 if matches!(app::event_key(), Key::Enter | Key::KPEnter) {
@@ -830,7 +898,8 @@ impl Inspector {
         search_submit.set_callback(move |_| submit_query(query_widget.value()));
         let submit_keys = send.clone();
         let submit_focus = watch_focus.clone();
-        search_submit.handle(move |_, event| {
+        search_submit.handle(move |button, event| {
+            theme::outlined::hover(button, event);
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 submit_focus();
             }
@@ -889,22 +958,42 @@ impl Inspector {
             }
             false
         });
-        let mut record_buttons = Flex::default().row();
+        // Paging: two chevrons flanking the page caption, shown only when the
+        // list has more than one page.
+        let mut page_row = Flex::default().row();
+        page_row.set_pad(4);
         let mut previous_page = Button::default().with_label("Previous");
+        let mut page_caption = Frame::default();
+        palette.style_frame(&mut page_caption, theme::Role::Sidebar, 12);
+        page_caption.set_label_color(theme::Role::Muted.color());
+        let mut next_page = Button::default().with_label("Next");
+        page_row.fixed(&previous_page, 34);
+        page_row.fixed(&next_page, 34);
+        page_row.end();
+        page_row.hide();
+        theme::outlined::style(
+            &mut previous_page,
+            theme::outlined::Face::Icon(Icon::ChevronLeft),
+        );
+        theme::outlined::style(
+            &mut next_page,
+            theme::outlined::Face::Icon(Icon::ChevronRight),
+        );
+        previous_page.set_tooltip("Previous page of the list");
+        next_page.set_tooltip("Next page of the list");
+        let mut record_buttons = Flex::default().row();
+        record_buttons.set_pad(4);
         let mut graph_view = Button::default().with_label("Relationships");
         let mut detail_supplement = Button::default().with_label("Criteria");
         let mut contract_mappings = Button::default().with_label("Covers");
-        let mut next_page = Button::default().with_label("Next");
-        palette.style_ghost_button(&mut previous_page, theme::Role::Sidebar);
-        palette.style_ghost_button(&mut graph_view, theme::Role::Sidebar);
-        palette.style_ghost_button(&mut detail_supplement, theme::Role::Sidebar);
-        palette.style_ghost_button(&mut contract_mappings, theme::Role::Sidebar);
+        for button in [&mut graph_view, &mut detail_supplement, &mut contract_mappings] {
+            theme::outlined::style(button, theme::outlined::Face::Label);
+        }
         contract_mappings
             .set_tooltip("Inspect test-design rows that explicitly name this contract");
         contract_mappings.hide();
         detail_supplement.set_tooltip("Inspect authored acceptance criteria and test design");
         detail_supplement.hide();
-        palette.style_ghost_button(&mut next_page, theme::Role::Sidebar);
         graph_view.hide();
         record_buttons.end();
         record_buttons.hide();
@@ -945,7 +1034,8 @@ impl Inspector {
         ] {
             let watch = watch_focus.clone();
             let close = send.clone();
-            button.handle(move |_, event| {
+            button.handle(move |button, event| {
+                theme::outlined::hover(button, event);
                 if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                     watch();
                 }
@@ -965,8 +1055,9 @@ impl Inspector {
         panel.fixed(&project_row, 26);
         panel.fixed(&overview_details, OVERVIEW_DETAILS_HEIGHT);
         panel.fixed(&search_scope_controls, SEARCH_SCOPE_HEIGHT);
-        panel.fixed(&search_controls, 28);
-        panel.fixed(&record_buttons, 26);
+        panel.fixed(&search_controls, 30);
+        panel.fixed(&page_row, 30);
+        panel.fixed(&record_buttons, 30);
         panel.end();
         panel.hide();
 
@@ -989,6 +1080,10 @@ impl Inspector {
             details,
             records,
             record_buttons,
+            name_column: 0,
+            page_row,
+            page_caption,
+            search_hint,
             previous_page,
             next_page,
             graph_view,
@@ -1255,7 +1350,7 @@ impl Inspector {
 
     pub(super) fn resize_navigation(&mut self) {
         self.fit_overview_details();
-        let input_space = 32 * i32::from(self.search_controls.visible())
+        let input_space = 34 * i32::from(self.search_controls.visible())
             + (SEARCH_SCOPE_HEIGHT + 4) * i32::from(self.search_scope_controls.visible());
         let overview_space = if self.overview_details.visible() {
             OVERVIEW_DETAILS_HEIGHT + 4
@@ -1267,8 +1362,14 @@ impl Inspector {
             if self.records.visible() {
                 // The list has no horizontal bar, so no room is kept for one.
                 let scrollbar = 0;
-                let available =
-                    embedded_available_height(self.panel.h(), input_space, overview_space);
+                let button_rows = i32::from(self.page_row.visible())
+                    + i32::from(self.record_buttons.visible());
+                let available = embedded_available_height(
+                    self.panel.h(),
+                    input_space,
+                    overview_space,
+                    button_rows,
+                );
                 let record_height =
                     embedded_record_height(self.catalog.visible().len(), available, scrollbar);
                 if self.records.h() != record_height {
@@ -1880,9 +1981,9 @@ impl Inspector {
         }
         self.watch_unavailable = unavailable;
         self.refresh.set_tooltip(if unavailable {
-            "Live notices unavailable. Refresh project metadata and the selected collection."
+            "Live notices unavailable. Reload this list from the project folder to see changes."
         } else {
-            "Refresh project metadata and the selected collection"
+            REFRESH_TOOLTIP
         });
         self.render_catalog_status();
     }
@@ -2313,12 +2414,15 @@ impl Inspector {
             query.add_action(Action::Focus);
             nodes.push((query_id, query));
             children.push(query_id);
-            let mut submit = Node::new(Role::Button);
-            submit.set_label(self.search_submit.label().as_str());
-            submit.set_bounds(widget_bounds(&self.search_submit));
-            submit.add_action(Action::Click);
-            nodes.push((submit_id, submit));
-            children.push(submit_id);
+            // Only a project search has a submit button; the filters apply as typed.
+            if self.search_submit.visible_r() {
+                let mut submit = Node::new(Role::Button);
+                submit.set_label(self.search_submit.label().as_str());
+                submit.set_bounds(widget_bounds(&self.search_submit));
+                submit.add_action(Action::Click);
+                nodes.push((submit_id, submit));
+                children.push(submit_id);
+            }
             if self.search_input.has_focus() {
                 *focus = query_id;
             }
@@ -2589,6 +2693,10 @@ impl Inspector {
         } else {
             self.search_scope_controls.hide();
         }
+        if self.state.embedded {
+            let caption = section.map_or("", list_caption);
+            self.title.set_label(caption);
+        }
         let graph_filtering =
             section == Some(Section::KnowledgeGraph) && self.graph_overview.is_none();
         let filter = section
@@ -2608,20 +2716,18 @@ impl Inspector {
             self.details.show();
         }
         if searching || graph_filtering || filter.is_some() {
-            self.search_submit.set_label(match self.query_mode.get() {
-                QueryMode::Search => "Search",
-                QueryMode::Graph => "Filter",
-                QueryMode::Paths => "Filter path",
-                QueryMode::PlanRows if self.plan_status_filter => "Status equals",
-                QueryMode::PlanRows => "Filter rows",
-            });
-            self.search_input.set_tooltip(match self.query_mode.get() {
-                QueryMode::Search => "Literal project search text",
-                QueryMode::Graph => "Filter recorded node labels and source paths",
-                QueryMode::Paths => "Filter loaded relative paths. Submit an empty field to clear.",
-                QueryMode::PlanRows if self.plan_status_filter => "Match a complete authored status. Submit an empty field to clear.",
-                QueryMode::PlanRows => "Filter case-insensitive text in loaded captions. Submit an empty field to clear.",
-            });
+            self.search_submit
+                .set_label(query_submit_label(self.query_mode.get(), self.plan_status_filter));
+            let (hint, tooltip) = query_hint(self.query_mode.get(), self.plan_status_filter);
+            self.search_input.set_tooltip(tooltip);
+            *self.search_hint.borrow_mut() = hint.to_owned();
+            // Filters apply as the text changes; only a project search needs its button.
+            if self.query_mode.get() == QueryMode::Search {
+                self.search_submit.show();
+            } else {
+                self.search_submit.hide();
+            }
+            self.search_controls.redraw();
             if filter.is_some() && !matches!(self.catalog, catalog::CatalogView::Ready { .. }) {
                 self.search_controls.deactivate();
             } else {
@@ -3104,7 +3210,7 @@ impl Inspector {
                             | Section::Evaluations,
                         ),
                         false,
-                    ) => "Structure",
+                    ) => "File outline",
                     (Some(Section::Sessions), true) => "All sessions",
                     (Some(Section::Sessions), false) => "Handoff",
                     (Some(Section::Decisions), true) => "All decisions",
@@ -3155,7 +3261,7 @@ impl Inspector {
                             | Section::Evaluations,
                         ),
                         false,
-                    ) => "Inspect authored headings, tables, and examples",
+                    ) => "List the headings, tables and examples of the selected file; pick one to open the source there",
                     (Some(Section::Sessions), true) => "Back to the previous sessions page",
                     (Some(Section::Sessions), false) => "Inspect authored session handoff sections",
                     (Some(Section::Decisions), true) => "Back to the previous decisions page",
@@ -3277,11 +3383,22 @@ impl Inspector {
             // middle ellipsis, since the list has no horizontal bar.
             let room = (self.panel.w() - 18 - app::scrollbar_size() - 10).max(40);
             fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
-            let fits = |text: &str| fltk::draw::measure(text, false).0 <= room;
-            for path in self.catalog.visible() {
-                let name = record_name(path);
+            let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
+            let dim = format!(
+                "\u{1}C{}",
+                theme::Role::Muted.color().bits()
+            );
+            let (lines, column) = list_lines(&row_texts(&visible), room, &dim, &|text| {
+                fltk::draw::measure(text, false).0
+            });
+            if column != self.name_column {
+                self.name_column = column;
+                let widths = [column];
                 self.records
-                    .add(&crate::dynamic_panes::sidebar::ellipsise_middle(&name, &fits));
+                    .set_column_widths(if column > 0 { &widths[..] } else { &[] });
+            }
+            for line in lines {
+                self.records.add(&line);
             }
             select_record_line(
                 &mut self.records,
@@ -3297,11 +3414,20 @@ impl Inspector {
             .document_pages
             .as_ref()
             .map_or_else(|| self.catalog.paging(), document_pages::Pages::paging);
-        self.next_page.set_label(
-            self.document_pages
-                .as_ref()
-                .map_or("Next", document_pages::Pages::next_label),
-        );
+        let next_label = self
+            .document_pages
+            .as_ref()
+            .map_or("Next", document_pages::Pages::next_label);
+        self.next_page.set_label(next_label);
+        let position = if self.document_pages.is_some() {
+            None
+        } else {
+            self.catalog.page_position()
+        };
+        self.page_caption
+            .set_label(&position.map_or_else(String::new, |(page, pages)| {
+                format!("Page {page} of {pages}")
+            }));
         if previous {
             self.previous_page.activate();
         } else {
@@ -3312,11 +3438,21 @@ impl Inspector {
         } else {
             self.next_page.deactivate();
         }
-        if previous || next || (detail && (!rows.is_empty() || self.graph_overview.is_some())) {
+        // Paging shows only when there is more than one page.
+        if previous || next {
+            self.page_row.show();
+        } else {
+            self.page_row.hide();
+        }
+        if self.graph_view.visible()
+            || self.detail_supplement.visible()
+            || self.contract_mappings.visible()
+        {
             self.record_buttons.show();
         } else {
             self.record_buttons.hide();
         }
+        self.page_row.redraw();
         self.panel.layout();
         self.fit_overview_details();
         if record_focus && !self.records.has_focus() {
@@ -3336,8 +3472,13 @@ fn catalog_available_height(panel: i32, input_space: i32, overview_space: i32) -
 /// Height the embedded panel can give its records: what is left after the
 /// margins, the refresh row, the query controls, the page buttons and a minimum
 /// of room for the details text.
-fn embedded_available_height(panel: i32, input_space: i32, overview_space: i32) -> i32 {
-    (panel - (12 + 28 + 4 + 30 + 60) - input_space - overview_space).max(16)
+fn embedded_available_height(
+    panel: i32,
+    input_space: i32,
+    overview_space: i32,
+    button_rows: i32,
+) -> i32 {
+    (panel - (12 + 28 + 4 + 60) - 34 * button_rows - input_space - overview_space).max(16)
 }
 
 /// The embedded list shows every row of the page when the room allows, instead of
@@ -3961,7 +4102,7 @@ pub(super) fn document_structure_layout_fixture() {
             inspector.panel.layout();
             inspector.resize_navigation();
             let overview = inspector.state.presentation;
-            assert_eq!(inspector.graph_view.label(), "Structure");
+            assert_eq!(inspector.graph_view.label(), "File outline");
             inspector.toggle_graph_view(0, overview);
             assert!(inspector.details.label().contains(status));
             assert_eq!(inspector.graph_view.label(), back);
@@ -4513,6 +4654,204 @@ fn record_tooltip_for_line(line: i32, labels: &[String]) -> &str {
         .map_or("", String::as_str)
 }
 
+/// The small caption above the list: what the rows are.
+fn list_caption(section: Section) -> &'static str {
+    match section {
+        Section::Api | Section::Architecture | Section::Data | Section::Evaluations | Section::Documents => {
+            "FILES IN THIS SECTION"
+        }
+        Section::Search => "MATCHING FILES",
+        _ => "RECORDS IN THIS SECTION",
+    }
+}
+
+fn query_submit_label(mode: QueryMode, status_filter: bool) -> &'static str {
+    match mode {
+        QueryMode::Search => "Search",
+        QueryMode::Graph => "Filter",
+        QueryMode::Paths => "Filter by path",
+        QueryMode::PlanRows if status_filter => "Status equals",
+        QueryMode::PlanRows => "Filter rows",
+    }
+}
+
+/// The text shown inside an empty field and the tooltip that says what it does.
+fn query_hint(mode: QueryMode, status_filter: bool) -> (&'static str, &'static str) {
+    match mode {
+        QueryMode::Search => (SEARCH_HINT, "Type text and press Enter to search the whole project"),
+        QueryMode::Graph => (
+            "Filter by name or path",
+            "Narrow the list to node names or source paths containing this text",
+        ),
+        QueryMode::Paths => (
+            "Filter by path",
+            "Narrow the list as you type to files whose path contains this text; clear it to see every file again",
+        ),
+        QueryMode::PlanRows if status_filter => (
+            "Exact status",
+            "Narrow the list to rows with exactly this status; clear it to see every row again",
+        ),
+        QueryMode::PlanRows => (
+            "Filter rows",
+            "Narrow the list as you type to rows whose caption contains this text; clear it to see every row again",
+        ),
+    }
+}
+
+/// Paints the filter field: a rounded box, a magnifier on the left, a clear mark
+/// on the right when there is text, and the hint when it is empty. The input
+/// inside paints its own text area.
+fn paint_field(field: &mut Flex, input: &Input, hint: &str) {
+    use fltk::draw;
+    let t = theme::tokens::tokens();
+    let (x, y, w, h) = (field.x(), field.y(), field.w(), field.h());
+    draw::push_clip(x, y, w, h);
+    draw::set_draw_color(theme::color(t.sidebar));
+    draw::draw_rectf(x, y, w, h);
+    draw::set_draw_color(theme::Role::Reader.color());
+    draw::draw_rounded_rectf(x, y, w, h, theme::outlined::RADIUS);
+    let focused = input.has_focus();
+    draw::set_draw_color(theme::color(if focused {
+        t.accent_bright
+    } else {
+        t.border_input
+    }));
+    draw::draw_rounded_rect(x, y, w, h, theme::outlined::RADIUS);
+    if focused {
+        draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, theme::outlined::RADIUS - 1);
+    }
+    crate::icons::draw_in(Icon::Search, x + 4, y, 20, h, 14, t.muted);
+    let empty = input.value().is_empty();
+    if !empty {
+        crate::icons::draw_in(Icon::Close, x + w - FIELD_RIGHT, y, FIELD_RIGHT - 2, h, 12, t.muted);
+    }
+    field.draw_children();
+    if empty {
+        draw::set_font(theme::UI_FONT, 12);
+        draw::set_draw_color(theme::color(t.faint));
+        draw::draw_text2(
+            hint,
+            x + FIELD_LEFT + 3,
+            y,
+            w - FIELD_LEFT - FIELD_RIGHT,
+            h,
+            Align::Left | Align::Inside | Align::Clip,
+        );
+    }
+    draw::pop_clip();
+}
+
+/// A row that is only a path: no label, caption or byte offset of its own.
+fn is_plain_path(row: &catalog::Row) -> bool {
+    if row.graph_label.is_some() || row.record_metadata.is_some() {
+        return false;
+    }
+    #[cfg(feature = "plant-link-check")]
+    if row.offset.is_some() {
+        return false;
+    }
+    true
+}
+
+/// What a list row shows. A path row shows its file name alone (the full path is
+/// the tooltip and what opens); when another row of the same list has the same
+/// file name, its folder follows, dimmed, so the two stay apart. Other rows keep
+/// their own label.
+fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
+    let name_of = |row: &catalog::Row| -> String {
+        row.path
+            .file_name()
+            .map_or_else(
+                || row.path.to_string_lossy().into_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+            .replace(char::is_control, " ")
+    };
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for row in rows.iter().filter(|row| is_plain_path(row)) {
+        *counts.entry(name_of(row)).or_default() += 1;
+    }
+    rows.iter()
+        .map(|row| {
+            if !is_plain_path(row) {
+                return (record_name(row), None);
+            }
+            let name = name_of(row);
+            let folder = row
+                .path
+                .parent()
+                .map(|parent| parent.to_string_lossy().replace(char::is_control, " "))
+                .filter(|parent| !parent.is_empty() && counts.get(&name).copied().unwrap_or(0) > 1);
+            (name, folder)
+        })
+        .collect()
+}
+
+/// Keeps the tail of a folder (`…/architecture`), the part that tells folders
+/// apart, when the whole does not fit.
+fn fit_folder(folder: &str, fits: &dyn Fn(&str) -> bool) -> Option<String> {
+    if fits(folder) {
+        return Some(folder.to_owned());
+    }
+    let parts: Vec<&str> = folder.split(['/', '\\']).collect();
+    for keep in (1..parts.len()).rev() {
+        let candidate = format!("…/{}", parts[parts.len() - keep..].join("/"));
+        if fits(&candidate) {
+            return Some(candidate);
+        }
+    }
+    let last = parts.last().copied().unwrap_or_default();
+    let chars: Vec<char> = last.chars().collect();
+    (1..chars.len()).rev().find_map(|keep| {
+        let candidate: String = std::iter::once('…')
+            .chain(chars[chars.len() - keep..].iter().copied())
+            .collect();
+        fits(&candidate).then_some(candidate)
+    })
+}
+
+/// The browser lines for `texts` in `room` pixels and the width of the name
+/// column (0 when no row has a folder, so every line is one field). A folder is
+/// the second, dimmed field (`dim` is its format prefix); it is the folder that
+/// gives way when the room is short, never the file name.
+fn list_lines(
+    texts: &[(String, Option<String>)],
+    room: i32,
+    dim: &str,
+    measure: &dyn Fn(&str) -> i32,
+) -> (Vec<String>, i32) {
+    let fits_in = |limit: i32| move |text: &str| measure(text) <= limit;
+    let widest = texts.iter().map(|(name, _)| measure(name)).max().unwrap_or(0);
+    let column = (widest + 12).min((room * 3 / 5).max(60)).min(room);
+    let folder_room = (room - column - 6).max(0);
+    // A folder squeezed to a fragment says nothing: with under 40 px for it,
+    // every row keeps its name alone, at the full width.
+    let two = folder_room >= 40 && texts.iter().any(|(_, folder)| folder.is_some());
+    if !two {
+        let fits = fits_in(room);
+        return (
+            texts
+                .iter()
+                .map(|(name, _)| crate::dynamic_panes::sidebar::ellipsise_middle(name, &fits))
+                .collect(),
+            0,
+        );
+    }
+    let name_fits = fits_in(column - 8);
+    let folder_fits = fits_in(folder_room);
+    let lines = texts
+        .iter()
+        .map(|(name, folder)| {
+            let name = crate::dynamic_panes::sidebar::ellipsise_middle(name, &name_fits);
+            match folder.as_deref().and_then(|folder| fit_folder(folder, &folder_fits)) {
+                Some(folder) => format!("{name}\t{dim} {folder}"),
+                None => name,
+            }
+        })
+        .collect();
+    (lines, column)
+}
+
 fn record_name(row: &catalog::Row) -> String {
     if let Some(label) = &row.graph_label {
         return label.clone();
@@ -4662,6 +5001,195 @@ mod tests {
             let available = catalog_available_height(panel, input, overview);
             assert_eq!(catalog_record_height(1, available - available / 2, 16), 34);
         }
+    }
+
+    /// Needs a display and xdotool. The panel's controls are drawn as buttons (a
+    /// 1 px border in the border token) and a real click on each still sends its
+    /// action; the filter's clear mark empties the field and applies the empty filter.
+    #[test]
+    #[ignore = "requires a display and xdotool: run under xvfb-run"]
+    fn the_panel_controls_are_drawn_as_buttons_and_a_click_on_each_still_acts() {
+        use crate::dynamic_panes::drill::support;
+        const CHILD: &str = "CYPRESS_INSPECTOR_BUTTONS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::inspector::tests::the_panel_controls_are_drawn_as_buttons_and_a_click_on_each_still_acts",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the buttons child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "buttons child failed:\n{log}");
+            assert!(log.contains("inspector-buttons-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let mut window = fltk::window::Window::new(0, 0, 300, 420, "Inspector buttons");
+        let log = events.clone();
+        let mut inspector = Inspector::new(
+            || {},
+            move |_, event| {
+                log.borrow_mut().push(match event {
+                    Event::FilterCatalog(query, _) => format!("filter:{query}"),
+                    Event::Page(step, _) => format!("page:{step}"),
+                    Event::Refresh => "refresh".to_owned(),
+                    _ => "other".to_owned(),
+                });
+            },
+        );
+        window.end();
+        inspector.panel.resize(0, 0, 300, 420);
+        window.show();
+        let console = crate::pane_layout::Layout::default().open_first().unwrap();
+        inspector.set_context(Some(Context {
+            console,
+            project: ProjectId::Alpha,
+            selection_epoch: 1,
+        }));
+        inspector.panel.show();
+        inspector.refresh.show();
+        inspector.query_mode.set(QueryMode::Paths);
+        inspector.search_controls.show();
+        inspector.page_row.show();
+        inspector.previous_page.deactivate();
+        inspector.next_page.activate();
+        inspector.panel.layout();
+        support::pump();
+        let tokens = theme::tokens::tokens();
+        let pixels = support::snapshot(&mut window);
+        let at = |x: i32, y: i32| {
+            let index = ((y * window.w() + x) * 3) as usize;
+            (pixels[index], pixels[index + 1], pixels[index + 2])
+        };
+        let centre = |widget: &dyn WidgetExt| (widget.x() + widget.w() / 2, widget.y() + widget.h() / 2);
+        // Every control has the border token on its top edge and a fill inside.
+        for (name, widget) in [
+            ("refresh", &inspector.refresh as &dyn WidgetExt),
+            ("next", &inspector.next_page as &dyn WidgetExt),
+        ] {
+            let (x, _) = centre(widget);
+            assert_eq!(at(x, widget.y()), tokens.border_input, "{name} has no border");
+            assert_ne!(at(widget.x() + 3, widget.y() + 3), tokens.sidebar, "{name} has no fill");
+        }
+        let disabled = &inspector.previous_page;
+        assert_eq!(
+            at(disabled.x() + disabled.w() / 2, disabled.y()),
+            tokens.border,
+            "a disabled button has the dim border"
+        );
+        let field = inspector.search_input.parent().unwrap();
+        assert_eq!(at(field.x() + field.w() / 2, field.y()), tokens.border_input);
+        // A click on each acts.
+        let (x, y) = centre(&inspector.refresh);
+        support::click_at(&window, x, y);
+        let (x, y) = centre(&inspector.next_page);
+        support::click_at(&window, x, y);
+        inspector.search_input.set_value("readme");
+        window.redraw();
+        support::pump();
+        support::click_at(&window, field.x() + field.w() - FIELD_RIGHT / 2, field.y() + field.h() / 2);
+        support::pump();
+        assert_eq!(inspector.search_input.value(), "");
+        assert_eq!(*events.borrow(), ["refresh", "page:1", "filter:"]);
+        eprintln!("inspector-buttons-ok");
+    }
+
+    fn path_row(path: &str) -> catalog::Row {
+        let mut row = catalog::Row::graph(path.into(), "label".into(), None);
+        row.graph_label = None;
+        row
+    }
+
+    #[test]
+    fn a_path_row_shows_its_file_name_and_the_folder_only_to_tell_twins_apart() {
+        let rows = [
+            path_row("docs/graph/architecture/README.md"),
+            path_row("docs/graph/architecture/decomposer.md"),
+            path_row("docs/graph/api/README.md"),
+        ];
+        let refs: Vec<&catalog::Row> = rows.iter().collect();
+        assert_eq!(
+            row_texts(&refs),
+            [
+                ("README.md".to_owned(), Some("docs/graph/architecture".to_owned())),
+                ("decomposer.md".to_owned(), None),
+                ("README.md".to_owned(), Some("docs/graph/api".to_owned())),
+            ]
+        );
+        // Without a twin the folder never shows, however deep the file is.
+        let alone = [path_row("docs/graph/architecture/deep/x/README.md")];
+        let refs: Vec<&catalog::Row> = alone.iter().collect();
+        assert_eq!(row_texts(&refs), [("README.md".to_owned(), None)]);
+        // A row with its own label keeps it, and never counts as a twin.
+        let mut captioned = path_row("docs/graph/specs/README.md");
+        captioned.record_metadata = Some("SPEC-0001 · Title".into());
+        let plain = path_row("docs/graph/api/README.md");
+        let refs = [&captioned, &plain];
+        assert_eq!(
+            row_texts(&refs),
+            [
+                ("SPEC-0001 · Title".to_owned(), None),
+                ("README.md".to_owned(), None)
+            ]
+        );
+        // The full path stays the tooltip.
+        assert!(record_tooltip(&plain).ends_with("docs/graph/api/README.md"));
+    }
+
+    #[test]
+    fn the_folder_gives_way_before_the_file_name_does() {
+        let measure = |text: &str| text.chars().count() as i32 * 7;
+        let texts = [
+            ("README.md".to_owned(), Some("docs/graph/architecture".to_owned())),
+            ("README.md".to_owned(), Some("docs/graph/api".to_owned())),
+            ("notes.md".to_owned(), None),
+        ];
+        let (lines, column) = list_lines(&texts, 190, "\u{1}C1", &measure);
+        assert!(column > 0);
+        assert_eq!(lines[0], "README.md\t\u{1}C1 …/architecture");
+        assert_eq!(lines[1], "README.md\t\u{1}C1 docs/graph/api");
+        assert_eq!(lines[2], "notes.md");
+        // No room for a folder: the name alone, never a cut name.
+        let (lines, _) = list_lines(&texts, 90, "\u{1}C1", &measure);
+        assert!(lines.iter().all(|line| !line.contains('\t')));
+        assert!(lines[0].starts_with("README"));
+        // No twins: one field per line and no column.
+        let single = [("a.md".to_owned(), None), ("b.md".to_owned(), None)];
+        assert_eq!(list_lines(&single, 200, "\u{1}C1", &measure).1, 0);
+        // The folder keeps its tail.
+        let fits = |text: &str| text.chars().count() <= 14;
+        assert_eq!(fit_folder("docs/graph/architecture", &fits).as_deref(), Some("…/architecture"));
+        assert_eq!(fit_folder("a/b", &fits).as_deref(), Some("a/b"));
+        let tail = fit_folder("x/very-very-long-folder-name", &fits).unwrap();
+        assert!(tail.starts_with('…') && tail.ends_with("name") && tail.chars().count() <= 14);
+    }
+
+    #[test]
+    fn controls_say_what_they_do_and_paging_shows_only_with_several_pages() {
+        for (mode, status) in [
+            (QueryMode::Search, false),
+            (QueryMode::Graph, false),
+            (QueryMode::Paths, false),
+            (QueryMode::PlanRows, false),
+            (QueryMode::PlanRows, true),
+        ] {
+            let (hint, tooltip) = query_hint(mode, status);
+            assert!(!hint.is_empty() && tooltip.len() > hint.len());
+            assert!(!query_submit_label(mode, status).is_empty());
+        }
+        assert_eq!(query_hint(QueryMode::Paths, false).0, "Filter by path");
+        assert_eq!(list_caption(Section::Architecture), "FILES IN THIS SECTION");
+        assert_eq!(REFRESH_TOOLTIP, "Reload this list from the project folder");
+        let rows: Vec<catalog::Row> = (0..9).map(|n| path_row(&format!("docs/f{n}.md"))).collect();
+        let view = catalog::CatalogView::ready(rows, false);
+        assert_eq!(view.page_position(), Some((1, 2)));
+        assert_eq!(catalog::CatalogView::Loading.page_position(), None);
     }
 
     #[test]

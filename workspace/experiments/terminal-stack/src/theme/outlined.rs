@@ -1,0 +1,153 @@
+//! Outlined buttons for the sidebar panel: a 1 px border, a 6 px radius, a
+//! surface fill, hover and pressed fills, a focus ring and a dim disabled state,
+//! the vocabulary the launcher uses. A stock FLTK `Button` keeps its behaviour
+//! (callback, keyboard activation, focus); only its drawing is replaced, and the
+//! colours are read from the tokens at every paint so a theme change applies.
+use super::tokens::{tokens, Tokens};
+use super::{color, Rgb};
+use crate::icons::{self, Icon};
+use fltk::{
+    app,
+    button::Button,
+    draw,
+    enums::{Align, Event, FrameType},
+    prelude::*,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    Normal,
+    Hover,
+    Pressed,
+    Disabled,
+}
+
+/// What a button is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Face {
+    /// The widget's label, centred.
+    Label,
+    /// One icon, centred (the button carries a tooltip).
+    Icon(Icon),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Colours {
+    pub(crate) fill: Rgb,
+    pub(crate) line: Rgb,
+    pub(crate) ink: Rgb,
+}
+
+pub(crate) fn colours(t: &Tokens, look: Look) -> Colours {
+    match look {
+        Look::Normal => Colours {
+            fill: t.pane_header,
+            line: t.border_input,
+            ink: t.text,
+        },
+        Look::Hover => Colours {
+            fill: t.pane_header_active,
+            line: t.border_input,
+            ink: t.text_strong,
+        },
+        Look::Pressed => Colours {
+            fill: t.border,
+            line: t.border_input,
+            ink: t.text_strong,
+        },
+        Look::Disabled => Colours {
+            fill: t.sidebar,
+            line: t.border,
+            ink: t.faint,
+        },
+    }
+}
+
+pub(crate) const RADIUS: i32 = 6;
+pub(crate) const ICON_SIZE: i32 = 16;
+
+/// Gives `button` the outlined look. Call `hover` from the button's event handler
+/// so entering and leaving repaint it.
+pub(crate) fn style(button: &mut Button, face: Face) {
+    button.set_frame(FrameType::NoBox);
+    button.set_down_frame(FrameType::NoBox);
+    button.set_label_font(super::UI_FONT);
+    button.set_label_size(12);
+    // The stock drawing (box, label, focus box) is replaced, not added to.
+    button.super_draw(false);
+    button.draw(move |button| paint(button, face));
+}
+
+/// Repaints a button when the pointer enters or leaves it.
+pub(crate) fn hover(widget: &mut impl WidgetExt, event: Event) {
+    if matches!(event, Event::Enter | Event::Leave) {
+        widget.redraw();
+    }
+}
+
+fn paint(button: &Button, face: Face) {
+    let t = tokens();
+    let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());
+    let hovered = app::belowmouse::<fltk::widget::Widget>()
+        .is_some_and(|below| below.as_widget_ptr() == button.as_widget_ptr());
+    let look = if !button.active_r() {
+        Look::Disabled
+    } else if button.value() {
+        Look::Pressed
+    } else if hovered {
+        Look::Hover
+    } else {
+        Look::Normal
+    };
+    let paint = colours(&t, look);
+    draw::push_clip(x, y, w, h);
+    draw::set_draw_color(color(t.sidebar));
+    draw::draw_rectf(x, y, w, h);
+    draw::set_draw_color(color(paint.fill));
+    draw::draw_rounded_rectf(x, y, w, h, RADIUS);
+    draw::set_draw_color(color(paint.line));
+    draw::draw_rounded_rect(x, y, w, h, RADIUS);
+    if look != Look::Disabled && button.has_focus() {
+        draw::set_draw_color(color(t.accent_bright));
+        draw::draw_rounded_rect(x, y, w, h, RADIUS);
+        draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, RADIUS - 1);
+    }
+    match face {
+        Face::Icon(icon) => icons::draw_in(icon, x, y, w, h, ICON_SIZE, paint.ink),
+        Face::Label => {
+            draw::set_font(button.label_font(), button.label_size());
+            draw::set_draw_color(color(paint.ink));
+            draw::draw_text2(
+                &button.label(),
+                x + 4,
+                y,
+                w - 8,
+                h,
+                Align::Center | Align::Clip,
+            );
+        }
+    }
+    draw::pop_clip();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::tokens::{DARK_TOKENS, LIGHT_TOKENS};
+
+    #[test]
+    fn each_look_is_distinguishable_and_disabled_is_dim() {
+        for t in [&DARK_TOKENS, &LIGHT_TOKENS] {
+            let all = [Look::Normal, Look::Hover, Look::Pressed, Look::Disabled]
+                .map(|look| colours(t, look));
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    assert_ne!(all[i].fill, all[j].fill);
+                }
+            }
+            assert_eq!(all[3].ink, t.faint);
+            assert_ne!(all[0].fill, t.sidebar);
+            assert_ne!(all[0].line, all[0].fill);
+        }
+    }
+}
