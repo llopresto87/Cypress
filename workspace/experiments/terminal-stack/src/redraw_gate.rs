@@ -6,9 +6,10 @@
 //! The gate lets the first change after a quiet moment paint at once (typing
 //! echo and prompts keep their latency) and holds later output-driven repaints
 //! to one per interval per pane, with a single trailing repaint so the last
-//! frame is never lost. The interval is 16 ms, or twice what painting the pane
-//! has been costing when that is longer (`note_paint`). Parsing is not delayed: the terminal state is always
-//! current, only the number of paints changes. Repaints requested for any other
+//! frame is never lost. The interval is 16 ms, or one and a half times what
+//! painting the pane has been costing when that is longer (`note_paint`).
+//! Parsing is not delayed: the terminal state is always current, only the
+//! number of paints changes. Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
 
 use crate::pane_layout::ConsoleId;
@@ -30,9 +31,9 @@ thread_local! {
 }
 
 /// A paint of `id` took `took`. The gate keeps a pane's output-driven
-/// repaints at least twice that far apart, so painting never takes more than
-/// half of the UI thread (input, parsing and the other panes keep the rest),
-/// and a pane that paints slowly, a full-screen program on a slow board, is
+/// repaints at least one and a half times that far apart, so painting takes
+/// at most two thirds of the UI thread (input, parsing and the other panes
+/// keep the rest), and a pane that paints slowly, a full-screen program on a slow board, is
 /// held below the display rate instead of piling frames onto a compositor
 /// that has not shown the last one: on Wayland a frame drawn while the
 /// previous one is still pending is committed as a whole-window copy.
@@ -79,10 +80,10 @@ impl RedrawGate {
         }
     }
 
-    /// The interval for `id`: the configured one, or twice what painting the
-    /// pane costs when that is longer (see `note_paint`).
+    /// The interval for `id`: the configured one, or one and a half times what
+    /// painting the pane costs when that is longer (see `note_paint`).
     fn interval_for(&self, id: ConsoleId) -> Duration {
-        self.interval.max((paint_cost(id) * 2).min(LONGEST_INTERVAL))
+        self.interval.max((paint_cost(id) * 3 / 2).min(LONGEST_INTERVAL))
     }
 
     /// An output-driven change to `id`'s pane at `now`.
@@ -186,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_that_paints_slowly_is_held_to_twice_its_paint_time() {
+    fn a_pane_that_paints_slowly_is_held_to_one_and_a_half_times_its_paint_time() {
         let mut layout = Layout::default();
         let id = layout.open_first().unwrap();
         let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
@@ -195,10 +196,10 @@ mod tests {
         assert_eq!(gate.request(id, t0), Verdict::Now);
         assert_eq!(
             gate.request(id, t0 + Duration::from_millis(20)),
-            Verdict::Later(Duration::from_millis(20))
+            Verdict::Later(Duration::from_millis(10))
         );
-        assert!(gate.due(t0 + Duration::from_millis(30)).0.is_empty());
-        assert_eq!(gate.due(t0 + Duration::from_millis(40)).0, vec![id]);
+        assert!(gate.due(t0 + Duration::from_millis(25)).0.is_empty());
+        assert_eq!(gate.due(t0 + Duration::from_millis(30)).0, vec![id]);
         // However slow, never more than the longest interval.
         note_paint(id, Duration::from_secs(5));
         note_paint(id, Duration::from_secs(5));

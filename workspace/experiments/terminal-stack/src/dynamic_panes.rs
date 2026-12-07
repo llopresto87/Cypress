@@ -1605,7 +1605,15 @@ fn new_pane(
                 header.harness,
                 &format!("{:?}{:?}", header.hover, header.pressed),
             ],
-            &[header.selected, header.input],
+            &[
+                header.selected,
+                header.input,
+                // The find outline is drawn over the grid: when it comes or
+                // goes, a row repaint would not reach all of it.
+                draw_focus.find_hit.get().is_some_and(|(console, revision, _)| {
+                    console == id && revision == session.terminal_revision
+                }),
+            ],
         );
         // Same condition as the click path: only the console whose references
         // can be opened is styled. A program that owns the mouse (a full-screen
