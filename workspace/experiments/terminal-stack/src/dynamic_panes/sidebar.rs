@@ -294,7 +294,6 @@ const RAIL_TOP_ROWS: i32 = 133;
 const RAIL_PITCH: i32 = 48;
 const MIN_RAIL_PITCH: i32 = 38;
 const RAIL_TILE: i32 = 36;
-const BUTTON_HEIGHT: i32 = 42;
 const ROOT_BLOCK: i32 = 62;
 const VIEWPORT_MIN: i32 = 48;
 /// Where the rows start once the plant card and group label are dropped.
@@ -322,11 +321,11 @@ pub(super) fn layout(width: i32, height: i32, rail: bool, scroll: i32) -> Layout
 fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
     let count = Destination::ALL.len() as i32;
     let top_rows = if compact { COMPACT_TOP_ROWS } else { TOP_ROWS };
-    let caption_room = h >= 330;
-    let button_y = if caption_room { h - 76 } else { h - 54 };
-    let new_console = Rect::new(13, button_y, w - 26, BUTTON_HEIGHT);
-    let caption = caption_room.then(|| Rect::new(13, button_y + BUTTON_HEIGHT + 4, w - 26, 18));
-    // Plant root sits above the button when the rows still fit with it.
+    // The owner removed the sidebar's own New console button (the toolbar and, later,
+    // the Projects launcher create consoles), so the plant root takes the bottom
+    // of the sidebar. `button_y` is the anchor the root block is measured from.
+    let button_y = h - 28;
+    // Plant root sits at the bottom when the rows still fit with it.
     let mut show_root = true;
     let mut pitch = ROW_PITCH;
     let mut viewport_h;
@@ -376,8 +375,8 @@ fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         content_height,
         root_label: show_root.then(|| Rect::new(18, button_y - 52, w - 36, 16)),
         root_path: show_root.then(|| Rect::new(18, button_y - 32, w - 36, 20)),
-        new_console: Some(new_console),
-        caption,
+        new_console: None,
+        caption: None,
         search: None,
         grip: Some(Rect::new(w - GRIP, 0, GRIP, h)),
     }
@@ -426,7 +425,7 @@ fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         content_height,
         root_label: None,
         root_path: None,
-        new_console: Some(Rect::new(x, plus_y, tile, tile)),
+        new_console: None,
         caption: None,
         search: Some(Rect::new(x, search_y, tile, tile)),
         grip: None,
@@ -726,8 +725,10 @@ fn handle_event(
     };
     match event {
         Event::Enter | Event::Move => {
-            let (next, rect, root_hover) = {
-                let state = state.borrow();
+            // FLTK can deliver another event while `redraw`, the tooltip or the
+            // cursor change run, so no state borrow may be held across them.
+            let (next, rect, root_hover, changed, tip, resize_cursor) = {
+                let mut state = state.borrow_mut();
                 let layout = current_layout(widget, &state);
                 let next = hit_at(widget, &state);
                 let (x, y) = at(widget);
@@ -736,21 +737,23 @@ fn handle_event(
                     .filter(|rect| rect.contains(x, y))
                     .zip(state.plant.as_ref())
                     .map(|(rect, plant)| (rect, root_tip(&plant.root)));
-                (next, next.and_then(|hit| layout.rect_of(hit)), root_hover)
+                let rect = next.and_then(|hit| layout.rect_of(hit));
+                let changed = state.hover != next;
+                let tip = if changed {
+                    next.map(|hit| tooltip_for(hit, &state))
+                } else {
+                    None
+                };
+                if changed {
+                    state.hover = next;
+                }
+                let resize_cursor = next == Some(Hit::Grip) || state.dragging;
+                (next, rect, root_hover, changed, tip, resize_cursor)
             };
-            let mut state = state.borrow_mut();
-            if state.hover != next {
-                state.hover = next;
+            if changed {
                 widget.redraw();
-                if let (Some(hit), Some(rect)) = (next, rect) {
-                    fltk::misc::Tooltip::enter_area(
-                        widget,
-                        rect.x,
-                        rect.y,
-                        rect.w,
-                        rect.h,
-                        tooltip_for(hit, &state),
-                    );
+                if let (Some(rect), Some(tip)) = (rect, tip) {
+                    fltk::misc::Tooltip::enter_area(widget, rect.x, rect.y, rect.w, rect.h, tip);
                 }
             }
             if next.is_none() {
@@ -758,7 +761,7 @@ fn handle_event(
                     fltk::misc::Tooltip::enter_area(widget, rect.x, rect.y, rect.w, rect.h, tip);
                 }
             }
-            set_cursor(widget, next == Some(Hit::Grip) || state.dragging);
+            set_cursor(widget, resize_cursor);
             true
         }
         Event::Drag => {
@@ -782,11 +785,15 @@ fn handle_event(
             true
         }
         Event::Leave => {
-            let mut state = state.borrow_mut();
-            if state.hover.take().is_some() || state.pressed.take().is_some() {
+            let (redraw, dragging) = {
+                let mut state = state.borrow_mut();
+                let redraw = state.hover.take().is_some() || state.pressed.take().is_some();
+                (redraw, state.dragging)
+            };
+            if redraw {
                 widget.redraw();
             }
-            if !state.dragging {
+            if !dragging {
                 set_cursor(widget, false);
             }
             true
@@ -799,9 +806,11 @@ fn handle_event(
                 let (x, y) = at(widget);
                 current_layout(widget, &state).hit(x, y)
             };
-            let mut state = state.borrow_mut();
-            state.pressed = next.filter(|hit| enabled(*hit, &state));
-            state.dragging = state.pressed == Some(Hit::Grip) && !state.collapsed;
+            {
+                let mut state = state.borrow_mut();
+                state.pressed = next.filter(|hit| enabled(*hit, &state));
+                state.dragging = state.pressed == Some(Hit::Grip) && !state.collapsed;
+            }
             widget.redraw();
             true
         }
@@ -825,18 +834,25 @@ fn handle_event(
             true
         }
         Event::MouseWheel => {
-            let mut state = state.borrow_mut();
-            let layout = current_layout(widget, &state);
-            let overflow = layout.content_height - layout.viewport.h;
-            if overflow > 0 {
-                let scroll = (state.scroll + app::event_dy_value() * 24).clamp(0, overflow);
-                if scroll != state.scroll {
-                    state.scroll = scroll;
-                    widget.redraw();
+            let (handled, scrolled) = {
+                let mut state = state.borrow_mut();
+                let layout = current_layout(widget, &state);
+                let overflow = layout.content_height - layout.viewport.h;
+                if overflow > 0 {
+                    let scroll = (state.scroll + app::event_dy_value() * 24).clamp(0, overflow);
+                    let scrolled = scroll != state.scroll;
+                    if scrolled {
+                        state.scroll = scroll;
+                    }
+                    (true, scrolled)
+                } else {
+                    (false, false)
                 }
-                return true;
+            };
+            if scrolled {
+                widget.redraw();
             }
-            false
+            handled
         }
         _ => false,
     }
@@ -1335,13 +1351,13 @@ mod tests {
         assert_eq!(layout.rows[0].1, Rect::new(8, 156, 230, 38));
         assert_eq!(layout.rows[1].1.y, 156 + 43);
         assert!(layout.root_label.is_some(), "the plant root fits at full height");
-        assert!(layout.caption.is_some());
+        assert!(layout.caption.is_none() && layout.new_console.is_none());
         assert_eq!(layout.content_height, 11 * 43);
         // The rail: mockup 03 has 36 px tiles every 48 px from 133.
         let rail = super::layout(64, 987, true, 0);
         assert_eq!(rail.rows[0].1, Rect::new(14, 133, 36, 36));
         assert_eq!(rail.rows[1].1.y, 133 + 48);
-        assert!(rail.search.is_some() && rail.new_console.is_some());
+        assert!(rail.search.is_some() && rail.new_console.is_none());
     }
 
     #[test]
@@ -1391,8 +1407,6 @@ mod tests {
         }
         let (x, y) = centre(layout.toggle.unwrap());
         assert_eq!(layout.hit(x, y), Some(Hit::Toggle));
-        let (x, y) = centre(layout.new_console.unwrap());
-        assert_eq!(layout.hit(x, y), Some(Hit::NewConsole));
         // The gap between two rows is not a row.
         let gap = layout.rows[0].1.bottom() + 1;
         assert_eq!(layout.hit(100, gap), None);
