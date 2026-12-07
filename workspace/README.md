@@ -21,6 +21,17 @@ wayland-client, xkbcommon and X11 libraries). The launcher says so when a platfo
 is unsigned and not notarized. Build from source with the contributor path
 below.
 
+### Third-party notices
+
+Each `workspace/bin/<os>-<cpu>/` directory has a `NOTICES.md` beside its binary.
+It lists the Rust crates and bundled native code (FLTK, zlib, libpng, libjpeg,
+the language runtimes) that binary statically links, with the license texts
+found for them, and names the system libraries it only loads, which are not
+redistributed here. These files are an inventory generated from the locked
+dependency graph; they are not legal advice, and whether redistribution is
+cleared is the owner's decision and has not been established. Regenerate them
+with `python3 -I workspace/scripts/notices.py` whenever a binary is replaced.
+
 ## Build from source
 
 From the repository root, use `workspace/scripts/dev.sh` with the local

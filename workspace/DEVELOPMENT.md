@@ -47,6 +47,38 @@ Known parity gaps outside macOS, none of them a design limit:
 - Binaries are not bit-reproducible, unsigned and not notarized; the SHA-256
   next to each binary detects corruption, not a hostile commit.
 
+## Third-party notices for the committed binaries
+
+`workspace/scripts/notices.py` writes `bin/<os>-<cpu>/NOTICES.md` for each
+committed binary, offline and deterministically (`--check` reports staleness).
+Per target triple it takes the closure of normal dependencies from
+`cargo metadata --filter-platform ... --locked --offline`, the license files
+packaged in each crate (plus the retained upstream texts in
+`experiments/terminal-stack/notices/upstream/`), FLTK's bundled C and C++
+sources from the locked `fltk-sys` crate (FLTK, zlib, libpng, IJG libjpeg,
+nanosvg, and libdecor on Linux), and the binary's own import table for the
+dynamic libraries. The Debian GCC, mingw-w64 and Rust-standard-library license
+files that the build containers carried are kept in `NOTICE-texts/`, copied
+from the pinned build images, and cited by name. `test_notices.py` checks that
+the files are current, that every linked crate has a row with at least one text,
+and that the library list matches the binary. Its regeneration tests are skipped,
+with the reason printed, on a host without cargo or the locked crates.
+
+What this does not establish, and the owner has not decided:
+
+- Whether redistributing these binaries in a public repository is cleared. The
+  files are an inventory, not a legal opinion.
+- Three crates on Linux (`accesskit_atspi_common`, `accesskit_unix`,
+  `atspi-proxies`) and two on Windows (`accesskit_windows`,
+  `winapi-x86_64-pc-windows-gnu`) ship no license text. Their notices show the
+  texts of a sibling crate from the same repository and say so; those have not
+  been compared with that repository's own files.
+- The inventory is the dependency graph, not a link map, so a crate the linker
+  dropped is still listed. FLTK's `CREDITS.txt` was not audited line by line.
+- The C++ runtime is statically linked on Linux and Windows. The GCC Runtime
+  Library Exception text is in the Debian `copyright` files under `NOTICE-texts/`
+  and was not separately reviewed. macOS links the system `libc++abi`.
+
 ## Windows
 
 Known limits found by an independent review of the port (not yet fixed unless
