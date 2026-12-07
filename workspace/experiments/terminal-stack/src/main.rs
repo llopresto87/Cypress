@@ -10,6 +10,7 @@ mod document_search;
 mod fsid;
 mod dynamic_panes;
 mod hit_test;
+mod icons;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/identifier.rs"]
 mod identifier;

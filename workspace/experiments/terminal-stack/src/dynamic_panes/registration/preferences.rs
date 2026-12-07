@@ -3,7 +3,10 @@ use super::{
     topology::{LayoutEdit, LayoutRevision},
 };
 use crate::dynamic_panes::scrollback::Limit;
-use crate::{terminal_geometry::TextSize, theme::Theme};
+use crate::{
+    terminal_geometry::TextSize,
+    theme::{format_hex, parse_hex, Theme, UiOverrides},
+};
 #[cfg(unix)]
 use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use serde_json::{json, Value};
@@ -18,6 +21,8 @@ const NUMERIC_LAYOUT_VERSION: u64 = 3;
 const OPAQUE_LAYOUT_VERSION: u64 = 4;
 const APPEARANCE_VERSION: u64 = 5;
 const SCROLLBACK_VERSION: u64 = 6;
+/// Adds `appearance.ui_colors`: the optional surface, text and accent overrides.
+const UI_COLORS_VERSION: u64 = 7;
 const NAME: &str = "workspace.json";
 const LEGACY_NAME: &str = "projects-v1.json";
 
@@ -241,6 +246,10 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     pub(in crate::dynamic_panes) theme: Option<Theme>,
     pub(in crate::dynamic_panes) text: Option<TextSize>,
     pub(in crate::dynamic_panes) scrollback: Option<Limit>,
+    /// The interface colour overrides (surface, text, accent). Each is optional;
+    /// the interface theme preset itself is `theme`.
+    #[allow(dead_code)] // read when the settings panel and chrome consume it
+    pub(in crate::dynamic_panes) ui_colors: UiOverrides,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -248,6 +257,9 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     Theme(Theme),
     Text(TextSize),
     Scrollback(Limit),
+    /// Replaces all three overrides at once; the default value resets them.
+    #[allow(dead_code)] // sent by the settings panel
+    UiColors(UiOverrides),
 }
 
 impl Preferences {
@@ -306,7 +318,7 @@ impl Preferences {
             ));
         }
         let value: Value = serde_json::from_slice(&bytes)?;
-        let version = supported_version(&value, SCROLLBACK_VERSION)?;
+        let version = supported_version(&value, UI_COLORS_VERSION)?;
         let list = value["projects"]
             .as_array()
             .filter(|list| list.len() <= 64)
@@ -374,6 +386,7 @@ impl Preferences {
             scrollback: value["appearance"]["scrollback_lines"]
                 .as_u64()
                 .and_then(Limit::from_lines),
+            ui_colors: decode_ui_colors(&value["appearance"]["ui_colors"]),
         };
         Ok(SavedWorkspace {
             projects,
@@ -443,6 +456,7 @@ impl Preferences {
             AppearanceEdit::Theme(theme) => saved.appearance.theme = Some(theme),
             AppearanceEdit::Text(text) => saved.appearance.text = Some(text),
             AppearanceEdit::Scrollback(limit) => saved.appearance.scrollback = Some(limit),
+            AppearanceEdit::UiColors(colors) => saved.appearance.ui_colors = colors,
         }
         self.write(&saved)
     }
@@ -585,7 +599,11 @@ impl Preferences {
         });
         // An older writer checks the file version before attempting to
         // repair a layout it cannot decode. Keep v4 once it has been written.
-        let version = if saved.schema_version >= SCROLLBACK_VERSION
+        let version = if saved.schema_version >= UI_COLORS_VERSION
+            || !saved.appearance.ui_colors.is_default()
+        {
+            UI_COLORS_VERSION
+        } else if saved.schema_version >= SCROLLBACK_VERSION
             || saved.appearance.scrollback.is_some()
         {
             SCROLLBACK_VERSION
@@ -608,6 +626,7 @@ impl Preferences {
                 "theme": saved.appearance.theme.map(Theme::name),
                 "terminal_text_points": saved.appearance.text.map(TextSize::points),
                 "scrollback_lines": saved.appearance.scrollback.map(Limit::lines),
+                "ui_colors": encode_ui_colors(saved.appearance.ui_colors),
             },
             "layout": if saved.layout_damaged {
                 json!({"revision": saved.layout.encode_revision(), "unavailable": true})
@@ -635,6 +654,29 @@ impl Preferences {
         }
         result
     }
+}
+
+/// A saved override is a `#rrggbb` string. Anything else (wrong type, shorthand,
+/// extra text) is ignored for that one colour; the others still apply.
+fn decode_ui_colors(value: &Value) -> UiOverrides {
+    let colour = |name: &str| value[name].as_str().and_then(parse_hex);
+    UiOverrides {
+        surface: colour("surface"),
+        text: colour("text"),
+        accent: colour("accent"),
+    }
+}
+
+/// `null` when nothing is overridden, so a file without edits stays as small as before.
+fn encode_ui_colors(colors: UiOverrides) -> Value {
+    if colors.is_default() {
+        return Value::Null;
+    }
+    json!({
+        "surface": colors.surface.map(format_hex),
+        "text": colors.text.map(format_hex),
+        "accent": colors.accent.map(format_hex),
+    })
 }
 
 fn supported_version(value: &Value, maximum: u64) -> io::Result<u64> {
@@ -831,8 +873,151 @@ mod tests {
                 theme: Some(Theme::Light),
                 text: Some(largest),
                 scrollback: None,
+                ui_colors: UiOverrides::default(),
             },
         );
+        Ok(())
+    }
+
+    /// Writes a hand-made preferences file the way the store would leave it.
+    fn write_raw(directory: &Path, value: &Value) -> io::Result<()> {
+        let path = directory.join(NAME);
+        fs::write(&path, serde_json::to_vec(value)?)?;
+        #[cfg(unix)]
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
+    fn scratch_store(name: &str) -> io::Result<(crate::dynamic_panes::SyntheticProjects, PathBuf)> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let directory = scratch.working_directory(false)?.join(name);
+        Ok((scratch, directory))
+    }
+
+    #[test]
+    fn a_v6_file_migrates_losslessly_and_only_becomes_v7_when_colours_are_set() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("ui-colors-migration")?;
+        let store = Preferences::open_at(&directory)?;
+        let limit = Limit::from_lines(2000).unwrap();
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        store.save_appearance(AppearanceEdit::Scrollback(limit))?;
+        store.save_window((1180, 800), None)?;
+        let before = store.load()?;
+        assert_eq!(before.schema_version, SCROLLBACK_VERSION);
+        assert!(before.appearance.ui_colors.is_default());
+        // Other edits do not upgrade the file while no colour is set.
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        assert_eq!(store.load()?.schema_version, SCROLLBACK_VERSION);
+
+        let colors = UiOverrides {
+            surface: Some((0x10, 0x20, 0x30)),
+            text: None,
+            accent: Some((0x7a, 0xa8, 0xe0)),
+        };
+        store.save_appearance(AppearanceEdit::UiColors(colors))?;
+        let after = store.load()?;
+        assert_eq!(after.schema_version, UI_COLORS_VERSION);
+        assert_eq!(after.appearance.ui_colors, colors);
+        // Everything that was there is still there.
+        assert_eq!(after.appearance.theme, Some(Theme::Light));
+        assert_eq!(after.appearance.scrollback, Some(limit));
+        assert_eq!(after.appearance.text, Some(TextSize::DEFAULT));
+        assert_eq!(after.window, Some((1180, 800)));
+        // A reader that stops at v6 refuses the v7 file instead of misreading it.
+        assert!(
+            supported_version(&json!({"version": UI_COLORS_VERSION}), SCROLLBACK_VERSION).is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn colour_overrides_round_trip_and_reset_without_downgrading_the_file() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("ui-colors-roundtrip")?;
+        let store = Preferences::open_at(&directory)?;
+        let colors = UiOverrides {
+            surface: Some((0x00, 0x00, 0x00)),
+            text: Some((0xff, 0xff, 0xff)),
+            accent: Some((0x01, 0x02, 0x03)),
+        };
+        store.save_appearance(AppearanceEdit::UiColors(colors))?;
+        assert_eq!(store.load()?.appearance.ui_colors, colors);
+        let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert_eq!(on_disk["appearance"]["ui_colors"]["surface"], "#000000");
+        assert_eq!(on_disk["appearance"]["ui_colors"]["accent"], "#010203");
+
+        store.save_appearance(AppearanceEdit::UiColors(UiOverrides::default()))?;
+        let reset = store.load()?;
+        assert!(reset.appearance.ui_colors.is_default());
+        // An older writer was already refused at v7; keep it that way after a reset.
+        assert_eq!(reset.schema_version, UI_COLORS_VERSION);
+        let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert!(on_disk["appearance"]["ui_colors"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn an_invalid_saved_colour_is_ignored_on_its_own_and_is_not_fatal() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("ui-colors-invalid")?;
+        // Open once so the directory exists with the right permissions.
+        let store = Preferences::open_at(&directory)?;
+        write_raw(
+            &directory,
+            &json!({
+                "version": UI_COLORS_VERSION,
+                "projects": [],
+                "appearance": {
+                    "theme": "dark",
+                    "ui_colors": {"surface": "#102030", "text": "red", "accent": "#12345"},
+                },
+            }),
+        )?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.appearance.theme, Some(Theme::Dark));
+        assert_eq!(loaded.appearance.ui_colors.surface, Some((0x10, 0x20, 0x30)));
+        assert_eq!(loaded.appearance.ui_colors.text, None);
+        assert_eq!(loaded.appearance.ui_colors.accent, None);
+
+        // Wrong types and a non-object value are ignored too.
+        for bad in [
+            json!(5),
+            json!("#102030"),
+            json!([1, 2]),
+            json!({"surface": 7, "text": null, "accent": ["#ffffff"]}),
+            json!({"surface": "#10203", "text": "#1020300", "accent": "#GGGGGG"}),
+        ] {
+            write_raw(
+                &directory,
+                &json!({
+                    "version": UI_COLORS_VERSION, "projects": [],
+                    "appearance": {"ui_colors": bad},
+                }),
+            )?;
+            assert!(store.load()?.appearance.ui_colors.is_default(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn colour_overrides_stay_tiny_and_the_size_limit_still_applies() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("ui-colors-size")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::UiColors(UiOverrides {
+            surface: Some((255, 255, 255)),
+            text: Some((255, 255, 255)),
+            accent: Some((255, 255, 255)),
+        }))?;
+        let written = fs::metadata(directory.join(NAME))?.len() as usize;
+        assert!(written < 2048, "{written} bytes for an empty workspace with colours");
+        assert!(written < LIMIT);
+        // A file past the limit is refused whatever it contains.
+        let padding = "x".repeat(LIMIT);
+        write_raw(
+            &directory,
+            &json!({"version": UI_COLORS_VERSION, "projects": [], "pad": padding}),
+        )?;
+        assert!(store.load().is_err());
         Ok(())
     }
 

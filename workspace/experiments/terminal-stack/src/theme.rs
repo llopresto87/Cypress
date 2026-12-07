@@ -8,6 +8,20 @@ use fltk::{
     window::Window,
 };
 
+mod fonts;
+mod tokens;
+
+// Consumed by the chrome phases that follow (top bar, headers, navigation,
+// launcher, settings); nothing reads them yet.
+#[allow(unused_imports)]
+pub(crate) use fonts::{chrome_bold_font, chrome_font, SANS_FAMILIES};
+#[allow(unused_imports)]
+pub(crate) use tokens::{
+    check_overrides, contrast_ratio, effective_overrides, format_hex, parse_hex, set_ui_overrides,
+    tokens, ui_overrides, OverrideReport, Rejection, Tokens, UiOverrides, Warning, DARK_TOKENS,
+    LIGHT_TOKENS,
+};
+
 pub(crate) type Rgb = (u8, u8, u8);
 
 pub(crate) fn color((red, green, blue): Rgb) -> Color {
@@ -107,7 +121,30 @@ impl Theme {
                 }
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        // Windows: ask DWM for a dark or light title bar. Linux leaves window
+        // decorations to the window manager, which FLTK cannot recolour.
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            };
+            let handle = window.raw_handle() as HWND;
+            if !handle.is_null() {
+                let dark: i32 = i32::from(matches!(self, Self::Dark));
+                // The GUI thread owns this handle. A failure (an older Windows
+                // build without the attribute) leaves the title bar unchanged.
+                unsafe {
+                    DwmSetWindowAttribute(
+                        handle,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                        std::ptr::from_ref(&dark).cast(),
+                        std::mem::size_of::<i32>() as u32,
+                    );
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = window;
     }
 }
