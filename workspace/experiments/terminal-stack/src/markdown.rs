@@ -802,7 +802,8 @@ mod tests {
             .map(|link| {
                 (
                     &rendered.text[link.range.clone()],
-                    link.target.path.to_str().unwrap(),
+                    // Windows joins with a backslash; the target is the same path.
+                    link.target.path.to_str().unwrap().replace('\\', "/"),
                     link.target.fragment.as_deref(),
                 )
             })
@@ -810,9 +811,9 @@ mod tests {
         assert_eq!(
             links,
             [
-                ("Résumé code", "docs/other.md", Some("résumé")),
-                ("here", "docs/specs/current.md", Some("heading")),
-                ("reference", "docs/specs/local.md", None),
+                ("Résumé code", "docs/other.md".to_owned(), Some("résumé")),
+                ("here", "docs/specs/current.md".to_owned(), Some("heading")),
+                ("reference", "docs/specs/local.md".to_owned(), None),
             ]
         );
         assert_eq!(

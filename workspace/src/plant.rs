@@ -2,25 +2,438 @@
 //! No project-local code is executed and no plant files are written.
 #[cfg(unix)]
 use rustix::fs::{open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
+#[cfg(windows)]
+use sys::{open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     time::SystemTime,
 };
+#[cfg(any(unix, windows))]
+use std::sync::Arc;
 #[cfg(unix)]
-use std::{
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
-    sync::Arc,
-};
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
 const MAX_PREVIEW_BYTES: u64 = 8 * 1024;
 const MAX_DOCUMENTS: usize = 2_000;
 const MAX_DEPTH: usize = 16;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_DIRS: usize = 2_000;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_ENTRIES: usize = 20_000;
+
+/// Metadata of an open file with the identity fields the confinement checks
+/// compare. Unix uses the standard type directly.
+#[cfg(unix)]
+type Meta = fs::Metadata;
+
+#[cfg(unix)]
+type Stat = rustix::fs::Stat;
+
+#[cfg(unix)]
+fn file_meta(file: &fs::File) -> io::Result<Meta> {
+    file.metadata()
+}
+
+#[cfg(windows)]
+use sys::{file_meta, Meta, Stat};
+
+/// The name of a directory-stream entry, without any separators.
+#[cfg(unix)]
+fn entry_name(entry: &rustix::fs::DirEntry) -> &std::ffi::OsStr {
+    std::ffi::OsStr::from_bytes(entry.file_name().to_bytes())
+}
+
+#[cfg(windows)]
+fn entry_name(entry: &sys::DirEntry) -> &std::ffi::OsStr {
+    entry.file_name()
+}
+
+#[cfg(unix)]
+fn path_identity(path: &Path) -> io::Result<(u64, u64)> {
+    let metadata = fs::metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+use sys::path_identity;
+
+#[cfg(unix)]
+fn is_not_found(error: &rustix::io::Errno) -> bool {
+    *error == rustix::io::Errno::NOENT
+}
+
+#[cfg(windows)]
+fn is_not_found(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+}
+
+/// Windows emulation of the descriptor-relative primitives the confinement
+/// logic is written against. A directory is an open handle; a child is opened
+/// by the handle's final path plus one name, never through a link, and the
+/// opened child's own final path is then required to be exactly that parent
+/// plus that name. A parent swapped for a junction or symlink after the
+/// handle was taken therefore fails closed instead of redirecting the read.
+/// The window between resolving the parent and opening the child is not
+/// closed the way a descriptor-relative open closes it on Unix.
+#[cfg(windows)]
+mod sys {
+    use std::{
+        ffi::{OsStr, OsString},
+        fs, io,
+        os::windows::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        },
+        path::{Component, Path, PathBuf},
+    };
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FileBasicInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+            GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_NAME_NORMALIZED,
+            VOLUME_NAME_DOS,
+        },
+    };
+
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    #[derive(Clone, Copy)]
+    pub struct OFlags(u32);
+    impl OFlags {
+        pub const RDONLY: Self = Self(0);
+        pub const DIRECTORY: Self = Self(1);
+        pub const NOFOLLOW: Self = Self(2);
+        pub const CLOEXEC: Self = Self(0);
+        pub const NONBLOCK: Self = Self(0);
+        fn has(self, flag: Self) -> bool {
+            self.0 & flag.0 != 0
+        }
+    }
+    impl std::ops::BitOr for OFlags {
+        type Output = Self;
+        fn bitor(self, other: Self) -> Self {
+            Self(self.0 | other.0)
+        }
+    }
+
+    pub struct Mode;
+    impl Mode {
+        pub fn empty() -> Self {
+            Self
+        }
+    }
+
+    pub struct AtFlags;
+    impl AtFlags {
+        pub const SYMLINK_NOFOLLOW: Self = Self;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum FileType {
+        Directory,
+        RegularFile,
+        Symlink,
+        Unknown,
+    }
+    impl FileType {
+        /// `mode` carries the type in the same bits Unix uses.
+        pub fn from_raw_mode(mode: u32) -> Self {
+            match mode & 0o170000 {
+                0o040000 => Self::Directory,
+                0o100000 => Self::RegularFile,
+                0o120000 => Self::Symlink,
+                _ => Self::Unknown,
+            }
+        }
+    }
+
+    /// What `statat` reports, under the Unix field names the callers use.
+    pub struct Stat {
+        pub st_mode: u32,
+        pub st_nlink: u64,
+        pub st_size: i64,
+        pub st_mtime: i64,
+        pub st_mtime_nsec: i64,
+        pub st_ctime: i64,
+        pub st_ctime_nsec: i64,
+        pub st_dev: u64,
+        pub st_ino: u64,
+    }
+
+    /// An open file's metadata plus the identity and link count only a handle gives.
+    pub struct Meta {
+        std: fs::Metadata,
+        info: Info,
+    }
+    impl std::ops::Deref for Meta {
+        type Target = fs::Metadata;
+        fn deref(&self) -> &fs::Metadata {
+            &self.std
+        }
+    }
+    impl Meta {
+        pub fn nlink(&self) -> u64 {
+            u64::from(self.info.nlink)
+        }
+        pub fn dev(&self) -> u64 {
+            self.info.dev
+        }
+        pub fn ino(&self) -> u64 {
+            self.info.ino
+        }
+        pub fn ctime(&self) -> i64 {
+            self.info.ctime.0
+        }
+        pub fn ctime_nsec(&self) -> i64 {
+            self.info.ctime.1
+        }
+    }
+
+    struct Info {
+        nlink: u32,
+        dev: u64,
+        ino: u64,
+        attributes: u32,
+        size: u64,
+        mtime: (i64, i64),
+        ctime: (i64, i64),
+    }
+
+    /// 100 ns ticks since 1601 -> (seconds, nanoseconds) since 1970.
+    fn unix_time(ticks: i64) -> (i64, i64) {
+        const EPOCH_DIFFERENCE: i64 = 11_644_473_600;
+        let seconds = ticks.div_euclid(10_000_000) - EPOCH_DIFFERENCE;
+        let nanos = ticks.rem_euclid(10_000_000) * 100;
+        (seconds, nanos)
+    }
+
+    fn information(file: &fs::File) -> io::Result<Info> {
+        let handle = file.as_raw_handle() as HANDLE;
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+        // SAFETY: the handle is valid for the call and `info` is writable.
+        if unsafe { GetFileInformationByHandle(handle, info.as_mut_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a nonzero result initialized the structure.
+        let info = unsafe { info.assume_init() };
+        let mut basic = std::mem::MaybeUninit::<FILE_BASIC_INFO>::zeroed();
+        // SAFETY: the buffer is exactly one FILE_BASIC_INFO.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                basic.as_mut_ptr().cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a nonzero result initialized the structure.
+        let basic = unsafe { basic.assume_init() };
+        let ticks = |high: u32, low: u32| ((i64::from(high)) << 32) | i64::from(low);
+        Ok(Info {
+            nlink: info.nNumberOfLinks,
+            dev: u64::from(info.dwVolumeSerialNumber),
+            ino: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            attributes: info.dwFileAttributes,
+            size: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+            mtime: unix_time(ticks(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime)),
+            ctime: unix_time(basic.ChangeTime),
+        })
+    }
+
+    pub fn file_meta(file: &fs::File) -> io::Result<Meta> {
+        Ok(Meta {
+            std: file.metadata()?,
+            info: information(file)?,
+        })
+    }
+
+    /// The final, normalized path of an open handle, in `\\?\` form.
+    fn final_path(file: &fs::File) -> io::Result<PathBuf> {
+        let handle = file.as_raw_handle() as HANDLE;
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            // SAFETY: the buffer is writable for its stated length.
+            let length = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+                )
+            } as usize;
+            if length == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if length < buffer.len() {
+                buffer.truncate(length);
+                return Ok(PathBuf::from(OsString::from_wide(&buffer)));
+            }
+            buffer.resize(length + 1, 0);
+        }
+    }
+
+    fn same_path(left: &Path, right: &Path) -> bool {
+        let fold = |path: &Path| -> Vec<u16> {
+            path.as_os_str()
+                .encode_wide()
+                .map(|unit| {
+                    if (0x41..=0x5a).contains(&unit) {
+                        unit + 0x20
+                    } else {
+                        unit
+                    }
+                })
+                .collect()
+        };
+        fold(left) == fold(right)
+    }
+
+    fn single_component(name: &OsStr) -> io::Result<()> {
+        let mut components = Path::new(name).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(only)), None) if only == name => Ok(()),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A directory-relative name must be one ordinary component",
+            )),
+        }
+    }
+
+    fn open_raw(path: &Path, access: Option<u32>) -> io::Result<fs::File> {
+        let mut options = fs::OpenOptions::new();
+        match access {
+            Some(mask) => options.access_mode(mask),
+            None => options.read(true),
+        };
+        options
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(path)
+    }
+
+    /// Open `path` itself (never through a final link) as `open` and `openat` do.
+    pub fn open(path: &Path, flags: OFlags, _mode: Mode) -> io::Result<fs::File> {
+        let file = open_raw(path, None)?;
+        check_kind(&file, flags)?;
+        Ok(file)
+    }
+
+    fn check_kind(file: &fs::File, flags: OFlags) -> io::Result<()> {
+        let attributes = file.metadata()?.file_attributes();
+        if flags.has(OFlags::NOFOLLOW) && attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other("Refusing to open a link"));
+        }
+        let is_directory = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if flags.has(OFlags::DIRECTORY) && !is_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "Not a directory",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn openat(
+        directory: &fs::File,
+        name: impl AsRef<OsStr>,
+        flags: OFlags,
+        _mode: Mode,
+    ) -> io::Result<fs::File> {
+        let name = name.as_ref();
+        single_component(name)?;
+        let parent = final_path(directory)?;
+        let file = open_raw(&parent.join(name), None)?;
+        check_kind(&file, flags)?;
+        if !same_path(final_path(&file)?.parent().unwrap_or(Path::new("")), &parent) {
+            return Err(io::Error::other(
+                "The opened entry is not directly inside its directory",
+            ));
+        }
+        Ok(file)
+    }
+
+    pub fn statat(
+        directory: &fs::File,
+        name: impl AsRef<OsStr>,
+        _flags: AtFlags,
+    ) -> io::Result<Stat> {
+        let name = name.as_ref();
+        single_component(name)?;
+        let parent = final_path(directory)?;
+        // FILE_READ_ATTRIBUTES only: no data access is requested.
+        let file = open_raw(&parent.join(name), Some(0x0080))?;
+        if !same_path(final_path(&file)?.parent().unwrap_or(Path::new("")), &parent) {
+            return Err(io::Error::other(
+                "The entry is not directly inside its directory",
+            ));
+        }
+        let info = information(&file)?;
+        let kind = if info.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            0o120000
+        } else if info.attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            0o040000
+        } else {
+            0o100000
+        };
+        Ok(Stat {
+            st_mode: kind,
+            st_nlink: u64::from(info.nlink),
+            st_size: i64::try_from(info.size).unwrap_or(i64::MAX),
+            st_mtime: info.mtime.0,
+            st_mtime_nsec: info.mtime.1,
+            st_ctime: info.ctime.0,
+            st_ctime_nsec: info.ctime.1,
+            st_dev: info.dev,
+            st_ino: info.ino,
+        })
+    }
+
+    /// Identity of the object `path` names, following links, as `fs::metadata` does.
+    pub fn path_identity(path: &Path) -> io::Result<(u64, u64)> {
+        let file = fs::OpenOptions::new()
+            .access_mode(0x0080)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(path)?;
+        let info = information(&file)?;
+        Ok((info.dev, info.ino))
+    }
+
+    pub struct DirEntry {
+        name: OsString,
+    }
+    impl DirEntry {
+        pub fn file_name(&self) -> &OsStr {
+            &self.name
+        }
+    }
+
+    /// A directory stream over the handle's own final path.
+    pub struct Dir {
+        entries: fs::ReadDir,
+    }
+    impl Dir {
+        pub fn read_from(directory: &fs::File) -> io::Result<Self> {
+            Ok(Self {
+                entries: fs::read_dir(final_path(directory)?)?,
+            })
+        }
+
+        pub fn read(&mut self) -> Option<io::Result<DirEntry>> {
+            self.entries.next().map(|entry| {
+                entry.map(|entry| DirEntry {
+                    name: entry.file_name(),
+                })
+            })
+        }
+    }
+}
 
 fn excluded_directory(name: &std::ffi::OsStr) -> bool {
     // Alternate ASCII case can identify the same directory on the plant volume.
@@ -54,11 +467,11 @@ fn excluded_directory(name: &std::ffi::OsStr) -> bool {
 #[derive(Debug, Clone)]
 pub struct Plant {
     root: PathBuf,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     root_handle: Arc<fs::File>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     graph_handle: Arc<fs::File>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     seed_version: FileVersion,
     pub name: String,
     pub version: String,
@@ -91,7 +504,7 @@ pub(crate) enum Collection {
     Data,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 enum Scope {
     GraphFile(&'static str),
     GraphDirectory(&'static str),
@@ -125,7 +538,7 @@ impl Collection {
         })
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn scope(self) -> Scope {
         match self {
             Self::Index => Scope::GraphFile("index.md"),
@@ -172,7 +585,7 @@ pub struct FileVersion {
     pub device: u64,
     pub inode: u64,
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct DocumentDirectory {
     relative: PathBuf,
     file: fs::File,
@@ -180,10 +593,10 @@ struct DocumentDirectory {
     stream: Dir,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl DocumentDirectory {
     fn new(relative: PathBuf, file: fs::File) -> io::Result<Self> {
-        let version = FileVersion::from_metadata(&file.metadata()?);
+        let version = FileVersion::from_metadata(&file_meta(&file)?);
         let stream = Dir::read_from(&file)?;
         Ok(Self {
             relative,
@@ -195,7 +608,7 @@ impl DocumentDirectory {
 }
 
 /// A demand-driven traversal tied to the open directory streams of one plant.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) struct DocumentCursor {
     plant: Plant,
     directories: Vec<DocumentDirectory>,
@@ -208,7 +621,7 @@ pub(crate) struct DocumentPage {
     pub(crate) incomplete: bool,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl DocumentCursor {
     pub(crate) fn start(plant: Plant) -> io::Result<Self> {
         plant.validate_identity()?;
@@ -259,7 +672,7 @@ impl DocumentCursor {
                     continue;
                 }
             };
-            let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+            let name = entry_name(&entry);
             if name == "." || name == ".." || excluded_directory(name) {
                 continue;
             }
@@ -335,7 +748,7 @@ impl DocumentCursor {
     ) -> io::Result<()> {
         check_cancel()?;
         let version = open_scoped_directory(&self.plant.root_handle, &directory.relative, true)
-            .and_then(|file| file.ok_or_else(nested_plant_error)?.metadata())
+            .and_then(|file| file_meta(&file.ok_or_else(nested_plant_error)?))
             .map(|metadata| FileVersion::from_metadata(&metadata));
         if version.is_ok_and(|version| version == directory.version) {
             Ok(())
@@ -347,9 +760,9 @@ impl DocumentCursor {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl FileVersion {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
+    fn from_metadata(metadata: &Meta) -> Self {
         Self {
             size: metadata.len(),
             modified: metadata.modified().ok(),
@@ -359,7 +772,7 @@ impl FileVersion {
         }
     }
 
-    fn from_stat(stat: &rustix::fs::Stat) -> Self {
+    fn from_stat(stat: &Stat) -> Self {
         use std::time::{Duration, UNIX_EPOCH};
         let seconds = i64::try_from(stat.st_mtime).ok();
         let nanos = Self::nanoseconds(stat.st_mtime_nsec);
@@ -420,7 +833,7 @@ fn is_unit_record_path(path: &Path, filename: &str) -> bool {
         && parts.next().is_none()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn single_link_document(path: &Path) -> Option<&'static str> {
     if path == Path::new("docs/graph/changelog.md") {
         Some("Hard-linked changelog is unavailable")
@@ -433,26 +846,25 @@ fn single_link_document(path: &Path) -> Option<&'static str> {
     }
 }
 impl Plant {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn contains_directory(&self, directory: &Path) -> io::Result<bool> {
-        let held = self.root_handle.metadata()?;
+        let held = file_meta(&self.root_handle)?;
         // Compare file identities so path aliases and alternate case on
         // case-insensitive volumes cannot hide containment.
         for ancestor in directory.canonicalize()?.ancestors() {
-            let current = fs::metadata(ancestor)?;
-            if (held.dev(), held.ino()) == (current.dev(), current.ino()) {
+            if (held.dev(), held.ino()) == path_identity(ancestor)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::open_expected(path, None)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn open_expected(path: &Path, expected: Option<(u64, u64)>) -> io::Result<Self> {
         let root = path.canonicalize()?;
         let root_handle = fs::File::from(open(
@@ -461,7 +873,7 @@ impl Plant {
             Mode::empty(),
         )?);
         if let Some(expected) = expected {
-            let metadata = root_handle.metadata()?;
+            let metadata = file_meta(&root_handle)?;
             if (metadata.dev(), metadata.ino()) != expected {
                 return Err(io::Error::other(
                     "The registered project folder was replaced",
@@ -472,11 +884,11 @@ impl Plant {
             .ok_or_else(nested_plant_error)?;
         let marker = Path::new(".cypress/seed.json");
         let mut stamp = open_regular(&root_handle, marker)?;
-        let seed_version = FileVersion::from_metadata(&stamp.metadata()?);
+        let seed_version = FileVersion::from_metadata(&file_meta(&stamp)?);
         let mut bytes = Vec::new();
         (&mut stamp).take(65_537).read_to_end(&mut bytes)?;
         if seed_version
-            != FileVersion::from_metadata(&open_regular(&root_handle, marker)?.metadata()?)
+            != FileVersion::from_metadata(&file_meta(&open_regular(&root_handle, marker)?)?)
         {
             return Err(io::Error::other(
                 "Plant seed metadata changed while reading it",
@@ -515,22 +927,22 @@ impl Plant {
             version,
         })
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn open(_path: &Path) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "Safe plant inspection is not available on this platform",
         ))
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn validate_identity(&self) -> io::Result<()> {
         let root = fs::File::from(open(
             &self.root,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
-        let held = self.root_handle.metadata()?;
-        let current = root.metadata()?;
+        let held = file_meta(&self.root_handle)?;
+        let current = file_meta(&root)?;
         if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -539,8 +951,8 @@ impl Plant {
         }
         let graph = open_scoped_directory(&root, Path::new("docs/graph"), true)?
             .ok_or_else(nested_plant_error)?;
-        let held = self.graph_handle.metadata()?;
-        let current = graph.metadata()?;
+        let held = file_meta(&self.graph_handle)?;
+        let current = file_meta(&graph)?;
         if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -548,14 +960,14 @@ impl Plant {
             ));
         }
         let stamp = open_regular(&root, Path::new(".cypress/seed.json"))?;
-        if self.seed_version != FileVersion::from_metadata(&stamp.metadata()?) {
+        if self.seed_version != FileVersion::from_metadata(&file_meta(&stamp)?) {
             return Err(io::Error::other(
                 "Plant seed metadata changed; refresh the project",
             ));
         }
         Ok(())
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn list(&self, section: usize) -> io::Result<Catalog> {
         self.list_cancellable(section, &std::sync::atomic::AtomicBool::new(false))
     }
@@ -604,7 +1016,7 @@ impl Plant {
         self.list_versioned(collection, cancel, false)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn list_versioned(
         &self,
         collection: Collection,
@@ -630,7 +1042,7 @@ impl Plant {
                 let file = self.open_owned_document(&path)?;
                 let record = CatalogEntry {
                     path,
-                    version: FileVersion::from_metadata(&file.metadata()?),
+                    version: FileVersion::from_metadata(&file_meta(&file)?),
                 };
                 return self.recheck_catalog(vec![record], false, check_cancel);
             }
@@ -681,8 +1093,8 @@ impl Plant {
                         continue;
                     }
                 };
-                let bytes = entry.file_name().to_bytes();
-                if bytes == b"." || bytes == b".." {
+                let name = entry_name(&entry);
+                if name == "." || name == ".." {
                     continue;
                 }
                 visited_entries += 1;
@@ -690,7 +1102,7 @@ impl Plant {
                     incomplete = true;
                     break;
                 }
-                entries.push(std::ffi::OsStr::from_bytes(bytes).to_os_string());
+                entries.push(name.to_os_string());
             }
             entries.sort();
             let mut children = Vec::new();
@@ -772,13 +1184,13 @@ impl Plant {
         self.recheck_catalog(records, incomplete, check_cancel)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn read_git_head(&self) -> io::Result<GitHead> {
         const MAX_HEAD_BYTES: u64 = 1024;
         let path = Path::new(".git/HEAD");
         self.validate_identity()?;
         let file = open_regular(&self.root_handle, path)?;
-        let version = FileVersion::from_metadata(&file.metadata()?);
+        let version = FileVersion::from_metadata(&file_meta(&file)?);
         let mut bytes = Vec::new();
         (&file).take(MAX_HEAD_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_HEAD_BYTES {
@@ -789,8 +1201,8 @@ impl Plant {
         }
         let current = open_regular(&self.root_handle, path)?;
         self.validate_identity()?;
-        if FileVersion::from_metadata(&file.metadata()?) != version
-            || FileVersion::from_metadata(&current.metadata()?) != version
+        if FileVersion::from_metadata(&file_meta(&file)?) != version
+            || FileVersion::from_metadata(&file_meta(&current)?) != version
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -804,7 +1216,7 @@ impl Plant {
     #[cfg(target_os = "macos")]
     pub(crate) fn watch_git_head(&self) -> io::Result<(fs::File, FileVersion)> {
         let file = open_regular(&self.root_handle, Path::new(".git/HEAD"))?;
-        let version = FileVersion::from_metadata(&file.metadata()?);
+        let version = FileVersion::from_metadata(&file_meta(&file)?);
         Ok((file, version))
     }
 
@@ -828,7 +1240,7 @@ impl Plant {
     pub(crate) fn watch_document(&self, path: &Path) -> io::Result<(fs::File, FileVersion)> {
         self.validate_identity()?;
         let file = self.open_owned_document(path)?;
-        let version = FileVersion::from_metadata(&file.metadata()?);
+        let version = FileVersion::from_metadata(&file_meta(&file)?);
         Ok((file, version))
     }
 
@@ -842,7 +1254,7 @@ impl Plant {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn recheck_catalog(
         &self,
         records: Vec<CatalogEntry>,
@@ -856,7 +1268,7 @@ impl Plant {
             check_cancel()?;
             let current = self
                 .open_owned_document(&record.path)
-                .and_then(|file| file.metadata())
+                .and_then(|file| file_meta(&file))
                 .map(|metadata| FileVersion::from_metadata(&metadata));
             if current.is_ok_and(|version| version == record.version) {
                 verified.push(record);
@@ -870,7 +1282,7 @@ impl Plant {
         })
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn open_owned_document(&self, relative: &Path) -> io::Result<fs::File> {
         let file = if let Ok(within) = relative.strip_prefix(Path::new("docs/graph")) {
             open_scoped_regular(&self.graph_handle, within, true)
@@ -878,14 +1290,14 @@ impl Plant {
             open_scoped_regular(&self.root_handle, relative, true)
         }?;
         if let Some(message) = single_link_document(relative) {
-            if file.metadata()?.nlink() != 1 {
+            if file_meta(&file)?.nlink() != 1 {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
             }
         }
         Ok(file)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn checked_image_file(&self, path: &Path) -> io::Result<(fs::File, FileVersion)> {
         self.validate_identity()?;
         if path
@@ -901,7 +1313,7 @@ impl Plant {
             ));
         }
         let file = self.open_owned_document(path)?;
-        let metadata = file.metadata()?;
+        let metadata = file_meta(&file)?;
         if metadata.nlink() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -911,12 +1323,12 @@ impl Plant {
         Ok((file, FileVersion::from_metadata(&metadata)))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn watch_png(&self, path: &Path) -> io::Result<(fs::File, FileVersion)> {
         self.checked_image_file(path)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn read_png(&self, path: &Path, limit: u64) -> io::Result<(Vec<u8>, FileVersion)> {
         let (file, version) = self.checked_image_file(path)?;
         if version.size > limit {
@@ -927,7 +1339,7 @@ impl Plant {
             .take(limit.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 != version.size
-            || FileVersion::from_metadata(&file.metadata()?) != version
+            || FileVersion::from_metadata(&file_meta(&file)?) != version
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -938,7 +1350,7 @@ impl Plant {
         Ok((bytes, version))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn validate_png_version(
         &self,
         path: &Path,
@@ -956,7 +1368,7 @@ impl Plant {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn validate_document_version(
         &self,
         path: &Path,
@@ -965,10 +1377,10 @@ impl Plant {
         self.validate_document_identity(path, expected, false)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn single_link_document_version(&self, path: &Path) -> io::Result<FileVersion> {
         self.validate_identity()?;
-        let metadata = self.open_owned_document(path)?.metadata()?;
+        let metadata = file_meta(&self.open_owned_document(path)?)?;
         if metadata.nlink() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -978,7 +1390,7 @@ impl Plant {
         Ok(FileVersion::from_metadata(&metadata))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn validate_single_link_document_version(
         &self,
         path: &Path,
@@ -987,7 +1399,7 @@ impl Plant {
         self.validate_document_identity(path, expected, true)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn validate_document_identity(
         &self,
         path: &Path,
@@ -997,7 +1409,7 @@ impl Plant {
         self.validate_identity()?;
         if !self
             .open_owned_document(path)
-            .and_then(|file| file.metadata())
+            .and_then(|file| file_meta(&file))
             .is_ok_and(|metadata| {
                 (!single_link || metadata.nlink() == 1)
                     && FileVersion::from_metadata(&metadata) == expected
@@ -1015,14 +1427,14 @@ impl Plant {
         Ok(())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn list(&self, _section: usize) -> io::Result<Catalog> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "Safe plant inspection is not available on this platform",
         ))
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     fn list_versioned(
         &self,
         _collection: Collection,
@@ -1037,7 +1449,7 @@ impl Plant {
     pub fn read(&self, relative: &Path) -> io::Result<Preview> {
         self.read_segment(relative, 0, None, None)
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn read_segment(
         &self,
         relative: &Path,
@@ -1048,7 +1460,7 @@ impl Plant {
         self.read_segment_impl(relative, boundary, previous, expected, None)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn read_source_window(
         &self,
         relative: &Path,
@@ -1059,7 +1471,7 @@ impl Plant {
         self.read_segment_impl(relative, start, None, Some(expected), Some((start, end)))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn read_segment_impl(
         &self,
         relative: &Path,
@@ -1096,7 +1508,7 @@ impl Plant {
             }
             self.open_owned_document(relative)?
         };
-        let metadata = file.metadata()?;
+        let metadata = file_meta(&file)?;
         let single_link = single_link_document(relative);
         if let Some(message) = single_link.filter(|_| metadata.nlink() != 1) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
@@ -1205,9 +1617,9 @@ impl Plant {
         } else {
             evidence
         };
-        let after = file.metadata()?;
+        let after = file_meta(&file)?;
         self.validate_identity()?;
-        let current = self.open_owned_document(relative)?.metadata()?;
+        let current = file_meta(&self.open_owned_document(relative)?)?;
         if let Some(message) = single_link.filter(|_| after.nlink() != 1 || current.nlink() != 1) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
         }
@@ -1241,7 +1653,7 @@ impl Plant {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Plant {
     pub fn read_segment(
         &self,
@@ -1257,7 +1669,7 @@ impl Plant {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn nested_plant_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
@@ -1265,7 +1677,7 @@ fn nested_plant_error() -> io::Error {
     )
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn marker_type(directory: &fs::File, name: &std::ffi::OsStr) -> io::Result<Option<FileType>> {
     match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => match FileType::from_raw_mode(stat.st_mode) {
@@ -1275,12 +1687,12 @@ fn marker_type(directory: &fs::File, name: &std::ffi::OsStr) -> io::Result<Optio
             )),
             kind => Ok(Some(kind)),
         },
-        Err(error) if error == rustix::io::Errno::NOENT => Ok(None),
+        Err(error) if is_not_found(&error) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn marker_present(directory: &fs::File, relative: &Path) -> io::Result<bool> {
     let name = relative.file_name().expect("fixed marker has a filename");
     if let Some(parent) = relative
@@ -1301,7 +1713,7 @@ fn marker_present(directory: &fs::File, relative: &Path) -> io::Result<bool> {
 
 /// Match the foreign-directory markers in tools/plant_walk.py without
 /// following marker symlinks or reading marker contents.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn has_foreign_marker(directory: &fs::File) -> io::Result<bool> {
     let present = |name| marker_present(directory, Path::new(name));
     if present(".cypress/seed.json")? {
@@ -1322,7 +1734,7 @@ fn has_foreign_marker(directory: &fs::File) -> io::Result<bool> {
     ambiguous.map_or(Ok(true), Err)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn open_scoped_directory(
     base: &fs::File,
     relative: &Path,
@@ -1349,7 +1761,7 @@ fn open_scoped_directory(
     Ok(Some(directory))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn parse_git_head(bytes: &[u8]) -> Option<GitHead> {
     let line = std::str::from_utf8(bytes).ok()?;
     let line = line.strip_suffix('\n').unwrap_or(line);
@@ -1372,12 +1784,12 @@ fn parse_git_head(bytes: &[u8]) -> Option<GitHead> {
         .then(|| GitHead::Detached(line.to_owned()))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn open_regular(base: &fs::File, relative: &Path) -> io::Result<fs::File> {
     open_scoped_regular(base, relative, false)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn open_scoped_regular(
     base: &fs::File,
     relative: &Path,
@@ -1416,79 +1828,6 @@ fn open_scoped_regular(
     Ok(file)
 }
 
-/// Windows has no confined, descriptor-relative plant reader yet. Every plant
-/// operation reports that, so the application starts, registers projects and
-/// runs consoles, and the inspector says why a plant cannot be read.
-#[cfg(not(unix))]
-fn unsupported<T>() -> io::Result<T> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Safe plant inspection is not available on this platform",
-    ))
-}
-
-#[cfg(not(unix))]
-pub(crate) struct DocumentCursor;
-
-#[cfg(not(unix))]
-impl DocumentCursor {
-    pub(crate) fn start(_plant: Plant) -> io::Result<Self> {
-        unsupported()
-    }
-
-    pub(crate) fn next(&mut self, _cancel: &std::sync::atomic::AtomicBool) -> io::Result<DocumentPage> {
-        unsupported()
-    }
-}
-
-#[cfg(not(unix))]
-impl Plant {
-    pub(crate) fn open_expected(_path: &Path, _expected: Option<(u64, u64)>) -> io::Result<Self> {
-        unsupported()
-    }
-
-    pub(crate) fn contains_directory(&self, _directory: &Path) -> io::Result<bool> {
-        unsupported()
-    }
-
-    pub(crate) fn read_git_head(&self) -> io::Result<GitHead> {
-        unsupported()
-    }
-
-    pub(crate) fn read_source_window(
-        &self,
-        _relative: &Path,
-        _expected: FileVersion,
-        _start: u64,
-        _end: u64,
-    ) -> io::Result<Preview> {
-        unsupported()
-    }
-
-    pub(crate) fn validate_document_version(&self, _path: &Path, _expected: FileVersion) -> io::Result<()> {
-        unsupported()
-    }
-
-    pub(crate) fn validate_single_link_document_version(
-        &self,
-        _path: &Path,
-        _expected: FileVersion,
-    ) -> io::Result<()> {
-        unsupported()
-    }
-
-    pub(crate) fn single_link_document_version(&self, _path: &Path) -> io::Result<FileVersion> {
-        unsupported()
-    }
-
-    pub(crate) fn read_png(&self, _path: &Path, _limit: u64) -> io::Result<(Vec<u8>, FileVersion)> {
-        unsupported()
-    }
-
-    pub(crate) fn validate_png_version(&self, _path: &Path, _expected: FileVersion) -> io::Result<()> {
-        unsupported()
-    }
-}
 
 #[cfg(test)]
 mod tests {

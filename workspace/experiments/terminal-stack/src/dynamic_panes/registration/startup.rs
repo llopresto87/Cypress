@@ -1,6 +1,6 @@
 use super::launch::Cancellation;
 use std::{
-    fs::{self, DirBuilder, File},
+    fs::{self, DirBuilder},
     io::{self, Read, Write},
     os::{
         fd::AsRawFd,

@@ -68,12 +68,13 @@ use fltk::{
     window::Window,
 };
 #[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
 use std::os::{fd::BorrowedFd, unix::net::UnixStream};
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    fs::File,
     io::{self, Read, Write},
     rc::Rc,
     sync::{

@@ -66,14 +66,14 @@ jobs:
       - name: Build the Windows executable and the unit-test executable
         run: workspace/scripts/windows-build.sh --online --publish
 
+      - name: Collect the executables and the checksum in one directory
+        run: cp workspace/bin/windows-x86_64/cypress-workspace.exe.sha256 workspace/.build/windows-dist/
+
       - name: Hand the executables to the Windows job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-dist
-          path: |
-            workspace/.build/windows-dist/cypress-workspace.exe
-            workspace/.build/windows-dist/cypress-workspace-tests.exe
-            workspace/bin/windows-x86_64/cypress-workspace.exe.sha256
+          path: workspace/.build/windows-dist
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

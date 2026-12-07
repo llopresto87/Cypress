@@ -3,10 +3,7 @@
 use super::registry::SavedIdentity;
 use crate::pane_layout::{Axis, ConsoleId, Layout, NodeId};
 use serde_json::{json, Value};
-use std::{
-    fs::File,
-    io::{self, Read},
-};
+use std::io;
 
 const MAX_NODES: usize = 127;
 // A persisted nonempty layout is a full binary tree.

@@ -43,7 +43,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
     fs,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
