@@ -21,7 +21,8 @@ ALL = ["flood-ascii", "flood-sgr", "wide-text", "scroll", "alt-redraw", "links",
 TABLE = [("app_cpu_pct", "cpu%"), ("main_thread_cpu_pct", "ui%"), ("paints_per_s", "paint/s"),
          ("draw_p50_ms", "draw p50"), ("draw_p95_ms", "draw p95"), ("chunks_per_paint", "chunk/paint"),
          ("bytes_per_s", "B/s"), ("latency_p95_ms", "lat p95"), ("rss_peak_mb", "rss pk MB"),
-         ("rss_per_pane_mb", "MB/pane"), ("ctx_switches_per_s", "ctx/s")]
+         ("rss_per_pane_mb", "MB/pane"), ("ctx_switches_per_s", "ctx/s"),
+         ("minflt_per_s", "flt/s")]
 COMPARE = ["app_cpu_pct", "draw_p95_ms", "latency_p95_ms", "rss_peak_mb", "chunks_per_paint"]
 
 
@@ -34,7 +35,7 @@ def read(path):
 
 
 class Sampler:
-    """Per-second CSV: app CPU per thread, RSS/HWM/PSS, system CPU, MemAvailable, swap, ctx, temp, clock."""
+    """Per-second CSV: app CPU per thread, RSS/HWM/PSS, system CPU, MemAvailable, swap, ctx, temp, clock, minor page faults."""
 
     def __init__(self, pid, path):
         self.pid, self.path, self.rows = pid, path, []
@@ -42,6 +43,11 @@ class Sampler:
         self.sys_prev = self.sysstat()
         self.t_prev = time.time()
         self.ctx_prev = self.ctx()
+        self.flt_prev = self.minflt()
+
+    def minflt(self):
+        s = read(f"/proc/{self.pid}/stat")
+        return int(s.rsplit(")", 1)[1].split()[7]) if ")" in s else 0
 
     def threads(self):
         out = {}
@@ -96,18 +102,20 @@ class Sampler:
         sy = self.sysstat()
         busy = 100 * (1 - (sy[1] - self.sys_prev[1]) / max(1, sy[0] - self.sys_prev[0]))
         ctx = self.ctx()
+        flt = self.minflt()
         rss, hwm, pss, avail, swap = self.mem()
         temp = read("/sys/class/thermal/thermal_zone0/temp").strip()
         mhz = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").strip()
         self.rows.append([round(now, 2), round(total, 1), round(main, 1), round(busy, 1), rss, hwm, pss,
                           avail, swap, round((ctx - self.ctx_prev) / dt, 1),
                           int(temp) / 1000 if temp else "", int(mhz) // 1000 if mhz else "",
+                          round((flt - self.flt_prev) / dt, 1),
                           " ".join(f"{k}:{v:.0f}" for k, v in sorted(per.items()) if v >= 1)])
-        self.prev, self.sys_prev, self.t_prev, self.ctx_prev = cur, sy, now, ctx
+        self.prev, self.sys_prev, self.t_prev, self.ctx_prev, self.flt_prev = cur, sy, now, ctx, flt
 
     def write(self):
         with open(self.path, "w") as f:
-            f.write("time,app_cpu,main_cpu,sys_cpu,rss_kb,hwm_kb,pss_kb,memavail_kb,swap_kb,ctx_per_s,temp_c,mhz,threads\n")
+            f.write("time,app_cpu,main_cpu,sys_cpu,rss_kb,hwm_kb,pss_kb,memavail_kb,swap_kb,ctx_per_s,temp_c,mhz,minflt_per_s,threads\n")
             for r in self.rows:
                 f.write(",".join(map(str, r)) + "\n")
 
@@ -121,7 +129,9 @@ class Sampler:
                 "sampler_cpu_max": max(cpu), "sampler_sys_cpu_median": statistics.median(sysc),
                 "sampler_memavail_min_mb": min(r[7] for r in self.rows) // 1024,
                 "sampler_swap_max_mb": max(r[8] for r in self.rows) // 1024,
-                "sampler_temp_max_c": max([r[10] for r in self.rows if r[10] != ""] or [0])}
+                "sampler_temp_max_c": max([r[10] for r in self.rows if r[10] != ""] or [0]),
+                "sampler_mhz_min": min([r[11] for r in self.rows if r[11] != ""] or [0]),
+                "minflt_per_s": statistics.median(r[12] for r in self.rows)}
 
 
 class Display:

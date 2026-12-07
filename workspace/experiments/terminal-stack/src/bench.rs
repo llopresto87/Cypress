@@ -415,6 +415,31 @@ fn wake() {
     fltk::app::awake();
 }
 
+thread_local! {
+    /// The earliest wake-up the driver has armed and not yet seen fire.
+    static NEXT_WAKE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Wake the loop after `delay`, unless a wake-up at or before then is already
+/// armed. `step` runs on every pass of the event loop; arming a timeout on each
+/// pass made every wake-up arm another, so pending timeouts piled up and FLTK's
+/// sorted insert and expiry walk took most of a core on their own.
+fn wake_after(delay: Duration) {
+    let at = Instant::now() + delay;
+    if NEXT_WAKE.with(|next| next.get()).is_some_and(|next| next <= at) {
+        return;
+    }
+    NEXT_WAKE.with(|next| next.set(Some(at)));
+    fltk::app::add_timeout3(delay.as_secs_f64(), move |_| {
+        NEXT_WAKE.with(|next| {
+            if next.get() == Some(at) {
+                next.set(None);
+            }
+        });
+        wake();
+    });
+}
+
 impl Driver {
     pub(crate) fn new(options: Options) -> Self {
         let plan = plan(options.panes);
@@ -480,15 +505,15 @@ impl Driver {
             if panes == self.launched {
                 let slot = self.plan[self.launched];
                 self.launched += 1;
-                fltk::app::add_timeout3(0.05, |_| wake());
+                wake_after(Duration::from_millis(50));
                 return Step::Launch(slot);
             }
-            fltk::app::add_timeout3(0.05, |_| wake());
+            wake_after(Duration::from_millis(50));
             return Step::Wait;
         }
         let ready = *self.ready_at.get_or_insert_with(|| now + WARMUP);
         if now < ready {
-            fltk::app::add_timeout3(ready.duration_since(now).as_secs_f64() + 0.01, |_| wake());
+            wake_after(ready.duration_since(now) + Duration::from_millis(10));
             return Step::Wait;
         }
         if self.end_at.is_none() {
@@ -506,7 +531,7 @@ impl Driver {
         let Some(period) = self.period() else {
             return Step::Wait;
         };
-        fltk::app::add_timeout3(period.as_secs_f64(), |_| wake());
+        wake_after(period);
         if self.options.scenario == "memory" {
             let since = now.duration_since(ready).as_secs_f64();
             let t = self.options.seconds;
