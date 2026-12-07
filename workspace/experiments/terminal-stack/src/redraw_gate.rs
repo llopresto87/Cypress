@@ -6,7 +6,8 @@
 //! The gate lets the first change after a quiet moment paint at once (typing
 //! echo and prompts keep their latency) and holds later output-driven repaints
 //! to one per interval per pane, with a single trailing repaint so the last
-//! frame is never lost. Parsing is not delayed: the terminal state is always
+//! frame is never lost. The interval is 16 ms, or twice what painting the pane
+//! has been costing when that is longer (`note_paint`). Parsing is not delayed: the terminal state is always
 //! current, only the number of paints changes. Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
 
@@ -18,6 +19,34 @@ use std::{
 
 /// 60 frames per second at most, per pane.
 pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_millis(16);
+
+/// The longest a held repaint waits, whatever painting costs.
+const LONGEST_INTERVAL: Duration = Duration::from_millis(100);
+
+thread_local! {
+    /// What a paint of each pane has been costing (a moving average).
+    static PAINT_COST: std::cell::RefCell<HashMap<ConsoleId, Duration>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// A paint of `id` took `took`. The gate keeps a pane's output-driven
+/// repaints at least twice that far apart, so painting never takes more than
+/// half of the UI thread (input, parsing and the other panes keep the rest),
+/// and a pane that paints slowly, a full-screen program on a slow board, is
+/// held below the display rate instead of piling frames onto a compositor
+/// that has not shown the last one: on Wayland a frame drawn while the
+/// previous one is still pending is committed as a whole-window copy.
+pub(crate) fn note_paint(id: ConsoleId, took: Duration) {
+    PAINT_COST.with(|cost| {
+        let mut cost = cost.borrow_mut();
+        let average = cost.get(&id).map_or(took, |old| (*old * 7 + took * 3) / 10);
+        cost.insert(id, average);
+    });
+}
+
+fn paint_cost(id: ConsoleId) -> Duration {
+    PAINT_COST.with(|cost| cost.borrow().get(&id).copied().unwrap_or_default())
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Verdict {
@@ -50,12 +79,19 @@ impl RedrawGate {
         }
     }
 
+    /// The interval for `id`: the configured one, or twice what painting the
+    /// pane costs when that is longer (see `note_paint`).
+    fn interval_for(&self, id: ConsoleId) -> Duration {
+        self.interval.max((paint_cost(id) * 2).min(LONGEST_INTERVAL))
+    }
+
     /// An output-driven change to `id`'s pane at `now`.
     pub(crate) fn request(&mut self, id: ConsoleId, now: Instant) -> Verdict {
+        let interval = self.interval_for(id);
         match self.last.get(&id) {
-            Some(&last) if now.saturating_duration_since(last) < self.interval => {
+            Some(&last) if now.saturating_duration_since(last) < interval => {
                 self.pending.insert(id, ());
-                Verdict::Later(self.interval - now.saturating_duration_since(last))
+                Verdict::Later(interval - now.saturating_duration_since(last))
             }
             _ => {
                 self.last.insert(id, now);
@@ -79,10 +115,11 @@ impl RedrawGate {
         for &id in self.pending.keys() {
             let last = self.last.get(&id).copied().unwrap_or(now);
             let elapsed = now.saturating_duration_since(last);
-            if elapsed >= self.interval {
+            let interval = self.interval_for(id);
+            if elapsed >= interval {
                 due.push(id);
             } else {
-                let remaining = self.interval - elapsed;
+                let remaining = interval - elapsed;
                 wait = Some(wait.map_or(remaining, |w| w.min(remaining)));
             }
         }
@@ -96,6 +133,7 @@ impl RedrawGate {
     pub(crate) fn forget(&mut self, id: ConsoleId) {
         self.last.remove(&id);
         self.pending.remove(&id);
+        PAINT_COST.with(|cost| cost.borrow_mut().remove(&id));
     }
 }
 
@@ -145,6 +183,28 @@ mod tests {
         ));
         gate.forget(id);
         assert_eq!(gate.request(id, t0 + Duration::from_millis(113)), Verdict::Now);
+    }
+
+    #[test]
+    fn a_pane_that_paints_slowly_is_held_to_twice_its_paint_time() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        note_paint(id, Duration::from_millis(20));
+        let t0 = Instant::now();
+        assert_eq!(gate.request(id, t0), Verdict::Now);
+        assert_eq!(
+            gate.request(id, t0 + Duration::from_millis(20)),
+            Verdict::Later(Duration::from_millis(20))
+        );
+        assert!(gate.due(t0 + Duration::from_millis(30)).0.is_empty());
+        assert_eq!(gate.due(t0 + Duration::from_millis(40)).0, vec![id]);
+        // However slow, never more than the longest interval.
+        note_paint(id, Duration::from_secs(5));
+        note_paint(id, Duration::from_secs(5));
+        assert_eq!(gate.interval_for(id), LONGEST_INTERVAL);
+        gate.forget(id);
+        assert_eq!(gate.interval_for(id), Duration::from_millis(16));
     }
 
     #[test]

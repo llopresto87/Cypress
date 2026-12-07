@@ -10,6 +10,7 @@ mod document_links;
 mod document_search;
 mod fsid;
 mod dynamic_panes;
+mod grid_damage;
 mod hit_test;
 mod icons;
 #[cfg(feature = "plant-link-check")]
@@ -1718,6 +1719,8 @@ struct Session {
     terminal_config: Config,
     terminal_revision: u64,
     cursor_blink: render::CursorBlink,
+    /// What the pane grid showed when last painted, for repainting by row.
+    grid_memo: std::cell::RefCell<grid_damage::GridMemo>,
     focus_negotiation: Arc<terminal_focus::Negotiation>,
     term: Term<EventSink>,
     parser: Processor,
@@ -2853,6 +2856,7 @@ impl Session {
             terminal_config: config,
             terminal_revision: 0,
             cursor_blink: render::CursorBlink::default(),
+            grid_memo: std::cell::RefCell::default(),
             focus_negotiation: Arc::default(),
             parser: session_processor(),
             master: Some(pty.master),

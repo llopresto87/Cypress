@@ -407,8 +407,33 @@ pub(crate) fn grid_impl<T: EventListener>(
     links: &crate::terminal_links::Overlay<'_>,
     fast: bool,
 ) {
+    grid_rows(term, x, y, width, height, text, selected, links, fast, None);
+}
+
+/// `grid_impl` limited to the viewport rows `rows` marks (None: all of them).
+/// A limited paint first fills each of its row bands with the default
+/// background, which is what a full paint shows under the cells (the pane
+/// fill, or the changed default background over it), and then paints those
+/// rows exactly as a full paint does; the partial-repaint fixture holds the
+/// two to the same pixels.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn grid_rows<T: EventListener>(
+    term: &Term<T>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    text: crate::terminal_geometry::TextSize,
+    selected: bool,
+    links: &crate::terminal_links::Overlay<'_>,
+    fast: bool,
+    rows: Option<&[bool]>,
+) {
     let cell_width = text.cell_width();
     let cell_height = text.cell_height();
+    let paint_row = |row: i32| {
+        rows.is_none_or(|rows| usize::try_from(row).is_ok_and(|row| rows.get(row).copied().unwrap_or(false)))
+    };
     crate::terminal_palette::sync_slots();
     let palette = &crate::terminal_palette::current();
     let content = term.renderable_content();
@@ -440,7 +465,7 @@ pub(crate) fn grid_impl<T: EventListener>(
     let row_width = visible_columns * cell_width;
     let hover_row = links.hover.map(|hover| hover.line + content.display_offset as i32);
     let fast_row = |row: i32| {
-        fast && hover_row != Some(row)
+        fast && paint_row(row) && hover_row != Some(row)
             && !cursor_rect.is_some_and(|(px, py, span)| {
                 block_cursor && py == y + row * cell_height && px + span > x + row_width
             })
@@ -456,7 +481,18 @@ pub(crate) fn grid_impl<T: EventListener>(
     );
     // The PTY grid can be smaller than its pixel viewport during resize or
     // because cell dimensions do not divide it evenly.
-    if default_background != crate::theme::color(palette.background) {
+    if rows.is_some() {
+        draw::set_draw_color(default_background);
+        for row in 0..term.screen_lines() as i32 {
+            let top = y + row * cell_height;
+            if top >= y + height {
+                break;
+            }
+            if paint_row(row) {
+                draw::draw_rectf(x, top, width, cell_height);
+            }
+        }
+    } else if default_background != crate::theme::color(palette.background) {
         draw::set_draw_color(default_background);
         draw::draw_rectf(x, y, width, height);
     }
@@ -476,7 +512,7 @@ pub(crate) fn grid_impl<T: EventListener>(
         if px >= x + width || py >= y + height {
             continue;
         }
-        if fast_row(row) {
+        if fast_row(row) || !paint_row(row) {
             continue;
         }
         let in_selection = content.selection.as_ref().is_some_and(|selection| {
@@ -503,7 +539,7 @@ pub(crate) fn grid_impl<T: EventListener>(
     if let Some(hover) = links.hover {
         // Behind the glyphs, under the block cursor (which is painted next).
         let row = hover.line + content.display_offset as i32;
-        if row >= 0 {
+        if row >= 0 && paint_row(row) {
             let left = x + hover.start as i32 * cell_width;
             let top = y + row * cell_height;
             let fill = crate::terminal_links::highlight_fill(palette.background, palette.link);
@@ -518,7 +554,8 @@ pub(crate) fn grid_impl<T: EventListener>(
         }
     }
     if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| block_cursor) {
-        if !fast_row((py - y) / cell_height) {
+        let row = (py - y) / cell_height;
+        if !fast_row(row) && paint_row(row) {
             draw::set_draw_color(cursor_color);
             draw::draw_rectf(px, py, cursor_width, cell_height);
         }
@@ -545,7 +582,7 @@ pub(crate) fn grid_impl<T: EventListener>(
         if px >= x + width || py >= y + height {
             continue;
         }
-        if fast_row(row) {
+        if fast_row(row) || !paint_row(row) {
             continue;
         }
         if cell.c.is_control()
@@ -687,12 +724,14 @@ pub(crate) fn grid_impl<T: EventListener>(
             && row >= 0
             && term.grid()[Point::new(Line(hover.line), Column(hover.end))].c == ' ';
         let left = x + hover.end as i32 * cell_width;
-        if blank_after && left + cell_width <= x + width {
+        if blank_after && left + cell_width <= x + width && paint_row(row) {
             draw::set_draw_color(link_color);
             draw_external_link_mark(left, y + row * cell_height, cell_width, cell_height);
         }
     }
-    if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| !block_cursor) {
+    if let Some((px, py, cursor_width)) =
+        cursor_rect.filter(|(_, py, _)| !block_cursor && paint_row((py - y) / cell_height))
+    {
         draw::set_draw_color(cursor_color);
         match cursor.shape {
             CursorShape::Underline => draw::draw_line(
@@ -914,7 +953,7 @@ fn fast_rows<T: EventListener>(
                 });
             }
         }
-        buffer.draw(c.x, py, false);
+        buffer.draw(c.x, py);
         for overlay in overlays.drain(..) {
             match overlay {
                 RowOverlay::BoxLine {
@@ -1134,7 +1173,11 @@ pub(crate) fn offscreen_fast_paint_fixture() -> Result<(), Box<dyn std::error::E
         slow[slow.len() / 2],
         quick[quick.len() / 2]
     );
-    Ok(())
+    println!(
+        "Rows painted straight through Cairo: {}",
+        crate::render_fast::BLITS.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    crate::grid_damage::offscreen_partial_paint_fixture()
 }
 
 pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::Error>> {

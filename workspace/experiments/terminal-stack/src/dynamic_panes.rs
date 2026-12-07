@@ -33,7 +33,7 @@ pub(crate) use registration::{exec_registered, EXEC_ARG};
 use crate::{
     clipboard_copy_shortcut, clipboard_paste_shortcut, encode_terminal_key,
     pane_layout::{Axis, Close, ConsoleId, Layout, NodeId, Order, SplitId},
-    render, terminal_focus,
+    terminal_focus,
     terminal_geometry::{TerminalSize, TextSize},
     terminal_pointer::{Action as PointerAction, Input as PointerInput, Pointer},
     terminal_palette,
@@ -1238,6 +1238,48 @@ fn pane_reference_is_visible(pane: &Pane, token: &str) -> bool {
     })
 }
 
+/// The terminal grid's rectangle inside a pane frame, as the draw passes it.
+fn grid_rect(frame: &Frame) -> crate::grid_damage::GridRect {
+    (
+        frame.x() + VIEWPORT_INSET_X,
+        frame.y() + VIEWPORT_TOP,
+        (frame.w() - crate::terminal_geometry::FRAME_HORIZONTAL).max(0),
+        (frame.h() - crate::terminal_geometry::FRAME_VERTICAL).max(0),
+    )
+}
+
+/// The pane's terminal content changed: repaint the rows that differ, or the
+/// whole pane when that cannot be told (`grid_damage`).
+fn request_grid_repaint(frame: &mut Frame, session: &mut Session, attention: terminal_attention::Attention) {
+    let status = crate::grid_damage::status_key(&attention.header_status(&session.status_label()));
+    let text = session.geometry.actual.text;
+    session
+        .grid_memo
+        .get_mut()
+        .request(&mut session.term, grid_rect(frame), text, status)
+        .apply(frame);
+}
+
+/// Repaint the viewport rows of a hover that moved between references.
+fn request_hover_repaint(
+    frame: &mut Frame,
+    session: &Session,
+    before: Option<crate::hit_test::LinkSpan>,
+    after: Option<crate::hit_test::LinkSpan>,
+) {
+    let rows: Vec<i32> = [before, after]
+        .into_iter()
+        .flatten()
+        .map(|span| crate::grid_damage::GridMemo::viewport_row(&session.term, span.line))
+        .collect();
+    let text = session.geometry.actual.text;
+    session
+        .grid_memo
+        .borrow_mut()
+        .request_rows(&session.term, grid_rect(frame), text, &rows)
+        .apply(frame);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Bounds {
     x: i32,
@@ -1543,19 +1585,27 @@ fn new_pane(
             && session.exit_status.is_none();
         let status = session.status_label();
         let status = draw_attention.get().header_status(&status);
-        draw_console_header(
-            bounds,
-            &HeaderView {
-                title: &draw_title,
-                project: &draw_project.borrow().name,
-                status: &status,
-                harness: &session.harness,
-                selected: draw_focus.selected.get() == Some(id),
-                input,
-                buttons: true,
-                hover: draw_header_hover.get(),
-                pressed: draw_header_pressed.get(),
-            },
+        let project = draw_project.borrow();
+        let header = HeaderView {
+            title: &draw_title,
+            project: &project.name,
+            status: &status,
+            harness: &session.harness,
+            selected: draw_focus.selected.get() == Some(id),
+            input,
+            buttons: true,
+            hover: draw_header_hover.get(),
+            pressed: draw_header_pressed.get(),
+        };
+        let header_key = crate::grid_damage::header_key(
+            &[
+                header.title,
+                header.project,
+                header.status,
+                header.harness,
+                &format!("{:?}{:?}", header.hover, header.pressed),
+            ],
+            &[header.selected, header.input],
         );
         // Same condition as the click path: only the console whose references
         // can be opened is styled. A program that owns the mouse (a full-screen
@@ -1577,16 +1627,28 @@ fn new_pane(
         let hover = links_active
             .then(|| draw_pointer.try_borrow().ok().and_then(|p| p.link_hover()))
             .flatten();
-        render::grid_with_links(
+        // Only the rows owed a repaint when the damage is the row damage of
+        // `grid_damage`; the header and every row otherwise.
+        let later = frame.clone();
+        let started = Instant::now();
+        crate::grid_damage::paint(
+            &session.grid_memo,
+            frame.damage_type(),
+            (x, y, w, h),
             &session.term,
-            x + VIEWPORT_INSET_X,
-            y + VIEWPORT_TOP,
-            (w - crate::terminal_geometry::FRAME_HORIZONTAL).max(0),
-            (h - crate::terminal_geometry::FRAME_VERTICAL).max(0),
+            grid_rect(frame),
             session.geometry.actual.text,
             input && session.cursor_blink.visible(),
             &crate::terminal_links::Overlay { spans, hover },
+            crate::grid_damage::status_key(&status),
+            header_key,
+            || draw_console_header(bounds, &header),
+            move || {
+                let mut later = later;
+                app::add_timeout3(0.0, move |_| later.redraw());
+            },
         );
+        crate::redraw_gate::note_paint(id, started.elapsed());
         drop(cache);
         if let Some((console, revision, hit)) = draw_focus.find_hit.get() {
             if console == id && revision == session.terminal_revision {
@@ -1608,6 +1670,7 @@ fn new_pane(
     let pointer_state = event_pointer.clone();
     let pointer_session = event_session.clone();
     let pointer_focus = Rc::downgrade(&focus);
+    let pointer_attention = attention.clone();
     let route_pointer = Rc::new(move |frame: &mut Frame, input: PointerInput| {
         let Some(focus) = pointer_focus.upgrade() else {
             return;
@@ -1618,11 +1681,11 @@ fn new_pane(
         let mut session = session.borrow_mut();
         let mut pointer = pointer_state.borrow_mut();
         if input.event == Event::Leave {
-            let was_over_link = pointer.link_hover().is_some();
+            let hover = pointer.link_hover();
             pointer.leave();
             crate::terminal_links::set_shift_hint(false);
-            if was_over_link {
-                frame.redraw();
+            if hover.is_some() {
+                request_hover_repaint(frame, &session, hover, None);
             }
             // The arrow comes back only if a terminal pane set the hand.
             crate::terminal_links::update_hand_cursor(frame, false);
@@ -1664,8 +1727,8 @@ fn new_pane(
                     .map(|candidate| candidate.text)
                 });
                 let after = (pointer.link_hover(), pointer.link_pointed());
-                if after != before {
-                    frame.redraw();
+                if after.0 != before.0 {
+                    request_hover_repaint(frame, &session, before.0, after.0);
                 }
                 crate::terminal_links::set_shift_hint(pointer.link_under_tracking());
                 crate::terminal_links::update_hand_cursor(frame, after.1.is_some());
@@ -1730,7 +1793,8 @@ fn new_pane(
                 }
             }
             PointerAction::Redraw => {
-                frame.redraw();
+                // A selection or a scroll: the rows that changed.
+                request_grid_repaint(frame, &mut session, pointer_attention.get());
             }
             PointerAction::Open(_) if focus.is_plain_terminal(id) => {
                 // No plant to resolve against: say so, and search nothing.
@@ -1755,8 +1819,8 @@ fn new_pane(
         // the pointer. Redraw only when the span changes, but assert the hand on
         // every move: FLTK has one cursor per window and other widgets reset it.
         let hover_after = (pointer.link_hover(), pointer.link_pointed());
-        if hover_after != hover_before {
-            frame.redraw();
+        if hover_after.0 != hover_before.0 {
+            request_hover_repaint(frame, &session, hover_before.0, hover_after.0);
         }
         if matches!(input.event, Event::Move | Event::Enter) || hover_after != hover_before {
             crate::terminal_links::set_shift_hint(pointer.link_under_tracking());
@@ -2855,10 +2919,40 @@ fn bench_step(
             }
         }
         Step::Finish => {
-            driver.report((window.w(), window.h()));
+            let size = (window.w(), window.h());
+            driver.report(size, || repaint_check(panes, window));
             window.hide();
         }
     }
+}
+
+/// The benchmark's last word on partial repaint, in the real window: bring
+/// every pane's owed rows up to date as a held repaint would, capture the
+/// window, repaint every pane in full, capture again, and count the pixels
+/// that differ (None when the window cannot be read). Nothing is parsed in
+/// between, so any difference is a row the partial repaint left stale.
+fn repaint_check(panes: &mut HashMap<ConsoleId, Pane>, window: &mut Window) -> Option<usize> {
+    let mut capture = |window: &mut Window| {
+        app::flush();
+        window.make_current();
+        fltk::draw::capture_window(window).ok().map(|image| image.to_rgb_data())
+    };
+    for pane in panes.values_mut().filter(|pane| pane.frame.visible_r()) {
+        if let Some(session) = pane.session.clone() {
+            request_grid_repaint(&mut pane.frame, &mut session.borrow_mut(), pane.attention.get());
+        }
+    }
+    let partial = capture(window)?;
+    for pane in panes.values_mut() {
+        pane.frame.redraw();
+    }
+    let full = capture(window)?;
+    let differ = partial
+        .chunks_exact(3)
+        .zip(full.chunks_exact(3))
+        .filter(|(a, b)| a != b)
+        .count();
+    Some(differ + partial.len().abs_diff(full.len()) / 3)
 }
 
 pub(crate) fn run(
@@ -3842,7 +3936,14 @@ pub(crate) fn run(
         for id in owed {
             if let Some(pane) = panes.get_mut(&id).filter(|pane| pane.frame.visible_r()) {
                 crate::bench::redraw_requested();
-                pane.frame.redraw();
+                match pane.session.clone() {
+                    Some(session) => request_grid_repaint(
+                        &mut pane.frame,
+                        &mut session.borrow_mut(),
+                        pane.attention.get(),
+                    ),
+                    None => pane.frame.redraw(),
+                }
             }
         }
         if let Some(wait) = wait {
@@ -7802,6 +7903,10 @@ pub(crate) fn run(
                         crate::redraw_gate::Verdict::Now
                     };
                     match verdict {
+                        crate::redraw_gate::Verdict::Now if output_only => {
+                            crate::bench::redraw_requested();
+                            request_grid_repaint(&mut pane.frame, &mut session, attention);
+                        }
                         crate::redraw_gate::Verdict::Now => {
                             crate::bench::redraw_requested();
                             pane.frame.redraw();
@@ -7956,7 +8061,16 @@ pub(crate) fn run(
                         &pane.frame,
                         key_window && focus.accepts_input(id),
                     ) {
-                        pane.frame.redraw();
+                        // Only the cursor's row changes with the blink.
+                        let cursor = session.term.grid().cursor.point.line.0
+                            + session.term.grid().display_offset() as i32;
+                        let text = session.geometry.actual.text;
+                        let rect = grid_rect(&pane.frame);
+                        let repaint = session
+                            .grid_memo
+                            .borrow_mut()
+                            .request_rows(&session.term, rect, text, &[cursor]);
+                        repaint.apply(&mut pane.frame);
                     }
                     session.wake_deadline(pane.frame.visible_r())
                 })

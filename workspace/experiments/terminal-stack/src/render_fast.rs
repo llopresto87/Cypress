@@ -279,14 +279,10 @@ impl Row {
         true
     }
 
-    /// Draw the touched span, or the whole row when `whole` (a partial
-    /// repaint, where nothing under the row can be assumed).
-    pub(crate) fn draw(mut self, x: i32, y: i32, whole: bool) {
-        let (left, right) = if whole {
-            (0, self.width)
-        } else {
-            (self.touched_left, self.touched_right)
-        };
+    /// Draw the touched span; the rest of the row already shows the default
+    /// background (a full paint's pane fill, a partial paint's band fill).
+    pub(crate) fn draw(mut self, x: i32, y: i32) {
+        let (left, right) = (self.touched_left, self.touched_right);
         if left < right
             && self.height > 0
             && !blit(&mut self.buf, self.width, left, right, self.height, x, y)
@@ -374,6 +370,7 @@ mod cairo {
         pub(super) fn cairo_set_antialias(cr: *mut c_void, antialias: c_int);
         pub(super) fn cairo_rectangle(cr: *mut c_void, x: f64, y: f64, width: f64, height: f64);
         pub(super) fn cairo_fill(cr: *mut c_void);
+        pub(super) fn cairo_clip(cr: *mut c_void);
         pub(super) fn cairo_copy_clip_rectangle_list(cr: *mut c_void) -> *mut RectangleList;
         pub(super) fn cairo_rectangle_list_destroy(list: *mut RectangleList);
     }
@@ -431,6 +428,7 @@ fn blit(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32,
                 f64::from(height),
             );
             cairo::cairo_fill(cr);
+            BLITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         // Restoring drops the source pattern; finishing then detaches the
         // surface from the buffer before the buffer is reused.
@@ -446,14 +444,20 @@ fn blit(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32,
     }
 }
 
-/// The current clip as whole-pixel rectangles (x, y, w, h) in toolkit
-/// coordinates, exactly as Cairo holds it; None when it cannot say (no Cairo
-/// context, a scaled transform, or a clip that is not whole rectangles). A
-/// repaint uses it to know which rows really reached the surface.
-pub(crate) fn clip_rectangles() -> Option<Vec<(i32, i32, i32, i32)>> {
+/// The current clip inside `bound`, as whole-pixel rectangles (x, y, w, h) in
+/// toolkit coordinates, exactly as Cairo holds it; None when it cannot say (no
+/// Cairo context, a scaled transform, or a clip that is not whole rectangles).
+/// A repaint uses it to know which rows really reached the surface.
+pub(crate) fn clip_rectangles(bound: (i32, i32, i32, i32)) -> Option<Vec<(i32, i32, i32, i32)>> {
     #[cfg(target_os = "linux")]
     unsafe {
         let cr = cairo::begin()?;
+        // Intersecting with the bound first also turns "no clip at all" (a
+        // whole-window paint, which Cairo cannot list) into that rectangle.
+        let (x, y, w, h) = bound;
+        cairo::cairo_set_antialias(cr, cairo::ANTIALIAS_NONE);
+        cairo::cairo_rectangle(cr, f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+        cairo::cairo_clip(cr);
         let list = cairo::cairo_copy_clip_rectangle_list(cr);
         let mut out = None;
         if !list.is_null() && (*list).status == cairo::STATUS_SUCCESS {
@@ -484,7 +488,42 @@ pub(crate) fn clip_rectangles() -> Option<Vec<(i32, i32, i32, i32)>> {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = bound;
         None
+    }
+}
+
+/// Rows painted through `blit` so far, for the fixtures' report.
+pub(crate) static BLITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Run `paint` with the clip narrowed to the union of `rects`, as FLTK's
+/// region clip narrows a window flush; for the partial-repaint fixture.
+pub(crate) fn with_clip(rects: &[(i32, i32, i32, i32)], paint: impl FnOnce()) -> bool {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let Some(cr) = cairo::begin() else {
+            return false;
+        };
+        for &(x, y, w, h) in rects {
+            cairo::cairo_rectangle(cr, f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+        }
+        cairo::cairo_set_antialias(cr, cairo::ANTIALIAS_NONE);
+        cairo::cairo_clip(cr);
+        // Back to FLTK's own half-pixel transform for the paint itself.
+        let mut matrix = cairo::Matrix { xx: 0.0, yx: 0.0, xy: 0.0, yy: 0.0, x0: 0.0, y0: 0.0 };
+        cairo::cairo_get_matrix(cr, &mut matrix);
+        matrix.x0 += 0.5;
+        matrix.y0 += 0.5;
+        cairo::cairo_set_matrix(cr, &matrix);
+        cairo::cairo_set_antialias(cr, 0);
+        paint();
+        cairo::cairo_restore(cr);
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (rects, paint);
+        false
     }
 }
 

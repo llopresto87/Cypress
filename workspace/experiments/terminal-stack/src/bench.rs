@@ -35,6 +35,13 @@ const WARMUP: Duration = Duration::from_millis(1500);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+/// Pixels a partial repaint left different from a full one at the end of the
+/// run (see `dynamic_panes::repaint_check`); negative when not measured.
+static REPAINT_MISMATCH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+pub(crate) fn note_repaint_check(pixels: Option<usize>) {
+    REPAINT_MISMATCH.store(pixels.map_or(-1, |p| p as i64), Ordering::Relaxed);
+}
 
 pub(crate) fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -595,11 +602,14 @@ impl Driver {
     }
 
     /// Print the summary, write the JSON, evaluate budgets.
-    pub(crate) fn report(&mut self, window: (i32, i32)) {
+    /// `repaint_check` runs after the last sample, so what it allocates is not in
+    /// the memory figures.
+    pub(crate) fn report(&mut self, window: (i32, i32), repaint_check: impl FnOnce() -> Option<usize>) {
         if self.failed {
             return;
         }
         let end = snap();
+        note_repaint_check(repaint_check());
         let first = self.first.clone().unwrap_or_default();
         let wall = end
             .at
@@ -681,6 +691,7 @@ impl Driver {
             "pss_mb": round(end.pss_kb as f64 / 1024.0),
             "rss_per_pane_mb": round(rss_mb / panes),
             "ctx_switches_per_s": round(end.ctx.saturating_sub(first.ctx) as f64 / wall),
+            "repaint_mismatch_px": Some(REPAINT_MISMATCH.load(Ordering::Relaxed)).filter(|p| *p >= 0),
             "temp_c": read_number("/sys/class/thermal/thermal_zone0/temp").map(|t| round(t / 1000.0)),
             "cpu_mhz": read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
                 .map(|k| round(k / 1000.0)),
@@ -790,9 +801,15 @@ fn raw_input_probe_thread() {
     std::thread::spawn(|| {
         let mut byte = [0u8; 1];
         let mut input = std::io::stdin();
+        let mut echo = 0u8;
         while input.read(&mut byte).map(|n| n > 0).unwrap_or(false) {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(PROBE_MARK);
+            // A visible echo, as a typed key gives: the mark alone changes no
+            // cell, and a pane that repaints only changed rows would show it
+            // only with the next unrelated change, inflating the latency.
+            echo = (echo + 1) % 10;
+            let _ = write!(out, "\x1b7\x1b[1;1H{echo}\x1b8");
             let _ = out.flush();
         }
     });
