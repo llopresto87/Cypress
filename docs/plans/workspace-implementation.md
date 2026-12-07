@@ -17,8 +17,8 @@ and this is not a completed canonize or release.
   is not in this repository; obtain it from the owner if its detailed
   acceptance clauses are needed. Do not equate this record with the complete
   request.
-- Where the work lives: branch `gui_beta`, through commit `32fa479` at the time
-  of this rewrite. Its paths are `workspace/`, this record,
+- Where the work lives: branch `gui_beta`, through commit `934f5a0` at the end
+  of the 2026-12-07 session (the session baton below says what is pending). Its paths are `workspace/`, this record,
   `docs/specs/SPEC-0027-cycle-export.md`, `docs/decisions/adr-0038-*`,
   `docs/plans/grill-cycle-export.md`, `tools/cycle-export.py` and
   `.github/workflows/workspace-native.yml`. The untracked
@@ -83,6 +83,85 @@ and this is not a completed canonize or release.
   commit before rebuilding the binaries. Preserve the seed/plant boundary. Use
   disposable plants and a private HOME for any run; report inconclusive results
   honestly.
+
+### Session baton — end of the 2026-12-07 session (read this first)
+
+State at `934f5a0`: `workspace/scripts/dev.sh test` gave 651 passed, 50 ignored
+(the ignored tests need a display; run them only on a private Xvfb with
+`WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked
+`SPEC-0006` draft that is not this work's. CI was last confirmed green on all six
+jobs at `ee8785e`; the later pushes were still in the runner queue and were not
+checked. The five committed binaries under `workspace/bin/` are older than the
+source and must be rebuilt from a green CI run, with `scripts/notices.py` rerun.
+
+What changed this session, in order: the owner supplied a visual reference
+(`workspace/design/visual-reference-v2/`) and the UI was rebuilt to it in
+phases (extraction, interface theme tokens and icons, separate terminal palette,
+top bar and status bar, pane headers, left sidebar as the inspector with a rail,
+document inspector bound to its source console, Projects launcher, Settings,
+final chrome without the old toolbar and footer). After that, field testing on
+the owner's real desktop and on a Raspberry Pi 4 produced fixes for: references
+in full-screen programs (marking, plain click opens and still reaches the
+program, Shift+click opens alone, whole record paths, large specs, file names),
+two top-bar buttons (New console in the selected project, New terminal in the
+home folder with no project), a native folder chooser, a startup crash when the
+compositor reports no screen, a mismatch between a new console's opening
+size and its settled size, and the sidebar repaint bug (blank-space and repeat
+clicks wiped the panel) with the redundant section rows removed.
+
+Owner rules stated this session, in the owner's words where quoted: follow the
+visual reference and adapt the UI to it, but keep the mechanisms that work and
+reattach them instead of rewriting; where the new UI exists, delete the old UI,
+do not adapt it; never add or remove interface scaling (the app follows what the
+OS gives it); theming means changing the main palette colours only, with the
+interface theme and the terminal palette as two separate settings and no theme
+files; the sidebar page changes only when Back is clicked and stays through a
+collapse; clicking a reference in terminal output must open it ("it's the whole
+point"); accessibility is the last job and starts only on the owner's explicit
+go; read-only access to the owner's real plants for testing, with an explicit
+read-only instruction in every prompt typed into an agent program; the owner's
+real desktop is theirs, so no test window may be opened on it unless they ask.
+
+Pending, in order:
+1. Two agents were still running at handoff: the native-Wayland click
+   investigation on the Pi (the owner reported that clicking references opened
+   fewer documents after the plain-click change; the suspicion is a call such as
+   `event_is_click` that behaves differently on Wayland) and the Pi performance
+   work with a reusable stress suite (a hidden `--bench` mode, scenarios for 1, 2,
+   4, 6, 8 and 16 panes, per-second CPU and memory sampling, committed budgets).
+   If their reports are missing, redo them from this description.
+2. The owner's retest of the newest window (clicks, paths, sidebar, buttons).
+3. Linux drop-in gap: on a minimal Wayland desktop the aarch64 binary does not
+   start because `libXinerama`, `libXcursor` and `libXfixes` are loaded at start.
+   Ship those three small libraries beside the binary and let the launcher find
+   them, then update the notices.
+4. A path that soft-wraps across two terminal rows is not marked (rows are
+   scanned one at a time); joining wrapped rows is a larger recogniser change.
+5. Rebuild the committed binaries from a green CI run; rerun the Opus
+   capability audit on the final head; run `bash tests/run.sh`; then the seed
+   release pass (`docs/skills/seed-release.md`), which needs the gitignored
+   forbid list this checkout lacks and the owner's go before any tag.
+6. Leftover visual differences from the mockups: the document viewer scrollbar
+   and caption, flat panes instead of cards, the old registration form still
+   behind Browse and Open project directory, the stock Search-in dropdown.
+7. Accessibility, gated: restore the macOS nodes for the theme and text-size
+   controls that were dropped when their footer buttons were hidden, and add
+   nodes for Settings, the sidebar pages, the launcher and the registration
+   form's Browse slot; none of it has been tried with a screen reader.
+8. Not started: a Python gate speed-up (a `--changed` mode and sharding). A Rust
+   rewrite of the seed gates was measured and not recommended: the seed-only
+   tools cost well under a second and the time is in shared tools and tests.
+
+Practical lessons for whoever resumes: narrow tasks go to fresh agents, because
+a fork inherits the whole conversation and one ran out of room; give each agent
+its own private display and tell it to `unset WAYLAND_DISPLAY` and verify the
+brackets print empty before every display run (an agent that did not opened a
+test window on the owner's desktop); agents must kill their own processes by
+PID and never `pkill -f` a pattern (one did and ended the owner's window);
+spawning an agent in a worktree needs the shell to be inside a git repository;
+`/tmp` is a 32 GB in-memory filesystem that filled with per-agent build caches,
+so builds go inside each worktree's `.build`; the app refuses a preferences
+folder that is not private (mode 0700); commits carry no AI attribution lines.
 
 ### Known gaps and open items
 
@@ -3291,3 +3370,30 @@ navigation and icon rail; P5 document inspector bound to its source console, wit
 link affordance; P6 Projects launcher; P7 Settings panel; P8 narrow-width rules and the
 real-application verification sweep. Accessibility remains the last job, gated on the
 owner's explicit go; existing accessibility must not regress.
+
+### Visual redesign, field testing and platform findings — 2026-12-07 (late)
+
+Commits on `gui_beta` after the earlier entries, with the evidence each carries
+in its own message and tests: `cec0b29` (extraction, no behaviour change),
+`2b135b3` and `c6ad601` (terminal palette; interface tokens, icons, system sans,
+preferences v7), `00d6bf6` (top bar, status bar), `f65d1dd` and `a0046e1` (pane
+headers; a panic on key events fixed), `236a97c` and `957d200` (sidebar and rail;
+sidebar hosts the inspector), `7ab40c0` (Projects launcher), `c607334` and
+`0957b54` (document inspector and its polish), `1d916ac` and `1a8e962`
+(Settings), `ab6ebbf` and `a62ade6` (final chrome; widths; drill-in styling),
+`2d3065e`, `20d7c2b` and `ee8785e` (CI repair on macOS and Windows),
+`b621873`, `425c910`, `a58ed34` and `96b61e1` (references in full-screen
+programs), `3f37568` (no panic without a screen), `71814d3` (New console, New
+terminal, folder chooser), `18335b9` (opening size), `23da152` and `934f5a0`
+(sidebar repaint and persistence).
+
+Findings worth keeping: a Raspberry Pi 4 with no monitor runs a Wayland
+compositor with no output, which made the window-size code panic until it was
+made to ignore an implausible work area; a headless second compositor gives a
+virtual 1920×1080 screen for tests; the Linux aarch64 build is 31 MB resident
+and about 2.4 % CPU idle there; a reviewer audit by capability found three real
+losses (starting a stopped console, keyboard access to the pane menu and
+Settings, keyboard entry to the sidebar) that were fixed; the app's click
+handling was verified only on X11 until the Wayland investigation above.
+Limits: nothing was verified on a real HDMI display, with a screen reader, on a
+Windows or macOS desktop, or with the native folder chooser on a real desktop.
