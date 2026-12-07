@@ -160,9 +160,10 @@ pub fn update_hand_cursor(frame: &impl fltk::prelude::WidgetExt, over_reference:
 }
 
 /// What the status bar says while the pointer is on a marked reference in a
-/// program that owns the mouse: a plain click is the program's, so the
-/// gesture that opens the reference has to be discoverable.
-pub const SHIFT_CLICK_HINT: &str = "Shift+click to open";
+/// program that owns the mouse: a plain click opens it and is also the
+/// program's; Shift+click opens it alone.
+pub const SHIFT_CLICK_HINT: &str =
+    "Click to open \u{b7} Shift+click opens without sending the click to the program";
 
 thread_local! {
     static SHIFT_HINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -543,7 +544,7 @@ mod tests {
         assert!(shift_hint_active());
         set_shift_hint(false);
         assert!(!shift_hint_active());
-        assert_eq!(SHIFT_CLICK_HINT, "Shift+click to open");
+        assert!(SHIFT_CLICK_HINT.starts_with("Click to open"));
     }
 
     #[test]

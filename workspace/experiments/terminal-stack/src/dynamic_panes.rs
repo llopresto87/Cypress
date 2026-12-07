@@ -1554,7 +1554,7 @@ fn new_pane(
         // Same condition as the click path: only the console whose references
         // can be opened is styled. A program that owns the mouse (a full-screen
         // TUI) is styled too: the mark says "this is a reference"; opening it
-        // there is the explicit Shift+click, so the program keeps its clicks.
+        // there a plain click opens it and is also the program's.
         let links_active = links_enabled && draw_focus.links_enabled_for(id);
         let mut cache = link_cache.borrow_mut();
         let spans: &[crate::hit_test::LinkSpan] = if links_active {
@@ -1661,7 +1661,7 @@ fn new_pane(
                 if after != before {
                     frame.redraw();
                 }
-                crate::terminal_links::set_shift_hint(pointer.link_needs_shift());
+                crate::terminal_links::set_shift_hint(pointer.link_under_tracking());
                 crate::terminal_links::update_hand_cursor(frame, after.1.is_some());
             }
             return;
@@ -1697,7 +1697,18 @@ fn new_pane(
                     })
             },
         );
-        let opened = matches!(action, PointerAction::Open(_));
+        let opened = action.opens_reference();
+        // A plain click on a reference under mouse tracking also goes to the
+        // program: send its release, then open as a plain `Open` would.
+        let action = match action {
+            PointerAction::ReleaseOpen(bytes, token) => {
+                if session.write_mouse_release(&bytes) {
+                    frame.redraw();
+                }
+                PointerAction::Open(token)
+            }
+            other => other,
+        };
         match action {
             PointerAction::Report(bytes) => {
                 if session.write_mouse_report(&bytes).is_err() {
@@ -1742,7 +1753,7 @@ fn new_pane(
             frame.redraw();
         }
         if matches!(input.event, Event::Move | Event::Enter) || hover_after != hover_before {
-            crate::terminal_links::set_shift_hint(pointer.link_needs_shift());
+            crate::terminal_links::set_shift_hint(pointer.link_under_tracking());
             crate::terminal_links::update_hand_cursor(frame, hover_after.1.is_some());
         }
         // A plain click in the terminal (no reference opened, no selection) is

@@ -93,6 +93,16 @@ set, the chooser returns that folder without opening a window (an empty value is
 cancel). It exists to drive the application on a display with no desktop portal.
 The native chooser itself has been exercised on no real desktop yet.
 
+## Clicking a reference in a terminal
+
+A recognised reference (ADR-0024, SPEC-0012, ...) opens in the document inspector
+on a plain click, in every terminal. While a full-screen program has mouse
+tracking on, the same plain click (press and release without dragging) also goes
+to the program as its normal mouse report, so a click on such text may act in both;
+Shift+click opens the reference alone and sends nothing to the program. Drags, clicks
+off a reference, the wheel and the right and middle buttons are the program's
+alone. The status bar says so while the pointer is on a reference under tracking.
+
 ## Third-party notices for the committed binaries
 
 `workspace/scripts/notices.py` writes `bin/<os>-<cpu>/NOTICES.md` for each

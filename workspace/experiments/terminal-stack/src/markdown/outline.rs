@@ -54,6 +54,7 @@ impl Builder {
     fn start(&mut self, outline: &mut Outline, kind: Kind, level: u8, byte: usize, prefix: &str) {
         if outline.entries.len() >= MAX_ENTRIES {
             outline.incomplete = true;
+            outline.entries_clipped = true;
             return;
         }
         self.row = Some(Entry {

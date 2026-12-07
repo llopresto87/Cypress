@@ -248,7 +248,9 @@ fn load_source_with_layout(
 fn authored_owner_offset(source: &LoadedSource, token: &str) -> Result<Option<u64>, &'static str> {
     use crate::authored_outline::Kind;
     let outline = &source.formatted.outline;
-    if source.raw_limited || source.limited || source.page.is_some() || outline.incomplete {
+    // `limited` already covers a clipped or lossy read and a render cut short;
+    // a clipped filter string on a long table row does not hide any heading.
+    if source.raw_limited || source.limited || source.page.is_some() || outline.entries_clipped {
         return Err("The authored title inspection was incomplete. Choose a candidate source.");
     }
     let mut titles = outline.entries.iter().filter(|entry| {
@@ -2732,6 +2734,69 @@ mod tests {
         fs::write(root.join(&path), "changed").unwrap();
         assert!(load_source(&plant, hit, &cancel).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_long_table_row_does_not_stop_the_owner_from_opening() {
+        let root = std::env::temp_dir().join(format!("cypress-link-longrow-{}", std::process::id()));
+        fs::create_dir_all(root.join(".cypress")).unwrap();
+        fs::create_dir_all(root.join("docs/graph/specs")).unwrap();
+        fs::write(root.join(".cypress/seed.json"), br#"{"seed":"cypress"}"#).unwrap();
+        let cell = "word ".repeat(400);
+        let text = format!("# SPEC-0007 \u{2014} Long\n\n| a | b |\n|---|---|\n| {cell} | x |\n");
+        fs::write(root.join("docs/graph/specs/SPEC-0007-long.md"), text).unwrap();
+        let plant = plant::Plant::open(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let Completed::Search(lookup) =
+            lookup_legacy_reference(&plant, "SPEC-0007", Some(90), true, &cancel).unwrap()
+        else {
+            panic!("expected lookup")
+        };
+        assert!(lookup.primary.is_some(), "{:?}", lookup.owner_notice);
+        assert!(lookup.source.is_some_and(|source| source.is_ok()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Read-only: resolves a real plant's references through the production
+    /// lookup. Opt in with the plant path in CYPRESS_REAL_PLANT.
+    #[test]
+    #[ignore = "reads a real plant: set CYPRESS_REAL_PLANT"]
+    fn a_real_plants_references_resolve_to_their_owning_files() {
+        let Some(root) = std::env::var_os("CYPRESS_REAL_PLANT") else {
+            return;
+        };
+        let plant = plant::Plant::open(std::path::Path::new(&root)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let expect = [
+            ("SPEC-0007", Some("specs/SPEC-0007-prompt-token-estimate-accuracy.md")),
+            ("SPEC-0040", Some("specs/SPEC-0040-qwen4-snapshot-buffer-growth.md")),
+            ("SPEC-0034", Some("specs/SPEC-0034-qwen4-synthetic-identity-bridge.md")),
+            ("ADR-0001", Some("decisions/adr-0001-target-architecture.md")),
+            ("ADR-0002", Some("decisions/adr-0002-q4-native-mtp-training.md")),
+            ("ADR-001", None),
+        ];
+        for (token, file) in expect {
+            let Completed::Search(lookup) =
+                lookup_legacy_reference(&plant, token, Some(90), true, &cancel).unwrap()
+            else {
+                panic!("expected lookup")
+            };
+            let primary = lookup.primary.map(|i| lookup.results.hits[i].path.clone());
+            eprintln!(
+                "{token}: primary={primary:?} source_ok={:?} hits={} notice={:?}",
+                lookup.source.as_ref().map(|s| s.is_ok()),
+                lookup.results.hits.len(),
+                lookup.owner_notice
+            );
+            match file {
+                Some(file) => {
+                    let primary = primary.unwrap_or_else(|| panic!("{token} did not resolve"));
+                    assert!(primary.ends_with(file), "{token} -> {primary:?}");
+                    assert!(lookup.source.is_some_and(|s| s.is_ok()), "{token} did not load");
+                }
+                None => assert!(primary.is_none() && lookup.source.is_none(), "{token}"),
+            }
+        }
     }
 
     #[test]

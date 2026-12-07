@@ -4992,6 +4992,13 @@ fn fixed_terminal_fixture(
                         }
                     }
                     terminal_pointer::Action::None => {}
+                    terminal_pointer::Action::ReleaseOpen(bytes, _) => {
+                        // The legacy fixture does not open a reference under
+                        // mouse tracking: only the program's release.
+                        if session.write_mouse_release(&bytes) {
+                            f.redraw();
+                        }
+                    }
                     terminal_pointer::Action::Open(_candidate) => {
                         drop(pointer);
                         drop(sessions);

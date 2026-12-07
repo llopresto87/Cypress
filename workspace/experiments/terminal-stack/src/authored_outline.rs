@@ -19,4 +19,8 @@ pub(crate) struct Entry {
 pub(crate) struct Outline {
     pub(crate) entries: Vec<Entry>,
     pub(crate) incomplete: bool,
+    /// Entries were dropped at the entry cap, so the list of headings itself
+    /// is short. A clipped filter string (a very long table row) sets only
+    /// `incomplete`: every heading is still listed.
+    pub(crate) entries_clipped: bool,
 }

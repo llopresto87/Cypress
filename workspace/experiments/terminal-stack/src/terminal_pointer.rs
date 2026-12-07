@@ -26,9 +26,10 @@ pub struct Pointer {
     /// Display state only: it never feeds a click, which is decided again from
     /// the grid at press and release.
     link_hover: Option<crate::hit_test::LinkSpan>,
-    /// The program owns the mouse and Shift is not held: the reference under
-    /// the pointer is marked and can be opened, but only by Shift+click.
-    link_needs_shift: bool,
+    /// The program owns the mouse: a click on the reference under the pointer
+    /// opens it and is also the program's, and Shift+click opens it alone. The
+    /// status bar says so.
+    link_under_tracking: bool,
 }
 
 enum Gesture {
@@ -39,6 +40,9 @@ enum Gesture {
         mode: TermMode,
         last: Point,
         modifiers: Modifiers,
+        /// The press was a plain left click on a reference (its own `link`
+        /// press is armed): the release may open it besides reporting.
+        on_link: bool,
     },
 }
 
@@ -48,7 +52,18 @@ pub enum Action {
     Redraw,
     Report(Vec<u8>),
     Release(Vec<u8>),
+    /// A plain click on a reference while the program owns the mouse: the
+    /// release report goes to the program and the reference opens as well.
+    ReleaseOpen(Vec<u8>, String),
     Open(String),
+}
+
+impl Action {
+    /// The gesture opens a reference. The click is then the reference's, so it
+    /// must not also hide the document inspector it just opened or revealed.
+    pub(crate) fn opens_reference(&self) -> bool {
+        matches!(self, Action::Open(_) | Action::ReleaseOpen(..))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -79,33 +94,27 @@ impl Pointer {
         self.link_hover = None;
     }
 
-    /// The reference to highlight under the pointer, if any.
-    /// While a program owns the mouse the highlight waits for Shift, the
-    /// gesture that would open the reference.
+    /// The reference to highlight under the pointer, if any. A plain click
+    /// opens it in every terminal, so the highlight is the same everywhere.
     pub fn link_hover(&self) -> Option<crate::hit_test::LinkSpan> {
-        self.link_hover.filter(|_| !self.link_needs_shift)
+        self.link_hover
     }
 
-    /// The recognized reference under the pointer whether or not a click would
-    /// open it right now: the hand cursor and the Shift+click hint follow it.
+    /// The recognized reference under the pointer: the hand cursor follows it.
     pub fn link_pointed(&self) -> Option<crate::hit_test::LinkSpan> {
         self.link_hover
     }
 
-    /// The pointer is on a reference that only Shift+click opens, because the
-    /// running program has mouse tracking on.
-    pub fn link_needs_shift(&self) -> bool {
-        self.link_hover.is_some() && self.link_needs_shift
+    /// The pointer is on a reference while the running program has mouse
+    /// tracking on: the status bar explains that the click also reaches the
+    /// program and that Shift+click does not.
+    pub fn link_under_tracking(&self) -> bool {
+        self.link_hover.is_some() && self.link_under_tracking
     }
 
-    fn set_link_hover(
-        &mut self,
-        hover: Option<crate::hit_test::LinkSpan>,
-        reporting: bool,
-        shift_only: bool,
-    ) {
+    fn set_link_hover(&mut self, hover: Option<crate::hit_test::LinkSpan>, reporting: bool) {
         self.link_hover = hover;
-        self.link_needs_shift = reporting && !shift_only;
+        self.link_under_tracking = reporting;
     }
 
     pub fn release_on_focus_loss<T>(&mut self, term: &Term<T>) -> Option<Vec<u8>> {
@@ -116,6 +125,7 @@ impl Pointer {
             mode,
             last,
             modifiers,
+            ..
         }) = gesture
         else {
             return None;
@@ -233,14 +243,9 @@ impl Pointer {
             return;
         }
         let reporting = !input.local_only && mouse_mode(term).intersects(TermMode::MOUSE_MODE);
-        let shift_only = input.modifiers
-            == Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            };
         let position = viewport.position(term, input.x, input.y);
         let hover = link_under(term, position, reporting, &identifier);
-        self.set_link_hover(hover, reporting, shift_only);
+        self.set_link_hover(hover, reporting);
     }
 
     pub(crate) fn route<T: EventListener>(
@@ -298,11 +303,24 @@ impl Pointer {
                 if reporting && !input.modifiers.shift {
                     let action = report(MouseEvent::Press(button), position.point);
                     if matches!(action, Action::Report(_)) {
+                        // A plain left click on a reference is also an open:
+                        // arm it here, decide again at the release.
+                        let candidate = if plain_click
+                            && button == Button::Left
+                            && term.renderable_content().selection.is_none()
+                        {
+                            identifier(term, position, true)
+                        } else {
+                            None
+                        };
+                        let on_link = candidate.is_some();
+                        self.link.begin(input.x, input.y, candidate);
                         self.gesture = Some(Gesture::Terminal {
                             button,
                             mode,
                             last: position.point,
                             modifiers: input.modifiers,
+                            on_link,
                         });
                         self.hover = Some(position.point);
                     }
@@ -388,12 +406,25 @@ impl Pointer {
                         self.link.cancel();
                     }
                     Some(Gesture::Terminal {
-                        button, mode, last, ..
+                        button,
+                        mode,
+                        last,
+                        on_link,
+                        ..
                     }) => {
                         if mode != mouse_mode(term) {
+                            self.link.cancel();
                             return Action::None;
                         }
-                        return position
+                        let open = if on_link && plain_click && button == Button::Left {
+                            position
+                                .and_then(|position| identifier(term, position, true))
+                                .filter(|token| self.link.release(input.x, input.y, Some(token)))
+                        } else {
+                            None
+                        };
+                        self.link.cancel();
+                        let release = position
                             .filter(|_| viewport_matches)
                             .and_then(|position| {
                                 terminal_mouse::encode(
@@ -410,8 +441,13 @@ impl Pointer {
                                     MouseEvent::Release(button),
                                     input.modifiers,
                                 )
-                            })
-                            .map_or(Action::None, Action::Release);
+                            });
+                        return match (release, open) {
+                            (Some(bytes), Some(token)) => Action::ReleaseOpen(bytes, token),
+                            (Some(bytes), None) => Action::Release(bytes),
+                            (None, Some(token)) => Action::Open(token),
+                            (None, None) => Action::None,
+                        };
                     }
                     _ => {}
                 }
@@ -425,7 +461,7 @@ impl Pointer {
                 // show at once. It is display state; the click is decided
                 // again at press and release.
                 let hover = link_under(term, position, reporting, &identifier);
-                self.set_link_hover(hover, reporting, shift_only);
+                self.set_link_hover(hover, reporting);
                 if point == self.hover {
                     return Action::None;
                 }
@@ -758,24 +794,23 @@ mod tests {
     }
 
     #[test]
-    fn hover_only_leaves_a_program_that_owns_the_mouse_alone_unless_shift_is_held() {
+    fn hover_only_marks_a_reference_under_a_program_that_owns_the_mouse() {
         let (mut term, mut pointer) = screen_with_reference();
         let mut parser: Processor = Processor::new();
         parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
         hover(&mut pointer, &term, pointer_event(Event::Move, 109, 202));
-        assert!(pointer.link_hover().is_none());
-        hover(
-            &mut pointer,
-            &term,
-            with_modifiers(pointer_event(Event::Move, 109, 202), true),
-        );
         assert!(pointer.link_hover().is_some());
+        assert!(pointer.link_under_tracking());
     }
 
     #[test]
     fn hover_only_never_disturbs_a_press_in_progress() {
         let (mut term, mut pointer) = screen_with_reference();
-        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Push, 109, 202),
+        );
         assert!(pointer.gesture.is_some());
         hover(&mut pointer, &term, pointer_event(Event::Move, 109, 202));
         // The gesture is still the pane's own and no hover is shown during it.
@@ -784,32 +819,15 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_owns_the_mouse_shows_no_hover_without_shift() {
+    fn a_program_that_owns_the_mouse_has_its_reference_highlighted_pointed_and_hinted() {
+        // A plain click opens it, so it is marked exactly as in a plain shell,
+        // and the hint says the click also reaches the program.
         let (mut term, mut pointer) = screen_with_reference();
         let mut parser: Processor = Processor::new();
-        parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
-        route(
-            &mut pointer,
+        parser.advance(
             &mut term,
-            pointer_event(Event::Move, 109, 202),
+            b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[H ADR-034 ",
         );
-        assert!(pointer.link_hover().is_none());
-        // Shift is the deliberate gesture: the reference is marked.
-        route(
-            &mut pointer,
-            &mut term,
-            with_modifiers(pointer_event(Event::Move, 109, 202), true),
-        );
-        assert!(pointer.link_hover().is_some());
-    }
-
-    #[test]
-    fn a_program_that_owns_the_mouse_still_has_its_reference_pointed_at_with_a_hint() {
-        // Marked, hand cursor, hint: but the highlight and the open wait for
-        // Shift, and the plain click stays the program's.
-        let (mut term, mut pointer) = screen_with_reference();
-        let mut parser: Processor = Processor::new();
-        parser.advance(&mut term, b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[H ADR-034 ");
         for hover_only in [false, true] {
             pointer.leave();
             let plain = pointer_event(Event::Move, 109, 202);
@@ -820,8 +838,8 @@ mod tests {
             }
             let span = pointer.link_pointed().expect("pointed at ADR-034");
             assert_eq!((span.line, span.start, span.end), (0, 1, 8));
-            assert!(pointer.link_needs_shift(), "hint: Shift+click to open");
-            assert!(pointer.link_hover().is_none(), "no highlight without Shift");
+            assert!(pointer.link_under_tracking(), "hint under tracking");
+            assert_eq!(pointer.link_hover(), pointer.link_pointed());
             // Off the reference nothing is pointed at and no hint is owed.
             let off = pointer_event(Event::Move, 400, 202);
             if hover_only {
@@ -830,16 +848,8 @@ mod tests {
                 route(&mut pointer, &mut term, off);
             }
             assert!(pointer.link_pointed().is_none());
-            assert!(!pointer.link_needs_shift());
+            assert!(!pointer.link_under_tracking());
         }
-        // With Shift held the hint is no longer needed and the highlight shows.
-        route(
-            &mut pointer,
-            &mut term,
-            with_modifiers(pointer_event(Event::Move, 109, 202), true),
-        );
-        assert!(pointer.link_hover().is_some());
-        assert!(!pointer.link_needs_shift());
     }
 
     #[test]
@@ -867,7 +877,9 @@ mod tests {
         // SPEC-0004 starts at column 19: x = 100 + 19 * 9 + 2.
         let on_part = pointer_event(Event::Move, 100 + 19 * 9 + 2, 202);
         pointer.route(&mut term, viewport, on_part, identifier);
-        let span = pointer.link_pointed().expect("the accepted part is pointed at");
+        let span = pointer
+            .link_pointed()
+            .expect("the accepted part is pointed at");
         assert_eq!((span.start, span.end), (19, 28));
         // The refused remainder after the slash is not a reference.
         let on_rest = pointer_event(Event::Move, 100 + 30 * 9 + 2, 202);
@@ -893,7 +905,7 @@ mod tests {
         );
         assert!(pointer.link_hover().is_some());
         assert!(pointer.link_pointed().is_some());
-        assert!(!pointer.link_needs_shift());
+        assert!(!pointer.link_under_tracking());
     }
 
     #[test]
@@ -917,35 +929,49 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn plain_click_belongs_to_the_program_and_shift_click_opens_the_reference() {
-        let (mut term, mut pointer) = screen_with_reference();
+    fn tracking_screen() -> (Term<VoidListener>, Pointer) {
+        let (mut term, pointer) = screen_with_reference();
         let mut parser: Processor = Processor::new();
         parser.advance(&mut term, b"\x1b[?1000h\x1b[?1006h");
-        // A plain press goes to the program as a mouse report, and its release
-        // opens nothing.
+        (term, pointer)
+    }
+
+    #[test]
+    fn plain_click_on_a_reference_under_tracking_opens_it_and_still_reaches_the_program() {
+        let (mut term, mut pointer) = tracking_screen();
+        // The press is the program's mouse report.
         assert!(matches!(
-            route(
-                &mut pointer,
-                &mut term,
-                pointer_event(Event::Push, 109, 202)
-            ),
+            route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202)),
             Action::Report(_)
         ));
-        assert!(!matches!(
-            route(
-                &mut pointer,
-                &mut term,
-                pointer_event(Event::Released, 109, 202)
-            ),
-            Action::Open(_)
+        // The release is reported too, and the reference opens as well.
+        match route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)) {
+            Action::ReleaseOpen(bytes, token) => {
+                assert!(!bytes.is_empty());
+                assert_eq!(token, "ADR-034");
+            }
+            other => panic!("expected release and open, got {other:?}"),
+        }
+        // A second click behaves the same: nothing is left armed or stuck.
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202)),
+            Action::Report(_)
         ));
-        // Shift+click is the explicit activation gesture.
-        route(
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)),
+            Action::ReleaseOpen(..)
+        ));
+    }
+
+    #[test]
+    fn shift_click_under_tracking_opens_without_telling_the_program() {
+        let (mut term, mut pointer) = tracking_screen();
+        let push = route(
             &mut pointer,
             &mut term,
             with_modifiers(pointer_event(Event::Push, 109, 202), true),
         );
+        assert!(!matches!(push, Action::Report(_)), "{push:?}");
         assert_eq!(
             route(
                 &mut pointer,
@@ -954,6 +980,106 @@ mod tests {
             ),
             Action::Open("ADR-034".into())
         );
+    }
+
+    #[test]
+    fn a_drag_that_starts_on_a_reference_reports_but_does_not_open() {
+        let (mut term, mut pointer) = tracking_screen();
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202)),
+            Action::Report(_)
+        ));
+        route(&mut pointer, &mut term, pointer_event(Event::Drag, 200, 202));
+        // Released well away from the press: only the release report.
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 200, 202)),
+            Action::Release(_)
+        ));
+        // Released back on the reference after leaving it: still a drag.
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        route(&mut pointer, &mut term, pointer_event(Event::Drag, 250, 202));
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)),
+            Action::Release(_)
+        ));
+    }
+
+    #[test]
+    fn a_click_off_a_reference_or_with_another_button_only_reports() {
+        let (mut term, mut pointer) = tracking_screen();
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Push, 400, 202)),
+            Action::Report(_)
+        ));
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 400, 202)),
+            Action::Release(_)
+        ));
+        for button in [Button::Right, Button::Middle] {
+            let mut push = pointer_event(Event::Push, 109, 202);
+            push.button = Some(button);
+            assert!(matches!(
+                route(&mut pointer, &mut term, push),
+                Action::Report(_)
+            ));
+            let mut release = pointer_event(Event::Released, 109, 202);
+            release.button = Some(button);
+            assert!(matches!(
+                route(&mut pointer, &mut term, release),
+                Action::Release(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn an_opening_click_is_never_a_hide_click_but_every_other_release_is() {
+        // The inspector-hiding preference notes a plain terminal click on
+        // release unless the click opened a reference: in a plain shell, under
+        // tracking, with Shift, so the open is not undone in the same gesture.
+        let (mut term, mut pointer) = screen_with_reference();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202))
+            .opens_reference());
+        let (mut term, mut pointer) = tracking_screen();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202))
+            .opens_reference());
+        route(&mut pointer, &mut term, with_modifiers(pointer_event(Event::Push, 109, 202), true));
+        assert!(route(
+            &mut pointer,
+            &mut term,
+            with_modifiers(pointer_event(Event::Released, 109, 202), true)
+        )
+        .opens_reference());
+        // Off a reference the release does not open, so it may hide.
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 400, 202));
+        assert!(!route(&mut pointer, &mut term, pointer_event(Event::Released, 400, 202))
+            .opens_reference());
+    }
+
+    #[test]
+    fn a_program_that_drops_mouse_tracking_mid_click_opens_nothing_and_sticks_nothing() {
+        let (mut term, mut pointer) = tracking_screen();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1000l");
+        assert!(!route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202))
+            .opens_reference());
+        // The next click is a fresh, plain-shell click on the reference.
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202))
+            .opens_reference());
+    }
+
+    #[test]
+    fn the_wheel_over_a_reference_is_unchanged_under_tracking() {
+        let (mut term, mut pointer) = tracking_screen();
+        let mut wheel = pointer_event(Event::MouseWheel, 109, 202);
+        wheel.wheel_y = 1;
+        assert!(matches!(
+            route(&mut pointer, &mut term, wheel),
+            Action::Report(_)
+        ));
     }
 
     #[test]
