@@ -615,7 +615,7 @@ impl Inspector {
         #[cfg(feature = "plant-link-check")]
         let refresh = {
             let mut button = Button::default().with_label("Refresh");
-            palette.style_button(&mut button);
+            palette.style_ghost_button(&mut button, theme::Role::Sidebar);
             button.set_tooltip("Refresh project metadata and the selected collection");
             header.fixed(&button, 68);
             button.hide();
@@ -653,9 +653,7 @@ impl Inspector {
         overview_details.hide();
 
         let mut navigation = HoldBrowser::default();
-        navigation.set_frame(FrameType::FlatBox);
-        navigation.set_color(theme::Role::Sidebar.color());
-        navigation.set_selection_color(theme::Role::Accent.color());
+        palette.style_list(&mut navigation);
         navigation.set_text_size(14);
         for (label, _) in NAVIGATION {
             navigation.add(label);
@@ -760,9 +758,11 @@ impl Inspector {
         let mut search_input = Input::default();
         search_input.set_maximum_size(512);
         palette.style_input(&mut search_input);
+        search_input.set_frame(FrameType::FlatBox);
+        search_input.set_color(theme::Role::Button.color());
         search_input.set_tooltip("Literal project search text");
         let mut search_submit = Button::default().with_label("Search");
-        palette.style_button(&mut search_submit);
+        palette.style_ghost_button(&mut search_submit, theme::Role::Sidebar);
         search_controls.fixed(&search_submit, 76);
         search_controls.end();
         search_controls.hide();
@@ -818,10 +818,8 @@ impl Inspector {
 
         let record_tooltips = Rc::new(RefCell::new(Vec::new()));
         let mut records = HoldBrowser::default();
-        records.set_frame(FrameType::FlatBox);
+        palette.style_list(&mut records);
         records.set_format_char('\u{1}');
-        records.set_color(theme::Role::Sidebar.color());
-        records.set_selection_color(theme::Role::Accent.color());
         records.set_text_size(13);
         records.hide();
         let open_pointer = send.clone();
@@ -872,16 +870,16 @@ impl Inspector {
         let mut detail_supplement = Button::default().with_label("Criteria");
         let mut contract_mappings = Button::default().with_label("Covers");
         let mut next_page = Button::default().with_label("Next");
-        palette.style_button(&mut previous_page);
-        palette.style_button(&mut graph_view);
-        palette.style_button(&mut detail_supplement);
-        palette.style_button(&mut contract_mappings);
+        palette.style_ghost_button(&mut previous_page, theme::Role::Sidebar);
+        palette.style_ghost_button(&mut graph_view, theme::Role::Sidebar);
+        palette.style_ghost_button(&mut detail_supplement, theme::Role::Sidebar);
+        palette.style_ghost_button(&mut contract_mappings, theme::Role::Sidebar);
         contract_mappings
             .set_tooltip("Inspect test-design rows that explicitly name this contract");
         contract_mappings.hide();
         detail_supplement.set_tooltip("Inspect authored acceptance criteria and test design");
         detail_supplement.hide();
-        palette.style_button(&mut next_page);
+        palette.style_ghost_button(&mut next_page, theme::Role::Sidebar);
         graph_view.hide();
         record_buttons.end();
         record_buttons.hide();
@@ -1237,12 +1235,8 @@ impl Inspector {
         if self.state.embedded {
             // No section list in the panel: the records take the room.
             if self.records.visible() {
-                let scrollbar = self.records.scrollbar_size();
-                let scrollbar = if scrollbar > 0 {
-                    scrollbar
-                } else {
-                    app::scrollbar_size()
-                };
+                // The list has no horizontal bar, so no room is kept for one.
+                let scrollbar = 0;
                 let available =
                     embedded_available_height(self.panel.h(), input_space, overview_space);
                 let record_height =
@@ -1272,12 +1266,7 @@ impl Inspector {
             self.navigation.make_visible(self.selected_line.get());
         }
         if self.records.visible() {
-            let scrollbar = self.records.scrollbar_size();
-            let scrollbar = if scrollbar > 0 {
-                scrollbar
-            } else {
-                app::scrollbar_size()
-            };
+            let scrollbar = 0;
             let record_height =
                 catalog_record_height(self.catalog.visible().len(), available - height, scrollbar);
             if self.records.h() != record_height {
@@ -3254,8 +3243,15 @@ impl Inspector {
         };
         self.records.clear();
         if section.is_some() && !rows.is_empty() {
+            // A row too long for the list keeps its start and tail around a
+            // middle ellipsis, since the list has no horizontal bar.
+            let room = (self.panel.w() - 18 - app::scrollbar_size() - 10).max(40);
+            fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
+            let fits = |text: &str| fltk::draw::measure(text, false).0 <= room;
             for path in self.catalog.visible() {
-                self.records.add(&record_name(path));
+                let name = record_name(path);
+                self.records
+                    .add(&crate::dynamic_panes::sidebar::ellipsise_middle(&name, &fits));
             }
             select_record_line(
                 &mut self.records,

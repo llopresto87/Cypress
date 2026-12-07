@@ -304,6 +304,9 @@ impl Palette {
         ] {
             app::set_color(role.color(), r, g, b);
         }
+        // Tooltips follow the chrome instead of FLTK's stock yellow.
+        fltk::misc::Tooltip::set_color(Color::from_rgb(self.header.0, self.header.1, self.header.2));
+        fltk::misc::Tooltip::set_text_color(Color::from_rgb(self.text.0, self.text.1, self.text.2));
         // The three terminal slots come from the terminal palette, which is its own
         // setting and not part of the interface palette.
         crate::terminal_palette::apply_slots();
@@ -337,6 +340,25 @@ impl Palette {
         button.set_label_color(Role::Text.color());
         button.set_label_font(UI_FONT);
         button.set_label_size(12);
+    }
+
+    /// A quiet button: it sits on the surface it is on with muted text and only
+    /// fills while pressed, like the launcher's secondary actions.
+    pub(crate) fn style_ghost_button(&self, button: &mut Button, surface: Role) {
+        self.style_button(button);
+        button.set_color(surface.color());
+        button.set_label_color(Role::Muted.color());
+    }
+
+    /// A list (a browser) in the sidebar: flat, on the sidebar surface, with the
+    /// accent fill for its selection, no horizontal scroll bar and a quiet
+    /// vertical one.
+    pub(crate) fn style_list(&self, list: &mut fltk::browser::HoldBrowser) {
+        list.set_frame(FrameType::FlatBox);
+        list.set_color(Role::Sidebar.color());
+        list.set_selection_color(Role::Accent.color());
+        list.set_has_scrollbar(fltk::browser::BrowserScrollbar::Vertical);
+        style_scrollbar(&mut list.scrollbar(), Role::Sidebar);
     }
 
     pub(crate) fn style_primary_button(&self, button: &mut Button) {
@@ -457,4 +479,13 @@ mod tests {
         assert_eq!(live.text, DARK.text);
     }
 
+}
+
+/// A scroll bar that follows the interface: a flat track on `surface` and a
+/// quiet thumb, instead of FLTK's raised stock look.
+pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role) {
+    bar.set_type(fltk::valuator::ScrollbarType::VerticalNice);
+    bar.set_frame(FrameType::FlatBox);
+    bar.set_color(surface.color());
+    bar.set_selection_color(Role::Border.color());
 }
