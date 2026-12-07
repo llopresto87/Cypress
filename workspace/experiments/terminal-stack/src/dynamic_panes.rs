@@ -2948,8 +2948,9 @@ pub(crate) fn run(
     outer.fixed(&paste_confirmation.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&find_bar.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&stop_confirmation.panel, LIFECYCLE_HEIGHT);
-    // The notice strip has no height until there is a notice (`notice_height`).
-    outer.fixed(&lifecycle, 0);
+    // The notice strip is hidden until there is a notice. (FLTK reads a fixed
+    // size of 0 as "not fixed", so it is shown and hidden, never sized to 0.)
+    outer.fixed(&lifecycle, LIFECYCLE_HEIGHT);
     // Whether the Projects launcher is open, kept current by the event loop so
     // the top-bar callback can toggle it.
     let launcher_open = Rc::new(Cell::new(false));
@@ -5864,8 +5865,10 @@ pub(crate) fn run(
             && !confirming_paste
             && !confirmation_current
             && (registered_mode || scrollback_fixture || focus.selected.get().is_some());
-        if lifecycle.visible() != show_lifecycle {
-            if show_lifecycle {
+        // The notice strip shows only while there is a notice to read.
+        let show_notice_strip = show_lifecycle && notice_height != 0;
+        if lifecycle.visible() != show_notice_strip {
+            if show_notice_strip {
                 lifecycle.show();
             } else {
                 lifecycle.hide();
@@ -6529,7 +6532,11 @@ pub(crate) fn run(
         };
         if notice_height != wanted_notice_height {
             notice_height = wanted_notice_height;
-            outer.fixed(&lifecycle, notice_height);
+            if notice_height == 0 {
+                lifecycle.hide();
+            } else if show_lifecycle {
+                lifecycle.show();
+            }
             outer.layout();
         }
         {
@@ -6807,10 +6814,8 @@ pub(crate) fn run(
                     }
                 }
                 // Return before hiding the presently focused confirmation.
-                // Native focus otherwise falls back while the menu is hidden.
+                // Native focus otherwise falls back while the panel is hidden.
                 if !choosing && !reviewing && !finding && !confirming_paste {
-                    lifecycle.show();
-                    outer.layout();
                     let current = panes
                         .get(&request.stamp.console)
                         .and_then(|pane| pane.session.as_ref());
