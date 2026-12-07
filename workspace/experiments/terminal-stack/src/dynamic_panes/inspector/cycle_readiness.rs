@@ -83,34 +83,112 @@ struct Run {
     timed_out: bool,
 }
 
-fn drain(
-    mut pipe: impl Read + Send + 'static,
-    cap: usize,
-    overflow: Arc<AtomicBool>,
-) -> thread::JoinHandle<Vec<u8>> {
+/// Output collected by a reader thread. The thread is never joined without a
+/// bound: a descendant that inherited the pipe can keep it open long after the
+/// child it was started by is gone.
+struct Drain {
+    data: Arc<Mutex<Vec<u8>>>,
+    done: Arc<AtomicBool>,
+}
+
+impl Drain {
+    /// Wait up to `grace` for the pipe to reach EOF, then take what was read.
+    /// A thread still blocked on a surviving descendant's pipe is abandoned;
+    /// it ends when that pipe closes and keeps nothing alive but its buffer.
+    fn collect(&self, grace: Duration) -> Vec<u8> {
+        let end = Instant::now() + grace;
+        while !self.done.load(Ordering::Acquire) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(2));
+        }
+        std::mem::take(&mut *self.data.lock().unwrap())
+    }
+}
+
+fn drain(mut pipe: impl Read + Send + 'static, cap: usize, overflow: Arc<AtomicBool>) -> Drain {
+    let data = Arc::new(Mutex::new(Vec::new()));
+    let done = Arc::new(AtomicBool::new(false));
+    let (sink, finished) = (data.clone(), done.clone());
     thread::spawn(move || {
-        let mut kept = Vec::new();
+        let mut total = 0usize;
         let mut chunk = [0u8; 8192];
         loop {
             match pipe.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if kept.len() + n > cap {
-                        let room = cap - kept.len();
-                        kept.extend_from_slice(&chunk[..room]);
+                    let keep = n.min(cap - total);
+                    sink.lock().unwrap().extend_from_slice(&chunk[..keep]);
+                    total += keep;
+                    if keep < n {
                         overflow.store(true, Ordering::Release);
                         break;
                     }
-                    kept.extend_from_slice(&chunk[..n]);
                 }
             }
         }
-        kept
-    })
+        finished.store(true, Ordering::Release);
+    });
+    Drain { data, done }
+}
+
+/// How long to wait for the pipes to close after the child was killed, and
+/// after it exited on its own. Both bound only the reader threads.
+const KILLED_GRACE: Duration = Duration::from_millis(250);
+const EXITED_GRACE: Duration = Duration::from_millis(500);
+
+/// Stops the child and everything it started. On Unix the child leads its own
+/// process group, so the whole group is signalled while the child is still
+/// unreaped (its pid cannot be reused yet). On Windows the child is in a
+/// kill-on-close job object.
+struct Tree {
+    #[cfg(windows)]
+    job: Option<crate::winsys::Job>,
+}
+
+impl Tree {
+    fn contain(command: &mut Command) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let _ = command;
+    }
+
+    fn adopt(child: &std::process::Child) -> Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            let job = crate::winsys::Job::kill_on_close().ok();
+            if let Some(job) = &job {
+                let _ = job.assign(child.as_raw_handle());
+            }
+            Self { job }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    fn kill(&self, child: &mut std::process::Child) {
+        #[cfg(unix)]
+        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// Run `command` with null stdin, capped output, a deadline and cancellation.
-/// A child that overruns any bound is killed and reaped before this returns.
+/// A child that overruns any bound is killed with its descendants and reaped,
+/// and the call returns within the grace periods whatever the descendants hold.
 fn run_capped(
     mut command: Command,
     stdout_cap: usize,
@@ -122,7 +200,9 @@ fn run_capped(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    Tree::contain(&mut command);
     let mut child = command.spawn()?;
+    let tree = Tree::adopt(&child);
     let overflow = Arc::new(AtomicBool::new(false));
     let out = drain(child.stdout.take().unwrap(), stdout_cap, overflow.clone());
     let err = drain(
@@ -132,26 +212,24 @@ fn run_capped(
     );
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
-    let status = loop {
+    let (status, grace) = loop {
         if let Some(status) = child.try_wait()? {
-            break Some(status);
+            break (Some(status), EXITED_GRACE);
         }
         if cancel.load(Ordering::Acquire) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = (out.join(), err.join());
+            tree.kill(&mut child);
+            let _ = (out.collect(KILLED_GRACE), err.collect(KILLED_GRACE));
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         if overflow.load(Ordering::Acquire) || Instant::now() >= deadline {
             timed_out = !overflow.load(Ordering::Acquire);
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            tree.kill(&mut child);
+            break (None, KILLED_GRACE);
         }
         thread::sleep(Duration::from_millis(5));
     };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let stdout = out.collect(grace);
+    let stderr = err.collect(grace);
     Ok(Run {
         code: status.and_then(|s| s.code()),
         stdout,
@@ -265,9 +343,13 @@ struct Workdir {
 
 impl Workdir {
     fn create() -> io::Result<Self> {
-        #[cfg(unix)]
+        // A fixed system scratch root, never the caller's TMPDIR (which may
+        // point into a registered plant). Tests use the process's own temp
+        // directory instead: the macOS build sandbox only allows that one, and
+        // no plant is involved there.
+        #[cfg(all(unix, not(test)))]
         let base = PathBuf::from(crate::SHELL_SCRATCH_BASE);
-        #[cfg(not(unix))]
+        #[cfg(any(not(unix), test))]
         let base = std::env::temp_dir();
         let mut last = io::Error::other("no private directory");
         for _ in 0..8 {
@@ -903,6 +985,64 @@ mod tests {
         .unwrap();
         assert!(run.timed_out && run.code.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_grandchild_holding_the_pipe_cannot_outlive_the_deadline() {
+        // The shell backgrounds a sleeper that inherits stdout, then waits.
+        // Killing only the shell would leave the pipe open for 30 s.
+        let started = Instant::now();
+        let run = run_capped(
+            shell("sleep 30 & printf started; wait"),
+            1024,
+            1024,
+            Duration::from_millis(300),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(run.timed_out && run.code.is_none());
+        assert_eq!(run.stdout, b"started");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descendant_outliving_a_finished_child_does_not_hold_the_caller() {
+        let started = Instant::now();
+        let run = run_capped(
+            shell("sleep 5 & printf done"),
+            1024,
+            1024,
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(run.code, Some(0));
+        assert_eq!(run.stdout, b"done");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_with_a_pipe_holding_descendant_returns_promptly() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let result = run_capped(
+            shell("sleep 30 & wait"),
+            1024,
+            1024,
+            Duration::from_secs(20),
+            &cancel,
+        );
+        stopper.join().unwrap();
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Interrupted));
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[cfg(unix)]
