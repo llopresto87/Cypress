@@ -41,13 +41,12 @@ impl Grip {
             let t = tokens();
             draw::set_draw_color(theme::color(t.sidebar));
             draw::draw_rectf(widget.x(), widget.y(), widget.w(), widget.h());
+            // The inspector's one edge: a 2 px line on the grip's left side,
+            // flush with the panel; the grip itself is only a few pixels and
+            // shows nothing of its own until the pointer is over it.
             let lit = hover || dragging;
             draw::set_draw_color(theme::color(if lit { t.accent_border } else { t.border }));
-            let x = widget.x() + widget.w() / 2;
-            draw::draw_line(x, widget.y(), x, widget.y() + widget.h());
-            if lit {
-                draw::draw_line(x + 1, widget.y(), x + 1, widget.y() + widget.h());
-            }
+            draw::draw_rectf(widget.x(), widget.y(), 2, widget.h());
         });
         widget.handle(move |widget, event| {
             let set_cursor = |resize: bool| {

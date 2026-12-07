@@ -565,7 +565,7 @@ fn load_document_with_layout(
     // In particular, a clipped final line may parse as a different destination.
     let mut formatted = if let Some(columns) = native_columns {
         let current = (complete && !lossy).then_some(path);
-        markdown::render_native(&body, target, current, columns, cancel)
+        markdown::render_native_untitled(&body, target, current, columns, cancel)
     } else if complete && !lossy {
         markdown::render_document(&body, target, path, cancel)
     } else {

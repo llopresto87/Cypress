@@ -1,3 +1,4 @@
+/// Rows per page before the reader sizes the page from its height.
 pub(super) const PAGE_SIZE: usize = 8;
 pub(super) const FILTER_BYTES: usize = 192;
 
@@ -45,6 +46,8 @@ pub(super) struct View {
     pub(super) selected: usize,
     pub(super) incomplete: bool,
     pub(super) scope: Scope,
+    /// Rows a page holds: the reader fits it to the panel's height.
+    pub(super) page_size: usize,
     rows: Vec<usize>,
 }
 
@@ -56,6 +59,7 @@ impl View {
             selected: 0,
             incomplete,
             scope: Scope::All,
+            page_size: PAGE_SIZE,
             rows,
         }
     }
@@ -90,12 +94,13 @@ impl View {
     }
 
     pub(super) fn page(&self) -> usize {
-        self.selected / PAGE_SIZE
+        self.selected / self.page_size.max(1)
     }
 
     pub(super) fn range(&self) -> std::ops::Range<usize> {
-        let start = self.page() * PAGE_SIZE;
-        start..(start + PAGE_SIZE).min(self.len())
+        let size = self.page_size.max(1);
+        let start = self.page() * size;
+        start..(start + size).min(self.len())
     }
 
     pub(super) fn move_by(&mut self, amount: isize) {
@@ -113,22 +118,63 @@ impl View {
         self.range().contains(&row).then_some(row)
     }
 
+    /// The page's rows, one per line, indented by heading level. The selected
+    /// row is marked by the display's selection fill (`selected_span`), not by a
+    /// glyph.
     pub(super) fn text(&self) -> String {
         use std::fmt::Write as _;
         let mut text = String::new();
         for index in self.range() {
             let row = self.entry(index).expect("visible outline row");
-            let marker = if index == self.selected { "›" } else { " " };
             let indent = " ".repeat(usize::from(row.level.saturating_sub(1)) * 2);
-            let _ = writeln!(text, "{marker} {indent}{}", row.label);
+            let _ = writeln!(text, "  {indent}{}", row.label);
         }
         text
+    }
+
+    /// The byte span of the selected row's line within `text()` (without its
+    /// newline), when the selected row is on the page.
+    pub(super) fn selected_span(&self) -> Option<(usize, usize)> {
+        let range = self.range();
+        if !range.contains(&self.selected) {
+            return None;
+        }
+        let text = self.text();
+        let mut start = 0;
+        for (offset, line) in text.split_inclusive('\n').enumerate() {
+            let length = line.trim_end_matches('\n').len();
+            if range.start + offset == self.selected {
+                return Some((start, start + length));
+            }
+            start += line.len();
+        }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selected_row_is_a_span_of_the_page_text_and_pages_follow_their_size() {
+        let entry = |label: &str, byte| Entry {
+            kind: Kind::Heading,
+            label: label.into(),
+            level: 1,
+            byte,
+            filter_text: None,
+        };
+        let mut view = View::new((0..7).map(|n| entry(&format!("Row {n}"), n)).collect(), false);
+        view.page_size = 3;
+        view.selected = 4;
+        assert_eq!(view.range(), 3..6);
+        let text = view.text();
+        let (start, end) = view.selected_span().unwrap();
+        assert_eq!(&text[start..end], "  Row 4");
+        view.selected = 6;
+        assert_eq!(view.range(), 6..7);
+    }
 
     #[test]
     fn oversized_outline_query_trims_to_a_utf8_boundary() {

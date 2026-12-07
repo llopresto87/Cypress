@@ -99,6 +99,30 @@ pub(crate) fn chrome_font() -> Font {
     chosen().0
 }
 
+static ITALIC: OnceLock<Font> = OnceLock::new();
+
+/// The interface sans, italic: the chrome family's own italic face when it has
+/// one, else FLTK's Helvetica italic slot (which the stock-font routing points
+/// at the same family when it can).
+pub(crate) fn chrome_italic_font() -> Font {
+    *ITALIC.get_or_init(|| {
+        let names = app::get_font_names();
+        let plain = chosen().0;
+        let Some(name) = names.get(plain.bits() as usize) else {
+            return Font::HelveticaItalic;
+        };
+        let family = split_attribute(name).map_or(name.as_str(), |(_, family)| family);
+        names
+            .iter()
+            .position(|candidate| {
+                candidate.strip_prefix(family) == Some(" Italic")
+                    || split_attribute(candidate) == Some(('I', family))
+            })
+            .filter(|_| plain != Font::Helvetica)
+            .map_or(Font::HelveticaItalic, font_at)
+    })
+}
+
 /// The interface sans, bold (the regular face when the family has no bold).
 pub(crate) fn chrome_bold_font() -> Font {
     chosen().1

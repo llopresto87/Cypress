@@ -149,7 +149,7 @@ pub(super) const DEFAULT_WIDTH: i32 = 445;
 /// The narrowest width a drag may reach.
 pub(super) const MIN_WIDTH: i32 = 320;
 /// Width of the draggable strip on the inspector's left edge.
-pub(in crate::dynamic_panes) const GRIP_WIDTH: i32 = 6;
+pub(in crate::dynamic_panes) const GRIP_WIDTH: i32 = 4;
 
 /// The widest the inspector may be for a window: half of it.
 pub(super) fn max_width(window_width: i32) -> i32 {

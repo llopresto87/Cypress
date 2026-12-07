@@ -98,6 +98,9 @@ pub(super) struct State {
     pub(super) chip: Option<String>,
     /// The plant-relative path of the open document.
     pub(super) path: Option<String>,
+    /// The reference did not resolve to a document: the chip is a warning and
+    /// there is no path to copy.
+    pub(super) missing: bool,
     /// The source console has closed (the line is drawn as a notice).
     pub(super) console_closed: bool,
     /// The large document title (frontmatter title, else first heading, else
@@ -269,6 +272,12 @@ pub(super) struct DocHeader {
     pub(super) links: Rc<RefCell<Links>>,
 }
 
+/// `base` moved `amount` of the way to `over`.
+fn mix(base: theme::Rgb, over: theme::Rgb, amount: f32) -> theme::Rgb {
+    let blend = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    (blend(base.0, over.0), blend(base.1, over.1), blend(base.2, over.2))
+}
+
 fn colour(rgb: theme::Rgb) -> Color {
     theme::color(rgb)
 }
@@ -407,7 +416,7 @@ fn paint(widget: &Widget, state: &State) {
         (Hit::Collapse, lay.collapse, Icon::InspectorToggle),
     ] {
         // Nothing to copy until a document is open.
-        if hit == Hit::Copy && state.chip.is_none() {
+        if hit == Hit::Copy && (state.chip.is_none() || state.missing) {
             continue;
         }
         let hovered = state.hover == Some(hit);
@@ -483,11 +492,25 @@ fn paint(widget: &Widget, state: &State) {
         // The open-document chip.
         if let (Some(rect), Some(close)) = (lay.chip, lay.chip_close) {
             let (rx, ry) = (x0 + rect.x, y0 + rect.y);
-            draw::set_draw_color(colour(t.accent_fill));
+            // A reference that found nothing is a warning chip, not the accent.
+            let (fill, border, mark) = if state.missing {
+                (mix(t.sidebar, t.warning, 0.14), mix(t.sidebar, t.warning, 0.55), t.warning)
+            } else {
+                (t.accent_fill, t.accent_border, t.link)
+            };
+            draw::set_draw_color(colour(fill));
             draw::draw_rounded_rectf(rx, ry, rect.w, rect.h, 6);
-            draw::set_draw_color(colour(t.accent_border));
+            draw::set_draw_color(colour(border));
             draw::draw_rounded_rect(rx, ry, rect.w, rect.h, 6);
-            icons::draw_in(Icon::Document, rx + 4, ry, 28, rect.h, ICON, t.link);
+            icons::draw_in(
+                if state.missing { Icon::Warning } else { Icon::Document },
+                rx + 4,
+                ry,
+                28,
+                rect.h,
+                ICON,
+                mark,
+            );
             draw::set_draw_color(colour(t.text_strong));
             draw::set_font(theme::fonts::chrome_bold_font(), 14);
             // A name that does not fit ends in an ellipsis, never half a letter.

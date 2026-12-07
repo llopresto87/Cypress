@@ -3926,6 +3926,8 @@ struct ReaderSurface {
 }
 const READER_MONO_SIZE: i32 = 13;
 const READER_BODY_SIZE: i32 = 15;
+/// The unused style that sets the reader's line pitch (about 25 px).
+const READER_LINE_PITCH_SIZE: i32 = 20;
 
 #[cfg(feature = "plant-link-check")]
 fn configure_reader_table_width(
@@ -3970,7 +3972,10 @@ fn reader_surface() -> ReaderSurface {
     reader_display.set_buffer(text_buffer.clone());
     // The interface's own sans font (the same one the chrome uses), one body
     // size and a heading scale as in the reference's document inspector. The
-    // style letters are the ones `markdown.rs` writes: A body, B section
+    // FLTK's text display gives every line the height of its tallest style, so
+    // the line pitch is set once here, by the last (unused) entry, to the
+    // reference's 25 px; headings differ by weight and colour and stay under it.
+    // The style letters are the ones `markdown.rs` writes: A body, B section
     // heading, C code, D muted, E bold, F italic, G link, H..K code variants,
     // L title, M sub-heading, N field label.
     let sans = theme::fonts::chrome_font();
@@ -3984,15 +3989,17 @@ fn reader_surface() -> ReaderSurface {
             entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
             entry(theme::Role::Muted.color(), sans, 13),
             entry(theme::Role::Text.color(), sans_bold, READER_BODY_SIZE),
-            entry(theme::Role::Text.color(), Font::HelveticaItalic, READER_BODY_SIZE),
+            entry(theme::Role::Text.color(), theme::fonts::chrome_italic_font(), READER_BODY_SIZE),
             entry(theme::Role::Link.color(), sans, READER_BODY_SIZE),
             entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
             entry(theme::Role::Text.color(), Font::CourierBold, READER_MONO_SIZE),
             entry(theme::Role::Link.color(), Font::Courier, READER_MONO_SIZE),
             entry(theme::Role::Text.color(), Font::CourierItalic, READER_MONO_SIZE),
-            entry(theme::Role::Text.color(), sans_bold, 20),
-            entry(theme::Role::Text.color(), sans_bold, 17),
+            entry(theme::Role::Text.color(), sans_bold, 18),
+            entry(theme::Role::Text.color(), sans_bold, 16),
             entry(theme::Role::Muted.color(), sans_bold, 13),
+            // Unused: its height is the line pitch of the whole display.
+            entry(theme::Role::Text.color(), sans, READER_LINE_PITCH_SIZE),
         ],
     );
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);

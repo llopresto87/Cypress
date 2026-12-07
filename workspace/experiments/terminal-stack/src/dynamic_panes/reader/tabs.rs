@@ -56,6 +56,8 @@ impl Tab {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hit {
     Tab(Tab),
+    /// The authored tables of the document; present only when it has some.
+    Tables,
     Search,
 }
 
@@ -63,6 +65,7 @@ impl Hit {
     fn tooltip(self) -> &'static std::ffi::CStr {
         match self {
             Hit::Tab(tab) => tab.tooltip(),
+            Hit::Tables => c"Browse the authored Markdown tables",
             Hit::Search => c"Find text in this document",
         }
     }
@@ -76,6 +79,10 @@ pub(super) struct State {
     pub(super) source_enabled: bool,
     pub(super) outline_enabled: bool,
     pub(super) search_enabled: bool,
+    /// The document has tables: the icon exists only then.
+    pub(super) tables_enabled: bool,
+    /// The tables view is showing.
+    pub(super) tables_active: bool,
     hover: Option<Hit>,
     pressed: Option<Hit>,
 }
@@ -88,6 +95,8 @@ impl Default for State {
             source_enabled: false,
             outline_enabled: false,
             search_enabled: false,
+            tables_enabled: false,
+            tables_active: false,
             hover: None,
             pressed: None,
         }
@@ -100,6 +109,7 @@ impl State {
             Hit::Tab(Tab::Rendered) => self.rendered_enabled,
             Hit::Tab(Tab::Source) => self.source_enabled,
             Hit::Tab(Tab::Outline) => self.outline_enabled,
+            Hit::Tables => self.tables_enabled,
             Hit::Search => self.search_enabled,
         }
     }
@@ -122,6 +132,7 @@ impl Rect {
 #[derive(Debug)]
 pub(super) struct Layout {
     pub(super) tabs: [(Tab, Rect); 3],
+    pub(super) tables: Rect,
     pub(super) search: Rect,
 }
 
@@ -135,7 +146,13 @@ pub(super) fn layout(width: i32, text_width: &dyn Fn(&str) -> i32) -> Layout {
         w: SEARCH,
         h: SEARCH,
     };
-    let available = (search.x - 6 - PAD).max(0);
+    // The tables icon sits left of the search icon; its place is always kept so
+    // the tabs do not move when a document has tables or not.
+    let tables = Rect {
+        x: search.x - 2 - SEARCH,
+        ..search
+    };
+    let available = (tables.x - 6 - PAD).max(0);
     let labels: Vec<i32> = Tab::ALL.iter().map(|tab| text_width(tab.label())).collect();
     let needed = |pad: i32, gap: i32| labels.iter().map(|w| w + 2 * pad).sum::<i32>() + 2 * gap;
     let (pad, gap) = [(TAB_PAD, TAB_GAP), (6, 2), (3, 0), (0, 0)]
@@ -165,13 +182,16 @@ pub(super) fn layout(width: i32, text_width: &dyn Fn(&str) -> i32) -> Layout {
         );
         x += w + gap;
     }
-    Layout { tabs, search }
+    Layout { tabs, tables, search }
 }
 
 impl Layout {
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         if self.search.contains(x, y) {
             return Some(Hit::Search);
+        }
+        if self.tables.contains(x, y) {
+            return Some(Hit::Tables);
         }
         self.tabs
             .iter()
@@ -182,6 +202,7 @@ impl Layout {
     fn rect(&self, hit: Hit) -> Rect {
         match hit {
             Hit::Search => self.search,
+            Hit::Tables => self.tables,
             Hit::Tab(tab) => self
                 .tabs
                 .iter()
@@ -356,29 +377,39 @@ fn paint(widget: &Widget, state: &State) {
             draw::draw_rectf(x0 + rect.x, y0 + h - UNDERLINE - 1, rect.w, UNDERLINE);
         }
     }
-    let search_hit = Hit::Search;
-    let enabled = state.enabled(search_hit);
-    let hovered = enabled && state.hover == Some(search_hit);
-    let (rx, ry) = (x0 + lay.search.x, y0 + lay.search.y);
-    if hovered || (enabled && state.pressed == Some(search_hit)) {
-        draw::set_draw_color(colour(t.pane_header));
-        draw::draw_rounded_rectf(rx, ry, lay.search.w, lay.search.h, 5);
+    for (hit, rect, icon) in [
+        (Hit::Tables, lay.tables, Icon::Design),
+        (Hit::Search, lay.search, Icon::Search),
+    ] {
+        let enabled = state.enabled(hit);
+        if hit == Hit::Tables && !enabled {
+            continue;
+        }
+        let active = hit == Hit::Tables && state.tables_active;
+        let hovered = enabled && state.hover == Some(hit);
+        let (rx, ry) = (x0 + rect.x, y0 + rect.y);
+        if hovered || (enabled && state.pressed == Some(hit)) || active {
+            draw::set_draw_color(colour(t.pane_header));
+            draw::draw_rounded_rectf(rx, ry, rect.w, rect.h, 5);
+        }
+        icons::draw_in(
+            icon,
+            rx,
+            ry,
+            rect.w,
+            rect.h,
+            16,
+            if !enabled {
+                t.faint
+            } else if active {
+                t.link
+            } else if hovered {
+                t.text_strong
+            } else {
+                t.muted
+            },
+        );
     }
-    icons::draw_in(
-        Icon::Search,
-        rx,
-        ry,
-        lay.search.w,
-        lay.search.h,
-        16,
-        if !enabled {
-            t.faint
-        } else if hovered {
-            t.text_strong
-        } else {
-            t.muted
-        },
-    );
     draw::set_draw_color(colour(t.border));
     draw::draw_line(x0 + PAD, y0 + h - 1, x0 + w - PAD, y0 + h - 1);
     draw::pop_clip();
@@ -395,6 +426,7 @@ mod tests {
 
     fn no_overlap(lay: &Layout, width: i32) {
         let mut rects: Vec<Rect> = lay.tabs.iter().map(|(_, r)| *r).collect();
+        rects.push(lay.tables);
         rects.push(lay.search);
         for (i, a) in rects.iter().enumerate() {
             assert!(a.x >= 0 && a.x + a.w <= width, "{a:?} outside {width}");
@@ -421,7 +453,8 @@ mod tests {
         let order: Vec<Tab> = lay.tabs.iter().map(|(tab, _)| *tab).collect();
         assert_eq!(order, [Tab::Rendered, Tab::Source, Tab::Outline]);
         assert!(lay.tabs[0].1.x < lay.tabs[1].1.x && lay.tabs[1].1.x < lay.tabs[2].1.x);
-        assert!(lay.tabs[2].1.x + lay.tabs[2].1.w <= lay.search.x);
+        assert!(lay.tabs[2].1.x + lay.tabs[2].1.w <= lay.tables.x);
+        assert!(lay.tables.x + lay.tables.w <= lay.search.x);
     }
 
     #[test]

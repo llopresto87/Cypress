@@ -192,7 +192,7 @@ pub fn render(
     target: Option<usize>,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, None, None, cancel)
+    render_with_path(source, target, None, None, false, cancel)
 }
 
 pub fn render_document(
@@ -201,7 +201,7 @@ pub fn render_document(
     current: &Path,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, Some(current), None, cancel)
+    render_with_path(source, target, Some(current), None, false, cancel)
 }
 
 /// Compute the native table budget from the minimum text widget width. FLTK's
@@ -225,7 +225,20 @@ pub(crate) fn render_native(
     columns: usize,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, current, Some(columns), cancel)
+    render_with_path(source, target, current, Some(columns), false, cancel)
+}
+
+/// `render_native` for the document inspector, whose header already shows the
+/// title: a leading level-one heading that is the document's title is left out
+/// of the formatted text (its anchor stays, at the start of the text).
+pub(crate) fn render_native_untitled(
+    source: &str,
+    target: Option<usize>,
+    current: Option<&Path>,
+    columns: usize,
+    cancel: &AtomicBool,
+) -> Result<Rendered, &'static str> {
+    render_with_path(source, target, current, Some(columns), true, cancel)
 }
 
 fn render_with_path(
@@ -233,6 +246,7 @@ fn render_with_path(
     target: Option<usize>,
     current: Option<&Path>,
     native_columns: Option<usize>,
+    skip_title: bool,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
     let options = Options::ENABLE_TABLES
@@ -258,6 +272,9 @@ fn render_with_path(
     let mut metadata = String::new();
     let mut h1_title: Option<String> = None;
     let mut first_h1: Option<String> = None;
+    // The leading title heading, when it may be left out (see `skip_title`):
+    // how many links the text had before it.
+    let mut leading_h1: Option<usize> = None;
     // Where the last heading ended: a paragraph that follows it directly takes no
     // blank line between them.
     let mut heading_end = usize::MAX;
@@ -315,6 +332,9 @@ fn render_with_path(
                     newline(&mut out, 2);
                     if level == HeadingLevel::H1 && first_h1.is_none() {
                         h1_title = Some(String::new());
+                        if skip_title && out.text.is_empty() {
+                            leading_h1 = Some(out.links.len());
+                        }
                     }
                     if current.is_some() {
                         if out.anchors.len() == MAX_ANCHORS
@@ -456,6 +476,15 @@ fn render_with_path(
                         navigation_incomplete |= !heading.index(&mut out.anchors, &mut suffixes);
                     }
                     newline(&mut out, 1);
+                    if let Some(links) = leading_h1.take() {
+                        let shown = first_h1.as_deref().filter(|title| !title.is_empty());
+                        if shown.is_some() && (out.title.is_none() || out.title.as_deref() == shown) {
+                            out.text.clear();
+                            out.styles.clear();
+                            out.links.truncate(links);
+                            out.focus = out.focus.filter(|focus| *focus <= 0);
+                        }
+                    }
                     heading_end = out.text.len();
                 }
                 TagEnd::MetadataBlock(_) => {
@@ -592,7 +621,9 @@ fn render_with_path(
                 if let Some(title) = &mut h1_title {
                     title.push_str(&text);
                 }
-                append(&mut out, &text, 'C');
+                // Inline code and identifiers read as the reference's green
+                // monospace; a code block keeps the plain text colour.
+                append(&mut out, &text, if stack.len() > 1 && style == 'C' { 'C' } else { 'J' });
             }
             Event::InlineMath(text) => {
                 if let Some(heading) = &mut heading {

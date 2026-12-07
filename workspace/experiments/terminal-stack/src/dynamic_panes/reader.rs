@@ -49,6 +49,8 @@ const COMPACT_WIDTH: i32 = 1000;
 const PANEL_MARGIN: i32 = 8;
 /// The `Read-only · Plant-relative reference` note under an open document.
 const NOTE_HEIGHT: i32 = 32;
+/// The status row's height when it has something to show.
+const STATUS_ROW: i32 = 23;
 /// The size of a widget that is present only for its state: FLTK's Flex reads 0
 /// as "flexible".
 const ABSENT: i32 = 1;
@@ -377,10 +379,14 @@ pub(super) struct Reader {
     hide_on_terminal_click: bool,
     /// The plant-relative path of the open document, for the header.
     document_path: Option<String>,
+    /// The open reference found no record (the header shows a warning chip).
+    reference_missing: bool,
     #[cfg(feature = "plant-link-check")]
     document_header: Flex,
     #[cfg(feature = "plant-link-check")]
     document_status: Flex,
+    /// The status row's height: 0 while it has neither text nor controls to show.
+    status_height: i32,
     #[cfg(feature = "plant-link-check")]
     image: crate::reader_image_view::View,
     #[cfg(feature = "plant-link-check")]
@@ -576,6 +582,8 @@ impl Reader {
             doc_tabs.links.borrow_mut().activate = Box::new(move |hit| match hit {
                 tabs::Hit::Tab(tab) => send_tab(Event::SelectTab(tab)),
                 tabs::Hit::Search => tab_find(Event::Find(find::Action::Toggle, tab_revision.get())),
+                // The tables icon is wired where the tables state is made.
+                tabs::Hit::Tables => {}
             });
         }
         let toggle_revision = find_revision.clone();
@@ -599,10 +607,28 @@ impl Reader {
             let mut button = Button::default().with_label("Tables");
             theme::outlined::style(&mut button, theme::outlined::Face::Label);
             button.set_tooltip("Browse authored Markdown tables");
-            status_row.fixed(&button, 68);
+            // The tables icon on the tab strip replaces this button on screen;
+            // it stays (zero wide) because its visibility is the "this
+            // document has tables" state and its callback the toggle.
+            status_row.fixed(&button, ABSENT);
+            button.set_label_type(fltk::enums::LabelType::None);
+            button.set_frame(FrameType::NoBox);
+            button.set_down_frame(FrameType::NoBox);
             let revision = tables_revision.clone();
             let toggle = send.clone();
             button.set_callback(move |_| toggle(Event::ToggleTables(revision.get())));
+            {
+                let mut previous = std::mem::replace(
+                    &mut doc_tabs.links.borrow_mut().activate,
+                    Box::new(|_| {}),
+                );
+                let revision = tables_revision.clone();
+                let toggle = send.clone();
+                doc_tabs.links.borrow_mut().activate = Box::new(move |hit| match hit {
+                    tabs::Hit::Tables => toggle(Event::ToggleTables(revision.get())),
+                    other => previous(other),
+                });
+            }
             let watch = watch_focus.clone();
             let close = send.clone();
             let revision = tables_revision.clone();
@@ -746,7 +772,7 @@ impl Reader {
         // and the document chip; it stays (zero high) because its buttons carry the
         // reader's state and its Escape shortcut.
         panel.fixed(&header, ABSENT);
-        panel.fixed(&status_row, 23);
+        panel.fixed(&status_row, STATUS_ROW);
         panel.fixed(&footer, 32);
         #[cfg(feature = "plant-link-check")]
         let document_history_revision = Rc::new(Cell::new(0_u64));
@@ -1109,10 +1135,12 @@ impl Reader {
             layout_dirty: false,
             hide_on_terminal_click: true,
             document_path: None,
+            reference_missing: false,
             #[cfg(feature = "plant-link-check")]
             document_header: header,
             #[cfg(feature = "plant-link-check")]
             document_status: status_row,
+            status_height: STATUS_ROW,
             #[cfg(feature = "plant-link-check")]
             image,
             #[cfg(feature = "plant-link-check")]
@@ -1440,6 +1468,31 @@ impl Reader {
                 }
             }
         }
+        if let Some(view) = &self.outline {
+            if view.page_size != self.outline_page_size() {
+                self.render_outline();
+            }
+        }
+        #[cfg(feature = "plant-link-check")]
+        {
+            // The status row takes room only while it has text or a control.
+            let controls = (1..self.document_status.children()).any(|index| {
+                self.document_status
+                    .child(index)
+                    .is_some_and(|child| child.visible() && child.w() > ABSENT)
+            });
+            let wanted = if !self.status.label().is_empty() || controls { STATUS_ROW } else { ABSENT };
+            if wanted != self.status_height && self.document_status.visible() {
+                self.status_height = wanted;
+                self.panel.fixed(&self.document_status, wanted);
+                self.panel.layout();
+            }
+            let (present, showing) = (self.tables_button.visible_r(), self.tables_visible.get());
+            self.tabs.set(|state| {
+                state.tables_enabled = present;
+                state.tables_active = showing;
+            });
+        }
         let scrollbar = self.surface.display.scrollbar_size().max(app::scrollbar_size());
         let available = self.surface.display.w() - scrollbar - 2 * TEXT_MARGIN;
         let measure = reading_measure_px();
@@ -1578,6 +1631,9 @@ impl Reader {
 
     fn clear_outline(&mut self) {
         self.outline = None;
+        self.surface
+            .display
+            .set_selection_color(theme::Role::SelectionBackground.color());
         self.outline_active.set(false);
         self.outline_filter.hide();
         self.outline_scope.hide();
@@ -1796,6 +1852,15 @@ impl Reader {
         FocusChange::Reader
     }
 
+    /// How many outline rows fill the text area: its height over the line pitch.
+    fn outline_page_size(&self) -> usize {
+        fltk::draw::set_font(theme::fonts::chrome_font(), crate::READER_LINE_PITCH_SIZE);
+        let line = fltk::draw::height().max(1);
+        usize::try_from((self.surface.display.h() - 4) / line)
+            .unwrap_or(0)
+            .clamp(outline::PAGE_SIZE.min(4), 60)
+    }
+
     fn render_outline(&mut self) {
         let Some(view) = &self.outline else { return };
         self.outline_scope.set_label(view.scope.label());
@@ -1804,7 +1869,13 @@ impl Reader {
             view.scope.label(),
             view.scope.next().label()
         ));
+        let page_size = self.outline_page_size();
+        if let Some(view) = &mut self.outline {
+            view.page_size = page_size;
+        }
+        let Some(view) = &self.outline else { return };
         let text = view.text();
+        let span = view.selected_span();
         let range = view.range();
         let count = view.len();
         let limited = if view.incomplete {
@@ -1817,6 +1888,13 @@ impl Reader {
         } else {
             &text
         });
+        if let Some((start, end)) = span.filter(|_| count > 0) {
+            // The selected row takes the list's selected-row fill.
+            self.surface
+                .display
+                .set_selection_color(theme::color(crate::theme::tokens::tokens().row_selected));
+            self.surface.text.select(start as i32, end as i32);
+        }
         self.outline_button.set_label("Document");
         self.source.set_label("Open source");
         if count == 0 {
@@ -1842,7 +1920,7 @@ impl Reader {
             "{status}\n{keys}\nLong entries are searched only within their first 1,024 UTF-8 bytes. Open Source to read the full text.\nCanonical status is unavailable in this authored view."
         ));
         self.status.set_label(&status);
-        if count > outline::PAGE_SIZE {
+        if count > page_size {
             self.section_footer.show();
             self.previous_section.set_label("Previous outline page");
             self.next_section.set_label("Next outline page");
@@ -2640,6 +2718,7 @@ impl Reader {
         });
         let compact = self.panel.h() < doc_header::COMPACT_BELOW;
         let header_width = self.doc_header.widget.w();
+        let missing = self.reference_missing;
         let resized = self.doc_header.set(|state| match fields {
             Some((source, caption, chip, path, closed, title, status_line)) => {
                 state.source = source;
@@ -2647,6 +2726,7 @@ impl Reader {
                 state.chip = Some(chip);
                 state.path = path;
                 state.console_closed = closed;
+                state.missing = missing;
                 state.title_lines = title.as_deref().map_or(1, |title| {
                     doc_header::title_line_count(title, header_width, compact)
                 });
@@ -3326,7 +3406,7 @@ impl Reader {
             Event::TextSection(delta) => {
                 if let Some(view) = &mut self.outline {
                     let page = view.page().saturating_add_signed(delta);
-                    view.selected = (page * outline::PAGE_SIZE).min(view.len().saturating_sub(1));
+                    view.selected = (page * view.page_size).min(view.len().saturating_sub(1));
                     self.render_outline();
                     let _ = self.surface.display.take_focus();
                     return FocusChange::Reader;
@@ -3473,6 +3553,12 @@ impl Reader {
         let Some(ticket) = self.active_read else {
             return;
         };
+        self.reference_missing = self.origin == binding::Origin::Terminal
+            && !self.token.is_empty()
+            && matches!(
+                binding::classify(update.status.lines().next().unwrap_or_default(), &update.text),
+                Some(binding::Failure::Missing { .. })
+            );
         self.actionable(ticket, &mut update);
         self.choosing.set(demo.can_choose());
         if demo.authored_outline().is_some() {
@@ -3658,6 +3744,7 @@ impl Reader {
     fn render_empty_state(&mut self) {
         self.shown.set(None);
         self.document_path = None;
+        self.reference_missing = false;
         if self.panel_visible() {
             self.set_heading("No document open".into());
             self.status
