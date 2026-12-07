@@ -234,7 +234,7 @@ pub(super) fn load(
     Ok(CatalogView::ready(rows, limited || truncated))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};

@@ -175,10 +175,9 @@ impl LayoutRevision {
         } else {
             // Moving to a disjoint opaque stamp keeps every outstanding
             // numeric save stale, including windows opened before exhaustion.
-            let mut random = File::open("/dev/urandom")?;
             loop {
                 let mut bytes = [0; 16];
-                random.read_exact(&mut bytes)?;
+                crate::fsid::random_bytes(&mut bytes)?;
                 let candidate = u128::from_be_bytes(bytes) | (1 << 127);
                 if candidate != self.revision {
                     break candidate;

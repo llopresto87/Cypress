@@ -267,7 +267,9 @@ fn decode_cancellable(encoded: &[u8], cancel: &AtomicBool) -> Result<Pixels, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+    #[cfg(unix)]
+    use std::os::unix::fs::DirBuilderExt;
+    use std::{fs, path::PathBuf};
 
     fn encode(width: u32, height: u32, animated: bool, data: Option<&[u8]>) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -318,6 +320,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn image_load_rechecks_source_and_asset_versions_and_obeys_plant_scope() {
         let root = std::env::temp_dir().join(format!("cypress-image-tests-{}", std::process::id()));

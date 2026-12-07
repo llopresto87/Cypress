@@ -1,4 +1,4 @@
-use std::{ffi::OsString, os::unix::ffi::OsStrExt};
+use std::ffi::OsString;
 
 const MAX_COUNT: usize = 32;
 const MAX_ARGUMENT_BYTES: usize = 4096;
@@ -26,7 +26,7 @@ pub(super) fn collect(
     let mut result = Vec::new();
     let mut bytes_remaining = MAX_ARGUMENT_BYTES;
     for argument in arguments {
-        let bytes = argument.as_os_str().as_bytes();
+        let bytes = argument.as_os_str().as_encoded_bytes();
         if result.len() == MAX_COUNT || bytes.len() > bytes_remaining {
             return Err("Use at most 32 arguments and 4,096 argument bytes total.");
         }

@@ -121,7 +121,7 @@ pub(super) fn load(plant: &Plant, record: &Record, cancel: &AtomicBool) -> io::R
     Ok(CatalogView::ready(rows, limited || truncated))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{

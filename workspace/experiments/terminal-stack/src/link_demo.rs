@@ -820,7 +820,7 @@ impl LinkDemo {
             open("CYPRESS_READONLY_PLANT_CASA")?,
             open("CYPRESS_READONLY_PLANT_QUICK")?,
         ]);
-        demo.validate_scratch_base(Path::new(crate::SHELL_SCRATCH_BASE))?;
+        demo.validate_scratch_base(&crate::shell_scratch_base())?;
         Ok(demo)
     }
 

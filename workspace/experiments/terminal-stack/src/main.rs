@@ -7,6 +7,7 @@ mod document_links;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/document_search.rs"]
 mod document_search;
+mod fsid;
 mod dynamic_panes;
 mod hit_test;
 #[cfg(feature = "plant-link-check")]
@@ -35,6 +36,7 @@ mod render;
 mod source_pages;
 mod terminal_admission;
 #[cfg(test)]
+#[cfg(unix)]
 mod terminal_apps_tests;
 mod terminal_focus;
 mod terminal_geometry;
@@ -46,6 +48,8 @@ mod terminal_paste;
 mod terminal_pointer;
 mod terminal_selection;
 mod theme;
+#[cfg(windows)]
+mod winsys;
 use alacritty_terminal::{
     event::{Event as TerminalEvent, EventListener, WindowSize},
     grid::Scroll,
@@ -63,13 +67,14 @@ use fltk::{
     text::{StyleTableEntry, TextBuffer, TextDisplay, WrapMode},
     window::Window,
 };
+#[cfg(unix)]
+use std::os::{fd::BorrowedFd, unix::net::UnixStream};
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     fs::File,
     io::{self, Read, Write},
-    os::{fd::BorrowedFd, unix::net::UnixStream},
     rc::Rc,
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -173,8 +178,17 @@ const PASTE_RETRY_NOTICE: &str =
 // a registered plant). /tmp is a symlink to /private/tmp on macOS.
 #[cfg(target_os = "macos")]
 const SHELL_SCRATCH_BASE: &str = "/private/tmp";
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const SHELL_SCRATCH_BASE: &str = "/tmp";
+
+/// The system scratch directory for disposable consoles and fixtures. Windows
+/// has no fixed path: its per-user temporary directory is used.
+fn shell_scratch_base() -> std::path::PathBuf {
+    #[cfg(unix)]
+    return std::path::PathBuf::from(SHELL_SCRATCH_BASE);
+    #[cfg(windows)]
+    return std::env::temp_dir();
+}
 
 struct ClipboardPaste<T> {
     // FLTK may dispatch several native events before the outer loop resumes.
@@ -1286,6 +1300,26 @@ impl EventSink {
     }
 }
 
+/// Windows has no descriptor polling: PTY reads and writes block on their own
+/// threads and end when the pseudoconsole closes, so a wake endpoint carries no
+/// descriptor. It keeps the Unix shape of `InputStop` and `reader_shutdown`.
+#[cfg(windows)]
+struct UnixStream;
+
+#[cfg(windows)]
+impl UnixStream {
+    fn pair() -> io::Result<(Self, Self)> {
+        Ok((Self, Self))
+    }
+}
+
+/// How a session asks its child to stop; each platform maps it natively.
+#[derive(Clone, Copy)]
+enum StopSignal {
+    Hangup,
+    Kill,
+}
+
 struct InputStop {
     endpoint: Mutex<Option<UnixStream>>,
 }
@@ -1341,10 +1375,16 @@ fn wake_terminal_output(ready: &AtomicBool) {
 }
 
 struct ChildObserver {
+    #[cfg(unix)]
     pid: Arc<Mutex<Option<rustix::process::Pid>>>,
+    #[cfg(windows)]
+    pid: Arc<Mutex<Option<u32>>>,
+    #[cfg(windows)]
+    killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     exit: Receiver<ChildExit>,
 }
 
+#[cfg(unix)]
 fn check_child_reaping_policy(handler: libc::sighandler_t, flags: libc::c_int) -> io::Result<()> {
     if handler != libc::SIG_DFL || flags & libc::SA_NOCLDWAIT != 0 {
         return Err(io::Error::other(
@@ -1354,6 +1394,7 @@ fn check_child_reaping_policy(handler: libc::sighandler_t, flags: libc::c_int) -
     Ok(())
 }
 
+#[cfg(unix)]
 fn check_child_reaping() -> io::Result<()> {
     let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
     // A null input queries the disposition without changing it.
@@ -1365,6 +1406,7 @@ fn check_child_reaping() -> io::Result<()> {
     check_child_reaping_policy(action.sa_sigaction, action.sa_flags)
 }
 
+#[cfg(unix)]
 fn signal_owned_child(
     pid: rustix::process::Pid,
     signal: rustix::process::Signal,
@@ -1391,6 +1433,7 @@ fn signal_owned_child(
     Ok(())
 }
 
+#[cfg(unix)]
 impl ChildObserver {
     fn start(
         input_stop: Arc<InputStop>,
@@ -1474,7 +1517,11 @@ impl ChildObserver {
         Ok(Self { pid, exit })
     }
 
-    fn signal(&self, signal: rustix::process::Signal) -> io::Result<()> {
+    fn signal(&self, signal: StopSignal) -> io::Result<()> {
+        let signal = match signal {
+            StopSignal::Hangup => rustix::process::Signal::HUP,
+            StopSignal::Kill => rustix::process::Signal::KILL,
+        };
         // The observer takes this lock only once it owns exit handling. In
         // that case it can finish without a signal from this caller.
         let active = match self.pid.try_lock() {
@@ -1489,19 +1536,73 @@ impl ChildObserver {
         }
         Ok(())
     }
+}
 
+#[cfg(windows)]
+impl ChildObserver {
+    fn start(
+        input_stop: Arc<InputStop>,
+        output_ready: Arc<AtomicBool>,
+        admission: Option<terminal_admission::Lease>,
+        spawn_child: impl FnOnce() -> Result<Box<dyn Child + Send + Sync>, Box<dyn std::error::Error>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        // Windows children are owned through a process handle, so a PID cannot
+        // be reused while it is held and no unreaped-wait dance is needed.
+        let mut child = spawn_child()?;
+        let process_id = child.process_id();
+        let killer = Mutex::new(child.clone_killer());
+        let pid = Arc::new(Mutex::new(process_id));
+        let observer_pid = pid.clone();
+        let (sender, exit) = mpsc::sync_channel(1);
+        let observer_admission = admission.clone();
+        let spawned = thread::Builder::new().spawn(move || {
+            let waited = child.wait();
+            input_stop.cancel();
+            let mut active = observer_pid.lock().unwrap();
+            let status = require_child_cleanup(waited, observer_admission.as_ref())
+                .map_err(|error| error.to_string());
+            *active = None;
+            drop(active);
+            drop(child);
+            drop(input_stop);
+            drop(observer_admission);
+            let _ = sender.send(status);
+            wake_terminal_output(&output_ready);
+        });
+        if let Err(error) = spawned {
+            // The child moved into the failed closure and is dropped there;
+            // kill it through the killer so nothing is left running.
+            let _ = killer.lock().unwrap().kill();
+            require_child_cleanup(Err::<(), _>(io::Error::other(error.to_string())), admission.as_ref())?;
+            unreachable!("require_child_cleanup returns Err for an Err input");
+        }
+        Ok(Self { pid, killer, exit })
+    }
+
+    fn signal(&self, signal: StopSignal) -> io::Result<()> {
+        // ConPTY has no hangup: closing the pseudoconsole is the request to
+        // stop, which the caller does by dropping the master. Kill is direct.
+        match signal {
+            StopSignal::Hangup => Ok(()),
+            StopSignal::Kill => match self.killer.lock().unwrap().kill() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            },
+        }
+    }
+}
+
+impl ChildObserver {
     fn close(
         self,
         exit_status: Option<ChildExit>,
         deadline: Instant,
         master: Option<Box<dyn MasterPty + Send>>,
     ) -> ChildExit {
-        use rustix::process::Signal;
-
         if let Some(status) = exit_status {
             return status;
         }
-        if let Err(error) = self.signal(Signal::HUP) {
+        if let Err(error) = self.signal(StopSignal::Hangup) {
             eprintln!("Terminal experiment cleanup: hangup failed: {error}");
         }
         let hangup_wait = deadline
@@ -1512,7 +1613,7 @@ impl ChildObserver {
             Err(mpsc::RecvTimeoutError::Disconnected) => Err("child observer stopped".into()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 drop(master);
-                self.signal(Signal::KILL)
+                self.signal(StopSignal::Kill)
                     .map_err(|error| format!("termination failed: {error}"))?;
                 self.exit
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -1568,6 +1669,75 @@ struct Session {
     output: Option<Receiver<Vec<u8>>>,
     geometry: ResizeState,
 }
+/// The reader and writer halves of a PTY master as this platform wants them.
+/// Unix duplicates the master descriptor itself: portable-pty's own writer
+/// sends newline/EOF when dropped, which could submit partly typed input.
+#[cfg(unix)]
+fn pty_endpoints(master: &(dyn MasterPty + Send)) -> io::Result<(File, File)> {
+    let raw_fd = master
+        .as_raw_fd()
+        .ok_or_else(|| io::Error::other("PTY has no Unix file descriptor"))?;
+    // SAFETY: the master remains alive for both immediate duplications.
+    let master_fd = unsafe { BorrowedFd::borrow_raw(raw_fd) };
+    let reader = File::from(rustix::io::fcntl_dupfd_cloexec(master_fd, 0)?);
+    let pty_writer = File::from(rustix::io::fcntl_dupfd_cloexec(master_fd, 0)?);
+    let flags = rustix::fs::fcntl_getfl(&reader)?;
+    rustix::fs::fcntl_setfl(&reader, flags | rustix::fs::OFlags::NONBLOCK)?;
+    Ok((reader, pty_writer))
+}
+
+/// Windows ConPTY endpoints are blocking pipes; their threads end when the
+/// pseudoconsole closes.
+#[cfg(windows)]
+fn pty_endpoints(
+    master: &(dyn MasterPty + Send),
+) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
+    let reader = master.try_clone_reader().map_err(io::Error::other)?;
+    let writer = master.take_writer().map_err(io::Error::other)?;
+    Ok((reader, writer))
+}
+
+#[cfg(unix)]
+fn reader_is_ready(reader: &File, stop: &UnixStream) -> io::Result<bool> {
+    wait_ready(reader, stop, rustix::event::PollFlags::IN)
+}
+
+#[cfg(windows)]
+fn reader_is_ready(_reader: &(dyn Read + Send), _stop: &UnixStream) -> io::Result<bool> {
+    // The read itself blocks; closing the master ends it.
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn is_pty_hangup(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error())
+}
+
+#[cfg(windows)]
+fn is_pty_hangup(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof
+    )
+}
+
+/// Windows: write one queued input chunk, stopping if input was cancelled.
+#[cfg(windows)]
+fn write_pty_input(
+    pty: &mut Box<dyn Write + Send>,
+    _wake: &UnixStream,
+    input_stop: &InputStop,
+    bytes: &[u8],
+) -> io::Result<bool> {
+    if input_stop.is_stopped() {
+        return Ok(false);
+    }
+    pty.write_all(bytes)?;
+    pty.flush()?;
+    Ok(true)
+}
+
+#[cfg(unix)]
 fn wait_ready(
     file: &File,
     shutdown: &UnixStream,
@@ -1588,6 +1758,7 @@ fn wait_ready(
         }
     }
 }
+#[cfg(unix)]
 fn write_pty_input(
     pty: &mut File,
     wake: &UnixStream,
@@ -1945,6 +2116,7 @@ mod terminal_limit_tests {
 #[cfg(test)]
 mod writer_tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::fd::OwnedFd;
 
     #[test]
@@ -2133,6 +2305,7 @@ mod writer_tests {
             .contains(alacritty_terminal::term::TermMode::ALT_SCREEN));
     }
 
+    #[cfg(unix)]
     #[test]
     fn shutdown_requires_waitable_child_ownership() {
         assert!(check_child_reaping_policy(libc::SIG_DFL, 0).is_ok());
@@ -2143,6 +2316,7 @@ mod writer_tests {
         assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
     }
 
+    #[cfg(unix)]
     #[test]
     #[ignore = "requires PTY access outside the macOS build sandbox"]
     fn shared_shutdown_reaps_two_children_and_leaves_the_other_pty_live() {
@@ -2222,6 +2396,7 @@ mod writer_tests {
         assert!(survivor.status_label().contains("Terminal output stopped"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn cancellation_discards_pending_write_without_draining_transport() {
         let (writer, mut peer) = UnixStream::pair().unwrap();
@@ -2296,6 +2471,7 @@ impl Session {
         Self::open_command_in(command, cwd, true, size)
     }
 
+    #[cfg(unix)]
     fn open_registered_console(
         command: CommandBuilder,
         size: TerminalSize,
@@ -2311,6 +2487,7 @@ impl Session {
         )
     }
 
+    #[cfg(unix)]
     fn registered_startup_pid(&self) -> io::Result<i32> {
         self.child
             .as_ref()
@@ -2320,6 +2497,7 @@ impl Session {
             .ok_or_else(|| io::Error::other("The console helper exited before startup"))
     }
 
+    #[cfg(unix)]
     fn verify_registered_startup(&mut self) -> io::Result<()> {
         use rustix::process::{waitid, WaitId, WaitIdOptions};
 
@@ -2355,9 +2533,34 @@ impl Session {
         }
     }
 
+    /// Windows has no descriptor-passing launch helper: the shell starts
+    /// directly in the registered folder after its identity was checked.
+    #[cfg(windows)]
+    fn open_registered_console_in(
+        command: CommandBuilder,
+        cwd: &std::path::Path,
+        size: TerminalSize,
+        admission: terminal_admission::Lease,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::open_command_with_admission(command, cwd, false, size, Some(admission))
+    }
+
+    /// Windows: a console that already exited unsuccessfully did not start.
+    #[cfg(windows)]
+    fn verify_registered_startup(&mut self) -> io::Result<()> {
+        self.observe_child_exit();
+        match &self.exit_status {
+            None => Ok(()),
+            Some(Ok(status)) if status.success() => Ok(()),
+            Some(_) => Err(io::Error::other(
+                "Startup could not be confirmed because the executable exited immediately",
+            )),
+        }
+    }
+
     fn abort_registered_startup(&self) -> io::Result<()> {
         if let Some(child) = &self.child {
-            child.signal(rustix::process::Signal::KILL)?;
+            child.signal(StopSignal::Kill)?;
         }
         Ok(())
     }
@@ -2391,21 +2594,10 @@ impl Session {
             command.env_remove("ENV");
             command.env_remove("BASH_ENV");
             command.env_remove("PROMPT_COMMAND");
+            #[cfg(unix)]
             command.env("HISTFILE", "/dev/null");
         }
-        // A portable-pty Unix writer sends newline/EOF when dropped, which can
-        // submit partially typed input. Duplicate the owned master descriptor
-        // directly instead; both duplicates share nonblocking file status.
-        let raw_fd = pty
-            .master
-            .as_raw_fd()
-            .ok_or_else(|| io::Error::other("PTY has no Unix file descriptor"))?;
-        // SAFETY: the master remains alive for both immediate duplications.
-        let master_fd = unsafe { BorrowedFd::borrow_raw(raw_fd) };
-        let mut reader = File::from(rustix::io::fcntl_dupfd_cloexec(master_fd, 0)?);
-        let mut pty_writer = File::from(rustix::io::fcntl_dupfd_cloexec(master_fd, 0)?);
-        let flags = rustix::fs::fcntl_getfl(&reader)?;
-        rustix::fs::fcntl_setfl(&reader, flags | rustix::fs::OFlags::NONBLOCK)?;
+        let (mut reader, mut pty_writer) = pty_endpoints(&*pty.master)?;
         let (reader_stop, reader_shutdown) = UnixStream::pair()?;
         let (input_stop, writer_stop) = InputStop::pair()?;
         let (writer, input) = mpsc::sync_channel::<Vec<u8>>(MAX_INPUT_CHUNKS);
@@ -2446,7 +2638,7 @@ impl Session {
         thread::Builder::new().spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
-                match wait_ready(&reader, &reader_stop, rustix::event::PollFlags::IN) {
+                match reader_is_ready(&reader, &reader_stop) {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(error) => {
@@ -2467,10 +2659,8 @@ impl Session {
                     {
                         continue
                     }
-                    // Unix PTYs commonly report EIO when their slave closes.
-                    Err(error)
-                        if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) =>
-                    {
+                    // Unix PTYs report EIO and Windows pipes BrokenPipe when the other end closes.
+                    Err(error) if is_pty_hangup(&error) => {
                         completed_eof.store(true, Ordering::Release);
                         break;
                     }
@@ -3946,6 +4136,40 @@ fi"#,
     Ok(())
 }
 
+/// Windows self-check: one disposable ConPTY console must run a command and
+/// report its output and success exit. The Unix check below also exercises
+/// signals, saturation and descriptor cleanup, which have no Windows form here.
+#[cfg(windows)]
+fn self_check() -> Result<(), Box<dyn std::error::Error>> {
+    let mut command = CommandBuilder::new("cmd.exe");
+    command.args(["/Q", "/C", "echo CYPRESS_PTY_OK"]);
+    let mut session = Session::open_command(command)?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        session.receive();
+        let seen = session.rows().join("\n").contains("CYPRESS_PTY_OK");
+        if seen && session.exit_status.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "console did not report its output and exit (output seen: {seen}, exit: {:?}, screen: {:?}, eof: {})",
+                session.exit_status.as_ref().map(|status| status.is_ok()),
+                session.rows().join("|").trim(),
+                session.reader_eof.load(Ordering::Acquire)
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !matches!(&session.exit_status, Some(Ok(status)) if status.success()) {
+        return Err("console exit was not a success".into());
+    }
+    println!("PASS: Windows ConPTY console ran a command, delivered its output and reported exit");
+    Ok(())
+}
+
+#[cfg(unix)]
 fn self_check() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
     check_paste_input()?;
@@ -4395,6 +4619,7 @@ impl StartupMode {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let first = arguments.next();
+    #[cfg(unix)]
     if first.as_deref() == Some(std::ffi::OsStr::new(dynamic_panes::EXEC_ARG)) {
         return Ok(dynamic_panes::exec_registered(arguments)?);
     }

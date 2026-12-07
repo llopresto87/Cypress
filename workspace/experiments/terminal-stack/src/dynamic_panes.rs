@@ -14,6 +14,7 @@ mod stop_terminal;
 mod terminal_attention;
 mod terminal_find;
 mod terminal_review;
+#[cfg(unix)]
 pub(crate) use registration::{exec_registered, EXEC_ARG};
 
 use crate::{
@@ -43,7 +44,6 @@ use std::{
     fmt::Write as _,
     fs,
     io::{self, Read},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -646,18 +646,14 @@ struct OwnedDir {
 
 impl OwnedDir {
     fn create(path: PathBuf) -> io::Result<Self> {
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
-        let metadata = fs::symlink_metadata(&path)?;
-        Ok(Self {
-            path,
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        })
+        crate::fsid::create_private_dir(&path)?;
+        let (dev, ino) = crate::fsid::path_identity(&path)?;
+        Ok(Self { path, dev, ino })
     }
 
     fn verified_path(&self) -> io::Result<&Path> {
         let metadata = fs::symlink_metadata(&self.path)?;
-        if !metadata.is_dir() || metadata.dev() != self.dev || metadata.ino() != self.ino {
+        if !metadata.is_dir() || crate::fsid::path_identity(&self.path)? != (self.dev, self.ino) {
             return Err(io::Error::other("Synthetic project directory was replaced"));
         }
         Ok(&self.path)
@@ -689,14 +685,13 @@ impl SyntheticProjects {
     pub(crate) fn create() -> io::Result<Self> {
         // Use the system temporary directory directly, independently of any
         // caller-controlled TMPDIR that may point into a registered plant.
-        Self::create_in(Path::new(crate::SHELL_SCRATCH_BASE))
+        Self::create_in(&crate::shell_scratch_base())
     }
 
     fn create_in(base: &Path) -> io::Result<Self> {
-        let mut random = fs::File::open("/dev/urandom")?;
         let root = loop {
             let mut bytes = [0; 16];
-            random.read_exact(&mut bytes)?;
+            crate::fsid::random_bytes(&mut bytes)?;
             let mut name = String::from("cypress-synthetic-projects-");
             for byte in bytes {
                 write!(name, "{byte:02x}").expect("formatting into String");
@@ -6406,6 +6401,8 @@ pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn notices_move_out_of_a_narrow_header_and_full_diagnostics_remain_in_pane_tooltips() {
@@ -7272,6 +7269,7 @@ mod tests {
         assert!(focus.gate_reader(id).is_some());
     }
 
+    #[cfg(unix)]
     #[test]
     fn synthetic_roots_are_unique_and_cleanup_keeps_nonempty_data() -> io::Result<()> {
         // The build helper confines test writes to its own temporary directory.

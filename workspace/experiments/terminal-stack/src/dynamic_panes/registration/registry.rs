@@ -1,15 +1,20 @@
-use super::{arguments, launch::Cancellation, startup::Startup};
+use super::launch::Cancellation;
+#[cfg(unix)]
+use super::{arguments, startup::Startup};
+#[cfg(unix)]
 use rustix::fs::{open, Mode, OFlags};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs::File,
     io,
-    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
 };
 
 const MAX_PROJECTS: usize = 64;
+#[cfg(unix)]
 pub(crate) const EXEC_ARG: &str = "--internal-exec-registered-console";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,20 +25,20 @@ struct Identity {
 
 pub(in crate::dynamic_panes) type SavedIdentity = (u64, u64, u64, u32);
 
-pub(super) fn saved_identity(metadata: &std::fs::Metadata) -> Option<SavedIdentity> {
+/// The durable form of a folder's identity: object identity plus creation time.
+pub(super) fn saved_identity(
+    metadata: &std::fs::Metadata,
+    (device, inode): (u64, u64),
+) -> Option<SavedIdentity> {
     let created = metadata
         .created()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    Some((
-        metadata.dev(),
-        metadata.ino(),
-        created.as_secs(),
-        created.subsec_nanos(),
-    ))
+    Some((device, inode, created.as_secs(), created.subsec_nanos()))
 }
 
+#[cfg(unix)]
 fn open_directory(path: &Path) -> io::Result<(File, Identity)> {
     let descriptor = open(
         path,
@@ -41,14 +46,24 @@ fn open_directory(path: &Path) -> io::Result<(File, Identity)> {
         Mode::empty(),
     )?;
     let directory = File::from(descriptor);
-    let meta = directory.metadata()?;
-    Ok((
-        directory,
-        Identity {
-            device: meta.dev(),
-            inode: meta.ino(),
-        },
-    ))
+    let (device, inode) = crate::fsid::file_identity(&directory)?;
+    Ok((directory, Identity { device, inode }))
+}
+
+/// Windows: open the folder itself, never through a link, and take its identity.
+#[cfg(windows)]
+fn open_directory(path: &Path) -> io::Result<(File, Identity)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let directory = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::winsys::FILE_FLAG_BACKUP_SEMANTICS | crate::winsys::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || crate::winsys::is_reparse_point(&metadata) {
+        return Err(invalid("The registered project path is a link or not a folder"));
+    }
+    let (device, inode) = crate::fsid::file_identity(&directory)?;
+    Ok((directory, Identity { device, inode }))
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -89,7 +104,9 @@ impl Project {
 
     pub(super) fn restore(path: PathBuf, expected: SavedIdentity) -> io::Result<Self> {
         let (directory, identity) = open_directory(&path)?;
-        if saved_identity(&directory.metadata()?) != Some(expected) || path.canonicalize()? != path
+        let identity_now = (identity.device, identity.inode);
+        if saved_identity(&directory.metadata()?, identity_now) != Some(expected)
+            || crate::fsid::canonicalize(&path)? != path
         {
             return Err(invalid("Saved project directory changed"));
         }
@@ -108,6 +125,7 @@ impl Project {
         check_executable(executable)
     }
 
+    #[cfg(unix)]
     pub(super) fn launch(
         &self,
         executable: &Path,
@@ -144,6 +162,38 @@ impl Project {
     }
 }
 
+/// Windows: no descriptor-passing helper exists. The folder is re-checked by
+/// identity immediately before the shell starts inside it by path.
+#[cfg(windows)]
+impl Project {
+    pub(super) fn launch(
+        &self,
+        executable: &Path,
+        argv: &[OsString],
+        size: crate::terminal_geometry::TerminalSize,
+        admission: crate::terminal_admission::Lease,
+        cancel: &Cancellation,
+    ) -> Result<crate::Session, Box<dyn std::error::Error>> {
+        cancel.check()?;
+        self.validate(executable)?;
+        let mut command = portable_pty::CommandBuilder::new(executable);
+        command.args(argv);
+        cancel.check()?;
+        let mut session =
+            crate::Session::open_registered_console_in(command, &self.path, size, admission)
+                .map_err(|error| io::Error::other(format!("Start the console: {error}")))?;
+        if let Err(error) = cancel
+            .check()
+            .and_then(|()| session.verify_registered_startup())
+        {
+            session.abort_registered_startup()?;
+            return Err(io::Error::other(format!("Console startup: {error}")).into());
+        }
+        Ok(session)
+    }
+}
+
+#[cfg(unix)]
 fn check_executable(path: &Path) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(invalid("Enter the absolute path to an executable"));
@@ -152,6 +202,17 @@ fn check_executable(path: &Path) -> io::Result<()> {
         return Err(invalid("The executable must be a regular file"));
     }
     rustix::fs::access(path, rustix::fs::Access::EXEC_OK)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_executable(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() {
+        return Err(invalid("Enter the absolute path to an executable"));
+    }
+    if !path.metadata()?.is_file() {
+        return Err(invalid("The executable must be a regular file"));
+    }
     Ok(())
 }
 
@@ -177,7 +238,7 @@ impl Registry {
         if !path.is_absolute() {
             return Err(invalid("Enter an absolute project folder path"));
         }
-        let path = path.canonicalize()?;
+        let path = crate::fsid::canonicalize(path)?;
         if !path
             .to_str()
             .is_some_and(|path| !path.chars().any(char::is_control))
@@ -208,7 +269,7 @@ impl Registry {
                 "This session has reached its limit of 64 registered projects",
             ));
         }
-        let durable = saved_identity(&directory.metadata()?);
+        let durable = saved_identity(&directory.metadata()?, (identity.device, identity.inode));
         let index = self.next_id;
         let next = index
             .checked_add(1)
@@ -272,6 +333,7 @@ impl Registry {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn exec_registered(args: impl IntoIterator<Item = OsString>) -> io::Result<()> {
     let mut args = args.into_iter();
     let status_path = args
@@ -286,6 +348,7 @@ pub(crate) fn exec_registered(args: impl IntoIterator<Item = OsString>) -> io::R
     })
 }
 
+#[cfg(unix)]
 fn launch_verified(
     mut args: impl Iterator<Item = OsString>,
     ready: impl FnOnce() -> io::Result<()>,
@@ -322,7 +385,7 @@ fn launch_verified(
         .exec())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};

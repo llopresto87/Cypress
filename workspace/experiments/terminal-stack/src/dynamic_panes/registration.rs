@@ -6,6 +6,7 @@ mod launch;
 pub(super) mod plant_loader;
 mod preferences;
 mod registry;
+#[cfg(unix)]
 mod startup;
 mod topology;
 pub(super) use launch::{Cancellation, Job};
@@ -13,6 +14,7 @@ pub(super) use preferences::{
     start_restore, AppearanceEdit, ForgetPermit, PreferenceEdit, PreferenceResult, RestoreUpdate,
     Writes,
 };
+#[cfg(unix)]
 pub(crate) use registry::{exec_registered, EXEC_ARG};
 pub(super) use registry::{Registration, Registry, SavedIdentity};
 pub(super) use topology::{

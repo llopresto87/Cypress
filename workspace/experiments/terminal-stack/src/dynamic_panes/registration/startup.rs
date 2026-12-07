@@ -28,14 +28,13 @@ pub(super) struct Startup {
 
 impl Startup {
     pub(super) fn listen() -> io::Result<Self> {
-        Self::listen_in(Path::new(crate::SHELL_SCRATCH_BASE), "cypress-pty-")
+        Self::listen_in(&crate::shell_scratch_base(), "cypress-pty-")
     }
 
     fn listen_in(base: &Path, prefix: &str) -> io::Result<Self> {
-        let mut random = File::open("/dev/urandom")?;
         let directory = loop {
             let mut bytes = [0; 16];
-            random.read_exact(&mut bytes)?;
+            crate::fsid::random_bytes(&mut bytes)?;
             let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
             let path = base.join(format!("{prefix}{suffix}"));
             match DirBuilder::new().mode(0o700).create(&path) {

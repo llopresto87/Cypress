@@ -5,6 +5,7 @@
 //! symlinks. Captures contain potentially sensitive terminal and document text;
 //! they are never logged or deleted automatically.
 use fltk::{draw, prelude::*, window::Window};
+#[cfg(unix)]
 use rustix::fs::{open, openat, Mode, OFlags};
 use std::{
     fs::File,
@@ -32,6 +33,7 @@ fn rgb_size(width: u32, height: u32) -> io::Result<usize> {
 }
 
 /// Traverse every component with no-follow semantics; never create directories.
+#[cfg(unix)]
 fn open_output_dir(path: &Path) -> io::Result<File> {
     if !path.is_absolute() {
         return Err(io::Error::new(
@@ -66,13 +68,63 @@ fn open_output_dir(path: &Path) -> io::Result<File> {
     Ok(directory)
 }
 
-fn create_private_file(parent: &File, name: &str) -> rustix::io::Result<std::os::fd::OwnedFd> {
-    openat(
+/// Windows: every component must be an ordinary directory, not a reparse point
+/// (symlink or junction), and the final directory is returned as an open handle.
+#[cfg(windows)]
+fn open_output_dir(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Screenshot directory must be an absolute path",
+        ));
+    }
+    let mut walked = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => walked.push(component.as_os_str()),
+            Component::Normal(name) => {
+                walked.push(name);
+                let metadata = std::fs::symlink_metadata(&walked)?;
+                if !metadata.is_dir() || crate::winsys::is_reparse_point(&metadata) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Screenshot directory contains a link or a non-directory",
+                    ));
+                }
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Screenshot directory contains an unsupported path component",
+                ))
+            }
+        }
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::winsys::FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&walked)
+}
+
+#[cfg(unix)]
+fn create_private_file(parent: &File, _directory: &Path, name: &str) -> io::Result<File> {
+    Ok(File::from(openat(
         parent,
         name,
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
-    )
+    )?))
+}
+
+#[cfg(windows)]
+fn create_private_file(_parent: &File, directory: &Path, name: &str) -> io::Result<File> {
+    // A new file inherits the directory's ACL, which is the user's profile by
+    // default; create_new never opens or overwrites an existing path.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(directory.join(name))
 }
 
 /// Write an RGB image as a new, owner-only PPM file in the supplied directory.
@@ -95,12 +147,12 @@ fn write_ppm(directory: &Path, width: u32, height: u32, pixels: &[u8]) -> io::Re
             "cypress-capture-{}-{stamp}-{sequence}.ppm",
             std::process::id()
         );
-        let fd = match create_private_file(&parent, &name) {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::EXIST) => continue,
-            Err(error) => return Err(error.into()),
+        let file = match create_private_file(&parent, directory, &name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
         };
-        let mut writer = BufWriter::new(File::from(fd));
+        let mut writer = BufWriter::new(file);
         // If a write fails, a private partial file may remain. Do not remove it
         // by name: a directory owner could replace the path concurrently.
         write!(writer, "P6\n{width} {height}\n255\n")?;
@@ -133,7 +185,7 @@ pub fn capture_window(window: &mut Window, directory: &Path) -> io::Result<PathB
     write_ppm(directory, width, height, &image.to_rgb_data())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{
@@ -191,7 +243,7 @@ mod tests {
         fs::write(&target, b"unchanged").unwrap();
         symlink(&target, root.join("capture.ppm")).unwrap();
         let parent = open_output_dir(&root).unwrap();
-        assert!(create_private_file(&parent, "capture.ppm").is_err());
+        assert!(create_private_file(&parent, &root, "capture.ppm").is_err());
         assert_eq!(fs::read(target).unwrap(), b"unchanged");
         fs::remove_dir_all(root).unwrap();
     }

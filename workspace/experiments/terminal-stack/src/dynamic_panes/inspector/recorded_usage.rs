@@ -156,6 +156,7 @@ mod source {
             }
         }
 
+        #[cfg(unix)]
         #[test]
         fn distinguishes_missing_empty_cut_off_and_redirected_changelogs() {
             use std::os::unix::fs::symlink;

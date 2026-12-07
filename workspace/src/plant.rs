@@ -63,7 +63,6 @@ pub struct Plant {
     pub name: String,
     pub version: String,
 }
-#[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GitHead {
     Branch(String),
@@ -203,7 +202,6 @@ pub(crate) struct DocumentCursor {
     incomplete: bool,
 }
 
-#[cfg(unix)]
 pub(crate) struct DocumentPage {
     pub(crate) records: Vec<CatalogEntry>,
     pub(crate) more: bool,
@@ -1416,6 +1414,80 @@ fn open_scoped_regular(
         ));
     }
     Ok(file)
+}
+
+/// Windows has no confined, descriptor-relative plant reader yet. Every plant
+/// operation reports that, so the application starts, registers projects and
+/// runs consoles, and the inspector says why a plant cannot be read.
+#[cfg(not(unix))]
+fn unsupported<T>() -> io::Result<T> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Safe plant inspection is not available on this platform",
+    ))
+}
+
+#[cfg(not(unix))]
+pub(crate) struct DocumentCursor;
+
+#[cfg(not(unix))]
+impl DocumentCursor {
+    pub(crate) fn start(_plant: Plant) -> io::Result<Self> {
+        unsupported()
+    }
+
+    pub(crate) fn next(&mut self, _cancel: &std::sync::atomic::AtomicBool) -> io::Result<DocumentPage> {
+        unsupported()
+    }
+}
+
+#[cfg(not(unix))]
+impl Plant {
+    pub(crate) fn open_expected(_path: &Path, _expected: Option<(u64, u64)>) -> io::Result<Self> {
+        unsupported()
+    }
+
+    pub(crate) fn contains_directory(&self, _directory: &Path) -> io::Result<bool> {
+        unsupported()
+    }
+
+    pub(crate) fn read_git_head(&self) -> io::Result<GitHead> {
+        unsupported()
+    }
+
+    pub(crate) fn read_source_window(
+        &self,
+        _relative: &Path,
+        _expected: FileVersion,
+        _start: u64,
+        _end: u64,
+    ) -> io::Result<Preview> {
+        unsupported()
+    }
+
+    pub(crate) fn validate_document_version(&self, _path: &Path, _expected: FileVersion) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub(crate) fn validate_single_link_document_version(
+        &self,
+        _path: &Path,
+        _expected: FileVersion,
+    ) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub(crate) fn single_link_document_version(&self, _path: &Path) -> io::Result<FileVersion> {
+        unsupported()
+    }
+
+    pub(crate) fn read_png(&self, _path: &Path, _limit: u64) -> io::Result<(Vec<u8>, FileVersion)> {
+        unsupported()
+    }
+
+    pub(crate) fn validate_png_version(&self, _path: &Path, _expected: FileVersion) -> io::Result<()> {
+        unsupported()
+    }
 }
 
 #[cfg(test)]

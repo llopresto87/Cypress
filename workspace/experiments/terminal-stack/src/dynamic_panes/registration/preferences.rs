@@ -4,12 +4,12 @@ use super::{
 };
 use crate::dynamic_panes::scrollback::Limit;
 use crate::{terminal_geometry::TextSize, theme::Theme};
+#[cfg(unix)]
 use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use serde_json::{json, Value};
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -21,19 +21,186 @@ const SCROLLBACK_VERSION: u64 = 6;
 const NAME: &str = "workspace.json";
 const LEGACY_NAME: &str = "projects-v1.json";
 
-pub(in crate::dynamic_panes) struct Preferences(File);
+pub(in crate::dynamic_panes) struct Preferences(Dir);
+
+#[cfg(unix)]
+fn default_folder() -> io::Result<PathBuf> {
+    let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is unset"))?;
+    Ok(PathBuf::from(home).join(".cypress-workspace"))
+}
+
+#[cfg(windows)]
+fn default_folder() -> io::Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or_else(|| io::Error::other("LOCALAPPDATA and USERPROFILE are unset"))?;
+    Ok(PathBuf::from(base).join("cypress-workspace"))
+}
+
+/// The private preferences directory. Unix keeps a descriptor and works
+/// relative to it, so a replaced path cannot redirect later opens; Windows
+/// works by path inside a folder it created and checked.
+#[cfg(unix)]
+struct Dir(File);
+
+#[cfg(unix)]
+impl Dir {
+    fn open_private(folder: &Path) -> io::Result<Self> {
+        let base = folder
+            .parent()
+            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
+        let name = folder
+            .file_name()
+            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
+        let mut parent = open(Path::new("/"), directory_flags(), Mode::empty())?;
+        for component in base.components() {
+            match component {
+                Component::RootDir => {}
+                Component::Normal(name) => {
+                    parent = openat(&parent, name, directory_flags(), Mode::empty())?;
+                }
+                _ => {
+                    return Err(io::Error::other(
+                        "Workspace config path must have ordinary components",
+                    ));
+                }
+            }
+        }
+        match rustix::fs::mkdirat(&parent, name, Mode::from_bits_truncate(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let directory = File::from(openat(
+            &parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        private(&directory)?;
+        Ok(Self(directory))
+    }
+
+    fn open_existing(&self, name: &str) -> io::Result<File> {
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        Ok(File::from(openat(&self.0, name, flags, Mode::empty())?))
+    }
+
+    fn create_new(&self, name: &str) -> io::Result<File> {
+        Ok(File::from(openat(
+            &self.0,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )?))
+    }
+
+    fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        renameat(&self.0, from, &self.0, to)?;
+        self.0.sync_all()
+    }
+
+    fn remove(&self, name: &str) {
+        let _ = unlinkat(&self.0, name, AtFlags::empty());
+    }
+}
+
+#[cfg(windows)]
+struct Dir {
+    path: PathBuf,
+    // Held open so the folder cannot be removed or replaced while in use.
+    _handle: File,
+}
+
+#[cfg(windows)]
+impl Dir {
+    fn open_private(folder: &Path) -> io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut walked = PathBuf::new();
+        for component in folder.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => walked.push(component.as_os_str()),
+                Component::Normal(name) => {
+                    walked.push(name);
+                    match std::fs::symlink_metadata(&walked) {
+                        Ok(metadata) => {
+                            if !metadata.is_dir() || crate::winsys::is_reparse_point(&metadata) {
+                                return Err(io::Error::other(
+                                    "Workspace config path contains a link or a non-directory",
+                                ));
+                            }
+                        }
+                        // Only the final folder may be created here.
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            std::fs::create_dir(&walked)?;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                _ => {
+                    return Err(io::Error::other(
+                        "Workspace config path must have ordinary components",
+                    ));
+                }
+            }
+        }
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(crate::winsys::FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&walked)?;
+        Ok(Self {
+            path: walked,
+            _handle: handle,
+        })
+    }
+
+    fn open_existing(&self, name: &str) -> io::Result<File> {
+        let file = File::open(self.path.join(name))?;
+        let metadata = std::fs::symlink_metadata(self.path.join(name))?;
+        if crate::winsys::is_reparse_point(&metadata) {
+            return Err(io::Error::other("Workspace preferences are a link"));
+        }
+        Ok(file)
+    }
+
+    fn create_new(&self, name: &str) -> io::Result<File> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join(name))
+    }
+
+    fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        // std::fs::rename replaces an existing destination on Windows.
+        std::fs::rename(self.path.join(from), self.path.join(to))
+    }
+
+    fn remove(&self, name: &str) {
+        let _ = std::fs::remove_file(self.path.join(name));
+    }
+}
+
+/// Last status-change time where the platform has one, else the write time.
+#[cfg(unix)]
+fn change_time(meta: &std::fs::Metadata) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.ctime(), meta.ctime_nsec())
+}
+
+#[cfg(windows)]
+fn change_time(meta: &std::fs::Metadata) -> (i64, i64) {
+    use std::os::windows::fs::MetadataExt;
+    // 100 ns intervals since 1601.
+    let ticks = meta.last_write_time();
+    ((ticks / 10_000_000) as i64, ((ticks % 10_000_000) * 100) as i64)
+}
 
 type PreferenceStamp = (u64, u64, u64, i64, i64);
 
 fn preference_stamp(file: &File) -> io::Result<PreferenceStamp> {
     let meta = file.metadata()?;
-    Ok((
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ))
+    let (device, inode) = crate::fsid::file_identity(file)?;
+    let (changed, changed_nanos) = change_time(&meta);
+    Ok((device, inode, meta.len(), changed, changed_nanos))
 }
 
 pub(in crate::dynamic_panes) struct ForgetPermit {
@@ -85,8 +252,7 @@ impl Preferences {
         let folder = if let Some(path) = std::env::var_os("CYPRESS_WORKSPACE_CONFIG_DIR") {
             PathBuf::from(path)
         } else {
-            let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is unset"))?;
-            PathBuf::from(home).join(".cypress-workspace")
+            default_folder()?
         };
         Self::open_at(&folder)
     }
@@ -97,53 +263,20 @@ impl Preferences {
                 "Workspace config directory must be absolute",
             ));
         }
-        let base = folder
-            .parent()
-            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
-        let name = folder
-            .file_name()
-            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
-        let mut parent = open(Path::new("/"), directory_flags(), Mode::empty())?;
-        for component in base.components() {
-            match component {
-                Component::RootDir => {}
-                Component::Normal(name) => {
-                    parent = openat(&parent, name, directory_flags(), Mode::empty())?;
-                }
-                _ => {
-                    return Err(io::Error::other(
-                        "Workspace config path must have ordinary components",
-                    ));
-                }
-            }
-        }
-        match rustix::fs::mkdirat(&parent, name, Mode::from_bits_truncate(0o700)) {
-            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-            Err(error) => return Err(error.into()),
-        }
-        let directory = File::from(openat(
-            &parent,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
-        private(&directory)?;
-        Ok(Self(directory))
+        Ok(Self(Dir::open_private(folder)?))
     }
 
     fn open_saved(&self) -> io::Result<Option<File>> {
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let preferred = openat(&self.0, NAME, flags, Mode::empty());
-        let file = match preferred.or_else(|error| {
-            if error == rustix::io::Errno::NOENT {
-                openat(&self.0, LEGACY_NAME, flags, Mode::empty())
+        let file = match self.0.open_existing(NAME).or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                self.0.open_existing(LEGACY_NAME)
             } else {
                 Err(error)
             }
         }) {
-            Ok(file) => File::from(file),
-            Err(rustix::io::Errno::NOENT) => return Ok(None),
-            Err(error) => return Err(error.into()),
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
         private(&file)?;
         if !file.metadata()?.is_file() {
@@ -485,23 +618,17 @@ impl Preferences {
             ));
         }
         let mut seed = [0; 16];
-        File::open("/dev/urandom")?.read_exact(&mut seed)?;
+        crate::fsid::random_bytes(&mut seed)?;
         let name: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
-        let mut output = File::from(openat(
-            &self.0,
-            name.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(0o600),
-        )?);
+        let mut output = self.0.create_new(name.as_str())?;
         let result = (|| {
             output.write_all(&data)?;
             output.sync_all()?;
-            renameat(&self.0, name.as_str(), &self.0, NAME)?;
-            self.0.sync_all()?;
+            self.0.replace(name.as_str(), NAME)?;
             Ok(())
         })();
         if result.is_err() {
-            let _ = unlinkat(&self.0, name.as_str(), AtFlags::empty());
+            self.0.remove(name.as_str());
         }
         result
     }
@@ -514,6 +641,7 @@ fn supported_version(value: &Value, maximum: u64) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("Unsupported workspace preferences version"))
 }
 
+#[cfg(unix)]
 fn directory_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
@@ -524,13 +652,17 @@ fn stale_record(record: &SavedProject) -> bool {
     };
     match std::fs::symlink_metadata(&record.path) {
         Ok(metadata) => {
-            if !metadata.is_dir() || saved_identity(&metadata) != Some(expected) {
+            let identity = crate::fsid::path_identity(&record.path);
+            if !metadata.is_dir()
+                || identity.map(|identity| saved_identity(&metadata, identity)).ok().flatten()
+                    != Some(expected)
+            {
                 return true;
             }
         }
         Err(error) => return unavailable_path(&error),
     }
-    match record.path.canonicalize() {
+    match crate::fsid::canonicalize(&record.path) {
         Ok(path) => path != record.path,
         Err(error) => unavailable_path(&error),
     }
@@ -540,10 +672,22 @@ fn unavailable_path(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    ) || error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    ) || is_link_loop(error)
 }
 
+#[cfg(unix)]
+fn is_link_loop(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+}
+
+#[cfg(windows)]
+fn is_link_loop(_error: &io::Error) -> bool {
+    false
+}
+
+#[cfg(unix)]
 fn private(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let owner = rustix::process::geteuid().as_raw();
     let metadata = file.metadata()?;
     if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
@@ -554,11 +698,21 @@ fn private(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// Windows has no mode bits to check. The folder lives under the user's
+/// profile and inherits its ACL; this build does not verify that ACL.
+#[cfg(windows)]
+fn private(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 struct DirectoryLock<'a>(&'a File);
 
+#[cfg(unix)]
 impl<'a> DirectoryLock<'a> {
-    fn acquire(directory: &'a File) -> io::Result<Self> {
+    fn acquire(directory: &'a Dir) -> io::Result<Self> {
         use rustix::fs::{flock, FlockOperation};
+        let directory = &directory.0;
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
         loop {
             match flock(directory, FlockOperation::NonBlockingLockExclusive) {
@@ -572,9 +726,42 @@ impl<'a> DirectoryLock<'a> {
     }
 }
 
+#[cfg(unix)]
 impl Drop for DirectoryLock<'_> {
     fn drop(&mut self) {
         let _ = rustix::fs::flock(self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+/// Windows: an exclusive lock on a file inside the folder (a directory handle
+/// cannot be locked). It is released when the file closes.
+#[cfg(windows)]
+struct DirectoryLock<'a>(File, std::marker::PhantomData<&'a Dir>);
+
+#[cfg(windows)]
+impl<'a> DirectoryLock<'a> {
+    fn acquire(directory: &'a Dir) -> io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.path.join(".lock"))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file, std::marker::PhantomData)),
+                Err(std::fs::TryLockError::WouldBlock)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "Workspace preferences are locked"));
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
     }
 }
 
@@ -582,10 +769,9 @@ impl Drop for DirectoryLock<'_> {
 mod tests {
     use super::super::Registry;
     use super::*;
-    use std::{
-        fs,
-        os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
-    };
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
 
     #[test]
     fn writer_disconnect_reports_unavailable_with_work_already_in_flight() {
@@ -829,6 +1015,7 @@ mod tests {
         result
     }
 
+    #[cfg(unix)]
     #[test]
     fn private_preferences_merge_and_restore_only_matching_identities() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
@@ -1172,6 +1359,7 @@ mod tests {
         result
     }
 
+    #[cfg(unix)]
     #[test]
     fn legacy_projects_are_recoverable_without_weak_identity_restore() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
@@ -1225,6 +1413,7 @@ mod tests {
         fs::remove_file(parent)
     }
 
+    #[cfg(unix)]
     #[test]
     fn intermediate_symlink_loop_is_skipped_individually_and_forgettable() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
@@ -1264,6 +1453,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_public_or_linked_preference_paths() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
