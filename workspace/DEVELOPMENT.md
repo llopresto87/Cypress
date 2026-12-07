@@ -24,15 +24,15 @@ workspace/scripts/dev.sh run
 Checked on Linux x86_64 (Arch, Rust 1.100.1): `check` and `test` pass; the
 opt-in PTY tests (`cargo test -- --ignored`) pass except
 `scoped_lookup_against_explicit_plants`, which needs the
-`CYPRESS_READONLY_PLANT_*` variables. Not yet checked on Linux: a launched
-window, packaging.
+`CYPRESS_READONLY_PLANT_*` variables, and
+`focus_hand_off_inside_the_window_keeps_launch_ownership`, which needs a
+display (`xvfb-run`, or a desktop session). A launched window was checked on
+Linux (X11 through Xwayland on KDE): registering a folder and launching a
+console. Not yet checked on Linux: packaging.
 
 Known parity gaps outside macOS, none of them a design limit:
 
-- The selected project's live filesystem watcher (`project_sync.rs`) exists
-  only for macOS, so plant surfaces do not refresh on change elsewhere.
 - The AccessKit adapter is attached on macOS only; accessibility is deferred.
-- Window-active detection (attention notices) is macOS only.
 - Committed binaries: `bin/linux-x86_64/`, `bin/linux-aarch64/` and
   `bin/macos-aarch64/`, `bin/macos-x86_64/` (system toolchain, tests passed on an Intel runner, unattested), taken from the `workspace-native.yml` run artifacts of
   the commit named in the plan (Linux built in Debian 12 on native runners and
@@ -143,9 +143,8 @@ How it differs from Unix, all by design of the port rather than missing checks:
 - Preferences live in `%LOCALAPPDATA%\cypress-workspace`, locked by a file
   inside it. Windows has no mode bits, so the check that the folder is private
   and user-owned is not made; the folder inherits its parent's ACL.
-- Not on Windows yet: the live project file watcher, the accessibility adapter,
-  window-active detection and screen capture permission handling. The
-  Windows binary is unsigned.
+- Not on Windows yet: the accessibility adapter and screen capture permission
+  handling. The Windows binary is unsigned.
 
 ## What the helper does (macOS)
 

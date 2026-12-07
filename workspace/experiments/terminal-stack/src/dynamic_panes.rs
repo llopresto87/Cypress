@@ -311,6 +311,33 @@ struct Focus {
     toolkit_window: Cell<bool>,
 }
 
+/// Window activity on Linux and Windows, read from FLTK itself.
+///
+/// FLTK sets `fl_xfocus` when the operating system gives one of the
+/// application's windows keyboard focus (X11 FocusIn, Wayland keyboard enter,
+/// WM_SETFOCUS) and clears it when the system takes focus away. The focus
+/// widget, `app::focus()`, is not the same signal: deactivating or hiding the
+/// focused widget clears it, and FLTK then re-focuses inside the still-focused
+/// window in the same call, delivering FL_FOCUS to widgets whose handlers run
+/// while it is still empty. Read as activity, that hand-off flipped the window
+/// inactive and back, advancing the ownership epoch twice and cancelling the
+/// launch whose own busy state had deactivated the Launch button.
+///
+/// `fl_xfocus` is a plain global of the FLTK built into the pinned `fltk-sys`;
+/// should a later FLTK drop it, the build fails at link time rather than
+/// silently changing the gate.
+#[cfg(not(target_os = "macos"))]
+mod toolkit_focus {
+    extern "C" {
+        static fl_xfocus: *mut std::ffi::c_void;
+    }
+
+    pub(super) fn window_has_focus() -> bool {
+        // FLTK reads and writes it only on the UI thread, which is this one.
+        !unsafe { std::ptr::addr_of!(fl_xfocus).read() }.is_null()
+    }
+}
+
 #[derive(Clone)]
 struct FocusTarget {
     session: std::rc::Weak<RefCell<Session>>,
@@ -379,9 +406,8 @@ impl Focus {
         self.observe_window();
     }
 
-    /// FLTK clears its focus widget exactly when no application window has the
-    /// operating system's keyboard focus (and assigns the window itself when it
-    /// has it), so on Linux and Windows `app::focus()` is the activity signal.
+    /// On Linux and Windows the activity signal is FLTK's record of the window
+    /// the operating system gave keyboard focus to (`toolkit_focus`).
     #[cfg(not(target_os = "macos"))]
     fn attach_window(&self, _window: &Window) {
         self.toolkit_window.set(true);
@@ -395,7 +421,7 @@ impl Focus {
         }
         #[cfg(not(target_os = "macos"))]
         if self.toolkit_window.get() {
-            self.set_window_active(app::focus().is_some());
+            self.set_window_active(toolkit_focus::window_has_focus());
         }
         !self.window_inactive.get()
     }
@@ -6449,6 +6475,55 @@ mod tests {
             pane_tooltip(Some(path), "example-project", diagnosis),
             format!("/work/example-project\n{diagnosis}")
         );
+    }
+
+    /// The launch-cancel regression on Linux and Windows: the registration
+    /// form's busy state deactivated the focused Launch button, and a form
+    /// widget observed the window during FLTK's focus hand-off, while the
+    /// focus widget is empty. That observation must not move ownership; the
+    /// operating system taking focus away still must.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn focus_hand_off_inside_the_window_keeps_launch_ownership() {
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 240, 100, "Focus hand-off");
+        let mut field = fltk::input::Input::new(10, 10, 200, 24, None);
+        let mut button = fltk::button::Button::new(10, 50, 100, 24, "Launch");
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        let focus = Rc::new(Focus::default());
+        button.take_focus().expect("button takes focus");
+        focus.attach_window(&window);
+        let owner_epoch = focus.ownership.epoch();
+        assert!(focus.observe_window());
+
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let (seen, observer) = (observed.clone(), focus.clone());
+        field.handle(move |_, event| {
+            if event == Event::Focus {
+                seen.borrow_mut()
+                    .push((app::focus().is_some(), observer.observe_window()));
+            }
+            false
+        });
+        button.deactivate();
+
+        // Mid hand-off the focus widget is empty and the window still active.
+        assert_eq!(*observed.borrow(), [(false, true)]);
+        let refocused = app::focus().map(|widget| widget.as_widget_ptr());
+        assert_eq!(refocused, Some(field.as_widget_ptr()));
+        assert!(focus.observe_window());
+        assert_eq!(focus.ownership.epoch(), owner_epoch);
+
+        // The operating system taking keyboard focus away is still observed.
+        app::handle(Event::Unfocus, &window).expect("deliver window unfocus");
+        assert!(!focus.observe_window());
+        assert_ne!(focus.ownership.epoch(), owner_epoch);
+        window.hide();
     }
 
     #[test]
