@@ -123,6 +123,9 @@ read-only instruction in every prompt typed into an agent program; the owner's
 real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
+000. Owner instruction: one Sonnet agent fixes the findings of the six conformance
+   reviewers (single writer for the UI files, running beside the Pi performance
+   Opus agent, which owns the painter and render files).
 00. Owner instruction, after the six conformance reviewers report: two Sonnet
    agents acting as the grow scout build library-corpus pages (Rust, the
    libraries this app uses, X11, Wayland and related expertise); then one Opus
