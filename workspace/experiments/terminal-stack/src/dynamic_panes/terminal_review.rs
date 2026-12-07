@@ -129,8 +129,10 @@ impl Review {
         }
         let bounds = Bounds::of(&pane.frame);
         let session = session.borrow();
-        let columns = ((bounds.w - 12) / CELL_WIDTH).max(0) as usize;
-        let rows = ((bounds.h - 32) / CELL_HEIGHT).max(0) as usize;
+        let columns =
+            ((bounds.w - crate::terminal_geometry::FRAME_HORIZONTAL) / CELL_WIDTH).max(0) as usize;
+        let rows =
+            ((bounds.h - crate::terminal_geometry::FRAME_VERTICAL) / CELL_HEIGHT).max(0) as usize;
         let ended = session.connection_closed || session.exit_status.is_some();
         let screen = Screen::capture(&session.term, columns, rows, caret && !ended);
         let mut label = if screen.truncated {

@@ -344,6 +344,9 @@ pub(super) fn build_footer(
     lifecycle.fixed(&close_console, 114);
     PaneCommand::Close.bind(&mut close_console, &focus, send);
     close_console.set_tooltip("Control+Shift+W");
+    // Close lives in each pane header (and its "more" menu); this footer button
+    // stays hidden so existing wiring that names it keeps working.
+    close_console.hide();
     lifecycle.end();
     lifecycle.hide();
     Footer {

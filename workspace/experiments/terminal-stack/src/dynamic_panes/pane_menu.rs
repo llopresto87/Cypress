@@ -1,0 +1,479 @@
+//! The pane header's pointer handling and its menus.
+//!
+//! Header clicks are handled in the pane's own event path before terminal
+//! pointer routing: they are never forwarded to the terminal, never move the
+//! keyboard focus off the pane, and never advance the ownership epoch (see
+//! commit 2a71b22 and `top_bar.rs`). The "more" menu reaches the controls that
+//! used to sit in the footer, and applies each through the same actions and the
+//! same confirmations the footer buttons used.
+use super::pane_header::{self, HeaderButton};
+use super::*;
+use fltk::menu::MenuItem;
+
+/// What the pointer is doing to the header, shared with the pane's draw closure.
+#[derive(Clone)]
+pub(super) struct HeaderPointer {
+    pub(super) hover: Rc<Cell<Option<HeaderButton>>>,
+    pub(super) pressed: Rc<Cell<Option<HeaderButton>>>,
+}
+
+/// A request to show the "more" menu for one console.
+#[derive(Clone, Copy)]
+pub(super) struct MenuRequest {
+    pub(super) console: ConsoleId,
+    /// Window coordinates of the menu's top-left corner.
+    pub(super) x: i32,
+    pub(super) y: i32,
+    /// Zoom has no header button at this width, so the menu carries it.
+    pub(super) zoom_in_menu: bool,
+}
+
+/// The availability of each per-console control for the selected console,
+/// computed by the main loop from the same targets the footer buttons used.
+pub(super) struct Snapshot {
+    pub(super) console: ConsoleId,
+    pub(super) stop: Option<Rc<ConsoleControlRequest>>,
+    pub(super) start: Option<(&'static str, bool)>,
+    pub(super) review: bool,
+    pub(super) clear: Option<Rc<ConsoleControlRequest>>,
+    pub(super) resize: Option<Rc<ConsoleControlRequest>>,
+    pub(super) live: Option<Rc<ConsoleControlRequest>>,
+    pub(super) zoom_in_menu: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Choice {
+    Stop,
+    Start,
+    Review,
+    ClearHistory,
+    RetryResize,
+    ReturnLive,
+    Zoom,
+    Close,
+}
+
+const REVIEW_LABEL: &str = "Review terminal screen";
+const STOP_LABEL: &str = "Stop terminal";
+const CLEAR_LABEL: &str = "Clear history…";
+const RESIZE_LABEL: &str = "Retry terminal resize";
+const LIVE_LABEL: &str = "Return to live output";
+const ZOOM_LABEL: &str = "Zoom console";
+const CLOSE_LABEL: &str = "Close console";
+
+/// Pure: the entries and their enabled state, in menu order.
+pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> {
+    let mut entries = Vec::new();
+    if let Some((label, allowed)) = snapshot.start {
+        entries.push((Choice::Start, label, allowed));
+    }
+    entries.push((Choice::Stop, STOP_LABEL, snapshot.stop.is_some()));
+    entries.push((Choice::Review, REVIEW_LABEL, snapshot.review));
+    entries.push((Choice::ClearHistory, CLEAR_LABEL, snapshot.clear.is_some()));
+    entries.push((Choice::RetryResize, RESIZE_LABEL, snapshot.resize.is_some()));
+    entries.push((Choice::ReturnLive, LIVE_LABEL, snapshot.live.is_some()));
+    if snapshot.zoom_in_menu {
+        entries.push((Choice::Zoom, ZOOM_LABEL, true));
+    }
+    entries.push((Choice::Close, CLOSE_LABEL, true));
+    entries
+}
+
+/// Shows the menu and returns the chosen entry. Blocks in FLTK's popup loop.
+pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
+    let entries = entries(snapshot);
+    let labels: Vec<&'static str> = entries.iter().map(|(_, label, _)| *label).collect();
+    let menu = MenuItem::new(&labels);
+    for (index, (_, _, enabled)) in entries.iter().enumerate() {
+        if !enabled {
+            if let Some(mut item) = menu.at(index as i32) {
+                item.deactivate();
+            }
+        }
+    }
+    let picked = menu.popup(x, y)?.label()?;
+    entries
+        .iter()
+        .find(|(_, label, enabled)| *enabled && *label == picked)
+        .map(|(choice, _, _)| *choice)
+}
+
+/// Applies a chosen entry exactly as the footer button did.
+pub(super) fn apply(
+    choice: Choice,
+    snapshot: &Snapshot,
+    focus: &Rc<Focus>,
+    send: app::Sender<Action>,
+) {
+    let control = |request: &Option<Rc<ConsoleControlRequest>>| {
+        if let Some(request) = request {
+            if focus.owns(request.stamp) {
+                focus.ownership.begin_navigation_action();
+                send.send(Action::ApplyConsoleControl(request.kind, request.serial));
+            }
+        }
+    };
+    match choice {
+        Choice::Stop => control(&snapshot.stop),
+        Choice::ClearHistory => control(&snapshot.clear),
+        Choice::RetryResize => control(&snapshot.resize),
+        Choice::ReturnLive => control(&snapshot.live),
+        Choice::Start => {
+            if focus.observe_window() {
+                send.send(Action::StartExisting(FocusStamp {
+                    console: snapshot.console,
+                    ownership_epoch: focus.ownership.epoch(),
+                }));
+            }
+        }
+        Choice::Review => focus.request_review(snapshot.console),
+        Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),
+        Choice::Close => PaneCommand::Close.queue(focus, send, false),
+    }
+}
+
+/// Handles pointer events over the header's icon buttons. `None` means the
+/// event is not the header's and continues down the normal pane path.
+pub(super) fn header_event(
+    frame: &mut Frame,
+    event: Event,
+    id: ConsoleId,
+    focus: &Rc<Focus>,
+    pointer: &HeaderPointer,
+    harness_width: i32,
+    pane_actions: app::Sender<Action>,
+    workspace_actions: app::Sender<Action>,
+) -> Option<bool> {
+    header_event_at(
+        frame,
+        event,
+        (app::event_x() - frame.x(), app::event_y() - frame.y()),
+        app::event_mouse_button() == app::MouseButton::Left,
+        id,
+        focus,
+        pointer,
+        harness_width,
+        pane_actions,
+        workspace_actions,
+    )
+}
+
+/// `header_event` with the pointer position (relative to the frame) and the
+/// left-button state given, so tests can drive it without a real pointer.
+pub(super) fn header_event_at(
+    frame: &mut Frame,
+    event: Event,
+    (ex, ey): (i32, i32),
+    left_button: bool,
+    id: ConsoleId,
+    focus: &Rc<Focus>,
+    pointer: &HeaderPointer,
+    harness_width: i32,
+    pane_actions: app::Sender<Action>,
+    workspace_actions: app::Sender<Action>,
+) -> Option<bool> {
+    let layout = pane_header::layout(frame.w(), harness_width);
+    let over = layout.button_at(ex, ey);
+    let set_hover = |frame: &mut Frame, next: Option<HeaderButton>| {
+        if pointer.hover.get() != next {
+            pointer.hover.set(next);
+            frame.set_tooltip(next.map_or("", HeaderButton::name));
+            frame.redraw();
+        }
+    };
+    match event {
+        Event::Push if left_button => {
+            let button = over?;
+            if !focus_pane(frame, id, focus, true) {
+                return Some(false);
+            }
+            pointer.pressed.set(Some(button));
+            set_hover(frame, Some(button));
+            frame.redraw();
+            Some(true)
+        }
+        Event::Drag if pointer.pressed.get().is_some() => {
+            set_hover(frame, over);
+            Some(true)
+        }
+        Event::Released if pointer.pressed.get().is_some() => {
+            let pressed = pointer.pressed.replace(None);
+            frame.redraw();
+            let button = pressed.filter(|button| over == Some(*button))?;
+            activate(
+                frame,
+                button,
+                &layout,
+                id,
+                focus,
+                pane_actions,
+                workspace_actions,
+            );
+            Some(true)
+        }
+        Event::Move | Event::Enter => {
+            set_hover(frame, over);
+            None
+        }
+        Event::Leave | Event::Hide | Event::Unfocus => {
+            pointer.pressed.set(None);
+            set_hover(frame, None);
+            None
+        }
+        _ => None,
+    }
+}
+
+fn activate(
+    frame: &mut Frame,
+    button: HeaderButton,
+    layout: &pane_header::HeaderLayout,
+    id: ConsoleId,
+    focus: &Rc<Focus>,
+    pane_actions: app::Sender<Action>,
+    workspace_actions: app::Sender<Action>,
+) {
+    let anchor = layout
+        .rect_of(button)
+        .map_or((frame.x(), frame.y()), |rect| {
+            (frame.x() + rect.x, frame.y() + rect.y + rect.h + 2)
+        });
+    match button {
+        HeaderButton::Zoom => PaneCommand::Zoom.queue(focus, pane_actions, false),
+        HeaderButton::Close => PaneCommand::Close.queue(focus, pane_actions, false),
+        HeaderButton::Split => {
+            let menu = MenuItem::new(&["Split right", "Split below"]);
+            let Some(label) = menu.popup(anchor.0, anchor.1).and_then(|item| item.label()) else {
+                return;
+            };
+            let axis = if label == "Split right" {
+                Axis::Vertical
+            } else {
+                Axis::Horizontal
+            };
+            PaneCommand::Split(axis).queue(focus, pane_actions, false);
+        }
+        HeaderButton::More => {
+            if focus.observe_window() && focus.launch.get().is_none() {
+                workspace_actions.send(Action::PaneMenu(MenuRequest {
+                    console: id,
+                    x: anchor.0,
+                    y: anchor.1,
+                    zoom_in_menu: layout.zoom_in_menu,
+                }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn console() -> ConsoleId {
+        crate::pane_layout::Layout::default()
+            .open_first()
+            .expect("a first console")
+    }
+
+    fn snapshot(stop: bool, start: Option<(&'static str, bool)>) -> Snapshot {
+        let request = |kind| {
+            Rc::new(ConsoleControlRequest {
+                kind,
+                serial: 1,
+                stamp: FocusStamp {
+                    console: console(),
+                    ownership_epoch: 0,
+                },
+                session: std::rc::Weak::new(),
+            })
+        };
+        Snapshot {
+            console: console(),
+            stop: stop.then(|| request(ConsoleControl::Stop)),
+            start,
+            review: true,
+            clear: None,
+            resize: None,
+            live: None,
+            zoom_in_menu: false,
+        }
+    }
+
+    #[test]
+    fn every_footer_control_has_a_menu_entry() {
+        let all = entries(&snapshot(true, Some(("Start console", true))));
+        let choices: Vec<Choice> = all.iter().map(|(choice, _, _)| *choice).collect();
+        for needed in [
+            Choice::Start,
+            Choice::Stop,
+            Choice::Review,
+            Choice::ClearHistory,
+            Choice::RetryResize,
+            Choice::ReturnLive,
+            Choice::Close,
+        ] {
+            assert!(choices.contains(&needed), "{needed:?} is missing from the menu");
+        }
+    }
+
+    #[test]
+    fn enabled_state_follows_the_footer_rules() {
+        let running = entries(&snapshot(true, None));
+        let enabled = |entries: &[(Choice, &str, bool)], choice| {
+            entries.iter().find(|e| e.0 == choice).map(|e| e.2)
+        };
+        assert_eq!(enabled(&running, Choice::Stop), Some(true));
+        assert_eq!(enabled(&running, Choice::Start), None, "start only when startable");
+        assert_eq!(enabled(&running, Choice::ClearHistory), Some(false));
+        let stopped = entries(&snapshot(false, Some(("Start console", false))));
+        assert_eq!(enabled(&stopped, Choice::Stop), Some(false));
+        assert_eq!(enabled(&stopped, Choice::Start), Some(false));
+        assert_eq!(enabled(&stopped, Choice::Close), Some(true));
+    }
+
+    /// Clicking the header's icon buttons must never move the keyboard focus off
+    /// the pane, change who owns the window, or cancel a launch in progress (the
+    /// failure fixed in the launch-focus change), and each must send the action
+    /// its footer counterpart sent. Needs a display, so the work runs in a child
+    /// copy of this test executable (FLTK cannot be shared between display tests).
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn header_buttons_keep_focus_and_ownership_and_send_the_right_actions() {
+        const CHILD: &str = "CYPRESS_PANE_HEADER_CHILD";
+        const NAME: &str = "dynamic_panes::pane_menu::tests::header_buttons_keep_focus_and_ownership_and_send_the_right_actions";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--ignored", "--exact", NAME, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the header child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "header child failed:\n{log}");
+            assert!(log.contains("pane-header-ok"), "header child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let mut window = fltk::window::Window::new(0, 0, 640, 360, "Pane header");
+        let mut field = fltk::input::Input::new(10, 310, 200, 24, None);
+        let mut frame = Frame::new(0, 0, 600, 280, None);
+        // The real pane frame accepts keyboard focus like this.
+        frame.handle(|_, event| matches!(event, Event::Focus | Event::Unfocus));
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        let focus = Rc::new(Focus::default());
+        focus.attach_window(&window);
+        let id = console();
+        let pointer = HeaderPointer {
+            hover: Rc::new(Cell::new(None)),
+            pressed: Rc::new(Cell::new(None)),
+        };
+        let (send, receive) = app::channel::<Action>();
+        field.take_focus().expect("the field takes focus");
+        assert!(focus.observe_window());
+        let mut epoch_now = focus.ownership.epoch();
+        let at = |frame: &Frame, button| {
+            let rect = pane_header::layout(frame.w(), 0)
+                .rect_of(button)
+                .expect("the button exists at this width");
+            (rect.x + rect.w / 2, rect.y + rect.h / 2)
+        };
+        let send_event = |frame: &mut Frame, event, position| {
+            header_event_at(frame, event, position, true, id, &focus, &pointer, 0, send, send)
+        };
+        // A full click on each button.
+        for (button, check) in [
+            (HeaderButton::Zoom, 0),
+            (HeaderButton::Close, 1),
+            (HeaderButton::More, 2),
+        ] {
+            let position = at(&frame, button);
+            assert_eq!(send_event(&mut frame, Event::Push, position), Some(true));
+            assert_eq!(pointer.pressed.get(), Some(button));
+            assert_eq!(
+                app::focus().map(|w| w.as_widget_ptr()),
+                Some(frame.as_widget_ptr()),
+                "a header click leaves the keyboard focus on the pane itself"
+            );
+            assert_eq!(send_event(&mut frame, Event::Released, position), Some(true));
+            assert_eq!(pointer.pressed.get(), None);
+            match (check, receive.recv()) {
+                (0, Some(Action::PaneCommand(PaneCommand::Zoom, _, false))) => {}
+                (1, Some(Action::PaneCommand(PaneCommand::Close, _, false))) => {}
+                (2, Some(Action::PaneMenu(request))) => {
+                    assert_eq!(request.console, id);
+                    assert!(!request.zoom_in_menu, "zoom has a button at this width");
+                }
+                (_, other) => panic!("button {button:?} sent {}", other.is_some()),
+            }
+            assert!(receive.recv().is_none(), "one click sends exactly one action");
+            // The click selects its pane exactly as a click on the terminal does
+            // (`Focus::select` advances the epoch once), and nothing else moves it.
+            epoch_now += 1;
+            assert_eq!(
+                focus.ownership.epoch(),
+                epoch_now,
+                "one header click advances the epoch once, by selecting its pane"
+            );
+            assert!(focus.observe_window(), "the window stays active");
+            assert_eq!(focus.selected.get(), Some(id), "the clicked pane is selected");
+        }
+        // Press one button, release over another: nothing is sent.
+        let close = at(&frame, HeaderButton::Close);
+        let zoom = at(&frame, HeaderButton::Zoom);
+        assert_eq!(send_event(&mut frame, Event::Push, close), Some(true));
+        epoch_now += 1;
+        let _ = send_event(&mut frame, Event::Released, zoom);
+        assert!(receive.recv().is_none(), "a drag off the button cancels the click");
+        // A press on the header outside any button is not the header's event.
+        assert_eq!(send_event(&mut frame, Event::Push, (60, 10)), None);
+        // Narrow: Zoom has no button and the menu carries it.
+        frame.resize(0, 0, 200, 280);
+        assert!(pane_header::layout(200, 0).rect_of(HeaderButton::Zoom).is_none());
+        let more = at(&frame, HeaderButton::More);
+        let _ = send_event(&mut frame, Event::Push, more);
+        let _ = send_event(&mut frame, Event::Released, more);
+        match receive.recv() {
+            Some(Action::PaneMenu(request)) => {
+                assert!(request.zoom_in_menu, "a narrow header moves Zoom into the menu")
+            }
+            _ => panic!("the narrow More click sent no menu request"),
+        }
+        epoch_now += 1;
+        assert_eq!(focus.ownership.epoch(), epoch_now);
+        // A launch in progress is never disturbed: header clicks do nothing.
+        focus.launch.set(Some(LaunchTarget::Existing(id)));
+        let before = focus.ownership.epoch();
+        let position = at(&frame, HeaderButton::More);
+        assert_eq!(send_event(&mut frame, Event::Push, position), Some(false));
+        assert_eq!(focus.ownership.epoch(), before, "a click during a launch moves nothing");
+        assert!(focus.launch.get().is_some(), "and does not cancel the launch");
+        assert!(receive.recv().is_none());
+        window.hide();
+        eprintln!("pane-header-ok");
+    }
+
+    #[test]
+    fn zoom_appears_in_the_menu_only_when_it_has_no_button() {
+        let mut narrow = snapshot(true, None);
+        narrow.zoom_in_menu = true;
+        assert!(entries(&narrow).iter().any(|e| e.0 == Choice::Zoom));
+        assert!(!entries(&snapshot(true, None)).iter().any(|e| e.0 == Choice::Zoom));
+    }
+
+    #[test]
+    fn labels_are_unique_so_a_popup_label_identifies_one_entry() {
+        let all = entries(&{
+            let mut s = snapshot(true, Some(("Start console", true)));
+            s.zoom_in_menu = true;
+            s
+        });
+        let mut seen = std::collections::HashSet::new();
+        for (_, label, _) in all {
+            assert!(seen.insert(label), "duplicate label {label}");
+        }
+    }
+}

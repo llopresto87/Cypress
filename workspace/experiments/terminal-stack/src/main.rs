@@ -1709,6 +1709,9 @@ impl ChildObserver {
 }
 
 struct Session {
+    /// The friendly name of the launched program (`Claude Code`, `Shell`, ...),
+    /// shown in the pane header. Derived from the command at launch.
+    harness: String,
     terminal_config: Config,
     terminal_revision: u64,
     cursor_blink: render::CursorBlink,
@@ -2671,6 +2674,9 @@ impl Session {
         size: TerminalSize,
         admission: Option<terminal_admission::Lease>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let harness = dynamic_panes::launched_program(command.get_argv())
+            .map(dynamic_panes::harness_label)
+            .unwrap_or_default();
         let pty = native_pty_system().openpty(size.pty())?;
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
@@ -2815,6 +2821,7 @@ impl Session {
         };
         let replies = EventSink::default();
         Ok(Self {
+            harness,
             term: Term::new(
                 config.clone(),
                 &TermSize::new(size.cols as usize, size.rows as usize),
@@ -2863,7 +2870,10 @@ impl Session {
     fn update_cursor_blink(&mut self, now: Instant, frame: &Frame, focused: bool) -> bool {
         self.update_cursor_blink_in_viewport(
             now,
-            ((frame.w() - 12).max(0), (frame.h() - 32).max(0)),
+            (
+                (frame.w() - terminal_geometry::FRAME_HORIZONTAL).max(0),
+                (frame.h() - terminal_geometry::FRAME_VERTICAL).max(0),
+            ),
             focused && frame.visible_r() && frame.has_focus(),
         )
     }

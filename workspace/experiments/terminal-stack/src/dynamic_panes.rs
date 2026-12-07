@@ -4,7 +4,8 @@ mod inspector;
 mod multiline_paste;
 mod chrome;
 mod pane_controls;
-mod pane_header;
+pub(crate) mod pane_header;
+mod pane_menu;
 mod status_bar;
 mod top_bar;
 mod work_area;
@@ -43,7 +44,11 @@ use fltk::{
     window::Window,
 };
 use pane_controls::{Arrange, Command as PaneCommand, ARRANGE_HEIGHT};
-use pane_header::{console_viewport, draw_console_header};
+use pane_header::{
+    console_viewport, draw_console_header, HeaderButton, HeaderView, VIEWPORT_INSET_X,
+    VIEWPORT_TOP,
+};
+pub(crate) use pane_header::{harness_label, launched_program};
 use work_area::launch_bounds;
 use std::{
     cell::{Cell, RefCell},
@@ -103,6 +108,8 @@ fn inspector_shortcut(key: Key, state: Shortcut) -> bool {
 #[derive(Clone)]
 enum Action {
     PaneCommand(PaneCommand, u64, bool),
+    /// The header's "more" button asked for the console's control menu.
+    PaneMenu(pane_menu::MenuRequest),
     New,
     StartExisting(FocusStamp),
     FocusStartExisting(FocusStamp),
@@ -1260,6 +1267,15 @@ fn new_pane(
     let draw_project = project_label.clone();
     let attention = Rc::new(Cell::new(terminal_attention::Attention::default()));
     let draw_attention = attention.clone();
+    // Header buttons: which one the pointer is over or pressing (see pane_header.rs).
+    let header_hover = Rc::new(Cell::new(None::<HeaderButton>));
+    let header_pressed = Rc::new(Cell::new(None::<HeaderButton>));
+    let draw_header_hover = header_hover.clone();
+    let draw_header_pressed = header_pressed.clone();
+    let header_pointer = pane_menu::HeaderPointer {
+        hover: header_hover,
+        pressed: header_pressed,
+    };
     // Link affordance (see terminal_links.rs): the draw closure styles the
     // references the click path would open; the pointer owns the hover state.
     let pointer = Rc::new(RefCell::new(Pointer::default()));
@@ -1281,11 +1297,17 @@ fn new_pane(
         let status = draw_attention.get().header_status(&status);
         draw_console_header(
             bounds,
-            &draw_title,
-            &draw_project.borrow().name,
-            &status,
-            draw_focus.selected.get() == Some(id),
-            input,
+            &HeaderView {
+                title: &draw_title,
+                project: &draw_project.borrow().name,
+                status: &status,
+                harness: &session.harness,
+                selected: draw_focus.selected.get() == Some(id),
+                input,
+                buttons: true,
+                hover: draw_header_hover.get(),
+                pressed: draw_header_pressed.get(),
+            },
         );
         // Same condition as the click path: only the console whose references
         // a click would open is styled, and not while the program owns the
@@ -1312,10 +1334,10 @@ fn new_pane(
             .flatten();
         render::grid_with_links(
             &session.term,
-            x + 6,
-            y + 28,
-            (w - 12).max(0),
-            (h - 32).max(0),
+            x + VIEWPORT_INSET_X,
+            y + VIEWPORT_TOP,
+            (w - crate::terminal_geometry::FRAME_HORIZONTAL).max(0),
+            (h - crate::terminal_geometry::FRAME_VERTICAL).max(0),
             session.geometry.actual.text,
             input && session.cursor_blink.visible(),
             &crate::terminal_links::Overlay { spans, hover },
@@ -1326,8 +1348,11 @@ fn new_pane(
                 let text = session.geometry.actual.text;
                 hit.outline(
                     &session.term,
-                    (x + 6, y + 28),
-                    (w - 12, h - 32),
+                    (x + VIEWPORT_INSET_X, y + VIEWPORT_TOP),
+                    (
+                        w - crate::terminal_geometry::FRAME_HORIZONTAL,
+                        h - crate::terminal_geometry::FRAME_VERTICAL,
+                    ),
                     (text.cell_width(), text.cell_height()),
                 );
             }
@@ -1460,6 +1485,29 @@ fn new_pane(
         ) && (focus.review_intent_blocks_input() || focus.find_blocks_new_input(id))
         {
             return true;
+        }
+        // The header's icon buttons are handled here, before terminal pointer
+        // routing, so a click on them never reaches the terminal.
+        let harness_width = event_session
+            .upgrade()
+            .and_then(|session| {
+                session
+                    .try_borrow()
+                    .ok()
+                    .map(|session| pane_header::measure_harness(&session.harness))
+            })
+            .unwrap_or(0);
+        if let Some(handled) = pane_menu::header_event(
+            frame,
+            event,
+            id,
+            &focus,
+            &header_pointer,
+            harness_width,
+            pane_actions,
+            workspace_actions,
+        ) {
+            return handled;
         }
         match event {
             Event::Push => {
@@ -1667,11 +1715,17 @@ fn stopped_pane(
         let selected = draw_focus.selected.get() == Some(id);
         draw_console_header(
             bounds,
-            &draw_title,
-            &draw_project.borrow().name,
-            "",
-            selected,
-            false,
+            &HeaderView {
+                title: &draw_title,
+                project: &draw_project.borrow().name,
+                status: "",
+                harness: "",
+                selected,
+                input: false,
+                buttons: false,
+                hover: None,
+                pressed: None,
+            },
         );
         let label = frame.label();
         let status = label
@@ -1683,9 +1737,9 @@ fn stopped_pane(
         draw::draw_text2(
             status,
             bounds.x + inset,
-            bounds.y + 26,
+            bounds.y + VIEWPORT_TOP - 2,
             (bounds.w - 2 * inset).max(0),
-            (bounds.h - 28).max(0),
+            (bounds.h - VIEWPORT_TOP).max(0),
             Align::Inside | Align::Center | Align::Wrap | Align::Clip,
         );
     });
@@ -2974,6 +3028,10 @@ pub(crate) fn run(
     let mut cleanup_notice = None;
     let admission = crate::terminal_admission::Budget::new(registration::MAX_SAVED_CONSOLES);
     let mut pending_launch: Option<PendingRegisteredLaunch> = None;
+    // A header "more" menu waits here until this iteration's footer state (the
+    // availability of Stop, Start, Review and the scrollback actions for the
+    // selected console) has been refreshed; the menu then opens from it.
+    let mut pending_pane_menu: Option<pane_menu::MenuRequest> = None;
     let mut project_forget = None;
     let mut pending_retirement: Option<PendingRetirement> = None;
     let mut layout_changes = registration::LayoutChanges::default();
@@ -3774,6 +3832,10 @@ pub(crate) fn run(
                     if focus.owns(stamp) && start_console.visible_r() && start_console.active_r() {
                         let _ = start_console.take_focus();
                     }
+                    continue;
+                }
+                Action::PaneMenu(request) => {
+                    pending_pane_menu = Some(request);
                     continue;
                 }
                 Action::FocusPane(id) => {
@@ -4711,6 +4773,7 @@ pub(crate) fn run(
                 | Action::CancelLaunch
                 | Action::Accessibility(..)
                 | Action::FocusPane(_)
+                | Action::PaneMenu(_)
                 | Action::FocusStartExisting(_)
                 | Action::ApplyConsoleControl(..)
                 | Action::ResolveConsoleConfirmation(..)
@@ -5969,14 +6032,9 @@ pub(crate) fn run(
         resize_retry_target.replace(next_resize);
         scrollback::enable_return_live(&scrollback_menu, next_live.is_some());
         return_live_target.replace(next_live);
-        if stop_console.visible() != next_stop.is_some() {
-            if next_stop.is_some() {
-                stop_console.show();
-            } else {
-                stop_console.hide();
-            }
-            lifecycle.layout();
-        }
+        // The per-console controls (Stop, Start, Review, Close) now live in each
+        // pane header's "more" menu (pane_menu.rs). Their footer buttons stay
+        // hidden and keep serving as the state this loop computes for the menu.
         stop_target.replace(next_stop);
         let start_label =
             starting_pane.and_then(|pane| pane.start_label(registered_mode || retry_fixture));
@@ -5986,14 +6044,6 @@ pub(crate) fn run(
             if start_console.label() != label {
                 start_console.set_label(label);
             }
-        }
-        if start_console.visible() != show_start {
-            if show_start {
-                start_console.show();
-            } else {
-                start_console.hide();
-            }
-            lifecycle.layout();
         }
         if allow_start {
             start_console.activate();
@@ -6007,15 +6057,30 @@ pub(crate) fn run(
                 .get()
                 .and_then(|id| panes.get(&id))
                 .is_some_and(|pane| pane.session.is_some() && pane.frame.visible_r());
-        if review_screen.visible() != show_review {
-            if show_review {
-                review_screen.show();
-            } else {
-                review_screen.hide();
+        if let Some(request) = pending_pane_menu.take() {
+            if focus.selected.get() == Some(request.console)
+                && focus.observe_window()
+                && focus.launch.get().is_none()
+            {
+                let snapshot = pane_menu::Snapshot {
+                    console: request.console,
+                    stop: stop_target.borrow().clone(),
+                    start: start_label
+                        .filter(|_| show_start)
+                        .map(|label| (label, allow_start)),
+                    review: show_review,
+                    clear: clear_target.borrow().clone(),
+                    resize: resize_retry_target.borrow().clone(),
+                    live: return_live_target.borrow().clone(),
+                    zoom_in_menu: request.zoom_in_menu,
+                };
+                if let Some(choice) = pane_menu::choose(&snapshot, request.x, request.y) {
+                    pane_menu::apply(choice, &snapshot, &focus, send);
+                }
             }
-            lifecycle.layout();
         }
-        let actions = 1 + usize::from(show_start) + usize::from(stop_console.visible());
+        // No per-console control remains in the footer row.
+        let actions = 0;
         let next_compact_lifecycle = compact_lifecycle_controls_fit(window.w(), actions);
         if compact_lifecycle != next_compact_lifecycle {
             compact_lifecycle = next_compact_lifecycle;

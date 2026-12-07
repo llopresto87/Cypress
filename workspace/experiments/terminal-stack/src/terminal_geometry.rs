@@ -5,8 +5,11 @@ use std::time::{Duration, Instant};
 
 pub(crate) const CELL_WIDTH: i32 = 9;
 pub(crate) const CELL_HEIGHT: i32 = 17;
-const FRAME_HORIZONTAL: i32 = 12;
-const FRAME_VERTICAL: i32 = 32;
+/// The pane chrome around the terminal viewport. Derived from the pane header
+/// module, the one home of the header height and the viewport offsets.
+pub(crate) const FRAME_HORIZONTAL: i32 = 2 * crate::dynamic_panes::pane_header::VIEWPORT_INSET_X;
+pub(crate) const FRAME_VERTICAL: i32 = crate::dynamic_panes::pane_header::VIEWPORT_TOP
+    + crate::dynamic_panes::pane_header::VIEWPORT_BOTTOM;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TextSize(u8);
@@ -190,7 +193,8 @@ mod tests {
 
     #[test]
     fn pane_geometry_excludes_chrome_and_populates_logical_grid_pixels() {
-        let size = TerminalSize::for_pane(361, 381);
+        // 20 rows of 17 px plus the pane chrome (header and margins) and one spare pixel.
+        let size = TerminalSize::for_pane(361, 20 * 17 + FRAME_VERTICAL + 1);
         assert_eq!(size, TerminalSize::new(38, 20));
         assert_eq!(
             size.pty(),

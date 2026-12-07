@@ -179,9 +179,13 @@ impl Icon {
             Icon::Terminal => "M4 5h16v14H4z M7 9l3 3-3 3 M12 15h5",
             Icon::Document => "M6 3h8l4 4v14H6z M14 3v5h5",
             Icon::Pin => "M9 3h6 M10 3v7l-4 4h12l-4-4V3 M12 14v7",
-            Icon::More => "M5 12h.2 M12 12h.2 M19 12h.2",
+            // Closed tiny circles: FLTK's SVG rasteriser drops zero-length
+            // strokes, so dots drawn as `h.2` segments vanish.
+            Icon::More => {
+                "M5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M17 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0"
+            }
             Icon::Gear => "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6 M10.3 3h3.4l.5 2.3 1.7.9 2.2-.8 1.7 3-1.7 1.6v1.9l1.7 1.6-1.7 3-2.2-.8-1.7.9-.5 2.3h-3.4l-.5-2.3-1.7-.9-2.2.8-1.7-3 1.7-1.6v-1.9L4.6 8.4l1.7-3 2.2.8 1.7-.9z",
-            Icon::Warning => "M12 3l10 18H2z M12 10v5 M12 18h.2",
+            Icon::Warning => "M12 3l10 18H2z M12 10v5 M11.4 18a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0",
         }
     }
 }
