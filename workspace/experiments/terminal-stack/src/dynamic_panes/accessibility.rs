@@ -4,7 +4,7 @@ use super::{
     reader::Reader,
     registration::Form,
     terminal_review::{self, Review},
-    Action as WorkspaceAction, Bounds, ConsoleId, Focus, FocusStamp, Ownership, Pane,
+    Action as WorkspaceAction, Bounds, ConsoleId, Focus, Ownership, Pane,
 };
 use accesskit::{
     Action, ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, Rect, Role, Tree,
@@ -24,29 +24,23 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos::Adapter;
 
-const BUTTON_COUNT: usize = 19;
-const THEME_INDEX: u64 = 11;
-const SMALLER_TEXT_INDEX: u64 = 12;
-const LARGER_TEXT_INDEX: u64 = 13;
-const START_BUTTON_INDEX: usize = 9;
-const REVIEW_BUTTON_INDEX: usize = 10;
+// The controls this tree still publishes as buttons: the synthetic project
+// chooser (cancel, alpha, beta) and the Arrange panel. The retired toolbar and
+// footer controls are gone; the new chrome (top bar, pane headers and menus,
+// sidebar, Settings) gets its accessibility in the gated accessibility phase.
+const BUTTON_COUNT: usize = 7;
 const LIFECYCLE_BUTTON_START: u64 = (1 << 59) + (1 << 58);
 const LIFECYCLE_BUTTON_END: u64 = 1 << 60;
-const LABEL_COUNT: usize = 5;
+const LABEL_COUNT: usize = 2;
 const ROOT_ID: NodeId = NodeId((BUTTON_COUNT + LABEL_COUNT) as u64);
-const REFERENCES_ID: NodeId = NodeId(ROOT_ID.0 + 1);
-const INSPECTOR_ID: NodeId = NodeId(ROOT_ID.0 + 2);
-
-pub(super) fn appearance_target(target: NodeId) -> bool {
-    (THEME_INDEX..=LARGER_TEXT_INDEX).contains(&target.0)
-}
 
 pub(super) fn inspector_target(target: NodeId) -> bool {
-    target == INSPECTOR_ID || (NODE_BASE..super::reader::ax::READER_ID_START).contains(&target.0)
+    (NODE_BASE..super::reader::ax::READER_ID_START).contains(&target.0)
 }
 
 fn scoped_pane_control(index: usize) -> bool {
-    matches!(index, 0..=4 | 8..=10 | 14..=18)
+    // The Arrange panel's buttons.
+    matches!(index, 3..=6)
 }
 
 fn pane_control_id(epoch: u64, index: usize) -> Option<NodeId> {
@@ -66,14 +60,12 @@ fn lifecycle_button_index(target: NodeId) -> Option<usize> {
 }
 
 pub(super) fn pane_control_intent(request: &ActionRequest) -> bool {
-    request.action == Action::Click
-        && lifecycle_button_index(request.target)
-            .is_some_and(|index| !matches!(index, START_BUTTON_INDEX | REVIEW_BUTTON_INDEX))
+    request.action == Action::Click && lifecycle_button_index(request.target).is_some()
 }
 
 fn console_node_id(id: ConsoleId) -> Option<NodeId> {
     id.serial()
-        .checked_add(INSPECTOR_ID.0 + 1)
+        .checked_add(ROOT_ID.0 + 1)
         .filter(|&id| id < terminal_review::NODE_START)
         .map(NodeId)
 }
@@ -83,7 +75,7 @@ pub(super) fn requested_console(
     panes: &HashMap<ConsoleId, Pane>,
 ) -> Option<ConsoleId> {
     if request.action != Action::Focus
-        || request.target.0 <= INSPECTOR_ID.0
+        || request.target.0 <= ROOT_ID.0
         || request.target.0 >= terminal_review::NODE_START
     {
         return None;
@@ -96,7 +88,6 @@ pub(super) fn requested_console(
 
 struct PublishedTree {
     update: TreeUpdate,
-    lifecycle: Option<FocusStamp>,
 }
 
 impl PublishedTree {
@@ -105,13 +96,6 @@ impl PublishedTree {
             .nodes
             .iter()
             .any(|(id, node)| *id == request.target && node.supports_action(request.action))
-    }
-
-    fn lifecycle_for(&self, request: &ActionRequest, index: usize) -> Option<FocusStamp> {
-        self.lifecycle.filter(|&stamp| {
-            pane_control_id(stamp.ownership_epoch, index) == Some(request.target)
-                && self.supports(request)
-        })
     }
 }
 
@@ -131,48 +115,18 @@ struct Actions {
 
 impl ActionHandler for Actions {
     fn do_action(&mut self, request: ActionRequest) {
-        if let Some(index) = lifecycle_button_index(request.target) {
-            if !matches!(index, START_BUTTON_INDEX | REVIEW_BUTTON_INDEX) {
-                if self.snapshot.lock().unwrap().supports(&request) {
-                    let epoch = (request.target.0 - LIFECYCLE_BUTTON_START) / 32;
-                    if request.action == Action::Click {
-                        self.ownership.begin_navigation_action();
-                    }
-                    self.send
-                        .send(WorkspaceAction::Accessibility(request, Some(epoch)));
+        if lifecycle_button_index(request.target).is_some() {
+            if self.snapshot.lock().unwrap().supports(&request) {
+                let epoch = (request.target.0 - LIFECYCLE_BUTTON_START) / 32;
+                if request.action == Action::Click {
+                    self.ownership.begin_navigation_action();
                 }
-                return;
-            }
-            let stamp = {
-                let snapshot = self.snapshot.lock().unwrap();
-                let stamp = snapshot.lifecycle_for(&request, index);
-                if let Some(stamp) = stamp.filter(|_| request.action == Action::Click) {
-                    if index == REVIEW_BUTTON_INDEX {
-                        self.ownership.begin_review_action(stamp);
-                    }
-                }
-                stamp
-            };
-            if let Some(stamp) = stamp {
-                match (index, request.action) {
-                    (REVIEW_BUTTON_INDEX, action) => {
-                        self.send.send(WorkspaceAction::ReviewButton(stamp, action))
-                    }
-                    (START_BUTTON_INDEX, Action::Click) => {
-                        self.send.send(WorkspaceAction::StartExisting(stamp))
-                    }
-                    (START_BUTTON_INDEX, Action::Focus) => {
-                        self.send.send(WorkspaceAction::FocusStartExisting(stamp))
-                    }
-                    (_, _) => self.send.send(WorkspaceAction::Accessibility(
-                        request,
-                        Some(stamp.ownership_epoch),
-                    )),
-                }
+                self.send
+                    .send(WorkspaceAction::Accessibility(request, Some(epoch)));
             }
             return;
         }
-        let gated = if inspector_target(request.target) || appearance_target(request.target) {
+        let gated = if inspector_target(request.target) {
             self.snapshot
                 .lock()
                 .unwrap()
@@ -199,8 +153,6 @@ pub(super) struct WorkspaceAccessibility {
     window: Window,
     buttons: [Button; BUTTON_COUNT],
     labels: [Frame; LABEL_COUNT],
-    references: Option<Button>,
-    inspector: Option<Button>,
     review_key: Option<terminal_review::AxKey>,
 }
 
@@ -209,8 +161,6 @@ impl WorkspaceAccessibility {
         window: &Window,
         buttons: [&Button; BUTTON_COUNT],
         labels: [&Frame; LABEL_COUNT],
-        references: Option<&Button>,
-        inspector: Option<&Button>,
         ownership: Arc<Ownership>,
         actions: app::Sender<WorkspaceAction>,
     ) -> Self {
@@ -221,8 +171,6 @@ impl WorkspaceAccessibility {
                 window,
                 &buttons,
                 &labels,
-                references,
-                inspector,
                 &HashMap::new(),
                 &Focus::default(),
                 None,
@@ -230,7 +178,6 @@ impl WorkspaceAccessibility {
                 None,
                 None,
             ),
-            lifecycle: None,
         }));
         let adapter = Adapter::with_action_handler(
             window,
@@ -247,32 +194,19 @@ impl WorkspaceAccessibility {
             window: window.clone(),
             buttons,
             labels,
-            references: references.cloned(),
-            inspector: inspector.cloned(),
             review_key: None,
         }
     }
 
     pub(super) fn dispatch(&mut self, request: ActionRequest) {
-        let button = if request.target == INSPECTOR_ID {
-            self.inspector.as_mut()
-        } else if request.target == REFERENCES_ID {
-            self.references.as_mut()
-        } else {
-            lifecycle_button_index(request.target)
-                .or_else(|| usize::try_from(request.target.0).ok())
-                .and_then(|index| self.buttons.get_mut(index))
-        };
+        let button = lifecycle_button_index(request.target)
+            .or_else(|| usize::try_from(request.target.0).ok())
+            .and_then(|index| self.buttons.get_mut(index));
         let Some(button) = button.filter(|button| button.visible_r() && button.active_r()) else {
             return;
         };
         match request.action {
-            Action::Click => {
-                if appearance_target(request.target) {
-                    let _ = button.take_focus();
-                }
-                button.do_callback();
-            }
+            Action::Click => button.do_callback(),
             Action::Focus => {
                 let _ = button.take_focus();
             }
@@ -314,16 +248,10 @@ impl WorkspaceAccessibility {
         registration: Option<&Form>,
         review: Option<&Review>,
     ) {
-        let lifecycle_stamp = focus.selected.get().map(|console| FocusStamp {
-            console,
-            ownership_epoch: focus.ownership.epoch(),
-        });
         let mut current = tree(
             &self.window,
             &self.buttons,
             &self.labels,
-            self.references.as_ref(),
-            self.inspector.as_ref(),
             panes,
             focus,
             reader,
@@ -334,7 +262,6 @@ impl WorkspaceAccessibility {
         {
             // A client may first activate accessibility after the UI changes.
             let mut snapshot = self.snapshot.lock().unwrap();
-            snapshot.lifecycle = lifecycle_stamp;
             if snapshot.update == current {
                 return;
             }
@@ -349,8 +276,6 @@ fn tree(
     window: &Window,
     buttons: &[Button; BUTTON_COUNT],
     labels: &[Frame; LABEL_COUNT],
-    references: Option<&Button>,
-    inspector: Option<&Button>,
     panes: &HashMap<ConsoleId, Pane>,
     focus: &Focus,
     reader: Option<&Reader>,
@@ -370,19 +295,9 @@ fn tree(
             } else {
                 Some((NodeId(index as u64), button))
             }
-        })
-        .chain(references.map(|button| (REFERENCES_ID, button)))
-        .chain(inspector.map(|button| (INSPECTOR_ID, button)));
+        });
     for (id, button) in buttons.filter(|(_, button)| button.visible_r()) {
         let (_, mut node) = button.make_node(&[]);
-        match id.0 {
-            THEME_INDEX => node.set_description(
-                "Switch between Dark and Light themes. Control Shift F10 focuses this control.",
-            ),
-            SMALLER_TEXT_INDEX => node.set_label("Decrease terminal text size"),
-            LARGER_TEXT_INDEX => node.set_label("Increase terminal text size"),
-            _ => {}
-        }
         if !button.active_r() {
             node.set_disabled();
             node.remove_action(Action::Click);
@@ -399,13 +314,6 @@ fn tree(
     {
         let (_, mut node) = label.make_node(&[]);
         node.remove_action(Action::Click);
-        if index == 2 {
-            node.set_label(format!("Terminal text size: {}", label.label()));
-        } else if index == 0 {
-            if let Some(details) = label.tooltip() {
-                node.set_label(details);
-            }
-        }
         nodes.push((NodeId((BUTTON_COUNT + index) as u64), node));
     }
     if focus.launch.get().is_none() {
@@ -488,63 +396,6 @@ fn terminal_node(pane: &Pane, selected: bool) -> Node {
 mod tests {
     use super::*;
     use crate::pane_layout::{Axis, Layout};
-
-    #[test]
-    fn review_click_cannot_move_from_published_console_to_current_selection() {
-        let mut layout = Layout::default();
-        let first = layout.open_first().unwrap();
-        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
-        let focus = Focus::default();
-        let publish = |console| {
-            let stamp = FocusStamp {
-                console,
-                ownership_epoch: focus.ownership.epoch(),
-            };
-            let id = pane_control_id(stamp.ownership_epoch, REVIEW_BUTTON_INDEX).unwrap();
-            let mut node = Node::new(Role::Button);
-            node.add_action(Action::Click);
-            let request = ActionRequest {
-                target: id,
-                action: Action::Click,
-                data: None,
-            };
-            (
-                PublishedTree {
-                    update: TreeUpdate {
-                        nodes: vec![(id, node)],
-                        tree: None,
-                        focus: id,
-                    },
-                    lifecycle: Some(stamp),
-                },
-                request,
-            )
-        };
-        focus.select(first);
-        let (previous, stale_request) = publish(first);
-        focus.select(second);
-        let old_stamp = previous
-            .lifecycle_for(&stale_request, REVIEW_BUTTON_INDEX)
-            .expect("old publication");
-        focus.ownership.begin_review_action(old_stamp);
-        assert!(!focus.ownership.review_blocks_input());
-        focus.request_review_at(old_stamp);
-        focus.ownership.end_review_action(old_stamp);
-        assert!(focus.take_ready_review(true).is_none());
-        let (current, new_request) = publish(second);
-        assert!(current
-            .lifecycle_for(&stale_request, REVIEW_BUTTON_INDEX)
-            .is_none());
-        let stamp = current
-            .lifecycle_for(&new_request, REVIEW_BUTTON_INDEX)
-            .unwrap();
-        focus.ownership.begin_review_action(stamp);
-        assert!(focus.ownership.review_blocks_input());
-        focus.request_review_at(stamp);
-        focus.ownership.end_review_action(stamp);
-        assert!(!focus.ownership.review_blocks_input());
-        assert_eq!(focus.take_ready_review(true).unwrap().console, second);
-    }
 
     #[test]
     fn pane_ids_remain_disjoint_and_are_not_reused_after_close() {

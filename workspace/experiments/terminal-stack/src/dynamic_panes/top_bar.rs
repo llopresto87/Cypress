@@ -97,6 +97,8 @@ pub(super) struct State {
     pub(super) settings_enabled: bool,
     /// At least one entry of the overflow menu can act now.
     pub(super) more_enabled: bool,
+    /// Consoles with output waiting; a badge on the overflow button when above 0.
+    pub(super) attention: usize,
     hover: Option<Item>,
     pressed: Option<Item>,
 }
@@ -665,6 +667,17 @@ fn paint(widget: &Widget, state: &State) {
                     t.muted
                 };
                 icons::draw_in(icon, rx, ry, rw, rh, ICON, ink);
+                // A badge when consoles have output waiting, so the overflow
+                // button says so (a filled dot, not colour alone: it is a shape
+                // the button otherwise lacks).
+                if matches!(item, Item::More) && state.attention > 0 {
+                    draw::set_draw_color(colour(t.warning));
+                    draw::draw_pie(rx + rw - 12, ry + 4, 9, 9, 0.0, 360.0);
+                    draw::set_draw_color(colour(t.header));
+                    draw::set_line_style(draw::LineStyle::Solid, 1);
+                    draw::draw_arc(rx + rw - 12, ry + 4, 9, 9, 0.0, 360.0);
+                    draw::set_line_style(draw::LineStyle::Solid, 0);
+                }
             }
         }
     }
@@ -696,6 +709,9 @@ fn rgb_of(color: Color) -> theme::Rgb {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MoreAvailability {
     pub(super) next_console: bool,
+    /// How many other consoles have output waiting for the user (the count the
+    /// retired "Next · N" button showed).
+    pub(super) attention: usize,
     /// `None` when the workspace has no arrangement feature.
     pub(super) arrange: Option<bool>,
     /// `None` when the workspace has no reader to open references in.
@@ -705,26 +721,62 @@ pub(super) struct MoreAvailability {
 impl MoreAvailability {
     /// Whether any entry can act, for the button's enabled state.
     pub(super) fn any(self) -> bool {
-        self.next_console || self.arrange == Some(true) || self.references == Some(true)
+        self.next_console
+            || self.attention > 0
+            || self.arrange == Some(true)
+            || self.references == Some(true)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MoreChoice {
     NextConsole,
+    /// Jump to the next console with output waiting (Control+Shift+F5).
+    NextAttention,
     ArrangePanes,
     TerminalReferences,
+}
+
+thread_local! {
+    /// FLTK keeps menu labels by pointer, so each distinct label is leaked once:
+    /// at most 101 of them (the counts 0 to 99 and "99+").
+    static ATTENTION_LABELS: RefCell<std::collections::HashMap<usize, &'static str>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// The attention entry's label: the count the retired "Next · N" button showed.
+fn attention_label(pending: usize) -> &'static str {
+    let key = pending.min(100);
+    ATTENTION_LABELS.with(|labels| {
+        *labels.borrow_mut().entry(key).or_insert_with(|| {
+            let text = match key {
+                0 => "Next console needing attention  \u{b7}  Ctrl+Shift+F5".to_owned(),
+                1..=99 => {
+                    format!("Next console needing attention ({key})  \u{b7}  Ctrl+Shift+F5")
+                }
+                _ => "Next console needing attention (99+)  \u{b7}  Ctrl+Shift+F5".to_owned(),
+            };
+            Box::leak(text.into_boxed_str())
+        })
+    })
 }
 
 /// Pure: the entries in menu order, with their enabled state.
 pub(super) fn more_entries(
     availability: MoreAvailability,
 ) -> Vec<(MoreChoice, &'static str, bool)> {
-    let mut entries = vec![(
-        MoreChoice::NextConsole,
-        "Next console  \u{b7}  Ctrl+Shift+Page Down",
-        availability.next_console,
-    )];
+    let mut entries = vec![
+        (
+            MoreChoice::NextConsole,
+            "Next console  \u{b7}  Ctrl+Shift+Page Down",
+            availability.next_console,
+        ),
+        (
+            MoreChoice::NextAttention,
+            attention_label(availability.attention),
+            availability.attention > 0,
+        ),
+    ];
     if let Some(enabled) = availability.arrange {
         entries.push((
             MoreChoice::ArrangePanes,
@@ -772,6 +824,7 @@ pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sende
         MoreChoice::NextConsole => {
             PaneCommand::SelectOrder(crate::pane_layout::Order::Later).queue(focus, send, false);
         }
+        MoreChoice::NextAttention => PaneCommand::SelectAttention.queue(focus, send, false),
         MoreChoice::ArrangePanes => PaneCommand::ToggleArrange.queue(focus, send, false),
         MoreChoice::TerminalReferences => {
             if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {

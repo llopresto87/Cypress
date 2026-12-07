@@ -1,5 +1,4 @@
 use crate::pane_layout::ConsoleId;
-use fltk::{button::Button, prelude::*};
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -54,26 +53,6 @@ pub(super) fn next_marked(
         .chain(&order[..split])
         .copied()
         .find(|id| Some(*id) != selected && marked(*id))
-}
-
-pub(super) fn update_next(button: &mut Button, pending: usize) {
-    let (label, tooltip) = if pending == 0 {
-        (
-            "Next console".to_owned(),
-            "Control+Shift+Page Down".to_owned(),
-        )
-    } else {
-        (
-            if pending <= 99 { format!("Next · {pending}") } else { "Next · 99+".to_owned() },
-            format!("Consoles with attention: {pending}. Control+Shift+F5 jumps to the next marked console."),
-        )
-    };
-    if button.label() != label {
-        button.set_label(&label);
-    }
-    if button.tooltip().as_deref() != Some(tooltip.as_str()) {
-        button.set_tooltip(&tooltip);
-    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,3 @@
-use crate::theme::{self, Role};
 use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
@@ -7,7 +6,7 @@ use alacritty_terminal::{
     term::{Config, Term, TermMode},
     vte::ansi::{ClearMode, Handler},
 };
-use fltk::{enums::FrameType, menu::MenuButton, prelude::*};
+use fltk::{menu::MenuButton, prelude::*};
 
 pub(super) const CLEAR_QUESTION: &str =
     "Clear saved history for this console? The current screen stays.";
@@ -147,10 +146,6 @@ pub(super) fn enable_return_live(menu: &MenuButton, enabled: bool) {
 
 pub(super) fn enable_retry_resize(menu: &MenuButton, enabled: bool) {
     set_item_active(menu, Limit::PRESETS.len() as i32 + 1, enabled);
-}
-
-pub(super) fn enable_clear_item(menu: &MenuButton, enabled: bool) {
-    set_item_active(menu, Limit::PRESETS.len() as i32, enabled);
 }
 
 fn set_item_active(menu: &MenuButton, index: i32, enabled: bool) {
@@ -415,24 +410,6 @@ pub(super) fn clear_history_fixture() -> Result<(), Box<dyn std::error::Error>> 
     focus.select(id);
     assert!(!request.can_return_focus(&focus, Some(&session), true));
     Ok(())
-}
-
-pub(super) fn selected(menu: &MenuButton) -> Option<Limit> {
-    Limit::PRESETS
-        .get(usize::try_from(menu.value()).ok()?)
-        .copied()
-}
-
-pub(super) fn style(menu: &mut MenuButton) {
-    menu.set_frame(FrameType::FlatBox);
-    menu.set_color(Role::Button.color());
-    menu.set_selection_color(Role::ButtonPressed.color());
-    menu.set_label_color(Role::Text.color());
-    menu.set_text_color(Role::Text.color());
-    menu.set_label_font(theme::UI_FONT);
-    menu.set_text_font(theme::UI_FONT);
-    menu.set_label_size(12);
-    menu.set_text_size(13);
 }
 
 #[cfg(test)]

@@ -82,18 +82,6 @@ const TOOLBAR_HEIGHT: i32 = 38;
 const LIFECYCLE_HEIGHT: i32 = 32;
 const CHROME_INSET: i32 = 4;
 const CHROME_GAP: i32 = 4;
-const WORKSPACE_TOOLBAR_WIDTHS: [i32; 5] = [92, 102, 91, 48, 86];
-const ARRANGE_BUTTON_WIDTH: i32 = 64;
-const REFERENCE_BUTTON_WIDTH: i32 = 116;
-const INSPECTOR_BUTTON_WIDTH: i32 = 88;
-const LIFECYCLE_WIDTHS: [i32; 9] = [142, 96, 36, 48, 36, 156, 114, 114, 114];
-const COMPACT_LIFECYCLE_WIDTHS: [i32; 9] = [112, 78, 26, 34, 26, 112, 96, 96, 94];
-
-fn compact_lifecycle_controls_fit(width: i32, actions: usize) -> bool {
-    let ordinary_width =
-        LIFECYCLE_WIDTHS[..6].iter().sum::<i32>() + LIFECYCLE_WIDTHS[6] * actions as i32;
-    ordinary_width + (6 + actions) as i32 * CHROME_GAP + 2 * CHROME_INSET > width
-}
 
 fn review_shortcut(key: Key, state: Shortcut) -> bool {
     key == Key::F7
@@ -282,27 +270,6 @@ fn terminal_prefs() -> registration::TerminalPrefs {
     registration::TerminalPrefs {
         mode: (mode != terminal_palette::Mode::MatchInterface).then_some(mode),
         overrides: terminal_palette::overrides(),
-    }
-}
-
-fn update_appearance_footer(
-    toggle: &mut Button,
-    smaller: &mut Button,
-    points: &mut Frame,
-    larger: &mut Button,
-    text: TextSize,
-) {
-    toggle.set_label(&format!("Theme: {}", theme::Theme::current().title()));
-    points.set_label(&format!("{} pt", text.points()));
-    for (button, direction) in [(smaller, -1), (larger, 1)] {
-        if text.step(direction).is_some() {
-            button.activate();
-        } else {
-            if button.has_focus() {
-                let _ = toggle.take_focus();
-            }
-            button.deactivate();
-        }
     }
 }
 
@@ -510,20 +477,6 @@ impl Ownership {
 
     fn end_navigation_action(&self) {
         self.navigation_actions.fetch_sub(1, Ordering::AcqRel);
-    }
-
-    fn begin_review_action(&self, stamp: FocusStamp) {
-        if let Some(epoch) = stamp.ownership_epoch.checked_add(1) {
-            self.review_epoch.fetch_max(epoch, Ordering::AcqRel);
-        }
-    }
-
-    fn end_review_action(&self, stamp: FocusStamp) {
-        if let Some(epoch) = stamp.ownership_epoch.checked_add(1) {
-            let _ =
-                self.review_epoch
-                    .compare_exchange(epoch, 0, Ordering::AcqRel, Ordering::Acquire);
-        }
     }
 
     fn review_blocks_input(&self) -> bool {
@@ -1391,11 +1344,9 @@ fn initial_console_size(
 }
 
 fn workspace_notice(explicit: Option<&str>, compact: bool, has_project: bool) -> Option<&str> {
-    explicit.or((compact && has_project).then_some("Use Next console to switch panes"))
-}
-
-fn notice_in_footer(header_visible: bool, available: i32, combined_width: i32) -> bool {
-    !header_visible || combined_width > available.saturating_sub(6)
+    explicit.or((compact && has_project).then_some(
+        "Use Next console (the \u{2026} menu or Ctrl+Shift+Page Down) to switch panes",
+    ))
 }
 
 fn new_pane(
@@ -3334,12 +3285,8 @@ pub(crate) fn run(
         send,
         text_size,
     );
-    for button in [&mut horizontal, &mut vertical, &mut zoom, &mut next] {
-        button.deactivate();
-    }
     let mut notice = None;
     let mut last_attention_count = 0;
-    let mut compact_lifecycle = false;
     let mut appearance_request = 0_u64;
     // Fields: 0 theme, 1 text size, 2 scrollback, 3 sidebar layout, 4 document
     // inspector layout, 5 interface colours, 6 terminal palette.
@@ -3365,35 +3312,15 @@ pub(crate) fn run(
         accessibility::WorkspaceAccessibility::attach(
             &window,
             [
-                &new_console,
-                &horizontal,
-                &vertical,
-                &zoom,
-                &next,
                 &cancel,
                 &alpha,
                 &beta,
-                &close_console,
-                &start_console,
-                &review_screen,
-                &theme_toggle,
-                &text_smaller,
-                &text_larger,
-                &arrange_button,
                 &arrange.previous,
                 &arrange.earlier,
                 &arrange.later,
                 &arrange.done,
             ],
-            [
-                &status,
-                &prompt,
-                &terminal_points,
-                &arrange.position,
-                &footer_status,
-            ],
-            open_reference.as_ref(),
-            inspector_toggle.as_ref(),
+            [&prompt, &arrange.position],
             focus.ownership.clone(),
             send,
         )
@@ -4463,7 +4390,6 @@ pub(crate) fn run(
                 }
                 Action::Accessibility(request, action_epoch) => {
                     let gated_intent = accessibility::inspector_target(request.target)
-                        || accessibility::appearance_target(request.target)
                         || accessibility::pane_control_intent(&request);
                     if action_epoch.is_none() && gated_intent {
                         continue;
@@ -4589,6 +4515,7 @@ pub(crate) fn run(
                     if focus.observe_window() && focus.launch.get().is_none() {
                         let availability = top_bar::MoreAvailability {
                             next_console: panes.len() > 1,
+                            attention: last_attention_count,
                             arrange: arrangement_enabled.then_some(panes.len() > 1),
                             references: reader_enabled.then_some(references_ready),
                         };
@@ -6652,11 +6579,13 @@ pub(crate) fn run(
                 state.left_open = left_open;
                 state.right_open = right_open;
                 state.dark = dark;
-                state.left_enabled = inspector_toggle.is_some();
+                state.left_enabled = inspector_enabled;
                 state.right_enabled = reader.is_some();
                 state.theme_enabled = registered_mode;
+                state.attention = last_attention_count;
                 state.more_enabled = top_bar::MoreAvailability {
                     next_console: consoles > 1,
+                    attention: last_attention_count,
                     arrange: arrangement_enabled.then_some(consoles > 1),
                     references: reader_enabled.then_some(references_ready),
                 }
@@ -7033,7 +6962,6 @@ pub(crate) fn run(
         if last_attention_count != attention_count {
             last_attention_count = attention_count;
             focus.attention_available.set(attention_count != 0);
-            terminal_attention::update_next(&mut next, attention_count);
         }
         let starting_pane = focus.selected.get().and_then(|id| panes.get(&id));
         let next_confirmation = |kind, target: &RefCell<Option<Rc<ConsoleControlRequest>>>| {
@@ -7447,17 +7375,12 @@ mod tests {
     }
 
     #[test]
-    fn notices_move_out_of_a_narrow_header_and_full_diagnostics_remain_in_pane_tooltips() {
-        assert!(notice_in_footer(true, 90, 220));
-        assert!(notice_in_footer(false, 420, 220));
-        assert!(!notice_in_footer(true, 420, 220));
+    fn notices_have_one_strip_and_full_diagnostics_remain_in_pane_tooltips() {
         let compact = workspace_notice(None, true, true).unwrap();
-        assert_eq!(compact, "Use Next console to switch panes");
-        assert!(notice_in_footer(
-            true,
-            90,
-            ("Long project name · ".len() + compact.len()) as i32 * 6
-        ));
+        assert_eq!(
+            compact,
+            "Use Next console (the \u{2026} menu or Ctrl+Shift+Page Down) to switch panes"
+        );
         assert_eq!(
             workspace_notice(Some("Save failed"), true, true),
             Some("Save failed")
@@ -7632,24 +7555,6 @@ mod tests {
         focus.confirming_dialog.set(false);
         focus.reader_blocks_input.set(true);
         assert!(!focus.can_claim_native_input(id));
-    }
-
-    #[test]
-    fn supported_toolbar_controls_fit_the_minimum_window() {
-        let widths = WORKSPACE_TOOLBAR_WIDTHS.into_iter().sum::<i32>()
-            + ARRANGE_BUTTON_WIDTH
-            + REFERENCE_BUTTON_WIDTH
-            + INSPECTOR_BUTTON_WIDTH;
-        assert!(widths + 7 * CHROME_GAP + 2 * CHROME_INSET <= WINDOW_MIN_WIDTH);
-    }
-
-    #[test]
-    fn stop_and_retry_controls_can_fit_the_minimum_window() {
-        assert!(compact_lifecycle_controls_fit(WINDOW_MIN_WIDTH, 3));
-        assert!(
-            COMPACT_LIFECYCLE_WIDTHS.into_iter().sum::<i32>() + 9 * CHROME_GAP + 2 * CHROME_INSET
-                <= WINDOW_MIN_WIDTH
-        );
     }
 
     #[test]
