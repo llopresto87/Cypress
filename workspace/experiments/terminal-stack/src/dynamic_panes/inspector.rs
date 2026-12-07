@@ -31,6 +31,7 @@ mod recorded_usage;
 mod session_handoff;
 #[cfg(feature = "plant-link-check")]
 mod source_prefix;
+mod sidebar_view;
 mod status_head;
 #[cfg(feature = "plant-link-check")]
 mod spec_contracts;
@@ -341,6 +342,8 @@ pub(super) enum Event {
     Toggle,
     Close,
     Select(Section),
+    /// Open the collection browser on a section: the sidebar's destinations.
+    Open(Section),
     Page(isize, u64),
     GraphView(usize, u64),
     CatalogSupplement(usize, u64),
@@ -521,6 +524,14 @@ pub(super) struct Inspector {
     overview_width: i32,
     #[cfg(feature = "plant-link-check")]
     overview_head: Option<crate::plant::GitHead>,
+    /// The recorded HEAD of the plant, read once per plant without needing the
+    /// browser. Unlike `overview_head` a list completion never clears it.
+    #[cfg(feature = "plant-link-check")]
+    plant_head: Option<crate::plant::GitHead>,
+    /// The project `plant_head` was last read for (even when the read found
+    /// nothing), so an unreadable HEAD is not requested again and again.
+    #[cfg(feature = "plant-link-check")]
+    head_project: Option<ProjectId>,
     details: Frame,
     records: HoldBrowser,
     record_buttons: Flex,
@@ -932,6 +943,10 @@ impl Inspector {
             overview_width: 0,
             #[cfg(feature = "plant-link-check")]
             overview_head: None,
+            #[cfg(feature = "plant-link-check")]
+            plant_head: None,
+            #[cfg(feature = "plant-link-check")]
+            head_project: None,
             details,
             records,
             record_buttons,
@@ -1041,6 +1056,11 @@ impl Inspector {
         if changed {
             self.present_resume(None);
             self.cancel_catalog();
+            #[cfg(feature = "plant-link-check")]
+            if self.head_project != context.map(|context| context.project) {
+                self.plant_head = None;
+                self.head_project = None;
+            }
             self.search_scope = SearchScope::All;
             #[cfg(feature = "plant-link-check")]
             {
@@ -1621,6 +1641,10 @@ impl Inspector {
 
     #[cfg(feature = "plant-link-check")]
     pub(super) fn registered_mode(&mut self) {
+        // The left sidebar is the always-present navigation here; the
+        // collection browser opens only when a destination is chosen.
+        self.state.wide_open = false;
+        self.state.compact_open = false;
         self.loader = Some(catalog_worker::Loader::new([]));
         self.title.set_label("Project inspector");
         self.refresh.show();
@@ -1667,6 +1691,10 @@ impl Inspector {
             loader.select(None);
             self.catalog = catalog::CatalogView::Unavailable;
             self.overview_head = None;
+            // An explicit refresh, or a change the Git watcher saw, re-reads the
+            // HEAD too.
+            self.plant_head = None;
+            self.head_project = None;
             self.state.revise();
             self.render_catalog();
         }
@@ -1975,6 +2003,16 @@ impl Inspector {
                 }
             });
         #[cfg(feature = "plant-link-check")]
+        let selected = selected.or_else(|| {
+            let context = self.shown.get()?;
+            (self.head_project != Some(context.project)
+                && self
+                    .loader
+                    .as_ref()
+                    .is_some_and(|loader| loader.plant(context).is_some()))
+            .then_some(catalog_worker::Request::Head(context))
+        });
+        #[cfg(feature = "plant-link-check")]
         if let Some(loader) = &mut self.loader {
             let loading = selected.is_some();
             let selection_changed = loader.select(selected);
@@ -1995,6 +2033,11 @@ impl Inspector {
                     self.state.revise();
                     self.render_catalog();
                 }
+                return;
+            }
+            if let Some(catalog_worker::Completion::Head(head)) = completed {
+                self.plant_head = head;
+                self.head_project = self.shown.get().map(|context| context.project);
                 return;
             }
             if self.document_pages.is_some() {
@@ -2034,6 +2077,18 @@ impl Inspector {
                     .and_then(|index| self.catalog.visible().get(index));
                 if let Some(row) = current {
                     selected_line = view.reveal(row).unwrap_or(1);
+                }
+                if let Some(head) = &head {
+                    // `GitHead` is shared with the reader and is not `Clone`.
+                    self.plant_head = Some(match head {
+                        crate::plant::GitHead::Branch(branch) => {
+                            crate::plant::GitHead::Branch(branch.clone())
+                        }
+                        crate::plant::GitHead::Detached(oid) => {
+                            crate::plant::GitHead::Detached(oid.clone())
+                        }
+                    });
+                    self.head_project = self.shown.get().map(|context| context.project);
                 }
                 self.overview_head = head;
                 if self.catalog == view && !changed_graph && !changed_filter {

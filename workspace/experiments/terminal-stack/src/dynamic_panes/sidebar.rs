@@ -1,0 +1,1584 @@
+//! The reference's left sidebar: the active plant, its engineering destinations,
+//! the plant root and a New console shortcut, collapsible to an icon rail.
+//!
+//! One custom-drawn widget with its own hit testing, so it never takes keyboard
+//! focus: a click on it must not route keystrokes anywhere and must not disturb a
+//! launch in progress (the failure fixed in commit 2a71b22). It draws from the
+//! interface tokens at draw time. It performs no action itself: a click calls the
+//! link installed by `run()`, which forwards to the existing inspector events and
+//! their focus and ownership gates.
+//!
+//! The collection browser (the old inspector panel with every section, record
+//! list and detail view) is unchanged and opens next to the sidebar when a
+//! destination is chosen. Each destination groups the existing sections that
+//! belong to it, so nothing the old navigation reached is lost.
+use super::*;
+use crate::icons::{self, Icon};
+use crate::theme::tokens::tokens;
+use fltk::{
+    enums::{Color, Cursor},
+    widget::Widget,
+};
+use inspector::Section;
+use std::ffi::{CStr, CString};
+
+/// Expanded width at 1x, from the reference (mockup 01).
+pub(super) const EXPANDED_WIDTH: i32 = 246;
+/// Icon rail width at 1x, from the reference (mockup 03).
+pub(super) const RAIL_WIDTH: i32 = 64;
+/// The narrowest expanded width a drag may reach.
+pub(super) const MIN_EXPANDED: i32 = 200;
+/// Below this window width the sidebar starts collapsed to the rail.
+pub(super) const COLLAPSE_BELOW: i32 = 1100;
+/// Width of the draggable strip on the expanded sidebar's right edge.
+const GRIP: i32 = 6;
+const ICON: i32 = 18;
+
+/// The widest expanded sidebar for a window: 40 percent of its width.
+pub(super) fn max_expanded(window_width: i32) -> i32 {
+    (window_width * 2 / 5).max(MIN_EXPANDED)
+}
+
+pub(super) fn clamp_width(width: i32, window_width: i32) -> i32 {
+    width.clamp(MIN_EXPANDED, max_expanded(window_width))
+}
+
+/// The eleven destinations of the reference. Each groups the existing inspector
+/// sections that belong to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Destination {
+    Overview,
+    Development,
+    Specifications,
+    Decisions,
+    Design,
+    Verification,
+    KnowledgeGraph,
+    ArchitectureApi,
+    Runbooks,
+    Sessions,
+    AllDocuments,
+}
+
+impl Destination {
+    pub(super) const ALL: [Destination; 11] = [
+        Destination::Overview,
+        Destination::Development,
+        Destination::Specifications,
+        Destination::Decisions,
+        Destination::Design,
+        Destination::Verification,
+        Destination::KnowledgeGraph,
+        Destination::ArchitectureApi,
+        Destination::Runbooks,
+        Destination::Sessions,
+        Destination::AllDocuments,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Development => "Development",
+            Self::Specifications => "Specifications",
+            Self::Decisions => "Decisions",
+            Self::Design => "Design",
+            Self::Verification => "Verification",
+            Self::KnowledgeGraph => "Knowledge graph",
+            Self::ArchitectureApi => "Architecture & API",
+            Self::Runbooks => "Runbooks",
+            Self::Sessions => "Sessions",
+            Self::AllDocuments => "All documents",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Overview => Icon::Home,
+            Self::Development => Icon::Development,
+            Self::Specifications => Icon::Specification,
+            Self::Decisions => Icon::Decisions,
+            Self::Design => Icon::Design,
+            Self::Verification => Icon::Verification,
+            Self::KnowledgeGraph => Icon::KnowledgeGraph,
+            Self::ArchitectureApi => Icon::Architecture,
+            Self::Runbooks => Icon::Runbooks,
+            Self::Sessions => Icon::Sessions,
+            Self::AllDocuments => Icon::Folder,
+        }
+    }
+
+    /// Static text: FLTK keeps the pointer it is given for a tooltip.
+    fn tooltip(self) -> &'static CStr {
+        match self {
+            Self::Overview => c"Overview",
+            Self::Development => c"Development",
+            Self::Specifications => c"Specifications",
+            Self::Decisions => c"Decisions",
+            Self::Design => c"Design",
+            Self::Verification => c"Verification",
+            Self::KnowledgeGraph => c"Knowledge graph",
+            Self::ArchitectureApi => c"Architecture & API",
+            Self::Runbooks => c"Runbooks",
+            Self::Sessions => c"Sessions",
+            Self::AllDocuments => c"All documents",
+        }
+    }
+
+    /// The section opened when the destination is chosen.
+    pub(super) fn primary(self) -> Section {
+        match self {
+            Self::Overview => Section::Overview,
+            Self::Development => Section::Development,
+            Self::Specifications => Section::Specifications,
+            Self::Decisions => Section::Decisions,
+            Self::Design => Section::Design,
+            Self::Verification => Section::Verification,
+            Self::KnowledgeGraph => Section::KnowledgeGraph,
+            Self::ArchitectureApi => Section::Architecture,
+            Self::Runbooks => Section::Runbooks,
+            Self::Sessions => Section::Sessions,
+            Self::AllDocuments => Section::Documents,
+        }
+    }
+
+    /// Every existing section the destination groups, primary first.
+    pub(super) fn sections(self) -> &'static [Section] {
+        match self {
+            Self::Overview => &[Section::Overview],
+            Self::Development => &[
+                Section::Development,
+                Section::DefaultPlan,
+                Section::AuthoredPlanRows,
+                Section::CycleReadiness,
+                Section::RecordedBatchRows,
+            ],
+            Self::Specifications => &[Section::Specifications],
+            Self::Decisions => &[Section::Decisions],
+            Self::Design => &[Section::Design],
+            Self::Verification => &[
+                Section::Verification,
+                Section::RecordedEvidence,
+                Section::Evaluations,
+            ],
+            Self::KnowledgeGraph => &[Section::KnowledgeGraph],
+            Self::ArchitectureApi => &[Section::Architecture, Section::Api, Section::Data],
+            Self::Runbooks => &[Section::Runbooks],
+            Self::Sessions => &[Section::Sessions, Section::RecordedUsage],
+            Self::AllDocuments => &[Section::Documents, Section::Search],
+        }
+    }
+
+    /// The destination a section belongs to.
+    pub(super) fn of(section: Section) -> Destination {
+        Self::ALL
+            .into_iter()
+            .find(|destination| destination.sections().contains(&section))
+            .expect("every inspector section belongs to a destination")
+    }
+}
+
+/// What the sidebar shows about the plant of the focused console.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Plant {
+    pub(super) name: String,
+    /// The recorded HEAD branch, when the inspector has read it.
+    pub(super) branch: Option<String>,
+    /// Whether the folder is a recognised CYPRESS project graph.
+    pub(super) graph: bool,
+    /// The plant root, as the registration recorded it.
+    pub(super) root: String,
+}
+
+impl Plant {
+    /// The card's second line: "main · Project graph".
+    pub(super) fn line(&self) -> String {
+        let kind = if self.graph { "Project graph" } else { "Folder" };
+        match &self.branch {
+            Some(branch) => format!("{branch} · {kind}"),
+            None => kind.to_owned(),
+        }
+    }
+
+    fn initial(&self) -> String {
+        self.name
+            .chars()
+            .find(|ch| ch.is_alphanumeric())
+            .map(|ch| ch.to_uppercase().collect())
+            .unwrap_or_else(|| "?".into())
+    }
+}
+
+/// Shortens a path in the middle so it fits `fits`, keeping its start (the home
+/// or drive) and its tail (the folder name).
+pub(super) fn ellipsise_middle(text: &str, fits: &dyn Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // Keep a growing head and tail until the next step no longer fits.
+    let mut best = String::from("…");
+    for keep in 1..chars.len() / 2 + 1 {
+        for (head, tail) in [(keep, keep), (keep, keep + 1), (keep + 1, keep)] {
+            if head + tail >= chars.len() {
+                continue;
+            }
+            let candidate: String = chars[..head]
+                .iter()
+                .chain(std::iter::once(&'…'))
+                .chain(chars[chars.len() - tail..].iter())
+                .collect();
+            if fits(&candidate) {
+                best = candidate;
+            }
+        }
+    }
+    best
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Rect {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) w: i32,
+    pub(super) h: i32,
+}
+
+impl Rect {
+    fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
+    #[cfg(test)]
+    fn bottom(self) -> i32 {
+        self.y + self.h
+    }
+}
+
+/// Everything the sidebar draws and hit-tests, in the widget's own coordinates.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Layout {
+    pub(super) rail: bool,
+    pub(super) toggle: Option<Rect>,
+    pub(super) header_label: Option<Rect>,
+    /// The plant card when expanded, the avatar tile on the rail.
+    pub(super) card: Option<Rect>,
+    pub(super) group_label: Option<Rect>,
+    /// The visible area of the destination rows; rows are clipped to it.
+    pub(super) viewport: Rect,
+    pub(super) rows: Vec<(Destination, Rect)>,
+    pub(super) content_height: i32,
+    pub(super) root_label: Option<Rect>,
+    pub(super) root_path: Option<Rect>,
+    pub(super) new_console: Option<Rect>,
+    pub(super) caption: Option<Rect>,
+    pub(super) search: Option<Rect>,
+    pub(super) grip: Option<Rect>,
+}
+
+impl Default for Rect {
+    fn default() -> Self {
+        Self::new(0, 0, 0, 0)
+    }
+}
+
+// Reference geometry, measured from the SVGs with the sidebar's own top at 0.
+const TOP_ROWS: i32 = 156;
+const ROW_PITCH: i32 = 43;
+const ROW_GAP: i32 = 5;
+const MIN_ROW_PITCH: i32 = 32;
+const RAIL_TOP_ROWS: i32 = 133;
+const RAIL_PITCH: i32 = 48;
+const MIN_RAIL_PITCH: i32 = 38;
+const RAIL_TILE: i32 = 36;
+const BUTTON_HEIGHT: i32 = 42;
+const ROOT_BLOCK: i32 = 62;
+const VIEWPORT_MIN: i32 = 48;
+/// Where the rows start once the plant card and group label are dropped.
+const COMPACT_TOP_ROWS: i32 = 46;
+
+/// The full layout when every row fits; otherwise the compact one, which drops
+/// the plant card and group label (the avatar tile on the rail) so the rows keep
+/// their room. The window's minimum height leaves only about 244 px.
+pub(super) fn layout(width: i32, height: i32, rail: bool, scroll: i32) -> Layout {
+    let build = |compact| {
+        if rail {
+            rail_layout(width, height, scroll, compact)
+        } else {
+            expanded_layout(width, height, scroll, compact)
+        }
+    };
+    let full = build(false);
+    if full.content_height <= full.viewport.h {
+        full
+    } else {
+        build(true)
+    }
+}
+
+fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
+    let count = Destination::ALL.len() as i32;
+    let top_rows = if compact { COMPACT_TOP_ROWS } else { TOP_ROWS };
+    let caption_room = h >= 330;
+    let button_y = if caption_room { h - 76 } else { h - 54 };
+    let new_console = Rect::new(13, button_y, w - 26, BUTTON_HEIGHT);
+    let caption = caption_room.then(|| Rect::new(13, button_y + BUTTON_HEIGHT + 4, w - 26, 18));
+    // Plant root sits above the button when the rows still fit with it.
+    let mut show_root = true;
+    let mut pitch = ROW_PITCH;
+    let mut viewport_h;
+    loop {
+        let bottom = if show_root {
+            button_y - ROOT_BLOCK
+        } else {
+            button_y
+        };
+        viewport_h = bottom - 8 - top_rows;
+        if viewport_h >= count * pitch {
+            break;
+        }
+        let fitted = viewport_h / count;
+        if fitted >= MIN_ROW_PITCH {
+            pitch = fitted;
+            break;
+        }
+        if show_root {
+            show_root = false;
+            continue;
+        }
+        pitch = MIN_ROW_PITCH;
+        viewport_h = viewport_h.max(VIEWPORT_MIN);
+        break;
+    }
+    let content_height = count * pitch;
+    let max_scroll = (content_height - viewport_h).max(0);
+    let scroll = scroll.clamp(0, max_scroll);
+    let viewport = Rect::new(0, top_rows, w, viewport_h.max(0));
+    let rows = Destination::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, destination)| {
+            let y = top_rows + index as i32 * pitch - scroll;
+            (destination, Rect::new(8, y, w - 16, pitch - ROW_GAP))
+        })
+        .collect();
+    Layout {
+        rail: false,
+        toggle: Some(Rect::new(w - 41, 8, 28, 28)),
+        header_label: Some(Rect::new(18, 14, w - 70, 18)),
+        card: (!compact).then(|| Rect::new(12, 45, w - 24, 67)),
+        group_label: (!compact).then(|| Rect::new(18, 128, w - 36, 18)),
+        viewport,
+        rows,
+        content_height,
+        root_label: show_root.then(|| Rect::new(18, button_y - 52, w - 36, 16)),
+        root_path: show_root.then(|| Rect::new(18, button_y - 32, w - 36, 20)),
+        new_console: Some(new_console),
+        caption,
+        search: None,
+        grip: Some(Rect::new(w - GRIP, 0, GRIP, h)),
+    }
+}
+
+fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
+    let count = Destination::ALL.len() as i32;
+    let top_rows = if compact {
+        COMPACT_TOP_ROWS
+    } else {
+        RAIL_TOP_ROWS
+    };
+    let tile = (w - 28).min(RAIL_TILE);
+    let x = (w - tile) / 2;
+    let search_y = h - 52;
+    let plus_y = h - 100;
+    let mut pitch = RAIL_PITCH;
+    let mut viewport_h = plus_y - 8 - top_rows;
+    if viewport_h < count * pitch {
+        let fitted = viewport_h / count;
+        if fitted >= MIN_RAIL_PITCH {
+            pitch = fitted;
+        } else {
+            pitch = MIN_RAIL_PITCH;
+            viewport_h = viewport_h.max(VIEWPORT_MIN);
+        }
+    }
+    let content_height = count * pitch;
+    let scroll = scroll.clamp(0, (content_height - viewport_h).max(0));
+    let rows = Destination::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, destination)| {
+            let y = top_rows + index as i32 * pitch - scroll;
+            (destination, Rect::new(x, y, tile, tile.min(pitch - 2)))
+        })
+        .collect();
+    Layout {
+        rail: true,
+        toggle: Some(Rect::new(x, 11, tile, tile)),
+        header_label: None,
+        card: (!compact).then(|| Rect::new(x - 1, 71, tile + 2, tile + 2)),
+        group_label: None,
+        viewport: Rect::new(0, top_rows, w, viewport_h.max(0)),
+        rows,
+        content_height,
+        root_label: None,
+        root_path: None,
+        new_console: Some(Rect::new(x, plus_y, tile, tile)),
+        caption: None,
+        search: Some(Rect::new(x, search_y, tile, tile)),
+        grip: None,
+    }
+}
+
+impl Layout {
+    fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        if let Some(grip) = self.grip {
+            if grip.contains(x, y) {
+                return Some(Hit::Grip);
+            }
+        }
+        if self.toggle.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::Toggle);
+        }
+        if self.new_console.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::NewConsole);
+        }
+        if self.search.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::Search);
+        }
+        if self.viewport.contains(x, y) {
+            return self
+                .rows
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                .map(|(destination, _)| Hit::Destination(*destination));
+        }
+        None
+    }
+
+    fn rect_of(&self, hit: Hit) -> Option<Rect> {
+        match hit {
+            Hit::Toggle => self.toggle,
+            Hit::NewConsole => self.new_console,
+            Hit::Search => self.search,
+            Hit::Grip => self.grip,
+            Hit::Destination(destination) => self
+                .rows
+                .iter()
+                .find(|(candidate, _)| *candidate == destination)
+                .map(|(_, rect)| *rect),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    Toggle,
+    Destination(Destination),
+    NewConsole,
+    Search,
+    Grip,
+}
+
+/// What a completed click asks `run()` to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Click {
+    Destination(Destination),
+    NewConsole,
+    Search,
+    /// The collapsed state or the width changed.
+    Layout,
+    /// A drag ended or a collapse toggled: persist the layout.
+    LayoutSettled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct State {
+    /// What is shown now: the rail when true.
+    pub(super) collapsed: bool,
+    /// What the user chose last. Only this is saved: the automatic collapse of a
+    /// narrow window is not a preference.
+    pub(super) user_collapsed: bool,
+    /// The current collapse came from a narrow window, not from the user.
+    auto: bool,
+    last_wide: Option<bool>,
+    /// The expanded width the user chose, before clamping to the window.
+    pub(super) width: i32,
+    pub(super) window_width: i32,
+    /// The project of the plant shown, for New console.
+    pub(super) project: Option<ProjectId>,
+    pub(super) plant: Option<Plant>,
+    /// The destination of the inspected section.
+    pub(super) active: Destination,
+    /// The collection browser is open next to the sidebar.
+    pub(super) browser_open: bool,
+    /// A plant is selected: destinations and New console are available.
+    pub(super) enabled: bool,
+    pub(super) scroll: i32,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
+    dragging: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            collapsed: false,
+            user_collapsed: false,
+            auto: false,
+            last_wide: None,
+            width: EXPANDED_WIDTH,
+            window_width: 1440,
+            project: None,
+            plant: None,
+            active: Destination::Overview,
+            browser_open: false,
+            enabled: false,
+            scroll: 0,
+            hover: None,
+            pressed: None,
+            dragging: false,
+        }
+    }
+}
+
+impl State {
+    /// The width the work row gives the sidebar.
+    pub(super) fn current_width(&self) -> i32 {
+        if self.collapsed {
+            RAIL_WIDTH
+        } else {
+            clamp_width(self.width, self.window_width)
+        }
+    }
+
+    /// The user collapses or expands the sidebar.
+    pub(super) fn toggle(&mut self) {
+        self.collapsed = !self.collapsed;
+        self.user_collapsed = self.collapsed;
+        self.auto = false;
+    }
+
+    /// Applies a saved layout. Each field is optional and a width is clamped.
+    pub(super) fn restore(&mut self, collapsed: Option<bool>, width: Option<i32>) {
+        if let Some(collapsed) = collapsed {
+            self.collapsed = collapsed;
+            self.user_collapsed = collapsed;
+            self.auto = false;
+        }
+        if let Some(width) = width {
+            self.width = width.max(MIN_EXPANDED);
+        }
+    }
+
+    /// Follows the window width: it starts collapsed below `COLLAPSE_BELOW`, and
+    /// an automatic collapse is undone when the window grows past it again. A
+    /// choice the user made is never overridden going up.
+    pub(super) fn sync_window(&mut self, window_width: i32) {
+        self.window_width = window_width;
+        let wide = window_width >= COLLAPSE_BELOW;
+        match (self.last_wide.replace(wide), wide) {
+            (None | Some(true), false) => {
+                if !self.collapsed {
+                    self.collapsed = true;
+                    self.auto = true;
+                }
+            }
+            (Some(false), true) => {
+                if self.auto {
+                    self.collapsed = false;
+                    self.auto = false;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(super) struct Links {
+    /// Called with what a click completed on. Installed by `run()`.
+    pub(super) activate: Box<dyn FnMut(Click)>,
+}
+
+pub(super) struct Sidebar {
+    pub(super) widget: Widget,
+    pub(super) state: Rc<RefCell<State>>,
+    pub(super) links: Rc<RefCell<Links>>,
+}
+
+fn colour(rgb: theme::Rgb) -> Color {
+    theme::color(rgb)
+}
+
+fn chrome_measure(text: &str, size: i32, bold: bool) -> i32 {
+    draw::set_font(
+        if bold {
+            theme::fonts::chrome_bold_font()
+        } else {
+            theme::fonts::chrome_font()
+        },
+        size,
+    );
+    draw::measure(text, false).0
+}
+
+thread_local! {
+    /// Tooltips FLTK keeps by pointer: one leaked string per distinct plant
+    /// root, at most one per registered project.
+    static ROOT_TIPS: RefCell<std::collections::HashMap<String, &'static CStr>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// A static tooltip carrying the full plant root. At most 64 are kept, which
+/// is the registered-project limit; further roots fall back to a fixed text.
+fn root_tip(root: &str) -> &'static CStr {
+    ROOT_TIPS.with(|tips| {
+        let mut tips = tips.borrow_mut();
+        if let Some(tip) = tips.get(root) {
+            return *tip;
+        }
+        if tips.len() >= 64 {
+            return c"Plant root";
+        }
+        let clean: String = root.chars().filter(|ch| !ch.is_control()).collect();
+        let tip: &'static CStr = match CString::new(clean) {
+            Ok(text) => Box::leak(text.into_boxed_c_str()),
+            Err(_) => c"Plant root",
+        };
+        tips.insert(root.to_owned(), tip);
+        tip
+    })
+}
+
+impl Sidebar {
+    /// Create the sidebar in the current group.
+    pub(super) fn new() -> Self {
+        let state = Rc::new(RefCell::new(State::default()));
+        let links = Rc::new(RefCell::new(Links {
+            activate: Box::new(|_| {}),
+        }));
+        let mut widget = Widget::default();
+        let draw_state = state.clone();
+        widget.draw(move |widget| {
+            let state = draw_state.borrow().clone();
+            paint(widget, &state);
+        });
+        let handle_state = state.clone();
+        let handle_links = links.clone();
+        widget.handle(move |widget, event| handle_event(widget, &handle_state, &handle_links, event));
+        Self {
+            widget,
+            state,
+            links,
+        }
+    }
+
+    pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
+        let before = self.state.borrow().clone();
+        update(&mut self.state.borrow_mut());
+        if *self.state.borrow() != before {
+            self.widget.redraw();
+        }
+    }
+
+    pub(super) fn width(&self) -> i32 {
+        self.state.borrow().current_width()
+    }
+}
+
+fn current_layout(widget: &Widget, state: &State) -> Layout {
+    layout(widget.w(), widget.h(), state.collapsed, state.scroll)
+}
+
+fn enabled(hit: Hit, state: &State) -> bool {
+    match hit {
+        Hit::Destination(_) | Hit::NewConsole | Hit::Search => state.enabled,
+        Hit::Toggle | Hit::Grip => true,
+    }
+}
+
+fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
+    match hit {
+        Hit::Toggle if state.collapsed => c"Expand the plant navigation \xc2\xb7 Control+Shift+F9",
+        Hit::Toggle => c"Collapse the plant navigation \xc2\xb7 Control+Shift+F9",
+        Hit::Destination(destination) => destination.tooltip(),
+        Hit::NewConsole => c"New console in the selected plant",
+        Hit::Search => c"Search in active plant",
+        Hit::Grip => c"Drag to resize the sidebar",
+    }
+}
+
+fn handle_event(
+    widget: &mut Widget,
+    state: &Rc<RefCell<State>>,
+    links: &Rc<RefCell<Links>>,
+    event: Event,
+) -> bool {
+    let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
+    let hit_at = |widget: &Widget, state: &State| {
+        let (x, y) = at(widget);
+        current_layout(widget, state)
+            .hit(x, y)
+            .filter(|hit| enabled(*hit, state))
+    };
+    match event {
+        Event::Enter | Event::Move => {
+            let (next, rect, root_hover) = {
+                let state = state.borrow();
+                let layout = current_layout(widget, &state);
+                let next = hit_at(widget, &state);
+                let (x, y) = at(widget);
+                let root_hover = layout
+                    .root_path
+                    .filter(|rect| rect.contains(x, y))
+                    .zip(state.plant.as_ref())
+                    .map(|(rect, plant)| (rect, root_tip(&plant.root)));
+                (next, next.and_then(|hit| layout.rect_of(hit)), root_hover)
+            };
+            let mut state = state.borrow_mut();
+            if state.hover != next {
+                state.hover = next;
+                widget.redraw();
+                if let (Some(hit), Some(rect)) = (next, rect) {
+                    fltk::misc::Tooltip::enter_area(
+                        widget,
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        tooltip_for(hit, &state),
+                    );
+                }
+            }
+            if next.is_none() {
+                if let Some((rect, tip)) = root_hover {
+                    fltk::misc::Tooltip::enter_area(widget, rect.x, rect.y, rect.w, rect.h, tip);
+                }
+            }
+            set_cursor(widget, next == Some(Hit::Grip) || state.dragging);
+            true
+        }
+        Event::Drag => {
+            let mut changed = false;
+            {
+                let mut state = state.borrow_mut();
+                if state.dragging {
+                    let (x, _) = at(widget);
+                    let window_width = state.window_width;
+                    let width = clamp_width(x + widget.x(), window_width);
+                    if width != state.width {
+                        state.width = width;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                (links.borrow_mut().activate)(Click::Layout);
+                widget.redraw();
+            }
+            true
+        }
+        Event::Leave => {
+            let mut state = state.borrow_mut();
+            if state.hover.take().is_some() || state.pressed.take().is_some() {
+                widget.redraw();
+            }
+            if !state.dragging {
+                set_cursor(widget, false);
+            }
+            true
+        }
+        // Consume the press so the click does not fall through, but never take
+        // keyboard focus (`Event::Focus` is left unhandled).
+        Event::Push => {
+            let next = {
+                let state = state.borrow();
+                let (x, y) = at(widget);
+                current_layout(widget, &state).hit(x, y)
+            };
+            let mut state = state.borrow_mut();
+            state.pressed = next.filter(|hit| enabled(*hit, &state));
+            state.dragging = state.pressed == Some(Hit::Grip) && !state.collapsed;
+            widget.redraw();
+            true
+        }
+        Event::Released => {
+            let released = hit_at(widget, &state.borrow());
+            let (pressed, was_dragging) = {
+                let mut state = state.borrow_mut();
+                let dragging = std::mem::take(&mut state.dragging);
+                (state.pressed.take(), dragging)
+            };
+            widget.redraw();
+            if was_dragging {
+                (links.borrow_mut().activate)(Click::LayoutSettled);
+                return true;
+            }
+            if let (Some(pressed), Some(released)) = (pressed, released) {
+                if pressed == released {
+                    finish_click(state, links, pressed);
+                }
+            }
+            true
+        }
+        Event::MouseWheel => {
+            let mut state = state.borrow_mut();
+            let layout = current_layout(widget, &state);
+            let overflow = layout.content_height - layout.viewport.h;
+            if overflow > 0 {
+                let scroll = (state.scroll + app::event_dy_value() * 24).clamp(0, overflow);
+                if scroll != state.scroll {
+                    state.scroll = scroll;
+                    widget.redraw();
+                }
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn set_cursor(widget: &Widget, resize: bool) {
+    if let Some(mut window) = widget.window() {
+        window.set_cursor(if resize { Cursor::WE } else { Cursor::Default });
+    }
+}
+
+fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, hit: Hit) {
+    match hit {
+        Hit::Toggle => {
+            state.borrow_mut().toggle();
+            (links.borrow_mut().activate)(Click::Layout);
+            (links.borrow_mut().activate)(Click::LayoutSettled);
+        }
+        Hit::Destination(destination) => (links.borrow_mut().activate)(Click::Destination(destination)),
+        Hit::NewConsole => (links.borrow_mut().activate)(Click::NewConsole),
+        Hit::Search => (links.borrow_mut().activate)(Click::Search),
+        Hit::Grip => {}
+    }
+}
+
+/// Draws small-caps style section text: bold, small, with letter spacing.
+fn spaced_label(text: &str, x: i32, y: i32, h: i32, ink: Color) {
+    draw::set_draw_color(ink);
+    draw::set_font(theme::fonts::chrome_bold_font(), 11);
+    let mut cx = x;
+    for glyph in text.chars() {
+        let s = glyph.to_string();
+        let width = draw::measure(&s, false).0;
+        draw::draw_text2(&s, cx, y, width + 4, h, Align::Left | Align::Inside);
+        cx += width + 2;
+    }
+}
+
+fn paint(widget: &Widget, state: &State) {
+    let t = tokens();
+    let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
+    let layout = current_layout(widget, state);
+    draw::push_clip(x0, y0, w, h);
+    draw::set_draw_color(colour(t.sidebar));
+    draw::draw_rectf(x0, y0, w, h);
+    draw::set_draw_color(colour(t.border));
+    draw::draw_line(x0 + w - 1, y0, x0 + w - 1, y0 + h);
+
+    if let Some(toggle) = layout.toggle {
+        let hovered = state.hover == Some(Hit::Toggle);
+        if hovered || state.pressed == Some(Hit::Toggle) {
+            draw::set_draw_color(colour(t.pane_header));
+            draw::draw_rounded_rectf(x0 + toggle.x, y0 + toggle.y, toggle.w, toggle.h, 5);
+        }
+        let icon = if state.collapsed {
+            Icon::SidebarLeftExpand
+        } else {
+            Icon::SidebarLeftCollapse
+        };
+        icons::draw_in(
+            icon,
+            x0 + toggle.x,
+            y0 + toggle.y,
+            toggle.w,
+            toggle.h,
+            20,
+            t.muted,
+        );
+    }
+    if let Some(label) = layout.header_label {
+        spaced_label("ACTIVE PLANT", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
+    }
+    if let Some(card) = layout.card {
+        paint_card(x0, y0, card, state, layout.rail);
+    }
+    if let Some(label) = layout.group_label {
+        spaced_label("ENGINEERING", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
+    }
+
+    // Destination rows, clipped to their viewport.
+    draw::push_clip(
+        x0 + layout.viewport.x,
+        y0 + layout.viewport.y,
+        layout.viewport.w,
+        layout.viewport.h,
+    );
+    for (destination, rect) in &layout.rows {
+        let active = state.enabled && state.active == *destination;
+        let hovered = state.enabled && state.hover == Some(Hit::Destination(*destination));
+        let pressed = state.enabled && state.pressed == Some(Hit::Destination(*destination));
+        paint_row(x0, y0, *destination, *rect, state, layout.rail, active, hovered || pressed);
+    }
+    draw::pop_clip();
+    // A faint scroll cue when the rows overflow their viewport.
+    let overflow = layout.content_height - layout.viewport.h;
+    if overflow > 0 {
+        let track = layout.viewport.h.max(1);
+        let thumb = (track * track / layout.content_height).max(16);
+        let offset = (track - thumb) * state.scroll.clamp(0, overflow) / overflow;
+        draw::set_draw_color(colour(t.scrollbar));
+        draw::draw_rectf(x0 + w - 5, y0 + layout.viewport.y + offset, 3, thumb);
+    }
+
+    if let (Some(label), Some(path), Some(plant)) =
+        (layout.root_label, layout.root_path, state.plant.as_ref())
+    {
+        spaced_label("PLANT ROOT", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
+        draw::set_font(theme::fonts::chrome_font(), 12);
+        let room = path.w;
+        let shown = ellipsise_middle(&plant.root, &|text| chrome_measure(text, 12, false) <= room);
+        draw::set_draw_color(colour(t.muted));
+        draw::draw_text2(
+            &shown,
+            x0 + path.x,
+            y0 + path.y,
+            path.w,
+            path.h,
+            Align::Left | Align::Inside,
+        );
+    }
+
+    if let Some(button) = layout.new_console {
+        paint_new_console(x0, y0, button, state, layout.rail);
+    }
+    if let Some(caption) = layout.caption {
+        draw::set_draw_color(colour(t.muted));
+        draw::set_font(theme::fonts::chrome_font(), 12);
+        draw::draw_text2(
+            "In selected plant",
+            x0 + caption.x,
+            y0 + caption.y,
+            caption.w,
+            caption.h,
+            Align::Center,
+        );
+    }
+    if let Some(search) = layout.search {
+        let live = state.enabled;
+        let hovered = live && state.hover == Some(Hit::Search);
+        if hovered {
+            draw::set_draw_color(colour(t.pane_header));
+            draw::draw_rounded_rectf(x0 + search.x, y0 + search.y, search.w, search.h, 6);
+        }
+        icons::draw_in(
+            Icon::Search,
+            x0 + search.x,
+            y0 + search.y,
+            search.w,
+            search.h,
+            20,
+            if live { t.muted } else { t.faint },
+        );
+    }
+    // A visible handle while hovering or dragging the right edge.
+    if let Some(grip) = layout.grip {
+        if state.hover == Some(Hit::Grip) || state.dragging {
+            draw::set_draw_color(colour(t.accent_border));
+            draw::draw_rectf(x0 + grip.x + grip.w - 3, y0, 3, h);
+        }
+    }
+    draw::pop_clip();
+}
+
+fn paint_card(x0: i32, y0: i32, card: Rect, state: &State, rail: bool) {
+    let t = tokens();
+    let (x, y) = (x0 + card.x, y0 + card.y);
+    match (&state.plant, rail) {
+        (Some(plant), true) => {
+            draw::set_draw_color(colour(t.accent_fill));
+            draw::draw_rounded_rectf(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.accent_border));
+            draw::draw_rounded_rect(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.link));
+            draw::set_font(theme::fonts::chrome_bold_font(), 18);
+            draw::draw_text2(&plant.initial(), x, y, card.w, card.h, Align::Center);
+        }
+        (None, true) => {
+            draw::set_draw_color(colour(t.border));
+            draw::draw_rounded_rect(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.faint));
+            draw::set_font(theme::fonts::chrome_bold_font(), 18);
+            draw::draw_text2("–", x, y, card.w, card.h, Align::Center);
+        }
+        (Some(plant), false) => {
+            draw::set_draw_color(colour(t.accent_fill));
+            draw::draw_rounded_rectf(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.accent_border));
+            draw::draw_rounded_rect(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.accent_bright));
+            draw::draw_pie(x + 9, y + 18, 8, 8, 0.0, 360.0);
+            draw::set_draw_color(colour(t.text_strong));
+            draw::set_font(theme::fonts::chrome_bold_font(), 16);
+            draw::draw_text2(
+                &plant.name,
+                x + 26,
+                y + 8,
+                card.w - 36,
+                22,
+                Align::Left | Align::Inside,
+            );
+            draw::set_draw_color(colour(t.link));
+            draw::set_font(theme::fonts::chrome_font(), 12);
+            draw::draw_text2(
+                &plant.line(),
+                x + 12,
+                y + 34,
+                card.w - 22,
+                20,
+                Align::Left | Align::Inside,
+            );
+        }
+        (None, false) => {
+            draw::set_draw_color(colour(t.border));
+            draw::draw_rounded_rect(x, y, card.w, card.h, 6);
+            draw::set_draw_color(colour(t.muted));
+            draw::set_font(theme::fonts::chrome_font(), 14);
+            draw::draw_text2(
+                "No console selected",
+                x + 14,
+                y + 10,
+                card.w - 24,
+                22,
+                Align::Left | Align::Inside,
+            );
+            draw::set_font(theme::fonts::chrome_font(), 12);
+            draw::set_draw_color(colour(t.faint));
+            draw::draw_text2(
+                "Use New console",
+                x + 14,
+                y + 34,
+                card.w - 24,
+                20,
+                Align::Left | Align::Inside,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    x0: i32,
+    y0: i32,
+    destination: Destination,
+    rect: Rect,
+    state: &State,
+    rail: bool,
+    active: bool,
+    hot: bool,
+) {
+    let t = tokens();
+    let (x, y) = (x0 + rect.x, y0 + rect.y);
+    if active {
+        draw::set_draw_color(colour(if rail { t.accent_fill } else { t.row_selected }));
+        draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
+        if !rail {
+            // A bar as well as a fill: the active row is not shown by colour alone.
+            draw::set_draw_color(colour(t.accent_bright));
+            draw::draw_rounded_rectf(x, y, 3, rect.h, 1);
+        } else {
+            draw::set_draw_color(colour(t.accent_border));
+            draw::draw_rounded_rect(x, y, rect.w, rect.h, 5);
+        }
+    } else if hot {
+        draw::set_draw_color(colour(t.pane_header));
+        draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
+    }
+    let live = state.enabled;
+    let icon_ink = if !live {
+        t.faint
+    } else if active {
+        t.link
+    } else {
+        t.muted
+    };
+    if rail {
+        icons::draw_in(destination.icon(), x, y, rect.w, rect.h, 20, icon_ink);
+        return;
+    }
+    icons::draw_in(destination.icon(), x + 8, y, 26, rect.h, ICON, icon_ink);
+    let ink = if !live {
+        t.faint
+    } else if active {
+        t.text_strong
+    } else {
+        t.text
+    };
+    draw::set_draw_color(colour(ink));
+    draw::set_font(
+        if active {
+            theme::fonts::chrome_bold_font()
+        } else {
+            theme::fonts::chrome_font()
+        },
+        15,
+    );
+    draw::draw_text2(
+        destination.label(),
+        x + 41,
+        y,
+        rect.w - 46,
+        rect.h,
+        Align::Left | Align::Inside,
+    );
+}
+
+fn paint_new_console(x0: i32, y0: i32, button: Rect, state: &State, rail: bool) {
+    let t = tokens();
+    let (x, y) = (x0 + button.x, y0 + button.y);
+    let live = state.enabled;
+    let hot = live && matches!(state.hover, Some(Hit::NewConsole));
+    let pressed = live && state.pressed == Some(Hit::NewConsole);
+    draw::set_draw_color(colour(if live {
+        if pressed || hot {
+            t.pane_header_active
+        } else {
+            t.accent_fill
+        }
+    } else {
+        t.sidebar
+    }));
+    draw::draw_rounded_rectf(x, y, button.w, button.h, 6);
+    draw::set_draw_color(colour(if live { t.accent_border } else { t.border }));
+    draw::draw_rounded_rect(x, y, button.w, button.h, 6);
+    let ink = if live { t.link } else { t.faint };
+    if rail {
+        icons::draw_in(Icon::Plus, x, y, button.w, button.h, 20, ink);
+        return;
+    }
+    icons::draw_in(Icon::Plus, x + 12, y, 26, button.h, 18, ink);
+    draw::set_draw_color(colour(ink));
+    draw::set_font(theme::fonts::chrome_bold_font(), 15);
+    draw::draw_text2(
+        "New console",
+        x + 44,
+        y,
+        button.w - 50,
+        button.h,
+        Align::Left | Align::Inside,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_inspector_section_belongs_to_exactly_one_destination() {
+        let all = [
+            Section::Overview,
+            Section::Specifications,
+            Section::Development,
+            Section::DefaultPlan,
+            Section::AuthoredPlanRows,
+            Section::Decisions,
+            Section::Design,
+            Section::Verification,
+            Section::RecordedEvidence,
+            Section::RecordedBatchRows,
+            Section::CycleReadiness,
+            Section::RecordedUsage,
+            Section::Evaluations,
+            Section::Sessions,
+            Section::Api,
+            Section::Data,
+            Section::KnowledgeGraph,
+            Section::Architecture,
+            Section::Runbooks,
+            Section::Documents,
+            Section::Search,
+        ];
+        for section in all {
+            let owners: Vec<_> = Destination::ALL
+                .into_iter()
+                .filter(|destination| destination.sections().contains(&section))
+                .collect();
+            assert_eq!(owners.len(), 1, "{section:?} is owned by {owners:?}");
+            assert_eq!(Destination::of(section), owners[0]);
+        }
+        // The groups cover the same sections, no more.
+        let grouped: usize = Destination::ALL
+            .into_iter()
+            .map(|destination| destination.sections().len())
+            .sum();
+        assert_eq!(grouped, all.len());
+    }
+
+    #[test]
+    fn a_destination_opens_its_own_primary_section() {
+        for destination in Destination::ALL {
+            assert_eq!(destination.sections()[0], destination.primary());
+            assert_eq!(Destination::of(destination.primary()), destination);
+        }
+    }
+
+    #[test]
+    fn destination_labels_and_tooltips_agree() {
+        for destination in Destination::ALL {
+            assert_eq!(
+                destination.tooltip().to_str().unwrap(),
+                destination.label(),
+                "{destination:?}"
+            );
+        }
+    }
+
+    fn fixed(text: &str) -> i32 {
+        text.chars().count() as i32 * 7
+    }
+
+    #[test]
+    fn long_paths_shorten_in_the_middle_and_keep_both_ends() {
+        let fits = |width: i32| move |text: &str| fixed(text) <= width;
+        let path = "/home/someone/projects/application-with-a-long-name";
+        assert_eq!(ellipsise_middle(path, &fits(1000)), path);
+        for width in [100, 140, 200, 260] {
+            let shown = ellipsise_middle(path, &fits(width));
+            assert!(fixed(&shown) <= width, "{shown:?} at {width}");
+            assert!(shown.contains('…'), "{shown:?}");
+            assert!(shown.starts_with('/'), "{shown:?}");
+            assert!(shown.ends_with('e'), "{shown:?} keeps the folder name's end");
+        }
+        // Nothing fits: the ellipsis alone, never a panic.
+        assert_eq!(ellipsise_middle(path, &fits(1)), "…");
+        assert_eq!(ellipsise_middle("", &fits(1)), "");
+    }
+
+    #[test]
+    fn the_width_is_clamped_to_the_window_and_the_minimum() {
+        assert_eq!(clamp_width(100, 1440), MIN_EXPANDED);
+        assert_eq!(clamp_width(246, 1440), 246);
+        assert_eq!(clamp_width(9999, 1440), 1440 * 2 / 5);
+        // A tiny window still allows the minimum.
+        assert_eq!(clamp_width(246, 400), MIN_EXPANDED);
+        let mut state = State::default();
+        state.window_width = 1440;
+        assert_eq!(state.current_width(), 246);
+        state.collapsed = true;
+        assert_eq!(state.current_width(), RAIL_WIDTH);
+    }
+
+    fn no_overlap(layout: &Layout, label: &str) {
+        let mut rects: Vec<(String, Rect)> = Vec::new();
+        for (name, rect) in [
+            ("toggle", layout.toggle),
+            ("card", layout.card),
+            ("new_console", layout.new_console),
+            ("search", layout.search),
+            ("root_label", layout.root_label),
+            ("root_path", layout.root_path),
+            ("caption", layout.caption),
+        ] {
+            if let Some(rect) = rect {
+                rects.push((name.into(), rect));
+            }
+        }
+        for (i, (a_name, a)) in rects.iter().enumerate() {
+            for (b_name, b) in &rects[i + 1..] {
+                let apart = a.x + a.w <= b.x
+                    || b.x + b.w <= a.x
+                    || a.y + a.h <= b.y
+                    || b.y + b.h <= a.y;
+                assert!(apart, "{label}: {a_name} {a:?} overlaps {b_name} {b:?}");
+            }
+        }
+        // Rows stay inside the viewport horizontally and never reach the
+        // bottom block.
+        let bottom = layout
+            .root_label
+            .or(layout.new_console)
+            .map(|rect| rect.y)
+            .unwrap_or(i32::MAX);
+        assert!(layout.viewport.bottom() <= bottom, "{label}: viewport reaches the bottom block");
+    }
+
+    #[test]
+    fn nothing_overlaps_at_any_sidebar_size_the_window_allows() {
+        for height in (240..=1100).step_by(13) {
+            for rail in [false, true] {
+                for width in [if rail { RAIL_WIDTH } else { MIN_EXPANDED }, 246, 400, 700] {
+                    if rail && width != RAIL_WIDTH {
+                        continue;
+                    }
+                    let layout = layout(width, height, rail, 0);
+                    no_overlap(&layout, &format!("{width}x{height} rail={rail}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn at_the_reference_size_the_rows_match_the_mockups() {
+        // Mockup 01: the sidebar is 246 wide and 987 high; the first row is
+        // at 215 - 59 = 156 and rows repeat every 43 px, 38 px tall.
+        let layout = layout(246, 987, false, 0);
+        assert_eq!(layout.rows.len(), 11);
+        assert_eq!(layout.rows[0].1, Rect::new(8, 156, 230, 38));
+        assert_eq!(layout.rows[1].1.y, 156 + 43);
+        assert!(layout.root_label.is_some(), "the plant root fits at full height");
+        assert!(layout.caption.is_some());
+        assert_eq!(layout.content_height, 11 * 43);
+        // The rail: mockup 03 has 36 px tiles every 48 px from 133.
+        let rail = super::layout(64, 987, true, 0);
+        assert_eq!(rail.rows[0].1, Rect::new(14, 133, 36, 36));
+        assert_eq!(rail.rows[1].1.y, 133 + 48);
+        assert!(rail.search.is_some() && rail.new_console.is_some());
+    }
+
+    #[test]
+    fn the_rail_drops_its_avatar_rather_than_scroll_when_that_makes_every_icon_fit() {
+        // 630 px high leaves too little under the avatar tile for eleven icons,
+        // but enough once the tile is gone.
+        let rail = layout(64, 630, true, 0);
+        assert!(rail.card.is_none(), "the avatar goes first");
+        assert!(rail.content_height <= rail.viewport.h, "every icon is visible");
+        // With room for everything the avatar stays.
+        assert!(layout(64, 987, true, 0).card.is_some());
+        // The same holds for the expanded sidebar's plant card: it stays while
+        // the rows fit under it, even compressed.
+        assert!(layout(246, 700, false, 0).card.is_some());
+    }
+
+    #[test]
+    fn short_windows_compress_then_drop_the_root_then_scroll() {
+        let tall = layout(246, 987, false, 0);
+        let medium = layout(246, 640, false, 0);
+        let short = layout(246, 330, false, 0);
+        let tiny = layout(246, 244, false, 0);
+        // Compressed rows still all fit and are all reachable.
+        assert!(medium.rows[1].1.y - medium.rows[0].1.y < 43);
+        assert!(medium.content_height <= medium.viewport.h);
+        // The root block goes before the rows scroll.
+        assert!(tall.root_label.is_some());
+        assert!(short.root_label.is_none() || short.content_height <= short.viewport.h);
+        // At the smallest window the rows scroll, and the scroll is bounded.
+        assert!(tiny.content_height > tiny.viewport.h);
+        let scrolled = layout(246, 244, false, 10_000);
+        let last = scrolled.rows.last().unwrap().1;
+        assert!(
+            last.bottom() <= scrolled.viewport.bottom() + ROW_GAP,
+            "the last row can be scrolled fully into view: {last:?} vs {:?}",
+            scrolled.viewport
+        );
+    }
+
+    #[test]
+    fn hit_testing_finds_each_target_and_nothing_in_the_gaps() {
+        let layout = layout(246, 987, false, 0);
+        let centre = |rect: Rect| (rect.x + rect.w / 2, rect.y + rect.h / 2);
+        for (destination, rect) in &layout.rows {
+            let (x, y) = centre(*rect);
+            assert_eq!(layout.hit(x, y), Some(Hit::Destination(*destination)));
+        }
+        let (x, y) = centre(layout.toggle.unwrap());
+        assert_eq!(layout.hit(x, y), Some(Hit::Toggle));
+        let (x, y) = centre(layout.new_console.unwrap());
+        assert_eq!(layout.hit(x, y), Some(Hit::NewConsole));
+        // The gap between two rows is not a row.
+        let gap = layout.rows[0].1.bottom() + 1;
+        assert_eq!(layout.hit(100, gap), None);
+        // The right edge is the resize grip.
+        assert_eq!(layout.hit(246 - 2, 400), Some(Hit::Grip));
+        // The rail has no grip.
+        let rail = super::layout(64, 987, true, 0);
+        assert_eq!(rail.hit(64 - 2, 400), None);
+        let (x, y) = centre(rail.search.unwrap());
+        assert_eq!(rail.hit(x, y), Some(Hit::Search));
+    }
+
+    #[test]
+    fn rows_outside_the_viewport_are_not_clickable() {
+        // At the smallest window the rows overflow; a row scrolled out of
+        // sight must not answer clicks aimed at the controls beneath it.
+        let layout = layout(246, 244, false, 0);
+        let below = layout.rows.last().unwrap().1;
+        assert!(below.y >= layout.viewport.bottom());
+        assert_ne!(
+            layout.hit(below.x + 5, below.y + 5),
+            Some(Hit::Destination(Destination::AllDocuments))
+        );
+    }
+
+    #[test]
+    fn a_narrow_window_starts_collapsed_and_a_wide_one_expands_again() {
+        let mut state = State::default();
+        state.sync_window(1440);
+        assert!(!state.collapsed, "wide windows start expanded");
+        // Shrinking below the breakpoint collapses automatically...
+        state.sync_window(1000);
+        assert!(state.collapsed);
+        assert!(!state.user_collapsed, "an automatic collapse is not saved");
+        // ...and growing back undoes only the automatic collapse.
+        state.sync_window(1500);
+        assert!(!state.collapsed);
+
+        // Opening narrow starts on the rail.
+        let mut narrow = State::default();
+        narrow.sync_window(900);
+        assert!(narrow.collapsed && !narrow.user_collapsed);
+        // The user expands it by hand: it stays expanded while narrow...
+        narrow.toggle();
+        assert!(!narrow.collapsed && !narrow.user_collapsed);
+        narrow.sync_window(850);
+        assert!(!narrow.collapsed, "no new crossing, so no new automatic collapse");
+        // ...and a new crossing downward collapses it again.
+        narrow.sync_window(1300);
+        narrow.sync_window(1000);
+        assert!(narrow.collapsed);
+
+        // A manual collapse survives growing the window.
+        let mut manual = State::default();
+        manual.sync_window(1440);
+        manual.toggle();
+        assert!(manual.collapsed && manual.user_collapsed);
+        manual.sync_window(1000);
+        manual.sync_window(1600);
+        assert!(manual.collapsed, "a collapse the user chose is kept");
+    }
+
+    #[test]
+    fn a_saved_layout_is_restored_field_by_field_and_clamped() {
+        let mut state = State::default();
+        state.restore(Some(true), Some(320));
+        assert!(state.collapsed && state.user_collapsed);
+        assert_eq!(state.width, 320);
+        state.restore(None, None);
+        assert!(state.collapsed && state.width == 320, "missing fields change nothing");
+        state.restore(Some(false), Some(10));
+        assert!(!state.collapsed);
+        assert_eq!(state.width, MIN_EXPANDED, "a tiny saved width is raised");
+        // The width a window allows still caps what is shown.
+        state.restore(None, Some(1500));
+        state.window_width = 1000;
+        assert_eq!(state.current_width(), 400);
+    }
+
+    #[test]
+    fn the_plant_card_line_names_the_branch_and_the_kind() {
+        let mut plant = Plant {
+            name: "Application".into(),
+            branch: Some("main".into()),
+            graph: true,
+            root: "~/projects/application".into(),
+        };
+        assert_eq!(plant.line(), "main · Project graph");
+        plant.branch = None;
+        assert_eq!(plant.line(), "Project graph");
+        plant.graph = false;
+        assert_eq!(plant.line(), "Folder");
+        assert_eq!(plant.initial(), "A");
+        plant.name = "  ".into();
+        assert_eq!(plant.initial(), "?");
+        plant.name = "élan".into();
+        assert_eq!(plant.initial(), "É");
+    }
+
+    /// Needs a display. Pressing and releasing on the sidebar must leave the
+    /// keyboard focus where it was and must not move the window's ownership
+    /// epoch (an epoch move cancels a launch in progress: the failure fixed in
+    /// the launch-focus change). The sidebar never accepts focus.
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn clicking_the_sidebar_never_moves_focus_or_ownership() {
+        // FLTK is not safe to initialise from several display tests in one
+        // process, so the real work runs in a child copy of this executable.
+        const CHILD: &str = "CYPRESS_SIDEBAR_FOCUS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::sidebar::tests::clicking_the_sidebar_never_moves_focus_or_ownership",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the focus child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "focus child failed:\n{log}");
+            assert!(log.contains("sidebar-focus-ok"), "focus child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 640, 480, "Sidebar focus");
+        let mut field = fltk::input::Input::new(300, 60, 200, 24, None);
+        let sidebar = Sidebar::new();
+        let mut widget = sidebar.widget.clone();
+        widget.resize(0, 0, EXPANDED_WIDTH, 480);
+        window.add(&widget);
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        field.take_focus().expect("the field takes focus");
+        let focus = Rc::new(Focus::default());
+        focus.attach_window(&window);
+        let owner_epoch = focus.ownership.epoch();
+        assert!(focus.observe_window());
+        let observer = focus.clone();
+        let clicks = Rc::new(RefCell::new(0));
+        let count = clicks.clone();
+        sidebar.links.borrow_mut().activate = Box::new(move |_| {
+            observer.observe_window();
+            *count.borrow_mut() += 1;
+        });
+        let before = app::focus().map(|w| w.as_widget_ptr());
+        assert_eq!(before, Some(field.as_widget_ptr()));
+        for event in [
+            Event::Enter,
+            Event::Move,
+            Event::Push,
+            Event::Drag,
+            Event::Released,
+            Event::MouseWheel,
+            Event::Leave,
+        ] {
+            let _ = app::handle(event, &window);
+        }
+        assert_eq!(
+            app::focus().map(|w| w.as_widget_ptr()),
+            before,
+            "a click on the sidebar must leave the keyboard focus where it was"
+        );
+        assert!(widget.take_focus().is_err(), "the sidebar never accepts focus");
+        assert!(focus.observe_window());
+        assert_eq!(focus.ownership.epoch(), owner_epoch);
+        window.hide();
+        eprintln!("sidebar-focus-ok");
+    }
+
+    #[test]
+    fn root_tooltips_are_bounded_and_reused() {
+        // A control character never reaches FLTK's tooltip text. Checked first:
+        // the cache is per thread and the loop below fills it.
+        assert_eq!(root_tip("/tmp/a\nb").to_str().unwrap(), "/tmp/ab");
+        let first = root_tip("/tmp/one");
+        assert_eq!(first, root_tip("/tmp/one"), "the same root reuses its tip");
+        assert_eq!(first.to_str().unwrap(), "/tmp/one");
+        for i in 0..100 {
+            let _ = root_tip(&format!("/tmp/many/{i}"));
+        }
+        ROOT_TIPS.with(|tips| assert!(tips.borrow().len() <= 64));
+    }
+}

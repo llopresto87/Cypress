@@ -49,8 +49,14 @@ pub(super) fn reader_width(reader_full: bool) -> i32 {
     }
 }
 
-pub(super) fn launch_bounds(window: &Window, inspector: Option<&inspector::Inspector>) -> Bounds {
+pub(super) fn launch_bounds(
+    window: &Window,
+    inspector: Option<&inspector::Inspector>,
+    sidebar_width: i32,
+) -> Bounds {
     let mut bounds = Bounds::of(window);
+    // The left sidebar (or its rail) is always present beside the consoles.
+    bounds.w -= sidebar_width;
     // At launch the old reader closes and the lifecycle row is visible.
     // The compact inspector overlay can hide the grid, but it does not reserve
     // width once the console is shown.

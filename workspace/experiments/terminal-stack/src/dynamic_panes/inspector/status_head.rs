@@ -8,7 +8,9 @@ impl Inspector {
     /// not been read, is unavailable, or HEAD is detached.
     pub(in crate::dynamic_panes) fn status_head(&self) -> Option<String> {
         #[cfg(feature = "plant-link-check")]
-        if let Some(crate::plant::GitHead::Branch(branch)) = &self.overview_head {
+        if let Some(crate::plant::GitHead::Branch(branch)) =
+            self.plant_head.as_ref().or(self.overview_head.as_ref())
+        {
             return Some(branch.clone());
         }
         None

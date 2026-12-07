@@ -12,7 +12,7 @@ mod topology;
 pub(super) use launch::{Cancellation, Job};
 pub(super) use preferences::{
     start_restore, AppearanceEdit, ForgetPermit, PreferenceEdit, PreferenceResult, RestoreUpdate,
-    Writes,
+    SidebarPrefs, Writes,
 };
 #[cfg(unix)]
 pub(crate) use registry::{exec_registered, EXEC_ARG};

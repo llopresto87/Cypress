@@ -21,6 +21,9 @@ pub(super) enum Completion {
     Documents(Option<DocumentPage>),
     SourceOutline(CatalogView),
     Metadata(Vec<record_metadata::Record>, Vec<String>),
+    /// The recorded HEAD alone: the sidebar and status bar show the branch
+    /// without the collection browser being open.
+    Head(Option<GitHead>),
 }
 type Outcome = (u64, io::Result<Completion>, Option<DocumentCursor>);
 
@@ -178,6 +181,7 @@ pub(super) enum Request {
     SourceOutline(Context, SourceOutline, record_metadata::Record),
     Search(Context, String, SearchScope),
     Metadata(Context, Section, Vec<record_metadata::Record>),
+    Head(Context),
 }
 
 pub(super) struct Loader {
@@ -249,7 +253,8 @@ impl Loader {
             | Request::Documents(context, _)
             | Request::SourceOutline(context, _, _)
             | Request::Search(context, _, _)
-            | Request::Metadata(context, _, _) => *context,
+            | Request::Metadata(context, _, _)
+            | Request::Head(context) => *context,
         };
         let Some(plant) = self.plant(context).cloned() else {
             return;
@@ -263,6 +268,7 @@ impl Loader {
             .name("workspace-catalog".into())
             .spawn(move || {
                 let result = match request {
+                    Request::Head(_) => Ok(Completion::Head(plant.read_git_head().ok())),
                     Request::Documents(_, _) => {
                         let outcome = document_cursor
                             .take()

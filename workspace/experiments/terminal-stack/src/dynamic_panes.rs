@@ -6,6 +6,7 @@ mod chrome;
 mod pane_controls;
 pub(crate) mod pane_header;
 mod pane_menu;
+mod sidebar;
 mod status_bar;
 mod top_bar;
 mod work_area;
@@ -69,7 +70,9 @@ const MIN_WIDTH: i32 = 160;
 const MIN_HEIGHT: i32 = 112;
 const WINDOW_MIN_WIDTH: i32 = 730;
 const WINDOW_MIN_HEIGHT: i32 = 400;
-const DEFAULT_WINDOW_SIZE: (i32, i32) = (1000, 680);
+/// Roomy enough for the sidebar, a few consoles and the document inspector.
+/// `fit_window` clamps it to the screen, and the saved size wins once there is one.
+const DEFAULT_WINDOW_SIZE: (i32, i32) = (1440, 900);
 const TOOLBAR_HEIGHT: i32 = 38;
 const LIFECYCLE_HEIGHT: i32 = 32;
 const CHROME_INSET: i32 = 4;
@@ -2611,6 +2614,7 @@ pub(crate) fn run(
         None
     };
     let mut work = Flex::default().row();
+    let mut sidebar = inspector_enabled.then(sidebar::Sidebar::new);
     let mut inspector = inspector_enabled.then(|| {
         let focus = focus.clone();
         let watch_focus = focus.clone();
@@ -2670,6 +2674,9 @@ pub(crate) fn run(
         )
     });
     work.end();
+    if let Some(sidebar) = &sidebar {
+        work.fixed(&sidebar.widget, sidebar.width());
+    }
     let mut scrollback_limit = scrollback::Limit::DEFAULT;
     let chrome::Footer {
         mut lifecycle,
@@ -2816,21 +2823,82 @@ pub(crate) fn run(
                 top_bar::Item::Search => {
                     // Open the existing "Search project" section for the
                     // focused console's plant, revealing the inspector first.
-                    let hidden = !state.borrow().left_open;
                     let stamp = stamp();
                     if stamp.is_none()
                         && !(focus.observe_window() && focus.launch.get().is_none())
                     {
                         return;
                     }
-                    if hidden {
-                        send.send(Action::Inspector(stamp, None, inspector::Event::Toggle));
-                    }
                     send.send(Action::Inspector(
                         stamp,
                         None,
-                        inspector::Event::Select(inspector::Section::Search),
+                        inspector::Event::Open(inspector::Section::Search),
                     ));
+                }
+            }
+        });
+    }
+    let sidebar_persist = Rc::new(Cell::new(false));
+    let sidebar_new_project: Rc<Cell<Option<ProjectId>>> = Rc::new(Cell::new(None));
+    if let Some(sidebar) = &sidebar {
+        // Sidebar clicks forward to the existing inspector events and their
+        // gates, so they never route keystrokes to a terminal and never cancel
+        // a launch that is not already being cancelled by the user.
+        let focus = focus.clone();
+        let state = sidebar.state.clone();
+        let persist = sidebar_persist.clone();
+        let preselect = sidebar_new_project.clone();
+        let mut new_console = new_console.clone();
+        let mut row = work.clone();
+        let widget = sidebar.widget.clone();
+        sidebar.links.borrow_mut().activate = Box::new(move |click| {
+            let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
+            match click {
+                sidebar::Click::Destination(destination) => {
+                    let (open, active) = {
+                        let state = state.borrow();
+                        (state.browser_open, state.active)
+                    };
+                    let stamp = stamp();
+                    if stamp.is_none() {
+                        return;
+                    }
+                    // The active destination closes the browser again.
+                    let event = if open && active == destination {
+                        inspector::Event::Close
+                    } else {
+                        inspector::Event::Open(destination.primary())
+                    };
+                    send.send(Action::Inspector(stamp, None, event));
+                }
+                sidebar::Click::Search => {
+                    if let Some(stamp) = stamp() {
+                        send.send(Action::Inspector(
+                            Some(stamp),
+                            None,
+                            inspector::Event::Open(inspector::Section::Search),
+                        ));
+                    }
+                }
+                sidebar::Click::NewConsole => {
+                    // Opens the existing launch form with this plant selected.
+                    // Launch still asks for the explicit confirmation it always has.
+                    if focus.launch.get().is_none() {
+                        preselect.set(state.borrow().project);
+                        new_console.do_callback();
+                    }
+                }
+                sidebar::Click::Layout => {
+                    let width = state.borrow().current_width();
+                    if widget.w() != width {
+                        row.fixed(&widget, width);
+                        row.layout();
+                    }
+                    app::redraw();
+                }
+                sidebar::Click::LayoutSettled => {
+                    persist.set(true);
+                    app::awake();
                 }
             }
         });
@@ -2971,9 +3039,9 @@ pub(crate) fn run(
     let mut last_attention_count = 0;
     let mut compact_lifecycle = false;
     let mut appearance_request = 0_u64;
-    let mut appearance_requests = [None; 3];
-    let mut appearance_pending = [false; 3];
-    let mut appearance_errors = [false; 3];
+    let mut appearance_requests = [None; 4];
+    let mut appearance_pending = [false; 4];
+    let mut appearance_errors = [false; 4];
     let mut pending_scrollback = None;
     let mut chooser_origin: Option<Button> = None;
     let mut work_layout = None;
@@ -3087,6 +3155,12 @@ pub(crate) fn run(
                             }
                         }
                         scrollback::style(&mut scrollback_menu);
+                        if appearance_requests[3].is_none() {
+                            if let Some(sidebar) = &mut sidebar {
+                                let saved = appearance.sidebar;
+                                sidebar.set(|state| state.restore(saved.collapsed, saved.width));
+                            }
+                        }
                         let apply_restored = layout_changes.observe(saved.revision);
                         if layout_damaged {
                             layout_notice = Some(
@@ -3868,6 +3942,28 @@ pub(crate) fn run(
                             clear_console_input(&focus, &mut panes);
                             match event {
                                 inspector::Event::Toggle
+                                    if sidebar.is_some()
+                                        && placement != inspector::Placement::WorkArea =>
+                                {
+                                    // The sidebar is always present: the toggle
+                                    // collapses it to the rail or expands it.
+                                    if let Some(sidebar) = &mut sidebar {
+                                        sidebar.set(|state| state.toggle());
+                                        sidebar_persist.set(true);
+                                    }
+                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                        restore_reader_focus = stamp;
+                                    } else {
+                                        restore_console_focus = stamp;
+                                    }
+                                }
+                                inspector::Event::Open(section) => {
+                                    inspector.open_section(width, section);
+                                    focus_inspector = Some(stamp);
+                                    restore_console_focus = None;
+                                    restore_reader_focus = None;
+                                }
+                                inspector::Event::Toggle
                                     if placement == inspector::Placement::Hidden =>
                                 {
                                     inspector.set_open(width, true);
@@ -4157,7 +4253,7 @@ pub(crate) fn run(
                             let size = initial_console_size(
                                 &layout,
                                 target,
-                                launch_bounds(&window, inspector.as_ref()),
+                                launch_bounds(&window, inspector.as_ref(), sidebar.as_ref().map_or(0, sidebar::Sidebar::width)),
                                 text_size,
                             )
                             .ok_or("Console layout changed before startup")?;
@@ -4433,7 +4529,7 @@ pub(crate) fn run(
                                 let Some(size) = initial_console_size(
                                     &layout,
                                     target,
-                                    launch_bounds(&window, inspector.as_ref()),
+                                    launch_bounds(&window, inspector.as_ref(), sidebar.as_ref().map_or(0, sidebar::Sidebar::width)),
                                     text_size,
                                 ) else {
                                     form.set_feedback(
@@ -4638,6 +4734,20 @@ pub(crate) fn run(
                         },
                         None => LaunchTarget::First,
                     }));
+                    // The sidebar's New console names the plant to start in.
+                    if let Some(project) = sidebar_new_project.take() {
+                        let path = inspector
+                            .as_ref()
+                            .and_then(|inspector| inspector.registered_path(project))
+                            .map(str::to_owned);
+                        if let (ProjectId::Registered(id), Some(path), Some(form)) =
+                            (project, path, &mut registration)
+                        {
+                            if let Err(error) = form.show_project(id, &path) {
+                                form.set_feedback(&format!("Could not select the plant: {error}"));
+                            }
+                        }
+                    }
                 }
                 Action::Split(axis) => {
                     if let Some(console) = selected {
@@ -4804,7 +4914,7 @@ pub(crate) fn run(
                     let geometry_matches = initial_console_size(
                         &layout,
                         pending.intent.target,
-                        launch_bounds(&window, inspector.as_ref()),
+                        launch_bounds(&window, inspector.as_ref(), sidebar.as_ref().map_or(0, sidebar::Sidebar::width)),
                         text_size,
                     ) == Some(pending.intent.size);
                     Some(if geometry_matches {
@@ -4849,7 +4959,7 @@ pub(crate) fn run(
                 if initial_console_size(
                     &layout,
                     pending.target,
-                    launch_bounds(&window, inspector.as_ref()),
+                    launch_bounds(&window, inspector.as_ref(), sidebar.as_ref().map_or(0, sidebar::Sidebar::width)),
                     text_size,
                 ) != Some(pending.initial_size)
                 {
@@ -5285,7 +5395,15 @@ pub(crate) fn run(
             );
         }
         if let Some(button) = &mut inspector_toggle {
-            let label = if inspector_placement == inspector::Placement::Hidden {
+            // With the sidebar present this button collapses it to the rail and
+            // expands it again; the collection browser has its own controls.
+            let label = if let Some(sidebar) = &sidebar {
+                if sidebar.state.borrow().collapsed {
+                    "Show sidebar"
+                } else {
+                    "Hide sidebar"
+                }
+            } else if inspector_placement == inspector::Placement::Hidden {
                 "Inspector"
             } else {
                 "Hide inspector"
@@ -5305,6 +5423,48 @@ pub(crate) fn run(
                     status.hide();
                 }
                 toolbar.layout();
+            }
+        }
+        if let Some(sidebar) = &mut sidebar {
+            let window_width = window.w();
+            let view = inspector
+                .as_ref()
+                .map(|inspector| inspector.sidebar_view(window_width));
+            sidebar.set(|state| {
+                state.sync_window(window_width);
+                if let Some(view) = &view {
+                    state.project = view.project;
+                    state.plant.clone_from(&view.plant);
+                    state.active = view.active;
+                    state.browser_open = view.browser_open;
+                }
+                state.enabled = view.as_ref().is_some_and(|view| view.project.is_some()) && !reviewing;
+            });
+            let desired = sidebar.width();
+            if sidebar.widget.w() != desired {
+                work.fixed(&sidebar.widget, desired);
+                work.layout();
+            }
+            if sidebar_persist.replace(false) && registered_mode {
+                let (collapsed, width) = {
+                    let state = sidebar.state.borrow();
+                    (state.user_collapsed, state.width)
+                };
+                appearance_request = appearance_request.wrapping_add(1);
+                appearance_requests[3] = Some(appearance_request);
+                if let Err(error) = preferences.submit(registration::PreferenceEdit::Appearance(
+                    appearance_request,
+                    registration::AppearanceEdit::Sidebar(registration::SidebarPrefs {
+                        collapsed: Some(collapsed),
+                        width: Some(width),
+                    }),
+                )) {
+                    eprintln!("Could not queue the sidebar layout: {error}");
+                    appearance_pending[3] = false;
+                    appearance_errors[3] = true;
+                } else {
+                    appearance_pending[3] = true;
+                }
             }
         }
         let work_area::Presentation {
@@ -5615,7 +5775,10 @@ pub(crate) fn run(
                 }
             }
             let consoles = panes.len();
-            let left_open = inspector_placement != inspector::Placement::Hidden;
+            let left_open = sidebar.as_ref().map_or(
+                inspector_placement != inspector::Placement::Hidden,
+                |sidebar| !sidebar.state.borrow().collapsed,
+            );
             let right_open = reader.as_ref().is_some_and(reader::Reader::is_open);
             let projects_open = focus.launch.get().is_some();
             let dark = theme::Theme::current() == theme::Theme::Dark;

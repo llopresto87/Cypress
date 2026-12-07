@@ -21,7 +21,8 @@ const NUMERIC_LAYOUT_VERSION: u64 = 3;
 const OPAQUE_LAYOUT_VERSION: u64 = 4;
 const APPEARANCE_VERSION: u64 = 5;
 const SCROLLBACK_VERSION: u64 = 6;
-/// Adds `appearance.ui_colors`: the optional surface, text and accent overrides.
+/// Adds `appearance.ui_colors` (the optional surface, text and accent overrides)
+/// and `appearance.sidebar` (the left sidebar's collapsed state and width).
 const UI_COLORS_VERSION: u64 = 7;
 const NAME: &str = "workspace.json";
 const LEGACY_NAME: &str = "projects-v1.json";
@@ -250,6 +251,27 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     /// the interface theme preset itself is `theme`.
     #[allow(dead_code)] // read when the settings panel and chrome consume it
     pub(in crate::dynamic_panes) ui_colors: UiOverrides,
+    /// The left sidebar's collapsed state and expanded width.
+    pub(in crate::dynamic_panes) sidebar: SidebarPrefs,
+}
+
+/// The left sidebar's saved layout. Each field is optional so a file written
+/// before the sidebar existed, or with one field damaged, still loads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::dynamic_panes) struct SidebarPrefs {
+    pub(in crate::dynamic_panes) collapsed: Option<bool>,
+    /// The expanded width in logical pixels, always within `WIDTH_RANGE`.
+    pub(in crate::dynamic_panes) width: Option<i32>,
+}
+
+impl SidebarPrefs {
+    /// The widths a saved file may name. The sidebar clamps live drags to its
+    /// own range; this only rejects nonsense read from disk.
+    pub(in crate::dynamic_panes) const WIDTH_RANGE: std::ops::RangeInclusive<i32> = 150..=1600;
+
+    fn is_default(self) -> bool {
+        self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -260,6 +282,8 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     /// Replaces all three overrides at once; the default value resets them.
     #[allow(dead_code)] // sent by the settings panel
     UiColors(UiOverrides),
+    /// Replaces the saved sidebar layout.
+    Sidebar(SidebarPrefs),
 }
 
 impl Preferences {
@@ -387,6 +411,7 @@ impl Preferences {
                 .as_u64()
                 .and_then(Limit::from_lines),
             ui_colors: decode_ui_colors(&value["appearance"]["ui_colors"]),
+            sidebar: decode_sidebar(&value["appearance"]["sidebar"]),
         };
         Ok(SavedWorkspace {
             projects,
@@ -457,6 +482,7 @@ impl Preferences {
             AppearanceEdit::Text(text) => saved.appearance.text = Some(text),
             AppearanceEdit::Scrollback(limit) => saved.appearance.scrollback = Some(limit),
             AppearanceEdit::UiColors(colors) => saved.appearance.ui_colors = colors,
+            AppearanceEdit::Sidebar(sidebar) => saved.appearance.sidebar = sidebar,
         }
         self.write(&saved)
     }
@@ -601,6 +627,7 @@ impl Preferences {
         // repair a layout it cannot decode. Keep v4 once it has been written.
         let version = if saved.schema_version >= UI_COLORS_VERSION
             || !saved.appearance.ui_colors.is_default()
+            || !saved.appearance.sidebar.is_default()
         {
             UI_COLORS_VERSION
         } else if saved.schema_version >= SCROLLBACK_VERSION
@@ -627,6 +654,7 @@ impl Preferences {
                 "terminal_text_points": saved.appearance.text.map(TextSize::points),
                 "scrollback_lines": saved.appearance.scrollback.map(Limit::lines),
                 "ui_colors": encode_ui_colors(saved.appearance.ui_colors),
+                "sidebar": encode_sidebar(saved.appearance.sidebar),
             },
             "layout": if saved.layout_damaged {
                 json!({"revision": saved.layout.encode_revision(), "unavailable": true})
@@ -677,6 +705,26 @@ fn encode_ui_colors(colors: UiOverrides) -> Value {
         "text": colors.text.map(format_hex),
         "accent": colors.accent.map(format_hex),
     })
+}
+
+/// A saved sidebar layout. A field of the wrong type, or a width outside
+/// `SidebarPrefs::WIDTH_RANGE`, is ignored on its own.
+fn decode_sidebar(value: &Value) -> SidebarPrefs {
+    SidebarPrefs {
+        collapsed: value["collapsed"].as_bool(),
+        width: value["width"]
+            .as_i64()
+            .and_then(|width| i32::try_from(width).ok())
+            .filter(|width| SidebarPrefs::WIDTH_RANGE.contains(width)),
+    }
+}
+
+/// `null` when nothing is saved, so an untouched file stays as small as before.
+fn encode_sidebar(sidebar: SidebarPrefs) -> Value {
+    if sidebar.is_default() {
+        return Value::Null;
+    }
+    json!({"collapsed": sidebar.collapsed, "width": sidebar.width})
 }
 
 fn supported_version(value: &Value, maximum: u64) -> io::Result<u64> {
@@ -874,9 +922,75 @@ mod tests {
                 text: Some(largest),
                 scrollback: None,
                 ui_colors: UiOverrides::default(),
+                sidebar: SidebarPrefs::default(),
             },
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_sidebar_layout_round_trips_and_only_a_saved_layout_makes_the_file_v7() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("sidebar-layout")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let before = store.load()?;
+        assert_eq!(before.appearance.sidebar, SidebarPrefs::default());
+        assert!(before.schema_version < UI_COLORS_VERSION);
+
+        let layout = SidebarPrefs {
+            collapsed: Some(true),
+            width: Some(312),
+        };
+        store.save_appearance(AppearanceEdit::Sidebar(layout))?;
+        let after = store.load()?;
+        assert_eq!(after.schema_version, UI_COLORS_VERSION);
+        assert_eq!(after.appearance.sidebar, layout);
+        // Nothing that was already saved is lost.
+        assert_eq!(after.appearance.theme, Some(Theme::Light));
+
+        // A later edit of another field keeps the layout.
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        assert_eq!(store.load()?.appearance.sidebar, layout);
+
+        // Resetting writes `null` and the file stays loadable at v7.
+        store.save_appearance(AppearanceEdit::Sidebar(SidebarPrefs::default()))?;
+        let reset = store.load()?;
+        assert_eq!(reset.appearance.sidebar, SidebarPrefs::default());
+        assert_eq!(reset.schema_version, UI_COLORS_VERSION);
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_sidebar_field_is_ignored_on_its_own() {
+        for (value, expected) in [
+            (
+                json!({"collapsed": true, "width": 300}),
+                SidebarPrefs { collapsed: Some(true), width: Some(300) },
+            ),
+            // Wrong types and out-of-range widths drop only that field.
+            (
+                json!({"collapsed": "yes", "width": 300}),
+                SidebarPrefs { collapsed: None, width: Some(300) },
+            ),
+            (
+                json!({"collapsed": false, "width": 99999}),
+                SidebarPrefs { collapsed: Some(false), width: None },
+            ),
+            (
+                json!({"collapsed": false, "width": -5}),
+                SidebarPrefs { collapsed: Some(false), width: None },
+            ),
+            (json!({"width": 1.5}), SidebarPrefs::default()),
+            (Value::Null, SidebarPrefs::default()),
+            (json!("text"), SidebarPrefs::default()),
+        ] {
+            assert_eq!(decode_sidebar(&value), expected, "{value}");
+        }
+        assert_eq!(encode_sidebar(SidebarPrefs::default()), Value::Null);
+        // The encoded layout is tiny, far under the 256 KiB file limit.
+        let layout = SidebarPrefs { collapsed: Some(false), width: Some(246) };
+        assert!(encode_sidebar(layout).to_string().len() < 64);
+        assert_eq!(decode_sidebar(&encode_sidebar(layout)), layout);
     }
 
     /// Writes a hand-made preferences file the way the store would leave it.
