@@ -616,14 +616,19 @@ mod windows {
     use super::*;
     use std::{
         mem::MaybeUninit,
-        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        os::windows::{
+            fs::OpenOptionsExt,
+            io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
+        },
         sync::{atomic::AtomicU64, Condvar},
     };
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_OPERATION_ABORTED, HANDLE},
         Storage::FileSystem::{
-            ReOpenFile, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-            FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_CREATION,
+            GetFileInformationByHandle, GetFinalPathNameByHandleW, ReadDirectoryChangesW,
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+            FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_CREATION,
             FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
             FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE,
             FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -756,23 +761,15 @@ mod windows {
                 self.files.push((relative.to_owned(), kind));
                 return Ok(());
             }
-            // A new, overlapped file object derived from the confined handle
-            // (never opened by path). It must not share the plant reader's file
-            // object: a synchronous wait on that one would block its own I/O.
-            // SAFETY: the original handle is open for the call's duration.
-            let raw = unsafe {
-                ReOpenFile(
-                    file.as_raw_handle() as HANDLE,
-                    FILE_LIST_DIRECTORY,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                )
-            };
-            if raw as isize == -1 || raw.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: ReOpenFile returned a new owned handle.
-            let handle = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+            // A new, overlapped file object for the same directory. It must not
+            // share the plant reader's file object: a synchronous wait on that
+            // one would block the reader's own I/O. The object is reopened by
+            // the confined handle's final path and then proven to be the very
+            // same directory (volume and file index) and not a link, so a path
+            // swapped in between is rejected rather than watched.
+            let handle = reopen_for_watching(&file).inspect_err(|error| {
+                eprintln!("Project watcher: reopening a directory failed: {error}");
+            })?;
             let stop = Arc::new(AtomicBool::new(false));
             let index = self.directories.len();
             let address = handle.as_raw_handle() as usize;
@@ -891,6 +888,58 @@ mod windows {
         }
     }
 
+    fn information(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+        // SAFETY: an all-zero struct is a valid out-parameter for the call.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { MaybeUninit::zeroed().assume_init() };
+        // SAFETY: handle is open for the call's duration.
+        if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info)
+    }
+
+    fn final_path(handle: HANDLE) -> io::Result<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            // SAFETY: the buffer length passed matches its allocation.
+            let length = unsafe {
+                GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0)
+            } as usize;
+            if length == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if length < buffer.len() {
+                return Ok(PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length])));
+            }
+            buffer.resize(length + 1, 0);
+        }
+    }
+
+    fn reopen_for_watching(original: &File) -> io::Result<OwnedHandle> {
+        let original_handle = original.as_raw_handle() as HANDLE;
+        let expected = information(original_handle)?;
+        let path = final_path(original_handle)?;
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED | FILE_FLAG_OPEN_REPARSE_POINT,
+            )
+            .open(&path)?;
+        let actual = information(file.as_raw_handle() as HANDLE)?;
+        let same = actual.dwVolumeSerialNumber == expected.dwVolumeSerialNumber
+            && actual.nFileIndexHigh == expected.nFileIndexHigh
+            && actual.nFileIndexLow == expected.nFileIndexLow;
+        if !same || actual.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other(
+                "The directory changed while its watch was being opened",
+            ));
+        }
+        // SAFETY: into_raw_handle transfers ownership of an open handle.
+        Ok(unsafe { OwnedHandle::from_raw_handle(file.into_raw_handle()) })
+    }
+
     fn post(signal: &Signal, serial: u64, raw: Raw) {
         signal.state.lock().unwrap().raw.push((serial, raw));
         signal.changed.notify_all();
@@ -930,6 +979,10 @@ mod windows {
                 )
             };
             if started == 0 {
+                eprintln!(
+                    "Project watcher: ReadDirectoryChangesW failed: {}",
+                    io::Error::last_os_error()
+                );
                 post(signal, serial, Raw::Failed(index));
                 break;
             }
@@ -940,6 +993,10 @@ mod windows {
                 // SAFETY: reads the calling thread's last error.
                 let error = unsafe { GetLastError() };
                 if !(error == ERROR_OPERATION_ABORTED && stop.load(Ordering::Acquire)) {
+                    eprintln!(
+                        "Project watcher: waiting for changes failed: {}",
+                        io::Error::from_raw_os_error(error as i32)
+                    );
                     post(signal, serial, Raw::Failed(index));
                 }
                 break;
