@@ -140,7 +140,16 @@ jobs:
         run: |
           set -euo pipefail
           manifest=workspace/experiments/terminal-stack/Cargo.toml
-          cargo test --locked --manifest-path "$manifest"
+          if ! cargo test --locked --manifest-path "$manifest"; then
+            # FLTK/Cocoa aborts the whole test process (an Objective-C exception
+            # cannot unwind through Rust). Re-run every test in its own process so
+            # the log names the ones that cannot run on a worker thread.
+            bin=$(cargo test --locked --manifest-path "$manifest" --no-run --message-format=json | python3 workspace/scripts/ci-test-binary.py)
+            (cd workspace/experiments/terminal-stack && "$bin" --list 2>/dev/null | sed -n 's/: test$//p' | while read -r name; do
+              "$bin" --exact "$name" >/dev/null 2>&1 || echo "FAILS WHEN RUN ALONE: $name"
+            done)
+            exit 1
+          fi
           CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked --manifest-path "$manifest"
           mkdir -p workspace/bin/macos-x86_64
           cp workspace/experiments/terminal-stack/target/release/cypress-workspace workspace/bin/macos-x86_64/

@@ -303,6 +303,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "FLTK's SVG image code queries the screen driver, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn every_icon_is_valid_svg_that_fltk_accepts_at_several_sizes() {
         for icon in Icon::ALL {
             for size in [12, 16, 20, 24, 32] {
@@ -316,6 +320,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "FLTK's SVG image code queries the screen driver, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn images_are_cached_per_icon_size_and_colour_and_the_cache_is_bounded() {
         clear_cache();
         let colour = (0x85, 0xbe, 0x9d);
@@ -342,6 +350,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "FLTK's SVG image code queries the screen driver, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn a_widget_image_is_an_independent_copy_of_the_requested_size() {
         clear_cache();
         let image = image(Icon::Terminal, 20, (0xd7, 0xe3, 0xe1)).expect("valid icon");

@@ -1239,8 +1239,18 @@ mod tests {
         assert_eq!(decode_sidebar(&encode_sidebar(layout)), layout);
     }
 
+    /// An absolute path on every platform: `/x/y` is relative on Windows, where a
+    /// launcher record (which must be absolute) would be dropped as damaged.
+    fn abs(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\"))
+        } else {
+            path.to_owned()
+        }
+    }
+
     fn launcher_record(path: &str) -> LauncherRecord {
-        LauncherRecord::new(PathBuf::from(path))
+        LauncherRecord::new(PathBuf::from(abs(path)))
     }
 
     #[test]
@@ -1289,14 +1299,14 @@ mod tests {
     #[test]
     fn damaged_launcher_records_are_dropped_one_at_a_time() {
         let value = json!([
-            {"path": "/ok/one", "harness": "shell", "pinned": true, "last_opened": 5},
+            {"path": abs("/ok/one"), "harness": "shell", "pinned": true, "last_opened": 5},
             {"path": "relative/path"},
-            {"path": "/with\u{7}control"},
+            {"path": format!("{}\u{7}control", abs("/with"))},
             {"harness": "shell"},
             {"path": 12},
-            {"path": "/ok/one", "name": "a duplicate path"},
-            {"path": "/ok/two", "name": "", "harness": "unknown-harness", "pinned": "yes"},
-            {"path": "/ok/three", "name": "x".repeat(65)},
+            {"path": abs("/ok/one"), "name": "a duplicate path"},
+            {"path": abs("/ok/two"), "name": "", "harness": "unknown-harness", "pinned": "yes"},
+            {"path": abs("/ok/three"), "name": "x".repeat(65)},
             "not an object",
         ]);
         let records = decode_launcher(&value);
@@ -1304,7 +1314,7 @@ mod tests {
             .iter()
             .map(|record| record.path.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(paths, ["/ok/one", "/ok/two", "/ok/three"]);
+        assert_eq!(paths, [abs("/ok/one"), abs("/ok/two"), abs("/ok/three")]);
         assert_eq!(records[0].harness, Some(HarnessKind::Shell));
         assert!(records[0].pinned);
         assert_eq!(records[0].last_opened, Some(5));
@@ -1315,7 +1325,7 @@ mod tests {
         assert!(!records[1].pinned);
         // A name over the limit is dropped, not truncated.
         assert_eq!(records[2].name, None);
-        for value in [Value::Null, json!("text"), json!({"path": "/a"}), json!(7)] {
+        for value in [Value::Null, json!("text"), json!({"path": abs("/a")}), json!(7)] {
             assert!(decode_launcher(&value).is_empty(), "{value}");
         }
         assert_eq!(encode_launcher(&[]), Value::Null);
@@ -1333,17 +1343,17 @@ mod tests {
             .collect();
         upsert_launcher(&mut records, launcher_record("/p/new"));
         assert_eq!(records.len(), LauncherRecord::MAX);
-        assert!(records.iter().any(|record| record.path == Path::new("/p/0")));
-        assert!(!records.iter().any(|record| record.path == Path::new("/p/1")));
+        assert!(records.iter().any(|record| record.path == Path::new(&abs("/p/0"))));
+        assert!(!records.iter().any(|record| record.path == Path::new(&abs("/p/1"))));
         for record in &mut records {
             record.pinned = true;
         }
         upsert_launcher(&mut records, launcher_record("/p/extra"));
         assert_eq!(records.len(), LauncherRecord::MAX);
-        assert!(!records.iter().any(|record| record.path == Path::new("/p/extra")));
+        assert!(!records.iter().any(|record| record.path == Path::new(&abs("/p/extra"))));
         // More than the limit in a file is cut at the limit on load.
         let items: Vec<Value> = (0..LauncherRecord::MAX + 10)
-            .map(|index| json!({"path": format!("/q/{index}")}))
+            .map(|index| json!({"path": abs(&format!("/q/{index}"))}))
             .collect();
         assert_eq!(decode_launcher(&Value::Array(items)).len(), LauncherRecord::MAX);
     }
