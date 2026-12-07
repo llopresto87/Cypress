@@ -3998,6 +3998,7 @@ fn reader_surface() -> ReaderSurface {
     reader_display.set_text_font(sans);
     reader_display.set_text_size(READER_BODY_SIZE);
     reader_display.wrap_mode(WrapMode::AtBounds, 0);
+    theme::style_display_scrollbars(&reader_display, theme::Role::Reader);
     ReaderSurface {
         display: reader_display,
         text: text_buffer,

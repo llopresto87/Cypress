@@ -1,6 +1,7 @@
 use fltk::{
     app,
     button::Button,
+    draw,
     enums::{Color, Font, FrameType},
     frame::Frame,
     input::Input,
@@ -305,9 +306,20 @@ impl Palette {
         ] {
             app::set_color(role.color(), r, g, b);
         }
+        // One sans family everywhere: FLTK's Helvetica slots become the chrome
+        // family, so stock widgets, menus and every `UI_FONT` user agree.
+        route_stock_fonts();
+        // Menus and lists highlight with the accent fill, not FLTK's navy.
+        let (red, green, blue) = self.accent;
+        app::set_selection_color(red, green, blue);
+        app::set_font_size(13);
+        app::set_menu_linespacing(8);
+        install_frames();
         // Tooltips follow the chrome instead of FLTK's stock yellow.
         fltk::misc::Tooltip::set_color(Color::from_rgb(self.header.0, self.header.1, self.header.2));
         fltk::misc::Tooltip::set_text_color(Color::from_rgb(self.text.0, self.text.1, self.text.2));
+        fltk::misc::Tooltip::set_font(chrome_font());
+        fltk::misc::Tooltip::set_font_size(12);
         // The three terminal slots come from the terminal palette, which is its own
         // setting and not part of the interface palette.
         crate::terminal_palette::apply_slots();
@@ -326,6 +338,7 @@ impl Palette {
     }
 
     pub(crate) fn style_input(&self, input: &mut Input) {
+        input.set_frame(FrameType::DownBox);
         input.set_color(Role::Reader.color());
         input.set_text_color(Role::Text.color());
         input.set_text_font(UI_FONT);
@@ -341,6 +354,22 @@ impl Palette {
         button.set_label_color(Role::Text.color());
         button.set_label_font(UI_FONT);
         button.set_label_size(12);
+        // FLTK draws a dotted focus box after the label; the 2 px accent ring is
+        // painted over it once the stock drawing is done.
+        button.super_draw_first(true);
+        button.draw(|button| {
+            if button.has_focus() && button.active() {
+                draw::set_draw_color(Role::Focus.color());
+                for inset in 0..2 {
+                    draw::draw_rect(
+                        button.x() + inset,
+                        button.y() + inset,
+                        button.w() - 2 * inset,
+                        button.h() - 2 * inset,
+                    );
+                }
+            }
+        });
     }
 
     /// A list (a browser) in the sidebar: flat, on the sidebar surface, with the
@@ -474,11 +503,109 @@ mod tests {
 
 }
 
-/// A scroll bar that follows the interface: a flat track on `surface` and a
-/// quiet thumb, instead of FLTK's raised stock look.
+/// Points FLTK's Helvetica slots at the chrome family, so every widget that
+/// still names `UI_FONT` or relies on FLTK's default face uses the one sans.
+fn route_stock_fonts() {
+    let names = app::get_font_names();
+    let plain = chrome_font();
+    if plain == Font::Helvetica {
+        return;
+    }
+    let name_of = |font: Font| names.get(font.bits() as usize).cloned();
+    if let Some(name) = name_of(plain) {
+        Font::set_font(Font::Helvetica, &name);
+    }
+    let bold = chrome_bold_font();
+    if let Some(name) = name_of(plain) {
+        let italic = format!("{name} Italic");
+        if names.contains(&italic) {
+            Font::set_font(Font::HelveticaItalic, &italic);
+        }
+    }
+    if bold != plain {
+        if let Some(name) = name_of(bold) {
+            Font::set_font(Font::HelveticaBold, &name);
+        }
+    }
+}
+
+fn draw_flat_frame(x: i32, y: i32, w: i32, h: i32, fill: Color, border: Rgb, radius: i32) {
+    draw::set_draw_color(fill);
+    if radius > 0 {
+        draw::draw_rounded_rectf(x, y, w, h, radius);
+        draw::set_draw_color(color(border));
+        draw::draw_rounded_rect(x, y, w, h, radius);
+    } else {
+        draw::draw_rectf(x, y, w, h);
+        draw::set_draw_color(color(border));
+        draw::draw_rect(x, y, w, h);
+    }
+}
+
+/// FLTK's bevelled boxes become the flat tokens: the raised box (menu windows,
+/// stock buttons) is the popover surface with its border, and the sunken and
+/// bordered boxes (inputs, choices, tooltips) a flat field with the input border.
+fn install_frames() {
+    fn popover(x: i32, y: i32, w: i32, h: i32, fill: Color) {
+        let t = tokens::tokens();
+        let fill = if fill == Color::Background { color(t.popover) } else { fill };
+        draw_flat_frame(x, y, w, h, fill, t.popover_border, 0);
+    }
+    fn field(x: i32, y: i32, w: i32, h: i32, fill: Color) {
+        draw_flat_frame(x, y, w, h, fill, tokens::tokens().border_input, 5);
+    }
+    fn tip(x: i32, y: i32, w: i32, h: i32, fill: Color) {
+        draw_flat_frame(x, y, w, h, fill, tokens::tokens().popover_border, 0);
+    }
+    app::set_frame_type_cb(FrameType::UpBox, popover, 0, 0, 0, 0);
+    app::set_frame_type_cb(FrameType::ThinUpBox, popover, 0, 0, 0, 0);
+    app::set_frame_type_cb(FrameType::DownBox, field, 2, 2, 4, 4);
+    app::set_frame_type_cb(FrameType::ThinDownBox, field, 1, 1, 2, 2);
+    app::set_frame_type_cb(FrameType::BorderBox, tip, 1, 1, 2, 2);
+    app::set_frame_type_cb(THUMB_FRAME, draw_thumb, 0, 0, 0, 0);
+}
+
+/// A scroll bar that follows the interface: a thin rounded thumb in the scrollbar
+/// token and no visible arrows or track, instead of FLTK's raised stock look.
+/// The thumb is drawn by a frame type (`install_frames`), the arrow cells take
+/// the surface colour, and FLTK's hit-testing stays, so dragging, the wheel and
+/// paging work unchanged.
 pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role) {
     bar.set_type(fltk::valuator::ScrollbarType::VerticalNice);
     bar.set_frame(FrameType::FlatBox);
+    bar.set_slider_frame(THUMB_FRAME);
     bar.set_color(surface.color());
-    bar.set_selection_color(Role::Border.color());
+    bar.set_selection_color(surface.color());
+    bar.set_label_color(surface.color());
+}
+
+/// The frame type that paints a scroll bar thumb: a 3 px rounded bar centred in
+/// the thumb's cell. FLTK's own users of this type (none in this app) would get
+/// the same look.
+const THUMB_FRAME: FrameType = FrameType::RFlatBox;
+
+fn draw_thumb(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
+    draw::set_draw_color(color(tokens::tokens().scrollbar));
+    if w >= h {
+        draw::draw_rounded_rectf(x, y + (h - 3) / 2, w, 3, 1);
+    } else {
+        draw::draw_rounded_rectf(x + (w - 3) / 2, y, 3, h, 1);
+    }
+}
+
+/// Styles the two scroll bars of a text display. fltk-rs offers no accessor, but
+/// `Fl_Text_Display` is a group whose only children are those bars.
+pub(crate) fn style_display_scrollbars<D: fltk::prelude::DisplayExt>(display: &D, surface: Role) {
+    use fltk::prelude::GroupExt;
+    // SAFETY: the pointer is the live display's own widget pointer, and
+    // `Fl_Text_Display` derives from `Fl_Group`.
+    let group = unsafe { fltk::group::Group::from_widget_ptr(display.as_widget_ptr()) };
+    for index in 0..group.children() {
+        if let Some(child) = group.child(index) {
+            // SAFETY: both children are `Fl_Scrollbar`s (checked by the size of
+            // the group: the display adds nothing else).
+            let mut bar = unsafe { fltk::valuator::Scrollbar::from_widget_ptr(child.as_widget_ptr()) };
+            style_scrollbar(&mut bar, surface);
+        }
+    }
 }

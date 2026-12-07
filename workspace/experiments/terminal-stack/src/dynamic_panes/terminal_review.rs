@@ -74,6 +74,7 @@ impl Review {
         display.set_text_font(Font::Courier);
         display.set_text_size(14);
         display.wrap_mode(WrapMode::None, 0);
+        theme::style_display_scrollbars(&display, theme::Role::TerminalBackground);
         let buffer = TextBuffer::default();
         display.set_buffer(buffer.clone());
         let mut bar = Flex::default().row();
