@@ -103,6 +103,19 @@ Shift+click opens the reference alone and sends nothing to the program. Drags, c
 off a reference, the wheel and the right and middle buttons are the program's
 alone. The status bar says so while the pointer is on a reference under tracking.
 
+What makes a gesture a click is decided from the press, not from FLTK's click
+flag at the release: the pointer may stray 3 pixels from the press and the
+gesture is still a click, whatever drag events arrive meanwhile and however long
+the button was held, and the release opens by what the press was (so Shift
+timing at the release does not matter). A native Wayland compositor reports
+pointer motion below one pixel, and FLTK turns each report into a drag even when
+the integer position is unchanged, so a click with a resting hand arrives as
+drags; counting those as a drag had made a reference open on X11 and not on
+Wayland. To drive this on a headless wlroots compositor, one persistent virtual
+pointer connection (not one `wlrctl` call per click, whose device coming and
+going drops the seat's keyboard and leaves the window inactive) with a held
+virtual keyboard (`wtype -s`) is needed.
+
 ## Third-party notices for the committed binaries
 
 `workspace/scripts/notices.py` writes `bin/<os>-<cpu>/NOTICES.md` for each

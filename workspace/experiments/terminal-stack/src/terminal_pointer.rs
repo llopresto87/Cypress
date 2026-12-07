@@ -30,7 +30,20 @@ pub struct Pointer {
     /// opens it and is also the program's, and Shift+click opens it alone. The
     /// status bar says so.
     link_under_tracking: bool,
+    /// Where the current gesture's button went down. Motion that stays within
+    /// `CLICK_SLOP` of it is the hand resting on a click, not a drag; the first
+    /// motion beyond it clears this and the gesture is a drag from then on.
+    press_at: Option<(i32, i32)>,
+    /// The press armed `link` for the explicit gesture (Shift+click under mouse
+    /// tracking) rather than the plain click. The release opens by what the
+    /// press was, so the instant a modifier or FLTK's own click flag changes
+    /// between press and release cannot change the outcome.
+    armed_explicit: bool,
 }
+
+/// How far (in pixels, per axis) the pointer may stray between press and release
+/// and still be a click. The same tolerance `LinkPress::release` applies.
+const CLICK_SLOP: u32 = 3;
 
 enum Gesture {
     Local,
@@ -83,6 +96,7 @@ pub(crate) struct Input {
 impl Pointer {
     pub fn cancel(&mut self) {
         self.gesture = None;
+        self.press_at = None;
         self.link.cancel();
         self.hover = None;
         self.link_hover = None;
@@ -315,6 +329,8 @@ impl Pointer {
                         };
                         let on_link = candidate.is_some();
                         self.link.begin(input.x, input.y, candidate);
+                        self.press_at = Some((input.x, input.y));
+                        self.armed_explicit = false;
                         self.gesture = Some(Gesture::Terminal {
                             button,
                             mode,
@@ -337,11 +353,27 @@ impl Pointer {
                     None
                 };
                 self.link.begin(input.x, input.y, candidate);
+                self.press_at = Some((input.x, input.y));
+                self.armed_explicit = explicit_click;
                 self.gesture = Some(Gesture::Local);
                 terminal_selection::begin(term, position);
                 Action::Redraw
             }
             Event::Drag => {
+                // A Wayland compositor reports pointer motion at sub-pixel
+                // resolution, and FLTK turns each report into a drag even when
+                // the integer position did not change. A click with a resting
+                // hand is a stream of such drags, so a drag counts only once it
+                // leaves the click slop around the press.
+                if let Some((press_x, press_y)) = self.press_at {
+                    if viewport_matches
+                        && input.x.abs_diff(press_x) <= CLICK_SLOP
+                        && input.y.abs_diff(press_y) <= CLICK_SLOP
+                    {
+                        return Action::None;
+                    }
+                    self.press_at = None;
+                }
                 self.link.cancel();
                 self.link_hover = None;
                 if !viewport_matches {
@@ -389,12 +421,19 @@ impl Pointer {
                     }
                     _ => self.gesture.take(),
                 };
+                self.press_at = None;
+                // Whether this release opens is decided by the press (armed with
+                // the reference and the kind of click), the slop and the grid
+                // under the pointer: not by FLTK's click flag or the modifier
+                // state at the release, which differ between X11 and Wayland.
+                let explicit_armed = std::mem::take(&mut self.armed_explicit);
                 match gesture {
                     Some(Gesture::Local) => {
-                        let candidate = if ((!reporting && plain_click) || explicit_click)
+                        let candidate = if viewport_matches
                             && term.renderable_content().selection.is_none()
                         {
-                            position.and_then(|position| identifier(term, position, explicit_click))
+                            position
+                                .and_then(|position| identifier(term, position, explicit_armed))
                         } else {
                             None
                         };
@@ -416,7 +455,7 @@ impl Pointer {
                             self.link.cancel();
                             return Action::None;
                         }
-                        let open = if on_link && plain_click && button == Button::Left {
+                        let open = if on_link && viewport_matches && button == Button::Left {
                             position
                                 .and_then(|position| identifier(term, position, true))
                                 .filter(|token| self.link.release(input.x, input.y, Some(token)))
@@ -1002,6 +1041,151 @@ mod tests {
             route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)),
             Action::Release(_)
         ));
+    }
+
+    // What a Wayland compositor delivers for one click of a resting hand: the
+    // pointer moves at sub-pixel resolution, so FLTK sends drags at the same
+    // integer position (or one pixel off), and for a slow click it reports no
+    // click at the release. None of that may change what the click does.
+    fn jittery_click(
+        pointer: &mut Pointer,
+        term: &mut Term<VoidListener>,
+        press: Input,
+        jitter: &[(i32, i32)],
+        mut release: Input,
+    ) -> Action {
+        route(pointer, term, press);
+        for (dx, dy) in jitter {
+            let mut drag = pointer_event(Event::Drag, press.x + dx, press.y + dy);
+            drag.modifiers = press.modifiers;
+            assert_eq!(route(pointer, term, drag), Action::None);
+        }
+        release.event = Event::Released;
+        route(pointer, term, release)
+    }
+
+    #[test]
+    fn sub_pixel_drags_around_a_plain_click_do_not_stop_it_opening_in_a_shell() {
+        let (mut term, mut pointer) = screen_with_reference();
+        let jitter = [(0, 0), (0, 0), (1, 0), (0, 1), (-1, 1), (0, 0)];
+        let mut release = pointer_event(Event::Released, 109, 202);
+        // Wayland: a click held past FLTK's click time is no longer "a click",
+        // and no Move preceded the press.
+        release.single_click = false;
+        let action = jittery_click(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Push, 109, 202),
+            &jitter,
+            release,
+        );
+        assert_eq!(action, Action::Open("ADR-034".into()));
+        assert!(action.opens_reference());
+        assert!(term.renderable_content().selection.is_none());
+    }
+
+    #[test]
+    fn sub_pixel_drags_around_a_plain_click_do_not_stop_it_opening_under_tracking() {
+        let (mut term, mut pointer) = tracking_screen();
+        let jitter = [(0, 0), (0, 0), (1, 0), (0, 0), (0, -1)];
+        for release_clicks in [true, false] {
+            let mut release = pointer_event(Event::Released, 109, 202);
+            release.single_click = release_clicks;
+            match jittery_click(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Push, 109, 202),
+                &jitter,
+                release,
+            ) {
+                Action::ReleaseOpen(bytes, token) => {
+                    assert!(!bytes.is_empty(), "the program still gets its release");
+                    assert_eq!(token, "ADR-034");
+                }
+                other => panic!("expected release and open, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn shift_click_opens_alone_whatever_the_shift_timing_at_the_release() {
+        // Shift may be let go just before the button on one compositor, or
+        // sampled late on another: the press says what the click was.
+        for shift_at_release in [true, false] {
+            let (mut term, mut pointer) = tracking_screen();
+            let press = with_modifiers(pointer_event(Event::Push, 109, 202), true);
+            assert!(!matches!(
+                route(&mut pointer, &mut term, press),
+                Action::Report(_)
+            ));
+            let mut release = with_modifiers(
+                pointer_event(Event::Released, 109, 202),
+                shift_at_release,
+            );
+            release.single_click = false;
+            assert_eq!(
+                route(&mut pointer, &mut term, release),
+                Action::Open("ADR-034".into()),
+                "shift at release: {shift_at_release}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stationary_click_with_no_preceding_move_opens_in_every_mode() {
+        // The first event of a click may be the press itself (no Move first).
+        let (mut term, mut pointer) = screen_with_reference();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert_eq!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)),
+            Action::Open("ADR-034".into())
+        );
+        let (mut term, mut pointer) = tracking_screen();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(matches!(
+            route(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)),
+            Action::ReleaseOpen(..)
+        ));
+    }
+
+    #[test]
+    fn a_drag_past_the_slop_is_still_a_drag_and_never_comes_back_to_a_click() {
+        for tracking in [false, true] {
+            let (mut term, mut pointer) = if tracking {
+                tracking_screen()
+            } else {
+                screen_with_reference()
+            };
+            route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+            // Within the slop: nothing. Past it: the drag begins.
+            route(&mut pointer, &mut term, pointer_event(Event::Drag, 111, 202));
+            route(&mut pointer, &mut term, pointer_event(Event::Drag, 140, 202));
+            // Returning to the press point does not undo the drag.
+            route(&mut pointer, &mut term, pointer_event(Event::Drag, 109, 202));
+            let action = route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Released, 109, 202),
+            );
+            assert!(!action.opens_reference(), "tracking {tracking}: {action:?}");
+        }
+    }
+
+    #[test]
+    fn a_jittery_click_off_a_reference_selects_nothing_so_it_may_hide_the_inspector() {
+        // The release of a plain terminal click notes it for the hide-the-
+        // inspector preference only while nothing is selected.
+        let (mut term, mut pointer) = screen_with_reference();
+        let release = pointer_event(Event::Released, 400, 202);
+        let action = jittery_click(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Push, 400, 202),
+            &[(0, 0), (1, 0), (0, 0), (0, 1)],
+            release,
+        );
+        assert!(!action.opens_reference());
+        assert!(term.renderable_content().selection.is_none());
     }
 
     #[test]
