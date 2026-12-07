@@ -1415,15 +1415,12 @@ fn new_pane(
             },
         );
         // Same condition as the click path: only the console whose references
-        // a click would open is styled, and not while the program owns the
-        // mouse (its own display decides; Shift marks a reference on hover).
+        // can be opened is styled. A program that owns the mouse (a full-screen
+        // TUI) is styled too: the mark says "this is a reference"; opening it
+        // there is the explicit Shift+click, so the program keeps its clicks.
         let links_active = links_enabled && draw_focus.links_enabled_for(id);
-        let mouse_owned = session
-            .term
-            .mode()
-            .intersects(alacritty_terminal::term::TermMode::MOUSE_MODE);
         let mut cache = link_cache.borrow_mut();
-        let spans: &[crate::hit_test::LinkSpan] = if links_active && !mouse_owned {
+        let spans: &[crate::hit_test::LinkSpan] = if links_active {
             cache.spans(&session.term, session.terminal_revision, |token| {
                 if read_only_reader {
                     reader::plant_reference(token)
@@ -1480,6 +1477,7 @@ fn new_pane(
         if input.event == Event::Leave {
             let was_over_link = pointer.link_hover().is_some();
             pointer.leave();
+            crate::terminal_links::set_shift_hint(false);
             if was_over_link {
                 frame.redraw();
             }
@@ -1506,25 +1504,28 @@ fn new_pane(
                 && frame.active_r()
             {
                 let viewport = console_viewport(frame, session.geometry.actual.text);
-                let before = pointer.link_hover();
+                let before = (pointer.link_hover(), pointer.link_pointed());
                 pointer.hover_only(&session.term, viewport, input, |term, position, explicit| {
                     crate::hit_test::viewport_link_candidate_with(
                         term, viewport, position, explicit,
                     )
-                    .filter(|candidate| {
-                        if read_only_reader {
-                            reader::plant_reference(&candidate.text)
-                        } else {
-                            reader::fixture_reference(&candidate.text)
-                        }
+                    .and_then(|candidate| {
+                        candidate.accepted_at(position.point.column.0, |text| {
+                            if read_only_reader {
+                                reader::plant_reference(text)
+                            } else {
+                                reader::fixture_reference(text)
+                            }
+                        })
                     })
                     .map(|candidate| candidate.text)
                 });
-                let after = pointer.link_hover();
+                let after = (pointer.link_hover(), pointer.link_pointed());
                 if after != before {
                     frame.redraw();
                 }
-                crate::terminal_links::update_hand_cursor(frame, after.is_some());
+                crate::terminal_links::set_shift_hint(pointer.link_needs_shift());
+                crate::terminal_links::update_hand_cursor(frame, after.1.is_some());
             }
             return;
         }
@@ -1534,7 +1535,7 @@ fn new_pane(
         } else {
             input
         };
-        let hover_before = pointer.link_hover();
+        let hover_before = (pointer.link_hover(), pointer.link_pointed());
         let action = pointer.route(
             &mut session.term,
             viewport,
@@ -1546,12 +1547,14 @@ fn new_pane(
                         crate::hit_test::viewport_link_candidate_with(
                             term, viewport, position, explicit,
                         )
-                        .filter(|candidate| {
-                            if read_only_reader {
-                                reader::plant_reference(&candidate.text)
-                            } else {
-                                reader::fixture_reference(&candidate.text)
-                            }
+                        .and_then(|candidate| {
+                            candidate.accepted_at(position.point.column.0, |text| {
+                                if read_only_reader {
+                                    reader::plant_reference(text)
+                                } else {
+                                    reader::fixture_reference(text)
+                                }
+                            })
                         })
                         .map(|candidate| candidate.text)
                     })
@@ -1593,12 +1596,13 @@ fn new_pane(
         // The hover highlight and the pointing hand follow the reference under
         // the pointer. Redraw only when the span changes, but assert the hand on
         // every move: FLTK has one cursor per window and other widgets reset it.
-        let hover_after = pointer.link_hover();
+        let hover_after = (pointer.link_hover(), pointer.link_pointed());
         if hover_after != hover_before {
             frame.redraw();
         }
         if matches!(input.event, Event::Move | Event::Enter) || hover_after != hover_before {
-            crate::terminal_links::update_hand_cursor(frame, hover_after.is_some());
+            crate::terminal_links::set_shift_hint(pointer.link_needs_shift());
+            crate::terminal_links::update_hand_cursor(frame, hover_after.1.is_some());
         }
         // A plain click in the terminal (no reference opened, no selection) is
         // what hides a docked document inspector, when that preference is on.
@@ -6648,6 +6652,7 @@ pub(crate) fn run(
                 branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
                 choose_console: console.is_none(),
                 console,
+                shift_click_hint: crate::terminal_links::shift_hint_active(),
             });
         }
         let output_ready = focus

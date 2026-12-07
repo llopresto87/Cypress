@@ -12,11 +12,47 @@ use alacritty_terminal::{
     vte::ansi::CursorShape,
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub text: String,
     pub start: usize,
     pub end: usize,
+    /// The `/`-separated pieces of the token with their own columns, when it
+    /// has a slash. The whole token is tried first; a piece is a reference
+    /// only when the whole is not (`SPEC-0004/0008` marks `SPEC-0004`).
+    pub parts: Vec<Candidate>,
+}
+
+impl Candidate {
+    /// What `include` accepts at `column`: the whole token if it is accepted,
+    /// else the slash-separated piece under the column that is. The one rule
+    /// the marking, the hover and the click all share.
+    pub fn accepted_at(&self, column: usize, include: impl Fn(&str) -> bool) -> Option<Candidate> {
+        if include(&self.text) {
+            return Some(Candidate {
+                parts: Vec::new(),
+                ..self.clone()
+            });
+        }
+        self.parts
+            .iter()
+            .find(|part| part.start <= column && column < part.end && include(&part.text))
+            .cloned()
+    }
+
+    /// Every piece `include` accepts: the whole token, or else each accepted
+    /// slash-separated piece.
+    fn accepted_pieces(&self, include: &impl Fn(&str) -> bool) -> Vec<(usize, usize)> {
+        if include(&self.text) {
+            vec![(self.start, self.end)]
+        } else {
+            self.parts
+                .iter()
+                .filter(|part| include(&part.text))
+                .map(|part| (part.start, part.end))
+                .collect()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -41,6 +77,20 @@ fn delimiter(c: char) -> bool {
         || matches!(
             c,
             '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | '"' | '\''
+        )
+        || decoration(c)
+}
+
+/// Characters a full-screen program draws around text rather than inside an
+/// identifier: box drawing and block elements, geometric shapes, arrows,
+/// markdown emphasis and code markers, table bars, dashes and bullets. They
+/// separate words exactly as a space does, so a frame, a table or markdown
+/// never hides a reference next to it.
+fn decoration(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{259F}' | '\u{25A0}'..='\u{25FF}' | '\u{2190}'..='\u{21FF}')
+        || matches!(
+            c,
+            '*' | '`' | '|' | '\u{2014}' | '\u{2013}' | '\u{2026}' | '\u{2022}' | '\u{00B7}'
         )
 }
 
@@ -94,17 +144,39 @@ fn row_candidates<'a>(
             {
                 return None;
             }
-            let punctuation = |c| matches!(c, '.' | ':' | '!' | '?');
-            while run.len() > 1 && punctuation(run[0].cell.c) {
+            // Sentence punctuation, an underscore emphasis marker, or a wide
+            // glyph (CJK, emoji) stuck to the identifier is not part of it.
+            let trim = |glyph: &Glyph<'_>| {
+                matches!(glyph.cell.c, '.' | ':' | '!' | '?' | '_')
+                    || glyph.cell.flags.contains(Flags::WIDE_CHAR)
+            };
+            while run.len() > 1 && trim(&run[0]) {
                 run = &run[1..];
             }
-            while run.len() > 1 && punctuation(run[run.len() - 1].cell.c) {
+            while run.len() > 1 && trim(&run[run.len() - 1]) {
                 run = &run[..run.len() - 1];
             }
             let start = run[0].start;
             let end = run[run.len() - 1].end;
             let mut text = String::new();
+            let mut parts = Vec::new();
+            let mut piece = (start, String::new());
+            let mut close = |piece: &mut (usize, String), end: usize, next: usize| {
+                let text = std::mem::take(&mut piece.1);
+                if !text.is_empty() {
+                    parts.push(Candidate {
+                        text,
+                        start: piece.0,
+                        end,
+                        parts: Vec::new(),
+                    });
+                }
+                piece.0 = next;
+            };
             for glyph in run {
+                if glyph.cell.c == '/' {
+                    close(&mut piece, glyph.start, glyph.end);
+                }
                 for character in std::iter::once(glyph.cell.c)
                     .chain(glyph.cell.zerowidth().into_iter().flatten().copied())
                 {
@@ -112,9 +184,21 @@ fn row_candidates<'a>(
                         return None;
                     }
                     text.push(character);
+                    if glyph.cell.c != '/' {
+                        piece.1.push(character);
+                    }
                 }
             }
-            Some(Candidate { text, start, end })
+            close(&mut piece, end, end);
+            if !text.contains('/') {
+                parts.clear();
+            }
+            Some(Candidate {
+                text,
+                start,
+                end,
+                parts,
+            })
         })
 }
 
@@ -122,10 +206,22 @@ fn hard_edges<T: EventListener>(term: &Term<T>, row: Line) -> (bool, bool) {
     let grid = term.grid();
     let last = Column(term.columns() - 1);
     let wraps = |line| grid[Point::new(line, last)].flags.contains(Flags::WRAPLINE);
-    let hard_start = row > term.topmost_line() && !wraps(Line(row.0 - 1));
+    // A soft wrap joins two rows, but when the cell on one side of the join is
+    // a visible delimiter the word boundary is known: a token that starts or
+    // ends at the join is complete.
+    let separator = |line: Line, column: Column| {
+        let cell = &grid[Point::new(line, column)];
+        !cell.flags.contains(Flags::HIDDEN) && delimiter(cell.c)
+    };
+    let hard_start = row > term.topmost_line()
+        && (!wraps(Line(row.0 - 1)) || separator(Line(row.0 - 1), last));
     // At the cursor row, the next printable character may still continue a
-    // right-edge token. A completed row must also lack the soft-wrap marker.
-    let hard_end = row < grid.cursor.point.line && !wraps(row);
+    // right-edge token; every other row is finished (a full-screen program
+    // draws below its cursor). It must also lack the soft-wrap marker, or
+    // continue after a delimiter.
+    let hard_end = row != grid.cursor.point.line
+        && (!wraps(row)
+            || (row < term.bottommost_line() && separator(Line(row.0 + 1), Column(0))));
     (hard_start, hard_end)
 }
 
@@ -240,14 +336,14 @@ pub fn reference_spans<T: EventListener>(
         }
         let (hard_start, hard_end) = hard_edges(term, row);
         for candidate in row_candidates(&glyphs, columns, hard_start, hard_end) {
-            if include(&candidate.text) {
+            for (start, end) in candidate.accepted_pieces(&include) {
                 if spans.len() == MAX_LINK_SPANS {
                     break 'rows;
                 }
                 spans.push(LinkSpan {
                     line: row.0,
-                    start: candidate.start,
-                    end: candidate.end,
+                    start,
+                    end,
                 });
             }
         }
@@ -262,6 +358,11 @@ fn visible_cell(
 ) -> bool {
     if cell.flags.contains(Flags::HIDDEN) {
         return false;
+    }
+    // A blank cell cannot conceal a character, whatever its colours: a program
+    // may pad with foreground equal to background.
+    if matches!(cell.c, ' ' | '\0') {
+        return true;
     }
     let selected = content.selection.as_ref().is_some_and(|selection| {
         selection.contains_cell(cell, content.cursor.point, CursorShape::Hidden)
@@ -490,9 +591,12 @@ mod tests {
         let mut processor: Processor = Processor::new();
         processor.advance(&mut term, " (ADR-034) 界e\u{301}_ID ".as_bytes());
         assert_eq!(candidate_at(&term, 0, 3, 40).unwrap().text, "ADR-034");
-        let wide = candidate_at(&term, 0, 12, 40).unwrap();
-        assert_eq!(wide.text, "界e\u{301}_ID");
-        assert_eq!(candidate_at(&term, 0, 11, 40), Some(wide));
+        // A wide glyph stuck to the edge of a token is not part of it (a CJK
+        // or emoji neighbour must not hide an identifier); the combining mark
+        // and the underscore inside the token stay.
+        let word = candidate_at(&term, 0, 13, 40).unwrap();
+        assert_eq!(word.text, "e\u{301}_ID");
+        assert_eq!(candidate_at(&term, 0, 11, 40), None);
         assert_eq!(candidate_at(&term, 0, 1, 40), None);
     }
     #[test]

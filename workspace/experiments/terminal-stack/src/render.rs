@@ -474,6 +474,13 @@ pub fn grid_with_links<T: EventListener>(
         draw::draw_rectf(px, py, cursor_width, cell_height);
     }
     let link_color = Color::from_rgb(palette.link.0, palette.link.1, palette.link.2);
+    let full_screen_program = term.mode().intersects(
+        alacritty_terminal::term::TermMode::MOUSE_MODE
+            | alacritty_terminal::term::TermMode::ALT_SCREEN,
+    );
+    let legible = |link: Color, background: Color| {
+        crate::terminal_palette::contrast(link.to_rgb(), background.to_rgb()) >= 4.5
+    };
     let mut next_span = 0usize;
     let mut grapheme = String::new();
     let mut font = Font::Courier;
@@ -523,15 +530,17 @@ pub fn grid_with_links<T: EventListener>(
         let linked = links.spans.get(next_span).is_some_and(|span| {
             crate::terminal_links::covers(span, cell.point.line.0, cell.point.column.0)
         });
-        if linked
-            && !in_selection
-            && !on_block_cursor
-            && !cell.flags.contains(Flags::INVERSE)
-            && cell.fg == TerminalColor::Named(NamedColor::Foreground)
-        {
-            // Only text in the program's default colour takes the link
-            // colour; a colour the program chose stays its own.
-            fg = link_color;
+        if linked && !in_selection && !on_block_cursor && !cell.flags.contains(Flags::INVERSE) {
+            // Text in the program's default colour takes the link colour. A
+            // colour the program chose stays its own in a shell; a full-screen
+            // program colours nearly everything, so there the link colour
+            // replaces it wherever it stays legible on the cell's own
+            // background.
+            if cell.fg == TerminalColor::Named(NamedColor::Foreground)
+                || (full_screen_program && legible(link_color, bg))
+            {
+                fg = link_color;
+            }
         }
         let flags = if linked {
             cell.flags | Flags::BOLD
@@ -937,9 +946,136 @@ fn offscreen_link_affordance_fixture() -> Result<(), Box<dyn std::error::Error>>
                 .all(|x| at(&under_selection, x, y) == selection_text),
             "{mode:?}: selection must win over the link colour"
         );
+        // A full-screen program that owns the mouse (alternate screen, mouse
+        // tracking on, a frame drawn by cursor positioning) is marked the same
+        // way: underline in the link colour on each recognized span, and not a
+        // pixel changed anywhere else.
+        let mut tui = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(columns, lines),
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(
+            &mut tui,
+            "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[2;1H\x1b[34m\u{2502}\x1b[0m \x1b[1;36mADR-001\x1b[0m \u{2502} x\x1b[3;1H**\x1b[32mSPEC-0012\x1b[0m** ADR-\x1b[4;1H\u{2502}xADR-001y\u{2502}\x1b[6;3H"
+                .as_bytes(),
+        );
+        assert!(tui
+            .mode()
+            .intersects(alacritty_terminal::term::TermMode::MOUSE_MODE));
+        let tui_spans = crate::hit_test::reference_spans(&tui, accepts);
+        let rows: Vec<_> = tui_spans.iter().map(|s| (s.line, s.start, s.end)).collect();
+        assert_eq!(
+            rows,
+            vec![(1, 2, 9), (2, 2, 11)],
+            "{mode:?}: ADR-001 and SPEC-0012 only: {tui_spans:?}"
+        );
+        let tui_plain = capture(&tui, &Overlay::NONE)?;
+        let tui_linked = capture(
+            &tui,
+            &Overlay {
+                spans: &tui_spans,
+                hover: None,
+            },
+        )?;
+        let in_tui_span = |x: usize, y: usize| {
+            tui_spans.iter().any(|span| {
+                let row = span.line as usize;
+                (span.start * cw..span.end * cw).contains(&x)
+                    && (row * ch..(row + 1) * ch).contains(&y)
+            })
+        };
+        let mut tui_changed = 0usize;
+        for y in 0..height {
+            for x in 0..width {
+                let i = 3 * (y * width + x);
+                if tui_plain[i..i + 3] != tui_linked[i..i + 3] {
+                    assert!(
+                        in_tui_span(x, y),
+                        "{mode:?}: TUI pixel ({x},{y}) changed outside a span"
+                    );
+                    tui_changed += 1;
+                }
+            }
+        }
+        assert!(tui_changed > 0, "{mode:?}: the TUI spans must be styled");
+        for span in &tui_spans {
+            let y = span.line as usize * ch + ch - 2;
+            assert!(
+                (span.start * cw..span.end * cw).all(|x| at(&tui_linked, x, y) == link),
+                "{mode:?}: underline missing under TUI span {span:?}"
+            );
+        }
+        // The shapes opencode prints: bold orange identifiers between box
+        // borders, ranges, parentheses, list lines and a slash form. Marked
+        // exactly where the recognizer accepts, over the program's own colours.
+        let mut shapes = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(60, 8),
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(
+            &mut shapes,
+            "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[2;1H\x1b[2m\u{2502}\x1b[0m \x1b[1;38;5;208mSPEC-0034\x1b[0m \x1b[2m\u{2502}\x1b[0m bridge \x1b[2m\u{2502}\x1b[0m\x1b[3;1H(\x1b[1;38;5;208mSPEC-0023\x1b[0m through ADR-0024)\x1b[4;1H1. \x1b[1;38;5;208mSPEC-0040\x1b[0m \u{2014} growth (x)\x1b[5;1H(Increment 2 behind \x1b[1;38;5;208mSPEC-0004/0008\x1b[0m)\x1b[8;3H"
+                .as_bytes(),
+        );
+        let shape_spans = crate::hit_test::reference_spans(&shapes, accepts);
+        let shape_cols: Vec<_> = shape_spans.iter().map(|s| (s.line, s.start, s.end)).collect();
+        assert_eq!(
+            shape_cols,
+            vec![(1, 2, 11), (2, 1, 10), (2, 19, 27), (3, 3, 12), (4, 20, 29)],
+            "{mode:?}: opencode shapes: {shape_spans:?}"
+        );
+        let shape_width = 60 * cw;
+        let shape_height = 8 * ch;
+        let shoot = |links: &Overlay<'_>| {
+            let mut surface = draw::Offscreen::new(shape_width as i32, shape_height as i32)
+                .ok_or("Could not allocate offscreen shape fixture")?;
+            surface.begin();
+            draw::set_draw_color(crate::theme::color(palette.background));
+            draw::draw_rectf(0, 0, shape_width as i32, shape_height as i32);
+            grid_with_links(&shapes, 0, 0, shape_width as i32, shape_height as i32, text, false, links);
+            surface.end();
+            let image = draw::capture_offscreen(&mut surface, shape_width as i32, shape_height as i32)?;
+            Ok::<_, Box<dyn std::error::Error>>(image.to_rgb_data())
+        };
+        let shapes_plain = shoot(&Overlay::NONE)?;
+        let shapes_linked = shoot(&Overlay { spans: &shape_spans, hover: None })?;
+        for y in 0..shape_height {
+            for x in 0..shape_width {
+                let i = 3 * (y * shape_width + x);
+                if shapes_plain[i..i + 3] != shapes_linked[i..i + 3] {
+                    assert!(
+                        shape_spans.iter().any(|span| {
+                            (span.start * cw..span.end * cw).contains(&x)
+                                && (span.line as usize * ch..(span.line as usize + 1) * ch)
+                                    .contains(&y)
+                        }),
+                        "{mode:?}: shape pixel ({x},{y}) changed outside a span"
+                    );
+                }
+            }
+        }
+        for span in &shape_spans {
+            let y = span.line as usize * ch + ch - 2;
+            let px = |x: usize| {
+                let i = 3 * (y * shape_width + x);
+                [shapes_linked[i], shapes_linked[i + 1], shapes_linked[i + 2]]
+            };
+            assert!(
+                (span.start * cw..span.end * cw).all(|x| px(x) == link),
+                "{mode:?}: underline missing under {span:?}"
+            );
+        }
+        // The near miss between box bars gets nothing.
+        assert!(
+            (0..width).all(|x| at(&tui_linked, x, 3 * ch + ch - 2) == at(&tui_plain, x, 3 * ch + ch - 2)),
+            "{mode:?}: the TUI near miss was styled"
+        );
         println!(
-            "Offscreen link affordance {mode:?}: {changed_inside} pixels changed inside {} spans, none outside",
-            spans.len()
+            "Offscreen link affordance {mode:?}: {changed_inside} pixels changed inside {} spans, none outside; TUI {tui_changed} inside {} spans",
+            spans.len(),
+            tui_spans.len()
         );
     }
     crate::terminal_palette::set_mode(original);

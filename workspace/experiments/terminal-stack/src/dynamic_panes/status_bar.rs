@@ -26,6 +26,9 @@ pub(super) struct State {
     /// No console is open: the centre note asks for one (the retired toolbar's
     /// "Choose New console" hint, same wording).
     pub(super) choose_console: bool,
+    /// The pointer is on a reference in a program that owns the mouse: the
+    /// centre says how to open it.
+    pub(super) shift_click_hint: bool,
 }
 
 /// `Application / 01 · Connected`.
@@ -97,7 +100,9 @@ fn paint(widget: &Widget, state: &State) {
         .console
         .as_deref()
         .map_or(0, |text| measure(text, size) + 12);
-    let note = if state.choose_console {
+    let note = if state.shift_click_hint {
+        crate::terminal_links::SHIFT_CLICK_HINT
+    } else if state.choose_console {
         CHOOSE_NOTE
     } else {
         CENTRE_NOTE

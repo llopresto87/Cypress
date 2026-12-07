@@ -159,6 +159,25 @@ pub fn update_hand_cursor(frame: &impl fltk::prelude::WidgetExt, over_reference:
     }
 }
 
+/// What the status bar says while the pointer is on a marked reference in a
+/// program that owns the mouse: a plain click is the program's, so the
+/// gesture that opens the reference has to be discoverable.
+pub const SHIFT_CLICK_HINT: &str = "Shift+click to open";
+
+thread_local! {
+    static SHIFT_HINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Record whether the hint should show. The status bar reads it once per
+/// event-loop turn; there is one pointer, so one value per window.
+pub fn set_shift_hint(on: bool) {
+    SHIFT_HINT.with(|hint| hint.set(on));
+}
+
+pub fn shift_hint_active() -> bool {
+    SHIFT_HINT.with(std::cell::Cell::get)
+}
+
 /// A colour a fraction `amount` of the way from `from` to `to`.
 pub(crate) fn mix(from: (u8, u8, u8), to: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
     let channel = |a: u8, b: u8| {
@@ -318,6 +337,213 @@ mod tests {
         // complete yet.
         let term = term(7, 3, "$\r\nADR-001");
         assert!(reference_spans(&term, adr).is_empty());
+    }
+
+    /// The bytes a full-screen TUI agent sends first: alternate screen, mouse
+    /// tracking with SGR reporting.
+    const TUI_ENTER: &str = "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J";
+
+    /// A fake TUI screen: each line is drawn by absolute cursor positioning
+    /// from row 2, and the cursor ends in an input box at the bottom, as in a
+    /// real full-screen agent.
+    fn tui_term(lines: &[&str], columns: usize) -> Term<VoidListener> {
+        let mut text = String::from(TUI_ENTER);
+        for (row, line) in lines.iter().enumerate() {
+            text.push_str(&format!("\x1b[{};1H{line}", row + 2));
+        }
+        text.push_str(&format!("\x1b[{};3H", lines.len() + 4));
+        term(columns, lines.len() + 5, &text)
+    }
+
+    /// The text of every recognized span, read back from the grid.
+    fn span_texts(term: &Term<VoidListener>) -> Vec<String> {
+        use alacritty_terminal::index::{Column, Line, Point};
+        reference_spans(term, adr)
+            .iter()
+            .map(|span| {
+                (span.start..span.end)
+                    .map(|column| term.grid()[Point::new(Line(span.line), Column(column))].c)
+                    .filter(|c| *c != '\0')
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn assert_marked(lines: &[&str], expected: &[&str]) {
+        let term = tui_term(lines, 60);
+        assert_eq!(span_texts(&term), expected, "lines: {lines:?}");
+    }
+
+    #[test]
+    fn the_fake_tui_box_marks_each_identifier() {
+        assert_marked(
+            &[
+                "\x1b[34m\u{250c}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2510}\x1b[0m",
+                "\x1b[34m\u{2502}\x1b[0m Governing: \x1b[1;36mADR-001\x1b[0m \u{2014} Account state (\x1b[32mSPEC-0012\x1b[0m) \x1b[34m\u{2502}\x1b[0m",
+            ],
+            &["ADR-001", "SPEC-0012"],
+        );
+    }
+
+    #[test]
+    fn an_identifier_split_across_style_changes_is_still_one_span() {
+        assert_marked(
+            &["x \x1b[31mAD\x1b[1;32mR-0\x1b[4;33m01\x1b[0m y"],
+            &["ADR-001"],
+        );
+    }
+
+    #[test]
+    fn tui_decoration_around_an_identifier_does_not_hide_it() {
+        assert_marked(
+            &[
+                "\u{2502}ADR-001\u{2502}",
+                "see **ADR-001** now",
+                "see `ADR-0024` now",
+                "see (ADR-001) now",
+                "see [ADR-0024] now",
+                "end ADR-001. next",
+                "end ADR-001, next",
+                "end ADR-001: next",
+                "see _ADR-001_ now",
+                "a\u{2014}ADR-001\u{2014}b",
+                "\u{2022} ADR-001 \u{2192} SPEC-0012",
+                "| ADR-001 | SPEC-0012 |",
+            ],
+            &[
+                "ADR-001", "ADR-001", "ADR-0024", "ADR-001", "ADR-0024", "ADR-001", "ADR-001",
+                "ADR-001", "ADR-001", "ADR-001", "ADR-001", "SPEC-0012", "ADR-001", "SPEC-0012",
+            ],
+        );
+    }
+
+    #[test]
+    fn wide_cells_next_to_an_identifier_do_not_hide_it() {
+        assert_marked(
+            &[
+                "\u{4e2d}ADR-001\u{6587} text",
+                "\u{1f600}ADR-001\u{1f600} text",
+                "\u{4e2d}\u{6587} SPEC-0012 \u{4e2d}",
+            ],
+            &["ADR-001", "ADR-001", "SPEC-0012"],
+        );
+    }
+
+    #[test]
+    fn what_the_recognizer_refuses_stays_unmarked_in_a_tui() {
+        assert_marked(
+            &["\u{2502} xADR-001y ADR- notAnADR-001 \u{2502}", "ADR- ADR_001 ADR-001\u{00e9}x"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn an_identifier_in_a_soft_wrapped_line_is_marked_when_the_wrap_is_at_a_space() {
+        // 20 columns. The first line wraps after a space, so the next row
+        // starts the token; the second ends a token at the last column and
+        // wraps before a space. A wrap beside a known boundary completes it.
+        let term = term(20, 7, "$\r\nalpha beta gamma ab ADR-0024 delta\r\nxxxxxxxxxx SPEC-0012 tail\r\n$ ");
+        assert_eq!(span_texts(&term), ["ADR-0024", "SPEC-0012"]);
+        // A token cut by the wrap itself is still refused.
+        let term = term_cut();
+        assert!(span_texts(&term).is_empty());
+    }
+
+    fn term_cut() -> Term<VoidListener> {
+        term(10, 5, "$\r\nabcd ADR-0024 x\r\n$ ")
+    }
+
+    #[test]
+    fn rows_below_the_cursor_complete_a_token_that_ends_at_the_last_column() {
+        // Nothing can still be typed into a row the cursor is above.
+        let term = term(
+            9,
+            6,
+            "\x1b[?1049h\x1b[H\x1b[3;1H ADR-0024\x1b[5;1Hprompt\x1b[1;1H",
+        );
+        assert_eq!(span_texts(&term), ["ADR-0024"]);
+    }
+
+    #[test]
+    fn a_blank_cell_that_matches_its_background_does_not_hide_a_neighbour() {
+        // Foreground equal to background on a space (a TUI padding trick).
+        let term = tui_term(&["\x1b[30;40m \x1b[0mADR-001\x1b[30;40m \x1b[0m"], 40);
+        assert_eq!(span_texts(&term), ["ADR-001"]);
+    }
+
+    #[test]
+    fn a_scrolled_tui_still_marks_references_in_scrollback() {
+        use alacritty_terminal::grid::Scroll;
+        // The normal screen keeps history; scroll it back and the spans follow.
+        let mut text = String::from("$\r\n");
+        for n in 0..8 {
+            text.push_str(&format!("**ADR-{n:03}** row\r\n"));
+        }
+        text.push_str("$ ");
+        let mut t = term(30, 4, &text);
+        t.scroll_display(Scroll::Top);
+        let spans = reference_spans(&t, adr);
+        assert!(spans.iter().all(|s| s.line < 0), "{spans:?}");
+        assert!(!spans.is_empty());
+    }
+
+    /// What opencode printed in a real listing: identifiers in bold orange
+    /// between box-drawing borders, ranges, parentheses, list lines and a
+    /// slash form, with space padding.
+    const OPENCODE_SHAPES: &[&str] = &[
+        "\x1b[2m\u{2502}\x1b[0m \x1b[1;38;5;208mSPEC-0034\x1b[0m \x1b[2m\u{2502}\x1b[0m Private synthetic scheduler bridge \x1b[2m\u{2502}\x1b[0m active \u{2014} tester \x1b[2m\u{2502}\x1b[0m",
+        "\x1b[2m\u{2502}\x1b[0m \x1b[1;38;5;208mSPEC-0030-0033\x1b[0m \x1b[2m\u{2502}\x1b[0m range \x1b[2m\u{2502}\x1b[0m",
+        "(\x1b[1;38;5;208mSPEC-0023\x1b[0m through \x1b[1;38;5;208mSPEC-0034\x1b[0m)",
+        "1. \x1b[1;38;5;208mSPEC-0040\x1b[0m \u{2014} Qwen4 snapshot buffer growth (blocked on evidence limits)",
+        "(Increment 2 behind \x1b[1;38;5;208mSPEC-0004/0008\x1b[0m)",
+    ];
+
+    #[test]
+    fn opencode_listing_shapes_are_marked_where_the_click_path_would_open() {
+        let term = tui_term(OPENCODE_SHAPES, 80);
+        // A range is one token the recognizer accepts whole; the slash form is
+        // refused whole, so exactly the part it accepts is marked.
+        assert_eq!(
+            span_texts(&term),
+            [
+                "SPEC-0034",
+                "SPEC-0030-0033",
+                "SPEC-0023",
+                "SPEC-0034",
+                "SPEC-0040",
+                "SPEC-0004"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_candidate_under_a_slash_form_is_the_accepted_part_only() {
+        let term = tui_term(OPENCODE_SHAPES, 80);
+        let row = 6; // the slash line: drawn at screen row 2 + 4, grid line 5
+        let line = row - 1;
+        let spans: Vec<_> = reference_spans(&term, adr)
+            .into_iter()
+            .filter(|s| s.line == line)
+            .collect();
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        let span = spans[0];
+        let candidate = crate::hit_test::candidate_at(&term, line, span.start, 80).unwrap();
+        assert_eq!(candidate.text, "SPEC-0004/0008");
+        let piece = candidate.accepted_at(span.start, adr).unwrap();
+        assert_eq!((piece.text.as_str(), piece.start, piece.end), ("SPEC-0004", span.start, span.end));
+        // The refused remainder is not clickable.
+        assert!(candidate.accepted_at(span.end + 1, adr).is_none());
+    }
+
+    #[test]
+    fn the_shift_click_hint_is_a_single_window_wide_flag() {
+        set_shift_hint(false);
+        assert!(!shift_hint_active());
+        set_shift_hint(true);
+        assert!(shift_hint_active());
+        set_shift_hint(false);
+        assert!(!shift_hint_active());
+        assert_eq!(SHIFT_CLICK_HINT, "Shift+click to open");
     }
 
     #[test]
