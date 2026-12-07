@@ -3449,3 +3449,18 @@ gave a byte-different, size-identical executable; the CI artifact is the one
 committed. Still carrying run 47818585983: the other four binaries. Still
 unverified: a window launched from any committed binary and an interactive
 Windows desktop.
+
+### Linux binaries refreshed — 2026-12-08
+
+The committed Linux x86_64 and aarch64 binaries were the artifacts of CI run
+47818585983 (commit 32fa479) and had fallen behind 60 commits touching the
+build inputs. They are now the artifacts of run 47937745847 (commit 376ca4e,
+the tip the Windows refresh above was taken from): that run built each
+architecture in Debian 12 and ran the workspace's tests on its own runner, and
+both Linux jobs passed. Each SHA-256 file matches its artifact. `NOTICES.md`
+was regenerated beside both binaries and is unchanged: the crate inventory and
+the system-library imports did not move. On this x86_64 Linux host the new
+binary answers `--version` and `--help`; the aarch64 binary was not run here
+(no aarch64 emulation on this host) and rests on its CI run. Still carrying run
+47818585983: the two macOS binaries, whose jobs failed in run 47937745847.
+Still unverified: a window launched from any committed binary.
