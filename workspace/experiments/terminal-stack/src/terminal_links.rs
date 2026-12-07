@@ -88,12 +88,74 @@ impl Overlay<'static> {
     };
 }
 
-/// The pointing hand over a reference, the ordinary arrow elsewhere. Set on the
-/// window, and only when the hover state changes.
-pub fn set_hand_cursor(frame: &impl fltk::prelude::WidgetExt, hand: bool) {
-    use fltk::enums::Cursor;
+/// What to do with the window cursor for one pointer event.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CursorAction {
+    /// Show the pointing hand (re-asserted on every move over a reference).
+    Hand,
+    /// Put the ordinary arrow back: the pointer left a reference the terminal
+    /// had marked with the hand.
+    Default,
+    /// Do nothing: some other widget (the sidebar's resize grip, a text field,
+    /// the inspector) may own the cursor now.
+    Keep,
+}
+
+/// FLTK has one cursor per window, and other widgets set it on their own
+/// enter, move and leave events. A reference therefore gets the hand on every
+/// move over it, not only when the hovered span changes, and the arrow comes
+/// back only if the terminal set the hand itself.
+pub(crate) fn cursor_action(over_reference: bool, hand_set_by_terminal: bool) -> CursorAction {
+    match (over_reference, hand_set_by_terminal) {
+        (true, _) => CursorAction::Hand,
+        (false, true) => CursorAction::Default,
+        (false, false) => CursorAction::Keep,
+    }
+}
+
+/// Remembers whether the terminal panes set the hand last. One value per
+/// window; the application has one window.
+#[derive(Default)]
+pub(crate) struct HandCursor {
+    set_by_terminal: bool,
+}
+
+impl HandCursor {
+    /// Apply the decision for one event through `set` (the real window setter,
+    /// or a recorder in tests) and return what was done.
+    pub(crate) fn update(
+        &mut self,
+        over_reference: bool,
+        mut set: impl FnMut(fltk::enums::Cursor),
+    ) -> CursorAction {
+        let action = cursor_action(over_reference, self.set_by_terminal);
+        match action {
+            CursorAction::Hand => {
+                set(fltk::enums::Cursor::Hand);
+                self.set_by_terminal = true;
+            }
+            CursorAction::Default => {
+                set(fltk::enums::Cursor::Default);
+                self.set_by_terminal = false;
+            }
+            CursorAction::Keep => {}
+        }
+        action
+    }
+}
+
+thread_local! {
+    static HAND: std::cell::RefCell<HandCursor> = std::cell::RefCell::new(HandCursor::default());
+}
+
+/// Update the window cursor for a pointer event over a terminal pane.
+/// `over_reference` is whether the pointer is on a recognized reference now.
+pub fn update_hand_cursor(frame: &impl fltk::prelude::WidgetExt, over_reference: bool) {
     if let Some(mut window) = frame.window() {
-        window.set_cursor(if hand { Cursor::Hand } else { Cursor::Default });
+        HAND.with(|hand| {
+            hand.borrow_mut()
+                .update(over_reference, |cursor| window.set_cursor(cursor));
+        });
     }
 }
 
@@ -295,5 +357,46 @@ mod tests {
     fn mix_endpoints() {
         assert_eq!(mix((0, 0, 0), (200, 100, 50), 0.0), (0, 0, 0));
         assert_eq!(mix((0, 0, 0), (200, 100, 50), 1.0), (200, 100, 50));
+    }
+
+    #[test]
+    fn the_cursor_decision_follows_who_set_the_hand() {
+        use CursorAction::{Default, Hand, Keep};
+        assert_eq!(cursor_action(true, false), Hand);
+        assert_eq!(cursor_action(true, true), Hand, "re-asserted on every move");
+        assert_eq!(cursor_action(false, true), Default);
+        assert_eq!(cursor_action(false, false), Keep, "not ours to reset");
+    }
+
+    #[test]
+    fn the_hand_is_reasserted_after_another_widget_resets_the_cursor() {
+        use fltk::enums::Cursor;
+        let mut hand = HandCursor::default();
+        let mut calls: Vec<Cursor> = Vec::new();
+        // Over a reference: the hand.
+        hand.update(true, |c| calls.push(c));
+        // The sidebar resets the window cursor on its own events; the terminal
+        // does not know. The next move over the same reference sets it again.
+        hand.update(true, |c| calls.push(c));
+        assert_eq!(calls, vec![Cursor::Hand, Cursor::Hand]);
+        // Off the reference: the arrow comes back once, because we set the hand.
+        calls.clear();
+        assert_eq!(hand.update(false, |c| calls.push(c)), CursorAction::Default);
+        assert_eq!(calls, vec![Cursor::Default]);
+        // Further moves over plain text leave the cursor to whoever owns it.
+        assert_eq!(hand.update(false, |c| calls.push(c)), CursorAction::Keep);
+        assert_eq!(calls, vec![Cursor::Default], "no further writes");
+    }
+
+    #[test]
+    fn a_terminal_that_never_set_the_hand_never_touches_the_cursor() {
+        // E.g. the pointer crosses plain terminal text while the sidebar's
+        // resize cursor or a text field's I-beam is showing.
+        let mut hand = HandCursor::default();
+        let mut writes = 0;
+        for _ in 0..5 {
+            hand.update(false, |_| writes += 1);
+        }
+        assert_eq!(writes, 0);
     }
 }

@@ -1,6 +1,9 @@
 //! Opt-in right-hand reader for the dynamic layout trial.
 pub(super) mod ax;
+pub(super) mod binding;
+mod doc_header;
 mod find;
+pub(super) mod grip;
 pub(crate) mod outline;
 
 use super::{ConsoleId, ProjectId};
@@ -105,6 +108,12 @@ pub(super) enum Event {
     OutlineOpen(usize),
     FocusReader,
     Close,
+    /// Hide the inspector but keep its document open.
+    Collapse,
+    /// Show the inspector (with its open document, or its empty state).
+    Expand,
+    /// Copy the open document's plant-relative path.
+    CopyPath,
     Choose(isize),
     OpenChoice,
     TextSection(isize),
@@ -190,11 +199,36 @@ impl Backend {
 }
 
 impl State {
+    /// The context the open document is bound to (the one its ticket carries),
+    /// or the live selection when nothing is open.
+    fn document_context(&self) -> Option<Context> {
+        match self.page {
+            Page::Loading(ticket) | Page::Ready { ticket, .. } => Some(ticket.context),
+            Page::Closed | Page::Picking => self.context,
+        }
+    }
+
+    fn page_kind(&self) -> binding::PageKind {
+        match self.page {
+            Page::Closed => binding::PageKind::Closed,
+            Page::Picking => binding::PageKind::Picking,
+            Page::Loading(_) => binding::PageKind::Loading,
+            Page::Ready { .. } => binding::PageKind::Ready,
+        }
+    }
+
+    /// Track the focused console. `context` is the *live* selection, used for
+    /// the next reference that is opened; an open document keeps the context of
+    /// its own ticket and survives the change (see `binding`). Returns whether
+    /// the page was closed.
     fn select(&mut self, context: Option<Context>) -> bool {
         if self.context == context {
             return false;
         }
         self.context = context;
+        if binding::survives_selection_change(self.page_kind()) {
+            return false;
+        }
         self.close();
         true
     }
@@ -295,6 +329,25 @@ pub(super) fn plant_reference(token: &str) -> bool {
 
 pub(super) struct Reader {
     pub(super) panel: Flex,
+    doc_header: doc_header::DocHeader,
+    /// How the open document reached the inspector (terminal click or sidebar).
+    origin: binding::Origin,
+    /// The live consoles and their numbers, to say whether the source console
+    /// of the open document is still running.
+    live_consoles: Vec<(ConsoleId, u32)>,
+    /// The user's choice to hide the inspector. The inspector starts hidden, as
+    /// in the reference, and a click on a terminal reference reveals it.
+    collapsed: bool,
+    /// The inspector was revealed by a reference click, not by the user, so
+    /// closing the document hides it again.
+    auto_revealed: bool,
+    width: i32,
+    /// The user changed the collapsed state or the width and it has not been saved.
+    layout_dirty: bool,
+    /// Hide the docked inspector when a terminal pane is clicked (default on).
+    hide_on_terminal_click: bool,
+    /// The plant-relative path of the open document, for the header.
+    document_path: Option<String>,
     #[cfg(feature = "plant-link-check")]
     document_header: Flex,
     #[cfg(feature = "plant-link-check")]
@@ -407,6 +460,14 @@ impl Reader {
         let shown = Rc::new(Cell::new(None));
         let shown_for_events = shown.clone();
         let send: Rc<dyn Fn(Event)> = Rc::new(move |event| {
+            // Escape dismisses the inspector (its document stays bound and
+            // re-openable); the "Back to console" button still closes the
+            // document. Both arrive here as `Close`, so tell them apart by the
+            // key event that is being dispatched.
+            let event = match event {
+                Event::Close => binding::dismissal(escape_is_being_dispatched()),
+                other => other,
+            };
             if let Some(ticket) = shown_for_events.get() {
                 send(ticket, event);
             }
@@ -418,6 +479,18 @@ impl Reader {
         panel.set_margin(PANEL_MARGIN);
         panel.set_pad(4);
 
+        let doc_header = doc_header::DocHeader::new();
+        panel.fixed(&doc_header.widget, doc_header::HEIGHT_EMPTY);
+        {
+            let send_header = send.clone();
+            doc_header.links.borrow_mut().activate = Box::new(move |hit| {
+                send_header(match hit {
+                    doc_header::Hit::Copy => Event::CopyPath,
+                    doc_header::Hit::Collapse => Event::Collapse,
+                    doc_header::Hit::CloseDocument => Event::Close,
+                });
+            });
+        }
         let mut header = Flex::default().row();
         let mut title = Frame::default();
         palette.style_frame(&mut title, theme::Role::Reader, 14);
@@ -923,6 +996,15 @@ impl Reader {
 
         Self {
             panel,
+            doc_header,
+            origin: binding::Origin::default(),
+            live_consoles: Vec::new(),
+            collapsed: true,
+            auto_revealed: false,
+            width: binding::DEFAULT_WIDTH,
+            layout_dirty: false,
+            hide_on_terminal_click: true,
+            document_path: None,
             #[cfg(feature = "plant-link-check")]
             document_header: header,
             #[cfg(feature = "plant-link-check")]
@@ -1048,8 +1130,12 @@ impl Reader {
 
     pub(super) fn select(&mut self, context: Option<Context>) {
         let context = context.filter(|context| self.supports_project(context.project));
+        // An open document stays bound to its source console, so it is only
+        // remembered (for the resume offer) when this change will close it.
         #[cfg(feature = "plant-link-check")]
-        if self.state.context != context {
+        if self.state.context != context
+            && !binding::survives_selection_change(self.state.page_kind())
+        {
             self.remember_document();
         }
         if self.state.select(context) {
@@ -1453,7 +1539,7 @@ impl Reader {
         if self.tables_visible.get() {
             self.restore_table_document();
         } else {
-            let Some(context) = self.state.context else {
+            let Some(context) = self.state.document_context() else {
                 return FocusChange::Keep;
             };
             self.tables = match &mut self.backend {
@@ -2214,8 +2300,179 @@ impl Reader {
         !matches!(self.state.page, Page::Closed)
     }
 
+    /// Whether the inspector is shown in the work row: expanded, with its open
+    /// document or its empty state.
+    pub(super) fn panel_visible(&self) -> bool {
+        !self.collapsed
+    }
+
     pub(super) fn occupies_work_area(&self, width: i32) -> bool {
-        self.is_open() && width < COMPACT_WIDTH
+        self.panel_visible() && width < COMPACT_WIDTH
+    }
+
+    /// The inspector's width for a window of `window_width`.
+    pub(super) fn width_for(&self, window_width: i32) -> i32 {
+        binding::clamp_width(self.width, window_width)
+    }
+
+    pub(super) fn set_width(&mut self, width: i32, window_width: i32) -> bool {
+        let next = binding::clamp_width(width, window_width);
+        if next == self.width {
+            return false;
+        }
+        self.width = next;
+        true
+    }
+
+    /// Ask for the layout to be saved (a drag ended).
+    pub(super) fn mark_layout_dirty(&mut self) {
+        self.layout_dirty = true;
+    }
+
+    /// Restore the saved layout. Neither field changes the open document.
+    pub(super) fn restore_layout(
+        &mut self,
+        collapsed: Option<bool>,
+        width: Option<i32>,
+        hide_on_terminal_click: bool,
+    ) {
+        self.hide_on_terminal_click = hide_on_terminal_click;
+        if let Some(collapsed) = collapsed {
+            self.collapsed = collapsed;
+        }
+        if let Some(width) = width {
+            self.width = width.max(binding::MIN_WIDTH);
+        }
+        // A restored, expanded inspector with nothing open shows its empty state.
+        if !self.is_open() {
+            self.render_empty_state();
+        }
+    }
+
+    /// The layout to save, once, after the user changed it.
+    pub(super) fn take_layout_to_save(&mut self) -> Option<(bool, i32, bool)> {
+        std::mem::take(&mut self.layout_dirty).then_some((
+            self.collapsed,
+            self.width,
+            self.hide_on_terminal_click,
+        ))
+    }
+
+    /// Change the "hide when a terminal is clicked" preference (the Settings
+    /// panel calls this) and ask for it to be saved.
+    #[allow(dead_code)] // called by the Settings panel
+    pub(super) fn set_hide_on_terminal_click(&mut self, enabled: bool) {
+        if self.hide_on_terminal_click != enabled {
+            self.hide_on_terminal_click = enabled;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// A click in a terminal pane: hide a docked inspector when the preference
+    /// is on. The open document stays bound to its console and plant, and the
+    /// toggle re-opens it unchanged. This is not the user choosing to collapse,
+    /// so it is not saved. Returns whether the inspector was hidden.
+    pub(super) fn hide_for_terminal_click(&mut self, covers_work_area: bool, dragging: bool) -> bool {
+        if !binding::hide_on_terminal_click(
+            self.panel_visible(),
+            self.hide_on_terminal_click,
+            covers_work_area,
+            dragging,
+        ) {
+            return false;
+        }
+        self.collapsed = true;
+        self.auto_revealed = false;
+        true
+    }
+
+    /// A click on a terminal reference or a sidebar choice reveals the
+    /// inspector when it was hidden. This is not the user's own choice to show
+    /// it, so it is not saved, and closing the document hides it again.
+    fn reveal(&mut self) {
+        if self.collapsed {
+            self.collapsed = false;
+            self.auto_revealed = true;
+        }
+    }
+
+    /// Record which consoles are alive and their numbers, so the source line can
+    /// say that the console an open document came from has closed.
+    pub(super) fn sync_sources(&mut self, live: &[(ConsoleId, u32)]) {
+        if self.live_consoles != live {
+            self.live_consoles = live.to_vec();
+            self.refresh_doc_header();
+        }
+    }
+
+    fn open_ticket(&self) -> Option<Ticket> {
+        match self.state.page {
+            Page::Loading(ticket) | Page::Ready { ticket, .. } => Some(ticket),
+            Page::Closed | Page::Picking => None,
+        }
+    }
+
+    /// Rebuild the header block from the open document's ticket.
+    fn refresh_doc_header(&mut self) {
+        // "Source" and "Back to console" only mean something with a document.
+        let open = self.open_ticket().is_some();
+        if open != self.close.visible() {
+            if open {
+                self.close.show();
+                self.source.show();
+            } else {
+                self.close.hide();
+                self.source.hide();
+            }
+            #[cfg(feature = "plant-link-check")]
+            self.document_header.layout();
+        }
+        let fields = self.open_ticket().map(|ticket| {
+            let number = self
+                .live_consoles
+                .iter()
+                .find(|(console, _)| *console == ticket.context.console)
+                .map(|(_, number)| *number);
+            let plant = self.backend.project_label(ticket.context.project).to_owned();
+            let origin = self.origin;
+            let path = self.document_path.clone();
+            let chip = match origin {
+                binding::Origin::Terminal if !self.token.is_empty() => self.token.clone(),
+                _ => path
+                    .as_deref()
+                    .and_then(|path| path.rsplit('/').next())
+                    .unwrap_or("Document")
+                    .to_owned(),
+            };
+            (
+                binding::source_line(&plant, origin, number),
+                binding::source_caption(origin, number).to_owned(),
+                chip,
+                path,
+                origin == binding::Origin::Terminal && number.is_none(),
+            )
+        });
+        let resized = self.doc_header.set(|state| match fields {
+            Some((source, caption, chip, path, closed)) => {
+                state.source = source;
+                state.caption = caption;
+                state.chip = Some(chip);
+                state.path = path;
+                state.console_closed = closed;
+            }
+            None => {
+                state.source.clear();
+                state.caption.clear();
+                state.chip = None;
+                state.path = None;
+                state.console_closed = false;
+            }
+        });
+        if resized {
+            let height = self.doc_header.state.borrow().height();
+            self.panel.fixed(&self.doc_header.widget, height);
+            self.panel.layout();
+        }
     }
 
     pub(super) fn complete_due(&mut self) {
@@ -2285,6 +2542,59 @@ impl Reader {
     }
 
     pub(super) fn handle(&mut self, event: Event) -> FocusChange {
+        // Layout-only events and the reveal/origin bookkeeping come first: they
+        // must work in every state (tables, image, stale) and never touch the
+        // open document.
+        match &event {
+            Event::Collapse => {
+                self.collapsed = true;
+                self.auto_revealed = false;
+                self.layout_dirty = true;
+                return FocusChange::Console;
+            }
+            Event::Expand => {
+                self.collapsed = false;
+                self.auto_revealed = false;
+                self.layout_dirty = true;
+                // Only the panel's presence changes. A full `render()` would
+                // rebuild the document view (and, for a real plant, fall into
+                // the synthetic fixture path), so it is not called here.
+                if self.is_open() {
+                    self.panel.show();
+                    self.refresh_doc_header();
+                } else {
+                    self.render_empty_state();
+                }
+                return FocusChange::Keep;
+            }
+            Event::CopyPath => {
+                if let Some(path) = self.doc_header.state.borrow().path.clone() {
+                    app::copy(&path);
+                }
+                return FocusChange::Keep;
+            }
+            Event::Open(_) => {
+                self.origin = binding::Origin::Terminal;
+                self.reveal();
+            }
+            #[cfg(feature = "plant-link-check")]
+            Event::OpenCatalogRecord(..) | Event::OpenSourceRecord(..) => {
+                self.origin = binding::Origin::Sidebar;
+                self.reveal();
+            }
+            _ => {}
+        }
+        let closing = matches!(event, Event::Close);
+        let result = self.handle_document(event);
+        if closing && !self.is_open() && std::mem::take(&mut self.auto_revealed) {
+            // The document was only revealed by a click, so it goes away again.
+            self.collapsed = true;
+        }
+        self.refresh_doc_header();
+        result
+    }
+
+    fn handle_document(&mut self, event: Event) -> FocusChange {
         #[cfg(feature = "plant-link-check")]
         if self.tables_visible.get() {
             match &event {
@@ -2372,6 +2682,8 @@ impl Reader {
         }
         match event {
             Event::FindReferences => {}
+            // Handled before the document-state gates in `handle`.
+            Event::Collapse | Event::Expand | Event::CopyPath => {}
             #[cfg(feature = "plant-link-check")]
             Event::ToggleTables(revision) => return self.toggle_tables(revision),
             #[cfg(feature = "plant-link-check")]
@@ -2760,13 +3072,50 @@ impl Reader {
     }
 
     #[cfg(feature = "plant-link-check")]
-    fn apply_read_only_update(&mut self, update: crate::link_demo::ReaderUpdate) {
+    /// Replace the link layer's terse failure text with an actionable state for
+    /// a clicked reference: what was sought, in which plant, why it failed and
+    /// what to do. Only references clicked in a terminal get this; a record
+    /// chosen in the sidebar keeps its own wording.
+    fn actionable(&self, ticket: Ticket, update: &mut crate::link_demo::ReaderUpdate) {
+        if self.origin != binding::Origin::Terminal || self.token.is_empty() {
+            return;
+        }
+        let headline = update.status.lines().next().unwrap_or_default();
+        let Some(failure) = binding::classify(headline, &update.text) else {
+            return;
+        };
+        let detail = match failure {
+            binding::Failure::Unreadable => update
+                .text
+                .rsplit_once(": ")
+                .map_or(update.text.as_str(), |(_, reason)| reason)
+                .to_owned(),
+            // Keep the link layer's own explanation and candidate list, minus
+            // its experiment banner and project line (the plant is named above).
+            _ => update
+                .text
+                .lines()
+                .filter(|line| {
+                    !line.starts_with("READ-ONLY LINK EXPERIMENT") && !line.starts_with("Project: ")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_owned(),
+        };
+        let plant = self.backend.project_label(ticket.context.project);
+        update.text = binding::failure_text(failure, &self.token, plant, &detail);
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    fn apply_read_only_update(&mut self, mut update: crate::link_demo::ReaderUpdate) {
         let Backend::ReadOnly(demo) = &self.backend else {
             return;
         };
         let Some(ticket) = self.active_read else {
             return;
         };
+        self.actionable(ticket, &mut update);
         self.choosing.set(demo.can_choose());
         if demo.authored_outline().is_some() {
             self.outline_button.show();
@@ -2816,6 +3165,10 @@ impl Reader {
         let tables_available = demo.tables_available() && !self.stale && self.outline.is_none();
         let find_available = demo.current_path().is_some() && self.outline.is_none();
         let (back, forward) = demo.document_history_available();
+        let document_path = demo
+            .current_path()
+            .map(|path| path.display().to_string().replace(char::is_control, " "));
+        self.document_path = document_path;
         if let Some(heading) = heading {
             self.set_heading(heading);
         }
@@ -2877,6 +3230,7 @@ impl Reader {
             self.find_text_changed();
         }
         self.present_whole_source_find();
+        self.refresh_doc_header();
     }
 
     #[cfg(feature = "plant-link-check")]
@@ -2940,6 +3294,27 @@ impl Reader {
             && std::env::var("CYPRESS_DYNAMIC_READER_HISTORY_FIXTURE").as_deref() == Ok("1")
     }
 
+    /// What the panel shows with no document open: its empty state when the
+    /// inspector is expanded, nothing when it is collapsed.
+    fn render_empty_state(&mut self) {
+        self.shown.set(None);
+        self.document_path = None;
+        if self.panel_visible() {
+            self.set_heading("No document open".into());
+            self.status
+                .set_label("Click a SPEC or ADR reference in a terminal to read it here.");
+            self.status.set_tooltip("");
+            self.source.deactivate();
+            self.outline_button.hide();
+            self.set_text("");
+            self.panel.show();
+        } else {
+            self.set_text("");
+            self.panel.hide();
+        }
+        self.refresh_doc_header();
+    }
+
     fn render(&mut self) {
         #[cfg(feature = "plant-link-check")]
         if matches!(&self.backend, Backend::Synthetic)
@@ -2982,9 +3357,7 @@ impl Reader {
         self.show_document_history(false, false, false);
         let (ticket, source) = match self.state.page {
             Page::Closed => {
-                self.shown.set(None);
-                self.set_text("");
-                self.panel.hide();
+                self.render_empty_state();
                 return;
             }
             Page::Picking => {
@@ -3053,6 +3426,7 @@ impl Reader {
                 "docs/graph/decisions/adr-034.md",
             ),
         };
+        self.document_path = Some(path.to_owned());
         self.set_heading(format!("{} · {title}", self.token));
         if source.is_some() && self.token == SPEC_REFERENCE {
             self.outline_button.show();
@@ -3083,6 +3457,7 @@ impl Reader {
             self.set_text("");
         }
         self.panel.show();
+        self.refresh_doc_header();
     }
 }
 
@@ -3092,6 +3467,15 @@ impl Drop for Reader {
             app::remove_timeout2(wake_reader);
         }
     }
+}
+
+/// Whether the event FLTK is dispatching right now is the Escape key (as a key
+/// press or as a shortcut). A mouse click never is.
+fn escape_is_being_dispatched() -> bool {
+    matches!(
+        app::event(),
+        NativeEvent::KeyDown | NativeEvent::Shortcut | NativeEvent::KeyUp
+    ) && app::event_key() == Key::Escape
 }
 
 fn wake_reader() {
@@ -3229,7 +3613,9 @@ mod tests {
         assert!(state.open().is_none());
         assert!(state.select(Some(alpha)));
         let old = state.open().unwrap();
-        assert!(state.select(Some(second_alpha)));
+        // The loading document survives the focus change; opening again
+        // replaces it, so the old ticket can no longer complete.
+        assert!(!state.select(Some(second_alpha)));
         let current = state.open().unwrap();
         assert!(!state.loaded(old));
         assert!(state.loaded(current));
@@ -3237,12 +3623,244 @@ mod tests {
         assert!(!state.loaded(current));
         assert!(matches!(state.page, Page::Closed));
 
+        // A document being loaded is bound to its own ticket: a later change of
+        // the focused console does not close or invalidate it.
         let pending = state.open().unwrap();
-        assert!(state.select(Some(Context {
+        assert!(!state.select(Some(Context {
             selection_epoch: second_alpha.selection_epoch + 2,
             ..second_alpha
         })));
-        assert!(!state.loaded(pending));
+        assert!(state.loaded(pending));
+        assert_eq!(state.document_context(), Some(second_alpha));
+    }
+
+    #[test]
+    fn an_open_document_keeps_its_source_context_through_focus_changes() {
+        let mut layout = Layout::default();
+        let first = Context {
+            console: layout.open_first().unwrap(),
+            project: ProjectId::Alpha,
+            selection_epoch: 1,
+        };
+        let second = Context {
+            console: layout.split(first.console, Axis::Vertical).unwrap().0,
+            project: ProjectId::Beta,
+            selection_epoch: 2,
+        };
+        let mut state = State::default();
+        state.select(Some(first));
+        let document = state.open().unwrap();
+        assert!(state.loaded(document));
+
+        // Focus moves to the other console (and another plant): the document
+        // stays, bound to the first console; the live selection moves on.
+        assert!(!state.select(Some(second)));
+        assert!(state.is_current(document));
+        assert_eq!(state.document_context(), Some(first));
+        assert_eq!(state.context, Some(second));
+
+        // Losing the selection entirely (every console closed) also keeps it.
+        assert!(!state.select(None));
+        assert!(state.is_current(document));
+        assert_eq!(state.document_context(), Some(first));
+
+        // A newly opened reference replaces the document and binds to the
+        // console that was focused when it was opened.
+        state.select(Some(second));
+        let replacement = state.open().unwrap();
+        assert!(state.loaded(replacement));
+        assert!(!state.is_current(document));
+        assert_eq!(state.document_context(), Some(second));
+    }
+
+    #[test]
+    fn the_reference_chooser_does_not_outlive_the_console_it_listed() {
+        let mut layout = Layout::default();
+        let first = Context {
+            console: layout.open_first().unwrap(),
+            project: ProjectId::Alpha,
+            selection_epoch: 1,
+        };
+        let second = Context {
+            console: layout.split(first.console, Axis::Vertical).unwrap().0,
+            project: ProjectId::Alpha,
+            selection_epoch: 2,
+        };
+        let mut state = State::default();
+        state.select(Some(first));
+        state.page = Page::Picking;
+        assert!(state.select(Some(second)));
+        assert!(matches!(state.page, Page::Closed));
+    }
+
+    /// Needs a display. FLTK is not safe to initialise from several display
+    /// tests in one process, so the real work runs in a child copy of this test
+    /// executable (the same pattern as the top bar's focus test).
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn the_inspector_binds_its_document_to_the_source_console() {
+        const CHILD: &str = "CYPRESS_READER_BINDING_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::reader::tests::the_inspector_binds_its_document_to_the_source_console",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the binding child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "binding child failed:\n{log}");
+            assert!(log.contains("reader-binding-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let mut window = fltk::window::Window::new(0, 0, 900, 700, "reader binding");
+        let mut reader = Reader::new(Backend::Synthetic, false, 320, || {}, |_, _| {});
+        window.end();
+        window.show();
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let second = layout.split(first, Axis::Vertical).unwrap().0;
+        let on_first = Context { console: first, project: ProjectId::Alpha, selection_epoch: 1 };
+        let on_second = Context { console: second, project: ProjectId::Beta, selection_epoch: 2 };
+        let source = |reader: &Reader| reader.doc_header.state.borrow().source.clone();
+
+        reader.sync_sources(&[(first, 1), (second, 2)]);
+        reader.select(Some(on_first));
+        // As in the reference, the inspector starts hidden.
+        assert!(!reader.panel_visible() && !reader.is_open());
+
+        // A click on a reference in the first console reveals it and binds the
+        // document to that console.
+        reader.handle(Event::Open("ADR-034".into()));
+        assert!(reader.is_open() && reader.panel_visible());
+        assert!(source(&reader).ends_with("/ Console 01"), "{}", source(&reader));
+
+        // Focusing the other console (a different plant) changes nothing about
+        // the open document.
+        reader.select(Some(on_second));
+        assert!(reader.is_open() && reader.panel_visible());
+        assert!(source(&reader).ends_with("/ Console 01"), "{}", source(&reader));
+        assert_eq!(reader.open_ticket().map(|t| t.context), Some(on_first));
+
+        // Closing the source console keeps the document and says so.
+        reader.sync_sources(&[(second, 2)]);
+        assert!(reader.is_open());
+        assert!(source(&reader).ends_with("/ Console closed"), "{}", source(&reader));
+        assert_eq!(reader.open_ticket().map(|t| t.context), Some(on_first));
+
+        // Collapsing hides the panel, not the document; expanding brings it back.
+        reader.handle(Event::Collapse);
+        assert!(!reader.panel_visible() && reader.is_open());
+        reader.handle(Event::Expand);
+        assert!(reader.panel_visible() && reader.is_open());
+        // The user's own collapse and expand are saved...
+        assert!(reader.take_layout_to_save().is_some());
+
+        // ...but a click in a terminal only hides a docked inspector: the
+        // document stays open and bound, and nothing is saved as the user's
+        // choice. The toggle brings it back unchanged.
+        assert!(reader.hide_for_terminal_click(false, false));
+        assert!(!reader.panel_visible() && reader.is_open());
+        assert_eq!(reader.open_ticket().map(|t| t.context), Some(on_first));
+        assert!(reader.take_layout_to_save().is_none());
+        reader.handle(Event::Expand);
+        assert!(reader.panel_visible());
+        assert_eq!(reader.open_ticket().map(|t| t.context), Some(on_first));
+        assert!(source(&reader).ends_with("/ Console closed"), "{}", source(&reader));
+        let _ = reader.take_layout_to_save();
+
+        // Not while it covers the terminals, not while its handle is dragged,
+        // and not with the preference off.
+        assert!(!reader.hide_for_terminal_click(true, false));
+        assert!(!reader.hide_for_terminal_click(false, true));
+        reader.set_hide_on_terminal_click(false);
+        assert!(!reader.hide_for_terminal_click(false, false));
+        assert!(reader.panel_visible());
+        // Turning the preference off is itself saved.
+        assert_eq!(reader.take_layout_to_save(), Some((false, binding::DEFAULT_WIDTH, false)));
+        reader.set_hide_on_terminal_click(true);
+        let _ = reader.take_layout_to_save();
+
+        // A newly clicked reference replaces the document and binds to the
+        // console that was focused when it was clicked.
+        reader.handle(Event::Open("SPEC-0007".into()));
+        assert_eq!(reader.open_ticket().map(|t| t.context), Some(on_second));
+        assert!(source(&reader).ends_with("/ Console 02"), "{}", source(&reader));
+
+        // Closing the document (the chip's close) keeps an inspector the user
+        // expanded and shows its empty state.
+        reader.handle(Event::Close);
+        assert!(!reader.is_open() && reader.panel_visible());
+        assert!(reader.doc_header.state.borrow().chip.is_none());
+        window.hide();
+        eprintln!("reader-binding-ok");
+    }
+
+    #[test]
+    fn two_plants_with_the_same_identifier_resolve_each_to_its_own_document() {
+        use super::super::SyntheticProjects;
+        use crate::{link_demo::LinkDemo, plant::Plant};
+        use std::{fs, path::Path, thread};
+
+        let fixtures = SyntheticProjects::create_in(&std::env::temp_dir()).unwrap();
+        let record = Path::new("docs/graph/decisions/adr-034.md");
+        let make_plant = |project, title: &str, with_record: bool| {
+            let root = fixtures.path(project).unwrap();
+            fs::create_dir_all(root.join(record.parent().unwrap())).unwrap();
+            fs::create_dir(root.join(".cypress")).unwrap();
+            fs::write(root.join(".cypress/seed.json"), r#"{"seed":"cypress"}"#).unwrap();
+            if with_record {
+                fs::write(root.join(record), format!("# ADR-034\n\n{title}\n")).unwrap();
+            }
+            Plant::open(root).unwrap()
+        };
+        let wait = |demo: &mut LinkDemo| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                if let Some(update) = demo.poll() {
+                    return update;
+                }
+                assert!(Instant::now() < deadline, "reader worker timed out");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // Alpha and Beta both carry ADR-034 with different titles; a third
+        // lookup on a plant that lacks it must not borrow another plant's file.
+        let mut demo = LinkDemo::new([
+            make_plant(ProjectId::Alpha, "Cursor ownership", true),
+            make_plant(ProjectId::Beta, "Account state ownership", true),
+        ]);
+        demo.begin(ProjectId::Alpha.reader_index(), REFERENCE.into());
+        let alpha = wait(&mut demo);
+        assert!(alpha.text.contains("Cursor ownership"));
+        assert!(!alpha.text.contains("Account state ownership"));
+        demo.clear();
+        demo.begin(ProjectId::Beta.reader_index(), REFERENCE.into());
+        let beta = wait(&mut demo);
+        assert!(beta.text.contains("Account state ownership"));
+        assert!(!beta.text.contains("Cursor ownership"));
+
+        fs::remove_file(fixtures.path(ProjectId::Beta).unwrap().join(record)).unwrap();
+        demo.clear();
+        demo.begin(ProjectId::Beta.reader_index(), REFERENCE.into());
+        let missing = wait(&mut demo);
+        assert!(
+            !missing.text.contains("Cursor ownership"),
+            "a missing reference must not open another plant's document: {}",
+            missing.text
+        );
+        assert_eq!(demo.current_path(), None);
+
+        for project in [ProjectId::Alpha, ProjectId::Beta] {
+            let root = fixtures.path(project).unwrap();
+            fs::remove_dir_all(root.join(".cypress")).unwrap();
+            fs::remove_dir_all(root.join("docs")).unwrap();
+        }
     }
 
     #[cfg(feature = "plant-link-check")]

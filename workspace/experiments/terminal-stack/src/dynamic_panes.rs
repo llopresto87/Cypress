@@ -368,6 +368,14 @@ struct Focus {
     launch: Cell<Option<LaunchTarget>>,
     paste: ClipboardPaste<ConsoleId>,
     selection_epoch: Cell<u64>,
+    /// A click landed in a terminal pane since the loop last looked. It only
+    /// carries that fact: noting it never moves selection, ownership or a launch.
+    terminal_clicked: Cell<bool>,
+    /// The consoles whose references may be marked and opened: every console
+    /// whose plant the reader can read and whose session is running. Unlike
+    /// `reference_console` (the selected console, for the keyboard picker) this
+    /// is per pane, so hover and a first click work in an unfocused pane too.
+    link_consoles: RefCell<Vec<ConsoleId>>,
     ownership: Arc<Ownership>,
     window_inactive: Cell<bool>,
     pending_startup: RefCell<Option<std::sync::Weak<registration::Cancellation>>>,
@@ -502,6 +510,34 @@ impl Focus {
                 self.clear_input();
             }
         }
+    }
+
+    /// Record that the user clicked inside a terminal pane (see
+    /// `terminal_clicked`). Callers use it for the "hide the document
+    /// inspector when a terminal is clicked" preference only.
+    /// Whether references in this console's output may be marked and opened.
+    fn links_enabled_for(&self, id: ConsoleId) -> bool {
+        self.link_consoles.borrow().contains(&id)
+    }
+
+    /// Whether the hover affordance (highlight and hand) may run over a pane.
+    /// It is read-only, so it needs neither keyboard focus nor selection, but it
+    /// must not run while a launch, a confirmation, the terminal review or a
+    /// navigation action owns the input, or while the window is inactive.
+    fn hover_allowed(&self) -> bool {
+        self.launch.get().is_none()
+            && !self.confirming_dialog.get()
+            && !self.review_blocks_input.get()
+            && !self.ownership.blocks_input()
+            && !self.window_inactive.get()
+    }
+
+    fn note_terminal_click(&self) {
+        self.terminal_clicked.set(true);
+    }
+
+    fn take_terminal_click(&self) -> bool {
+        self.terminal_clicked.replace(false)
     }
 
     fn advance_owner(&self) {
@@ -1366,7 +1402,7 @@ fn new_pane(
         // Same condition as the click path: only the console whose references
         // a click would open is styled, and not while the program owns the
         // mouse (its own display decides; Shift marks a reference on hover).
-        let links_active = links_enabled && draw_focus.reference_console.get() == Some(id);
+        let links_active = links_enabled && draw_focus.links_enabled_for(id);
         let mouse_owned = session
             .term
             .mode()
@@ -1431,8 +1467,9 @@ fn new_pane(
             pointer.leave();
             if was_over_link {
                 frame.redraw();
-                crate::terminal_links::set_hand_cursor(frame, false);
             }
+            // The arrow comes back only if a terminal pane set the hand.
+            crate::terminal_links::update_hand_cursor(frame, false);
             return;
         }
         if !focus.accepts_pointer_replay(id)
@@ -1442,6 +1479,37 @@ fn new_pane(
         {
             if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
                 frame.redraw();
+            }
+            // Hover (the highlight and the hand) does not need keyboard focus,
+            // the selection, or the reader being closed, so it runs here for
+            // any visible pane. It is read-only and starts no gesture.
+            if input.event == Event::Move
+                && reader_actions.is_some()
+                && focus.links_enabled_for(id)
+                && focus.hover_allowed()
+                && frame.visible_r()
+                && frame.active_r()
+            {
+                let viewport = console_viewport(frame, session.geometry.actual.text);
+                let before = pointer.link_hover();
+                pointer.hover_only(&session.term, viewport, input, |term, position, explicit| {
+                    crate::hit_test::viewport_link_candidate_with(
+                        term, viewport, position, explicit,
+                    )
+                    .filter(|candidate| {
+                        if read_only_reader {
+                            reader::plant_reference(&candidate.text)
+                        } else {
+                            reader::fixture_reference(&candidate.text)
+                        }
+                    })
+                    .map(|candidate| candidate.text)
+                });
+                let after = pointer.link_hover();
+                if after != before {
+                    frame.redraw();
+                }
+                crate::terminal_links::update_hand_cursor(frame, after.is_some());
             }
             return;
         }
@@ -1458,7 +1526,7 @@ fn new_pane(
             input,
             |term, position, explicit| {
                 reader_actions
-                    .filter(|_| focus.reference_console.get() == Some(id))
+                    .filter(|_| focus.links_enabled_for(id))
                     .and_then(|_| {
                         crate::hit_test::viewport_link_candidate_with(
                             term, viewport, position, explicit,
@@ -1474,6 +1542,7 @@ fn new_pane(
                     })
             },
         );
+        let opened = matches!(action, PointerAction::Open(_));
         match action {
             PointerAction::Report(bytes) => {
                 if session.write_mouse_report(&bytes).is_err() {
@@ -1507,11 +1576,23 @@ fn new_pane(
             _ => {}
         }
         // The hover highlight and the pointing hand follow the reference under
-        // the pointer; redraw only when that changes.
+        // the pointer. Redraw only when the span changes, but assert the hand on
+        // every move: FLTK has one cursor per window and other widgets reset it.
         let hover_after = pointer.link_hover();
         if hover_after != hover_before {
             frame.redraw();
-            crate::terminal_links::set_hand_cursor(frame, hover_after.is_some());
+        }
+        if matches!(input.event, Event::Move | Event::Enter) || hover_after != hover_before {
+            crate::terminal_links::update_hand_cursor(frame, hover_after.is_some());
+        }
+        // A plain click in the terminal (no reference opened, no selection) is
+        // what hides a docked document inspector, when that preference is on.
+        // It is noted on release, so a click on a reference opens it instead.
+        if input.event == Event::Released
+            && !opened
+            && session.term.renderable_content().selection.is_none()
+        {
+            focus.note_terminal_click();
         }
     });
     let pointer_queue = Rc::new(PointerQueue::default());
@@ -1798,7 +1879,13 @@ fn stopped_pane(
         );
     });
     frame.handle(move |frame, event| match event {
-        Event::Push => focus_pane(frame, id, &focus, false),
+        Event::Push => {
+            let focused = focus_pane(frame, id, &focus, false);
+            if focused {
+                focus.note_terminal_click();
+            }
+            focused
+        }
         Event::Focus => true,
         Event::KeyDown if focus.selected.get() == Some(id) => {
             if let Some(command) = PaneCommand::from_shortcut(
@@ -2704,6 +2791,19 @@ pub(crate) fn run(
     host.set_clip_children(true);
     host.end();
     let mut terminal_review = review_enabled.then(|| terminal_review::Review::new(send));
+    // The drag handle on the document inspector's left edge. It reports the
+    // requested width here; the loop below applies it in one place.
+    let reader_drag: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
+    let reader_drag_done = Rc::new(Cell::new(false));
+    let mut reader_grip = reader_backend.is_some().then(|| {
+        let mut grip = reader::grip::Grip::new(
+            reader_drag.clone(),
+            reader_drag_done.clone(),
+            reader::binding::GRIP_WIDTH,
+        );
+        grip.widget.hide();
+        grip
+    });
     let mut reader = reader_backend.map(|backend| {
         let focus = focus.clone();
         let watch_focus = focus.clone();
@@ -2715,10 +2815,11 @@ pub(crate) fn run(
                 watch_focus.observe_window();
             },
             move |ticket, event| {
-                if focus.selection_epoch.get() != ticket.context.selection_epoch {
-                    return;
-                }
-                if let Some(stamp) = focus.gate_reader(ticket.context.console) {
+                // An open document is bound to its own ticket (its source plant
+                // and console), not to the focused console: a focus change
+                // updates the sidebar but must not drop the document's events.
+                // The input gate is still the console that holds the keyboard.
+                if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
                     send.send(Action::Reader(stamp, Some(ticket), None, event));
                 }
             },
@@ -2842,7 +2943,6 @@ pub(crate) fn run(
         let launcher_open = launcher_open.clone();
         let state = top_bar.state.clone();
         let mut inspector_toggle = inspector_toggle.clone();
-        let mut open_reference = open_reference.clone();
         let mut theme_toggle = theme_toggle.clone();
         let mut new_console = new_console.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
@@ -2876,12 +2976,15 @@ pub(crate) fn run(
                     }
                 }
                 top_bar::Item::RightInspector => {
-                    if state.borrow().right_open {
-                        if let Some(stamp) = stamp() {
-                            send.send(Action::Reader(stamp, None, None, reader::Event::Close));
-                        }
-                    } else if let Some(button) = open_reference.as_mut() {
-                        button.do_callback();
+                    // Collapse or expand the document inspector. The open
+                    // document, if any, stays bound to its source console.
+                    if let Some(stamp) = stamp() {
+                        let event = if state.borrow().right_open {
+                            reader::Event::Collapse
+                        } else {
+                            reader::Event::Expand
+                        };
+                        send.send(Action::Reader(stamp, None, None, event));
                     }
                 }
                 top_bar::Item::Search => {
@@ -3116,12 +3219,14 @@ pub(crate) fn run(
     let mut last_attention_count = 0;
     let mut compact_lifecycle = false;
     let mut appearance_request = 0_u64;
-    let mut appearance_requests = [None; 4];
-    let mut appearance_pending = [false; 4];
-    let mut appearance_errors = [false; 4];
+    // Theme, text size, scrollback, sidebar layout, document inspector layout.
+    let mut appearance_requests = [None; 5];
+    let mut appearance_pending = [false; 5];
+    let mut appearance_errors = [false; 5];
     let mut pending_scrollback = None;
     let mut chooser_origin: Option<Button> = None;
     let mut work_layout = None;
+    let mut reader_width_applied = 0;
     window.show();
     fit_window(&mut window, DEFAULT_WINDOW_SIZE);
     let startup_resize_epoch = inspector_resize_epoch.get();
@@ -3238,6 +3343,16 @@ pub(crate) fn run(
                             if let Some(sidebar) = &mut sidebar {
                                 let saved = appearance.sidebar;
                                 sidebar.set(|state| state.restore(saved.collapsed, saved.width));
+                            }
+                        }
+                        if appearance_requests[4].is_none() {
+                            if let Some(reader) = &mut reader {
+                                let saved = appearance.reader;
+                                reader.restore_layout(
+                                    saved.collapsed,
+                                    saved.width,
+                                    saved.hides_on_terminal_click(),
+                                );
                             }
                         }
                         let apply_restored = layout_changes.observe(saved.revision);
@@ -4129,8 +4244,10 @@ pub(crate) fn run(
                                     if let Some((ticket, revision, event)) =
                                         reader.ax_action(&request)
                                     {
-                                        if let Some(stamp) =
-                                            focus.gate_reader(ticket.context.console)
+                                        if let Some(stamp) = focus
+                                            .selected
+                                            .get()
+                                            .and_then(|id| focus.gate_reader(id))
                                         {
                                             send.send(Action::Reader(
                                                 stamp,
@@ -4430,7 +4547,9 @@ pub(crate) fn run(
                         let intentional_open = ticket.is_none()
                             && matches!(
                                 &event,
-                                reader::Event::FindReferences | reader::Event::Open(_)
+                                reader::Event::FindReferences
+                                    | reader::Event::Open(_)
+                                    | reader::Event::Expand
                             );
                         let inspector_covers_reader = inspector.as_ref().is_some_and(|inspector| {
                             inspector.placement(window.w()) == inspector::Placement::WorkArea
@@ -5646,6 +5765,17 @@ pub(crate) fn run(
             focus
                 .reference_console
                 .set(available.map(|context| context.console));
+            // Per pane: every console whose plant the reader can read and whose
+            // session is running may mark and open references, whether or not it
+            // is the selected or the keyboard-focused one.
+            *focus.link_consoles.borrow_mut() = panes
+                .iter()
+                .filter(|(_, pane)| {
+                    pane.session.is_some()
+                        && pane.project.is_some_and(|project| reader.supports_project(project))
+                })
+                .map(|(id, _)| *id)
+                .collect();
             if let Some(button) = &mut open_reference {
                 if available.is_some() {
                     button.activate();
@@ -5822,6 +5952,23 @@ pub(crate) fn run(
                 }
             }
         }
+        // A click in a terminal hides a docked inspector (when the preference
+        // is on). Only terminal pane clicks reach `note_terminal_click`, so a
+        // click on the inspector, the sidebar or the top bar never does this,
+        // and a drag of the resize handle (a pending requested width) is left
+        // alone. This runs before the layout below, so it takes effect at once.
+        if focus.take_terminal_click() {
+            if let Some(reader) = &mut reader {
+                let covers = reader.occupies_work_area(window.w());
+                if reader.hide_for_terminal_click(covers, reader_drag.get().is_some()) {
+                    // The terminal the user clicked keeps the keyboard, as with
+                    // the other ways the inspector goes away.
+                    if let Some(id) = focus.selected.get() {
+                        restore_console_focus = focus.gate_reader(id);
+                    }
+                }
+            }
+        }
         let work_area::Presentation {
             inspector_full,
             reader_visible,
@@ -5831,7 +5978,41 @@ pub(crate) fn run(
         let reader_visibility_changed = reader
             .as_ref()
             .is_some_and(|reader| reader.panel.visible() != reader_visible);
-        let presentation_changed = work_layout != Some(next_layout) || reader_visibility_changed;
+        // The user dragged the document inspector's edge: take the requested
+        // width (clamped to its range) and re-lay out when it changed.
+        if let (Some(requested), Some(reader)) = (reader_drag.take(), &mut reader) {
+            reader.set_width(requested, window.w());
+        }
+        if let Some(reader) = &mut reader {
+            if reader_drag_done.replace(false) {
+                reader.mark_layout_dirty();
+            }
+            if let Some((collapsed, width, hide_on_terminal_click)) = reader.take_layout_to_save() {
+                if registered_mode {
+                    appearance_request = appearance_request.wrapping_add(1);
+                    appearance_requests[4] = Some(appearance_request);
+                    if let Err(error) = preferences.submit(registration::PreferenceEdit::Appearance(
+                        appearance_request,
+                        registration::AppearanceEdit::Reader(registration::ReaderPrefs {
+                            collapsed: Some(collapsed),
+                            width: Some(width),
+                            hide_on_terminal_click: Some(hide_on_terminal_click),
+                        }),
+                    )) {
+                        eprintln!("Could not queue the document inspector layout: {error}");
+                        appearance_pending[4] = false;
+                        appearance_errors[4] = true;
+                    } else {
+                        appearance_pending[4] = true;
+                    }
+                }
+            }
+        }
+        let reader_width_now = work_area::reader_width(reader_full, reader.as_ref(), window.w());
+        let reader_width_changed = reader_visible && reader_width_now != reader_width_applied;
+        let presentation_changed = work_layout != Some(next_layout)
+            || reader_visibility_changed
+            || reader_width_changed;
         if presentation_changed {
             if let Some(inspector) = &mut inspector {
                 if inspector_full
@@ -5876,9 +6057,23 @@ pub(crate) fn run(
             }
             if let Some(reader) = &mut reader {
                 if reader_visible {
-                    work.fixed(&reader.panel, work_area::reader_width(reader_full));
+                    if let Some(grip) = &mut reader_grip {
+                        // The drag handle sits between the consoles and the
+                        // inspector, except when the inspector fills the row.
+                        if reader_full {
+                            grip.widget.hide();
+                        } else {
+                            work.fixed(&grip.widget, reader::binding::GRIP_WIDTH);
+                            grip.widget.show();
+                        }
+                    }
+                    work.fixed(&reader.panel, reader_width_now);
+                    reader_width_applied = reader_width_now;
                     reader.panel.show();
                 } else {
+                    if let Some(grip) = &mut reader_grip {
+                        grip.widget.hide();
+                    }
                     reader.panel.hide();
                 }
             }
@@ -6134,11 +6329,25 @@ pub(crate) fn run(
                 inspector_placement != inspector::Placement::Hidden,
                 |sidebar| !sidebar.state.borrow().collapsed,
             );
-            let right_open = reader.as_ref().is_some_and(reader::Reader::is_open);
+            let right_open = reader.as_ref().is_some_and(reader::Reader::panel_visible);
             let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open);
             launcher_open.set(panel_open);
             let projects_open =
                 (focus.launch.get().is_some() && launcher_launch.is_none()) || panel_open;
+            if let Some(reader) = &mut reader {
+                // Tell the inspector which consoles are alive, so an open
+                // document can say that its source console has closed.
+                let mut live: Vec<(ConsoleId, u32)> = panes
+                    .iter()
+                    .map(|(id, pane)| {
+                        let number = status_bar::console_number(&pane.title)
+                            .unwrap_or_else(|| u32::try_from(id.serial()).unwrap_or(0));
+                        (*id, number)
+                    })
+                    .collect();
+                live.sort_unstable_by_key(|(id, _)| id.serial());
+                reader.sync_sources(&live);
+            }
             let dark = theme::Theme::current() == theme::Theme::Dark;
             top_bar.set(|state| {
                 state.plants = plants.len();
@@ -6890,6 +7099,87 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
+
+    /// The "hide the document inspector when a terminal is clicked" path only
+    /// records that a click happened. Recording it must never move the
+    /// selection, the ownership epoch (which is what cancels a launch in
+    /// progress) or the window's activity.
+    #[test]
+    fn noting_a_terminal_click_never_moves_selection_ownership_or_a_launch() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(id);
+        let before = (
+            focus.selection_epoch.get(),
+            focus.ownership.epoch(),
+            focus.selected.get(),
+            focus.launch.get().is_some(),
+        );
+        assert!(!focus.take_terminal_click(), "nothing clicked yet");
+        focus.note_terminal_click();
+        focus.note_terminal_click();
+        let during = (
+            focus.selection_epoch.get(),
+            focus.ownership.epoch(),
+            focus.selected.get(),
+            focus.launch.get().is_some(),
+        );
+        assert_eq!(during, before);
+        // Consumed exactly once, however many clicks were noted.
+        assert!(focus.take_terminal_click());
+        assert!(!focus.take_terminal_click());
+        let after = (
+            focus.selection_epoch.get(),
+            focus.ownership.epoch(),
+            focus.selected.get(),
+            focus.launch.get().is_some(),
+        );
+        assert_eq!(after, before);
+    }
+
+    /// Hover and a first click must work in any pane, so link recognition is a
+    /// per-pane fact and the hover gate does not depend on keyboard focus or on
+    /// which console is selected, only on nothing else owning the input.
+    #[test]
+    fn hover_and_links_are_per_pane_and_blocked_only_by_real_input_owners() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let second = layout
+            .split(first, crate::pane_layout::Axis::Vertical)
+            .unwrap()
+            .0;
+        let focus = Focus::default();
+        // Second console is the selected, input-focused one.
+        focus.select(second);
+        assert!(!focus.links_enabled_for(first));
+        *focus.link_consoles.borrow_mut() = vec![first, second];
+        // The unfocused, unselected pane still has its references enabled...
+        assert!(focus.links_enabled_for(first) && focus.links_enabled_for(second));
+        // ...and hover is allowed over it: no keyboard focus or selection needed.
+        assert!(focus.hover_allowed());
+        assert_ne!(focus.selected.get(), Some(first));
+
+        // Each real owner of the input blocks hover on every pane.
+        focus.confirming_dialog.set(true);
+        assert!(!focus.hover_allowed(), "a confirmation owns the input");
+        focus.confirming_dialog.set(false);
+        focus.review_blocks_input.set(true);
+        assert!(!focus.hover_allowed(), "the terminal review owns the input");
+        focus.review_blocks_input.set(false);
+        focus.window_inactive.set(true);
+        assert!(!focus.hover_allowed(), "an inactive window shows no hover");
+        focus.window_inactive.set(false);
+        assert!(focus.hover_allowed());
+
+        // The reader being open (its input gate set) does not stop hover: that
+        // was why the pointer stopped reacting once a document was open.
+        focus.reader_blocks_input.set(true);
+        assert!(focus.hover_allowed());
+        // Clicks still need the pane to be the selected, input-focused one; the
+        // press itself selects it, so the first click works.
+        assert!(!focus.accepts_pointer_replay(first));
+    }
 
     #[test]
     fn notices_move_out_of_a_narrow_header_and_full_diagnostics_remain_in_pane_tooltips() {

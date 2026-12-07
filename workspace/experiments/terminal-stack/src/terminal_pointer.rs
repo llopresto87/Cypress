@@ -154,7 +154,62 @@ impl Input {
     }
 }
 
+/// The recognized reference under a cell, for the hover highlight and the hand
+/// cursor. Display state only: a click decides again from the grid.
+fn link_under<T: EventListener>(
+    term: &Term<T>,
+    position: Option<CellPosition>,
+    reporting: bool,
+    shift_only: bool,
+    identifier: &impl Fn(&Term<T>, CellPosition, bool) -> Option<String>,
+) -> Option<crate::hit_test::LinkSpan> {
+    position
+        .filter(|_| !reporting || shift_only)
+        .and_then(|position| {
+            identifier(term, position, reporting).and_then(|_| {
+                crate::hit_test::candidate_at(
+                    term,
+                    position.point.line.0,
+                    position.point.column.0,
+                    term.columns(),
+                )
+                .map(|candidate| crate::hit_test::LinkSpan {
+                    line: position.point.line.0,
+                    start: candidate.start,
+                    end: candidate.end,
+                })
+            })
+        })
+}
+
 impl Pointer {
+    /// Hover only: update the reference under the pointer without routing the
+    /// event. It never reports to the program, never starts or ends a gesture
+    /// and never selects, so it is safe for a pane that does not hold the
+    /// keyboard, the selection or the reader's attention. A program that owns
+    /// the mouse still shows nothing unless Shift (the activation gesture) is
+    /// held, exactly as in `route`.
+    pub(crate) fn hover_only<T: EventListener>(
+        &mut self,
+        term: &Term<T>,
+        viewport: Viewport,
+        input: Input,
+        identifier: impl Fn(&Term<T>, CellPosition, bool) -> Option<String>,
+    ) {
+        if self.gesture.is_some() || !input.matches_viewport(term) {
+            self.link_hover = None;
+            return;
+        }
+        let reporting = !input.local_only && mouse_mode(term).intersects(TermMode::MOUSE_MODE);
+        let shift_only = input.modifiers
+            == Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            };
+        let position = viewport.position(term, input.x, input.y);
+        self.link_hover = link_under(term, position, reporting, shift_only, &identifier);
+    }
+
     pub(crate) fn route<T: EventListener>(
         &mut self,
         term: &mut Term<T>,
@@ -335,26 +390,7 @@ impl Pointer {
                 // and for a program that owns the mouse only while Shift is
                 // held (the activation gesture). It is display state; the
                 // click is decided again at press and release.
-                self.link_hover =
-                    position
-                        .filter(|_| !reporting || shift_only)
-                        .and_then(|position| {
-                            identifier(term, position, reporting).and_then(|_| {
-                                crate::hit_test::candidate_at(
-                                    term,
-                                    position.point.line.0,
-                                    position.point.column.0,
-                                    term.columns(),
-                                )
-                                .map(|candidate| {
-                                    crate::hit_test::LinkSpan {
-                                        line: position.point.line.0,
-                                        start: candidate.start,
-                                        end: candidate.end,
-                                    }
-                                })
-                            })
-                        });
+                self.link_hover = link_under(term, position, reporting, shift_only, &identifier);
                 if point == self.hover {
                     return Action::None;
                 }
@@ -656,6 +692,59 @@ mod tests {
         );
         assert!(pointer.link_hover().is_some());
         pointer.leave();
+        assert!(pointer.link_hover().is_none());
+    }
+
+    fn hover<T: EventListener>(pointer: &mut Pointer, term: &Term<T>, input: Input) {
+        let viewport = Viewport::new(100, 200, 720, 408, 9, 17);
+        pointer.hover_only(term, viewport, input, |term, position, explicit| {
+            let (line, column) = (position.point.line.0, position.point.column.0);
+            if explicit {
+                hit_test::candidate_at(term, line, column, 80)
+            } else {
+                hit_test::link_candidate_at(term, line, column, 80)
+            }
+            .map(|candidate| candidate.text)
+        });
+    }
+
+    #[test]
+    fn hover_only_marks_a_reference_without_routing_anything() {
+        // This is what an unfocused or unselected pane uses: the highlight and
+        // the hand follow the pointer, and nothing else happens.
+        let (term, mut pointer) = screen_with_reference();
+        hover(&mut pointer, &term, pointer_event(Event::Move, 109, 202));
+        let span = pointer.link_hover().expect("hover on ADR-034");
+        assert_eq!((span.line, span.start, span.end), (0, 1, 8));
+        // It started no gesture: a press afterwards is still a fresh press.
+        assert!(pointer.gesture.is_none());
+        hover(&mut pointer, &term, pointer_event(Event::Move, 300, 202));
+        assert!(pointer.link_hover().is_none());
+    }
+
+    #[test]
+    fn hover_only_leaves_a_program_that_owns_the_mouse_alone_unless_shift_is_held() {
+        let (mut term, mut pointer) = screen_with_reference();
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
+        hover(&mut pointer, &term, pointer_event(Event::Move, 109, 202));
+        assert!(pointer.link_hover().is_none());
+        hover(
+            &mut pointer,
+            &term,
+            with_modifiers(pointer_event(Event::Move, 109, 202), true),
+        );
+        assert!(pointer.link_hover().is_some());
+    }
+
+    #[test]
+    fn hover_only_never_disturbs_a_press_in_progress() {
+        let (mut term, mut pointer) = screen_with_reference();
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(pointer.gesture.is_some());
+        hover(&mut pointer, &term, pointer_event(Event::Move, 109, 202));
+        // The gesture is still the pane's own and no hover is shown during it.
+        assert!(pointer.gesture.is_some());
         assert!(pointer.link_hover().is_none());
     }
 

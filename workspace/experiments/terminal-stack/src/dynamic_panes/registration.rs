@@ -8,6 +8,7 @@ pub(super) mod plant_loader;
 mod preferences;
 mod registry;
 #[cfg(unix)]
+mod reader_prefs;
 mod startup;
 mod topology;
 pub(super) use launch::{Cancellation, Job};
@@ -15,6 +16,7 @@ pub(super) use preferences::{
     start_restore, AppearanceEdit, ForgetPermit, LauncherRecord, PreferenceEdit, PreferenceResult,
     RestoreUpdate, SidebarPrefs, Writes,
 };
+pub(super) use reader_prefs::ReaderPrefs;
 #[cfg(unix)]
 pub(crate) use registry::{exec_registered, EXEC_ARG};
 pub(super) use registry::{Registration, Registry, SavedIdentity};

@@ -21,7 +21,7 @@ pub(super) fn presentation(
 ) -> Presentation {
     let inspector_full = inspector_placement == inspector::Placement::WorkArea;
     let reader_visible =
-        !reviewing && !inspector_full && reader.is_some_and(reader::Reader::is_open);
+        !reviewing && !inspector_full && reader.is_some_and(reader::Reader::panel_visible);
     let reader_full = reader_visible
         && reader.is_some_and(|reader| reader.occupies_work_area(window_width));
     Presentation {
@@ -41,11 +41,16 @@ pub(super) fn inspector_width(inspector_full: bool) -> i32 {
 }
 
 /// Width given to the reader panel in the work row (0 when it fills the row).
-pub(super) fn reader_width(reader_full: bool) -> i32 {
+/// It is the user's dragged width, kept between the minimum and half the window.
+pub(super) fn reader_width(
+    reader_full: bool,
+    reader: Option<&reader::Reader>,
+    window_width: i32,
+) -> i32 {
     if reader_full {
         0
     } else {
-        reader::SIDE_WIDTH
+        reader.map_or(reader::SIDE_WIDTH, |reader| reader.width_for(window_width))
     }
 }
 

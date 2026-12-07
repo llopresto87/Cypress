@@ -291,6 +291,8 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     pub(in crate::dynamic_panes) ui_colors: UiOverrides,
     /// The left sidebar's collapsed state and expanded width.
     pub(in crate::dynamic_panes) sidebar: SidebarPrefs,
+    /// The right document inspector's collapsed state and width.
+    pub(in crate::dynamic_panes) reader: super::reader_prefs::ReaderPrefs,
 }
 
 /// The left sidebar's saved layout. Each field is optional so a file written
@@ -322,6 +324,8 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     UiColors(UiOverrides),
     /// Replaces the saved sidebar layout.
     Sidebar(SidebarPrefs),
+    /// Replaces the saved document inspector layout.
+    Reader(super::reader_prefs::ReaderPrefs),
 }
 
 impl Preferences {
@@ -450,6 +454,7 @@ impl Preferences {
                 .and_then(Limit::from_lines),
             ui_colors: decode_ui_colors(&value["appearance"]["ui_colors"]),
             sidebar: decode_sidebar(&value["appearance"]["sidebar"]),
+            reader: super::reader_prefs::decode(&value["appearance"]["reader"]),
         };
         Ok(SavedWorkspace {
             projects,
@@ -531,6 +536,7 @@ impl Preferences {
             AppearanceEdit::Scrollback(limit) => saved.appearance.scrollback = Some(limit),
             AppearanceEdit::UiColors(colors) => saved.appearance.ui_colors = colors,
             AppearanceEdit::Sidebar(sidebar) => saved.appearance.sidebar = sidebar,
+            AppearanceEdit::Reader(reader) => saved.appearance.reader = reader,
         }
         self.write(&saved)
     }
@@ -705,6 +711,7 @@ impl Preferences {
                 "scrollback_lines": saved.appearance.scrollback.map(Limit::lines),
                 "ui_colors": encode_ui_colors(saved.appearance.ui_colors),
                 "sidebar": encode_sidebar(saved.appearance.sidebar),
+                "reader": super::reader_prefs::encode(saved.appearance.reader),
             },
             "layout": if saved.layout_damaged {
                 json!({"revision": saved.layout.encode_revision(), "unavailable": true})
@@ -1079,6 +1086,7 @@ mod tests {
                 scrollback: None,
                 ui_colors: UiOverrides::default(),
                 sidebar: SidebarPrefs::default(),
+                reader: Default::default(),
             },
         );
         Ok(())
