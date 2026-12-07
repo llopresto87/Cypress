@@ -632,8 +632,20 @@ fn is_write_limit(error: &io::Error) -> bool {
 }
 
 fn clipboard_paste_shortcut(key: Key, state: Shortcut) -> bool {
+    paste_shortcut_for(cfg!(target_os = "macos"), key, state)
+}
+
+/// Command+V on macOS; Shift+Insert elsewhere. Ctrl+Shift+V is not available
+/// off macOS: the workspace's pane chords already use it for Split vertical.
+/// Plain Ctrl+V still reaches the terminal program as a control character.
+fn paste_shortcut_for(macos: bool, key: Key, state: Shortcut) -> bool {
     let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
-    cfg!(target_os = "macos") && key == Key::from_char('v') && state & modifiers == Shortcut::Meta
+    let held = state & modifiers;
+    if macos {
+        key == Key::from_char('v') && held == Shortcut::Meta
+    } else {
+        key == Key::Insert && held == Shortcut::Shift
+    }
 }
 
 fn clipboard_copy_shortcut(key: Key, state: Shortcut) -> bool {
@@ -685,6 +697,32 @@ mod clipboard_paste_tests {
             Key::from_char('b'),
             Shortcut::Meta
         ));
+    }
+
+    #[test]
+    fn paste_shortcuts_follow_each_platforms_convention() {
+        let v = Key::from_char('v');
+        let none = Shortcut::None;
+        // macOS: Command+V only.
+        assert!(paste_shortcut_for(true, v, Shortcut::Meta));
+        assert!(!paste_shortcut_for(true, v, Shortcut::Ctrl | Shortcut::Shift));
+        assert!(!paste_shortcut_for(true, Key::Insert, Shortcut::Shift));
+        // Elsewhere: Shift+Insert pastes ...
+        assert!(paste_shortcut_for(false, Key::Insert, Shortcut::Shift));
+        // ... while plain Ctrl+V and the Super key stay with the terminal
+        // program, and Ctrl+Shift+V stays with the Split vertical pane chord.
+        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl));
+        assert!(!paste_shortcut_for(false, v, none));
+        assert!(!paste_shortcut_for(false, v, Shortcut::Meta));
+        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl | Shortcut::Shift));
+        assert!(!paste_shortcut_for(
+            false,
+            Key::Insert,
+            Shortcut::Shift | Shortcut::Alt
+        ));
+        assert!(!paste_shortcut_for(false, Key::Insert, Shortcut::Ctrl));
+        assert!(!paste_shortcut_for(false, Key::Insert, none));
+        assert!(!paste_shortcut_for(false, Key::from_char('b'), Shortcut::Ctrl | Shortcut::Shift));
     }
 
     #[test]
@@ -5050,6 +5088,11 @@ fn fixed_terminal_fixture(
                     true
                 }
                 Event::Enter => true,
+                #[cfg(not(target_os = "macos"))]
+                Event::Paste => {
+                    terminal_paste::deliver_paste_event();
+                    true
+                }
                 Event::Move => {
                     queue_pointer(f, event);
                     true
@@ -5285,7 +5328,9 @@ fn fixed_terminal_fixture(
                         && frames[index].active_r()
                 };
                 let accepted = clipboard_paste
-                    .read_owned_clipboard(index, owns_paste, terminal_paste::clipboard_text)
+                    .read_owned_clipboard(index, owns_paste, || {
+                        terminal_paste::clipboard_text_for(&frames[index])
+                    })
                     .is_some_and(|snapshot| {
                         sessions.borrow_mut()[index].paste_clipboard(snapshot, rejection_epoch)
                     });

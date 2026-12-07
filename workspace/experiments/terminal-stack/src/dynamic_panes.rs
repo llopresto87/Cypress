@@ -1527,6 +1527,13 @@ fn new_pane(
                 true
             }
             Event::Enter => true,
+            // FLTK delivers a requested clipboard read here (see
+            // `terminal_paste::clipboard_text_for`); macOS reads it directly.
+            #[cfg(not(target_os = "macos"))]
+            Event::Paste => {
+                crate::terminal_paste::deliver_paste_event();
+                true
+            }
             Event::Leave => {
                 queue_pointer(frame);
                 false
@@ -5770,11 +5777,9 @@ pub(crate) fn run(
                                 && pane.frame.active_r()
                                 && pane.frame.has_focus()
                         };
-                        if let Some(snapshot) = focus.paste.read_owned_clipboard(
-                            id,
-                            owns_paste,
-                            crate::terminal_paste::clipboard_text,
-                        ) {
+                        if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
+                            crate::terminal_paste::clipboard_text_for(&pane.frame)
+                        }) {
                             let mut terminal = session.borrow_mut();
                             let breaks =
                                 multiline_paste::confirmation_breaks(registered_mode, &snapshot);
