@@ -168,6 +168,20 @@ impl Destination {
         }
     }
 
+    /// The label of a section's row on the destination's drill-in page. The page
+    /// header already names the destination, so a section that would repeat it
+    /// (the destination's own primary collection) is described by what it holds
+    /// instead. This is the one place the wording lives.
+    pub(super) fn section_label(self, section: Section) -> &'static str {
+        match (self, section) {
+            (Self::Development, Section::Development) => "Plan files",
+            (Self::Verification, Section::Verification) => "Verification runbook",
+            (Self::Sessions, Section::Sessions) => "Session records",
+            (Self::AllDocuments, Section::Documents) => "Document list",
+            _ => section.label(),
+        }
+    }
+
     /// The destination a section belongs to.
     pub(super) fn of(section: Section) -> Destination {
         Self::ALL
@@ -932,12 +946,17 @@ fn handle_event(
                 let (x, y) = at(widget);
                 current_layout(widget, &state).hit(x, y)
             };
+            let pressed_before = state.borrow().pressed;
             {
                 let mut state = state.borrow_mut();
                 state.pressed = next.filter(|hit| enabled(*hit, &state));
                 state.dragging = state.pressed == Some(Hit::Grip) && !state.collapsed;
             }
-            widget.redraw();
+            // A press on blank space changes nothing visible: no repaint.
+            let pressed_now = state.borrow().pressed;
+            if pressed_before != pressed_now {
+                widget.redraw();
+            }
             true
         }
         Event::Released => {
@@ -947,7 +966,9 @@ fn handle_event(
                 let dragging = std::mem::take(&mut state.dragging);
                 (state.pressed.take(), dragging)
             };
-            widget.redraw();
+            if pressed.is_some() || was_dragging {
+                widget.redraw();
+            }
             if was_dragging {
                 (links.borrow_mut().activate)(Click::LayoutSettled);
                 return true;
@@ -1573,6 +1594,91 @@ mod tests {
         terminal.take_focus().expect("the terminal takes focus back");
         assert_eq!(sidebar.state.borrow().keyboard, None);
         eprintln!("sidebar-keys-ok");
+    }
+
+    /// Needs a display and xdotool. A press on blank space of the destination
+    /// list (around the plant card, below the last row, between the rail's icons)
+    /// does nothing visible: no repaint, no click reported, no focus change.
+    #[test]
+    #[ignore = "requires a display and xdotool: run under xvfb-run"]
+    fn a_click_on_blank_space_of_the_list_and_the_rail_does_nothing() {
+        const CHILD: &str = "CYPRESS_SIDEBAR_BLANK_CHILD";
+        const NAME: &str =
+            "dynamic_panes::sidebar::tests::a_click_on_blank_space_of_the_list_and_the_rail_does_nothing";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--ignored", "--exact", NAME, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the blank-click child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "blank-click child failed:\n{log}");
+            assert!(log.contains("sidebar-blank-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        use crate::dynamic_panes::drill::support;
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 400, 700, "Sidebar blank");
+        let mut field = fltk::input::Input::new(300, 10, 90, 24, None);
+        let mut sidebar = Sidebar::new();
+        let mut widget = sidebar.widget.clone();
+        window.add(&widget);
+        window.end();
+        window.show();
+        sidebar.set(|state| {
+            state.enabled = true;
+            state.settings_enabled = true;
+            state.plant = Some(Plant {
+                name: "plant".into(),
+                branch: Some("main".into()),
+                graph: true,
+                root: "/tmp/plant".into(),
+            });
+            state.active = Destination::Specifications;
+        });
+        let clicks: Rc<RefCell<Vec<Click>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = clicks.clone();
+        sidebar.links.borrow_mut().activate = Box::new(move |click| seen.borrow_mut().push(click));
+        field.take_focus().expect("the field takes focus");
+        let focused = app::focus().map(|w| w.as_widget_ptr());
+        for rail in [false, true] {
+            let width = if rail { RAIL_WIDTH } else { EXPANDED_WIDTH };
+            sidebar.set(|state| state.collapsed = rail);
+            widget.resize(0, 0, width, 700);
+            window.redraw();
+            support::pump();
+            let layout = layout(width, 700, rail, 0);
+            let state = sidebar.state.borrow().clone();
+            let mut blanks = Vec::new();
+            for y in (4..696).step_by(23) {
+                for x in (4..width - 10).step_by(19) {
+                    if layout.hit(x, y).is_none() && blanks.len() < 400 {
+                        blanks.push((x, y));
+                    }
+                }
+            }
+            assert!(blanks.len() >= 5, "rail={rail}: too few blank points");
+            // Spread over the list: first, a few between, the last.
+            let step = (blanks.len() / 8).max(1);
+            let picks: Vec<(i32, i32)> = blanks.iter().copied().step_by(step).collect();
+            let _ = state;
+            support::move_to(&window, picks[0].0, picks[0].1);
+            let before = support::snapshot(&mut window);
+            for (x, y) in picks {
+                support::click_at(&window, x, y);
+                let after = support::snapshot(&mut window);
+                assert_eq!(
+                    support::first_difference(&before, &after, window.w()),
+                    None,
+                    "rail={rail}: a click on blank space at {x},{y} repainted something"
+                );
+                assert_eq!(sidebar.state.borrow().active, Destination::Specifications);
+            }
+            assert!(clicks.borrow().is_empty(), "rail={rail}: blank space reported {:?}", clicks.borrow());
+            assert_eq!(app::focus().map(|w| w.as_widget_ptr()), focused);
+        }
+        window.hide();
+        eprintln!("sidebar-blank-ok");
     }
 
     #[test]

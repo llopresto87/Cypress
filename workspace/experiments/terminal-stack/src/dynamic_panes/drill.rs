@@ -218,15 +218,25 @@ fn handle_event(
         Event::Push => {
             let destination = state.borrow().destination;
             let next = hit_now(widget, destination);
-            state.borrow_mut().pressed = next;
-            widget.redraw();
+            let changed = {
+                let mut state = state.borrow_mut();
+                let changed = state.pressed != next;
+                state.pressed = next;
+                changed
+            };
+            // A press on blank space changes nothing, so it repaints nothing.
+            if changed {
+                widget.redraw();
+            }
             true
         }
         Event::Released => {
             let destination = state.borrow().destination;
             let released = hit_now(widget, destination);
             let pressed = state.borrow_mut().pressed.take();
-            widget.redraw();
+            if pressed.is_some() {
+                widget.redraw();
+            }
             if let (Some(pressed), Some(released)) = (pressed, released) {
                 if pressed == released {
                     let click = match pressed {
@@ -246,6 +256,12 @@ fn paint(widget: &Widget, state: &State) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
     let layout = layout(w, state.destination);
+    // Paint the header only. The widget is as tall as the column so it can take
+    // every press, but the inspector panel sits above its lower part and FLTK
+    // never repaints a sibling that overlaps a damaged widget: painting the whole
+    // rectangle here wiped the panel's controls whenever this widget redrew (a
+    // click on a row or on blank space). The panel paints its own background.
+    let h = h.min(layout.content_top);
     draw::push_clip(x0, y0, w, h);
     draw::set_draw_color(colour(t.sidebar));
     draw::draw_rectf(x0, y0, w, h);
@@ -279,12 +295,20 @@ fn paint(widget: &Widget, state: &State) {
         let active = state.section == *section;
         let hot = state.hover == Some(Hit::Section(*section))
             || state.pressed == Some(Hit::Section(*section));
-        paint_section_row(x0, y0, *section, *rect, active, hot);
+        paint_section_row(x0, y0, state.destination, *section, *rect, active, hot);
     }
     draw::pop_clip();
 }
 
-fn paint_section_row(x0: i32, y0: i32, section: Section, rect: Rect, active: bool, hot: bool) {
+fn paint_section_row(
+    x0: i32,
+    y0: i32,
+    destination: Destination,
+    section: Section,
+    rect: Rect,
+    active: bool,
+    hot: bool,
+) {
     let t = tokens();
     let (x, y) = (x0 + rect.x, y0 + rect.y);
     if active {
@@ -309,7 +333,7 @@ fn paint_section_row(x0: i32, y0: i32, section: Section, rect: Rect, active: boo
         },
         14,
     );
-    let label = section.label();
+    let label = destination.section_label(section);
     // The label never runs past the row.
     let room = rect.w - 46;
     let shown = if chrome_measure(label, 14, active) <= room {
@@ -325,6 +349,72 @@ fn paint_section_row(x0: i32, y0: i32, section: Section, rect: Rect, active: boo
         rect.h,
         Align::Left | Align::Inside,
     );
+}
+
+/// Helpers for the display tests that press the pointer for real (through
+/// `xdotool`, which the opt-in display tests already need a display for).
+#[cfg(test)]
+pub(super) mod support {
+    use fltk::{app, prelude::*, window::Window};
+    use std::process::Command;
+
+    /// Lets FLTK deliver and paint everything that is pending.
+    pub(in crate::dynamic_panes) fn pump() {
+        for _ in 0..8 {
+            let _ = app::wait_for(0.03);
+        }
+    }
+
+    fn xdotool(args: &[&str]) {
+        let status = Command::new("xdotool")
+            .args(args)
+            .status()
+            .expect("these display tests need xdotool on the test display");
+        assert!(status.success(), "xdotool {args:?}");
+    }
+
+    /// Moves the real pointer to a point of the window (window coordinates).
+    pub(in crate::dynamic_panes) fn move_to(window: &Window, x: i32, y: i32) {
+        let (x, y) = (
+            (window.x_root() + x).to_string(),
+            (window.y_root() + y).to_string(),
+        );
+        xdotool(&["mousemove", &x, &y]);
+        pump();
+    }
+
+    /// A real press and release at a point of the window.
+    pub(in crate::dynamic_panes) fn click_at(window: &Window, x: i32, y: i32) {
+        move_to(window, x, y);
+        xdotool(&["mousedown", "1"]);
+        pump();
+        xdotool(&["mouseup", "1"]);
+        pump();
+    }
+
+    /// The window's pixels as drawn on the display.
+    pub(in crate::dynamic_panes) fn snapshot(window: &mut Window) -> Vec<u8> {
+        pump();
+        fltk::draw::capture_window(window)
+            .expect("capture the window")
+            .to_rgb_data()
+    }
+
+    /// The first pixel that differs, for a failure message.
+    pub(in crate::dynamic_panes) fn first_difference(
+        before: &[u8],
+        after: &[u8],
+        width: i32,
+    ) -> Option<(i32, i32)> {
+        if before.len() != after.len() {
+            return Some((-1, -1));
+        }
+        before
+            .chunks(3)
+            .zip(after.chunks(3))
+            .position(|(a, b)| a != b)
+            .map(|index| (index as i32 % width, index as i32 / width))
+    }
 }
 
 #[cfg(test)]
@@ -477,6 +567,203 @@ mod tests {
         assert_eq!(focus.ownership.epoch(), owner_epoch);
         window.hide();
         eprintln!("drill-focus-ok");
+    }
+
+    #[test]
+    fn no_section_row_repeats_the_destinations_own_name() {
+        for destination in Destination::ALL {
+            let sections = destination.sections();
+            let labels: Vec<&str> = sections
+                .iter()
+                .map(|section| destination.section_label(*section))
+                .collect();
+            // A single section is shown without a list, so only a list can repeat.
+            for label in labels.iter().filter(|_| sections.len() > 1) {
+                assert!(
+                    !label.eq_ignore_ascii_case(destination.label()),
+                    "{destination:?} repeats its own name in a row"
+                );
+            }
+            // Rows of one page are told apart too.
+            let mut unique = labels.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), labels.len(), "{destination:?}");
+            // A destination with one section shows no list at all.
+            assert_eq!(
+                layout(246, destination).rows.is_empty(),
+                sections.len() == 1,
+                "{destination:?}"
+            );
+        }
+        assert_eq!(
+            Destination::Development.section_label(Section::Development),
+            "Plan files"
+        );
+    }
+
+    #[test]
+    fn blank_space_is_never_a_control() {
+        for destination in Destination::ALL {
+            let layout = layout(246, destination);
+            // The plant card, the gaps and everything below the rows.
+            let mut points = vec![
+                (layout.card.x + 5, layout.card.y + 5),
+                (
+                    layout.card.x + layout.card.w / 2,
+                    layout.card.y + layout.card.h - 3,
+                ),
+                (100, layout.content_top + 2),
+                (100, layout.content_top + 300),
+                (245, 600),
+                (3, 3),
+            ];
+            for pair in layout.rows.windows(2) {
+                points.push((100, pair[0].1.y + pair[0].1.h + 1));
+            }
+            for (x, y) in points {
+                assert_eq!(layout.hit(x, y), None, "{destination:?} at {x},{y}");
+            }
+        }
+    }
+
+    /// Needs a display and xdotool. A press on a row that is already selected, and
+    /// a press on blank space, must leave every pixel of the page and the panel
+    /// above it as they were: the panel's controls and caption stay drawn whether
+    /// or not the pointer is still over the row, no click is reported for blank
+    /// space, and the keyboard focus never moves.
+    #[test]
+    #[ignore = "requires a display and xdotool: run under xvfb-run"]
+    fn a_same_row_click_and_blank_clicks_leave_the_page_and_the_panel_drawn() {
+        const CHILD: &str = "CYPRESS_DRILL_BLANK_CHILD";
+        const NAME: &str =
+            "dynamic_panes::drill::tests::a_same_row_click_and_blank_clicks_leave_the_page_and_the_panel_drawn";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    NAME,
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the blank-click child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "blank-click child failed:\n{log}");
+            assert!(
+                log.contains("drill-blank-ok"),
+                "child did not finish:\n{log}"
+            );
+            return;
+        }
+        use fltk::{
+            enums::{Color, FrameType},
+            frame::Frame,
+            group::Group,
+            input::Input,
+            window::Window,
+        };
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 400, 700, "Drill blank");
+        let mut field = Input::new(300, 10, 90, 24, None);
+        let drill = Drill::new();
+        let mut widget = drill.widget.clone();
+        // The panel stand-in is created after the page, so it sits above it, as in
+        // the application.
+        let mut panel = Group::new(0, 0, 0, 0, None);
+        panel.set_frame(FrameType::FlatBox);
+        panel.set_color(Color::from_rgb(20, 60, 20));
+        let mut caption = Frame::new(0, 0, 0, 0, None);
+        caption.set_frame(FrameType::FlatBox);
+        caption.set_color(Color::from_rgb(200, 40, 40));
+        panel.end();
+        window.end();
+        window.show();
+        let clicks: Rc<RefCell<Vec<Click>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = clicks.clone();
+        drill.links.borrow_mut().activate = Box::new(move |click| seen.borrow_mut().push(click));
+        field.take_focus().expect("the field takes focus");
+        let focused = app::focus().map(|w| w.as_widget_ptr());
+        let mut drill = drill;
+        for destination in [Destination::Overview, Destination::Development] {
+            let section = destination.primary();
+            drill.set(|state| {
+                state.destination = destination;
+                state.section = section;
+                state.plant = Some(Plant {
+                    name: "plant".into(),
+                    branch: Some("main".into()),
+                    graph: true,
+                    root: "/tmp/plant".into(),
+                });
+            });
+            let layout = layout(246, destination);
+            widget.resize(0, 0, 246, 700);
+            widget.show();
+            let top = layout.content_top;
+            panel.resize(0, top, 246, 700 - top);
+            caption.resize(10, top + 60, 120, 20);
+            window.redraw();
+            support::pump();
+            let (cx, cy) = (70, top + 70);
+            let paint_of_caption = |window: &mut Window| {
+                let data = support::snapshot(window);
+                let at = ((cy * window.w() + cx) * 3) as usize;
+                (data[at], data[at + 1], data[at + 2])
+            };
+            assert_eq!(
+                paint_of_caption(&mut window),
+                (200, 40, 40),
+                "{destination:?}"
+            );
+            let mut blanks = vec![
+                (layout.card.x + 10, layout.card.y + 10),
+                (100, top + 2),
+                (100, top + 200),
+                (200, 650),
+            ];
+            if let Some((_, first)) = layout.rows.first() {
+                blanks.push((100, first.y + first.h + 1));
+            }
+            support::move_to(&window, blanks[0].0, blanks[0].1);
+            let before = support::snapshot(&mut window);
+            for (x, y) in blanks {
+                support::click_at(&window, x, y);
+                let after = support::snapshot(&mut window);
+                assert_eq!(
+                    support::first_difference(&before, &after, window.w()),
+                    None,
+                    "{destination:?}: a click on blank space at {x},{y} repainted something"
+                );
+                assert_eq!(paint_of_caption(&mut window), (200, 40, 40));
+                assert!(panel.visible() && caption.visible() && widget.visible());
+            }
+            assert!(clicks.borrow().is_empty(), "blank space reported a click");
+            // The row that is already selected, pressed again and left again.
+            if let Some((section, row)) = layout.rows.first().copied() {
+                let (x, y) = (row.x + row.w / 2, row.y + row.h / 2);
+                support::move_to(&window, x, y);
+                let hovered = support::snapshot(&mut window);
+                support::click_at(&window, x, y);
+                assert_eq!(clicks.borrow().as_slice(), &[Click::Section(section)]);
+                clicks.borrow_mut().clear();
+                let pressed = support::snapshot(&mut window);
+                assert_eq!(
+                    support::first_difference(&hovered, &pressed, window.w()),
+                    None,
+                    "re-selecting the selected row repainted something"
+                );
+                assert_eq!(paint_of_caption(&mut window), (200, 40, 40));
+                // The pointer leaves: the panel is still drawn.
+                support::move_to(&window, 350, 600);
+                assert_eq!(paint_of_caption(&mut window), (200, 40, 40));
+            }
+            assert_eq!(app::focus().map(|w| w.as_widget_ptr()), focused);
+        }
+        window.hide();
+        eprintln!("drill-blank-ok");
     }
 
     #[test]
