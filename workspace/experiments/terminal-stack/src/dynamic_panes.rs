@@ -2255,11 +2255,50 @@ fn project(
     host.clear();
     let bounds = Bounds::of(host);
     let Some(root) = layout.root() else {
+        // The empty workspace says what to do and offers it: a card with the two
+        // ways to start, the Projects launcher and a plain terminal.
         let mut empty = Frame::new(bounds.x, bounds.y, bounds.w, bounds.h, "No consoles open");
         let palette = theme::selected();
-        palette.style_frame(&mut empty, theme::Role::Window, 22);
-        empty.set_label_color(theme::Role::Muted.color());
+        palette.style_frame(&mut empty, theme::Role::Window, 18);
+        empty.set_label_type(fltk::enums::LabelType::None);
+        empty.draw(|empty| {
+            let t = theme::tokens();
+            let (cx, cy) = (empty.x() + empty.w() / 2, empty.y() + empty.h() / 2);
+            draw::set_draw_color(theme::color(t.window));
+            draw::draw_rectf(empty.x(), empty.y(), empty.w(), empty.h());
+            draw::set_font(theme::fonts::chrome_bold_font(), 18);
+            draw::set_draw_color(theme::color(t.text_strong));
+            draw::draw_text2("No consoles open", cx - 240, cy - 62, 480, 28, Align::Center);
+            draw::set_font(theme::fonts::chrome_font(), 13);
+            draw::set_draw_color(theme::color(t.muted));
+            draw::draw_text2(
+                "Open a project folder, or start a plain terminal in your home folder.",
+                cx - 240,
+                cy - 30,
+                480,
+                20,
+                Align::Center,
+            );
+        });
         host.add(&empty);
+        let (cx, cy) = (bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+        for (index, (label, action)) in [
+            ("Open a project", Action::OpenLauncher),
+            ("New terminal", Action::NewTerminal),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut button = Button::new(cx - 156 + index as i32 * 162, cy + 4, 150, 34, None);
+            button.set_label(label);
+            theme::outlined::style(&mut button, theme::outlined::Face::Label);
+            button.handle(|button, event| {
+                theme::outlined::hover(button, event);
+                false
+            });
+            button.set_callback(move |_| actions.send(action.clone()));
+            host.add(&button);
+        }
         host.init_sizes();
         host.redraw();
         return false;

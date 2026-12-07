@@ -54,8 +54,8 @@ impl Placement {
 
     fn icon(self) -> Icon {
         match self {
-            Self::Automatic => Icon::Design,
-            Self::Right => Icon::SplitRight,
+            Self::Automatic => Icon::SplitRight,
+            Self::Right => Icon::Split,
             Self::Below => Icon::SplitBelow,
         }
     }
@@ -125,6 +125,20 @@ pub(super) enum Banner {
 }
 
 // --- Model -----------------------------------------------------------------
+
+/// A path with the user's home folder written `~`, as a shell prompt shows it.
+fn home_abbreviated(path: &str) -> String {
+    let Some(home) = super::registration::harness::user_home() else {
+        return path.to_owned();
+    };
+    let home = home.display().to_string();
+    match path.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
+            format!("~{rest}")
+        }
+        _ => path.to_owned(),
+    }
+}
 
 /// The folder's own name, or the whole path when it has none (a drive root).
 pub(super) fn folder_name(path: &Path) -> String {
@@ -895,7 +909,10 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
     for (placement, rect) in Placement::ALL.into_iter().zip(frame.segments) {
         let selected = state.placement == placement;
         let hovered = state.hover == Some(Hit::Placement(placement));
-        let (fill, line, ink) = if selected {
+        let pressed = hovered && state.pressed == Some(Hit::Placement(placement));
+        let (fill, line, ink) = if pressed {
+            (t.accent_border, Some(t.accent_border), t.link)
+        } else if selected {
             (t.accent_fill, Some(t.accent_border), t.link)
         } else if hovered {
             (t.row_selected, Some(t.border), t.text)
@@ -973,6 +990,7 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
                     *index,
                     selected_index == Some(*index),
                     state.hover,
+                    state.pressed,
                 ),
             }
         }
@@ -1016,10 +1034,11 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
     if let (Some(rect), banner) = (frame.banner, &state.banner) {
         let (message, ink, icon, fill) = match banner {
             Banner::Busy(message) => (message, t.text, Icon::Terminal, t.accent_fill),
-            Banner::Error(message) => (message, t.danger, Icon::Warning, t.row_selected),
+            Banner::Error(message) => (message, t.danger, Icon::Warning, t.input),
             Banner::None => unreachable!("a banner rect exists only with a banner"),
         };
-        fill_round(rect, ox, oy, 6, fill, Some(t.border));
+        let outline = if matches!(banner, Banner::Error(_)) { t.danger } else { t.border };
+        fill_round(rect, ox, oy, 6, fill, Some(outline));
         icons::draw_in(icon, ox + rect.x + 6, oy + rect.y, 24, rect.h, 16, ink);
         let room = rect.w - 40;
         let shown_message = ellipsise_end(message, 12, false, room);
@@ -1047,7 +1066,9 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         ox,
         oy,
         8,
-        if footer_hover {
+        if footer_hover && state.pressed == Some(Hit::Footer) {
+            t.accent_border
+        } else if footer_hover {
             t.accent_fill
         } else {
             t.row_selected
@@ -1109,6 +1130,7 @@ fn paint_row(
     index: usize,
     selected: bool,
     hover: Option<Hit>,
+    pressed: Option<Hit>,
 ) {
     let t = tokens();
     let parts = row_frame(w, top);
@@ -1168,7 +1190,7 @@ fn paint_row(
         ink,
         Align::Left | Align::Inside,
     );
-    let path = ellipsise_middle(&row.path, &|candidate| {
+    let path = ellipsise_middle(&home_abbreviated(&row.path), &|candidate| {
         measure(candidate, 12, false) <= room
     });
     text(
@@ -1283,6 +1305,8 @@ fn paint_row(
         6,
         if !enabled {
             t.input
+        } else if open_hover && pressed == Some(Hit::Open(index)) {
+            t.border
         } else if open_hover {
             t.accent_border
         } else {
@@ -1762,6 +1786,9 @@ impl Launcher {
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
         self.placeholder
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
+        if self.search.value().is_empty() {
+            self.placeholder.redraw();
+        }
     }
 
     /// Show the panel with `rows`, its search empty and focused.
@@ -1847,6 +1874,11 @@ impl Launcher {
     pub(super) fn focus_search(&mut self) {
         if self.is_open() {
             let _ = self.search.take_focus();
+            // The canvas was repainted over the hint while a dialog was up.
+            if self.search.value().is_empty() {
+                self.placeholder.show();
+                self.placeholder.redraw();
+            }
         }
     }
 
