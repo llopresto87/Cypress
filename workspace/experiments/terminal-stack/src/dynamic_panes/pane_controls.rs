@@ -139,10 +139,10 @@ impl Arrange {
             panel.fixed(button, width);
         }
         palette.style_primary_button(&mut done);
-        previous.set_tooltip("Control+Shift+Page Up");
-        earlier.set_tooltip("Control+Shift+[");
-        later.set_tooltip("Control+Shift+]");
-        done.set_tooltip("Escape or Control+Shift+F6");
+        previous.set_tooltip("Ctrl+Shift+Page Up");
+        earlier.set_tooltip("Ctrl+Shift+[");
+        later.set_tooltip("Ctrl+Shift+]");
+        done.set_tooltip("Escape or Ctrl+Shift+F6");
         Command::SelectOrder(Order::Earlier).bind(&mut previous, focus, send);
         Command::Move(Order::Earlier).bind(&mut earlier, focus, send);
         Command::Move(Order::Later).bind(&mut later, focus, send);
@@ -210,7 +210,7 @@ mod tests {
 
     /// The pane header's "..." menu holds Start or Retry, Stop, Review, Clear
     /// history, Retry resize, Return to live and Close, so it needs a keyboard
-    /// path. Control+Shift+M opens it; plain M and other modifier mixes stay with
+    /// path. Ctrl+Shift+M opens it; plain M and other modifier mixes stay with
     /// the terminal, and no other command uses the key.
     #[test]
     fn control_shift_m_opens_the_pane_menu_and_nothing_else_does() {
@@ -251,8 +251,8 @@ mod tests {
         }
     }
 
-    /// The two creation chords: Control+Shift+N keeps its place (a console in
-    /// the project of the selected console) and Control+Shift+T is the new one
+    /// The two creation chords: Ctrl+Shift+N keeps its place (a console in
+    /// the project of the selected console) and Ctrl+Shift+T is the new one
     /// (a plain terminal). Neither leaks to the terminal without the full chord.
     #[test]
     fn control_shift_n_and_t_are_new_console_and_new_terminal() {

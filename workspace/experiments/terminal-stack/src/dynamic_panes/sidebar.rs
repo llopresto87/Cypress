@@ -875,8 +875,8 @@ fn enabled(hit: Hit, state: &State) -> bool {
 
 fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
     match hit {
-        Hit::Toggle if state.collapsed => c"Expand the plant navigation \xc2\xb7 Control+Shift+F9",
-        Hit::Toggle => c"Collapse the plant navigation \xc2\xb7 Control+Shift+F9",
+        Hit::Toggle if state.collapsed => c"Expand the plant navigation \xc2\xb7 Ctrl+Shift+F9",
+        Hit::Toggle => c"Collapse the plant navigation \xc2\xb7 Ctrl+Shift+F9",
         Hit::Destination(destination) => destination.tooltip(),
         Hit::Search => c"Search in active plant",
         Hit::Settings => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
@@ -1407,7 +1407,9 @@ fn paint(widget: &Widget, state: &State) {
 fn paint_settings(x0: i32, y0: i32, rect: Rect, state: &State, rail: bool) {
     let t = tokens();
     let hovered = state.hover == Some(Hit::Settings);
-    let active = state.settings_open;
+    // One entry shows that the panel is open: the top bar's gear. This row is a
+    // plain link, so two entries are never highlighted at once.
+    let active = false;
     let (x, y) = (x0 + rect.x, y0 + rect.y);
     if !rail {
         draw::set_draw_color(colour(t.border));

@@ -363,6 +363,10 @@ fn paint(widget: &Widget, state: &State) {
         (Hit::Copy, lay.copy, Icon::Copy),
         (Hit::Collapse, lay.collapse, Icon::InspectorToggle),
     ] {
+        // Nothing to copy until a document is open.
+        if hit == Hit::Copy && state.chip.is_none() {
+            continue;
+        }
         let hovered = state.hover == Some(hit);
         let pressed = state.pressed == Some(hit);
         let (rx, ry) = (x0 + rect.x, y0 + rect.y);
@@ -443,11 +447,16 @@ fn paint(widget: &Widget, state: &State) {
             icons::draw_in(Icon::Document, rx + 4, ry, 28, rect.h, ICON, t.link);
             draw::set_draw_color(colour(t.text_strong));
             draw::set_font(theme::fonts::chrome_bold_font(), 14);
+            // A name that does not fit ends in an ellipsis, never half a letter.
+            let room = rect.w - 36 - 40;
+            let chip_text = super::fit_heading(chip, room - 2, |text| {
+                draw::measure(text, false).0
+            });
             draw::draw_text2(
-                chip,
+                &chip_text,
                 rx + 36,
                 ry,
-                rect.w - 36 - 40,
+                room,
                 rect.h,
                 Align::Left | Align::Inside | Align::Clip,
             );
@@ -478,8 +487,11 @@ fn paint(widget: &Widget, state: &State) {
             let ty = y0 + m.title_row + m.source_block + m.chip_block + m.path_block;
             draw::set_draw_color(colour(t.text_strong));
             draw::set_font(theme::fonts::chrome_bold_font(), m.title_font);
+            let title = super::fit_heading(title, w - PAD * 2 - 4, |text| {
+                draw::measure(text, false).0
+            });
             draw::draw_text2(
-                title,
+                &title,
                 x0 + PAD,
                 ty,
                 w - PAD * 2,
@@ -489,8 +501,11 @@ fn paint(widget: &Widget, state: &State) {
             if let Some(line) = &state.status_line {
                 draw::set_draw_color(colour(t.link));
                 draw::set_font(theme::fonts::chrome_font(), STATUS_FONT);
+                let line = super::fit_heading(line, w - PAD * 2 - 4, |text| {
+                    draw::measure(text, false).0
+                });
                 draw::draw_text2(
-                    line,
+                    &line,
                     x0 + PAD,
                     ty + m.title_line - if state.compact { 3 } else { 6 },
                     w - PAD * 2,
@@ -504,8 +519,15 @@ fn paint(widget: &Widget, state: &State) {
         if let Some(path) = &state.path {
             draw::set_draw_color(colour(t.muted));
             draw::set_font(fltk::enums::Font::Courier, 12);
+            // One unbroken token: keep its start and its file name, drop the middle.
+            let room = w - PAD * 2 - 4;
+            let path = crate::dynamic_panes::sidebar::ellipsise_middle(path, &|text| {
+                draw::set_font(fltk::enums::Font::Courier, 12);
+                draw::measure(text, false).0 <= room
+            });
+            draw::set_font(fltk::enums::Font::Courier, 12);
             draw::draw_text2(
-                path,
+                &path,
                 x0 + PAD,
                 y0 + m.title_row + m.source_block + m.chip_block,
                 w - PAD * 2,

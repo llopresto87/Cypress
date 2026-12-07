@@ -22,7 +22,7 @@ const GAP: i32 = 6;
 const BUTTON: i32 = 34;
 const TAB_HEIGHT: i32 = 32;
 const ICON: i32 = 18;
-const SEARCH_MAX: i32 = 380;
+const SEARCH_MAX: i32 = 433;
 const SEARCH_HEIGHT: i32 = 32;
 /// Below this width the search hint text is hidden.
 const HINT_BREAKPOINT: i32 = 1100;
@@ -62,14 +62,14 @@ impl Item {
             (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
             (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Cmd+Shift+S",
             (Item::LeftSidebar, _) => {
-                c"Show or hide the plant navigation \xc2\xb7 Control+Shift+F9"
+                c"Show or hide the plant navigation \xc2\xb7 Ctrl+Shift+F9"
             }
             (Item::RightInspector, _) => c"Show or hide the document inspector",
             (Item::NewConsole, _) => {
-                c"New console in this project (opens Projects when none is selected) \xc2\xb7 Control+Shift+N"
+                c"New console in this project (opens Projects when none is selected) \xc2\xb7 Ctrl+Shift+N"
             }
             (Item::NewTerminal, _) => {
-                c"New terminal in your home folder, in no project \xc2\xb7 Control+Shift+T"
+                c"New terminal in your home folder, in no project \xc2\xb7 Ctrl+Shift+T"
             }
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
         }
@@ -598,7 +598,7 @@ fn paint(widget: &Widget, state: &State) {
                     draw::set_draw_color(colour(t.accent_fill));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 } else if hovered || pressed {
-                    draw::set_draw_color(colour(t.pane_header));
+                    draw::set_draw_color(colour(if pressed { t.border } else { t.pane_header }));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 }
                 let ink = colour(if active { t.link } else { t.text });
@@ -656,7 +656,7 @@ fn paint(widget: &Widget, state: &State) {
                     draw::set_draw_color(colour(t.accent_border));
                     draw::draw_rounded_rect(rx, ry, rw, rh, 5);
                 } else if hovered || pressed {
-                    draw::set_draw_color(colour(t.pane_header));
+                    draw::set_draw_color(colour(if pressed { t.border } else { t.pane_header }));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 }
                 let icon = match item {
@@ -760,7 +760,7 @@ pub(super) enum MoreChoice {
     NewConsole,
     NewTerminal,
     NextConsole,
-    /// Jump to the next console with output waiting (Control+Shift+F5).
+    /// Jump to the next console with output waiting (Ctrl+Shift+F5).
     NextAttention,
     ArrangePanes,
     TerminalReferences,
@@ -1112,8 +1112,8 @@ mod tests {
     fn the_creation_buttons_have_tooltips_with_their_chords() {
         let console = Item::NewConsole.tooltip(false).to_str().unwrap();
         let terminal = Item::NewTerminal.tooltip(false).to_str().unwrap();
-        assert!(console.starts_with("New console") && console.contains("Control+Shift+N"));
-        assert!(terminal.starts_with("New terminal") && terminal.contains("Control+Shift+T"));
+        assert!(console.starts_with("New console") && console.contains("Ctrl+Shift+N"));
+        assert!(terminal.starts_with("New terminal") && terminal.contains("Ctrl+Shift+T"));
         assert!(terminal.contains("no project"));
     }
 

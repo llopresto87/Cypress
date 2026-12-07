@@ -20,6 +20,7 @@ mod project_sync;
 mod reader;
 #[cfg(feature = "plant-link-check")]
 mod reader_resume;
+mod confirm;
 mod registration;
 pub(super) mod scrollback;
 mod stop_terminal;
@@ -4945,12 +4946,11 @@ pub(crate) fn run(
                             }
                             if limit.lines() < scrollback_limit.lines() {
                                 focus.confirming_dialog.set(true);
-                                let confirmed = fltk::dialog::choice2_default(
+                                let confirmed = confirm::ask(
                                     "Lowering the limit discards older terminal history in this window. Apply the lower limit?",
-                                    "",
                                     "Keep current limit",
                                     "Lower limit",
-                                ) == Some(2);
+                                );
                                 focus.confirming_dialog.set(false);
                                 if !confirmed {
                                     continue;
@@ -5996,12 +5996,7 @@ pub(crate) fn run(
                         "Remove the selected stopped console?"
                     };
                     focus.confirming_dialog.set(true);
-                    let confirmed = fltk::dialog::choice2_default(
-                        question,
-                        "Close console",
-                        "Keep console",
-                        "",
-                    ) == Some(0);
+                    let confirmed = confirm::ask(question, "Keep console", "Close console");
                     focus.confirming_dialog.set(false);
                     if confirmed {
                         if let Some(closed) = layout.close(id) {

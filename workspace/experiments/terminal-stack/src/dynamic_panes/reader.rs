@@ -597,7 +597,7 @@ impl Reader {
         #[cfg(feature = "plant-link-check")]
         let tables_button = {
             let mut button = Button::default().with_label("Tables");
-            palette.style_button(&mut button);
+            theme::outlined::style(&mut button, theme::outlined::Face::Label);
             button.set_tooltip("Browse authored Markdown tables");
             status_row.fixed(&button, 68);
             let revision = tables_revision.clone();
@@ -607,7 +607,8 @@ impl Reader {
             let close = send.clone();
             let revision = tables_revision.clone();
             let visible = tables_visible.clone();
-            button.handle(move |_, event| {
+            button.handle(move |button, event| {
+                theme::outlined::hover(button, event);
                 if matches!(
                     event,
                     NativeEvent::Focus | NativeEvent::Unfocus | NativeEvent::Hide

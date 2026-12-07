@@ -368,7 +368,8 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     }
     if let Some(rect) = layout.harness {
         draw::set_font(theme::fonts::chrome_font(), 13);
-        draw::set_draw_color(colour(t.link));
+        // Green only on the active pane; the others keep the muted label.
+        draw::set_draw_color(colour(if view.selected { t.link } else { t.muted }));
         draw::draw_text2(
             view.harness,
             x + rect.x,
