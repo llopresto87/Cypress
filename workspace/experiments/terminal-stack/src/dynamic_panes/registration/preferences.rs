@@ -1365,9 +1365,9 @@ mod tests {
         // not it can be reopened, with no write needed.
         let saved = SavedWorkspace {
             projects: vec![
-                SavedProject { path: PathBuf::from("/old/one"), identity: None },
-                SavedProject { path: PathBuf::from("/old/two"), identity: None },
-                SavedProject { path: PathBuf::from("/old/three"), identity: None },
+                SavedProject { path: PathBuf::from(abs("/old/one")), identity: None },
+                SavedProject { path: PathBuf::from(abs("/old/two")), identity: None },
+                SavedProject { path: PathBuf::from(abs("/old/three")), identity: None },
             ],
             launcher: {
                 let mut known = launcher_record("/old/two");
@@ -1378,14 +1378,14 @@ mod tests {
         };
         let records = launcher_with_saved_projects(&saved);
         let paths: Vec<_> = records.iter().map(|record| record.path.to_string_lossy().into_owned()).collect();
-        assert_eq!(paths, ["/old/two", "/old/one", "/old/three"]);
+        assert_eq!(paths, [abs("/old/two"), abs("/old/one"), abs("/old/three")]);
         assert!(records[0].pinned, "an existing record is kept as it was");
         assert!(!records[1].pinned && records[1].harness.is_none());
         // The seed never grows the list past the limit.
         let many = SavedWorkspace {
             projects: (0..LauncherRecord::MAX + 5)
                 .map(|index| SavedProject {
-                    path: PathBuf::from(format!("/old/{index}")),
+                    path: PathBuf::from(abs(&format!("/old/{index}"))),
                     identity: None,
                 })
                 .collect(),
@@ -1406,7 +1406,7 @@ mod tests {
                 record
             })
             .collect();
-        assert!(encode_launcher(&records).to_string().len() < LIMIT / 20);
+        assert!(encode_launcher(&records).to_string().len() < LIMIT / 10);
     }
 
     /// Writes a hand-made preferences file the way the store would leave it.
