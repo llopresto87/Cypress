@@ -666,6 +666,22 @@ impl Inspector {
         };
         header.end();
         title.set_align(Align::Left | Align::Inside | Align::Clip);
+        // The reference's list heading: small, spaced, muted capitals.
+        title.super_draw(false);
+        title.draw(|title| {
+            let t = crate::theme::tokens();
+            fltk::draw::set_draw_color(theme::color(t.sidebar));
+            fltk::draw::draw_rectf(title.x(), title.y(), title.w(), title.h());
+            fltk::draw::push_clip(title.x(), title.y(), title.w(), title.h());
+            super::sidebar::spaced_label(
+                &title.label().to_uppercase(),
+                title.x() + 2,
+                title.y(),
+                title.h(),
+                theme::color(t.muted),
+            );
+            fltk::draw::pop_clip();
+        });
 
         let mut project_row = Flex::default().row();
         project_row.set_pad(4);

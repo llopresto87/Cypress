@@ -216,6 +216,23 @@ impl Plant {
         }
     }
 
+    /// The second line shortened to `fits`: a long branch gives way in the
+    /// middle and the kind ("Project graph") always stays.
+    pub(super) fn line_fitting(&self, fits: &dyn Fn(&str) -> bool) -> String {
+        let line = self.line();
+        let Some(branch) = &self.branch else {
+            return line;
+        };
+        if fits(&line) {
+            return line;
+        }
+        let kind = if self.graph { "Project graph" } else { "Folder" };
+        let shortened = ellipsise_middle(branch, &|candidate| {
+            fits(&format!("{candidate} · {kind}"))
+        });
+        format!("{shortened} · {kind}")
+    }
+
     fn initial(&self) -> String {
         self.name
             .chars()
@@ -1492,8 +1509,12 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
             draw::draw_pie(x + 9, y + 18, 8, 8, 0.0, 360.0);
             draw::set_draw_color(colour(t.text_strong));
             draw::set_font(theme::fonts::chrome_bold_font(), 16);
+            let name_room = card.w - 36;
+            let name = ellipsise_middle(&plant.name, &|text| {
+                chrome_measure(text, 16, true) <= name_room
+            });
             draw::draw_text2(
-                &plant.name,
+                &name,
                 x + 26,
                 y + 8,
                 card.w - 36,
@@ -1502,8 +1523,10 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
             );
             draw::set_draw_color(colour(t.link));
             draw::set_font(theme::fonts::chrome_font(), 12);
+            let line_room = card.w - 22;
+            let line = plant.line_fitting(&|text| chrome_measure(text, 12, false) <= line_room);
             draw::draw_text2(
-                &plant.line(),
+                &line,
                 x + 12,
                 y + 34,
                 card.w - 22,
@@ -1527,7 +1550,7 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
             draw::set_font(theme::fonts::chrome_font(), 12);
             draw::set_draw_color(colour(t.faint));
             draw::draw_text2(
-                "Use New console",
+                "Open one from Projects",
                 x + 14,
                 y + 34,
                 card.w - 24,

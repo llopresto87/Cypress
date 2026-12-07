@@ -6821,8 +6821,15 @@ pub(crate) fn run(
                 && !reviewing
                 && view.project.is_some();
             if open {
+                // With the sidebar collapsed the rail stays visible and the page
+                // opens beside it, over the terminals' left edge.
+                let rail = if sidebar.state.borrow().collapsed {
+                    sidebar::RAIL_WIDTH
+                } else {
+                    0
+                };
                 let (x, y, height) = (
-                    sidebar.widget.x(),
+                    sidebar.widget.x() + rail,
                     sidebar.widget.y(),
                     sidebar.widget.h(),
                 );
