@@ -1,4 +1,5 @@
 use super::{
+    harness::HarnessKind,
     registry::{saved_identity, Project, SavedIdentity},
     topology::{LayoutEdit, LayoutRevision},
 };
@@ -232,10 +233,47 @@ pub(in crate::dynamic_panes) struct SavedProject {
     pub(in crate::dynamic_panes) identity: Option<SavedIdentity>,
 }
 
+/// What the Projects launcher remembers about one project folder: only
+/// workspace preferences, never anything inside the project and never a
+/// command line. `harness` is a kind, resolved to an executable at launch time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::dynamic_panes) struct LauncherRecord {
+    pub(in crate::dynamic_panes) path: PathBuf,
+    /// A display name chosen by the user; the folder name when absent.
+    pub(in crate::dynamic_panes) name: Option<String>,
+    pub(in crate::dynamic_panes) harness: Option<HarnessKind>,
+    pub(in crate::dynamic_panes) pinned: bool,
+    /// Seconds since the Unix epoch of the last successful opening.
+    pub(in crate::dynamic_panes) last_opened: Option<u64>,
+    /// Removed from the launcher's history. The folder itself, and any console
+    /// still open in it, are untouched.
+    pub(in crate::dynamic_panes) hidden: bool,
+}
+
+impl LauncherRecord {
+    /// The most records kept; the same ceiling as registered projects.
+    pub(in crate::dynamic_panes) const MAX: usize = 64;
+    const NAME_LIMIT: usize = 64;
+    const PATH_LIMIT: usize = 4096;
+
+    pub(in crate::dynamic_panes) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            name: None,
+            harness: None,
+            pinned: false,
+            last_opened: None,
+            hidden: false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::dynamic_panes) struct SavedWorkspace {
     pub(in crate::dynamic_panes) projects: Vec<SavedProject>,
     pub(in crate::dynamic_panes) window: Option<(i32, i32)>,
+    /// The launcher's per-project records.
+    pub(in crate::dynamic_panes) launcher: Vec<LauncherRecord>,
     appearance: SavedAppearance,
     pub(in crate::dynamic_panes) layout: LayoutRevision,
     layout_damaged: bool,
@@ -416,6 +454,7 @@ impl Preferences {
         Ok(SavedWorkspace {
             projects,
             window,
+            launcher: decode_launcher(&value["launcher"]),
             appearance,
             layout,
             layout_damaged,
@@ -448,6 +487,15 @@ impl Preferences {
                 identity,
             });
         }
+        self.write(&saved)
+    }
+
+    /// Save one launcher record under the same lock and atomic replace as every
+    /// other edit, leaving everything else in the file as it was.
+    pub(in crate::dynamic_panes) fn save_launcher(&self, record: LauncherRecord) -> io::Result<()> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        upsert_launcher(&mut saved.launcher, record);
         self.write(&saved)
     }
 
@@ -628,6 +676,7 @@ impl Preferences {
         let version = if saved.schema_version >= UI_COLORS_VERSION
             || !saved.appearance.ui_colors.is_default()
             || !saved.appearance.sidebar.is_default()
+            || !saved.launcher.is_empty()
         {
             UI_COLORS_VERSION
         } else if saved.schema_version >= SCROLLBACK_VERSION
@@ -649,6 +698,7 @@ impl Preferences {
             "version": version,
             "projects": items,
             "window": window,
+            "launcher": encode_launcher(&saved.launcher),
             "appearance": {
                 "theme": saved.appearance.theme.map(Theme::name),
                 "terminal_text_points": saved.appearance.text.map(TextSize::points),
@@ -725,6 +775,112 @@ fn encode_sidebar(sidebar: SidebarPrefs) -> Value {
         return Value::Null;
     }
     json!({"collapsed": sidebar.collapsed, "width": sidebar.width})
+}
+
+/// Saved launcher records. A record that is damaged (no absolute path, control
+/// characters, an unknown harness) is dropped on its own; the others still load.
+fn decode_launcher(value: &Value) -> Vec<LauncherRecord> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut records: Vec<LauncherRecord> = Vec::new();
+    for item in items {
+        let Some(path) = item["path"].as_str() else {
+            continue;
+        };
+        let path = PathBuf::from(path);
+        if !path.is_absolute()
+            || path.as_os_str().len() > LauncherRecord::PATH_LIMIT
+            || path.to_string_lossy().chars().any(char::is_control)
+            || records.iter().any(|record| record.path == path)
+        {
+            continue;
+        }
+        let name = item["name"]
+            .as_str()
+            .filter(|name| {
+                !name.is_empty()
+                    && name.chars().count() <= LauncherRecord::NAME_LIMIT
+                    && !name.chars().any(char::is_control)
+            })
+            .map(str::to_owned);
+        records.push(LauncherRecord {
+            path,
+            name,
+            harness: item["harness"].as_str().and_then(HarnessKind::parse),
+            pinned: item["pinned"].as_bool().unwrap_or(false),
+            last_opened: item["last_opened"].as_u64(),
+            hidden: item["hidden"].as_bool().unwrap_or(false),
+        });
+        if records.len() == LauncherRecord::MAX {
+            break;
+        }
+    }
+    records
+}
+
+/// The launcher's records plus one default record for every saved project
+/// folder that has none, so a project saved before the launcher existed, or one
+/// whose folder is missing now, still appears in the list. Nothing is written
+/// for the added records until the user changes one.
+fn launcher_with_saved_projects(saved: &SavedWorkspace) -> Vec<LauncherRecord> {
+    let mut records = saved.launcher.clone();
+    for project in &saved.projects {
+        if records.len() >= LauncherRecord::MAX {
+            break;
+        }
+        if !records.iter().any(|record| record.path == project.path) {
+            records.push(LauncherRecord::new(project.path.clone()));
+        }
+    }
+    records
+}
+
+/// `null` when there are no records, so an untouched file stays as small as before.
+fn encode_launcher(records: &[LauncherRecord]) -> Value {
+    if records.is_empty() {
+        return Value::Null;
+    }
+    Value::Array(
+        records
+            .iter()
+            .map(|record| {
+                json!({
+                    "path": record.path,
+                    "name": record.name,
+                    "harness": record.harness.map(HarnessKind::key),
+                    "pinned": record.pinned,
+                    "last_opened": record.last_opened,
+                    "hidden": record.hidden,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Insert or replace the record for `record.path`. At the limit the least
+/// recently opened record that is not pinned goes; when every record is pinned
+/// the file refuses to grow past the limit.
+fn upsert_launcher(records: &mut Vec<LauncherRecord>, record: LauncherRecord) {
+    if let Some(existing) = records.iter_mut().find(|saved| saved.path == record.path) {
+        *existing = record;
+        return;
+    }
+    if records.len() >= LauncherRecord::MAX {
+        let evict = records
+            .iter()
+            .enumerate()
+            .filter(|(_, saved)| !saved.pinned)
+            .min_by_key(|(_, saved)| saved.last_opened.unwrap_or(0))
+            .map(|(index, _)| index);
+        match evict {
+            Some(index) => {
+                records.remove(index);
+            }
+            None => return,
+        }
+    }
+    records.push(record);
 }
 
 fn supported_version(value: &Value, maximum: u64) -> io::Result<u64> {
@@ -991,6 +1147,166 @@ mod tests {
         let layout = SidebarPrefs { collapsed: Some(false), width: Some(246) };
         assert!(encode_sidebar(layout).to_string().len() < 64);
         assert_eq!(decode_sidebar(&encode_sidebar(layout)), layout);
+    }
+
+    fn launcher_record(path: &str) -> LauncherRecord {
+        LauncherRecord::new(PathBuf::from(path))
+    }
+
+    #[test]
+    fn launcher_records_round_trip_and_leave_everything_else_alone() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("launcher-records")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        store.save_window((1180, 800), None)?;
+        let before = store.load()?;
+        assert!(before.launcher.is_empty());
+        assert!(before.schema_version < UI_COLORS_VERSION);
+
+        let mut alpha = launcher_record("/work/alpha");
+        alpha.name = Some("Alpha app".into());
+        alpha.harness = Some(HarnessKind::ClaudeCode);
+        alpha.pinned = true;
+        alpha.last_opened = Some(1_700_000_000);
+        store.save_launcher(alpha.clone())?;
+        let mut beta = launcher_record("/work/beta");
+        beta.hidden = true;
+        store.save_launcher(beta.clone())?;
+
+        let after = store.load()?;
+        assert_eq!(after.launcher, vec![alpha.clone(), beta]);
+        // A saved record makes the file v7 so an older writer refuses it.
+        assert_eq!(after.schema_version, UI_COLORS_VERSION);
+        // Nothing saved earlier is lost.
+        assert_eq!(after.appearance.theme, Some(Theme::Light));
+        assert_eq!(after.window, Some((1180, 800)));
+
+        // Saving the same path replaces its record and keeps its place.
+        let mut again = alpha.clone();
+        again.pinned = false;
+        again.harness = Some(HarnessKind::OpenCode);
+        store.save_launcher(again.clone())?;
+        let replaced = store.load()?;
+        assert_eq!(replaced.launcher.len(), 2);
+        assert_eq!(replaced.launcher[0], again);
+
+        // An edit of another field keeps the records.
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        assert_eq!(store.load()?.launcher, replaced.launcher);
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_launcher_records_are_dropped_one_at_a_time() {
+        let value = json!([
+            {"path": "/ok/one", "harness": "shell", "pinned": true, "last_opened": 5},
+            {"path": "relative/path"},
+            {"path": "/with\u{7}control"},
+            {"harness": "shell"},
+            {"path": 12},
+            {"path": "/ok/one", "name": "a duplicate path"},
+            {"path": "/ok/two", "name": "", "harness": "unknown-harness", "pinned": "yes"},
+            {"path": "/ok/three", "name": "x".repeat(65)},
+            "not an object",
+        ]);
+        let records = decode_launcher(&value);
+        let paths: Vec<_> = records
+            .iter()
+            .map(|record| record.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(paths, ["/ok/one", "/ok/two", "/ok/three"]);
+        assert_eq!(records[0].harness, Some(HarnessKind::Shell));
+        assert!(records[0].pinned);
+        assert_eq!(records[0].last_opened, Some(5));
+        // An empty name, an unknown harness and a wrong-typed flag are each
+        // ignored on their own; the record still loads.
+        assert_eq!(records[1].name, None);
+        assert_eq!(records[1].harness, None);
+        assert!(!records[1].pinned);
+        // A name over the limit is dropped, not truncated.
+        assert_eq!(records[2].name, None);
+        for value in [Value::Null, json!("text"), json!({"path": "/a"}), json!(7)] {
+            assert!(decode_launcher(&value).is_empty(), "{value}");
+        }
+        assert_eq!(encode_launcher(&[]), Value::Null);
+    }
+
+    #[test]
+    fn the_launcher_never_keeps_more_than_the_limit_and_never_drops_a_pin() {
+        let mut records: Vec<LauncherRecord> = (0..LauncherRecord::MAX)
+            .map(|index| {
+                let mut record = launcher_record(&format!("/p/{index}"));
+                record.last_opened = Some(1000 + index as u64);
+                record.pinned = index == 0;
+                record
+            })
+            .collect();
+        upsert_launcher(&mut records, launcher_record("/p/new"));
+        assert_eq!(records.len(), LauncherRecord::MAX);
+        assert!(records.iter().any(|record| record.path == Path::new("/p/0")));
+        assert!(!records.iter().any(|record| record.path == Path::new("/p/1")));
+        for record in &mut records {
+            record.pinned = true;
+        }
+        upsert_launcher(&mut records, launcher_record("/p/extra"));
+        assert_eq!(records.len(), LauncherRecord::MAX);
+        assert!(!records.iter().any(|record| record.path == Path::new("/p/extra")));
+        // More than the limit in a file is cut at the limit on load.
+        let items: Vec<Value> = (0..LauncherRecord::MAX + 10)
+            .map(|index| json!({"path": format!("/q/{index}")}))
+            .collect();
+        assert_eq!(decode_launcher(&Value::Array(items)).len(), LauncherRecord::MAX);
+    }
+
+    #[test]
+    fn a_saved_project_without_a_launcher_record_still_gets_a_listing() {
+        // A file written before the launcher existed has projects and no
+        // launcher records: every saved folder must still be listed, whether or
+        // not it can be reopened, with no write needed.
+        let saved = SavedWorkspace {
+            projects: vec![
+                SavedProject { path: PathBuf::from("/old/one"), identity: None },
+                SavedProject { path: PathBuf::from("/old/two"), identity: None },
+                SavedProject { path: PathBuf::from("/old/three"), identity: None },
+            ],
+            launcher: {
+                let mut known = launcher_record("/old/two");
+                known.pinned = true;
+                vec![known]
+            },
+            ..SavedWorkspace::default()
+        };
+        let records = launcher_with_saved_projects(&saved);
+        let paths: Vec<_> = records.iter().map(|record| record.path.to_string_lossy().into_owned()).collect();
+        assert_eq!(paths, ["/old/two", "/old/one", "/old/three"]);
+        assert!(records[0].pinned, "an existing record is kept as it was");
+        assert!(!records[1].pinned && records[1].harness.is_none());
+        // The seed never grows the list past the limit.
+        let many = SavedWorkspace {
+            projects: (0..LauncherRecord::MAX + 5)
+                .map(|index| SavedProject {
+                    path: PathBuf::from(format!("/old/{index}")),
+                    identity: None,
+                })
+                .collect(),
+            ..SavedWorkspace::default()
+        };
+        assert_eq!(launcher_with_saved_projects(&many).len(), LauncherRecord::MAX);
+    }
+
+    #[test]
+    fn the_launcher_records_stay_far_under_the_file_limit() {
+        let records: Vec<LauncherRecord> = (0..LauncherRecord::MAX)
+            .map(|index| {
+                let mut record = launcher_record(&format!("/a/fairly/long/project/path/{index}"));
+                record.name = Some("n".repeat(LauncherRecord::NAME_LIMIT));
+                record.harness = Some(HarnessKind::ClaudeCode);
+                record.pinned = true;
+                record.last_opened = Some(u64::MAX);
+                record
+            })
+            .collect();
+        assert!(encode_launcher(&records).to_string().len() < LIMIT / 20);
     }
 
     /// Writes a hand-made preferences file the way the store would leave it.
@@ -1786,6 +2102,7 @@ pub(in crate::dynamic_panes) enum RestoreUpdate {
         layout: LayoutRevision,
         layout_damaged: bool,
         checking: std::collections::HashSet<SavedIdentity>,
+        launcher: Vec<LauncherRecord>,
     },
     Project(Project),
     Skipped(Option<SavedIdentity>),
@@ -1820,6 +2137,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 .iter()
                 .filter_map(|record| record.identity)
                 .collect();
+            let launcher = launcher_with_saved_projects(&saved);
             if !publish(RestoreUpdate::Opened {
                 store,
                 geometry: saved.window,
@@ -1827,6 +2145,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 layout: saved.layout,
                 layout_damaged: saved.layout_damaged,
                 checking,
+                launcher,
             }) {
                 return;
             }
@@ -1878,6 +2197,7 @@ pub(in crate::dynamic_panes) enum PreferenceEdit {
     ForgetProject(u64, ForgetPermit, Option<LayoutEdit>),
     Appearance(u64, AppearanceEdit),
     Window(Option<(i32, i32)>, Option<LayoutEdit>),
+    Launcher(u64, LauncherRecord),
 }
 
 pub(in crate::dynamic_panes) enum PreferenceResult {
@@ -1887,6 +2207,7 @@ pub(in crate::dynamic_panes) enum PreferenceResult {
     ForgetProject(u64, io::Result<ForgetResult>),
     Appearance(u64, io::Result<()>),
     Window(io::Result<()>),
+    Launcher(u64, io::Result<()>),
 }
 
 fn suppress_committed_shutdown_layout(
@@ -1952,6 +2273,9 @@ impl Writes {
                         }
                         PreferenceEdit::Window(size, edit) => {
                             PreferenceResult::Window(store.save_window(size, edit))
+                        }
+                        PreferenceEdit::Launcher(request, record) => {
+                            PreferenceResult::Launcher(request, store.save_launcher(record))
                         }
                     };
                     if result.send(outcome).is_err() {
@@ -2024,6 +2348,9 @@ impl Writes {
                                 PreferenceResult::Appearance(request, Err(result))
                             }
                             PreferenceEdit::Window(..) => PreferenceResult::Window(Err(result)),
+                            PreferenceEdit::Launcher(request, _) => {
+                                PreferenceResult::Launcher(request, Err(result))
+                            }
                         });
                         break;
                     }

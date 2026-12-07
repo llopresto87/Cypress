@@ -331,6 +331,11 @@ impl Registry {
     pub(in crate::dynamic_panes) fn get(&self, index: usize) -> Option<&Project> {
         self.entries.get(&index)
     }
+
+    /// Every registered project with its session-local id, in id order.
+    pub(in crate::dynamic_panes) fn iter(&self) -> impl Iterator<Item = (usize, &Project)> {
+        self.entries.iter().map(|(&id, project)| (id, project))
+    }
 }
 
 #[cfg(unix)]

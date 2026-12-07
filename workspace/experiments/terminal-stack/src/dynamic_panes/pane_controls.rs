@@ -17,6 +17,8 @@ pub(super) const ARRANGE_HEIGHT: i32 = 34;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     New,
+    /// Open the Projects launcher (Ctrl+Shift+P).
+    Projects,
     Split(Axis),
     Zoom,
     Close,
@@ -46,6 +48,7 @@ impl Command {
         };
         Some(match (key, letter) {
             (_, 'n') => Self::New,
+            (_, 'p') => Self::Projects,
             (_, 'h') => Self::Split(Axis::Horizontal),
             (_, 'v') => Self::Split(Axis::Vertical),
             (_, 'z') => Self::Zoom,

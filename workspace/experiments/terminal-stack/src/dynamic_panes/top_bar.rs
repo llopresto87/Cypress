@@ -324,6 +324,18 @@ impl TopBar {
         }
     }
 
+    /// The Projects tab's rectangle in window coordinates, where the launcher
+    /// anchors its left edge. `None` only if the bar is too narrow to show it.
+    pub(super) fn projects_rect(&self) -> Option<Rect> {
+        let layout = current_layout(self.widget.w(), &self.state.borrow());
+        layout.rect(Item::Projects).map(|rect| Rect {
+            x: self.widget.x() + rect.x,
+            y: self.widget.y() + rect.y,
+            w: rect.w,
+            h: rect.h,
+        })
+    }
+
     pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
         let before = self.state.borrow().clone();
         update(&mut self.state.borrow_mut());

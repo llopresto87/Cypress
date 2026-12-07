@@ -1,6 +1,7 @@
 //! Project registration and deliberate console launch form.
 
 mod arguments;
+pub(super) mod harness;
 mod launch;
 #[cfg(feature = "plant-link-check")]
 pub(super) mod plant_loader;
@@ -11,8 +12,8 @@ mod startup;
 mod topology;
 pub(super) use launch::{Cancellation, Job};
 pub(super) use preferences::{
-    start_restore, AppearanceEdit, ForgetPermit, PreferenceEdit, PreferenceResult, RestoreUpdate,
-    SidebarPrefs, Writes,
+    start_restore, AppearanceEdit, ForgetPermit, LauncherRecord, PreferenceEdit, PreferenceResult,
+    RestoreUpdate, SidebarPrefs, Writes,
 };
 #[cfg(unix)]
 pub(crate) use registry::{exec_registered, EXEC_ARG};

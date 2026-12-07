@@ -1,0 +1,236 @@
+//! The programs the Projects launcher can start in a project folder.
+//!
+//! A project remembers only a harness *kind*, never an executable path. The
+//! executable is resolved when a console is launched: `claude` and `opencode`
+//! are searched for on `PATH` at that moment (no directory scan at startup, no
+//! guess from a document's contents), and the shell is the platform default.
+//! Only absolute `PATH` entries count, so a relative entry such as `.` can never
+//! make a project folder supply its own `claude`.
+//!
+//! Default chosen by the implementer, open to the owner's reversal: a project
+//! that has never been opened starts with the shell, which always exists.
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::dynamic_panes) enum HarnessKind {
+    ClaudeCode,
+    OpenCode,
+    Shell,
+}
+
+impl HarnessKind {
+    pub(in crate::dynamic_panes) const ALL: [HarnessKind; 3] =
+        [Self::ClaudeCode, Self::OpenCode, Self::Shell];
+
+    /// The name shown in the launcher and on the pane header.
+    pub(in crate::dynamic_panes) fn label(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::OpenCode => "OpenCode",
+            Self::Shell => "Shell",
+        }
+    }
+
+    /// The stable name written to the preferences file.
+    pub(in crate::dynamic_panes) fn key(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::OpenCode => "opencode",
+            Self::Shell => "shell",
+        }
+    }
+
+    pub(in crate::dynamic_panes) fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == text)
+    }
+
+    /// The program looked up on `PATH`, or `None` for the shell.
+    fn program(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeCode => Some("claude"),
+            Self::OpenCode => Some("opencode"),
+            Self::Shell => None,
+        }
+    }
+}
+
+/// What a launch needs: an absolute executable and its arguments.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::dynamic_panes) struct Resolved {
+    pub(in crate::dynamic_panes) executable: PathBuf,
+    pub(in crate::dynamic_panes) arguments: Vec<OsString>,
+}
+
+/// Resolve `kind` against `path_var` (the value of `PATH`). The error text is
+/// shown to the user as is, so it says what to do next.
+pub(in crate::dynamic_panes) fn resolve(
+    kind: HarnessKind,
+    path_var: Option<&OsStr>,
+) -> Result<Resolved, String> {
+    let executable = match kind.program() {
+        Some(program) => find_on_path(program, path_var).ok_or_else(|| {
+            format!(
+                "{program} was not found on PATH. Install it, or choose Shell for this project."
+            )
+        })?,
+        None => default_shell(),
+    };
+    Ok(Resolved {
+        executable,
+        arguments: Vec::new(),
+    })
+}
+
+/// The first executable file called `name` in an absolute `PATH` directory.
+pub(in crate::dynamic_panes) fn find_on_path(
+    name: &str,
+    path_var: Option<&OsStr>,
+) -> Option<PathBuf> {
+    let path_var = path_var?;
+    std::env::split_paths(path_var)
+        .filter(|directory| directory.is_absolute())
+        .flat_map(|directory| candidates(&directory, name))
+        .find(|candidate| is_executable(candidate))
+}
+
+#[cfg(windows)]
+fn candidates(directory: &Path, name: &str) -> Vec<PathBuf> {
+    ["exe", "cmd", "bat"]
+        .iter()
+        .map(|extension| directory.join(format!("{name}.{extension}")))
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn candidates(directory: &Path, name: &str) -> Vec<PathBuf> {
+    vec![directory.join(name)]
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+/// The shell a plain console starts, as the registration form already defaults.
+#[cfg(unix)]
+pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
+    PathBuf::from("/bin/sh")
+}
+
+#[cfg(windows)]
+pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
+    std::env::var_os("COMSPEC")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let mut random = [0u8; 8];
+        crate::fsid::random_bytes(&mut random).expect("random bytes");
+        let tag: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("cypress-harness-{name}-{tag}"));
+        std::fs::create_dir_all(&path).expect("scratch directory");
+        path
+    }
+
+    #[cfg(unix)]
+    fn write_program(directory: &Path, name: &str, executable: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write program");
+        let mode = if executable { 0o755 } else { 0o644 };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        path
+    }
+
+    #[test]
+    fn kinds_round_trip_through_their_saved_names() {
+        for kind in HarnessKind::ALL {
+            assert_eq!(HarnessKind::parse(kind.key()), Some(kind));
+        }
+        assert_eq!(HarnessKind::parse("Claude Code"), None);
+        assert_eq!(HarnessKind::parse(""), None);
+        let labels: Vec<_> = HarnessKind::ALL.iter().map(|kind| kind.label()).collect();
+        assert_eq!(labels, ["Claude Code", "OpenCode", "Shell"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_found_in_an_absolute_path_directory() {
+        let first = scratch("first");
+        let second = scratch("second");
+        let in_second = write_program(&second, "claude", true);
+        let path = std::env::join_paths([&first, &second]).expect("join");
+        assert_eq!(find_on_path("claude", Some(&path)), Some(in_second.clone()));
+        let resolved = resolve(HarnessKind::ClaudeCode, Some(&path)).expect("resolved");
+        assert_eq!(resolved.executable, in_second);
+        assert!(resolved.arguments.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_earlier_directory_wins() {
+        let first = scratch("early");
+        let second = scratch("late");
+        let early = write_program(&first, "opencode", true);
+        write_program(&second, "opencode", true);
+        let path = std::env::join_paths([&first, &second]).expect("join");
+        assert_eq!(find_on_path("opencode", Some(&path)), Some(early));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_the_executable_bit_is_not_a_program() {
+        let directory = scratch("plain");
+        write_program(&directory, "claude", false);
+        let path = std::env::join_paths([&directory]).expect("join");
+        assert_eq!(find_on_path("claude", Some(&path)), None);
+        let error = resolve(HarnessKind::ClaudeCode, Some(&path)).unwrap_err();
+        assert_eq!(
+            error,
+            "claude was not found on PATH. Install it, or choose Shell for this project."
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_path_entries_never_count() {
+        // A project folder must not supply its own `claude` through `.` or a
+        // relative entry.
+        let directory = scratch("relative");
+        write_program(&directory, "claude", true);
+        let relative = std::env::join_paths([".", "bin", "relative/dir"]).expect("join");
+        assert_eq!(find_on_path("claude", Some(&relative)), None);
+        // The same directory named absolutely does count.
+        let absolute = std::env::join_paths([&directory]).expect("join");
+        assert!(find_on_path("claude", Some(&absolute)).is_some());
+    }
+
+    #[test]
+    fn no_path_means_nothing_is_found() {
+        assert_eq!(find_on_path("claude", None), None);
+        assert!(resolve(HarnessKind::OpenCode, None).is_err());
+    }
+
+    #[test]
+    fn the_shell_needs_no_path() {
+        let resolved = resolve(HarnessKind::Shell, None).expect("shell");
+        assert!(resolved.executable.is_absolute());
+        assert_eq!(resolved.executable, default_shell());
+    }
+}
