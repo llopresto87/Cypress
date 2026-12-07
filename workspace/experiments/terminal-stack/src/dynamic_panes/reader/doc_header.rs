@@ -17,16 +17,60 @@ use fltk::{
 use std::{cell::RefCell, rc::Rc};
 
 const PAD: i32 = 18;
-const TITLE_ROW: i32 = 44;
-const SOURCE_BLOCK: i32 = 62;
-const CHIP_BLOCK: i32 = 48;
-const PATH_BLOCK: i32 = 44;
 const BUTTON: i32 = 28;
 const ICON: i32 = 16;
+const STATUS_FONT: i32 = 13;
 
-/// Height of the header with and without an open document.
-pub(super) const HEIGHT_WITH_DOCUMENT: i32 = TITLE_ROW + SOURCE_BLOCK + CHIP_BLOCK + PATH_BLOCK;
-pub(super) const HEIGHT_EMPTY: i32 = TITLE_ROW;
+/// The header's row heights. The compact set is used when the panel is short (a
+/// small window): one source line instead of two, a one-line path and a smaller
+/// title, so the document text keeps its room.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Metrics {
+    title_row: i32,
+    source_block: i32,
+    chip_block: i32,
+    path_block: i32,
+    title_line: i32,
+    status_line: i32,
+    title_font: i32,
+    two_line_source: bool,
+}
+
+pub(super) const fn metrics(compact: bool) -> Metrics {
+    if compact {
+        Metrics {
+            title_row: 36,
+            source_block: 34,
+            chip_block: 44,
+            path_block: 22,
+            title_line: 34,
+            status_line: 20,
+            title_font: 20,
+            two_line_source: false,
+        }
+    } else {
+        Metrics {
+            title_row: 44,
+            source_block: 62,
+            chip_block: 48,
+            path_block: 44,
+            title_line: 42,
+            status_line: 26,
+            title_font: 24,
+            two_line_source: true,
+        }
+    }
+}
+
+/// The identifier chip never grows past this width (a very wide inspector).
+const MAX_CHIP_WIDTH: i32 = 640;
+
+/// The panel is "short" below this height, and the header compacts.
+pub(super) const COMPACT_BELOW: i32 = 640;
+
+/// Height of the header with and without an open document (full size, no title).
+pub(super) const HEIGHT_WITH_DOCUMENT: i32 = 44 + 62 + 48 + 44;
+pub(super) const HEIGHT_EMPTY: i32 = 44;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hit {
@@ -56,16 +100,33 @@ pub(super) struct State {
     pub(super) path: Option<String>,
     /// The source console has closed (the line is drawn as a notice).
     pub(super) console_closed: bool,
+    /// The large document title (frontmatter title, else first heading, else
+    /// the file name); drawn only with an open document.
+    pub(super) title: Option<String>,
+    /// `ID · Status` under the title, when the document declares a status.
+    pub(super) status_line: Option<String>,
+    /// The panel is short: the compact metrics apply.
+    pub(super) compact: bool,
     hover: Option<Hit>,
     pressed: Option<Hit>,
 }
 
 impl State {
     pub(super) fn height(&self) -> i32 {
+        let m = metrics(self.compact);
         if self.chip.is_some() {
-            HEIGHT_WITH_DOCUMENT
+            m.title_row + m.source_block + m.chip_block + m.path_block + self.title_block()
         } else {
-            HEIGHT_EMPTY
+            m.title_row
+        }
+    }
+
+    fn title_block(&self) -> i32 {
+        let m = metrics(self.compact);
+        match (&self.title, &self.status_line) {
+            (Some(_), Some(_)) => m.title_line + m.status_line,
+            (Some(_), None) => m.title_line,
+            _ => 0,
         }
     }
 }
@@ -91,19 +152,46 @@ pub(super) struct Layout {
     pub(super) chip_close: Option<Rect>,
 }
 
-pub(super) fn layout(width: i32, has_document: bool) -> Layout {
-    let top = (TITLE_ROW - BUTTON) / 2;
-    let collapse = Rect { x: width - PAD + 4 - BUTTON, y: top, w: BUTTON, h: BUTTON };
-    let copy = Rect { x: collapse.x - 4 - BUTTON, y: top, w: BUTTON, h: BUTTON };
+pub(super) fn layout(width: i32, has_document: bool, compact: bool) -> Layout {
+    let m = metrics(compact);
+    let top = (m.title_row - BUTTON) / 2;
+    let collapse = Rect {
+        x: width - PAD + 4 - BUTTON,
+        y: top,
+        w: BUTTON,
+        h: BUTTON,
+    };
+    let copy = Rect {
+        x: collapse.x - 4 - BUTTON,
+        y: top,
+        w: BUTTON,
+        h: BUTTON,
+    };
     let (chip, chip_close) = if has_document {
-        let y = TITLE_ROW + SOURCE_BLOCK + 6;
-        let chip = Rect { x: 10, y, w: (width - 20).max(0), h: 36 };
-        let close = Rect { x: chip.x + chip.w - 34, y, w: 34, h: 36 };
+        let y = m.title_row + m.source_block + if compact { 4 } else { 6 };
+        // The chip fills a normal panel but stops growing on a very wide one.
+        let chip = Rect {
+            x: 10,
+            y,
+            w: (width - 20).clamp(0, MAX_CHIP_WIDTH),
+            h: 36,
+        };
+        let close = Rect {
+            x: chip.x + chip.w - 34,
+            y,
+            w: 34,
+            h: 36,
+        };
         (Some(chip), Some(close))
     } else {
         (None, None)
     };
-    Layout { copy, collapse, chip, chip_close }
+    Layout {
+        copy,
+        collapse,
+        chip,
+        chip_close,
+    }
 }
 
 impl Layout {
@@ -145,14 +233,21 @@ fn colour(rgb: theme::Rgb) -> Color {
 impl DocHeader {
     pub(super) fn new() -> Self {
         let state = Rc::new(RefCell::new(State::default()));
-        let links = Rc::new(RefCell::new(Links { activate: Box::new(|_| {}) }));
+        let links = Rc::new(RefCell::new(Links {
+            activate: Box::new(|_| {}),
+        }));
         let mut widget = Widget::default();
         let draw_state = state.clone();
         widget.draw(move |widget| paint(widget, &draw_state.borrow()));
         let handle_state = state.clone();
         let handle_links = links.clone();
-        widget.handle(move |widget, event| handle_event(widget, &handle_state, &handle_links, event));
-        Self { widget, state, links }
+        widget
+            .handle(move |widget, event| handle_event(widget, &handle_state, &handle_links, event));
+        Self {
+            widget,
+            state,
+            links,
+        }
     }
 
     /// Update the drawn text; returns whether the header's height changed so
@@ -177,13 +272,17 @@ fn handle_event(
     let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
     let hit_at = |widget: &Widget, state: &State| {
         let (x, y) = at(widget);
-        layout(widget.w(), state.chip.is_some()).hit(x, y)
+        layout(widget.w(), state.chip.is_some(), state.compact).hit(x, y)
     };
     match event {
         Event::Enter | Event::Move | Event::Drag => {
             let next = hit_at(widget, &state.borrow());
             let rect = next.and_then(|hit| {
-                layout(widget.w(), state.borrow().chip.is_some()).rect(hit)
+                {
+                    let state = state.borrow();
+                    layout(widget.w(), state.chip.is_some(), state.compact)
+                }
+                .rect(hit)
             });
             // The borrow ends before FLTK is called: `Tooltip::enter_area` and
             // `redraw` can dispatch events straight back into this handler.
@@ -197,7 +296,12 @@ fn handle_event(
                 widget.redraw();
                 if let (Some(hit), Some(rect)) = (next, rect) {
                     fltk::misc::Tooltip::enter_area(
-                        widget, rect.x, rect.y, rect.w, rect.h, hit.tooltip(),
+                        widget,
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        hit.tooltip(),
                     );
                 }
             }
@@ -239,7 +343,8 @@ fn handle_event(
 fn paint(widget: &Widget, state: &State) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
-    let lay = layout(w, state.chip.is_some());
+    let m = metrics(state.compact);
+    let lay = layout(w, state.chip.is_some(), state.compact);
     draw::push_clip(x0, y0, w, h);
     draw::set_draw_color(colour(t.sidebar));
     draw::draw_rectf(x0, y0, w, h);
@@ -251,7 +356,7 @@ fn paint(widget: &Widget, state: &State) {
     for glyph in "DOCUMENT INSPECTOR".chars() {
         let s = glyph.to_string();
         let advance = draw::measure(&s, false).0;
-        draw::draw_text2(&s, cx, y0, advance + 4, TITLE_ROW, Align::Left);
+        draw::draw_text2(&s, cx, y0, advance + 4, m.title_row, Align::Left);
         cx += advance + 1;
     }
     for (hit, rect, icon) in [
@@ -269,20 +374,35 @@ fn paint(widget: &Widget, state: &State) {
             draw::set_draw_color(colour(if hovered { t.border_input } else { t.border }));
             draw::draw_rounded_rect(rx, ry, rect.w, rect.h, 5);
         }
-        let ink = if hovered { t.text_strong } else if hit == Hit::Collapse { t.text } else { t.muted };
+        let ink = if hovered {
+            t.text_strong
+        } else if hit == Hit::Collapse {
+            t.text
+        } else {
+            t.muted
+        };
         icons::draw_in(icon, rx, ry, rect.w, rect.h, ICON, ink);
     }
     draw::set_draw_color(colour(t.border));
-    draw::draw_line(x0, y0 + TITLE_ROW - 1, x0 + w, y0 + TITLE_ROW - 1);
+    draw::draw_line(x0, y0 + m.title_row - 1, x0 + w, y0 + m.title_row - 1);
 
     if let Some(chip) = &state.chip {
         // Source line: terminal icon, "Plant / Console 01", caption below.
-        let sy = y0 + TITLE_ROW;
-        let ink = if state.console_closed { t.warning } else { t.link };
+        let sy = y0 + m.title_row;
+        let ink = if state.console_closed {
+            t.warning
+        } else {
+            t.link
+        };
+        let lift = if m.two_line_source { 0 } else { 3 };
         icons::draw_in(
-            if state.console_closed { Icon::Warning } else { Icon::Terminal },
+            if state.console_closed {
+                Icon::Warning
+            } else {
+                Icon::Terminal
+            },
             x0 + PAD - 4,
-            sy + 8,
+            sy + 8 - lift,
             24,
             24,
             ICON,
@@ -293,23 +413,27 @@ fn paint(widget: &Widget, state: &State) {
         draw::draw_text2(
             &state.source,
             x0 + PAD + 26,
-            sy + 6,
+            sy + 6 - lift,
             w - PAD * 2 - 26,
             24,
             Align::Left | Align::Inside | Align::Clip,
         );
-        draw::set_draw_color(colour(t.muted));
-        draw::set_font(theme::fonts::chrome_font(), 12);
-        draw::draw_text2(
-            &state.caption,
-            x0 + PAD + 26,
-            sy + 32,
-            w - PAD * 2 - 26,
-            20,
-            Align::Left | Align::Inside | Align::Clip,
-        );
+        // The caption (where the document was resolved from) has no room in the
+        // compact header; the tooltip-free source line already names the console.
+        if m.two_line_source {
+            draw::set_draw_color(colour(t.muted));
+            draw::set_font(theme::fonts::chrome_font(), 12);
+            draw::draw_text2(
+                &state.caption,
+                x0 + PAD + 26,
+                sy + 32,
+                w - PAD * 2 - 26,
+                20,
+                Align::Left | Align::Inside | Align::Clip,
+            );
+        }
         draw::set_draw_color(colour(t.border));
-        draw::draw_line(x0, sy + SOURCE_BLOCK - 1, x0 + w, sy + SOURCE_BLOCK - 1);
+        draw::draw_line(x0, sy + m.source_block - 1, x0 + w, sy + m.source_block - 1);
 
         // The open-document chip.
         if let (Some(rect), Some(close)) = (lay.chip, lay.chip_close) {
@@ -332,7 +456,13 @@ fn paint(widget: &Widget, state: &State) {
             let hovered = state.hover == Some(Hit::CloseDocument);
             if hovered || state.pressed == Some(Hit::CloseDocument) {
                 draw::set_draw_color(colour(t.pane_header));
-                draw::draw_rounded_rectf(x0 + close.x + 2, y0 + close.y + 4, close.w - 4, close.h - 8, 4);
+                draw::draw_rounded_rectf(
+                    x0 + close.x + 2,
+                    y0 + close.y + 4,
+                    close.w - 4,
+                    close.h - 8,
+                    4,
+                );
             }
             icons::draw_in(
                 Icon::Close,
@@ -345,6 +475,33 @@ fn paint(widget: &Widget, state: &State) {
             );
         }
 
+        // The document title, large, with its `ID · Status` line below.
+        if let Some(title) = &state.title {
+            let ty = y0 + m.title_row + m.source_block + m.chip_block + m.path_block;
+            draw::set_draw_color(colour(t.text_strong));
+            draw::set_font(theme::fonts::chrome_bold_font(), m.title_font);
+            draw::draw_text2(
+                title,
+                x0 + PAD,
+                ty,
+                w - PAD * 2,
+                m.title_line,
+                Align::Left | Align::Inside | Align::Clip,
+            );
+            if let Some(line) = &state.status_line {
+                draw::set_draw_color(colour(t.link));
+                draw::set_font(theme::fonts::chrome_font(), STATUS_FONT);
+                draw::draw_text2(
+                    line,
+                    x0 + PAD,
+                    ty + m.title_line - if state.compact { 3 } else { 6 },
+                    w - PAD * 2,
+                    m.status_line,
+                    Align::Left | Align::Inside | Align::Clip,
+                );
+            }
+        }
+
         // The plant-relative path, small and monospaced, wrapping.
         if let Some(path) = &state.path {
             draw::set_draw_color(colour(t.muted));
@@ -352,9 +509,9 @@ fn paint(widget: &Widget, state: &State) {
             draw::draw_text2(
                 path,
                 x0 + PAD,
-                y0 + TITLE_ROW + SOURCE_BLOCK + CHIP_BLOCK,
+                y0 + m.title_row + m.source_block + m.chip_block,
                 w - PAD * 2,
-                PATH_BLOCK,
+                m.path_block,
                 Align::Left | Align::Top | Align::Wrap | Align::Inside | Align::Clip,
             );
         }
@@ -369,10 +526,13 @@ mod tests {
     #[test]
     fn the_buttons_sit_inside_the_title_row_and_do_not_overlap() {
         for width in [320, 445, 900] {
-            let lay = layout(width, false);
+            let lay = layout(width, false, false);
             for rect in [lay.copy, lay.collapse] {
-                assert!(rect.x >= 0 && rect.x + rect.w <= width, "{rect:?} at {width}");
-                assert!(rect.y >= 0 && rect.y + rect.h <= TITLE_ROW);
+                assert!(
+                    rect.x >= 0 && rect.x + rect.w <= width,
+                    "{rect:?} at {width}"
+                );
+                assert!(rect.y >= 0 && rect.y + rect.h <= metrics(false).title_row);
             }
             assert!(lay.copy.x + lay.copy.w <= lay.collapse.x);
             assert!(lay.chip.is_none() && lay.chip_close.is_none());
@@ -381,14 +541,17 @@ mod tests {
 
     #[test]
     fn the_chip_and_its_close_button_exist_only_with_a_document() {
-        let lay = layout(445, true);
+        let lay = layout(445, true, false);
         let chip = lay.chip.expect("chip");
         let close = lay.chip_close.expect("close");
         assert!(close.x >= chip.x && close.x + close.w <= chip.x + chip.w);
         assert_eq!(lay.hit(close.x + 2, close.y + 2), Some(Hit::CloseDocument));
         assert_eq!(lay.hit(chip.x + 2, chip.y + 2), None);
         assert_eq!(lay.hit(lay.copy.x + 1, lay.copy.y + 1), Some(Hit::Copy));
-        assert_eq!(lay.hit(lay.collapse.x + 1, lay.collapse.y + 1), Some(Hit::Collapse));
+        assert_eq!(
+            lay.hit(lay.collapse.x + 1, lay.collapse.y + 1),
+            Some(Hit::Collapse)
+        );
     }
 
     #[test]
@@ -397,5 +560,38 @@ mod tests {
         assert_eq!(state.height(), HEIGHT_EMPTY);
         state.chip = Some("SPEC-0012".into());
         assert_eq!(state.height(), HEIGHT_WITH_DOCUMENT);
+        state.title = Some("Account settings".into());
+        assert_eq!(
+            state.height(),
+            HEIGHT_WITH_DOCUMENT + metrics(false).title_line
+        );
+        state.status_line = Some("SPEC-0012 · Active".into());
+        assert_eq!(
+            state.height(),
+            HEIGHT_WITH_DOCUMENT + metrics(false).title_line + metrics(false).status_line
+        );
+    }
+
+    #[test]
+    fn the_compact_header_is_shorter_and_keeps_its_parts_inside_it() {
+        let full = State {
+            chip: Some("SPEC-0012".into()),
+            title: Some("Account settings".into()),
+            status_line: Some("SPEC-0012 \u{b7} Active".into()),
+            ..State::default()
+        };
+        let compact = State {
+            compact: true,
+            ..full.clone()
+        };
+        assert!(compact.height() < full.height() - 60);
+        for width in [320, 445] {
+            let lay = layout(width, true, true);
+            let chip = lay.chip.expect("chip");
+            let m = metrics(true);
+            assert!(chip.y >= m.title_row + m.source_block);
+            assert!(chip.y + chip.h <= m.title_row + m.source_block + m.chip_block);
+            assert!(lay.copy.y + lay.copy.h <= m.title_row);
+        }
     }
 }

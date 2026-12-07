@@ -3894,7 +3894,8 @@ struct ReaderSurface {
     text: TextBuffer,
     styles: TextBuffer,
 }
-const READER_MONO_SIZE: i32 = 14;
+const READER_MONO_SIZE: i32 = 13;
+const READER_BODY_SIZE: i32 = 15;
 
 #[cfg(feature = "plant-link-check")]
 fn configure_reader_table_width(
@@ -3937,72 +3938,39 @@ fn reader_surface() -> ReaderSurface {
     let text_buffer = TextBuffer::default();
     let style_buffer = TextBuffer::default();
     reader_display.set_buffer(text_buffer.clone());
+    // The interface's own sans font (the same one the chrome uses), one body
+    // size and a heading scale as in the reference's document inspector. The
+    // style letters are the ones `markdown.rs` writes: A body, B section
+    // heading, C code, D muted, E bold, F italic, G link, H..K code variants,
+    // L title, M sub-heading, N field label.
+    let sans = theme::fonts::chrome_font();
+    let sans_bold = theme::fonts::chrome_bold_font();
+    let entry = |color: fltk::enums::Color, font: Font, size: i32| StyleTableEntry { color, font, size };
     reader_display.set_highlight_data(
         style_buffer.clone(),
         vec![
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::Helvetica,
-                size: 16,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::HelveticaBold,
-                size: 20,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::Courier,
-                size: READER_MONO_SIZE,
-            },
-            StyleTableEntry {
-                color: theme::Role::Muted.color(),
-                font: Font::Helvetica,
-                size: 14,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::HelveticaBold,
-                size: 16,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::HelveticaItalic,
-                size: 16,
-            },
-            StyleTableEntry {
-                color: theme::Role::Link.color(),
-                font: Font::Helvetica,
-                size: 16,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::Courier,
-                size: READER_MONO_SIZE,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::CourierBold,
-                size: READER_MONO_SIZE,
-            },
-            StyleTableEntry {
-                color: theme::Role::Link.color(),
-                font: Font::Courier,
-                size: READER_MONO_SIZE,
-            },
-            StyleTableEntry {
-                color: theme::Role::Text.color(),
-                font: Font::CourierItalic,
-                size: READER_MONO_SIZE,
-            },
+            entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
+            entry(theme::Role::Text.color(), sans_bold, 20),
+            entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
+            entry(theme::Role::Muted.color(), sans, 13),
+            entry(theme::Role::Text.color(), sans_bold, READER_BODY_SIZE),
+            entry(theme::Role::Text.color(), Font::HelveticaItalic, READER_BODY_SIZE),
+            entry(theme::Role::Link.color(), sans, READER_BODY_SIZE),
+            entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
+            entry(theme::Role::Text.color(), Font::CourierBold, READER_MONO_SIZE),
+            entry(theme::Role::Link.color(), Font::Courier, READER_MONO_SIZE),
+            entry(theme::Role::Text.color(), Font::CourierItalic, READER_MONO_SIZE),
+            entry(theme::Role::Text.color(), sans_bold, 24),
+            entry(theme::Role::Text.color(), sans_bold, 17),
+            entry(theme::Role::Muted.color(), sans_bold, 13),
         ],
     );
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);
     reader_display.set_color(theme::Role::Reader.color());
     reader_display.set_selection_color(theme::Role::SelectionBackground.color());
     reader_display.set_text_color(theme::Role::Text.color());
-    reader_display.set_text_font(Font::Helvetica);
-    reader_display.set_text_size(16);
+    reader_display.set_text_font(sans);
+    reader_display.set_text_size(READER_BODY_SIZE);
     reader_display.wrap_mode(WrapMode::AtBounds, 0);
     ReaderSurface {
         display: reader_display,
@@ -4040,7 +4008,8 @@ fn show_reader_update(reader: &mut ReaderSurface, update: &link_demo::ReaderUpda
         .as_ref()
         .filter(|styles| styles.len() == safe.len())
         .cloned()
-        .unwrap_or_else(|| "A".repeat(safe.len()));
+        // Raw source (no styles of its own) reads as code: the terminal's face.
+        .unwrap_or_else(|| (if update.source_mode { "C" } else { "A" }).repeat(safe.len()));
     reader.styles.set_text(&styles);
     reader.text.set_text(&safe);
     reader.display.scroll(0, 0);

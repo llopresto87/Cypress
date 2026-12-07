@@ -1795,6 +1795,13 @@ impl LinkDemo {
             preserve_view: false,
         })
     }
+    /// The open document's title and status for the inspector header: display
+    /// text taken from the rendered document, never read from disk again.
+    pub(crate) fn document_summary(&self) -> Option<(Option<&str>, Option<&str>)> {
+        let formatted = &self.source.as_ref()?.formatted;
+        Some((formatted.title.as_deref(), formatted.status.as_deref()))
+    }
+
     pub(crate) fn authored_outline(&self) -> Option<&crate::authored_outline::Outline> {
         if self.active.is_some() || self.pending.is_some() {
             return None;

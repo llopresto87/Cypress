@@ -4,7 +4,7 @@ mod outline;
 mod table;
 
 use crate::document_links::{self, DocumentLink};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -18,6 +18,10 @@ const MAX_LINKS: usize = 4096;
 const MAX_ANCHORS: usize = 4096;
 const MAX_HEADING_BYTES: usize = 4096;
 const MAX_ANCHOR_BYTES: usize = 1024;
+/// Leading YAML metadata read for the document title and status, never rendered.
+const MAX_METADATA_BYTES: usize = 8192;
+/// A title or status shown in the inspector header.
+const MAX_DISPLAY_FIELD_CHARS: usize = 160;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkSpan {
@@ -39,6 +43,11 @@ pub struct Rendered {
     pub focus: Option<i32>,
     pub incomplete: bool,
     pub links: Vec<LinkSpan>,
+    /// The document's title: its frontmatter `title:`, else its first level-one
+    /// heading. Display only; the rendered text is unchanged by it.
+    pub title: Option<String>,
+    /// The frontmatter `status:` word, when it is a plain scalar.
+    pub status: Option<String>,
     pub(crate) outline: crate::authored_outline::Outline,
     anchors: HashMap<String, HeadingAnchor>,
 }
@@ -238,9 +247,17 @@ fn render_with_path(
         focus: None,
         incomplete: false,
         links: Vec::new(),
+        title: None,
+        status: None,
         outline: crate::authored_outline::Outline::default(),
         anchors: HashMap::new(),
     };
+    // Leading YAML frontmatter is not drawn in the formatted view (the Source
+    // view keeps it); only its `title:` and `status:` scalars reach the header.
+    let mut in_metadata = false;
+    let mut metadata = String::new();
+    let mut h1_title: Option<String> = None;
+    let mut first_h1: Option<String> = None;
     let mut stack = vec!['A'];
     let mut destinations = Vec::new();
     let mut heading: Option<Heading> = None;
@@ -265,8 +282,10 @@ fn render_with_path(
                 };
                 if let Some(leaf) = leaf {
                     if range.end > target {
-                        let relative =
-                            if target >= range.start && source.get(range.clone()) == Some(leaf) {
+                        let relative = if in_metadata {
+                            0
+                        } else if target >= range.start && source.get(range.clone()) == Some(leaf)
+                        {
                                 let boundary = leaf.floor_char_boundary(target - range.start);
                                 boundary
                                     + 2 * leaf[..boundary].bytes().filter(|byte| *byte == 0).count()
@@ -289,8 +308,11 @@ fn render_with_path(
         let style = *stack.last().unwrap_or(&'A');
         match event {
             Event::Start(tag) => match tag {
-                Tag::Heading { id, .. } => {
+                Tag::Heading { id, level, .. } => {
                     newline(&mut out, 2);
+                    if level == HeadingLevel::H1 && first_h1.is_none() {
+                        h1_title = Some(String::new());
+                    }
                     if current.is_some() {
                         if out.anchors.len() == MAX_ANCHORS
                             || id.as_ref().is_some_and(|id| id.len() > MAX_ANCHOR_BYTES)
@@ -308,7 +330,13 @@ fn render_with_path(
                             });
                         }
                     }
-                    stack.push('B');
+                    // H1 is the title size, H2 the section size, deeper levels a
+                    // smaller bold; see `reader_surface` for the style table.
+                    stack.push(match level {
+                        HeadingLevel::H1 => 'L',
+                        HeadingLevel::H2 => 'B',
+                        _ => 'M',
+                    });
                 }
                 Tag::Paragraph => {
                     if lists.is_empty() {
@@ -354,7 +382,7 @@ fn render_with_path(
                             "• ".to_owned()
                         };
                         list.marker_width = marker.chars().count();
-                        append(&mut out, &marker, 'C');
+                        append(&mut out, &marker, 'A');
                     }
                 }
                 Tag::Table(alignment) => {
@@ -409,25 +437,29 @@ fn render_with_path(
                     });
                 }
                 Tag::MetadataBlock(_) => {
-                    newline(&mut out, 2);
-                    append(&mut out, "FRONTMATTER\n", 'B');
-                    stack.push('C');
+                    in_metadata = true;
+                    metadata.clear();
                 }
                 _ => {}
             },
             Event::End(tag) => match tag {
                 TagEnd::Heading(_) => {
                     stack.pop();
+                    if let Some(text) = h1_title.take() {
+                        first_h1 = Some(clean_display_field(&text));
+                    }
                     if let Some(heading) = heading.take() {
                         navigation_incomplete |= !heading.index(&mut out.anchors, &mut suffixes);
                     }
                     newline(&mut out, 1);
                 }
-                TagEnd::CodeBlock
-                | TagEnd::BlockQuote(_)
-                | TagEnd::Strong
-                | TagEnd::Emphasis
-                | TagEnd::MetadataBlock(_) => {
+                TagEnd::MetadataBlock(_) => {
+                    in_metadata = false;
+                    let (title, status) = metadata_fields(&metadata);
+                    out.title = title;
+                    out.status = status;
+                }
+                TagEnd::CodeBlock | TagEnd::BlockQuote(_) | TagEnd::Strong | TagEnd::Emphasis => {
                     if stack.len() > 1 {
                         stack.pop();
                     }
@@ -523,9 +555,26 @@ fn render_with_path(
                 _ => {}
             },
             Event::Text(text) => {
+                if in_metadata {
+                    if metadata.len() < MAX_METADATA_BYTES {
+                        metadata.push_str(&text);
+                    }
+                    continue;
+                }
                 if let Some(heading) = &mut heading {
                     heading.push(&text);
                 }
+                if let Some(title) = &mut h1_title {
+                    title.push_str(&text);
+                }
+                // A bold run that opens a block and ends in a colon is a field
+                // label ("Related decision:"): a smaller muted bold.
+                let style = if style == 'E' && text.trim_end().ends_with(':') && at_block_start(&out.text)
+                {
+                    'N'
+                } else {
+                    style
+                };
                 append(&mut out, &text, style);
             }
             Event::Html(text) | Event::InlineHtml(text) => {
@@ -534,6 +583,9 @@ fn render_with_path(
             Event::Code(text) => {
                 if let Some(heading) = &mut heading {
                     heading.push(&text);
+                }
+                if let Some(title) = &mut h1_title {
+                    title.push_str(&text);
                 }
                 append(&mut out, &text, 'C');
             }
@@ -588,8 +640,66 @@ fn render_with_path(
         );
     }
     out.incomplete |= navigation_incomplete;
+    if out.title.is_none() {
+        out.title = first_h1.filter(|title| !title.is_empty());
+    }
     debug_assert_eq!(out.text.len(), out.styles.len());
     Ok(out)
+}
+
+/// Whether the next character starts a block: the start of the text, a line start
+/// (after any list indent) or just after a bullet.
+fn at_block_start(text: &str) -> bool {
+    let trimmed = text.trim_end_matches(' ');
+    trimmed.is_empty() || trimmed.ends_with('\n') || trimmed.ends_with('•')
+}
+
+/// A header field: control characters out, bounded, no leading or trailing space.
+fn clean_display_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(MAX_DISPLAY_FIELD_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// The `title:` and `status:` scalars of leading YAML metadata. Only top-level
+/// plain or quoted single-line values are read; anything structured (a block
+/// scalar, a flow collection, an anchor) is left to the Source view, and the first
+/// occurrence of a key wins. This is display text, never interpreted further.
+fn metadata_fields(metadata: &str) -> (Option<String>, Option<String>) {
+    let (mut title, mut status) = (None, None);
+    for line in metadata.lines() {
+        if line.starts_with(char::is_whitespace) || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let slot = match key.trim() {
+            "title" => &mut title,
+            "status" => &mut status,
+            _ => continue,
+        };
+        if slot.is_some() {
+            continue;
+        }
+        let value = value.trim();
+        let value = match value.as_bytes() {
+            [b'"', .., b'"'] | [b'\'', .., b'\''] if value.len() >= 2 => &value[1..value.len() - 1],
+            _ => value,
+        };
+        if value.is_empty() || value.starts_with(['&', '*', '{', '[', '|', '>', '!', '%', '@', '`']) {
+            continue;
+        }
+        let value = clean_display_field(value);
+        if !value.is_empty() {
+            *slot = Some(value);
+        }
+    }
+    (title, status)
 }
 
 #[cfg(test)]
@@ -609,8 +719,12 @@ mod tests {
         let target = source.find("# SPEC-01").unwrap();
         let rendered = render(source, Some(target), &AtomicBool::new(false)).unwrap();
         assert_eq!(rendered.text.len(), rendered.styles.len());
+        // Leading metadata is not drawn in the formatted view; its status and the
+        // heading reach the header instead.
+        assert!(!rendered.text.contains("FRONTMATTER") && !rendered.text.contains("status: draft"));
+        assert_eq!(rendered.status.as_deref(), Some("draft"));
+        assert_eq!(rendered.title.as_deref(), Some("SPEC-01: Résumé"));
         for expected in [
-            "FRONTMATTER",
             "SPEC-01: Résumé",
             "contract",
             "code",
@@ -625,6 +739,85 @@ mod tests {
         }
         assert!(rendered.text[rendered.focus.unwrap() as usize..].contains("SPEC-01"));
         assert!(!rendered.incomplete);
+    }
+
+    fn rendered(source: &str) -> Rendered {
+        render(source, None, &AtomicBool::new(false)).unwrap()
+    }
+
+    /// The style letters of `needle` as drawn in `r`.
+    fn styles_of<'a>(r: &'a Rendered, needle: &str) -> &'a str {
+        let at = r.text.find(needle).unwrap_or_else(|| panic!("{needle} not drawn"));
+        &r.styles[at..at + needle.len()]
+    }
+
+    #[test]
+    fn frontmatter_is_hidden_and_its_title_and_status_reach_the_header() {
+        let r = rendered(
+            "---\nid: SPEC-0012\ntitle: \"Account settings\"\nstatus: active\n---\n# SPEC-0012: Account settings\n\nBody.\n",
+        );
+        assert!(!r.text.contains("id: SPEC-0012") && !r.text.contains("FRONTMATTER"));
+        // The frontmatter title wins over the heading; status is the plain word.
+        assert_eq!(r.title.as_deref(), Some("Account settings"));
+        assert_eq!(r.status.as_deref(), Some("active"));
+        assert!(r.text.contains("SPEC-0012: Account settings"));
+    }
+
+    #[test]
+    fn without_a_frontmatter_title_the_first_level_one_heading_is_the_title() {
+        let r = rendered("---\nstatus: accepted\n---\n# ADR-0024: Cursor ownership\n\n# A second one\n");
+        assert_eq!(r.title.as_deref(), Some("ADR-0024: Cursor ownership"));
+        assert_eq!(r.status.as_deref(), Some("accepted"));
+        let plain = rendered("Just a paragraph.\n");
+        assert_eq!((plain.title, plain.status), (None, None));
+    }
+
+    #[test]
+    fn only_plain_scalars_are_read_from_metadata() {
+        // A block scalar, a flow collection, an alias and an indented key are left
+        // to the Source view; the first occurrence of a key wins; control
+        // characters are blanked.
+        let r = rendered("---\ntitle: >\n  folded\nstatus: [a, b]\n  title: nested\n---\nText\n");
+        assert_eq!((r.title.clone(), r.status.clone()), (None, None));
+        let r = rendered("---\ntitle: First\ntitle: Second\nstatus: 'in\tprogress'\n---\nText\n");
+        assert_eq!(r.title.as_deref(), Some("First"));
+        assert_eq!(r.status.as_deref(), Some("in progress"));
+        let long = format!("---\ntitle: {}\n---\nText\n", "x".repeat(500));
+        assert_eq!(rendered(&long).title.unwrap().chars().count(), MAX_DISPLAY_FIELD_CHARS);
+    }
+
+    #[test]
+    fn metadata_does_not_move_the_focus_or_swallow_the_body() {
+        let source = "---\nstatus: active\n---\n# Heading\n\nTARGET text\n";
+        let target = source.find("TARGET").unwrap();
+        let r = render(source, Some(target), &AtomicBool::new(false)).unwrap();
+        assert!(r.text[r.focus.unwrap() as usize..].starts_with("TARGET"));
+    }
+
+    #[test]
+    fn heading_levels_have_their_own_styles() {
+        let r = rendered("# Title\n\n## Section\n\n### Minor\n\nbody text\n");
+        assert_eq!(styles_of(&r, "Title"), "LLLLL");
+        assert_eq!(styles_of(&r, "Section"), "BBBBBBB");
+        assert_eq!(styles_of(&r, "Minor"), "MMMMM");
+        assert_eq!(styles_of(&r, "body text"), "AAAAAAAAA");
+    }
+
+    #[test]
+    fn a_bold_run_ending_in_a_colon_that_opens_a_block_is_a_field_label() {
+        let r = rendered("**Related decision:** [ADR-0024](../d.md)\n\nSome **bold** word and **tail:** here\n");
+        assert_eq!(styles_of(&r, "Related decision:"), "NNNNNNNNNNNNNNNNN");
+        // Mid-sentence bold stays ordinary bold, colon or not.
+        assert_eq!(styles_of(&r, "bold"), "EEEE");
+        assert_eq!(styles_of(&r, "tail:"), "EEEEE");
+    }
+
+    #[test]
+    fn list_markers_use_the_body_face_not_the_code_face() {
+        let r = rendered("- first\n- second\n\n1. one\n2. two\n");
+        // The bullet is three bytes, plus the space.
+        assert_eq!(styles_of(&r, "\u{2022} "), "AAAA");
+        assert_eq!(styles_of(&r, "1. "), "AAA");
     }
 
     #[test]

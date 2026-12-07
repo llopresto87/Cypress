@@ -5,6 +5,7 @@ mod doc_header;
 mod find;
 pub(super) mod grip;
 pub(crate) mod outline;
+mod tabs;
 
 use super::{ConsoleId, ProjectId};
 use crate::hit_test::VisibleReferences;
@@ -46,6 +47,13 @@ const USAGE_FIXTURE_RAW: &str =
 const EVIDENCE_FIXTURE_RAW: &str = "{\"id\":\"fixture-001\",\"command\":\"check --fixture\",\"result\":\"fail\",\"by\":\"tester\",\"at\":\"2026-01-02T03:04:05+00:00\",\"inputs\":[\"check.fixture\"],\"env\":\"fixture environment\",\"fresh_for\":900,\"external\":false}\n{malformed fixture line\n";
 const COMPACT_WIDTH: i32 = 1000;
 const PANEL_MARGIN: i32 = 8;
+/// The `Read-only · Plant-relative reference` note under an open document.
+const NOTE_HEIGHT: i32 = 32;
+/// The size of a widget that is present only for its state: FLTK's Flex reads 0
+/// as "flexible".
+const ABSENT: i32 = 1;
+/// The reference picker's Back to console row.
+const BACK_ROW_HEIGHT: i32 = 32;
 pub(super) const SIDE_WIDTH: i32 = 445;
 pub(super) const READ_ONLY_ENV: &str = "CYPRESS_DYNAMIC_READONLY_READER";
 const CHAPTERS: [&str; 4] = ["Context", "Decision", "Consequences", "Verification"];
@@ -98,6 +106,9 @@ pub(super) enum Event {
     #[cfg(feature = "plant-link-check")]
     ReloadImage(u64),
     ToggleSource,
+    /// A click on the view tabs (Rendered, Source, Outline): resolved against the
+    /// reader's current view into its existing toggles.
+    SelectTab(tabs::Tab),
     Find(find::Action, u64),
     SourceMove(SourceMove, SourceWindow),
     SourceGo(String, SourceWindow),
@@ -330,6 +341,24 @@ pub(super) fn plant_reference(token: &str) -> bool {
 pub(super) struct Reader {
     pub(super) panel: Flex,
     doc_header: doc_header::DocHeader,
+    /// The Rendered / Source / Outline strip under the header.
+    tabs: tabs::DocTabs,
+    /// The `Read-only · Plant-relative reference` note at the bottom.
+    doc_note: fltk::widget::Widget,
+    /// The document shows its source, as last applied from the link layer.
+    showing_source: bool,
+    /// The strip's current height (ABSENT without a document).
+    tabs_height: i32,
+    /// The footer note's current height (ABSENT without a document or when compact).
+    note_height: i32,
+    /// The old Source / Back to console row is drawn (only for the reference picker).
+    back_row_shown: bool,
+    /// The text wraps at the reading measure (the panel is wider than it).
+    wrap_capped: bool,
+    /// The open document's title and status, kept from when it was applied: the
+    /// link layer follows the focused plant, but an open document stays bound to
+    /// its own.
+    doc_summary: (Option<String>, Option<String>),
     /// How the open document reached the inspector (terminal click or sidebar).
     origin: binding::Origin,
     /// The live consoles and their numbers, to say whether the source console
@@ -491,6 +520,10 @@ impl Reader {
                 });
             });
         }
+        let doc_tabs = tabs::DocTabs::new();
+        // FLTK's Flex treats a fixed size of 0 as "flexible", so an absent widget
+        // is given one pixel (and hidden), never 0.
+        panel.fixed(&doc_tabs.widget, ABSENT);
         let mut header = Flex::default().row();
         let mut title = Frame::default();
         palette.style_frame(&mut title, theme::Role::Reader, 14);
@@ -510,6 +543,15 @@ impl Reader {
         header.fixed(&outline_button, 75);
         header.fixed(&close, 118);
         header.end();
+        // These three and the title carry state and the Escape shortcut but are
+        // drawn by the tab strip and the document chip now; at one pixel high their
+        // labels would still spill out, so they draw no label and no box.
+        for button in [&mut source, &mut outline_button, &mut close] {
+            button.set_label_type(fltk::enums::LabelType::None);
+            button.set_frame(FrameType::NoBox);
+            button.set_down_frame(FrameType::NoBox);
+        }
+        title.set_label_type(fltk::enums::LabelType::None);
 
         let mut status_row = Flex::default().row();
         let mut status = Frame::default();
@@ -518,10 +560,24 @@ impl Reader {
         status.set_align(Align::Inside | Align::Left | Align::Clip);
         let mut find_button = Button::default().with_label("Find");
         palette.style_button(&mut find_button);
-        status_row.fixed(&find_button, 48);
+        // The search icon on the tab strip replaces this button on screen; it
+        // stays (zero wide) because its visibility is the Find-available state.
+        status_row.fixed(&find_button, ABSENT);
         find_button.set_tooltip("Find text in the current Reader view");
+        find_button.set_label_type(fltk::enums::LabelType::None);
+        find_button.set_frame(FrameType::NoBox);
+        find_button.set_down_frame(FrameType::NoBox);
         find_button.hide();
         let find_revision = Rc::new(Cell::new(0_u64));
+        {
+            let send_tab = send.clone();
+            let tab_find = send.clone();
+            let tab_revision = find_revision.clone();
+            doc_tabs.links.borrow_mut().activate = Box::new(move |hit| match hit {
+                tabs::Hit::Tab(tab) => send_tab(Event::SelectTab(tab)),
+                tabs::Hit::Search => tab_find(Event::Find(find::Action::Toggle, tab_revision.get())),
+            });
+        }
         let toggle_revision = find_revision.clone();
         let toggle_find = send.clone();
         find_button.set_callback(move |_| {
@@ -676,7 +732,10 @@ impl Reader {
             );
             (view, revision)
         };
-        panel.fixed(&header, 32);
+        // The old Source / Outline / Back to console row now lives in the tab strip
+        // and the document chip; it stays (zero high) because its buttons carry the
+        // reader's state and its Escape shortcut.
+        panel.fixed(&header, ABSENT);
         panel.fixed(&status_row, 23);
         panel.fixed(&footer, 32);
         #[cfg(feature = "plant-link-check")]
@@ -718,6 +777,30 @@ impl Reader {
         };
         #[cfg(feature = "plant-link-check")]
         panel.fixed(&history_footer, 32);
+        let mut doc_note = fltk::widget::Widget::default();
+        doc_note.draw(|widget| {
+            use crate::theme::tokens::tokens;
+            let t = tokens();
+            let (x, y, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
+            fltk::draw::push_clip(x, y, w, h);
+            fltk::draw::set_draw_color(theme::color(t.sidebar));
+            fltk::draw::draw_rectf(x, y, w, h);
+            fltk::draw::set_draw_color(theme::color(t.border));
+            fltk::draw::draw_line(x, y, x + w, y);
+            crate::icons::draw_in(crate::icons::Icon::Document, x + 12, y, 24, h, 14, t.muted);
+            fltk::draw::set_draw_color(theme::color(t.muted));
+            fltk::draw::set_font(theme::fonts::chrome_font(), 12);
+            fltk::draw::draw_text2(
+                "Read-only \u{b7} Plant-relative reference",
+                x + 40,
+                y,
+                w - 52,
+                h,
+                Align::Left | Align::Inside | Align::Clip,
+            );
+            fltk::draw::pop_clip();
+        });
+        panel.fixed(&doc_note, ABSENT);
         panel.end();
         panel.hide();
 
@@ -997,6 +1080,14 @@ impl Reader {
         Self {
             panel,
             doc_header,
+            tabs: doc_tabs,
+            doc_note,
+            showing_source: false,
+            tabs_height: -1,
+            note_height: -1,
+            back_row_shown: false,
+            wrap_capped: false,
+            doc_summary: (None, None),
             origin: binding::Origin::default(),
             live_consoles: Vec::new(),
             collapsed: true,
@@ -1317,7 +1408,35 @@ impl Reader {
         }
     }
 
+    /// Per-pass layout fit, called from the main loop (cheap when nothing changed):
+    /// the compact header for a short panel, and the reading measure for a wide one.
+    fn fit_layout(&mut self) {
+        let compact = self.panel.h() < doc_header::COMPACT_BELOW;
+        if self.is_open() && self.doc_header.state.borrow().compact != compact {
+            self.refresh_doc_header();
+        }
+        let scrollbar = self.surface.display.scrollbar_size().max(app::scrollbar_size());
+        let available = self.surface.display.w() - scrollbar - 2 * TEXT_MARGIN;
+        let measure = reading_measure_px();
+        let capped = caps_measure(available, measure);
+        if capped != self.wrap_capped {
+            self.wrap_capped = capped;
+            self.surface.display.wrap_mode(
+                if capped {
+                    fltk::text::WrapMode::AtPixel
+                } else {
+                    fltk::text::WrapMode::AtBounds
+                },
+                if capped { measure } else { 0 },
+            );
+            self.surface.display.redraw();
+        }
+    }
+
     pub(super) fn refresh_heading(&mut self) {
+        if self.panel.visible() {
+            self.fit_layout();
+        }
         let width = self.title.w().saturating_sub(6);
         if !self.panel.visible() || width == self.heading_width {
             return;
@@ -2414,19 +2533,29 @@ impl Reader {
 
     /// Rebuild the header block from the open document's ticket.
     fn refresh_doc_header(&mut self) {
-        // "Source" and "Back to console" only mean something with a document.
+        // "Source" only means something with a document; "Back to console" also
+        // with the reference picker, which has no document and so no chip to close.
         let open = self.open_ticket().is_some();
-        if open != self.close.visible() {
-            if open {
+        let picking = matches!(self.state.page, Page::Picking);
+        self.show_back_row(picking);
+        if (open || picking) != self.close.visible() || open != self.source.visible() {
+            if open || picking {
                 self.close.show();
-                self.source.show();
             } else {
                 self.close.hide();
+            }
+            if open {
+                self.source.show();
+            } else {
                 self.source.hide();
             }
             #[cfg(feature = "plant-link-check")]
             self.document_header.layout();
         }
+        // The title and status come from the rendered document (frontmatter
+        // `title:` / `status:`, else the first heading); without them the file
+        // name, then the heading text, stand in.
+        let summary = self.document_summary();
         let fields = self.open_ticket().map(|ticket| {
             let number = self
                 .live_consoles
@@ -2436,29 +2565,61 @@ impl Reader {
             let plant = self.backend.project_label(ticket.context.project).to_owned();
             let origin = self.origin;
             let path = self.document_path.clone();
+            let file_name = path
+                .as_deref()
+                .and_then(|path| path.rsplit('/').next())
+                .map(str::to_owned);
             let chip = match origin {
                 binding::Origin::Terminal if !self.token.is_empty() => self.token.clone(),
-                _ => path
-                    .as_deref()
-                    .and_then(|path| path.rsplit('/').next())
-                    .unwrap_or("Document")
-                    .to_owned(),
+                _ => file_name.clone().unwrap_or_else(|| "Document".to_owned()),
             };
+            let stem = file_name
+                .as_deref()
+                .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned())
+                .filter(|stem| !stem.is_empty());
+            let title = summary
+                .0
+                .as_deref()
+                // A heading like "ADR-0024: Cursor ownership" repeats the chip and
+                // status line, which already carry the identifier.
+                .map(|title| {
+                    title
+                        .strip_prefix(&format!("{chip}:"))
+                        .map_or(title, str::trim)
+                        .to_owned()
+                })
+                .filter(|title| !title.is_empty())
+                .or(stem)
+                .or_else(|| Some(self.heading.clone()).filter(|heading| !heading.is_empty()));
+            let status_line = summary.1.clone().map(|status| {
+                let mut letters = status.chars();
+                let status: String = letters
+                    .next()
+                    .map(|first| first.to_uppercase().chain(letters).collect())
+                    .unwrap_or_default();
+                format!("{chip} \u{b7} {status}")
+            });
             (
                 binding::source_line(&plant, origin, number),
                 binding::source_caption(origin, number).to_owned(),
                 chip,
                 path,
                 origin == binding::Origin::Terminal && number.is_none(),
+                title,
+                status_line,
             )
         });
+        let compact = self.panel.h() < doc_header::COMPACT_BELOW;
         let resized = self.doc_header.set(|state| match fields {
-            Some((source, caption, chip, path, closed)) => {
+            Some((source, caption, chip, path, closed, title, status_line)) => {
                 state.source = source;
                 state.caption = caption;
                 state.chip = Some(chip);
                 state.path = path;
                 state.console_closed = closed;
+                state.title = title;
+                state.status_line = status_line;
+                state.compact = compact;
             }
             None => {
                 state.source.clear();
@@ -2466,13 +2627,166 @@ impl Reader {
                 state.chip = None;
                 state.path = None;
                 state.console_closed = false;
+                state.title = None;
+                state.status_line = None;
+                state.compact = compact;
             }
         });
+        let open = self.open_ticket().is_some();
+        let mode = self.tab_mode();
+        let paged = self.source_window.get().is_some();
+        let stale = self.is_stale();
+        let (source_enabled, outline_enabled, search_enabled) = (
+            self.source.active() || stale || mode == tabs::Tab::Source,
+            self.outline_button.visible() || self.outline.is_some(),
+            self.find_button.visible(),
+        );
+        self.tabs.set(|state| {
+            state.mode = mode;
+            state.rendered_enabled = !paged;
+            state.source_enabled = source_enabled;
+            state.outline_enabled = outline_enabled;
+            state.search_enabled = search_enabled;
+        });
+        // The strip and the footer note exist only with a document.
+        // The note is the first thing to go in a short panel.
+        let (tabs_height, note_height) = match (open, compact) {
+            (false, _) => (ABSENT, ABSENT),
+            (true, true) => (tabs::HEIGHT, ABSENT),
+            (true, false) => (tabs::HEIGHT, NOTE_HEIGHT),
+        };
+        let mut relayout = resized;
+        if self.tabs_height != tabs_height || self.note_height != note_height {
+            self.tabs_height = tabs_height;
+            self.note_height = note_height;
+            if open {
+                self.tabs.widget.show();
+            } else {
+                self.tabs.widget.hide();
+            }
+            if note_height == NOTE_HEIGHT {
+                self.doc_note.show();
+            } else {
+                self.doc_note.hide();
+            }
+            self.panel.fixed(&self.tabs.widget, tabs_height);
+            self.panel.fixed(&self.doc_note, note_height);
+            self.doc_note.redraw();
+            relayout = true;
+        }
         if resized {
             let height = self.doc_header.state.borrow().height();
             self.panel.fixed(&self.doc_header.widget, height);
+        }
+        if relayout {
             self.panel.layout();
         }
+    }
+
+    /// The old header row (the title and the Back to console button) is drawn only
+    /// for the reference picker. Otherwise its widgets stay, one pixel high and
+    /// label-less, because they carry state and the Escape shortcut; the tab strip
+    /// and the chip's close replace them on screen.
+    fn show_back_row(&mut self, show: bool) {
+        if show == self.back_row_shown {
+            return;
+        }
+        self.back_row_shown = show;
+        let hidden = fltk::enums::LabelType::None;
+        if show {
+            theme::selected().style_button(&mut self.close);
+            self.close.set_label_type(fltk::enums::LabelType::Normal);
+            self.title.set_label_type(fltk::enums::LabelType::Normal);
+        } else {
+            for button in [&mut self.close, &mut self.source, &mut self.outline_button] {
+                button.set_label_type(hidden);
+                button.set_frame(FrameType::NoBox);
+                button.set_down_frame(FrameType::NoBox);
+            }
+            self.title.set_label_type(hidden);
+        }
+        if let Some(header) = self.close.parent() {
+            self.panel.fixed(&header, if show { BACK_ROW_HEIGHT } else { ABSENT });
+        }
+        self.panel.layout();
+    }
+
+    /// The open document's title and status, as kept when it was applied.
+    fn document_summary(&self) -> (Option<String>, Option<String>) {
+        self.doc_summary.clone()
+    }
+
+    fn is_stale(&self) -> bool {
+        #[cfg(feature = "plant-link-check")]
+        {
+            self.stale
+        }
+        #[cfg(not(feature = "plant-link-check"))]
+        {
+            false
+        }
+    }
+
+    /// Which of the three views the reader is showing.
+    fn tab_mode(&self) -> tabs::Tab {
+        if self.outline.is_some() {
+            return tabs::Tab::Outline;
+        }
+        let source = match &self.backend {
+            #[cfg(feature = "plant-link-check")]
+            Backend::ReadOnly(_) => self.showing_source,
+            _ => matches!(self.state.page, Page::Ready { source: true, .. }),
+        };
+        if source {
+            tabs::Tab::Source
+        } else {
+            tabs::Tab::Rendered
+        }
+    }
+
+    /// One step of a tab change: the reader's own event, with the last real focus
+    /// change kept.
+    fn step(&mut self, event: Event, change: &mut FocusChange) {
+        let next = self.handle_document(event);
+        if !matches!(next, FocusChange::Keep) {
+            *change = next;
+        }
+    }
+
+    /// A click on a view tab, mapped onto the reader's existing toggles: the strip
+    /// is a view of the reader's state, not a second state. A stale snapshot
+    /// answers any tab with its refresh, as the Source button did.
+    fn select_tab(&mut self, tab: tabs::Tab) -> FocusChange {
+        use tabs::Tab;
+        let mut change = FocusChange::Keep;
+        if self.is_stale() {
+            return self.handle_document(Event::ToggleSource);
+        }
+        #[cfg(feature = "plant-link-check")]
+        if self.tables_visible.get() {
+            let revision = self.tables_revision.get();
+            self.step(Event::ToggleTables(revision), &mut change);
+        }
+        if self.source_window.get().is_some() && tab == Tab::Rendered {
+            // Paged source has no formatted view.
+            return change;
+        }
+        match (self.tab_mode(), tab) {
+            (Tab::Outline, Tab::Rendered) => {
+                self.step(Event::ToggleOutline, &mut change);
+                if self.tab_mode() == Tab::Source {
+                    self.step(Event::ToggleSource, &mut change);
+                }
+            }
+            (Tab::Outline, Tab::Source)
+            | (Tab::Rendered, Tab::Source)
+            | (Tab::Source, Tab::Rendered) => self.step(Event::ToggleSource, &mut change),
+            (Tab::Rendered, Tab::Outline) | (Tab::Source, Tab::Outline) => {
+                self.step(Event::ToggleOutline, &mut change);
+            }
+            _ => {}
+        }
+        change
     }
 
     pub(super) fn complete_due(&mut self) {
@@ -2595,6 +2909,9 @@ impl Reader {
     }
 
     fn handle_document(&mut self, event: Event) -> FocusChange {
+        if let Event::SelectTab(tab) = &event {
+            return self.select_tab(*tab);
+        }
         #[cfg(feature = "plant-link-check")]
         if self.tables_visible.get() {
             match &event {
@@ -2654,6 +2971,7 @@ impl Reader {
             }
         }
         if matches!(event, Event::Open(_) | Event::FindReferences) {
+            self.doc_summary = (None, None);
             #[cfg(feature = "plant-link-check")]
             self.remember_document();
             self.set_find_available(false);
@@ -2672,6 +2990,7 @@ impl Reader {
             event,
             Event::OpenCatalogRecord(..) | Event::OpenSourceRecord(..)
         ) {
+            self.doc_summary = (None, None);
             self.remember_document();
             self.tables_button.hide();
             self.set_find_available(false);
@@ -2684,6 +3003,8 @@ impl Reader {
             Event::FindReferences => {}
             // Handled before the document-state gates in `handle`.
             Event::Collapse | Event::Expand | Event::CopyPath => {}
+            // Resolved at the top of `handle_document`.
+            Event::SelectTab(_) => {}
             #[cfg(feature = "plant-link-check")]
             Event::ToggleTables(revision) => return self.toggle_tables(revision),
             #[cfg(feature = "plant-link-check")]
@@ -3016,6 +3337,7 @@ impl Reader {
         self.clear_outline();
         self.set_heading("Terminal references".into());
         let Some(picker) = &self.picker else {
+            self.refresh_doc_header();
             return;
         };
         self.status.set_tooltip("");
@@ -3043,9 +3365,12 @@ impl Reader {
         self.surface.display.set_insert_position(position);
         self.surface.display.show_insert_position();
         self.panel.show();
+        // The picker page is open for the header too: it gets its Back to console.
+        self.refresh_doc_header();
     }
 
     fn clear_read(&mut self) {
+        self.doc_summary = (None, None);
         #[cfg(feature = "plant-link-check")]
         self.close_image();
         #[cfg(feature = "plant-link-check")]
@@ -3168,10 +3493,16 @@ impl Reader {
         let document_path = demo
             .current_path()
             .map(|path| path.display().to_string().replace(char::is_control, " "));
+        let doc_summary = demo
+            .document_summary()
+            .map(|(title, status)| (title.map(str::to_owned), status.map(str::to_owned)))
+            .unwrap_or_default();
         self.document_path = document_path;
         if let Some(heading) = heading {
             self.set_heading(heading);
         }
+        self.showing_source = update.source_mode || source_window.is_some();
+        self.doc_summary = doc_summary;
         self.set_source_window(source_window, false);
         if tables_available {
             self.tables_button.show();
@@ -3190,22 +3521,17 @@ impl Reader {
         } else {
             self.source.set_tooltip("");
         }
-        let location = if source_window.is_some() {
-            headline.to_owned()
-        } else {
-            location
-        };
-        let location = if let Some(offset) = self.search_offset {
-            if update.source_available || source_window.is_some() {
-                format!("{location} · Match at byte {offset}")
-            } else {
-                location
+        // The plant and the path are in the header now; the row keeps what the
+        // header does not say (the snapshot state, a search match), and the
+        // tooltip keeps the full location.
+        let compact = match self.search_offset {
+            Some(offset) if update.source_available || source_window.is_some() => {
+                format!("{headline} · Match at byte {offset}")
             }
-        } else {
-            location
+            _ => headline.to_owned(),
         };
         self.status.set_tooltip(&tooltip);
-        self.status.set_label(&location);
+        self.status.set_label(&compact);
         if update.source_available {
             self.source.activate();
         } else {
@@ -3482,6 +3808,23 @@ fn wake_reader() {
     app::awake();
 }
 
+/// FLTK's text margin on each side of the text area.
+const TEXT_MARGIN: i32 = 3;
+/// A comfortable reading line: about this many characters of the body face.
+const READING_COLUMNS: i32 = 80;
+
+/// The pixel width of the reading measure in the body face.
+fn reading_measure_px() -> i32 {
+    fltk::draw::set_font(theme::fonts::chrome_font(), crate::READER_BODY_SIZE);
+    (fltk::draw::measure("n", false).0 * READING_COLUMNS).max(480)
+}
+
+/// Whether the text area is wide enough that lines would run past the reading
+/// measure (with some slack so a slightly wider area does not wrap early).
+fn caps_measure(available: i32, measure: i32) -> bool {
+    available > measure + 48
+}
+
 pub(super) fn fit_heading(heading: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
     if measure(heading) <= width {
         return heading.to_owned();
@@ -3568,6 +3911,14 @@ fn document(project: ProjectId, token: &str, title: &str, source: bool) -> Strin
 mod tests {
     use super::*;
     use crate::pane_layout::{Axis, Layout};
+
+    #[test]
+    fn the_reading_measure_caps_only_a_wide_panel() {
+        assert!(!caps_measure(445, 640));
+        assert!(!caps_measure(680, 640));
+        assert!(caps_measure(1700, 640));
+        assert!(caps_measure(3000, 640));
+    }
 
     #[test]
     fn long_titles_fit_without_splitting_utf8() {
@@ -3799,6 +4150,162 @@ mod tests {
         assert!(reader.doc_header.state.borrow().chip.is_none());
         window.hide();
         eprintln!("reader-binding-ok");
+    }
+
+    /// The Terminal references picker, opened with no document, shows Back to
+    /// console and Escape (the same button) cancels it. Needs a display, so the
+    /// work runs in a child executable.
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn the_reference_picker_keeps_its_back_to_console() {
+        const CHILD: &str = "CYPRESS_READER_PICKER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::reader::tests::the_reference_picker_keeps_its_back_to_console",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the picker child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "picker child failed:\n{log}");
+            assert!(log.contains("reader-picker-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        let mut window = fltk::window::Window::new(0, 0, 900, 900, "reader picker");
+        let mut reader = Reader::new(Backend::Synthetic, false, 320, || {}, |_, _| {});
+        window.end();
+        window.show();
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let context = Context { console: first, project: ProjectId::Alpha, selection_epoch: 1 };
+        reader.sync_sources(&[(first, 1)]);
+        reader.select(Some(context));
+        let back_row = |reader: &Reader| reader.close.parent().map_or(0, |row| row.h());
+
+        // The reported order: a document was open and closed (so the header has
+        // been refreshed with no document), then the picker opens.
+        reader.handle(Event::Open("ADR-034".into()));
+        reader.handle(Event::Close);
+        assert!(!reader.is_open());
+        assert!(!reader.back_row_shown && back_row(&reader) <= ABSENT);
+
+        let change = reader.pick(VisibleReferences {
+            tokens: vec!["ADR-034".into(), "SPEC-0007".into()],
+            incomplete: false,
+        });
+        assert!(matches!(change, FocusChange::Reader));
+        assert!(matches!(reader.state.page, Page::Picking));
+        // Back to console is on screen: visible, labelled, with a real row.
+        assert!(reader.back_row_shown && reader.close.visible());
+        assert_eq!(reader.close.label(), "Back to console");
+        assert_eq!(reader.close.label_type(), fltk::enums::LabelType::Normal);
+        assert!(back_row(&reader) >= 24, "row is {} high", back_row(&reader));
+        // No document: no strip, no chip, no footer note.
+        assert!(!reader.tabs.widget.visible() && reader.doc_header.state.borrow().chip.is_none());
+
+        // Moving the choice re-renders the picker and keeps the control.
+        reader.handle(Event::Choose(1));
+        assert!(reader.back_row_shown && reader.close.visible());
+
+        // The button's own event (Escape arrives as the same `Close`) cancels the
+        // picker and the row goes away again.
+        reader.handle(Event::Close);
+        assert!(reader.picker.is_none() && !matches!(reader.state.page, Page::Picking));
+        assert!(!reader.back_row_shown && back_row(&reader) <= ABSENT);
+        assert_eq!(reader.close.label_type(), fltk::enums::LabelType::None);
+        window.hide();
+        eprintln!("reader-picker-ok");
+    }
+
+    /// The Rendered / Source / Outline strip is a view of the reader's state: a
+    /// click maps onto the reader's own toggles, and the strip follows whatever
+    /// the reader shows. Needs a display, so the work runs in a child executable.
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn the_view_tabs_follow_and_drive_the_reader() {
+        const CHILD: &str = "CYPRESS_READER_TABS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "dynamic_panes::reader::tests::the_view_tabs_follow_and_drive_the_reader",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the tabs child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "tabs child failed:\n{log}");
+            assert!(log.contains("reader-tabs-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        use tabs::Tab;
+        let _app = app::App::default();
+        let mut window = fltk::window::Window::new(0, 0, 900, 900, "reader tabs");
+        let mut reader = Reader::new(Backend::Synthetic, false, 320, || {}, |_, _| {});
+        window.end();
+        window.show();
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let context = Context { console: first, project: ProjectId::Alpha, selection_epoch: 1 };
+        reader.sync_sources(&[(first, 1)]);
+        reader.select(Some(context));
+        let strip = |reader: &Reader| reader.tabs.state.borrow().clone();
+
+        // No document: no strip. A synthetic fixture document finishes after its
+        // fixture delay; make the delay already past.
+        assert_eq!(reader.tabs.widget.h(), reader.tabs.widget.h().min(tabs::HEIGHT));
+        reader.handle(Event::Open(SPEC_REFERENCE.into()));
+        let ticket = reader.open_ticket().expect("ticket");
+        reader.pending = Some((ticket, Instant::now()));
+        reader.complete_due();
+        reader.handle(Event::FocusReader);
+        assert!(matches!(reader.state.page, Page::Ready { .. }));
+        assert_eq!(strip(&reader).mode, Tab::Rendered);
+        assert!(strip(&reader).rendered_enabled && strip(&reader).source_enabled);
+        assert!(reader.tabs.widget.visible());
+
+        // Rendered -> Source -> Rendered through the strip's own event.
+        reader.handle(Event::SelectTab(Tab::Source));
+        assert_eq!(reader.tab_mode(), Tab::Source);
+        assert_eq!(strip(&reader).mode, Tab::Source);
+        // Selecting the tab already showing changes nothing.
+        reader.handle(Event::SelectTab(Tab::Source));
+        assert_eq!(reader.tab_mode(), Tab::Source);
+        reader.handle(Event::SelectTab(Tab::Rendered));
+        assert_eq!(reader.tab_mode(), Tab::Rendered);
+        assert_eq!(strip(&reader).mode, Tab::Rendered);
+
+        // Outline: the fixture has one, so the tab opens it; Rendered closes it.
+        reader.handle(Event::SelectTab(Tab::Outline));
+        assert_eq!(reader.tab_mode(), Tab::Outline);
+        assert!(strip(&reader).outline_enabled);
+        assert_eq!(strip(&reader).mode, Tab::Outline);
+        reader.handle(Event::SelectTab(Tab::Rendered));
+        assert!(reader.outline.is_none());
+        assert_eq!(reader.tab_mode(), Tab::Rendered);
+        // From the outline, Source opens the source (the outline row's source).
+        reader.handle(Event::SelectTab(Tab::Outline));
+        reader.handle(Event::SelectTab(Tab::Source));
+        assert!(reader.outline.is_none());
+        assert_eq!(reader.tab_mode(), Tab::Source);
+
+        // Closing the document removes the strip and the footer note, and the
+        // header keeps no title.
+        reader.handle(Event::Close);
+        assert!(!reader.is_open());
+        assert!(!reader.tabs.widget.visible() && !reader.doc_note.visible());
+        assert!(reader.doc_header.state.borrow().title.is_none());
+        window.hide();
+        eprintln!("reader-tabs-ok");
     }
 
     #[test]
