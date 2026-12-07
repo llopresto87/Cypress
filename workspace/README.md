@@ -17,7 +17,7 @@ workspace\cypress-workspace.cmd        # Windows
 The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded
 SHA-256, and runs it. Committed today: Linux x86_64, Linux aarch64 (Raspberry Pi 4 class), macOS Apple Silicon and macOS Intel (Debian 12 / Ubuntu 24.04
 or newer, Wayland first with X11 fallback; needs the desktop's own pango, cairo,
-wayland-client, xkbcommon and X11 libraries). Not yet committed: Windows; the launcher says so when its binary is missing. The binary
+wayland-client, xkbcommon and X11 libraries). The launcher says so when a platform's binary is missing. Windows x86_64 is committed too: a MinGW-w64 build that links only Windows system DLLs, started, ConPTY self-checked and unit-tested on a Windows runner (not yet used interactively on Windows). The binary
 is unsigned and not notarized. Build from source with the contributor path
 below.
 

@@ -25,7 +25,7 @@ Checked on Linux x86_64 (Arch, Rust 1.100.1): `check` and `test` pass; the
 opt-in PTY tests (`cargo test -- --ignored`) pass except
 `scoped_lookup_against_explicit_plants`, which needs the
 `CYPRESS_READONLY_PLANT_*` variables. Not yet checked on Linux: a launched
-window, packaging, Windows.
+window, packaging.
 
 Known parity gaps outside macOS, none of them a design limit:
 
@@ -42,10 +42,40 @@ Known parity gaps outside macOS, none of them a design limit:
   enforced; Wayland first, X11 fallback) and records its SHA-256. The
   `workspace-native.yml` jobs build Linux aarch64 and (macOS arm64) the same
   way on native runners; their artifacts are downloaded and committed by hand,
-  because CI never pushes. Windows is a port, tracked by a non-gating
-  `cargo check` job. macOS Intel has no job.
+  because CI never pushes. The Windows binary is built by
+  `scripts/windows-build.sh` (see Windows below).
 - Binaries are not bit-reproducible, unsigned and not notarized; the SHA-256
   next to each binary detects corruption, not a hostile commit.
+
+## Windows
+
+`workspace/scripts/windows-build.sh` cross-builds `cypress-workspace.exe` and a
+unit-test executable for `x86_64-pc-windows-gnu` inside Debian 12 with
+MinGW-w64 (posix threads), so no Windows toolchain or Visual Studio is needed
+and the MSVC build of FLTK 1.5.23 (a `copysign` redefinition) is avoided. The
+executable imports only Windows system DLLs. `--publish` writes it and its
+SHA-256 to `bin/windows-x86_64/`, which `cypress-workspace.cmd` verifies.
+The `windows-run` CI job downloads both executables to a Windows runner and runs
+`--help`, the ConPTY `--self-check` and the unit tests (292 passed, 22 ignored
+on the first full run).
+
+How it differs from Unix, all by design of the port rather than missing checks:
+
+- Consoles run on ConPTY through blocking reader and writer threads. There is
+  no hangup signal: stopping closes the pseudoconsole, then kills the process.
+- A registered console starts directly in the project folder after its identity
+  is re-checked; there is no descriptor-passing launch helper.
+- Plant files are read by emulating descriptor-relative opens: a child is
+  opened by its parent handle's final path and must land directly inside it,
+  and links and junctions are refused. The gap between resolving the parent and
+  opening the child is not closed the way a Unix descriptor-relative open
+  closes it.
+- Preferences live in `%LOCALAPPDATA%\cypress-workspace`, locked by a file
+  inside it. Windows has no mode bits, so the check that the folder is private
+  and user-owned is not made; the folder inherits its parent's ACL.
+- Not on Windows yet: the live project file watcher, the accessibility adapter,
+  window-active detection and screen capture permission handling. The
+  Windows binary is unsigned.
 
 ## What the helper does (macOS)
 
