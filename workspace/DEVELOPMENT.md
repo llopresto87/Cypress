@@ -497,7 +497,12 @@ chunks and bytes per second, redraw requests per second and chunks per paint
 the next paint that shows it, time to the first paint, and from `/proc` on
 Linux: app CPU (total, UI thread, other threads), RSS, peak RSS, PSS, context
 switches per second, CPU temperature and clock. The hooks test one relaxed
-atomic and do nothing without `--bench`.
+atomic and do nothing without `--bench`. Every run ends with a check of row
+repaint in the real window: owed rows are brought up to date, the window is
+captured, every pane is repainted in full and captured again, and
+`repaint_mismatch_px` counts the pixels that differ (it must be 0). The child's
+latency probe is echoed as a visible character, as a typed key is, because an
+invisible change no longer repaints anything.
 
 Budgets are the file `workspace/scripts/stress/budgets.json`:
 `{"<target>": {"<scenario>@<panes>": {"<metric>_max": n, "<metric>_min": n}}}`
@@ -506,14 +511,16 @@ exceeds one, which is the regression gate. The rows are generated, not typed:
 `workspace/scripts/stress/make_budgets.py` takes the medians that `run.py
 --save-baseline` wrote (3 runs, 10 s, 1920x1080) and adds the margins listed in
 its header (draw p95 x1.5, peak RSS x1.35, latency p95 x1.6, flood throughput
-x0.6; CPU only below saturation, because a flood always fills one core). They
+x0.6; CPU only below saturation, because a flood always fills one core;
+`repaint_mismatch_px` 0). They
 bound regressions from the measured state, not the goal. Add a target row for
 another machine by measuring it first and running the script with `--merge`.
 
 `workspace/scripts/stress/run.py` (Python 3 standard library) runs the matrix,
 starts a headless `labwc` or `Xvfb` when no display is set, samples the app and
 the board once a second into a CSV per run (app CPU per thread, RSS/HWM/PSS,
-system CPU, MemAvailable, swap, context switches, temperature, clock), and
+system CPU, MemAvailable, swap, context switches, temperature, clock, minor
+page faults), and
 prints a table of medians over `--runs` with the change against a saved
 baseline:
 
@@ -533,9 +540,73 @@ part of the gating CI: add it as a manual `workflow_dispatch` job on a native
 arm64 runner if wanted, since CI hardware varies too much for absolute budgets.
 
 `CYPRESS_DYNAMIC_FAST_PAINT_FIXTURE=1 cypress-workspace --dynamic-layout` runs
-the offscreen pixel-identity fixture of the row-buffer painter: 15 cases are
-painted by both painters and compared byte for byte.
-`CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time.
+the offscreen pixel-identity fixtures. The row-buffer painter's: 15 cases are
+painted by both painters and compared byte for byte. Row repaint's: 12 cases
+(cursor move, single cell, progress bar step, cursor blink, link hover on and
+off, selection extend and shrink, a change inside a wrapped reference; and
+output that scrolls, a resize and a viewport scroll, which must repaint in
+full) paint a state in full, change it as the app does, repaint only the rows
+the pane asks for under a clip of exactly those rows, and compare the result
+with a fresh full paint byte for byte.
+
+How a pane paints (`render_fast.rs`, `grid_damage.rs`, `redraw_gate.rs`):
+rows are composed in `0x00RRGGBB` words and handed to the toolkit's own Cairo
+context a run of rows at a time, with no `draw_image` (which allocates two
+image-sized buffers and converts every pixel per call). Each pane keeps a
+signature of every viewport row as last painted (cells, selection, cursor);
+output, a selection change, a blink or a hover damages only the rows that
+differ, with FLTK's region damage, and the draw repaints only those rows and
+not the header, so a Wayland commit copies and damages only them. A scroll,
+the alternate screen, a resize or a colour change repaints the pane. Output
+repaints of a pane are held to at least 16 ms apart, or one and a half times
+what its paints cost when that is longer (at most 100 ms), which keeps a slow
+full-screen program below the compositor's frame rate (on Wayland a frame drawn
+while the last is still pending is committed as a whole-window copy).
+`CYPRESS_WORKSPACE_FULL_REPAINT=1` turns row repaint off;
+`CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time (and
+full repaint with it).
+
+Measured on a Raspberry Pi 4 (aarch64, 1920x1080 virtual output of a headless
+`labwc` with the pixman renderer, median of 3 runs of 10 s; the governor could
+not be pinned without root and stayed on `ondemand`, which ran at 1.8 GHz in
+92 % of the once-a-second samples and lower only in idle ones; at most 38 °C),
+before (the benchmark's own timer fix applied, nothing else) and after:
+
+| scenario@panes | paint/s before → after | draw p95 ms before → after | CPU % before → after | RSS peak MB before → after | parsed KB/s before → after | latency p95 ms before → after |
+| --- | --- | --- | --- | --- | --- | --- |
+| mixed@1 | 14.9 → 15 | 13.53 → 9.62 | 34.69 → 8.5 | 43.98 → 45.01 | 36 → 36 | 41.9 → 12.37 |
+| mixed@4 | 46.89 → 47.68 | 7.6 → 3.6 | 51.62 → 20.1 | 46.3 → 47.26 | 145 → 145 | 38.97 → 12.75 |
+| mixed@8 | 88.84 → 90.6 | 4.72 → 1.83 | 68.45 → 29.99 | 46.88 → 47.88 | 281 → 289 | 50.42 → 12.15 |
+| alt-redraw@1 | 16.3 → 32.75 | 51.39 → 23.09 | 100.88 → 83.36 | 45.62 → 46.51 | 946 → 954 | 183.75 → 48.46 |
+| alt-redraw@4 | 57.74 → 125.14 | 11.23 → 7.07 | 100.98 → 94.16 | 46.24 → 47.16 | 838 → 837 | 69.3 → 23.14 |
+| alt-redraw@8 | 88.5 → 242.35 | 5.5 → 3.89 | 101.39 → 92.08 | 43.97 → 45.18 | 897 → 898 | 90.28 → 11.83 |
+| flood-sgr@1 | 21.85 → 33.96 | 35.85 → 13.5 | 101 → 104.92 | 48.18 → 49.09 | 1032 → 4900 | 139.06 → 55.21 |
+| flood-sgr@4 | 55.72 → 86.5 | 10.16 → 3.81 | 104.55 → 107.75 | 48.87 → 49.79 | 3598 → 5648 | 216.25 → 125.26 |
+| flood-sgr@8 | 77.9 → 103.1 | 5.14 → 2.9 | 106.83 → 104.99 | 46.66 → 47.75 | 5094 → 6715 | 283.3 → 235.35 |
+| scroll@1 | 28.08 → 48.42 | 24.81 → 8.98 | 102.34 → 104.34 | 48.13 → 48.98 | 1610 → 2950 | 0 → 0 |
+| scroll@4 | 84.46 → 124.84 | 7.04 → 2.73 | 102.72 → 103.95 | 48.78 → 49.63 | 1340 → 2083 | 0 → 0 |
+| scroll@8 | 143.85 → 223.93 | 4.2 → 1.52 | 101.89 → 103.35 | 46.77 → 47.83 | 1161 → 1856 | 0 → 0 |
+| links@1 | 27.73 → 44.09 | 24.42 → 8.49 | 102.84 → 105.99 | 48.38 → 49.34 | 1814 → 4609 | 108.24 → 61.26 |
+| links@4 | 64.69 → 83.76 | 6.03 → 2.45 | 108.13 → 111.2 | 49.16 → 50.15 | 4251 → 5482 | 183.51 → 129.89 |
+| links@8 | 80.01 → 92.91 | 3.89 → 1.65 | 109.71 → 105.59 | 47.14 → 48.23 | 5300 → 6305 | 280.11 → 257.02 |
+| resize@1 | 25.86 → 42.14 | 37.05 → 13.84 | 101.44 → 104.54 | 59.03 → 60.47 | 1338 → 4595 | 0 → 0 |
+| resize@4 | 61.99 → 86.05 | 10.51 → 3.83 | 103.48 → 104.22 | 78.8 → 79.9 | 3007 → 4647 | 0 → 0 |
+| resize@8 | 98.74 → 127.59 | 5.42 → 1.79 | 103.63 → 104.74 | 74.48 → 77.73 | 4141 → 6083 | 0 → 0 |
+| idle@1 | 0 → 0 | 0 → 0 | 0 → 0 | 42.98 → 44.14 | 0 → 0 | 0 → 0 |
+| idle@4 | 0 → 0 | 0 → 0 | 0 → 0.1 | 43.59 → 44.74 | 0 → 0 | 0 → 0 |
+| idle@8 | 0 → 0 | 0 → 0 | 0 → 0.1 | 43.73 → 44.8 | 0 → 0 | 0 → 0 |
+
+The painting floor of a full-screen colour program at one pane is about 21 ms
+per frame on the Pi (glyph blending and cell backgrounds for every cell, each
+frame changes every cell), so it shows its 30 frames a second at about 84 % of
+a core; a flood still fills one core by design, with more of it spent parsing.
+Under X11 (a private Xvfb on the development host) the row painter's page-fault
+storm came from cairo-xlib creating a shared-memory segment per uploaded row;
+painting a run of rows per call ended it (mixed: 4200 to a few faults a
+second, alt-redraw: about 59000 to a few dozen). The `pi4-1080p` budget rows
+for 1, 4 and 8 panes of these seven scenarios were regenerated from the "after"
+medians; the other rows predate the benchmark timer fix and are looser than
+they need be until they are measured again.
 
 ## Native workspace CI
 

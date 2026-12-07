@@ -15,6 +15,8 @@ regression and not on noise:
   app_cpu_pct_max     measured * 1.3 + 3                (only below saturation:
                       a flood always saturates a core, so CPU is not a budget
                       there, throughput and draw time are)
+  repaint_mismatch_px_max 0                           (when measured: a row
+                      repaint left a pixel unlike a full repaint)
   idle: app_cpu_pct_max 1, ctx_switches_per_s_max 2     (event-driven at rest)
 """
 import argparse, json, sys
@@ -28,6 +30,8 @@ def row(r):
     if r.get("draw_p95_ms"):
         out["draw_p95_ms_max"] = round(r["draw_p95_ms"] * 1.5 + 1, 1)
     out["rss_peak_mb_max"] = round(r["rss_peak_mb"] * 1.35 + 4, 1)
+    if r.get("repaint_mismatch_px") is not None:
+        out["repaint_mismatch_px_max"] = 0
     if r.get("latency_p95_ms"):
         out["latency_p95_ms_max"] = round(r["latency_p95_ms"] * 1.6 + 10, 1)
     if r.get("app_cpu_pct", 0) < 90:
