@@ -123,6 +123,17 @@ read-only instruction in every prompt typed into an agent program; the owner's
 real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
+Status at 2026-12-07 (late): the six Opus conformance reviews, two UI fix passes
+   (about 60% then more of the findings), the library research (library-corpus
+   language/rust, crates/*, platform/*) and the Pi 4 performance pass (partial
+   repaint by row signatures, Cairo row blits, throttle; Pi numbers in
+   DEVELOPMENT.md) are done and pushed. Still open from the reviews: inspector
+   body leading, Tables as a tab icon, doc title/ID styling, missing-reference
+   state, search-result rows and the outlined Search-in dropdown, Resume Reader
+   move, sidebar list buttons cut at the right edge, wrapped names still ending
+   in an ellipsis, list page size from height (needs a page-size parameter),
+   launcher height, harness chip and pinned mark. Pi: blit scroll, glyph tile
+   cache, Wayland pixel-identity check, budgets for 2/6/16 panes.
 000. Owner instruction: one Sonnet agent fixes the findings of the six conformance
    reviewers (single writer for the UI files, running beside the Pi performance
    Opus agent, which owns the painter and render files).
