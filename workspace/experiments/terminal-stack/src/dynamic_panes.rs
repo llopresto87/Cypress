@@ -1165,14 +1165,16 @@ fn fit_window_content(
     side_border: i32,
     title_bar: i32,
 ) -> Bounds {
-    let fit_axis = |position, size: i32, start, available: i32, before, after, minimum| {
+    let fit_axis = |position: i32, size: i32, start: i32, available: i32, before: i32, after: i32, minimum: i32| {
         // Keep the content and its decorations in the work area when the
         // display can accommodate the workspace's minimum usable size.
         let first = start + before;
         let capacity = available - before - after;
         let extent = size.min(capacity).max(minimum);
-        let last = first + (capacity - extent).max(0);
-        (i32::clamp(position, first, last), extent)
+        let last = first.saturating_add((capacity - extent).max(0));
+        // `clamp` panics when min > max; saturating arithmetic or a bogus work
+        // area must never invert the range.
+        (position.max(first).min(last.max(first)), extent)
     };
     let (x, w) = fit_axis(
         origin.0,
@@ -1195,9 +1197,17 @@ fn fit_window_content(
     Bounds { x, y, w, h }
 }
 
+/// Whether a reported screen work area can be trusted. A compositor with no
+/// output (a headless Wayland session) makes FLTK report an empty or absurd
+/// rectangle (for example a position of `i32::MAX`); using it panicked at start.
+fn work_area_is_plausible(x: i32, y: i32, w: i32, h: i32) -> bool {
+    const LIMIT: i32 = 1 << 20;
+    w > 0 && h > 0 && w <= LIMIT && h <= LIMIT && x.abs() <= LIMIT && y.abs() <= LIMIT
+}
+
 fn fit_window(window: &mut Window, requested: (i32, i32)) -> (i32, i32) {
     let (x, y, w, h) = app::screen_work_area(window.screen_num());
-    if w <= 0 || h <= 0 {
+    if !work_area_is_plausible(x, y, w, h) {
         window.set_size(requested.0, requested.1);
         return requested;
     }
@@ -7321,6 +7331,28 @@ pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_screenless_compositor_never_panics_the_window_fit() {
+        // A headless Wayland session reports a bogus work area (position
+        // i32::MAX); it must be ignored instead of inverting a clamp range.
+        assert!(!super::work_area_is_plausible(i32::MAX, i32::MAX, 0, 0));
+        assert!(!super::work_area_is_plausible(i32::MAX, 0, 1280, 720));
+        assert!(!super::work_area_is_plausible(0, 0, 0, 720));
+        assert!(!super::work_area_is_plausible(0, 0, -1442, 720));
+        assert!(super::work_area_is_plausible(0, 0, 1280, 720));
+        assert!(super::work_area_is_plausible(-1920, 0, 1920, 1080));
+        // Even with a bogus rectangle the fit must not panic and must keep the
+        // requested size.
+        let fitted = super::fit_window_content(
+            (0, 0),
+            (1440, 900),
+            super::Bounds { x: i32::MAX, y: i32::MAX, w: 1280, h: 720 },
+            0,
+            0,
+        );
+        assert_eq!((fitted.w, fitted.h), (1440, 900).min((1280, 720)).max((730, 400)));
+    }
+
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
