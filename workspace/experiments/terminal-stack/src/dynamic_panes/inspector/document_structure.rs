@@ -84,6 +84,20 @@ fn project<'a>(text: &'a str, cancel: &AtomicBool) -> io::Result<(Vec<Entry<'a>>
     Ok((entries, false))
 }
 
+/// What an outline row says: a heading is its text indented by its level; any
+/// other entry names its kind first. Where the entry sits in the file is the row's
+/// tooltip, not part of the line.
+fn outline_caption(kind: &str, shown: &str) -> String {
+    if kind != "Heading" {
+        return format!("{kind} · {shown}");
+    }
+    let marks = shown.chars().take_while(|ch| *ch == '#').count();
+    let text = shown[marks..].trim();
+    let text = if text.is_empty() { shown } else { text };
+    // Two spaces per level below the first keep the nesting visible.
+    format!("{}{}", "  ".repeat(marks.saturating_sub(1).min(5)), text)
+}
+
 fn preview(line: &str) -> String {
     let end = line.floor_char_boundary((PREVIEW_BYTES - '…'.len_utf8()).min(line.len()));
     let mut text: String = line[..end]
@@ -127,7 +141,7 @@ pub(super) fn load(
         source_prefix::active(cancel)?;
         let line = entry.raw.split(['\r', '\n']).next().unwrap_or_default();
         let shown = preview(line);
-        let caption = format!("{} · {} · Byte {}", entry.kind, shown, entry.offset);
+        let caption = outline_caption(entry.kind, &shown);
         let mut row = Row::graph(path.clone(), caption, Some(*version));
         row.offset = Some(entry.offset as u64);
         row.record_metadata = Some(if entry.raw[line.len()..].trim().is_empty() {
@@ -173,6 +187,20 @@ mod tests {
             assert_eq!(entry.offset, SOURCE.find(literal).unwrap());
             assert!(entry.raw.starts_with(literal));
         }
+    }
+
+    #[test]
+    fn outline_rows_show_the_heading_text_indented_by_level() {
+        assert_eq!(outline_caption("Heading", "# Data contract"), "Data contract");
+        assert_eq!(outline_caption("Heading", "## Fields"), "  Fields");
+        assert_eq!(outline_caption("Heading", "#### Deep"), "      Deep");
+        assert_eq!(outline_caption("Heading", "Setext title"), "Setext title");
+        assert_eq!(
+            outline_caption("Table row", "| a | b |"),
+            "Table row · | a | b |"
+        );
+        // The byte offset is not in the line.
+        assert!(!outline_caption("Heading", "## Fields").contains("Byte"));
     }
 
     #[test]

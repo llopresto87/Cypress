@@ -585,6 +585,8 @@ pub(super) struct Inspector {
     name_column: i32,
     /// How the record rows are laid out now (see `RowSpacers`).
     row_spacers: RowSpacers,
+    /// The height of each record row, for the list's hover and selection marks.
+    row_heights: Rc<RefCell<Vec<i32>>>,
     page_row: Flex,
     page_caption: Frame,
     search_hint: Rc<RefCell<String>>,
@@ -931,6 +933,33 @@ impl Inspector {
         let record_tooltips = Rc::new(RefCell::new(Vec::new()));
         let mut records = HoldBrowser::default();
         palette.style_list(&mut records);
+        records.set_frame(theme::LIST_FRAME);
+        let row_heights: Rc<RefCell<Vec<i32>>> = Rc::new(RefCell::new(Vec::new()));
+        let hover_line = Rc::new(Cell::new(0_i32));
+        {
+            // The box is drawn before the rows: tell it where the hovered and the
+            // selected row are, and give the rows their fill colour.
+            let heights = row_heights.clone();
+            let hover = hover_line.clone();
+            records.super_draw_first(false);
+            records.draw(move |list| {
+                let t = crate::theme::tokens();
+                list.set_selection_color(theme::color(t.row_selected));
+                let heights = heights.borrow();
+                let span = |line: i32| {
+                    let index = usize::try_from(line - 1).ok()?;
+                    let height = *heights.get(index)?;
+                    let top: i32 = heights[..index].iter().sum::<i32>() - list.position();
+                    Some((top, height))
+                };
+                let selected = span(list.value());
+                let hovered = span(hover.get()).filter(|_| hover.get() != list.value());
+                theme::set_list_marks(theme::ListMarks {
+                    hover: hovered,
+                    selected,
+                });
+            });
+        }
         records.set_format_char('\u{1}');
         records.set_text_size(13);
         records.hide();
@@ -939,6 +968,7 @@ impl Inspector {
         let tooltip_rows = record_tooltips.clone();
         records.set_trigger(CallbackTrigger::Changed | CallbackTrigger::EnterKey);
         records.set_callback(move |list| {
+            list.redraw();
             set_record_tooltip(list, &tooltip_rows.borrow());
             // Changed may also fire on press and arrow navigation. Only the
             // double-click callback on release opens a pointer-selected row.
@@ -956,9 +986,37 @@ impl Inspector {
         let open_record = send.clone();
         let record_presentation = catalog_presentation.clone();
         let watch_records = watch_focus.clone();
+        let hover_heights = row_heights.clone();
+        let hover_state = hover_line.clone();
         records.handle(move |list, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 watch_records();
+            }
+            // Row hover: the line under the pointer, from the rows' own heights.
+            if matches!(
+                event,
+                NativeEvent::Enter | NativeEvent::Move | NativeEvent::Leave | NativeEvent::MouseWheel
+            ) {
+                let line = if event == NativeEvent::Leave
+                    || event == NativeEvent::MouseWheel
+                    || app::event_x() >= list.x() + list.w() - app::scrollbar_size()
+                {
+                    0
+                } else {
+                    let mut at = app::event_y() - list.y() + list.position();
+                    let mut found = 0;
+                    for (index, height) in hover_heights.borrow().iter().enumerate() {
+                        if at < *height {
+                            found = index as i32 + 1;
+                            break;
+                        }
+                        at -= height;
+                    }
+                    found
+                };
+                if hover_state.replace(line) != line {
+                    list.redraw();
+                }
             }
             if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
                 open_record(Event::Close);
@@ -1100,6 +1158,7 @@ impl Inspector {
             record_buttons,
             name_column: 0,
             row_spacers: RowSpacers::default(),
+            row_heights,
             page_row,
             page_caption,
             search_hint,
@@ -2721,7 +2780,17 @@ impl Inspector {
             self.search_scope_controls.hide();
         }
         if self.state.embedded {
-            let caption = section.map_or("", list_caption);
+            let outline = matches!(
+                section,
+                Some(
+                    Section::Api | Section::Architecture | Section::Data | Section::Evaluations
+                )
+            ) && self.catalog.visible().iter().any(|row| row.offset.is_some());
+            let caption = if outline {
+                "OUTLINE"
+            } else {
+                section.map_or("", list_caption)
+            };
             self.title.set_label(caption);
         }
         let graph_filtering =
@@ -3205,15 +3274,19 @@ impl Inspector {
         }
         self.row_spacers.width = self.panel.w();
         self.row_spacers.extra = 0;
+        let mut heights = Vec::with_capacity(lines.len());
         for (index, line) in lines.iter().enumerate() {
             self.records.add(line);
             let wrapped = line.contains('\n');
+            // FLTK's row height: the text's, or its icon's plus 2 (see `RowSpacers`).
+            heights.push(if wrapped { 2 * line_height + 2 } else { line_height });
             if wrapped {
                 self.row_spacers.extra += line_height + 2;
             }
             let spacer = self.row_spacers.image(line_height, wrapped);
             self.records.set_icon(index as i32 + 1, Some(spacer));
         }
+        *self.row_heights.borrow_mut() = heights;
     }
 
     /// The panel changed width (the sidebar's edge was dragged): fit the rows
@@ -3470,15 +3543,16 @@ impl Inspector {
             .as_ref()
             .map_or("Next", document_pages::Pages::next_label);
         self.next_page.set_label(next_label);
-        let position = if self.document_pages.is_some() {
-            None
-        } else {
-            self.catalog.page_position()
+        let caption = match &self.document_pages {
+            Some(pages) => pages
+                .page_number()
+                .map_or_else(String::new, |page| format!("Page {page}")),
+            None => self
+                .catalog
+                .page_position()
+                .map_or_else(String::new, |(page, pages)| format!("Page {page} of {pages}")),
         };
-        self.page_caption
-            .set_label(&position.map_or_else(String::new, |(page, pages)| {
-                format!("Page {page} of {pages}")
-            }));
+        self.page_caption.set_label(&caption);
         if previous {
             self.previous_page.activate();
         } else {
@@ -4720,16 +4794,26 @@ fn record_tooltip(row: &catalog::Row) -> String {
     if let (Some(label), Some(status)) = (label, &row.plan_status) {
         return format!("{label}\nAuthored Status · {status}\n{path}");
     }
-    match (label, path.is_empty()) {
+    // An outline row shows its heading text; where it is in the file goes here.
+    let place = row
+        .offset
+        .filter(|_| label.is_some_and(|label| !label.contains("Byte ")))
+        .map(|offset| format!("Byte {offset}"));
+    let text = match (label, path.is_empty()) {
         (Some(label), true) => label.clone(),
         (Some(label), false) => format!("{label}\n{path}"),
         (None, _) => path,
+    };
+    match place {
+        Some(place) => format!("{text}\n{place}"),
+        None => text,
     }
 }
 
 fn select_record_line(browser: &mut HoldBrowser, line: i32, tooltips: &[String]) {
     browser.select(line);
     browser.make_visible(line);
+    browser.redraw();
     set_record_tooltip(browser, tooltips);
 }
 
@@ -4818,7 +4902,7 @@ fn paint_field(field: &mut Flex, input: &Input, hint: &str) {
     field.draw_children();
     if empty {
         draw::set_font(theme::UI_FONT, 12);
-        draw::set_draw_color(theme::color(t.faint));
+        draw::set_draw_color(theme::color(t.muted));
         draw::draw_text2(
             hint,
             x + FIELD_LEFT + 3,

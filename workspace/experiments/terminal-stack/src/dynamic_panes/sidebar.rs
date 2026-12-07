@@ -1342,9 +1342,13 @@ fn paint(widget: &Widget, state: &State) {
         (layout.root_label, layout.root_path, state.plant.as_ref())
     {
         spaced_label("PLANT ROOT", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
-        draw::set_font(theme::fonts::chrome_font(), 12);
+        // The root is a path: the terminal's monospace face, as the reference sets it.
         let room = path.w;
-        let shown = ellipsise_middle(&plant.root, &|text| chrome_measure(text, 12, false) <= room);
+        let shown = ellipsise_middle(&plant.root, &|text| {
+            draw::set_font(fltk::enums::Font::Courier, 11);
+            draw::measure(text, false).0 <= room
+        });
+        draw::set_font(fltk::enums::Font::Courier, 11);
         draw::set_draw_color(colour(t.muted));
         draw::draw_text2(
             &shown,

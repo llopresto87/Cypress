@@ -78,6 +78,15 @@ impl Pages {
         )
     }
 
+    /// The number of the page shown (the scan is streamed, so there is no total).
+    pub(super) fn page_number(&self) -> Option<usize> {
+        matches!(self.phase, Phase::Ready { .. }).then(|| {
+            self.first_number
+                .saturating_add(self.selected)
+                .saturating_add(1)
+        })
+    }
+
     pub(super) fn next_label(&self) -> &'static str {
         if self.retained.get(self.selected).is_some_and(Vec::is_empty) {
             "Continue"

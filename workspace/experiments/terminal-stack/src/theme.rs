@@ -563,6 +563,51 @@ fn install_frames() {
     app::set_frame_type_cb(FrameType::ThinDownBox, field, 1, 1, 2, 2);
     app::set_frame_type_cb(FrameType::BorderBox, tip, 1, 1, 2, 2);
     app::set_frame_type_cb(THUMB_FRAME, draw_thumb, 0, 0, 0, 0);
+    // The record list: the 3 px left strip is the selection bar's, the rows start
+    // after it, the hovered and the selected row are painted by the box.
+    app::set_frame_type_cb(LIST_FRAME, draw_list_box, LIST_BAR, 0, LIST_BAR, 0);
+}
+
+/// The frame type of a record list (see `draw_list_box`). FLTK's browser draws
+/// its box before its rows, so the hover fill goes under the text and the bar sits
+/// in the strip the frame's inset keeps free.
+pub(crate) const LIST_FRAME: FrameType = FrameType::EngravedBox;
+/// The width of the selection bar, and of the strip the list's rows keep clear.
+pub(crate) const LIST_BAR: i32 = 3;
+
+/// Where the hovered and the selected rows are, as (top, height) from the top of
+/// the list, set by the list just before it draws.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ListMarks {
+    pub(crate) hover: Option<(i32, i32)>,
+    pub(crate) selected: Option<(i32, i32)>,
+}
+
+thread_local! {
+    static LIST_MARKS: std::cell::Cell<ListMarks> = const { std::cell::Cell::new(ListMarks { hover: None, selected: None }) };
+}
+
+pub(crate) fn set_list_marks(marks: ListMarks) {
+    LIST_MARKS.with(|cell| cell.set(marks));
+}
+
+fn draw_list_box(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
+    let t = tokens::tokens();
+    draw::set_draw_color(color(t.sidebar));
+    draw::draw_rectf(x, y, w, h);
+    let marks = LIST_MARKS.with(|cell| cell.get());
+    draw::push_clip(x, y, w, h);
+    if let Some((top, height)) = marks.hover {
+        draw::set_draw_color(color(t.pane_header));
+        draw::draw_rectf(x + LIST_BAR, y + top, w - LIST_BAR, height);
+    }
+    if let Some((top, height)) = marks.selected {
+        draw::set_draw_color(color(t.row_selected));
+        draw::draw_rectf(x, y + top, w, height);
+        draw::set_draw_color(color(t.accent_bright));
+        draw::draw_rectf(x, y + top, LIST_BAR, height);
+    }
+    draw::pop_clip();
 }
 
 /// A scroll bar that follows the interface: a thin rounded thumb in the scrollbar
