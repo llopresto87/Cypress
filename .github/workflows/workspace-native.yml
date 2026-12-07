@@ -1,6 +1,9 @@
 name: CYPRESS Workspace build
 
 on:
+  push:
+    branches: [gui_beta]
+    paths: ['workspace/**', '.github/workflows/workspace-native.yml']
   workflow_dispatch:
     inputs:
       retain_artifact:
@@ -39,7 +42,7 @@ jobs:
             cargo test --locked --manifest-path /src/workspace/experiments/terminal-stack/Cargo.toml
 
       - name: Keep the binary and its checksum for committing
-        if: ${{ inputs.retain_artifact && github.event.repository.visibility == 'private' }}
+        if: ${{ (inputs.retain_artifact || github.event_name == 'push') && github.event.repository.visibility == 'private' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cypress-workspace-linux-${{ matrix.arch }}
@@ -84,7 +87,7 @@ jobs:
         run: workspace/scripts/ci-native.sh --online
 
       - name: Keep the verified experimental archive for this run
-        if: ${{ inputs.retain_artifact && github.event.repository.visibility == 'private' }}
+        if: ${{ (inputs.retain_artifact || github.event_name == 'push') && github.event.repository.visibility == 'private' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cypress-workspace-aarch64-apple-darwin
