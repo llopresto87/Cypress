@@ -111,6 +111,8 @@ library-corpus/<key>/<library>.md
   - `language`: languages and their runtimes.
   - `npm`, `nuget`, `pypi`, `maven`: the package registries of those names.
   - `pub`: Dart and Flutter packages from the pub registry.
+  - `crates`: Rust crates from crates.io; the canonical id is the crate name
+    as crates.io publishes it, underscores kept (`alacritty_terminal`).
   - `galaxy`: Ansible collections from the Galaxy registry. Ansible itself is
     the `pypi/ansible-core` page, the package that ships it.
   - `container`: container-runtime tooling (engine, compose, and images serving

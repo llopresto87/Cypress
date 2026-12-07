@@ -1043,7 +1043,7 @@ harvest protocol.
 
 | Corpus | Location | Holds |
 |--------|----------|-------|
-| Library docs | `library-corpus/` | Notes per dependency, by ecosystem (cli, container, galaxy, language, maven, npm, nuget, platform, pub, pypi); what a page holds: `library-corpus/README.md` |
+| Library docs | `library-corpus/` | Notes per dependency, by ecosystem (cli, container, crates, galaxy, language, maven, npm, nuget, platform, pub, pypi); what a page holds: `library-corpus/README.md` |
 | Legal citations | `legal-corpus/` | Law/standards citations by jurisdiction (eu, national, international, case-law); each entry graded on its own, never the page |
 | Reusable tools | `tool-corpus/` | Durable tested tools by category (ops, testing); `tests/test-tool-corpus.sh` compiles every shell and Python implementation on a page claiming `Stability: portable`, and exercises the behaviour of the ones that ship one |
 | Optional experts | `agent-corpus/` | Candidate expert roles, mirroring the roster; none loaded by default, none named in the kernel |

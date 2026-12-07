@@ -133,8 +133,9 @@ per version. `<library>` is the canonical id, lowercased, scope slash removed
 |---|---|
 | `cli` | `curl.md`, `git.md`, `trivy.md`, `gitleaks.md` |
 | `container` | `docker.md`, `docker-compose.md`, `nginx.md`, `docker-host-hardening.md`, `postgres.md`, `caddy.md`, `minio.md` |
+| `crates` | `fltk.md`, `alacritty_terminal.md`, `portable-pty.md` |
 | `galaxy` | `ansible.posix.md`, `community.docker.md` |
-| `language` | `python.md`, `typescript.md`, `dotnet.md`, `nodejs.md`, `angular.md`, `flutter.md` |
+| `language` | `rust.md`, `python.md`, `typescript.md`, `dotnet.md`, `nodejs.md`, `angular.md`, `flutter.md` |
 | `maven` | `spring-boot.md`, `hibernate-orm.md`, `resilience4j.md`, `stripe-java.md`, `thymeleaf.md` |
 | `npm` | `rxjs.md`, `playwright-test.md`, `primeng.md`, `keycloak-js.md`, `next.md`, `zod.md`, `drizzle-orm.md` |
 | `nuget` | `Microsoft.EntityFrameworkCore.md`, `Dapper.md`, `xunit.md`, `Npgsql.md` |
