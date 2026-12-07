@@ -11,7 +11,7 @@ use crate::theme::tokens::tokens;
 use fltk::widget::Widget;
 
 /// Height of the bar at 1x logical pixels (34 in the 1920 mockups).
-pub(super) const STATUS_BAR_HEIGHT: i32 = 30;
+pub(super) const STATUS_BAR_HEIGHT: i32 = 34;
 
 const CENTRE_NOTE: &str = "Local workspace · Read-only inspection";
 const CHOOSE_NOTE: &str = "Choose New console";
@@ -77,6 +77,25 @@ impl StatusBar {
     }
 }
 
+/// The colour of the console's state word (after the last ` · `): the link
+/// green while connected, the warning tone while it is starting or waiting and
+/// the danger tone once it stopped, exited or failed.
+fn state_ink(text: &str, t: &crate::theme::Tokens) -> theme::Rgb {
+    match text.rsplit(" · ").next().map(str::to_ascii_lowercase).as_deref() {
+        Some("connected") => t.link,
+        Some(state)
+            if state.starts_with("exited")
+                || state.starts_with("stopped")
+                || state.starts_with("failed")
+                || state.contains("unavailable") =>
+        {
+            t.danger
+        }
+        Some(_) => t.warning,
+        None => t.link,
+    }
+}
+
 fn paint(widget: &Widget, state: &State) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
@@ -85,7 +104,7 @@ fn paint(widget: &Widget, state: &State) {
     draw::draw_rectf(x0, y0, w, h);
     draw::set_draw_color(theme::color(t.accent_border));
     draw::draw_line(x0, y0, x0 + w, y0);
-    let size = 12;
+    let size = 13;
     let mut x = x0 + 12;
     let branch = state.branch.as_deref().unwrap_or_default();
     if !branch.is_empty() {
@@ -124,7 +143,7 @@ fn paint(widget: &Widget, state: &State) {
         draw::draw_text2(note, centre_x, y0, centre_w + 2, h, Align::Left);
     }
     if let Some(text) = state.console.as_deref() {
-        draw::set_draw_color(theme::color(t.link));
+        draw::set_draw_color(theme::color(state_ink(text, &t)));
         draw::draw_text2(
             text,
             x0 + w - right_w - 6,

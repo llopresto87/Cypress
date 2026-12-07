@@ -194,7 +194,8 @@ mod tests {
     #[test]
     fn pane_geometry_excludes_chrome_and_populates_logical_grid_pixels() {
         // 20 rows of 17 px plus the pane chrome (header and margins) and one spare pixel.
-        let size = TerminalSize::for_pane(361, 20 * 17 + FRAME_VERTICAL + 1);
+        let width = 38 * TextSize::DEFAULT.cell_width() + FRAME_HORIZONTAL + 1;
+        let size = TerminalSize::for_pane(width, 20 * 17 + FRAME_VERTICAL + 1);
         assert_eq!(size, TerminalSize::new(38, 20));
         assert_eq!(
             size.pty(),

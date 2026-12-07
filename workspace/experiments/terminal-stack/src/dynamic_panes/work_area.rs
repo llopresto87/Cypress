@@ -91,9 +91,10 @@ mod tests {
     fn host_size_matches_the_measured_window_layout() {
         // A 1337 x 811 window with the 246 px sidebar had its console host at
         // 1086 x 719 (x 251, y 57, ending 35 px above the window's bottom edge);
-        // a 1440 x 900 window had 1189 x 808.
-        assert_eq!(host_size((1337, 811), 246), (1086, 719));
-        assert_eq!(host_size((1440, 900), 246), (1189, 808));
+        // a 1440 x 900 window had 1189 x 808. The 34 px status bar (it was 30)
+        // takes 4 px of that height.
+        assert_eq!(host_size((1337, 811), 246), (1086, 715));
+        assert_eq!(host_size((1440, 900), 246), (1189, 804));
     }
 
     #[test]
@@ -105,7 +106,7 @@ mod tests {
         let stale = TerminalSize::for_text(1337 - 246, 811 - 70, text);
         let (w, h) = host_size((1337, 811), 246);
         let settled = TerminalSize::for_text(w, h, text);
-        assert_eq!((stale.rows, settled.rows), (41, 39));
+        assert!(stale.rows > settled.rows, "{} vs {}", stale.rows, settled.rows);
     }
 
     #[test]

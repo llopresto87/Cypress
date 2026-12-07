@@ -12,29 +12,36 @@ use crate::theme::tokens::tokens;
 
 /// Height of the filled header bar inside a console frame.
 ///
-/// 36 px keeps the smallest pane (4 text rows plus this chrome) at the existing
-/// 112 px minimum height, so the layout's minimum-size rules do not change.
-pub(super) const HEADER_BAR_HEIGHT: i32 = 36;
+/// The reference header is 45 px; 42 keeps the smallest pane within the layout's
+/// minimum-size rules.
+pub(super) const HEADER_BAR_HEIGHT: i32 = 42;
+/// A pane is a rounded card drawn inside its frame: frames abut (the tile that
+/// divides them needs it), so each card keeps this margin on every side and two
+/// neighbours are twice this far apart, the reference's 10 px gutter.
+pub(super) const CARD_INSET: i32 = 5;
+/// Radius of a card's corners.
+const CARD_RADIUS: i32 = 6;
 /// Gap between the header bar and the terminal viewport.
-const HEADER_GAP: i32 = 4;
+const HEADER_GAP: i32 = 8;
 /// Distance from the top of a console frame to the terminal viewport.
-pub(crate) const VIEWPORT_TOP: i32 = HEADER_BAR_HEIGHT + HEADER_GAP;
-/// Horizontal inset of the terminal viewport inside its frame (each side).
-pub(crate) const VIEWPORT_INSET_X: i32 = 6;
+pub(crate) const VIEWPORT_TOP: i32 = CARD_INSET + 1 + HEADER_BAR_HEIGHT + HEADER_GAP;
+/// Horizontal inset of the terminal viewport inside its frame (each side): the
+/// card margin, its border and the reference's text inset.
+pub(crate) const VIEWPORT_INSET_X: i32 = CARD_INSET + 1 + 12;
 /// Space left below the terminal viewport inside its frame.
-pub(crate) const VIEWPORT_BOTTOM: i32 = 4;
+pub(crate) const VIEWPORT_BOTTOM: i32 = CARD_INSET + 1 + 8;
 
 /// Edge of a square icon button, and of the icon drawn in it.
-const BUTTON: i32 = 28;
+const BUTTON: i32 = 30;
 const ICON: i32 = 17;
 const BUTTON_GAP: i32 = 2;
-const RIGHT_PAD: i32 = 8;
+const RIGHT_PAD: i32 = 10;
 /// Left edge of the title text (after the status dot).
-const TITLE_X: i32 = 26;
+const TITLE_X: i32 = CARD_INSET + 26;
 /// Space between the harness label and the buttons, and before the title text ends.
 const LABEL_GAP: i32 = 12;
 /// Below this header width the harness label is dropped.
-const LABEL_MIN_WIDTH: i32 = 280;
+const LABEL_MIN_WIDTH: i32 = 360;
 /// Below this header width the Zoom button moves into the "more" menu.
 const ZOOM_MIN_WIDTH: i32 = 220;
 /// The narrowest title the layout keeps before it truncates the status text.
@@ -127,9 +134,9 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
         .into_iter()
         .filter(|button| !(zoom_in_menu && *button == HeaderButton::Zoom))
         .collect();
-    let y = (HEADER_BAR_HEIGHT - BUTTON) / 2 + 1;
+    let y = CARD_INSET + (HEADER_BAR_HEIGHT - BUTTON) / 2 + 1;
     let total = buttons_wanted.len() as i32 * BUTTON + (buttons_wanted.len() as i32 - 1) * BUTTON_GAP;
-    let mut x = width - 1 - RIGHT_PAD - total;
+    let mut x = width - CARD_INSET - 1 - RIGHT_PAD - total;
     let mut buttons = Vec::with_capacity(buttons_wanted.len());
     for button in buttons_wanted {
         buttons.push((
@@ -143,10 +150,10 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
         ));
         x += BUTTON + BUTTON_GAP;
     }
-    let buttons_left = width - 1 - RIGHT_PAD - total;
+    let buttons_left = width - CARD_INSET - 1 - RIGHT_PAD - total;
     let harness = (harness_text > 0 && width >= LABEL_MIN_WIDTH).then(|| Rect {
         x: buttons_left - LABEL_GAP - harness_text,
-        y: 1,
+        y: CARD_INSET + 1,
         w: harness_text,
         h: HEADER_BAR_HEIGHT,
     });
@@ -158,7 +165,7 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
         harness,
         text: Rect {
             x: TITLE_X,
-            y: 1,
+            y: CARD_INSET + 1,
             w: (text_right - TITLE_X).max(0),
             h: HEADER_BAR_HEIGHT,
         },
@@ -248,66 +255,60 @@ pub(super) fn measure_harness(harness: &str) -> i32 {
     if harness.is_empty() {
         return 0;
     }
-    draw::set_font(theme::fonts::chrome_font(), 12);
+    draw::set_font(theme::fonts::chrome_font(), 13);
     draw::measure(harness, false).0
 }
 
 pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     let Bounds { x, y, w, h } = bounds;
     let t = tokens();
+    // The gutter between cards is the window surface.
+    draw::set_draw_color(colour(t.window));
+    draw::draw_rectf(x, y, w, h);
+    // The card: the frame inset by the gutter, rounded.
+    let (cx, cy, cw, ch) = (x + CARD_INSET, y + CARD_INSET, w - 2 * CARD_INSET, h - 2 * CARD_INSET);
     // The terminal body is the terminal palette's background, not an interface
     // colour: the two are separate settings, so a light interface can carry a dark
     // terminal. Default-background cells are not repainted by the grid, so this
     // fill is what the console shows behind its text.
     draw::set_draw_color(colour(crate::terminal_palette::current().background));
-    draw::draw_rectf(x, y, w, h);
+    draw::draw_rounded_rectf(cx, cy, cw, ch, CARD_RADIUS);
     draw::set_draw_color(colour(if view.selected {
         t.pane_header_active
     } else {
         t.pane_header
     }));
-    draw::draw_rectf(x + 1, y + 1, (w - 2).max(0), HEADER_BAR_HEIGHT);
+    draw::draw_rounded_rectf(cx + 1, cy + 1, (cw - 2).max(0), HEADER_BAR_HEIGHT, CARD_RADIUS - 1);
+    draw::draw_rectf(cx + 1, cy + 1 + HEADER_BAR_HEIGHT / 2, (cw - 2).max(0), HEADER_BAR_HEIGHT / 2);
     draw::set_draw_color(colour(if view.selected {
         t.accent_border
     } else {
         t.border
     }));
     draw::draw_line(
-        x + 1,
-        y + 1 + HEADER_BAR_HEIGHT,
-        x + w - 2,
-        y + 1 + HEADER_BAR_HEIGHT,
+        cx + 1,
+        cy + 1 + HEADER_BAR_HEIGHT,
+        cx + cw - 2,
+        cy + 1 + HEADER_BAR_HEIGHT,
     );
-    if view.selected {
+    // One frame: a 2 px accent outline on the pane that is active or has the
+    // keyboard, a 1 px border on the others.
+    if view.input || view.selected {
         draw::set_draw_color(theme::Role::Focus.color());
-        draw::draw_rectf(x + 1, y + 1, 3, HEADER_BAR_HEIGHT);
-    }
-    draw::set_draw_color(
-        if view.input {
-            theme::Role::Focus
-        } else {
-            theme::Role::Border
-        }
-        .color(),
-    );
-    draw::draw_rect(x, y, w, h);
-    if view.input && w > 2 && h > 2 {
-        // Two-tone ring: the outer line is the interface focus colour, the inner
-        // line contrasts with the terminal background, so the ring reads on a dark
-        // or a light terminal under either interface theme.
-        draw::set_draw_color(theme::color(theme::focus_ring_inner(
-            crate::terminal_palette::current().background,
-        )));
-        draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
+        draw::draw_rounded_rect(cx, cy, cw, ch, CARD_RADIUS);
+        draw::draw_rounded_rect(cx + 1, cy + 1, cw - 2, ch - 2, CARD_RADIUS - 1);
+    } else {
+        draw::set_draw_color(theme::Role::Border.color());
+        draw::draw_rounded_rect(cx, cy, cw, ch, CARD_RADIUS);
     }
 
     let harness_width = measure_harness(view.harness);
     let layout = layout(w, harness_width);
-    let middle = y + 1 + HEADER_BAR_HEIGHT / 2;
+    let middle = cy + 1 + HEADER_BAR_HEIGHT / 2;
 
     // Status dot: filled when the pane is the active one, a ring otherwise, so
     // the active pane is never told apart by colour alone.
-    let dot = x + 14;
+    let dot = cx + 14;
     if view.selected {
         draw::set_draw_color(colour(t.accent_bright));
         draw::draw_pie(dot - 4, middle - 4, 9, 9, 0.0, 360.0);
@@ -319,30 +320,22 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     // Title, then status, in the text area.
     let heading = heading(view.title, view.project);
     draw::set_font(
-        if view.selected {
-            theme::fonts::chrome_bold_font()
-        } else {
-            theme::fonts::chrome_font()
-        },
-        14,
+        theme::fonts::chrome_bold_font(),
+        15,
     );
     let text = layout.text;
     let status_budget = if view.status.is_empty() {
         0
     } else {
-        draw::set_font(theme::fonts::chrome_font(), 12);
+        draw::set_font(theme::fonts::chrome_font(), 13);
         draw::measure(view.status, false)
             .0
             .min((text.w - TITLE_MIN - LABEL_GAP).max(0))
     };
     let title_width = (text.w - status_budget - if status_budget > 0 { LABEL_GAP } else { 0 }).max(0);
     draw::set_font(
-        if view.selected {
-            theme::fonts::chrome_bold_font()
-        } else {
-            theme::fonts::chrome_font()
-        },
-        14,
+        theme::fonts::chrome_bold_font(),
+        15,
     );
     draw::set_draw_color(colour(if view.selected {
         t.text_strong
@@ -359,7 +352,7 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
         Align::Left | Align::Inside | Align::Clip,
     );
     if status_budget > 0 {
-        draw::set_font(theme::fonts::chrome_font(), 12);
+        draw::set_font(theme::fonts::chrome_font(), 13);
         draw::set_draw_color(colour(t.muted));
         let shown = reader::fit_heading(view.status, status_budget, |value| {
             draw::measure(value, false).0
@@ -374,7 +367,7 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
         );
     }
     if let Some(rect) = layout.harness {
-        draw::set_font(theme::fonts::chrome_font(), 12);
+        draw::set_font(theme::fonts::chrome_font(), 13);
         draw::set_draw_color(colour(t.link));
         draw::draw_text2(
             view.harness,
@@ -390,10 +383,10 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
             let hovered = view.hover == Some(*button);
             let pressed = view.pressed == Some(*button) && hovered;
             if pressed || hovered {
-                draw::set_draw_color(colour(if pressed {
-                    t.accent_fill
-                } else {
-                    t.row_selected
+                draw::set_draw_color(colour(match (pressed, view.selected) {
+                    (true, _) => t.accent_border,
+                    (false, true) => t.accent_fill,
+                    (false, false) => t.row_selected,
                 }));
                 draw::draw_rounded_rectf(x + rect.x, y + rect.y, rect.w, rect.h, 5);
             }
@@ -432,8 +425,8 @@ mod tests {
 
     #[test]
     fn viewport_offsets_are_derived_from_the_header_constants() {
-        assert_eq!(VIEWPORT_TOP, HEADER_BAR_HEIGHT + 4);
-        assert_eq!(VIEWPORT_INSET_X * 2, 12);
+        assert_eq!(VIEWPORT_TOP, CARD_INSET + 1 + HEADER_BAR_HEIGHT + HEADER_GAP);
+        assert_eq!(VIEWPORT_INSET_X, CARD_INSET + 1 + 12);
     }
 
     #[test]

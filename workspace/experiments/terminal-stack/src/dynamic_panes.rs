@@ -72,8 +72,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MIN_WIDTH: i32 = 160;
-const MIN_HEIGHT: i32 = 112;
+const MIN_WIDTH: i32 = 180;
+const MIN_HEIGHT: i32 = 138;
 const WINDOW_MIN_WIDTH: i32 = 730;
 const WINDOW_MIN_HEIGHT: i32 = 400;
 /// Roomy enough for the sidebar, a few consoles and the document inspector.
