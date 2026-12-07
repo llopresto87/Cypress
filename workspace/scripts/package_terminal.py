@@ -88,7 +88,7 @@ def stage_application_sources(workspace, source):
         Path("workspace/scripts/bootstrap.py"),
         *(NATIVE / name for name in ("Cargo.toml", "Cargo.lock", "README.md", "src", "notices/upstream")),
         *(NATIVE / "vendor/vte" / name for name in (
-            "src", "tests", "examples", "doc", "Cargo.toml", "Cargo.lock", "Cargo.toml.orig",
+            "src", "tests", "examples", "doc", "Cargo.toml", "Cargo.toml.orig",
             "README.md", "CHANGELOG.md", "CYPRESS-PATCH.md", "LICENSE-APACHE",
             "LICENSE-MIT", ".cargo_vcs_info.json",
         )),
