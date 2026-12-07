@@ -127,7 +127,11 @@ library-corpus/<key>/<library>.md
     self-hosted: a platform's own CLI, its REST API, or its declarative
     pipeline or config DSL, whether a vendor runs the platform or the plant
     runs it on its own infrastructure (a virtualization or infrastructure
-    manager, say).
+    manager, say). It also holds a system surface that has no registry or
+    lockfile entry of its own, pinned by retrieval date the same way: a wire
+    protocol and its extensions (the Wayland and X11 pages), a compositor, the
+    graphics and text libraries a native toolkit links (`pixman`,
+    `cairo-pango-text`), or a hardware platform (`raspberry-pi-4`).
 - `<library>`: the canonical id as its ecosystem publishes it. npm drops the
   scope's `@` and reads its slash as a hyphen (`@microsoft/signalr` →
   `microsoft-signalr`); pypi uses the normalized form, lowercase with hyphens;
