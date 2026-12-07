@@ -200,7 +200,6 @@ enum Action {
     /// The Settings panel asked for something.
     Settings(settings::Event),
     StartExisting(FocusStamp),
-    FocusStartExisting(FocusStamp),
     ApplyConsoleControl(ConsoleControl, u64),
     ResolveConsoleConfirmation(u64, bool),
     ResolveMultilinePaste(u64, bool),
@@ -219,7 +218,6 @@ enum Action {
     Accessibility(accesskit::ActionRequest, Option<u64>),
     FocusPane(ConsoleId),
     Review(terminal_review::Event),
-    ReviewButton(FocusStamp, accesskit::Action),
     Reader(
         FocusStamp,
         Option<reader::Ticket>,
@@ -237,7 +235,6 @@ impl Action {
         matches!(
             self,
             Action::Review(_)
-                | Action::ReviewButton(..)
                 | Action::Accessibility(..)
                 // These actions must reach dispatch to release their input gate.
                 | Action::Appearance(..)
@@ -2773,30 +2770,12 @@ pub(crate) fn run(
     // flexible, which would otherwise lift the bar to sit under the form.
     let mut root = Flex::default_fill().column();
     let mut outer = Flex::default().column();
-    // The reference's top bar. It is the first child of `outer`; the toolbar
-    // below it is a temporary secondary strip that keeps every existing control
-    // reachable until the pane header (P3) and the settings panel (P7) take them.
+    // The reference's top bar is the first child of `outer`. The toolbar row it
+    // replaced is gone: New console is the bar's "+", Next console, Arrange and
+    // Terminal references are its overflow menu, Split and Zoom are in each pane
+    // header, and Hide sidebar is the bar's left-sidebar toggle.
     let mut top_bar = top_bar::TopBar::new(inspector_enabled);
     outer.fixed(&top_bar.widget, top_bar::TOP_BAR_HEIGHT);
-    let chrome::Toolbar {
-        mut toolbar,
-        mut new_console,
-        mut horizontal,
-        mut vertical,
-        mut zoom,
-        mut next,
-        mut arrange_button,
-        mut open_reference,
-        mut inspector_toggle,
-        mut status,
-    } = chrome::build_toolbar(
-        &palette,
-        &focus,
-        send,
-        arrangement_enabled,
-        reader_enabled,
-        inspector_enabled,
-    );
 
     let mut arrange = Arrange::new(&focus, send);
     outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
@@ -2936,32 +2915,16 @@ pub(crate) fn run(
     let mut scrollback_limit = scrollback::Limit::DEFAULT;
     let chrome::Footer {
         mut lifecycle,
-        mut theme_toggle,
-        mut text_smaller,
-        mut terminal_points,
-        mut text_larger,
-        mut scrollback_menu,
+        mut footer_status,
         confirmation_serial,
         clear_target,
         resize_retry_target,
         return_live_target,
-        mut footer_status,
-        mut text_size,
-        mut review_screen,
-        mut start_console,
-        mut stop_console,
         stop_target,
         confirmation_target,
         mut pending_clear_history,
-        close_console,
-    } = chrome::build_footer(
-        &palette,
-        &focus,
-        send,
-        registered_mode,
-        scrollback_fixture,
-        scrollback_limit,
-    );
+        mut text_size,
+    } = chrome::build_footer(&palette);
     let mut stop_confirmation = stop_terminal::Confirmation::new();
     for (button, confirm) in [
         (&mut stop_confirmation.keep, false),
@@ -3034,7 +2997,8 @@ pub(crate) fn run(
     outer.fixed(&paste_confirmation.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&find_bar.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&stop_confirmation.panel, LIFECYCLE_HEIGHT);
-    outer.fixed(&lifecycle, LIFECYCLE_HEIGHT);
+    // The notice strip has no height until there is a notice (`notice_height`).
+    outer.fixed(&lifecycle, 0);
     // Whether the Projects launcher is open, kept current by the event loop so
     // the top-bar callback can toggle it.
     let launcher_open = Rc::new(Cell::new(false));
@@ -3046,9 +3010,6 @@ pub(crate) fn run(
         let focus = focus.clone();
         let launcher_open = launcher_open.clone();
         let state = top_bar.state.clone();
-        let mut inspector_toggle = inspector_toggle.clone();
-        let mut theme_toggle = theme_toggle.clone();
-        let mut new_console = new_console.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
             let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
             match item {
@@ -3067,13 +3028,13 @@ pub(crate) fn run(
                         send.send(Action::Launcher(launcher::Event::Dismiss));
                     } else if has_launcher {
                         send.send(Action::OpenLauncher);
-                    } else if focus.launch.get().is_none() {
+                    } else {
                         // Without a launcher (a fixture) Projects is the
                         // existing New console flow.
-                        new_console.do_callback();
+                        PaneCommand::New.queue(&focus, send, false);
                     }
                 }
-                top_bar::Item::Theme => theme_toggle.do_callback(),
+                top_bar::Item::Theme => chrome::toggle_theme(&focus, send),
                 top_bar::Item::NewConsole => {
                     // The same command the retired toolbar button and
                     // Control+Shift+N queue, with the same gates.
@@ -3090,11 +3051,7 @@ pub(crate) fn run(
                         send.send(Action::OpenSettings);
                     }
                 }
-                top_bar::Item::LeftSidebar => {
-                    if let Some(button) = inspector_toggle.as_mut() {
-                        button.do_callback();
-                    }
-                }
+                top_bar::Item::LeftSidebar => chrome::toggle_inspector(&focus, send),
                 top_bar::Item::RightInspector => {
                     // Collapse or expand the document inspector. The open
                     // document, if any, stays bound to its source console.
@@ -3195,7 +3152,6 @@ pub(crate) fn run(
             }
         });
     }
-    outer.fixed(&toolbar, TOOLBAR_HEIGHT);
     outer.fixed(&chooser, TOOLBAR_HEIGHT);
     if let Some(form) = &registration {
         outer.fixed(&form.panel, registration::HEIGHT);
@@ -3264,13 +3220,6 @@ pub(crate) fn run(
     window.size_range(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT, 0, 0);
     let shortcut_focus = focus.clone();
     let shortcut_widgets = [
-        &new_console,
-        &horizontal,
-        &vertical,
-        &zoom,
-        &next,
-        &close_console,
-        &arrange_button,
         &arrange.previous,
         &arrange.earlier,
         &arrange.later,
@@ -3278,6 +3227,24 @@ pub(crate) fn run(
     ]
     .map(WidgetExt::as_base_widget);
     window.handle(move |_, event| {
+        // Control+Shift+F8 (terminal references) and Control+Shift+F9 (toggle the
+        // sidebar) belonged to the retired toolbar's buttons, so they worked from
+        // any focus that did not consume them. They still do.
+        if event == Event::Shortcut {
+            let (key, state) = (app::event_key(), app::event_state());
+            if references_shortcut(key, state) {
+                top_bar::apply_more(
+                    top_bar::MoreChoice::TerminalReferences,
+                    &shortcut_focus,
+                    send,
+                );
+                return true;
+            }
+            if inspector_shortcut(key, state) {
+                chrome::toggle_inspector(&shortcut_focus, send);
+                return true;
+            }
+        }
         if event == Event::Shortcut
             && app::focus().is_some_and(|widget| {
                 shortcut_widgets
@@ -3380,8 +3347,9 @@ pub(crate) fn run(
     let mut appearance_pending = [false; 7];
     let mut appearance_errors = [false; 7];
     let mut pending_scrollback = None;
-    let mut chooser_origin: Option<Button> = None;
     let mut work_layout = None;
+    // Height of the notice strip above the status bar: 0 until there is a notice.
+    let mut notice_height = 0;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
     let mut drill_seen_sidebar: Option<sidebar::State> = None;
@@ -3502,20 +3470,11 @@ pub(crate) fn run(
                                 text_size = text;
                             }
                         }
-                        update_appearance_footer(
-                            &mut theme_toggle,
-                            &mut text_smaller,
-                            &mut terminal_points,
-                            &mut text_larger,
-                            text_size,
-                        );
                         if appearance_requests[2].is_none() {
                             if let Some(limit) = appearance.scrollback {
                                 scrollback_limit = limit;
-                                scrollback::configure(&mut scrollback_menu, limit);
                             }
                         }
-                        scrollback::style(&mut scrollback_menu);
                         if appearance_requests[3].is_none() {
                             if let Some(sidebar) = &mut sidebar {
                                 let saved = appearance.sidebar;
@@ -3761,8 +3720,6 @@ pub(crate) fn run(
                                 {
                                     scrollback_limit = limit;
                                 }
-                                scrollback::configure(&mut scrollback_menu, scrollback_limit);
-                                scrollback_menu.activate();
                             }
                         }
                         if let Err(error) = result {
@@ -3799,9 +3756,7 @@ pub(crate) fn run(
                     );
                 }
             }
-            if pending_scrollback.take().is_some() {
-                scrollback_menu.activate();
-            }
+            pending_scrollback.take();
             for (failed, pending) in appearance_errors.iter_mut().zip(&mut appearance_pending) {
                 *failed |= std::mem::take(pending);
             }
@@ -4338,9 +4293,7 @@ pub(crate) fn run(
                 }
                 Action::Appearance(action, epoch) => {
                     focus.ownership.end_navigation_action();
-                    let fixture_action =
-                        scrollback_fixture && matches!(action, AppearanceAction::Scrollback(_));
-                    if !(registered_mode || fixture_action)
+                    if !registered_mode
                         || !lifecycle.visible_r()
                         || !focus.observe_window()
                         || focus.ownership.epoch() != epoch
@@ -4355,8 +4308,7 @@ pub(crate) fn run(
                         AppearanceAction::Focus => {
                             // Ctrl+Shift+F10 used to focus the footer's theme button.
                             // Theme, text size and scrollback live in Settings now, so
-                            // the same shortcut opens that panel (the footer buttons
-                            // remain as hidden holders and cannot take focus).
+                            // the same shortcut opens that panel.
                             if settings_panel.as_ref().is_some_and(|panel| !panel.is_open()) {
                                 send.send(Action::OpenSettings);
                             }
@@ -4372,7 +4324,6 @@ pub(crate) fn run(
                             }
                             theme.apply();
                             theme.style_native_chrome(&window);
-                            scrollback::style(&mut scrollback_menu);
                             // The terminal palette is its own setting; keep it
                             // readable on the new interface (Match mode follows it).
                             terminal_palette::restore(
@@ -4438,11 +4389,6 @@ pub(crate) fn run(
                                     continue;
                                 }
                             }
-                            if fixture_action {
-                                scrollback_limit = limit;
-                                scrollback::configure(&mut scrollback_menu, limit);
-                                continue;
-                            }
                             (2, registration::AppearanceEdit::Scrollback(limit))
                         }
                         AppearanceAction::StepText(direction) => {
@@ -4453,13 +4399,6 @@ pub(crate) fn run(
                             (1, registration::AppearanceEdit::Text(text))
                         }
                     };
-                    update_appearance_footer(
-                        &mut theme_toggle,
-                        &mut text_smaller,
-                        &mut terminal_points,
-                        &mut text_larger,
-                        text_size,
-                    );
                     appearance_request = appearance_request.wrapping_add(1);
                     appearance_requests[field] = Some(appearance_request);
                     if let Err(error) = preferences.submit(
@@ -4472,7 +4411,6 @@ pub(crate) fn run(
                         appearance_pending[field] = true;
                         if let registration::AppearanceEdit::Scrollback(limit) = edit {
                             pending_scrollback = Some(limit);
-                            scrollback_menu.deactivate();
                         }
                     }
                     app::redraw();
@@ -4494,19 +4432,6 @@ pub(crate) fn run(
                             }
                             Err(error) => eprintln!("Fixture capture failed: {error}"),
                         }
-                    }
-                    continue;
-                }
-                Action::ReviewButton(stamp, action) => {
-                    if action == accesskit::Action::Click {
-                        focus.request_review_at(stamp);
-                        focus.ownership.end_review_action(stamp);
-                    } else if action == accesskit::Action::Focus
-                        && focus.owns(stamp)
-                        && review_screen.visible_r()
-                        && review_screen.active_r()
-                    {
-                        let _ = review_screen.take_focus();
                     }
                     continue;
                 }
@@ -4618,12 +4543,6 @@ pub(crate) fn run(
                     }
                     if gated_intent && action_epoch.is_some() {
                         focus.ownership.end_navigation_action();
-                    }
-                    continue;
-                }
-                Action::FocusStartExisting(stamp) => {
-                    if focus.owns(stamp) && start_console.visible_r() && start_console.active_r() {
-                        let _ = start_console.take_focus();
                     }
                     continue;
                 }
@@ -5532,7 +5451,6 @@ pub(crate) fn run(
                             form.reset_retry_executable();
                             form.set_feedback("Retry this console in its original project. Confirm Launch console to start a new process.");
                         }
-                        chooser_origin = Some(start_console.clone());
                         focus.launch.set(Some(LaunchTarget::Existing(id)));
                     }
                 }
@@ -5540,7 +5458,6 @@ pub(crate) fn run(
                     if let Some(form) = &mut registration {
                         form.invalidate();
                     }
-                    chooser_origin = Some(new_console.clone());
                     focus.launch.set(Some(match selected {
                         Some(console) => LaunchTarget::Split {
                             console,
@@ -5568,10 +5485,6 @@ pub(crate) fn run(
                         if let Some(form) = &mut registration {
                             form.invalidate();
                         }
-                        chooser_origin = Some(match axis {
-                            Axis::Horizontal => horizontal.clone(),
-                            Axis::Vertical => vertical.clone(),
-                        });
                         focus
                             .launch
                             .set(Some(LaunchTarget::Split { console, axis }));
@@ -5684,8 +5597,12 @@ pub(crate) fn run(
                             arrange.panel.show();
                             let _ = arrange.previous.take_focus();
                         } else {
+                            // Done arranging: the keyboard goes back to the
+                            // selected console.
                             arrange.panel.hide();
-                            let _ = arrange_button.take_focus();
+                            if let Some(id) = focus.selected.get() {
+                                send.send(Action::FocusPane(id));
+                            }
                         }
                         outer.layout();
                         reproject = true;
@@ -5701,14 +5618,12 @@ pub(crate) fn run(
                 | Action::TopBarMenu(..)
                 | Action::SidebarKeyboard
                 | Action::DrillStep(_)
-                | Action::FocusStartExisting(_)
                 | Action::ApplyConsoleControl(..)
                 | Action::ResolveConsoleConfirmation(..)
                 | Action::ResolveMultilinePaste(..)
                 | Action::TerminalFind(..)
                 | Action::Reader(..)
                 | Action::Review(_)
-                | Action::ReviewButton(..)
                 | Action::Inspector(..)
                 | Action::Appearance(..)
                 | Action::Capture => {}
@@ -5846,7 +5761,6 @@ pub(crate) fn run(
                         match outcome {
                             Ok((id, session)) => {
                                 focus.launch.set(None);
-                                chooser_origin = None;
                                 let title = if let LaunchTarget::Existing(_) = pending.target {
                                     focus.paste.discard_session(id);
                                     let previous =
@@ -6039,7 +5953,6 @@ pub(crate) fn run(
         }
         if choosing != was_choosing {
             if choosing {
-                toolbar.hide();
                 host.deactivate();
                 if let Some(reader) = &mut reader {
                     reader.panel.deactivate();
@@ -6065,7 +5978,6 @@ pub(crate) fn run(
                     form.clear_pin();
                     work.show();
                 }
-                toolbar.show();
                 host.activate();
                 if let Some(reader) = &mut reader {
                     reader.panel.activate();
@@ -6073,8 +5985,11 @@ pub(crate) fn run(
                 if let Some(inspector) = &mut inspector {
                     inspector.panel.activate();
                 }
-                if let Some(mut origin) = chooser_origin.take() {
-                    let _ = origin.take_focus();
+                // The launch form closed: the keyboard goes back to the console
+                // that was selected (the toolbar button it used to return to is
+                // gone).
+                if let Some(id) = focus.selected.get() {
+                    send.send(Action::FocusPane(id));
                 }
             }
             outer.layout();
@@ -6158,13 +6073,6 @@ pub(crate) fn run(
                 .map(|(id, _)| *id)
                 .collect();
             references_ready = available.is_some();
-            if let Some(button) = &mut open_reference {
-                if available.is_some() {
-                    button.activate();
-                } else {
-                    button.deactivate();
-                }
-            }
         }
         let inspector_placement = if reviewing {
             inspector::Placement::Hidden
@@ -6260,37 +6168,6 @@ pub(crate) fn run(
                 !choosing && inspector_placement != inspector::Placement::Hidden,
                 (!choosing && !reviewing).then_some(context).flatten(),
             );
-        }
-        if let Some(button) = &mut inspector_toggle {
-            // With the sidebar present this button collapses it to the rail and
-            // expands it again; the collection browser has its own controls.
-            let label = if let Some(sidebar) = &sidebar {
-                if sidebar.state.borrow().collapsed {
-                    "Show sidebar"
-                } else {
-                    "Hide sidebar"
-                }
-            } else if inspector_placement == inspector::Placement::Hidden {
-                "Inspector"
-            } else {
-                "Hide inspector"
-            };
-            if button.label() != label {
-                button.set_label(label);
-            }
-        }
-        let status_in_footer =
-            registered_mode && inspector_enabled && reader_enabled && window.w() < 820;
-        if inspector_enabled && reader_enabled {
-            let show_status = window.w() >= 820;
-            if status.visible() != show_status {
-                if show_status {
-                    status.show();
-                } else {
-                    status.hide();
-                }
-                toolbar.layout();
-            }
         }
         if let Some(sidebar) = &mut sidebar {
             let window_width = window.w();
@@ -6531,13 +6408,6 @@ pub(crate) fn run(
                     reader.panel.hide();
                 }
             }
-            if reviewing {
-                toolbar.hide();
-                outer.layout();
-            } else if !choosing {
-                toolbar.show();
-                outer.layout();
-            }
             if reviewing || inspector_full || reader_full {
                 host.hide();
             } else {
@@ -6599,30 +6469,8 @@ pub(crate) fn run(
                 send,
                 text_size,
             );
-            zoom.set_label(if layout.zoomed().is_some() {
-                "Restore"
-            } else {
-                "Zoom"
-            });
-            for button in [&mut horizontal, &mut vertical, &mut zoom] {
-                if panes.is_empty() {
-                    button.deactivate();
-                } else {
-                    button.activate();
-                }
-            }
-            if panes.len() > 1 {
-                next.activate();
-            } else {
-                next.deactivate();
-            }
         }
         if arrangement_enabled {
-            if panes.len() > 1 && !arrange_button.active() {
-                arrange_button.activate();
-            } else if panes.len() < 2 && arrange_button.active() {
-                arrange_button.deactivate();
-            }
             let order = layout.consoles();
             let position = focus
                 .selected
@@ -6637,12 +6485,15 @@ pub(crate) fn run(
             )
         }) && !choosing
         {
+            // The inspector asked for the keyboard; when it has no control to
+            // take it (the sidebar's rows are mouse and chord driven), start a
+            // sidebar keyboard session instead.
             if !inspector
                 .as_mut()
                 .is_some_and(inspector::Inspector::focus_current_section)
             {
-                if let Some(button) = &mut inspector_toggle {
-                    let _ = button.take_focus();
+                if let Some(sidebar) = &mut sidebar {
+                    sidebar.begin_keyboard();
                 }
             }
         }
@@ -6727,48 +6578,32 @@ pub(crate) fn run(
             compact,
             project.is_some(),
         );
-        let summary = |project: Option<&str>| match (project, current_notice) {
-            (Some(project), Some(notice)) => format!("{project} · {notice}"),
-            (Some(project), None) => project.to_owned(),
+        // The notice strip above the status bar carries every notice the toolbar
+        // and footer used to: the full text, wrapped, with the project's path as
+        // its tooltip. It has height only while there is something to say.
+        let notice_text = current_notice.unwrap_or_default();
+        let details = match (project.as_ref(), current_notice) {
+            (Some((name, path)), Some(notice)) => {
+                format!("{} · {notice}", path.as_deref().unwrap_or(name))
+            }
             (None, Some(notice)) => notice.to_owned(),
-            (None, None) => "Choose New console".to_owned(),
+            _ => String::new(),
         };
-        let name = project.as_ref().map(|(name, _)| name.as_str());
-        let combined = summary(name);
-        let move_notice = current_notice.is_some() && {
-            draw::set_font(status.label_font(), status.label_size());
-            notice_in_footer(
-                status.visible(),
-                status.w(),
-                draw::measure(&combined, false).0,
-            )
-        };
-        let details = summary(
-            project
-                .as_ref()
-                .map(|(name, path)| path.as_deref().unwrap_or(name)),
-        );
-        let label = if move_notice {
-            name.unwrap_or("Choose New console")
-        } else {
-            &combined
-        };
-        if status.label() != label {
-            status.set_label(label);
+        if footer_status.label() != notice_text {
+            footer_status.set_label(notice_text);
         }
-        if status.tooltip().as_deref() != Some(&details) {
-            status.set_tooltip(&details);
+        if footer_status.tooltip().as_deref() != Some(&details) {
             footer_status.set_tooltip(&details);
         }
-        let footer_label = if move_notice {
-            current_notice.unwrap_or_default()
-        } else if status_in_footer {
-            label
+        let wanted_notice_height = if notice_text.is_empty() {
+            0
         } else {
-            ""
+            LIFECYCLE_HEIGHT
         };
-        if footer_status.label() != footer_label {
-            footer_status.set_label(footer_label);
+        if notice_height != wanted_notice_height {
+            notice_height = wanted_notice_height;
+            outer.fixed(&lifecycle, notice_height);
+            outer.layout();
         }
         {
             // Top bar and status bar follow the state computed above. They are
@@ -6875,6 +6710,7 @@ pub(crate) fn run(
             });
             status_bar.set(status_bar::State {
                 branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
+                choose_console: console.is_none(),
                 console,
             });
         }
@@ -7049,11 +6885,10 @@ pub(crate) fn run(
                     let current = panes
                         .get(&request.stamp.console)
                         .and_then(|pane| pane.session.as_ref());
-                    if request.can_return_focus(&focus, current, stop_confirmation.owns_focus())
-                        && scrollback_menu.visible_r()
-                        && scrollback_menu.active_r()
-                    {
-                        let _ = scrollback_menu.take_focus();
+                    // The confirmation came from the console's menu (or Settings):
+                    // the keyboard goes back to that console.
+                    if request.can_return_focus(&focus, current, stop_confirmation.owns_focus()) {
+                        send.send(Action::FocusPane(request.stamp.console));
                     }
                 }
                 stop_confirmation.panel.hide();
@@ -7248,30 +7083,17 @@ pub(crate) fn run(
         let next_clear = next_confirmation(ConsoleControl::ClearHistory, &clear_target);
         let next_resize = next_confirmation(ConsoleControl::RetryResize, &resize_retry_target);
         let next_live = next_confirmation(ConsoleControl::ReturnLive, &return_live_target);
-        scrollback::enable_clear_item(&scrollback_menu, next_clear.is_some());
         clear_target.replace(next_clear);
-        scrollback::enable_retry_resize(&scrollback_menu, next_resize.is_some());
         resize_retry_target.replace(next_resize);
-        scrollback::enable_return_live(&scrollback_menu, next_live.is_some());
         return_live_target.replace(next_live);
-        // The per-console controls (Stop, Start, Review, Close) now live in each
-        // pane header's "more" menu (pane_menu.rs). Their footer buttons stay
-        // hidden and keep serving as the state this loop computes for the menu.
+        // The per-console controls (Stop, Start, Review, Close) live in each
+        // pane header's "more" menu (pane_menu.rs). This loop computes the state
+        // the menu reads: what each control can do for the selected console.
         stop_target.replace(next_stop);
         let start_label =
             starting_pane.and_then(|pane| pane.start_label(registered_mode || retry_fixture));
         let show_start = show_lifecycle && start_label.is_some();
         let allow_start = show_start && starting_pane.is_some_and(|pane| pane.project.is_some());
-        if let Some(label) = start_label {
-            if start_console.label() != label {
-                start_console.set_label(label);
-            }
-        }
-        if allow_start {
-            start_console.activate();
-        } else {
-            start_console.deactivate();
-        }
         let show_review = review_enabled
             && show_lifecycle
             && focus
@@ -7301,46 +7123,11 @@ pub(crate) fn run(
                 }
             }
         }
-        // No per-console control remains in the footer row.
-        let actions = 0;
-        let next_compact_lifecycle = compact_lifecycle_controls_fit(window.w(), actions);
-        if compact_lifecycle != next_compact_lifecycle {
-            compact_lifecycle = next_compact_lifecycle;
-            let widths = if compact_lifecycle {
-                COMPACT_LIFECYCLE_WIDTHS
-            } else {
-                LIFECYCLE_WIDTHS
-            };
-            lifecycle.fixed(&scrollback_menu, widths[0]);
-            for (widget, width) in [
-                &theme_toggle,
-                &text_smaller,
-                &text_larger,
-                &review_screen,
-                &start_console,
-                &stop_console,
-                &close_console,
-            ]
-            .into_iter()
-            .zip([
-                widths[1], widths[2], widths[4], widths[5], widths[6], widths[7], widths[8],
-            ]) {
-                lifecycle.fixed(widget, width);
-            }
-            lifecycle.fixed(&terminal_points, widths[3]);
-            review_screen.set_label(if compact_lifecycle {
-                "Review screen"
-            } else {
-                "Review terminal screen"
-            });
-            lifecycle.layout();
-        }
         if return_from_review && !reviewing {
+            // The review ended: the keyboard goes back to the console it reviewed.
             return_from_review = false;
-            if review_screen.visible_r() {
-                let _ = review_screen.take_focus();
-            } else {
-                let _ = new_console.take_focus();
+            if let Some(id) = focus.selected.get() {
+                send.send(Action::FocusPane(id));
             }
         }
         if let Some(accessibility) = &mut accessibility {

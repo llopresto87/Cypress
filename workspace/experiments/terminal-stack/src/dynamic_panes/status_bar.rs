@@ -14,6 +14,7 @@ use fltk::widget::Widget;
 pub(super) const STATUS_BAR_HEIGHT: i32 = 30;
 
 const CENTRE_NOTE: &str = "Local workspace · Read-only inspection";
+const CHOOSE_NOTE: &str = "Choose New console";
 const PRODUCT: &str = "CYPRESS Workspace";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +23,9 @@ pub(super) struct State {
     pub(super) branch: Option<String>,
     /// `<plant> / <NN> · <state>` for the selected console, if one is selected.
     pub(super) console: Option<String>,
+    /// No console is open: the centre note asks for one (the retired toolbar's
+    /// "Choose New console" hint, same wording).
+    pub(super) choose_console: bool,
 }
 
 /// `Application / 01 · Connected`.
@@ -93,7 +97,12 @@ fn paint(widget: &Widget, state: &State) {
         .console
         .as_deref()
         .map_or(0, |text| measure(text, size) + 12);
-    let centre_w = measure(CENTRE_NOTE, size);
+    let note = if state.choose_console {
+        CHOOSE_NOTE
+    } else {
+        CENTRE_NOTE
+    };
+    let centre_w = measure(note, size);
     let product_w = measure(PRODUCT, size);
     draw::set_draw_color(theme::color(t.muted));
     draw::set_font(theme::fonts::chrome_font(), size);
@@ -107,7 +116,7 @@ fn paint(widget: &Widget, state: &State) {
     let centre_x = x0 + (w - centre_w) / 2;
     let product_end = if show_product { x + product_w + 16 } else { x };
     if centre_x >= product_end && centre_x + centre_w + 16 <= x0 + w - right_w {
-        draw::draw_text2(CENTRE_NOTE, centre_x, y0, centre_w + 2, h, Align::Left);
+        draw::draw_text2(note, centre_x, y0, centre_w + 2, h, Align::Left);
     }
     if let Some(text) = state.console.as_deref() {
         draw::set_draw_color(theme::color(t.link));
