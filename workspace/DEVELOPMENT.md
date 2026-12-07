@@ -49,6 +49,28 @@ Known parity gaps outside macOS, none of them a design limit:
 
 ## Windows
 
+Known limits found by an independent review of the port (not yet fixed unless
+noted; none exercised on a real Windows desktop):
+
+- Plant reading refuses every reparse point, not only symlinks and junctions,
+  so projects under OneDrive Files On-Demand placeholders or dedup volumes
+  cannot be registered. It fails closed, with a misleading "link" message.
+- Closing a console calls `ClosePseudoConsole` before the output pipe is
+  drained; on Windows before 11 24H2 that can block the cleanup thread and leave
+  the shell running. No job object is used, so grandchildren outlive a stopped
+  console.
+- The Windows plant-confinement tests do not exist: every one is `cfg(unix)`
+  (Windows ran 292 tests with 22 ignored, Linux 359 with 27). "Links and
+  junctions are refused" is argued from code, not tested.
+- CI runs the `.exe` directly; `cypress-workspace.cmd` has never been run on
+  Windows. Fixed since the review: it now clears inherited `ACTUAL`/`EXPECTED`
+  and no longer breaks on a path containing `)`.
+- Fixed since the review: stopping a live console no longer reports "could not
+  be confirmed" (portable-pty 0.9.0's Windows `kill` returns the opposite of
+  `TerminateProcess`'s result; it is now ignored and the exit is confirmed by
+  the observer). Not exercised on Windows.
+
+
 `workspace/scripts/windows-build.sh` cross-builds `cypress-workspace.exe` and a
 unit-test executable for `x86_64-pc-windows-gnu` inside Debian 12 with
 MinGW-w64 (posix threads), so no Windows toolchain or Visual Studio is needed

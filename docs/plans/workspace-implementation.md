@@ -3007,3 +3007,20 @@ Windows version older than the runner's, SmartScreen behavior on a downloaded
 was written. Not on Windows: the live project file watcher, the accessibility
 adapter, window-active detection and an ACL check of the preferences folder.
 The binary is unsigned.
+
+### Independent review of the Windows port — 2026-12-07
+
+A separate Opus review of commits 9dc0d03..689ecd8 found no Unix regressions
+(Linux 359 passed, 27 ignored, unchanged) and no confinement escape a hostile
+project folder can trigger alone, and these defects, each verified in the source
+before acting: the macOS Intel job had been deleted from the workflow by the
+Windows commit (restored); portable-pty's Windows kill result is inverted, which
+made a normal stop report "could not be confirmed" (fixed, not run on Windows);
+the launcher could trust a stale environment variable (rewritten, not run on
+Windows). Open and unfixed: reparse-point refusal also rejects OneDrive and
+dedup files; `ClosePseudoConsole` can block before Windows 11 24H2 and there is
+no job object; no Windows plant-confinement tests; the Windows
+`verify_registered_startup` is one `try_wait`; `open_private` creates missing
+parents. The claim that run 47799114939 was green was wrong: its macOS job was
+cancelled and the run concluded failure; no macOS job has passed since the
+Windows changes, so those shared-code edits are unconfirmed on macOS.

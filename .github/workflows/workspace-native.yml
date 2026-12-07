@@ -114,6 +114,50 @@ jobs:
           & $exe
           if ($LASTEXITCODE -ne 0) { throw "tests exited $LASTEXITCODE" }
 
+  macos-x86_64:
+    # Intel Macs: native build on an Intel runner with Rust 1.100.1 and the
+    # runner's CMake. Unlike the Apple Silicon job this is not the pinned,
+    # sandboxed package flow, so its toolchain is not attested.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.100.1 and record the toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version --verbose
+          cmake --version
+          sw_vers
+
+      - name: Test and build the native workspace
+        run: |
+          set -euo pipefail
+          manifest=workspace/experiments/terminal-stack/Cargo.toml
+          cargo test --locked --manifest-path "$manifest"
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked --manifest-path "$manifest"
+          mkdir -p workspace/bin/macos-x86_64
+          cp workspace/experiments/terminal-stack/target/release/cypress-workspace workspace/bin/macos-x86_64/
+          (cd workspace/bin/macos-x86_64 && shasum -a 256 cypress-workspace > cypress-workspace.sha256)
+          file workspace/bin/macos-x86_64/cypress-workspace
+          workspace/bin/macos-x86_64/cypress-workspace --help | head -3
+
+      - name: Keep the binary and its checksum for committing
+        if: ${{ inputs.retain_artifact || github.event_name == 'push' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cypress-workspace-macos-x86_64
+          path: workspace/bin/macos-x86_64
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 30

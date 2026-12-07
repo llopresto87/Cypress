@@ -1361,6 +1361,13 @@ fn require_child_cleanup<T>(
 }
 
 fn stop_unobserved_startup_child(child: &mut dyn Child) -> io::Result<()> {
+    // On Windows portable-pty reports the opposite of TerminateProcess's result.
+    #[cfg(windows)]
+    {
+        let _ = child.kill();
+        return child.wait().map(|_| ());
+    }
+    #[cfg(not(windows))]
     match child.kill() {
         Ok(()) => child.wait().map(|_| ()),
         Err(error) => match child.try_wait() {
@@ -1585,10 +1592,14 @@ impl ChildObserver {
         // stop, which the caller does by dropping the master. Kill is direct.
         match signal {
             StopSignal::Hangup => Ok(()),
-            StopSignal::Kill => match self.killer.lock().unwrap().kill() {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                result => result,
-            },
+            // portable-pty 0.9.0's Windows killer returns Err when
+            // TerminateProcess succeeds and Ok when it fails, so its result
+            // carries no information. The caller confirms the exit through the
+            // observer instead (a failed kill shows up as a missed deadline).
+            StopSignal::Kill => {
+                let _ = self.killer.lock().unwrap().kill();
+                Ok(())
+            }
         }
     }
 }
