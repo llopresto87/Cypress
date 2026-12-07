@@ -123,6 +123,18 @@ read-only instruction in every prompt typed into an agent program; the owner's
 real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
+0. Last gate, owner request: an Opus-wide design-conformance pass, started only
+   after every running agent has reported. Several Opus reviewers, partitioned by
+   surface (top and status bar; pane headers and terminal frame; sidebar nav,
+   drill pages and rail; document inspector; Projects launcher; Settings;
+   overlays, menus, tooltips, dialogs, registration form, folder chooser), check
+   each surface against the five mockups and the README visual direction, in
+   light and dark, at widths 730 to 3440: icons, type, spacing, hover, pressed,
+   disabled, focus, empty, error and loading states, hardcoded colours against
+   tokens, stock FLTK leftovers. Output is a per-surface conformance table with
+   screenshots; then fresh fix agents, one writer per file.
+   Also owner-requested for the sidebar: list rows show the file name only, with
+   the full path as tooltip.
 1. Two agents were still running at handoff: the native-Wayland click
    investigation on the Pi (the owner reported that clicking references opened
    fewer documents after the plain-click change; the suspicion is a call such as
