@@ -2,7 +2,10 @@
 mod accessibility;
 mod inspector;
 mod multiline_paste;
+mod chrome;
 mod pane_controls;
+mod pane_header;
+mod work_area;
 #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
 mod project_sync;
 mod reader;
@@ -38,6 +41,8 @@ use fltk::{
     window::Window,
 };
 use pane_controls::{Arrange, Command as PaneCommand, ARRANGE_HEIGHT};
+use pane_header::{console_viewport, draw_console_header};
+use work_area::launch_bounds;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -959,17 +964,6 @@ impl Pane {
     }
 }
 
-fn console_viewport(frame: &Frame, text: TextSize) -> Viewport {
-    Viewport::new(
-        frame.x() + 6,
-        frame.y() + 28,
-        frame.w() - 12,
-        frame.h() - 32,
-        text.cell_width(),
-        text.cell_height(),
-    )
-}
-
 fn pane_references(pane: &Pane, read_only: bool) -> crate::hit_test::VisibleReferences {
     let include = if read_only {
         reader::plant_reference
@@ -1233,116 +1227,12 @@ fn initial_console_size(
     None
 }
 
-fn launch_bounds(window: &Window, inspector: Option<&inspector::Inspector>) -> Bounds {
-    let mut bounds = Bounds::of(window);
-    // At launch the old reader closes and the lifecycle row is visible.
-    // The compact inspector overlay can hide the grid, but it does not reserve
-    // width once the console is shown.
-    if inspector
-        .is_some_and(|inspector| inspector.placement(window.w()) == inspector::Placement::Sidebar)
-    {
-        bounds.w -= inspector::SIDEBAR_WIDTH;
-    }
-    bounds.h -= TOOLBAR_HEIGHT + LIFECYCLE_HEIGHT;
-    bounds
-}
-
 fn workspace_notice(explicit: Option<&str>, compact: bool, has_project: bool) -> Option<&str> {
     explicit.or((compact && has_project).then_some("Use Next console to switch panes"))
 }
 
 fn notice_in_footer(header_visible: bool, available: i32, combined_width: i32) -> bool {
     !header_visible || combined_width > available.saturating_sub(6)
-}
-
-fn draw_console_header(
-    bounds: Bounds,
-    title: &str,
-    project: &str,
-    status: &str,
-    selected: bool,
-    input: bool,
-) {
-    let Bounds { x, y, w, h } = bounds;
-    draw::set_draw_color(theme::Role::TerminalBackground.color());
-    draw::draw_rectf(x, y, w, h);
-    draw::set_draw_color(
-        if selected {
-            theme::Role::Accent
-        } else {
-            theme::Role::Header
-        }
-        .color(),
-    );
-    draw::draw_rectf(x + 1, y + 1, (w - 2).max(0), 24);
-    if selected {
-        draw::set_draw_color(theme::Role::Focus.color());
-        draw::draw_rectf(x + 1, y + 1, 3, 24);
-    }
-    draw::set_draw_color(
-        if input {
-            theme::Role::Focus
-        } else {
-            theme::Role::Border
-        }
-        .color(),
-    );
-    draw::draw_rect(x, y, w, h);
-    if input && w > 2 && h > 2 {
-        draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
-    }
-    let title = title
-        .rsplit_once(" · ")
-        .and_then(|(_, suffix)| suffix.starts_with("Console ").then_some(suffix))
-        .unwrap_or(title);
-    let heading = if project.is_empty() {
-        title.to_owned()
-    } else {
-        format!("{title} · {project}")
-    };
-    let available = (w - 18).max(0);
-    let status_width = if status.is_empty() {
-        0
-    } else {
-        draw::set_font(theme::UI_FONT, 12);
-        draw::measure(status, false)
-            .0
-            .min(available.saturating_sub(40).max(0))
-    };
-    if status_width > 0 {
-        draw::set_draw_color(theme::Role::Muted.color());
-        let visible =
-            reader::fit_heading(status, status_width, |value| draw::measure(value, false).0);
-        draw::draw_text2(
-            &visible,
-            x + w - status_width - 9,
-            y + 2,
-            status_width,
-            20,
-            Align::Right | Align::Inside | Align::Clip,
-        );
-    }
-    draw::set_draw_color(theme::Role::Text.color());
-    draw::set_font(
-        if selected {
-            theme::UI_BOLD_FONT
-        } else {
-            theme::UI_FONT
-        },
-        12,
-    );
-    let heading_width = (available - status_width - if status_width > 0 { 8 } else { 0 }).max(0);
-    let visible = reader::fit_heading(&heading, heading_width, |value| {
-        draw::measure(value, false).0
-    });
-    draw::draw_text2(
-        &visible,
-        x + 9,
-        y + 2,
-        heading_width,
-        20,
-        Align::Left | Align::Inside | Align::Clip,
-    );
 }
 
 fn new_pane(
@@ -2527,120 +2417,25 @@ pub(crate) fn run(
         });
     palette.style_window(&mut window);
     let mut outer = Flex::default_fill().column();
-    let mut toolbar = Flex::default().row();
-    toolbar.set_frame(FrameType::FlatBox);
-    toolbar.set_color(theme::Role::Header.color());
-    toolbar.set_margin(CHROME_INSET);
-    toolbar.set_pad(CHROME_GAP);
-    let mut new_console = Button::default().with_label("New console");
-    let mut horizontal = Button::default().with_label("Split horizontal");
-    let mut vertical = Button::default().with_label("Split vertical");
-    let mut zoom = Button::default().with_label("Zoom");
-    let mut next = Button::default().with_label("Next console");
-    let mut arrange_button = Button::default().with_label("Arrange");
-    palette.style_button(&mut arrange_button);
-    arrange_button.set_tooltip("Arrange panes · Control+Shift+F6");
-    toolbar.fixed(&arrange_button, ARRANGE_BUTTON_WIDTH);
-    arrange_button.deactivate();
-    if !arrangement_enabled {
-        arrange_button.hide();
-    }
-    let mut open_reference = reader_enabled.then(|| {
-        let mut button = Button::default().with_label("Terminal references");
-        palette.style_button(&mut button);
-        toolbar.fixed(&button, REFERENCE_BUTTON_WIDTH);
-        button.set_shortcut(Shortcut::Ctrl | Shortcut::Shift | Key::F8);
-        let watch_focus = focus.clone();
-        button.handle(move |_, event| {
-            if matches!(event, Event::Focus | Event::Unfocus) {
-                watch_focus.observe_window();
-            }
-            false
-        });
-        let focus = focus.clone();
-        button.set_callback(move |_| {
-            if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
-                send.send(Action::Reader(
-                    stamp,
-                    None,
-                    None,
-                    reader::Event::FindReferences,
-                ));
-            }
-        });
-        button.deactivate();
-        button
-    });
-    let mut inspector_toggle = inspector_enabled.then(|| {
-        let mut button = Button::default().with_label("Inspector");
-        palette.style_button(&mut button);
-        toolbar.fixed(&button, INSPECTOR_BUTTON_WIDTH);
-        button.set_shortcut(Shortcut::Ctrl | Shortcut::Shift | Key::F9);
-        button.set_tooltip("Control+Shift+F9");
-        let focus = focus.clone();
-        button.set_callback(move |_| {
-            if let Some(id) = focus.selected.get() {
-                if let Some(stamp) = focus.gate_reader(id) {
-                    send.send(Action::Inspector(
-                        Some(stamp),
-                        None,
-                        inspector::Event::Toggle,
-                    ));
-                }
-            } else if focus.observe_window() && focus.launch.get().is_none() {
-                send.send(Action::Inspector(None, None, inspector::Event::Toggle));
-            }
-        });
-        button
-    });
-    let mut status = Frame::default().with_label("Choose New console");
-    palette.style_frame(&mut status, theme::Role::Header, 12);
-    status.set_align(Align::Inside | Align::Left | Align::Clip);
-    for (button, width) in [
-        &mut new_console,
-        &mut horizontal,
-        &mut vertical,
-        &mut zoom,
-        &mut next,
-    ]
-    .into_iter()
-    .zip(WORKSPACE_TOOLBAR_WIDTHS)
-    {
-        palette.style_button(button);
-        toolbar.fixed(
-            button,
-            if inspector_enabled && reader_enabled {
-                width
-            } else {
-                107
-            },
-        );
-    }
-    palette.style_primary_button(&mut new_console);
-    for (button, command, tooltip) in [
-        (&mut new_console, PaneCommand::New, "Control+Shift+N"),
-        (
-            &mut horizontal,
-            PaneCommand::Split(Axis::Horizontal),
-            "Control+Shift+H",
-        ),
-        (
-            &mut vertical,
-            PaneCommand::Split(Axis::Vertical),
-            "Control+Shift+V",
-        ),
-        (&mut zoom, PaneCommand::Zoom, "Control+Shift+Z"),
-        (
-            &mut next,
-            PaneCommand::SelectOrder(Order::Later),
-            "Control+Shift+Page Down",
-        ),
-    ] {
-        command.bind(button, &focus, send);
-        button.set_tooltip(tooltip);
-    }
-    PaneCommand::ToggleArrange.bind(&mut arrange_button, &focus, send);
-    toolbar.end();
+    let chrome::Toolbar {
+        mut toolbar,
+        mut new_console,
+        mut horizontal,
+        mut vertical,
+        mut zoom,
+        mut next,
+        mut arrange_button,
+        mut open_reference,
+        mut inspector_toggle,
+        mut status,
+    } = chrome::build_toolbar(
+        &palette,
+        &focus,
+        send,
+        arrangement_enabled,
+        reader_enabled,
+        inspector_enabled,
+    );
 
     let mut arrange = Arrange::new(&focus, send);
     outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
@@ -2760,163 +2555,34 @@ pub(crate) fn run(
     });
     work.end();
     let mut scrollback_limit = scrollback::Limit::DEFAULT;
-    let mut lifecycle = Flex::default().row();
-    lifecycle.set_frame(FrameType::FlatBox);
-    lifecycle.set_color(theme::Role::Header.color());
-    lifecycle.set_margins(CHROME_INSET, 3, CHROME_INSET, 3);
-    lifecycle.set_pad(CHROME_GAP);
-    let mut theme_toggle = Button::default();
-    let mut text_smaller = Button::default().with_label("A−");
-    let mut terminal_points = Frame::default();
-    let mut text_larger = Button::default().with_label("A+");
-    let mut scrollback_menu = fltk::menu::MenuButton::default();
-    let confirmation_serial = Rc::new(Cell::new(0_u64));
-    let clear_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
-    let resize_retry_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
-    let return_live_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
-    scrollback::style(&mut scrollback_menu);
-    scrollback::configure(&mut scrollback_menu, scrollback_limit);
-    lifecycle.fixed(&scrollback_menu, 142);
-    let menu_focus = focus.clone();
-    let menu_clear_target = clear_target.clone();
-    let menu_resize_target = resize_retry_target.clone();
-    let menu_live_target = return_live_target.clone();
-    scrollback_menu.set_callback(move |menu| {
-        if let Some(limit) = scrollback::selected(menu) {
-            if menu_focus.observe_window() && menu_focus.launch.get().is_none() {
-                send.send(Action::Appearance(
-                    AppearanceAction::Scrollback(limit),
-                    menu_focus.ownership.begin_navigation_action(),
-                ));
-            }
-        } else {
-            let target = if scrollback::clear_item_selected(menu) {
-                &menu_clear_target
-            } else if scrollback::retry_resize_selected(menu) {
-                &menu_resize_target
-            } else if scrollback::return_live_selected(menu) {
-                &menu_live_target
-            } else {
-                return;
-            };
-            if let Some(request) = target.borrow().as_ref() {
-                if menu_focus.owns(request.stamp) {
-                    menu_focus.ownership.begin_navigation_action();
-                    send.send(Action::ApplyConsoleControl(request.kind, request.serial));
-                }
-            }
-        }
-    });
-    if !registered_mode && !scrollback_fixture {
-        scrollback_menu.hide();
-    }
-    let mut footer_status = Frame::default();
-    palette.style_frame(&mut footer_status, theme::Role::Header, 11);
-    footer_status.set_align(Align::Inside | Align::Left | Align::Wrap | Align::Clip);
-    palette.style_frame(&mut terminal_points, theme::Role::Header, 12);
-    lifecycle.fixed(&terminal_points, 48);
-    for (control, width, description, appearance) in [
-        (
-            &mut theme_toggle,
-            96,
-            "Switch between Dark and Light themes (Ctrl+Shift+F10 focuses this control)",
-            AppearanceAction::ToggleTheme,
-        ),
-        (
-            &mut text_smaller,
-            36,
-            "Decrease terminal text size",
-            AppearanceAction::StepText(-1),
-        ),
-        (
-            &mut text_larger,
-            36,
-            "Increase terminal text size",
-            AppearanceAction::StepText(1),
-        ),
-    ] {
-        palette.style_button(control);
-        lifecycle.fixed(control, width);
-        control.set_tooltip(description);
-        let focus = focus.clone();
-        control.set_callback(move |_| {
-            if focus.observe_window() && focus.launch.get().is_none() {
-                send.send(Action::Appearance(
-                    appearance,
-                    focus.ownership.begin_navigation_action(),
-                ));
-            }
-        });
-        if !registered_mode {
-            control.hide();
-        }
-    }
-    if !registered_mode {
-        terminal_points.hide();
-    }
-    let mut text_size = TextSize::DEFAULT;
-    update_appearance_footer(
-        &mut theme_toggle,
-        &mut text_smaller,
-        &mut terminal_points,
-        &mut text_larger,
-        text_size,
+    let chrome::Footer {
+        mut lifecycle,
+        mut theme_toggle,
+        mut text_smaller,
+        mut terminal_points,
+        mut text_larger,
+        mut scrollback_menu,
+        confirmation_serial,
+        clear_target,
+        resize_retry_target,
+        return_live_target,
+        mut footer_status,
+        mut text_size,
+        mut review_screen,
+        mut start_console,
+        mut stop_console,
+        stop_target,
+        confirmation_target,
+        mut pending_clear_history,
+        close_console,
+    } = chrome::build_footer(
+        &palette,
+        &focus,
+        send,
+        registered_mode,
+        scrollback_fixture,
+        scrollback_limit,
     );
-    let mut review_screen = Button::default().with_label("Review terminal screen");
-    palette.style_button(&mut review_screen);
-    lifecycle.fixed(&review_screen, 156);
-    review_screen.hide();
-    let review_focus = focus.clone();
-    review_screen.set_callback(move |_| {
-        if let Some(console) = review_focus.selected.get() {
-            review_focus.request_review(console);
-        }
-    });
-    let mut start_console = Button::default().with_label("Start console");
-    palette.style_primary_button(&mut start_console);
-    lifecycle.fixed(&start_console, 114);
-    let start_focus = focus.clone();
-    start_console.set_callback(move |_| {
-        if let Some(console) = start_focus
-            .selected
-            .get()
-            .filter(|_| start_focus.observe_window())
-        {
-            send.send(Action::StartExisting(FocusStamp {
-                console,
-                ownership_epoch: start_focus.ownership.epoch(),
-            }));
-        }
-    });
-    start_console.hide();
-    let mut stop_console = Button::default().with_label("Stop terminal");
-    palette.style_button(&mut stop_console);
-    stop_console.set_tooltip("End the terminal session and keep its pane");
-    lifecycle.fixed(&stop_console, 114);
-    stop_console.hide();
-    let stop_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
-    let stop_button_target = stop_target.clone();
-    let stop_focus = focus.clone();
-    stop_console.set_callback(move |_| {
-        if let Some(request) = stop_button_target.borrow().clone() {
-            if stop_focus.owns(request.stamp) {
-                stop_focus.ownership.begin_navigation_action();
-                send.send(Action::ApplyConsoleControl(
-                    ConsoleControl::Stop,
-                    request.serial,
-                ));
-            }
-        }
-    });
-    let confirmation_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
-    let mut pending_clear_history = None::<PendingClearHistory>;
-    let mut close_console = Button::default().with_label("Close console");
-    palette.style_button(&mut close_console);
-    lifecycle.fixed(&close_console, 114);
-    PaneCommand::Close.bind(&mut close_console, &focus, send);
-    close_console.set_tooltip("Control+Shift+W");
-    lifecycle.end();
-    lifecycle.hide();
     let mut stop_confirmation = stop_terminal::Confirmation::new();
     for (button, confirm) in [
         (&mut stop_confirmation.keep, false),
@@ -5448,13 +5114,11 @@ pub(crate) fn run(
                 toolbar.layout();
             }
         }
-        let inspector_full = inspector_placement == inspector::Placement::WorkArea;
-        let reader_visible =
-            !reviewing && !inspector_full && reader.as_ref().is_some_and(reader::Reader::is_open);
-        let reader_full = reader_visible
-            && reader
-                .as_ref()
-                .is_some_and(|reader| reader.occupies_work_area(window.w()));
+        let work_area::Presentation {
+            inspector_full,
+            reader_visible,
+            reader_full,
+        } = work_area::presentation(inspector_placement, reviewing, reader.as_ref(), window.w());
         let next_layout = (inspector_placement, reader_visible, reader_full, reviewing);
         let reader_visibility_changed = reader
             .as_ref()
@@ -5498,23 +5162,13 @@ pub(crate) fn run(
                     }
                     inspector.panel.hide();
                 } else {
-                    work.fixed(
-                        &inspector.panel,
-                        if inspector_full {
-                            0
-                        } else {
-                            inspector::SIDEBAR_WIDTH
-                        },
-                    );
+                    work.fixed(&inspector.panel, work_area::inspector_width(inspector_full));
                     inspector.panel.show();
                 }
             }
             if let Some(reader) = &mut reader {
                 if reader_visible {
-                    work.fixed(
-                        &reader.panel,
-                        if reader_full { 0 } else { reader::SIDE_WIDTH },
-                    );
+                    work.fixed(&reader.panel, work_area::reader_width(reader_full));
                     reader.panel.show();
                 } else {
                     reader.panel.hide();
