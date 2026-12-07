@@ -34,6 +34,9 @@ mkdir -p "$workspace_dir/.build/windows-dist"
 cp "$binary" "$workspace_dir/.build/windows-dist/cypress-workspace.exe"
 if [ -n "$tests" ]; then
     cp "$out${tests#/out}" "$workspace_dir/.build/windows-dist/cypress-workspace-tests.exe"
+else
+    echo "The unit-test executable was not built (the test build failed above)." >&2
+    exit 1
 fi
 echo "Built: $workspace_dir/.build/windows-dist"
 if [ "$publish" = true ]; then

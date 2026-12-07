@@ -8518,6 +8518,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the form builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn a_picked_folder_becomes_the_same_form_request_as_a_typed_one() {
         let (send, _receive) = app::channel::<Action>();
         let focus = Rc::new(Focus::default());

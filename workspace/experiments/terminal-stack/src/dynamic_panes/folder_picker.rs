@@ -195,6 +195,8 @@ mod tests {
         assert_eq!(relocate_start(&orphan, Some(usual.clone())), Some(usual));
     }
 
+    // The hook exists in debug builds only; the Windows job builds the tests in release.
+    #[cfg(debug_assertions)]
     #[test]
     fn the_debug_hook_picks_a_folder_or_cancels() {
         use std::ffi::OsStr;
