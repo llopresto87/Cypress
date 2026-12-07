@@ -3024,3 +3024,9 @@ no job object; no Windows plant-confinement tests; the Windows
 parents. The claim that run 47799114939 was green was wrong: its macOS job was
 cancelled and the run concluded failure; no macOS job has passed since the
 Windows changes, so those shared-code edits are unconfirmed on macOS.
+
+Run 47802331509 (commit 40e3b20, after the review fixes): Windows build and the
+Windows run job (`--help`, ConPTY self-check, unit tests) passed. The committed
+`workspace/bin/windows-x86_64/cypress-workspace.exe` is now that run's artifact,
+with its SHA-256 checked, so it contains the stop-result fix. The macOS and
+other jobs of that run had not finished when this was written.
