@@ -351,7 +351,7 @@ pub fn grid<T: EventListener>(
     text: crate::terminal_geometry::TextSize,
     selected: bool,
 ) {
-    grid_with_links(
+    grid_impl(
         term,
         x,
         y,
@@ -360,6 +360,7 @@ pub fn grid<T: EventListener>(
         text,
         selected,
         &crate::terminal_links::Overlay::NONE,
+        false,
     );
 }
 
@@ -377,11 +378,41 @@ pub fn grid_with_links<T: EventListener>(
     selected: bool,
     links: &crate::terminal_links::Overlay<'_>,
 ) {
+    let _paint = crate::bench::PaintTimer::start();
+    grid_impl(
+        term,
+        x,
+        y,
+        width,
+        height,
+        text,
+        selected,
+        links,
+        crate::render_fast::available(),
+    );
+}
+
+/// `grid_with_links` with the painter chosen: `fast` composes rows in one
+/// buffer from cached glyph masks (`render_fast`), otherwise every glyph is a
+/// separate text draw. Both produce the same pixels.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn grid_impl<T: EventListener>(
+    term: &Term<T>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    text: crate::terminal_geometry::TextSize,
+    selected: bool,
+    links: &crate::terminal_links::Overlay<'_>,
+    fast: bool,
+) {
     let cell_width = text.cell_width();
     let cell_height = text.cell_height();
     crate::terminal_palette::sync_slots();
     let palette = &crate::terminal_palette::current();
     let content = term.renderable_content();
+    let (content_colors, content_selection) = (content.colors, content.selection);
     let cursor = content.cursor;
     let cursor_color = color(
         TerminalColor::Named(NamedColor::Cursor),
@@ -400,6 +431,20 @@ pub fn grid_with_links<T: EventListener>(
         None
     };
     let block_cursor = cursor_rect.is_some() && cursor.shape == CursorShape::Block;
+    // Rows the row buffer paints. The hovered link row (rounded highlight) and
+    // a block cursor spilling past the last visible column keep the per-cell
+    // painter.
+    let visible_columns = (0..term.columns())
+        .take_while(|column| x + *column as i32 * cell_width < x + width)
+        .count() as i32;
+    let row_width = visible_columns * cell_width;
+    let hover_row = links.hover.map(|hover| hover.line + content.display_offset as i32);
+    let fast_row = |row: i32| {
+        fast && hover_row != Some(row)
+            && !cursor_rect.is_some_and(|(px, py, span)| {
+                block_cursor && py == y + row * cell_height && px + span > x + row_width
+            })
+    };
     draw::push_clip(x, y, width, height);
     draw::set_font(Font::Courier, text.points());
     // Paint backgrounds before glyphs, so the trailing cell of a wide glyph
@@ -429,6 +474,9 @@ pub fn grid_with_links<T: EventListener>(
         let px = x + column * cell_width;
         let py = y + row * cell_height;
         if px >= x + width || py >= y + height {
+            continue;
+        }
+        if fast_row(row) {
             continue;
         }
         let in_selection = content.selection.as_ref().is_some_and(|selection| {
@@ -470,8 +518,10 @@ pub fn grid_with_links<T: EventListener>(
         }
     }
     if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| block_cursor) {
-        draw::set_draw_color(cursor_color);
-        draw::draw_rectf(px, py, cursor_width, cell_height);
+        if !fast_row((py - y) / cell_height) {
+            draw::set_draw_color(cursor_color);
+            draw::draw_rectf(px, py, cursor_width, cell_height);
+        }
     }
     let link_color = Color::from_rgb(palette.link.0, palette.link.1, palette.link.2);
     let full_screen_program = term.mode().intersects(
@@ -493,6 +543,9 @@ pub fn grid_with_links<T: EventListener>(
         let px = x + column * cell_width;
         let py = y + row * cell_height;
         if px >= x + width || py >= y + height {
+            continue;
+        }
+        if fast_row(row) {
             continue;
         }
         if cell.c.is_control()
@@ -599,6 +652,32 @@ pub fn grid_with_links<T: EventListener>(
             draw::draw_rectf(px, py + cell_height / 2, glyph_width, 1);
         }
     }
+    if fast {
+        fast_rows(
+            term,
+            &FastContext {
+                x,
+                y,
+                width,
+                height,
+                text,
+                palette,
+                links,
+                cursor,
+                cursor_color,
+                cursor_rect,
+                block_cursor,
+                default_background,
+                link_color,
+                full_screen_program,
+                visible_columns,
+                colors: content_colors,
+                selection: content_selection,
+                display_offset: content.display_offset,
+            },
+            &fast_row,
+        );
+    }
     if font != Font::Courier {
         draw::set_font(Font::Courier, text.points());
     }
@@ -628,6 +707,434 @@ pub fn grid_with_links<T: EventListener>(
         }
     }
     draw::pop_clip();
+}
+
+struct FastContext<'a, 'b> {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    text: crate::terminal_geometry::TextSize,
+    palette: &'a crate::terminal_palette::TerminalPalette,
+    links: &'a crate::terminal_links::Overlay<'b>,
+    cursor: alacritty_terminal::term::RenderableCursor,
+    cursor_color: Color,
+    cursor_rect: Option<(i32, i32, i32)>,
+    block_cursor: bool,
+    default_background: Color,
+    link_color: Color,
+    full_screen_program: bool,
+    visible_columns: i32,
+    colors: &'a Colors,
+    selection: Option<alacritty_terminal::selection::SelectionRange>,
+    display_offset: usize,
+}
+
+/// What still has to be drawn over a composed row, in per-cell order.
+enum RowOverlay {
+    BoxLine { color: Color, character: char, x: i32, width: i32 },
+    Text { color: Color, text: String, font: Font, x: i32, width: i32 },
+    Underline { color: Color, flags: Flags, x: i32, width: i32 },
+    Strike { color: Color, x: i32, width: i32 },
+}
+
+/// The rows `fast_row` accepts, composed in one buffer each; see `render_fast`.
+/// This mirrors the background pass and glyph pass of `grid_impl` cell for
+/// cell: any change to their colour or skip rules belongs in both, and the
+/// offscreen fast-paint fixture holds them to the same pixels.
+fn fast_rows<T: EventListener>(
+    term: &Term<T>,
+    c: &FastContext<'_, '_>,
+    fast_row: &dyn Fn(i32) -> bool,
+) {
+    let cell_width = c.text.cell_width();
+    let cell_height = c.text.cell_height();
+    let rgb = |color: Color| color.to_rgb();
+    let offset = c.display_offset as i32;
+    let row_width = c.visible_columns * cell_width;
+    let mut overlays: Vec<RowOverlay> = Vec::new();
+    let legible = |link: Color, background: Color| {
+        crate::terminal_palette::contrast(link.to_rgb(), background.to_rgb()) >= 4.5
+    };
+    let mut grapheme_tail = String::new();
+    for row in 0..term.screen_lines() as i32 {
+        let py = c.y + row * cell_height;
+        if py >= c.y + c.height {
+            break;
+        }
+        if !fast_row(row) {
+            continue;
+        }
+        let line = Line(row - offset);
+        let mut buffer =
+            crate::render_fast::Row::take(row_width, cell_height, rgb(c.default_background));
+        overlays.clear();
+        let cell_at = |column: i32| {
+            let cell = &term.grid()[line][Column(column as usize)];
+            alacritty_terminal::grid::Indexed {
+                point: Point::new(line, Column(column as usize)),
+                cell,
+            }
+        };
+        let selected = |cell: &alacritty_terminal::grid::Indexed<&Cell>| {
+            c.selection.as_ref().is_some_and(|selection| {
+                selection.contains_cell(cell, c.cursor.point, CursorShape::Hidden)
+            })
+        };
+        for column in 0..c.visible_columns {
+            let cell = cell_at(column);
+            let bg = background(&cell, selected(&cell), c.colors, c.palette);
+            if bg != c.default_background {
+                buffer.fill(column * cell_width, (column + 1) * cell_width, rgb(bg));
+            }
+        }
+        if let Some((px, cursor_y, cursor_width)) = c.cursor_rect.filter(|_| c.block_cursor) {
+            if cursor_y == py {
+                buffer.fill(px - c.x, px - c.x + cursor_width, rgb(c.cursor_color));
+            }
+        }
+        let mut next_span = 0usize;
+        for column in 0..c.visible_columns {
+            let cell = cell_at(column);
+            if cell.c.is_control()
+                || cell.flags.intersects(
+                    Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+                )
+            {
+                continue;
+            }
+            let decorated = cell
+                .flags
+                .intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
+            if cell.c == ' ' && !decorated {
+                continue;
+            }
+            let in_selection = selected(&cell);
+            let mut fg = foreground(&cell, in_selection, c.colors, c.palette);
+            let bg = background(&cell, in_selection, c.colors, c.palette);
+            if fg == bg {
+                continue;
+            }
+            let on_block_cursor = c.block_cursor && cell.point == c.cursor.point;
+            while c.links.spans.get(next_span).is_some_and(|span| {
+                span.line < cell.point.line.0
+                    || (span.line == cell.point.line.0 && span.end <= cell.point.column.0)
+            }) {
+                next_span += 1;
+            }
+            let linked = c.links.spans.get(next_span).is_some_and(|span| {
+                crate::terminal_links::covers(span, cell.point.line.0, cell.point.column.0)
+            });
+            if linked && !in_selection && !on_block_cursor && !cell.flags.contains(Flags::INVERSE) {
+                if cell.fg == TerminalColor::Named(NamedColor::Foreground)
+                    || (c.full_screen_program && legible(c.link_color, bg))
+                {
+                    fg = c.link_color;
+                }
+            }
+            let flags = if linked {
+                cell.flags | Flags::BOLD
+            } else {
+                cell.flags
+            };
+            if on_block_cursor {
+                fg = block_cursor_text(c.cursor_color, fg, bg);
+            }
+            let span = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+            let glyph_width = cell_width * span;
+            let left = column * cell_width;
+            let box_line = matches!(cell.c, '─'..='┼')
+                && !cell
+                    .flags
+                    .intersects(Flags::BOLD | Flags::ITALIC | Flags::WIDE_CHAR)
+                && cell.zerowidth().is_none()
+                && light_box_line_supported(cell.c);
+            if box_line {
+                overlays.push(RowOverlay::BoxLine {
+                    color: fg,
+                    character: cell.c,
+                    x: left,
+                    width: glyph_width,
+                });
+            } else if cell.c != ' ' {
+                grapheme_tail.clear();
+                if let Some(extra) = cell.zerowidth() {
+                    grapheme_tail.extend(extra.iter());
+                }
+                let font = cell_font(flags);
+                if !buffer.glyph(
+                    left,
+                    glyph_width,
+                    cell.c,
+                    &grapheme_tail,
+                    font,
+                    flags.contains(Flags::BOLD),
+                    flags.contains(Flags::ITALIC),
+                    c.text.points(),
+                    rgb(fg),
+                ) {
+                    let mut text = String::new();
+                    text.push(cell.c);
+                    text.push_str(&grapheme_tail);
+                    overlays.push(RowOverlay::Text {
+                        color: fg,
+                        text,
+                        font,
+                        x: left,
+                        width: glyph_width,
+                    });
+                }
+            }
+            if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                let mut color_now = fg;
+                if let Some(underline) = cell.underline_color() {
+                    if !in_selection && !on_block_cursor {
+                        color_now = color(underline, c.colors, c.palette);
+                    }
+                }
+                overlays.push(RowOverlay::Underline {
+                    color: color_now,
+                    flags: cell.flags,
+                    x: left,
+                    width: glyph_width,
+                });
+            } else if linked {
+                overlays.push(RowOverlay::Underline {
+                    color: fg,
+                    flags: Flags::UNDERLINE,
+                    x: left,
+                    width: glyph_width,
+                });
+            }
+            if cell.flags.contains(Flags::STRIKEOUT) {
+                overlays.push(RowOverlay::Strike {
+                    color: fg,
+                    x: left,
+                    width: glyph_width,
+                });
+            }
+        }
+        buffer.draw(c.x, py);
+        for overlay in overlays.drain(..) {
+            match overlay {
+                RowOverlay::BoxLine {
+                    color,
+                    character,
+                    x,
+                    width,
+                } => {
+                    draw::set_draw_color(color);
+                    draw_light_box_line(character, c.x + x, py, width, cell_height);
+                }
+                RowOverlay::Text {
+                    color,
+                    text,
+                    font,
+                    x,
+                    width,
+                } => {
+                    draw::set_draw_color(color);
+                    draw::set_font(font, c.text.points());
+                    draw::draw_text2(
+                        &text,
+                        c.x + x,
+                        py,
+                        width,
+                        cell_height,
+                        Align::Left | Align::Inside | Align::Clip,
+                    );
+                }
+                RowOverlay::Underline {
+                    color,
+                    flags,
+                    x,
+                    width,
+                } => {
+                    draw::set_draw_color(color);
+                    draw_underline(flags, c.x, c.x + x, py + cell_height - 2, width);
+                }
+                RowOverlay::Strike { color, x, width } => {
+                    draw::set_draw_color(color);
+                    draw::draw_rectf(c.x + x, py + cell_height / 2, width, 1);
+                }
+            }
+        }
+    }
+    draw::set_font(Font::Courier, c.text.points());
+}
+
+fn light_box_line_supported(character: char) -> bool {
+    matches!(
+        character,
+        '─' | '│' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼'
+    )
+}
+
+/// The row-buffer painter (`render_fast`) must produce the very pixels of the
+/// per-cell painter. Every case below is painted both ways into offscreen
+/// surfaces and compared byte for byte; a difference fails the fixture with the
+/// case name and the first differing pixel. Cases cover text styles, colour
+/// kinds, wide and combining text, box lines, decorations, links with and
+/// without hover, a selection, block cursors (on a wide cell, in the last
+/// column), a changed default background, a partial last column, scrollback
+/// and many glyphs.
+pub(crate) fn offscreen_fast_paint_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::hit_test::LinkSpan;
+    use crate::terminal_links::Overlay;
+    use alacritty_terminal::{
+        index::Side,
+        selection::{Selection, SelectionType},
+    };
+    use fltk::prelude::ImageExt;
+    use std::time::Instant;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let (cw, ch) = (text.cell_width(), text.cell_height());
+    let (columns, lines) = (64usize, 16usize);
+    let mut stream = String::new();
+    stream.push_str("Plain ASCII: !\"#$%&'()*+,-./0123456789:;<=>?@ ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_` abcdefghijklmnopqrstuvwxyz{|}~\r\n");
+    stream.push_str("\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[1;3mboth\x1b[0m \x1b[2mfaint\x1b[0m \x1b[7minverse\x1b[0m \x1b[8mhidden\x1b[0m \x1b[9mstrike\x1b[0m\r\n");
+    stream.push_str("\x1b[4munder\x1b[21mdouble\x1b[4:3mcurl\x1b[4:4mdots\x1b[4:5mdash\x1b[0m \x1b[4;58;2;255;0;0mredline\x1b[0m\r\n");
+    stream.push_str("\x1b[31mred\x1b[32mgreen\x1b[38;5;208morange\x1b[38;2;12;200;99mtruecolor\x1b[0m \x1b[48;5;21m blue bg \x1b[48;2;200;30;90;38;2;250;250;250m rose \x1b[0m\r\n");
+    stream.push_str("\u{65e5}\u{672c}\u{8a9e}\u{6f22}\u{5b57} \u{d55c}\u{ad6d}\u{c5b4} e\u{301}a\u{308}n\u{303} \u{1f600}\u{1f680} \u{ff71}\u{ff72}\r\n");
+    stream.push_str("\u{250c}\u{2500}\u{252c}\u{2500}\u{2510} \u{2502}\u{251c}\u{253c}\u{2524}\u{2502} \u{2514}\u{2534}\u{2518} \u{2554}\u{2550}\u{2557} \x1b[1m\u{2502}\u{2500}\x1b[0m\r\n");
+    stream.push_str("see ADR-001 and SPEC-0012, ADR-7 \x1b[31mADR-002\x1b[0m \x1b[7mADR-003\x1b[0m end\r\n");
+    stream.push_str("@sym &amp @@ && edge\x1b[1;38;5;196;48;5;17m @& \x1b[0m\r\n");
+    for i in 0..6 {
+        stream.push_str(&format!("\x1b[38;5;{}m{:02} {}\x1b[0m\r\n", 40 + i * 20, i, "the quick brown fox jumps over the lazy dog 0123456789"));
+    }
+    stream.push_str("last row \x1b[4mwith underline\x1b[0m and cursor");
+
+    let make = |extra: &str| {
+        let size = crate::TermSize::new(columns, lines);
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &size,
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(&mut term, stream.as_bytes());
+        crate::session_processor().advance(&mut term, extra.as_bytes());
+        term
+    };
+    let spans = [
+        LinkSpan { line: 6, start: 4, end: 11 },
+        LinkSpan { line: 6, start: 16, end: 24 },
+        LinkSpan { line: 6, start: 29, end: 36 },
+        LinkSpan { line: 6, start: 37, end: 44 },
+    ];
+    let hover = Some(LinkSpan { line: 6, start: 16, end: 24 });
+
+    struct Case {
+        name: &'static str,
+        term: Term<crate::EventSink>,
+        selected: bool,
+        width: i32,
+        links: bool,
+        hover: bool,
+        select: bool,
+    }
+    let case = |name, term, selected, width, links, hover, select| Case {
+        name,
+        term,
+        selected,
+        width,
+        links,
+        hover,
+        select,
+    };
+    let full = columns as i32 * cw;
+    let mut cases = vec![
+        case("plain, unfocused", make(""), false, full, false, false, false),
+        case("block cursor mid-row", make("\x1b[3;7H"), true, full, false, false, false),
+        case("block cursor on a wide cell", make("\x1b[5;1H"), true, full, false, false, false),
+        case("block cursor in the last column", make("\x1b[2;64H"), true, full, false, false, false),
+        case("beam cursor", make("\x1b[6 q\x1b[4;3H"), true, full, false, false, false),
+        case("underline cursor", make("\x1b[4 q\x1b[4;3H"), true, full, false, false, false),
+        case("links", make(""), false, full, true, false, false),
+        case("links with hover", make(""), false, full, true, true, false),
+        case("links and block cursor", make("\x1b[7;6H"), true, full, true, false, false),
+        case("selection", make(""), false, full, false, false, true),
+        case("selection and block cursor", make("\x1b[2;10H"), true, full, false, false, true),
+        case("partial last column", make(""), true, full - 5, true, false, false),
+        case("narrow viewport", make(""), true, 20 * cw + 3, true, false, false),
+        case("changed default background", make("\x1b]11;#1f355a\x07"), true, full, true, false, false),
+    ];
+    // Scrolled into history.
+    let mut scrolled = make("");
+    for i in 0..40 {
+        crate::session_processor().advance(&mut scrolled, format!("\r\nhistory {i} ADR-{i:03} \x1b[1mbold\x1b[0m").as_bytes());
+    }
+    scrolled.scroll_display(alacritty_terminal::grid::Scroll::Delta(7));
+    cases.push(case("scrolled history", scrolled, true, full, false, false, false));
+
+    let height = lines as i32 * ch;
+    let mut total_pixels = 0usize;
+    let (mut slow, mut quick) = (Vec::new(), Vec::new());
+    for case in &mut cases {
+        if case.select {
+            let mut selection = Selection::new(
+                SelectionType::Simple,
+                Point::new(Line(1), Column(3)),
+                Side::Left,
+            );
+            selection.update(Point::new(Line(4), Column(20)), Side::Right);
+            case.term.selection = Some(selection);
+        }
+        let overlay = Overlay {
+            spans: if case.links { &spans } else { &[] },
+            hover: if case.hover { hover } else { None },
+        };
+        let paint = |fast: bool| -> Result<(Vec<u8>, std::time::Duration), Box<dyn std::error::Error>> {
+            let mut surface = draw::Offscreen::new(full, height)
+                .ok_or("Could not allocate offscreen fast-paint fixture")?;
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..3 {
+                surface.begin();
+                draw::set_draw_color(crate::theme::color(
+                    crate::terminal_palette::current().background,
+                ));
+                draw::draw_rectf(0, 0, full, height);
+                let start = Instant::now();
+                grid_impl(&case.term, 0, 0, case.width, height, text, case.selected, &overlay, fast);
+                best = best.min(start.elapsed());
+                surface.end();
+            }
+            let image = draw::capture_offscreen(&mut surface, full, height)?;
+            Ok((image.to_rgb_data(), best))
+        };
+        let (reference, slow_time) = paint(false)?;
+        let (candidate, quick_time) = paint(true)?;
+        assert_eq!(reference.len(), candidate.len());
+        if let Some(at) = reference.iter().zip(&candidate).position(|(a, b)| a != b) {
+            let pixel = at / 3;
+            panic!(
+                "fast paint differs from the per-cell painter in case {:?} at pixel ({}, {}) (column {}, row {}): {:?} against {:?}",
+                case.name,
+                pixel as i32 % full,
+                pixel as i32 / full,
+                pixel as i32 % full / cw,
+                pixel as i32 / full / ch,
+                &reference[pixel * 3..pixel * 3 + 3],
+                &candidate[pixel * 3..pixel * 3 + 3]
+            );
+        }
+        total_pixels += reference.len() / 3;
+        slow.push(slow_time);
+        quick.push(quick_time);
+        crate::terminal_palette::sync_slots();
+    }
+    slow.sort_unstable();
+    quick.sort_unstable();
+    println!(
+        "Offscreen fast paint identical to the per-cell painter: {} cases, {} pixels; best paint of a {}x{} grid, median per case: per-cell {:?}, row buffer {:?}",
+        cases.len(),
+        total_pixels,
+        columns,
+        lines,
+        slow[slow.len() / 2],
+        quick[quick.len() / 2]
+    );
+    Ok(())
 }
 
 pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::Error>> {
@@ -741,6 +1248,7 @@ pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::E
     offscreen_background_canvas_fixture()?;
     offscreen_box_lines_fixture()?;
     offscreen_link_affordance_fixture()?;
+    offscreen_fast_paint_fixture()?;
     Ok(())
 }
 

@@ -2682,6 +2682,91 @@ impl OutputTurns {
     }
 }
 
+/// Wake the loop once when a held repaint comes due; one timer at a time.
+fn arm_redraw_timer(armed: &Rc<Cell<bool>>, wait: std::time::Duration) {
+    if !armed.replace(true) {
+        let armed = armed.clone();
+        app::add_timeout3(wait.as_secs_f64(), move |_| {
+            armed.set(false);
+            app::awake();
+        });
+    }
+}
+
+/// One pass of the `--bench` driver (see bench.rs): launch the next pane,
+/// scroll, resize, send a latency probe or finish. No borrow outlives a call.
+fn bench_step(
+    driver: &mut crate::bench::Driver,
+    slots: &mut Vec<ConsoleId>,
+    panes: &mut HashMap<ConsoleId, Pane>,
+    focus: &Focus,
+    send: &app::Sender<Action>,
+    window: &mut Window,
+) {
+    use crate::bench::Step;
+    let mut fresh: Vec<ConsoleId> = panes.keys().copied().filter(|id| !slots.contains(id)).collect();
+    fresh.sort();
+    slots.extend(fresh);
+    let (screen_w, screen_h) = app::screen_size();
+    driver.set_screen(
+        (screen_w as i32, screen_h as i32),
+        (window.w(), window.h()),
+    );
+    match driver.step(slots.len()) {
+        Step::Wait => {}
+        Step::Launch(slot) => {
+            if slots.is_empty() {
+                window.resize(0, 0, screen_w as i32, screen_h as i32 - 40);
+            }
+            let target = match slot.parent {
+                None => LaunchTarget::First,
+                Some(parent) => LaunchTarget::Split {
+                    console: slots[parent],
+                    axis: slot.axis,
+                },
+            };
+            focus.launch.set(Some(target));
+            send.send(Action::Launch(ProjectId::Alpha));
+        }
+        Step::Scroll(lines) => {
+            for pane in panes.values_mut() {
+                if let Some(session) = &pane.session {
+                    session
+                        .borrow_mut()
+                        .term
+                        .scroll_display(alacritty_terminal::grid::Scroll::Delta(lines));
+                    pane.frame.redraw();
+                }
+            }
+        }
+        Step::Resize(width, height) => {
+            let (x, y) = (window.x(), window.y());
+            window.resize(x, y, width.max(730), height.max(400));
+        }
+        Step::Probe => {
+            let wrote = slots
+                .first()
+                .and_then(|id| panes.get(id))
+                .and_then(|pane| pane.session.as_ref())
+                .is_some_and(|session| session.borrow_mut().write(b"x").is_ok());
+            if !wrote {
+                driver.probe_failed();
+            }
+        }
+        Step::ClearHistory => {
+            for pane in panes.values() {
+                if let Some(session) = &pane.session {
+                    scrollback::clear(&mut session.borrow_mut().term);
+                }
+            }
+        }
+        Step::Finish => {
+            driver.report((window.w(), window.h()));
+            window.hide();
+        }
+    }
+}
+
 pub(crate) fn run(
     app: app::App,
     enable_accessibility: bool,
@@ -2690,6 +2775,10 @@ pub(crate) fn run(
     let enabled = |variable| allow_trials && std::env::var(variable).as_deref() == Ok("1");
     if enabled("CYPRESS_DYNAMIC_TERMINAL_STYLE_FIXTURE") {
         crate::render::offscreen_font_style_fixture()?;
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_FAST_PAINT_FIXTURE") {
+        crate::render::offscreen_fast_paint_fixture()?;
         return Ok(());
     }
     if enabled("CYPRESS_DYNAMIC_POINTER_VIEWPORT_FIXTURE") {
@@ -3074,7 +3163,9 @@ pub(crate) fn run(
     if let Some(sidebar) = &sidebar {
         work.fixed(&sidebar.widget, sidebar.width());
     }
-    let mut scrollback_limit = scrollback::Limit::DEFAULT;
+    let mut scrollback_limit = crate::bench::scrollback_override()
+        .and_then(scrollback::Limit::from_lines)
+        .unwrap_or(scrollback::Limit::DEFAULT);
     let chrome::Footer {
         mut lifecycle,
         mut footer_status,
@@ -3631,6 +3722,10 @@ pub(crate) fn run(
             })()
         };
     }
+    let mut bench_driver = crate::bench::driver();
+    let mut bench_slots: Vec<ConsoleId> = Vec::new();
+    let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
+    let redraw_timer = Rc::new(Cell::new(false));
     while app.wait() {
         if console_notice
             .as_ref()
@@ -3639,6 +3734,26 @@ pub(crate) fn run(
             console_notice = None;
         }
         let mut reproject = false;
+        let (owed, wait) = redraw_gate.due(Instant::now());
+        for id in owed {
+            if let Some(pane) = panes.get_mut(&id).filter(|pane| pane.frame.visible_r()) {
+                crate::bench::redraw_requested();
+                pane.frame.redraw();
+            }
+        }
+        if let Some(wait) = wait {
+            arm_redraw_timer(&redraw_timer, wait);
+        }
+        if let Some(driver) = bench_driver.as_mut() {
+            bench_step(
+                driver,
+                &mut bench_slots,
+                &mut panes,
+                &focus,
+                &send,
+                &mut window,
+            );
+        }
         closing.retain(|cleanup| {
             if cleanup.is_unconfirmed() {
                 cleanup_notice = Some("Terminal cleanup could not be confirmed");
@@ -7492,7 +7607,27 @@ pub(crate) fn run(
                     }
                 }
                 if (content_changed || attention != previous_attention) && visible {
-                    pane.frame.redraw();
+                    // Output alone is coalesced to one paint per interval; any
+                    // other reason to repaint goes through at once.
+                    let output_only = output_changed
+                        && !resized
+                        && !scrollback_changed
+                        && attention == previous_attention;
+                    let verdict = if output_only {
+                        redraw_gate.request(id, now)
+                    } else {
+                        redraw_gate.painted(id, now);
+                        crate::redraw_gate::Verdict::Now
+                    };
+                    match verdict {
+                        crate::redraw_gate::Verdict::Now => {
+                            crate::bench::redraw_requested();
+                            pane.frame.redraw();
+                        }
+                        crate::redraw_gate::Verdict::Later(wait) => {
+                            arm_redraw_timer(&redraw_timer, wait);
+                        }
+                    }
                 }
             }
             if reproject {

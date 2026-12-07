@@ -1,5 +1,6 @@
 //! Optional native CYPRESS Workspace and its explicit terminal fixtures.
 mod authored_outline;
+mod bench;
 mod capture;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/document_links.rs"]
@@ -33,7 +34,9 @@ mod reader_image_view;
 mod reader_tables;
 #[cfg(feature = "plant-link-check")]
 mod recorded_evidence;
+mod redraw_gate;
 mod render;
+mod render_fast;
 mod source_pages;
 mod terminal_admission;
 #[cfg(test)]
@@ -2541,8 +2544,11 @@ impl Session {
         cwd: &std::path::Path,
         size: TerminalSize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut command = CommandBuilder::new("/bin/sh");
-        command.arg("-i");
+        let mut command = bench::child_command().unwrap_or_else(|| {
+            let mut command = CommandBuilder::new("/bin/sh");
+            command.arg("-i");
+            command
+        });
         // portable-pty falls back to the child's HOME if cwd disappears.
         // Keep that fallback inside the same synthetic directory.
         command.env("HOME", cwd);
@@ -3013,12 +3019,15 @@ impl Session {
                     let buffered_before = self
                         .has_synchronized_output()
                         .then(|| self.parser.sync_bytes_count());
-                    if let Err(error) = self.parser.advance_guarded_with_color_queries(
+                    let parse_started = bench::parse_begin();
+                    let advanced = self.parser.advance_guarded_with_color_queries(
                         &mut self.term,
                         &bytes,
                         allow_terminal_character,
                         &mut after_color_query,
-                    ) {
+                    );
+                    bench::parse_end(parse_started, &bytes);
+                    if let Err(error) = advanced {
                         self.fail_output_limit(error);
                         return true;
                     }
@@ -4728,6 +4737,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if first.as_deref() == Some(std::ffi::OsStr::new(dynamic_panes::EXEC_ARG)) {
         return Ok(dynamic_panes::exec_registered(arguments)?);
     }
+    // Hidden stress-benchmark flags (see bench.rs); not part of the help text.
+    if first.as_deref() == Some(std::ffi::OsStr::new("--bench-child")) {
+        let kind = arguments.next().unwrap_or_default().to_string_lossy().into_owned();
+        let seed = arguments
+            .next()
+            .and_then(|seed| seed.to_string_lossy().parse().ok())
+            .unwrap_or(1);
+        std::process::exit(bench::child_main(&kind, seed));
+    }
+    let bench_requested = first.as_deref() == Some(std::ffi::OsStr::new("--bench"));
+    let first = if bench_requested {
+        let options = bench::parse(arguments.by_ref()).map_err(io::Error::other)?;
+        bench::install(options);
+        // The benchmark runs the dynamic trial with synthetic projects.
+        std::env::set_var("CYPRESS_DYNAMIC_INSPECTOR_FIXTURE", "1");
+        Some(std::ffi::OsString::from("--dynamic-layout"))
+    } else {
+        first
+    };
     let mode = StartupMode::parse(first, arguments)?;
     if mode == StartupMode::Help {
         println!("{STARTUP_HELP}");
@@ -4758,7 +4786,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Offscreen Reader Tables fixture passed");
                 return Ok(());
             }
-            dynamic_panes::run(application(), accessibility, true)
+            let result = dynamic_panes::run(application(), accessibility, true);
+            if bench::enabled() && result.is_ok() {
+                std::process::exit(bench::exit_code());
+            }
+            result
         }
         StartupMode::TerminalFixture => fixed_terminal_fixture(application(), false),
         StartupMode::DynamicCheck => dynamic_panes::self_check(),

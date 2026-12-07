@@ -463,6 +463,80 @@ clean-host execution, an app bundle, distribution signing, notarization and
 publication are outside this local trial. The seed release workflow is
 independent.
 
+## Stress and performance suite
+
+`cypress-workspace --bench <scenario>` is a hidden, self-driving benchmark of the
+real window. It needs no keyboard, pointer, shell or Python. It opens N panes
+(1, 2, 4, 6, 8 or 16, laid out as 1x1, 2x1, 2x2, 3x2, 4x2 and 4x4), starts a
+deterministic workload in each, waits 1.5 s, measures for T seconds, prints a
+JSON summary and exits. The workloads are the same binary re-executed as
+`--bench-child <kind> <seed>`; the panes run the synthetic-project trial
+(`--dynamic-layout` with the inspector fixture), so the paint, parse, link scan
+and redraw paths are the product's.
+
+```sh
+cypress-workspace --bench flood-sgr --panes 4 --seconds 20 --json out.json \
+    --target pi4-1080p --budget workspace/scripts/stress/budgets.json
+```
+
+Scenarios: `flood-ascii` (maximum-rate plain lines), `flood-sgr` (256-colour and
+truecolor SGR on every line), `wide-text` (CJK, emoji, combining marks), `scroll`
+(floods, then sweeps the viewport through the history at 60 Hz), `alt-redraw`
+(full-screen alternate-screen repaint at 30 fps with mouse tracking on), `links`
+(dense `ADR-`/`SPEC-` identifiers and paths), `resize` (window resizing during
+output), `many-panes` (every pane floods; use with `--panes 4|6|8|16`), `idle`
+(no output: the wake-up cost) and `mixed` (short commands, a burst, a progress
+bar). `--scrollback` takes one of the app's presets (0, 250, 500, 1000, 2000).
+The window is sized to the screen; a layout that cannot open within 60 s exits
+with code 3 and says so.
+
+The summary carries, measured inside the app: paints per second and the draw
+time p50/p95/max of one terminal grid paint, parse time per output chunk,
+chunks and bytes per second, redraw requests per second and chunks per paint
+(the coalescing ratio), the latency of a probe byte echoed by the child until
+the next paint that shows it, time to the first paint, and from `/proc` on
+Linux: app CPU (total, UI thread, other threads), RSS, peak RSS, PSS, context
+switches per second, CPU temperature and clock. The hooks test one relaxed
+atomic and do nothing without `--bench`.
+
+Budgets are the file `workspace/scripts/stress/budgets.json`:
+`{"<target>": {"<scenario>@<panes>": {"<metric>_max": n, "<metric>_min": n}}}`
+(a row without `@` applies to every pane count). The app exits 1 when a run
+exceeds one, which is the regression gate. The rows are generated, not typed:
+`workspace/scripts/stress/make_budgets.py` takes the medians that `run.py
+--save-baseline` wrote (3 runs, 10 s, 1920x1080) and adds the margins listed in
+its header (draw p95 x1.5, peak RSS x1.35, latency p95 x1.6, flood throughput
+x0.6; CPU only below saturation, because a flood always fills one core). They
+bound regressions from the measured state, not the goal. Add a target row for
+another machine by measuring it first and running the script with `--merge`.
+
+`workspace/scripts/stress/run.py` (Python 3 standard library) runs the matrix,
+starts a headless `labwc` or `Xvfb` when no display is set, samples the app and
+the board once a second into a CSV per run (app CPU per thread, RSS/HWM/PSS,
+system CPU, MemAvailable, swap, context switches, temperature, clock), and
+prints a table of medians over `--runs` with the change against a saved
+baseline:
+
+```sh
+python3 workspace/scripts/stress/run.py --bin ./cypress-workspace \
+    --target pi4-1080p --scenarios flood-ascii,alt-redraw --panes 1,4 \
+    --seconds 15 --runs 3 --save-baseline before.json
+python3 workspace/scripts/stress/run.py ... --baseline before.json \
+    --budget workspace/scripts/stress/budgets.json
+```
+
+On a Raspberry Pi without a monitor, start a headless compositor first
+(`WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
+WLR_LIBINPUT_NO_DEVICES=1 labwc`) and set `WAYLAND_DISPLAY`; the screen size is
+reported with every result and must be compared like for like. The suite is not
+part of the gating CI: add it as a manual `workflow_dispatch` job on a native
+arm64 runner if wanted, since CI hardware varies too much for absolute budgets.
+
+`CYPRESS_DYNAMIC_FAST_PAINT_FIXTURE=1 cypress-workspace --dynamic-layout` runs
+the offscreen pixel-identity fixture of the row-buffer painter: 15 cases are
+painted by both painters and compared byte for byte.
+`CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time.
+
 ## Native workspace CI
 
 `.github/workflows/workspace-native.yml` builds and tests the workspace for every
