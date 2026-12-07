@@ -19,7 +19,7 @@ use std::{cell::RefCell, rc::Rc};
 const PAD: i32 = 6;
 const BUTTON: i32 = 28;
 const ICON: i32 = 16;
-const STATUS_FONT: i32 = 13;
+const STATUS_FONT: i32 = 14;
 
 /// The header's row heights. The compact set is used when the panel is short (a
 /// small window): one source line instead of two, a one-line path and a smaller
@@ -50,13 +50,13 @@ pub(super) const fn metrics(compact: bool) -> Metrics {
         }
     } else {
         Metrics {
-            title_row: 44,
+            title_row: 51,
             source_block: 62,
             chip_block: 48,
             path_block: 44,
-            title_line: 42,
-            status_line: 26,
-            title_font: 24,
+            title_line: 44,
+            status_line: 28,
+            title_font: 26,
             two_line_source: true,
         }
     }
@@ -69,8 +69,8 @@ const MAX_CHIP_WIDTH: i32 = 640;
 pub(super) const COMPACT_BELOW: i32 = 640;
 
 /// Height of the header with and without an open document (full size, no title).
-pub(super) const HEIGHT_WITH_DOCUMENT: i32 = 44 + 62 + 48 + 44;
-pub(super) const HEIGHT_EMPTY: i32 = 44;
+pub(super) const HEIGHT_WITH_DOCUMENT: i32 = 51 + 62 + 48 + 44;
+pub(super) const HEIGHT_EMPTY: i32 = 51;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hit {
@@ -103,6 +103,9 @@ pub(super) struct State {
     /// The large document title (frontmatter title, else first heading, else
     /// the file name); drawn only with an open document.
     pub(super) title: Option<String>,
+    /// How many lines the title takes (1 or 2), measured by the reader for the
+    /// header's width; a title too long for one line wraps before it is cut.
+    pub(super) title_lines: i32,
     /// `ID · Status` under the title, when the document declares a status.
     pub(super) status_line: Option<String>,
     /// The panel is short: the compact metrics apply.
@@ -123,12 +126,52 @@ impl State {
 
     fn title_block(&self) -> i32 {
         let m = metrics(self.compact);
+        let lines = self.title_lines.clamp(1, 2);
+        // The second line is a little tighter than the first.
+        let title = m.title_line + (lines - 1) * (m.title_line - 8);
         match (&self.title, &self.status_line) {
-            (Some(_), Some(_)) => m.title_line + m.status_line,
-            (Some(_), None) => m.title_line,
+            (Some(_), Some(_)) => title + m.status_line,
+            (Some(_), None) => title,
             _ => 0,
         }
     }
+}
+
+/// The title's lines in `room` pixels: one when it fits, else a first line that
+/// breaks after the last word that fits and a second that takes the rest and
+/// ends in an ellipsis only when the rest does not fit either.
+pub(super) fn wrap_title(
+    title: &str,
+    room: i32,
+    measure: &dyn Fn(&str) -> i32,
+) -> Vec<String> {
+    if measure(title) <= room {
+        return vec![title.to_owned()];
+    }
+    let breaks: Vec<usize> = title.match_indices(' ').map(|(index, _)| index).collect();
+    let first_end = breaks
+        .iter()
+        .rev()
+        .copied()
+        .find(|&index| index > 0 && measure(&title[..index]) <= room);
+    let (first, rest) = match first_end {
+        Some(index) => (title[..index].to_owned(), title[index + 1..].trim_start()),
+        None => {
+            let line = super::fit_heading(title, room, measure);
+            return vec![line];
+        }
+    };
+    vec![first, super::fit_heading(rest, room, measure)]
+}
+
+/// How many lines `title` takes in a header `width` wide.
+pub(super) fn title_line_count(title: &str, width: i32, compact: bool) -> i32 {
+    if compact {
+        return 1;
+    }
+    draw::set_font(theme::fonts::chrome_bold_font(), metrics(false).title_font);
+    let lines = wrap_title(title, width - PAD * 2 - 4, &|text| draw::measure(text, false).0);
+    lines.len() as i32
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -487,17 +530,22 @@ fn paint(widget: &Widget, state: &State) {
             let ty = y0 + m.title_row + m.source_block + m.chip_block + m.path_block;
             draw::set_draw_color(colour(t.text_strong));
             draw::set_font(theme::fonts::chrome_bold_font(), m.title_font);
-            let title = super::fit_heading(title, w - PAD * 2 - 4, |text| {
-                draw::measure(text, false).0
-            });
-            draw::draw_text2(
-                &title,
-                x0 + PAD,
-                ty,
-                w - PAD * 2,
-                m.title_line,
-                Align::Left | Align::Inside | Align::Clip,
-            );
+            let lines = if state.compact {
+                vec![super::fit_heading(title, w - PAD * 2 - 4, |text| draw::measure(text, false).0)]
+            } else {
+                wrap_title(title, w - PAD * 2 - 4, &|text| draw::measure(text, false).0)
+            };
+            for (index, line) in lines.iter().enumerate() {
+                draw::draw_text2(
+                    line,
+                    x0 + PAD,
+                    ty + index as i32 * (m.title_line - 8),
+                    w - PAD * 2,
+                    m.title_line,
+                    Align::Left | Align::Inside | Align::Clip,
+                );
+            }
+            let ty = ty + (lines.len() as i32 - 1) * (m.title_line - 8);
             if let Some(line) = &state.status_line {
                 draw::set_draw_color(colour(t.link));
                 draw::set_font(theme::fonts::chrome_font(), STATUS_FONT);
@@ -519,21 +567,41 @@ fn paint(widget: &Widget, state: &State) {
         if let Some(path) = &state.path {
             draw::set_draw_color(colour(t.muted));
             draw::set_font(fltk::enums::Font::Courier, 12);
-            // One unbroken token: keep its start and its file name, drop the middle.
             let room = w - PAD * 2 - 4;
-            let path = crate::dynamic_panes::sidebar::ellipsise_middle(path, &|text| {
+            let mono_fits = |text: &str| {
                 draw::set_font(fltk::enums::Font::Courier, 12);
                 draw::measure(text, false).0 <= room
-            });
+            };
+            // One line when it fits. Otherwise the first line breaks after the
+            // last folder separator that fits and the second keeps the file name,
+            // dropping the middle of a path too long even for two lines.
+            let lines: Vec<String> = if mono_fits(path) {
+                vec![path.clone()]
+            } else {
+                let split = path
+                    .match_indices('/')
+                    .map(|(index, _)| index + 1)
+                    .filter(|&end| end < path.len() && mono_fits(&path[..end]))
+                    .last();
+                match split.filter(|_| !state.compact) {
+                    Some(end) => vec![
+                        path[..end].to_owned(),
+                        crate::dynamic_panes::sidebar::ellipsise_middle(&path[end..], &mono_fits),
+                    ],
+                    None => vec![crate::dynamic_panes::sidebar::ellipsise_middle(path, &mono_fits)],
+                }
+            };
             draw::set_font(fltk::enums::Font::Courier, 12);
-            draw::draw_text2(
-                &path,
-                x0 + PAD,
-                y0 + m.title_row + m.source_block + m.chip_block,
-                w - PAD * 2,
-                m.path_block,
-                Align::Left | Align::Top | Align::Wrap | Align::Inside | Align::Clip,
-            );
+            for (index, line) in lines.iter().enumerate() {
+                draw::draw_text2(
+                    line,
+                    x0 + PAD,
+                    y0 + m.title_row + m.source_block + m.chip_block + index as i32 * 16,
+                    w - PAD * 2,
+                    16,
+                    Align::Left | Align::Top | Align::Inside | Align::Clip,
+                );
+            }
         }
     }
     draw::pop_clip();

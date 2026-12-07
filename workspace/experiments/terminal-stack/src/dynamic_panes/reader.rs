@@ -1427,6 +1427,18 @@ impl Reader {
         let compact = self.panel.h() < doc_header::COMPACT_BELOW;
         if self.is_open() && self.doc_header.state.borrow().compact != compact {
             self.refresh_doc_header();
+        } else if self.is_open() {
+            // A title that wraps (or stops wrapping) with the panel's width.
+            let (title, lines) = {
+                let state = self.doc_header.state.borrow();
+                (state.title.clone(), state.title_lines)
+            };
+            if let Some(title) = title {
+                let wanted = doc_header::title_line_count(&title, self.doc_header.widget.w(), compact);
+                if wanted != lines.max(1) {
+                    self.refresh_doc_header();
+                }
+            }
         }
         let scrollbar = self.surface.display.scrollbar_size().max(app::scrollbar_size());
         let available = self.surface.display.w() - scrollbar - 2 * TEXT_MARGIN;
@@ -2627,6 +2639,7 @@ impl Reader {
             )
         });
         let compact = self.panel.h() < doc_header::COMPACT_BELOW;
+        let header_width = self.doc_header.widget.w();
         let resized = self.doc_header.set(|state| match fields {
             Some((source, caption, chip, path, closed, title, status_line)) => {
                 state.source = source;
@@ -2634,6 +2647,9 @@ impl Reader {
                 state.chip = Some(chip);
                 state.path = path;
                 state.console_closed = closed;
+                state.title_lines = title.as_deref().map_or(1, |title| {
+                    doc_header::title_line_count(title, header_width, compact)
+                });
                 state.title = title;
                 state.status_line = status_line;
                 state.compact = compact;

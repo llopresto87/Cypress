@@ -1218,7 +1218,7 @@ impl Inspector {
         self.title.set_label("");
         self.project.hide();
         self.navigation.hide();
-        self.panel.set_margin(6);
+        self.panel.set_margins(PANEL_SIDE, 6, PANEL_SIDE, 6);
         if !self.resume_reader.visible() {
             self.project_row.hide();
         }
@@ -3258,7 +3258,7 @@ impl Inspector {
     /// width. The list has no horizontal bar: a name too long for its row takes
     /// a second line (`fit_row_name`) and the row grows to hold it.
     fn fill_record_lines(&mut self) {
-        let room = (self.panel.w() - 18 - app::scrollbar_size() - 10 - ROW_SPACER_ROOM).max(40);
+        let room = list_room(self.panel.w(), app::scrollbar_size());
         fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
         let line_height = fltk::draw::height();
         let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
@@ -3606,9 +3606,16 @@ fn embedded_available_height(
     (panel - (12 + 28 + 4 + 60) - 34 * button_rows - input_space - overview_space).max(16)
 }
 
-/// What a row's spacer icon takes from the text's room: FLTK's browser moves a
-/// row's text right by its icon's width plus 2.
-const ROW_SPACER_ROOM: i32 = 3;
+/// The gap between the embedded panel's controls and the column's edges: the
+/// plant card's own margin, so no control reaches the sidebar's edge or its grip.
+const PANEL_SIDE: i32 = 12;
+
+/// What a row's text may use in a panel `panel_width` wide: the list's width less
+/// its scrollbar (always reserved, so a wrapped row never changes width when the
+/// bar appears), the browser's 8 px text inset (its own 5 px and the row spacer icon's width plus 2) and a 4 px safety.
+fn list_room(panel_width: i32, scrollbar: i32) -> i32 {
+    (panel_width - 2 * PANEL_SIDE - scrollbar - 8 - 4).max(40)
+}
 
 /// FLTK's browser makes a row one text line tall, or as tall as the row's icon.
 /// A name wrapped over two lines needs the taller row, so every record row
@@ -5007,7 +5014,14 @@ fn fit_row_name(name: &str, fits: &dyn Fn(&str) -> bool) -> String {
         .rev()
         .filter(|&end| end > 0 && Some(end - 1) != extension_dot)
         .find(|&end| matches!(chars[end - 1], '-' | '_' | '.' | ' ' | '/' | '\\'));
-    let split = separator.unwrap_or(full);
+    // The break at a separator reads best, but the second line is the whole
+    // room too: when the rest does not fit after it, the fullest first line
+    // leaves the shortest rest, and only then does an ellipsis come in.
+    let split = match separator {
+        Some(end) if fits(&text(end..chars.len())) => end,
+        _ if fits(&text(full..chars.len())) => full,
+        other => other.unwrap_or(full),
+    };
     let first = text(0..split);
     let rest = &chars[split..];
     if rest.is_empty() {
@@ -5596,6 +5610,11 @@ mod tests {
         // A name without an extension ends in a plain ellipsis.
         let plain = fit_row_name("abcdefghijklmnopqrstuvwxyz", &within(8));
         assert_eq!(plain, "abcdefgh\nijklmno…");
+        // A long name keeps its extension at the end of the second line.
+        let long = "spec-0001-orchard-irrigation-scheduler-with-an-extremely-long-file-name-for-wrapping-tests.md";
+        let cut = fit_row_name(long, &within(33));
+        assert!(cut.ends_with("….md"), "{cut:?}");
+        assert!(cut.lines().all(|line| line.chars().count() <= 33), "{cut:?}");
         // Nothing fits: never a panic, never an empty row.
         assert!(!fit_row_name("name.md", &within(0)).is_empty());
         assert_eq!(fit_row_name("", &within(0)), "");
@@ -5615,7 +5634,7 @@ mod tests {
         // The room the list gets in a 200 px sidebar, the starting 280 px one and
         // the widest a 3440 px window allows (45 percent, 1548 px).
         for (sidebar, wrapped_rows) in [(200, 2), (280, 2), (500, 0), (1548, 0)] {
-            let room = sidebar - 18 - 15 - 10 - ROW_SPACER_ROOM;
+            let room = list_room(sidebar, 15);
             let (lines, _) = list_lines(&texts, room, "\u{1}C1", &measure);
             for (line, name) in lines.iter().zip(names) {
                 assert!(
