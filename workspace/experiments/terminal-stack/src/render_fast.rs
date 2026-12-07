@@ -122,9 +122,8 @@ struct Batch {
     y: i32,
     width: i32,
     height: i32,
-    /// The span of columns any row of the batch touched.
-    left: i32,
-    right: i32,
+    /// Each composed row: its pixel height and the columns it touched.
+    rows: Vec<(i32, i32, i32)>,
 }
 
 thread_local! {
@@ -273,8 +272,7 @@ impl Row {
             batch.x = x;
             batch.y = y;
             batch.width = width;
-            batch.left = width;
-            batch.right = 0;
+            batch.rows.clear();
         }
         let base = batch.buf.len();
         batch.buf.resize(base + (width.max(0) * height.max(0)) as usize, pack(fill));
@@ -361,8 +359,9 @@ impl Row {
 
     /// The row is composed: it waits in the batch for `flush`.
     pub(crate) fn finish(mut self) {
-        self.batch.left = self.batch.left.min(self.touched_left);
-        self.batch.right = self.batch.right.max(self.touched_right);
+        self.batch
+            .rows
+            .push((self.height.max(0), self.touched_left, self.touched_right));
         BATCH.with(|batch| *batch.borrow_mut() = std::mem::take(&mut self.batch));
     }
 }
@@ -373,18 +372,46 @@ pub(crate) fn flush() {
     BATCH.with(|batch| paint_batch(&mut batch.borrow_mut()));
 }
 
+/// One image for the run when the rows touch about the same columns (a
+/// full-screen program), one per row otherwise (shell output, where most rows
+/// are short and the rest of the row is already background): the copy then
+/// stays close to the pixels that changed.
 fn paint_batch(batch: &mut Batch) {
-    let (left, right) = (batch.left, batch.right);
-    let (x, y, width, height) = (batch.x, batch.y, batch.width, batch.height);
+    let (x, y, width) = (batch.x, batch.y, batch.width);
     batch.height = 0;
-    if left >= right || height <= 0 || blit(&mut batch.buf, width, left, right, height, x, y) {
+    let rows = std::mem::take(&mut batch.rows);
+    let left = rows.iter().map(|row| row.1).min().unwrap_or(0);
+    let right = rows.iter().map(|row| row.2).max().unwrap_or(0);
+    let height: i32 = rows.iter().map(|row| row.0).sum();
+    let own: i64 = rows
+        .iter()
+        .map(|&(h, l, r)| i64::from(h) * i64::from((r - l).max(0)))
+        .sum();
+    if own * 5 >= i64::from(height) * i64::from((right - left).max(0)) * 4 {
+        paint_span(&mut batch.buf, width, left, right, height, x, y);
+    } else {
+        let mut top = 0;
+        for (h, l, r) in rows.iter().copied() {
+            let start = (top * width) as usize;
+            paint_span(&mut batch.buf[start..], width, l, r, h, x, y + top);
+            top += h;
+        }
+    }
+    // Keep the allocation, not the rows: a later flush with nothing composed
+    // must paint nothing.
+    batch.rows = rows;
+    batch.rows.clear();
+}
+
+fn paint_span(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32, y: i32) {
+    if left >= right || height <= 0 || blit(buf, width, left, right, height, x, y) {
         return;
     }
     let span = (right - left) as usize;
     let mut packed = Vec::with_capacity(span * height as usize * 3);
     for row in 0..height as usize {
         let start = row * width as usize + left as usize;
-        for pixel in &batch.buf[start..start + span] {
+        for pixel in &buf[start..start + span] {
             packed.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
         }
     }

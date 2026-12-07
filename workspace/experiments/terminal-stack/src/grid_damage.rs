@@ -421,10 +421,11 @@ pub(crate) fn paint<T: EventListener>(
     draw_header: impl FnOnce(),
     repaint_later: impl FnOnce(),
 ) {
-    let _paint = crate::bench::PaintTimer::start();
     let fast = crate::render_fast::available();
     if !enabled() {
         draw_header();
+        // The grid alone, as `--bench` has always timed it.
+        let _paint = crate::bench::PaintTimer::start();
         let (x, y, w, h) = rect;
         crate::render::grid_rows(term, x, y, w, h, text, cursor_visible, links, fast, None);
         return;
@@ -445,6 +446,7 @@ pub(crate) fn paint<T: EventListener>(
     if rows.is_none() {
         draw_header();
     }
+    let _paint = crate::bench::PaintTimer::start();
     let clip = crate::render_fast::clip_rectangles(frame_rect);
     let (x, y, w, h) = rect;
     crate::render::grid_rows(term, x, y, w, h, text, cursor_visible, links, fast, rows);
