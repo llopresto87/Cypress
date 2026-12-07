@@ -59,7 +59,7 @@ fn open_directory(path: &Path) -> io::Result<(File, Identity)> {
         .custom_flags(crate::winsys::FILE_FLAG_BACKUP_SEMANTICS | crate::winsys::FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let metadata = directory.metadata()?;
-    if !metadata.is_dir() || crate::winsys::is_reparse_point(&metadata) {
+    if !metadata.is_dir() || crate::winsys::is_link_handle(&directory) {
         return Err(invalid("The registered project path is a link or not a folder"));
     }
     let (device, inode) = crate::fsid::file_identity(&directory)?;

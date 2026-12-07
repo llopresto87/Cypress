@@ -296,6 +296,17 @@ mod sys {
         fold(left) == fold(right)
     }
 
+    /// The opened entry must carry the requested name, apart from letter case.
+    /// An 8.3 short name or a trailing-dot spelling opens the same file under a
+    /// different name, which would slip past the name-based exclusions.
+    fn is_requested_name(file: &fs::File, requested: &OsStr) -> io::Result<bool> {
+        let actual = final_path(file)?;
+        let Some(actual) = actual.file_name() else {
+            return Ok(false);
+        };
+        Ok(actual.to_string_lossy().to_lowercase() == requested.to_string_lossy().to_lowercase())
+    }
+
     fn single_component(name: &OsStr) -> io::Result<()> {
         let mut components = Path::new(name).components();
         match (components.next(), components.next()) {
@@ -327,7 +338,9 @@ mod sys {
 
     fn check_kind(file: &fs::File, flags: OFlags) -> io::Result<()> {
         let attributes = file.metadata()?.file_attributes();
-        if flags.has(OFlags::NOFOLLOW) && attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        // A name-surrogate (symlink, junction) or unknown reparse point is a
+        // link; cloud placeholders and dedup files are ordinary data.
+        if flags.has(OFlags::NOFOLLOW) && crate::winsys::is_link_handle(file) {
             return Err(io::Error::other("Refusing to open a link"));
         }
         let is_directory = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
@@ -356,6 +369,11 @@ mod sys {
                 "The opened entry is not directly inside its directory",
             ));
         }
+        if !is_requested_name(&file, name)? {
+            return Err(io::Error::other(
+                "The opened entry has a different name than requested",
+            ));
+        }
         Ok(file)
     }
 
@@ -374,8 +392,13 @@ mod sys {
                 "The entry is not directly inside its directory",
             ));
         }
+        if !is_requested_name(&file, name)? {
+            return Err(io::Error::other("The entry has a different name than requested"));
+        }
         let info = information(&file)?;
-        let kind = if info.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let kind = if info.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && crate::winsys::is_link_handle(&file)
+        {
             0o120000
         } else if info.attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
             0o040000
@@ -2243,7 +2266,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn case_variants_cannot_read_excluded_directories() {
         let root =
@@ -2515,5 +2538,263 @@ mod tests {
             .read_segment(path, second.end, Some(false), Some(second.version))
             .is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Windows confinement: the Unix tests above rely on symlinks and Unix
+    /// directory descriptors; these use junctions (always creatable), file
+    /// symlinks where the account may create them, and rename races.
+    #[cfg(windows)]
+    mod windows_confinement {
+        use super::*;
+        use std::process::Command;
+
+        fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+            let temp = std::env::temp_dir().join(format!("cypress-win-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&temp);
+            let root = temp.join("plant");
+            let outside = temp.join("outside");
+            fs::create_dir_all(root.join(".cypress")).unwrap();
+            fs::create_dir_all(root.join("docs/graph/specs")).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(
+                root.join(".cypress/seed.json"),
+                br#"{"seed":"cypress","version":"fixture"}"#,
+            )
+            .unwrap();
+            (temp, root, outside)
+        }
+
+        fn junction(link: &Path, target: &Path) {
+            let output = Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "mklink /J failed: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+
+        #[test]
+        fn junctions_are_not_followed_and_a_replaced_graph_is_refused() {
+            let (temp, root, outside) = fixture("junction");
+            fs::write(outside.join("outside.md"), "outside").unwrap();
+            fs::write(root.join("docs/graph/specs/inside.md"), "inside").unwrap();
+            fs::write(root.join("docs/README.md"), "outside graph, inside plant").unwrap();
+            let specs_link = root.join("docs/graph/specs/link-dir");
+            let docs_link = root.join("docs/external-link");
+            junction(&specs_link, &outside);
+            junction(&docs_link, &outside);
+
+            let plant = Plant::open(&root).unwrap();
+            assert_eq!(
+                plant.read(Path::new("docs/graph/specs/inside.md")).unwrap().text,
+                "inside"
+            );
+            assert!(plant.read(Path::new("docs/graph/specs/link-dir/outside.md")).is_err());
+            assert!(plant.read(Path::new("docs/external-link/outside.md")).is_err());
+            let all = plant.list(9).unwrap();
+            assert!(all.paths.contains(&PathBuf::from("docs/graph/specs/inside.md")));
+            assert!(all
+                .paths
+                .iter()
+                .all(|path| !path.to_string_lossy().contains("link")));
+
+            // Replace the graph directory with a junction while the plant is open.
+            fs::rename(root.join("docs/graph"), root.join("docs/old-graph")).unwrap();
+            let graph_link = root.join("docs/graph");
+            junction(&graph_link, &outside);
+            assert!(plant.read(Path::new("docs/graph/specs/inside.md")).is_err());
+            assert!(plant.list(1).is_err());
+
+            // A junction as plant metadata or as the graph root refuses to open.
+            let unsafe_metadata = temp.join("metadata-link-plant");
+            fs::create_dir_all(unsafe_metadata.join("docs/graph")).unwrap();
+            junction(&unsafe_metadata.join(".cypress"), &root.join(".cypress"));
+            assert!(Plant::open(&unsafe_metadata).is_err());
+            let unsafe_graph = temp.join("graph-link-plant");
+            fs::create_dir_all(unsafe_graph.join(".cypress")).unwrap();
+            fs::create_dir_all(unsafe_graph.join("docs")).unwrap();
+            fs::write(
+                unsafe_graph.join(".cypress/seed.json"),
+                br#"{"seed":"cypress","version":"fixture"}"#,
+            )
+            .unwrap();
+            junction(&unsafe_graph.join("docs/graph"), &outside);
+            assert!(Plant::open(&unsafe_graph).is_err());
+
+            for link in [
+                specs_link,
+                docs_link,
+                graph_link,
+                unsafe_metadata.join(".cypress"),
+                unsafe_graph.join("docs/graph"),
+            ] {
+                let _ = fs::remove_dir(link);
+            }
+            fs::remove_dir_all(temp).unwrap();
+        }
+
+        #[test]
+        fn file_symlinks_are_not_followed_where_they_can_be_created() {
+            use std::os::windows::fs::{symlink_dir, symlink_file};
+            let (temp, root, outside) = fixture("symlink");
+            fs::write(outside.join("outside.md"), "outside").unwrap();
+            let file_link = root.join("docs/graph/specs/link.md");
+            match symlink_file(outside.join("outside.md"), &file_link) {
+                Ok(()) => assert!(plant_read_err(&root, "docs/graph/specs/link.md")),
+                // Creating symlinks needs a privilege some accounts lack.
+                Err(error) => eprintln!("file symlink not created, case not exercised: {error}"),
+            }
+            let dir_link = root.join("docs/dir-link");
+            match symlink_dir(&outside, &dir_link) {
+                Ok(()) => {
+                    assert!(plant_read_err(&root, "docs/dir-link/outside.md"));
+                    let _ = fs::remove_dir(&dir_link);
+                }
+                Err(error) => eprintln!("dir symlink not created, case not exercised: {error}"),
+            }
+            fs::remove_dir_all(temp).unwrap();
+        }
+
+        fn plant_read_err(root: &Path, relative: &str) -> bool {
+            Plant::open(root).unwrap().read(Path::new(relative)).is_err()
+        }
+
+        #[test]
+        fn parent_drive_unc_and_device_forms_are_refused() {
+            let (temp, root, outside) = fixture("forms");
+            fs::write(outside.join("outside.md"), "outside").unwrap();
+            let plant = Plant::open(&root).unwrap();
+            for form in [
+                "..\\outside.md",
+                "docs\\..\\..\\outside.md",
+                "C:\\Windows\\win.md",
+                "C:win.md",
+                "\\\\?\\C:\\Windows\\win.md",
+                "\\\\localhost\\c$\\win.md",
+                "\\rooted.md",
+                "docs\\NUL.md",
+                "docs\\CON.md",
+                "docs\\aux.md",
+            ] {
+                let result = plant.read(Path::new(form));
+                assert!(result.is_err(), "{form} was readable: {:?}", result.map(|p| p.text));
+            }
+            fs::remove_dir_all(temp).unwrap();
+        }
+
+        #[test]
+        fn alternate_data_streams_never_expose_outside_content() {
+            let (temp, root, _outside) = fixture("streams");
+            fs::write(root.join("docs/host.md"), "host").unwrap();
+            let stream = root.join("docs/host.md:secret.md");
+            fs::write(&stream, "stream").unwrap();
+            let plant = Plant::open(&root).unwrap();
+            // Whether the stream is refused or read, it stays inside the file.
+            if let Ok(preview) = plant.read(Path::new("docs/host.md:secret.md")) {
+                assert_eq!(preview.text, "stream");
+            }
+            let all = plant.list(9).unwrap();
+            assert!(all.paths.iter().all(|path| !path.to_string_lossy().contains(':')));
+            fs::remove_dir_all(temp).unwrap();
+        }
+
+        /// The 8.3 alias of `path`, if the volume keeps short names.
+        fn short_name(path: &Path) -> Option<std::ffi::OsString> {
+            use std::os::windows::ffi::{OsStrExt, OsStringExt};
+            use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let mut buffer = vec![0u16; 1024];
+            // SAFETY: both buffers are valid for the stated lengths.
+            let length = unsafe {
+                GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+            } as usize;
+            if length == 0 || length >= buffer.len() {
+                return None;
+            }
+            let short = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length]));
+            let name = short.file_name()?.to_owned();
+            (name.to_string_lossy().to_lowercase()
+                != path.file_name()?.to_string_lossy().to_lowercase())
+            .then_some(name)
+        }
+
+        #[test]
+        fn short_name_aliases_cannot_bypass_directory_exclusions() {
+            let (temp, root, _outside) = fixture("short");
+            let excluded = root.join("node_modules");
+            fs::create_dir_all(excluded.join("package")).unwrap();
+            fs::write(excluded.join("package/README.md"), "dependency").unwrap();
+            let long = root.join("documents-with-a-long-name");
+            fs::create_dir_all(&long).unwrap();
+            fs::write(long.join("note.md"), "note").unwrap();
+            let plant = Plant::open(&root).unwrap();
+            assert!(plant.read(Path::new("node_modules/package/README.md")).is_err());
+            assert_eq!(
+                plant.read(Path::new("documents-with-a-long-name/note.md")).unwrap().text,
+                "note"
+            );
+            let mut exercised = false;
+            for (real, rest) in [(&excluded, "package/README.md"), (&long, "note.md")] {
+                if let Some(alias) = short_name(real) {
+                    exercised = true;
+                    let path = Path::new(&alias).join(rest);
+                    let result = plant.read(&path);
+                    assert!(result.is_err(), "{path:?} was readable: {:?}", result.map(|p| p.text));
+                }
+            }
+            if !exercised {
+                eprintln!("this volume keeps no 8.3 names; the alias case was not exercised");
+            }
+            fs::remove_dir_all(temp).unwrap();
+        }
+
+        #[test]
+        fn concurrent_junction_swaps_cannot_redirect_document_reads() {
+            use std::sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            };
+            let (temp, root, outside) = fixture("race");
+            fs::write(outside.join("source.md"), "outside").unwrap();
+            let specs = root.join("docs/graph/specs");
+            fs::write(specs.join("source.md"), "inside").unwrap();
+            let saved = root.join("docs/graph/saved");
+            let junction_path = root.join("docs/graph/junction");
+            junction(&junction_path, &outside);
+            let plant = Plant::open(&root).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = stop.clone();
+            let attacker = {
+                let (specs, saved, junction_path) = (specs.clone(), saved.clone(), junction_path.clone());
+                std::thread::spawn(move || {
+                    while !flag.load(Ordering::Relaxed) {
+                        // Every step may fail on a sharing violation; the cycle
+                        // restores the directory whenever its first rename worked.
+                        if fs::rename(&specs, &saved).is_ok() {
+                            if fs::rename(&junction_path, &specs).is_ok() {
+                                let _ = fs::rename(&specs, &junction_path);
+                            }
+                            let _ = fs::rename(&saved, &specs);
+                        }
+                    }
+                })
+            };
+            for _ in 0..300 {
+                if let Ok(preview) = plant.read(Path::new("docs/graph/specs/source.md")) {
+                    assert_eq!(preview.text, "inside", "reader escaped its graph directory");
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+            attacker.join().unwrap();
+            let _ = fs::remove_dir(&junction_path);
+            fs::remove_dir_all(temp).unwrap();
+        }
     }
 }

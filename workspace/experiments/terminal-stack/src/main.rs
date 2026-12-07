@@ -1389,6 +1389,10 @@ struct ChildObserver {
     pid: Arc<Mutex<Option<u32>>>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    /// Kill-on-close job holding the shell and what it starts; dropping the
+    /// observer closes it. None only if the job could not be set up.
+    #[cfg(windows)]
+    job: Option<winsys::Job>,
     exit: Receiver<ChildExit>,
 }
 
@@ -1559,6 +1563,22 @@ impl ChildObserver {
         let mut child = spawn_child()?;
         let process_id = child.process_id();
         let killer = Mutex::new(child.clone_killer());
+        // The shell is already running, so a grandchild started in the first
+        // instants before this assignment is not covered.
+        let job = match (winsys::Job::kill_on_close(), child.as_raw_handle()) {
+            (Ok(job), Some(handle)) => match job.assign(handle) {
+                Ok(()) => Some(job),
+                Err(error) => {
+                    eprintln!("Terminal experiment: job assignment failed: {error}");
+                    None
+                }
+            },
+            (Err(error), _) => {
+                eprintln!("Terminal experiment: job creation failed: {error}");
+                None
+            }
+            (Ok(_), None) => None,
+        };
         let pid = Arc::new(Mutex::new(process_id));
         let observer_pid = pid.clone();
         let (sender, exit) = mpsc::sync_channel(1);
@@ -1584,7 +1604,7 @@ impl ChildObserver {
             require_child_cleanup(Err::<(), _>(io::Error::other(error.to_string())), admission.as_ref())?;
             unreachable!("require_child_cleanup returns Err for an Err input");
         }
-        Ok(Self { pid, killer, exit })
+        Ok(Self { pid, killer, job, exit })
     }
 
     fn signal(&self, signal: StopSignal) -> io::Result<()> {
@@ -1598,6 +1618,9 @@ impl ChildObserver {
             // observer instead (a failed kill shows up as a missed deadline).
             StopSignal::Kill => {
                 let _ = self.killer.lock().unwrap().kill();
+                if let Some(job) = &self.job {
+                    job.terminate();
+                }
                 Ok(())
             }
         }
@@ -2557,10 +2580,16 @@ impl Session {
         Self::open_command_with_admission(command, cwd, false, size, Some(admission))
     }
 
-    /// Windows: a console that already exited unsuccessfully did not start.
+    /// Windows: there is no launch handshake, so give a shell that fails at
+    /// once (missing runtime, bad arguments, access denied after spawn) a short
+    /// bounded window to show it before the console counts as started. A
+    /// console that already exited unsuccessfully did not start.
     #[cfg(windows)]
     fn verify_registered_startup(&mut self) -> io::Result<()> {
-        self.observe_child_exit();
+        let settle = Instant::now() + Duration::from_millis(150);
+        while !self.observe_child_exit() && Instant::now() < settle {
+            thread::sleep(Duration::from_millis(10));
+        }
         match &self.exit_status {
             None => Ok(()),
             Some(Ok(status)) if status.success() => Ok(()),
@@ -2649,6 +2678,7 @@ impl Session {
         let reader_admission = admission.clone();
         thread::Builder::new().spawn(move || {
             let mut buf = [0u8; 8192];
+            let mut discarding = false;
             loop {
                 match reader_is_ready(&reader, &reader_stop) {
                     Ok(true) => {}
@@ -2681,15 +2711,33 @@ impl Session {
                         break;
                     }
                     Ok(n) => {
+                        // Windows: once nobody wants the output, keep reading
+                        // and discarding until the pipe ends. ClosePseudoConsole
+                        // (run when the master drops) can block before Windows
+                        // 11 24H2 while conhost is stuck writing to an undrained
+                        // pipe, which would stall cleanup and the kill.
+                        if discarding {
+                            continue;
+                        }
                         match sender.try_send(buf[..n].to_vec()) {
                             Ok(()) => {}
                             Err(TrySendError::Full(bytes)) => {
                                 reader_backpressured.store(true, Ordering::Release);
                                 if sender.send(bytes).is_err() {
+                                    if cfg!(windows) {
+                                        discarding = true;
+                                        continue;
+                                    }
                                     break;
                                 }
                             }
-                            Err(TrySendError::Disconnected(_)) => break,
+                            Err(TrySendError::Disconnected(_)) => {
+                                if cfg!(windows) {
+                                    discarding = true;
+                                    continue;
+                                }
+                                break;
+                            }
                         }
                         wake_terminal_output(&reader_ready);
                     }
@@ -3552,7 +3600,11 @@ impl CleanupJob {
         let io_deadline = self.deadline.min(Instant::now() + IO_SHUTDOWN_GRACE);
         // A collecting terminal must receive HUP immediately so its final
         // output can be parsed while the owned child exits.
-        let reader_stopped = !self.collect_final_output
+        // Windows: the reader only ends once the pseudoconsole closes (it keeps
+        // draining until then), and that happens when the master drops below,
+        // so waiting for it here would only spend the grace period.
+        let reader_stopped = cfg!(unix)
+            && !self.collect_final_output
             && self
                 .reader_finished
                 .recv_timeout(io_deadline.saturating_duration_since(Instant::now()))

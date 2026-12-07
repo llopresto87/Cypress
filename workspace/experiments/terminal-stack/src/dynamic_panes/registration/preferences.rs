@@ -116,7 +116,9 @@ impl Dir {
     fn open_private(folder: &Path) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt;
         let mut walked = PathBuf::new();
-        for component in folder.components() {
+        let components: Vec<_> = folder.components().collect();
+        let last = components.len().saturating_sub(1);
+        for (index, component) in components.into_iter().enumerate() {
             match component {
                 Component::Prefix(_) | Component::RootDir => walked.push(component.as_os_str()),
                 Component::Normal(name) => {
@@ -129,8 +131,9 @@ impl Dir {
                                 ));
                             }
                         }
-                        // Only the final folder may be created here.
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        // As on Unix, only the final folder may be created;
+                        // every ancestor must already exist.
+                        Err(error) if error.kind() == io::ErrorKind::NotFound && index == last => {
                             std::fs::create_dir(&walked)?;
                         }
                         Err(error) => return Err(error),
