@@ -372,12 +372,20 @@ fn handle_event(
     };
     match event {
         Event::Enter | Event::Move | Event::Drag => {
+            // FLTK can deliver another event while `redraw` or the tooltip run, so
+            // the state borrow ends before either is called.
             let next = item_at(widget, &state.borrow());
             let layout_rect =
                 next.and_then(|item| current_layout(widget.w(), &state.borrow()).rect(item));
-            let mut state = state.borrow_mut();
-            if state.hover != next {
-                state.hover = next;
+            let changed = {
+                let mut state = state.borrow_mut();
+                let changed = state.hover != next;
+                if changed {
+                    state.hover = next;
+                }
+                changed
+            };
+            if changed {
                 widget.redraw();
                 if let (Some(item), Some(rect)) = (next, layout_rect) {
                     fltk::misc::Tooltip::enter_area(
@@ -393,8 +401,11 @@ fn handle_event(
             true
         }
         Event::Leave => {
-            let mut state = state.borrow_mut();
-            if state.hover.take().is_some() || state.pressed.take().is_some() {
+            let redraw = {
+                let mut state = state.borrow_mut();
+                state.hover.take().is_some() || state.pressed.take().is_some()
+            };
+            if redraw {
                 widget.redraw();
             }
             true
