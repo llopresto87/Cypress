@@ -123,6 +123,12 @@ read-only instruction in every prompt typed into an agent program; the owner's
 real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
+00. Owner instruction, after the six conformance reviewers report: two Sonnet
+   agents acting as the grow scout build library-corpus pages (Rust, the
+   libraries this app uses, X11, Wayland and related expertise); then one Opus
+   agent fixes the Raspberry Pi 4 performance issues using that research. The
+   open performance items are in the a378ee7 report: partial repaint by
+   damage, the colour-TUI frame rate, the X11 `mixed` regression.
 0. Last gate, owner request: an Opus-wide design-conformance pass, started only
    after every running agent has reported. Several Opus reviewers, partitioned by
    surface (top and status bar; pane headers and terminal frame; sidebar nav,
