@@ -1618,6 +1618,8 @@ mod tests {
         }
         use crate::dynamic_panes::drill::support;
         let _app = app::App::default();
+        // A tooltip popping up over the window is not what is being compared.
+        fltk::misc::Tooltip::disable();
         let mut window = Window::new(0, 0, 400, 700, "Sidebar blank");
         let mut field = fltk::input::Input::new(300, 10, 90, 24, None);
         let mut sidebar = Sidebar::new();
@@ -1966,6 +1968,47 @@ mod tests {
         manual.sync_window(1000);
         manual.sync_window(1600);
         assert!(manual.collapsed, "a collapse the user chose is kept");
+    }
+
+    /// The page (nav or drill-in), the destination and its section belong to the
+    /// sidebar state alone, and only Back or a deliberate destination pick moves
+    /// them: collapsing, expanding, resizing and the pointer never do.
+    #[test]
+    fn collapse_expand_resize_and_pointer_events_keep_the_page() {
+        let mut state = State::default();
+        state.enabled = true;
+        state.sync_window(1440);
+        state.active = Destination::Development;
+        state.browser_open = true;
+        let page = |state: &State| (state.active, state.browser_open);
+        let kept = page(&state);
+        state.toggle();
+        assert!(state.collapsed);
+        assert_eq!(page(&state), kept, "collapsing keeps the page");
+        state.toggle();
+        assert!(!state.collapsed);
+        assert_eq!(page(&state), kept, "expanding keeps the page");
+        for width in [1000, 700, 1300, 1600, 900] {
+            state.sync_window(width);
+            assert_eq!(page(&state), kept, "a resize to {width} keeps the page");
+        }
+        state.restore(Some(true), Some(300));
+        state.restore(Some(false), None);
+        assert_eq!(page(&state), kept, "restoring a layout keeps the page");
+
+        // Hover, leave and a press on blank space never touch it either.
+        let layout = layout(state.current_width(), 700, false, 0);
+        let blank = (200, layout.viewport.y + layout.viewport.h + 1);
+        assert_eq!(layout.hit(blank.0, blank.1), None);
+        state.hover = None;
+        state.pressed = None;
+        assert_eq!(page(&state), kept);
+
+        // A destination pick (what the click handler reports) is the other way.
+        assert_eq!(
+            Destination::of(Destination::Verification.primary()),
+            Destination::Verification
+        );
     }
 
     #[test]

@@ -406,13 +406,20 @@ pub(super) mod support {
         after: &[u8],
         width: i32,
     ) -> Option<(i32, i32)> {
+        // The stand-in text field in the corner of the test windows holds the
+        // keyboard focus and its caret blinks: it is not part of the comparison.
+        let in_field = |index: usize| {
+            let (x, y) = (index as i32 % width, index as i32 / width);
+            x >= 290 && y < 40
+        };
         if before.len() != after.len() {
             return Some((-1, -1));
         }
         before
             .chunks(3)
             .zip(after.chunks(3))
-            .position(|(a, b)| a != b)
+            .enumerate()
+            .position(|(index, (a, b))| a != b && !in_field(index))
             .map(|index| (index as i32 % width, index as i32 / width))
     }
 }
@@ -666,6 +673,7 @@ mod tests {
             window::Window,
         };
         let _app = app::App::default();
+        fltk::misc::Tooltip::disable();
         let mut window = Window::new(0, 0, 400, 700, "Drill blank");
         let mut field = Input::new(300, 10, 90, 24, None);
         let drill = Drill::new();

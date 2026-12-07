@@ -434,6 +434,10 @@ struct State {
     presented_placement: Placement,
     native_resize_epoch: u64,
     parked_catalog: Option<(Context, Section)>,
+    /// The section the sidebar's drill-in page showed when the console selection
+    /// last left a plant. A console of another plant opens on the same section, so
+    /// the page never falls back by itself.
+    carried: Option<Section>,
 }
 
 impl Default for State {
@@ -448,11 +452,32 @@ impl Default for State {
             presented_placement: Placement::Hidden,
             native_resize_epoch: 0,
             parked_catalog: None,
+            carried: None,
         }
     }
 }
 
 impl State {
+    /// Called as the console selection changes: remembers the section the drill-in
+    /// page shows now.
+    fn remember_open_section(&mut self) {
+        if self.embedded && self.wide_open && self.project.is_some() {
+            self.carried = self.section();
+        }
+    }
+
+    /// A console of another plant was selected while the drill-in page is open:
+    /// the new plant shows the same section, its content loading, instead of the
+    /// section it last showed or the default one.
+    fn adopt_carried_section(&mut self) {
+        if !(self.embedded && self.wide_open) {
+            return;
+        }
+        if let (Some(project), Some(section)) = (self.project, self.carried) {
+            self.selection.insert(project, section);
+        }
+    }
+
     fn placement(&self, width: i32) -> Placement {
         if self.embedded {
             return if self.wide_open {
@@ -1097,6 +1122,7 @@ impl Inspector {
     }
 
     pub(super) fn set_context(&mut self, context: Option<Context>) {
+        self.state.remember_open_section();
         let changed = self.shown.replace(context) != context;
         if changed {
             self.present_resume(None);
@@ -1117,7 +1143,11 @@ impl Inspector {
         }
         let project = context.map(|context| context.project);
         if changed || self.state.project != project {
+            let other_plant = self.state.project != project;
             self.state.project = project;
+            if other_plant {
+                self.state.adopt_carried_section();
+            }
             if self.is_fixture() {
                 if std::env::var("CYPRESS_DYNAMIC_EVIDENCE_FIXTURE").as_deref() == Ok("1") {
                     if let Some(project) = project {
@@ -4501,6 +4531,44 @@ fn record_name(row: &catalog::Row) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_plant_opens_on_the_section_the_open_page_showed() {
+        let mut state = State {
+            embedded: true,
+            wide_open: true,
+            ..State::default()
+        };
+        // The page is open on Cycle readiness for the first plant.
+        state.project = Some(ProjectId::Alpha);
+        state.selection.insert(ProjectId::Alpha, Section::CycleReadiness);
+        state.remember_open_section();
+        // The selection moves to a console of another plant, through a console
+        // that belongs to no plant.
+        state.project = None;
+        state.remember_open_section();
+        state.project = Some(ProjectId::Beta);
+        state.adopt_carried_section();
+        assert_eq!(state.section(), Some(Section::CycleReadiness));
+        // Back on the first plant, still the same section.
+        state.remember_open_section();
+        state.project = Some(ProjectId::Alpha);
+        state.adopt_carried_section();
+        assert_eq!(state.section(), Some(Section::CycleReadiness));
+
+        // With the page closed (the nav list) nothing is carried.
+        let mut closed = State {
+            embedded: true,
+            wide_open: false,
+            ..State::default()
+        };
+        closed.project = Some(ProjectId::Alpha);
+        closed.selection.insert(ProjectId::Alpha, Section::Design);
+        closed.remember_open_section();
+        closed.project = Some(ProjectId::Beta);
+        closed.adopt_carried_section();
+        assert_eq!(closed.section(), Some(Section::Overview));
+    }
 
     #[test]
     fn scoped_path_filter_reaches_later_pages_and_does_not_match_metadata_labels() {
