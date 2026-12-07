@@ -44,6 +44,7 @@ mod terminal_input;
 #[cfg(all(test, target_os = "macos"))]
 mod terminal_job_cleanup_tests;
 mod terminal_mouse;
+mod terminal_palette;
 mod terminal_paste;
 mod terminal_pointer;
 mod terminal_selection;
@@ -1320,7 +1321,11 @@ impl EventSink {
         std::mem::take(&mut self.0.lock().unwrap().bell)
     }
 
-    fn resolve_color_query(&self, term: &Term<Self>, palette: &theme::Palette) {
+    fn resolve_color_query(
+        &self,
+        term: &Term<Self>,
+        palette: &terminal_palette::TerminalPalette,
+    ) {
         let mut replies = self.0.lock().unwrap();
         // Alacritty sends the callback synchronously from the current OSC.
         // Leave the resolved reply in place relative to other queued events.
@@ -2953,7 +2958,7 @@ impl Session {
             return false;
         }
         let replies = &self.replies;
-        let palette = theme::selected();
+        let palette = &terminal_palette::current();
         let mut after_color_query = |term: &Term<EventSink>| {
             replies.resolve_color_query(term, palette);
         };

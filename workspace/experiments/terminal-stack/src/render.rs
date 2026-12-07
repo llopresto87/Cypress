@@ -14,7 +14,11 @@ use fltk::{
     enums::{Align, Color, Font},
 };
 
-fn palette_rgb(input: TerminalColor, colors: &Colors, palette: &crate::theme::Palette) -> Rgb {
+fn palette_rgb(
+    input: TerminalColor,
+    colors: &Colors,
+    palette: &crate::terminal_palette::TerminalPalette,
+) -> Rgb {
     let index = match input {
         TerminalColor::Named(named) => Some(named as usize),
         TerminalColor::Indexed(i) => Some(i as usize),
@@ -25,13 +29,11 @@ fn palette_rgb(input: TerminalColor, colors: &Colors, palette: &crate::theme::Pa
     }
     let rgb = match input {
         TerminalColor::Spec(rgb) => (rgb.r, rgb.g, rgb.b),
-        TerminalColor::Named(NamedColor::Background) => palette.terminal_background,
-        TerminalColor::Named(NamedColor::Cursor) => palette.focus,
-        TerminalColor::Named(named) if (named as usize) < 16 => {
-            palette.terminal_ansi[named as usize]
-        }
-        TerminalColor::Named(_) => palette.terminal_text,
-        TerminalColor::Indexed(i) if i < 16 => palette.terminal_ansi[i as usize],
+        TerminalColor::Named(NamedColor::Background) => palette.background,
+        TerminalColor::Named(NamedColor::Cursor) => palette.cursor,
+        TerminalColor::Named(named) if (named as usize) < 16 => palette.ansi[named as usize],
+        TerminalColor::Named(_) => palette.foreground,
+        TerminalColor::Indexed(i) if i < 16 => palette.ansi[i as usize],
         TerminalColor::Indexed(i) if i < 232 => {
             let n = i - 16;
             let channel = |x: u8| if x == 0 { 0 } else { 55 + x * 40 };
@@ -49,7 +51,11 @@ fn palette_rgb(input: TerminalColor, colors: &Colors, palette: &crate::theme::Pa
     }
 }
 
-fn color(input: TerminalColor, colors: &Colors, palette: &crate::theme::Palette) -> Color {
+fn color(
+    input: TerminalColor,
+    colors: &Colors,
+    palette: &crate::terminal_palette::TerminalPalette,
+) -> Color {
     let rgb = palette_rgb(input, colors, palette);
     Color::from_rgb(rgb.r, rgb.g, rgb.b)
 }
@@ -57,7 +63,7 @@ fn color(input: TerminalColor, colors: &Colors, palette: &crate::theme::Palette)
 pub(crate) fn queried_color(
     index: usize,
     colors: &Colors,
-    palette: &crate::theme::Palette,
+    palette: &crate::terminal_palette::TerminalPalette,
 ) -> Option<Rgb> {
     let input = match index {
         0..=255 => TerminalColor::Indexed(index as u8),
@@ -77,7 +83,7 @@ pub(crate) fn foreground(
     cell: &Cell,
     selected: bool,
     colors: &Colors,
-    palette: &crate::theme::Palette,
+    palette: &crate::terminal_palette::TerminalPalette,
 ) -> Color {
     if selected {
         return crate::theme::color(palette.selection_text);
@@ -95,16 +101,16 @@ pub(crate) fn foreground(
     // Bring the visible foreground one third toward its background. This
     // reduces contrast in both themes and keeps even a one-step RGB
     // difference distinct for the shared visibility checks.
-    let (r, g, b) = background(cell, false, colors, palette).to_rgb();
-    let mix = |fg, bg| ((2 * u16::from(fg) + u16::from(bg) + 1) / 3) as u8;
-    Color::from_rgb(mix(fg.r, r), mix(fg.g, g), mix(fg.b, b))
+    let background = background(cell, false, colors, palette).to_rgb();
+    let (r, g, b) = crate::terminal_palette::faint((fg.r, fg.g, fg.b), background);
+    Color::from_rgb(r, g, b)
 }
 
 pub(crate) fn background(
     cell: &Cell,
     selected: bool,
     colors: &Colors,
-    palette: &crate::theme::Palette,
+    palette: &crate::terminal_palette::TerminalPalette,
 ) -> Color {
     if selected {
         crate::theme::color(palette.selection_background)
@@ -140,6 +146,21 @@ fn block_cursor_text(cursor: Color, foreground: Color, background: Color) -> Col
     } else {
         Color::White
     }
+}
+
+/// `block_cursor_text` over plain RGB values, for the palette contrast tests.
+#[cfg(test)]
+pub(crate) fn block_cursor_text_rgb(
+    cursor: crate::theme::Rgb,
+    foreground: crate::theme::Rgb,
+    background: crate::theme::Rgb,
+) -> crate::theme::Rgb {
+    block_cursor_text(
+        crate::theme::color(cursor),
+        crate::theme::color(foreground),
+        crate::theme::color(background),
+    )
+    .to_rgb()
 }
 
 fn cursor_span(shape: CursorShape, flags: Flags) -> i32 {
@@ -310,7 +331,8 @@ pub fn grid<T: EventListener>(
 ) {
     let cell_width = text.cell_width();
     let cell_height = text.cell_height();
-    let palette = crate::theme::selected();
+    crate::terminal_palette::sync_slots();
+    let palette = &crate::terminal_palette::current();
     let content = term.renderable_content();
     let cursor = content.cursor;
     let cursor_color = color(
@@ -341,7 +363,7 @@ pub fn grid<T: EventListener>(
     );
     // The PTY grid can be smaller than its pixel viewport during resize or
     // because cell dimensions do not divide it evenly.
-    if default_background != crate::theme::color(palette.terminal_background) {
+    if default_background != crate::theme::color(palette.background) {
         draw::set_draw_color(default_background);
         draw::draw_rectf(x, y, width, height);
     }
@@ -513,7 +535,7 @@ pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::E
             .ok_or("Could not allocate offscreen terminal style fixture")?;
         surface.begin();
         draw::set_draw_color(crate::theme::color(
-            crate::theme::selected().terminal_background,
+            crate::terminal_palette::current().background,
         ));
         draw::draw_rectf(0, 0, width, height);
         let advances = [
@@ -628,7 +650,7 @@ fn offscreen_decoration_fixture() -> Result<(), Box<dyn std::error::Error>> {
     let mut surface = draw::Offscreen::new(width as i32, height as i32)
         .ok_or("Could not allocate offscreen terminal decoration fixture")?;
     surface.begin();
-    let bg = crate::theme::selected().terminal_background;
+    let bg = crate::terminal_palette::current().background;
     draw::set_draw_color(crate::theme::color(bg));
     draw::draw_rectf(0, 0, width as i32, height as i32);
     grid(&term, 0, 0, width as i32, height as i32, text, false);
@@ -682,7 +704,7 @@ fn offscreen_underline_pattern_fixture() -> Result<(), Box<dyn std::error::Error
         .ok_or("Could not allocate offscreen terminal underline pattern fixture")?;
     surface.begin();
     draw::set_draw_color(crate::theme::color(
-        crate::theme::selected().terminal_background,
+        crate::terminal_palette::current().background,
     ));
     draw::draw_rectf(0, 0, width as i32, height as i32);
     grid(&term, 0, 0, width as i32, height as i32, text, false);
@@ -745,8 +767,8 @@ fn offscreen_underline_color_fixture() -> Result<(), Box<dyn std::error::Error>>
     let mut surface = draw::Offscreen::new(width as i32, height as i32)
         .ok_or("Could not allocate offscreen terminal underline color fixture")?;
     surface.begin();
-    let palette = crate::theme::selected();
-    draw::set_draw_color(crate::theme::color(palette.terminal_background));
+    let palette = &crate::terminal_palette::current();
+    draw::set_draw_color(crate::theme::color(palette.background));
     draw::draw_rectf(0, 0, width as i32, height as i32);
     grid(&term, 0, 0, width as i32, height as i32, text, false);
     surface.end();
@@ -757,9 +779,9 @@ fn offscreen_underline_color_fixture() -> Result<(), Box<dyn std::error::Error>>
         &pixels[start..start + 3]
     };
     let custom = [240, 30, 110];
-    let (r, g, b) = palette.terminal_text;
+    let (r, g, b) = palette.foreground;
     let default = [r, g, b];
-    let (r, g, b) = palette.terminal_ansi[4];
+    let (r, g, b) = palette.ansi[4];
     let indexed = [r, g, b];
     println!(
         "Offscreen SGR 58, SGR 59 and indexed underline: {:?}, {:?}, {:?}",
@@ -798,7 +820,7 @@ fn offscreen_equal_color_fixture() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("Could not allocate offscreen terminal concealment fixture")?;
         surface.begin();
         draw::set_draw_color(crate::theme::color(
-            crate::theme::selected().terminal_background,
+            crate::terminal_palette::current().background,
         ));
         draw::draw_rectf(0, 0, width, height);
         grid(&term, 0, 0, width, height, text, cursor);
@@ -843,7 +865,7 @@ fn offscreen_cursor_blink_fixture() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("Could not allocate offscreen terminal cursor blink fixture")?;
         surface.begin();
         draw::set_draw_color(crate::theme::color(
-            crate::theme::selected().terminal_background,
+            crate::terminal_palette::current().background,
         ));
         draw::draw_rectf(0, 0, width, height);
         grid(term, 0, 0, width, height, text, focused && blink.visible());
@@ -899,7 +921,7 @@ fn offscreen_faint_fixture() -> Result<(), Box<dyn std::error::Error>> {
     let mut surface = draw::Offscreen::new(width as i32, height as i32)
         .ok_or("Could not allocate offscreen terminal faint fixture")?;
     surface.begin();
-    let bg = crate::theme::selected().terminal_background;
+    let bg = crate::terminal_palette::current().background;
     draw::set_draw_color(crate::theme::color(bg));
     draw::draw_rectf(0, 0, width as i32, height as i32);
     grid(&term, 0, 0, width as i32, height as i32, text, false);
@@ -931,7 +953,7 @@ fn offscreen_faint_fixture() -> Result<(), Box<dyn std::error::Error>> {
         0,
         "concealed faint text must remain hidden"
     );
-    let palette = crate::theme::selected();
+    let palette = &crate::terminal_palette::current();
     let colors = term.colors();
     let explicit = |r, g, b| TerminalColor::Spec(Rgb { r, g, b });
     let mut cell = Cell::default();
@@ -983,7 +1005,7 @@ fn offscreen_box_lines_fixture() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("Could not allocate offscreen terminal box-line fixture")?;
         surface.begin();
         draw::set_draw_color(crate::theme::color(
-            crate::theme::selected().terminal_background,
+            crate::terminal_palette::current().background,
         ));
         draw::draw_rectf(0, 0, width as i32, height as i32);
         grid(&term, 0, 0, width as i32, height as i32, text, false);
@@ -1037,8 +1059,8 @@ fn offscreen_background_canvas_fixture() -> Result<(), Box<dyn std::error::Error
         &crate::TermSize::new(8, 4),
         crate::EventSink::default(),
     );
-    let palette = crate::theme::selected();
-    let (r, g, b) = palette.terminal_background;
+    let palette = &crate::terminal_palette::current();
+    let (r, g, b) = palette.background;
     let theme = [r, g, b];
     let mut parser = crate::session_processor();
     parser.advance(
@@ -1049,7 +1071,7 @@ fn offscreen_background_canvas_fixture() -> Result<(), Box<dyn std::error::Error
         let mut surface = draw::Offscreen::new(width + 4, height + 4)
             .ok_or("Could not allocate offscreen terminal canvas fixture")?;
         surface.begin();
-        draw::set_draw_color(crate::theme::color(palette.terminal_background));
+        draw::set_draw_color(crate::theme::color(palette.background));
         draw::draw_rectf(0, 0, width + 4, height + 4);
         grid(term, 2, 2, width, height, text, false);
         surface.end();
@@ -1152,7 +1174,7 @@ fn offscreen_background_runs_fixture() -> Result<(), Box<dyn std::error::Error>>
         let paint = |index, term: &Term<_>, surface: &draw::Offscreen| {
             surface.begin();
             draw::set_draw_color(crate::theme::color(
-                crate::theme::selected().terminal_background,
+                crate::terminal_palette::current().background,
             ));
             draw::draw_rectf(0, 0, width, height);
             grid(
@@ -1207,7 +1229,7 @@ pub(crate) fn sync_paint_fixture() -> Result<(), Box<dyn std::error::Error>> {
     let draw_frame = |surface: &draw::Offscreen, session: &Session| {
         surface.begin();
         draw::set_draw_color(crate::theme::color(
-            crate::theme::selected().terminal_background,
+            crate::terminal_palette::current().background,
         ));
         draw::draw_rectf(0, 0, width, height);
         grid(&session.term, 0, 0, width, height, text, true);
@@ -1355,17 +1377,23 @@ mod tests {
         let cursor = TerminalColor::Named(NamedColor::Cursor);
 
         parser.advance(&mut term, b"\x1b]12;#123456\x07");
-        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+        for palette in [
+            &crate::terminal_palette::DARK,
+            &crate::terminal_palette::LIGHT,
+        ] {
             assert_eq!(
                 color(cursor, term.colors(), palette),
                 Color::from_rgb(18, 52, 86)
             );
         }
         parser.advance(&mut term, b"\x1b]112\x07");
-        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+        for palette in [
+            &crate::terminal_palette::DARK,
+            &crate::terminal_palette::LIGHT,
+        ] {
             assert_eq!(
                 color(cursor, term.colors(), palette),
-                crate::theme::color(palette.focus)
+                crate::theme::color(palette.cursor)
             );
         }
     }
@@ -1374,10 +1402,13 @@ mod tests {
     fn palette_changes_defaults_without_overriding_terminal_colors() {
         let mut overrides = Colors::default();
         let background = TerminalColor::Named(NamedColor::Background);
-        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+        for palette in [
+            &crate::terminal_palette::DARK,
+            &crate::terminal_palette::LIGHT,
+        ] {
             assert_eq!(
                 color(background, &overrides, palette),
-                crate::theme::color(palette.terminal_background)
+                crate::theme::color(palette.background)
             );
             assert_eq!(
                 color(TerminalColor::Indexed(202), &overrides, palette),
@@ -1412,7 +1443,7 @@ mod tests {
             TerminalColor::Indexed(1),
         ] {
             assert_eq!(
-                color(input, &overrides, &crate::theme::LIGHT),
+                color(input, &overrides, &crate::terminal_palette::LIGHT),
                 Color::from_rgb(78, 90, 123)
             );
         }

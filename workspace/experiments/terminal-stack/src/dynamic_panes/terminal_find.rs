@@ -167,7 +167,7 @@ impl Search {
         let last = term.bottommost_line();
         let first = self.next_cell;
         let core_end = (first.line + (ROWS_PER_TURN - 1)).min(last);
-        let palette = theme::selected();
+        let palette = &crate::terminal_palette::current();
         let mut codepoints = 0;
         for row in first.line.0..=core_end.0 {
             let line = Line(row);

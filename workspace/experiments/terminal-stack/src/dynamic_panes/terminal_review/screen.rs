@@ -91,7 +91,7 @@ impl Screen {
         expose_caret: bool,
     ) -> Self {
         let content = term.renderable_content();
-        let palette = crate::theme::selected();
+        let palette = &crate::terminal_palette::current();
         let visible_rows = visible_rows.min(term.screen_lines());
         let visible_columns = visible_columns.min(term.columns());
         let rows = visible_rows.min(MAX_ROWS);

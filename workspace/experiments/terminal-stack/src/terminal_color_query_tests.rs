@@ -24,7 +24,7 @@ fn color_queries_resolve_at_exact_stream_position_with_both_terminators() {
     let sink = EventSink::default();
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), sink.clone());
     let mut parser = session_processor();
-    let palette = theme::selected();
+    let palette = &terminal_palette::current();
     let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, palette);
     let feed = b"\x1b]4;1;#123456;1;?;1;#fedcba;1;?\x07\x1b[c\x1b]10;?;?;?\x1b\\\
                  \x1b]11;#0a1b2c\x07\x1b]11;?\x07\x1b]111\x07\x1b]11;?\x07\
@@ -46,12 +46,12 @@ fn color_queries_resolve_at_exact_stream_position_with_both_terminators() {
             expected_color("4;1", (0x12, 0x34, 0x56)),
             expected_color("4;1", (0xfe, 0xdc, 0xba)),
             "\x1b[?6c".to_owned(),
-            st("10", palette.terminal_text),
-            st("11", palette.terminal_background),
-            st("12", palette.focus),
+            st("10", palette.foreground),
+            st("11", palette.background),
+            st("12", palette.cursor),
             expected_color("11", (0x0a, 0x1b, 0x2c)),
-            expected_color("11", palette.terminal_background),
-            expected_color("4;1", palette.terminal_ansi[1]),
+            expected_color("11", palette.background),
+            expected_color("4;1", palette.ansi[1]),
         ]
     );
     assert_eq!(term.colors()[NamedColor::Background], None);
@@ -64,7 +64,8 @@ fn color_queries_resolve_in_order_during_synchronized_end_or_expiry() {
         let sink = EventSink::default();
         let mut term = Term::new(Config::default(), &TermSize::new(80, 24), sink.clone());
         let mut parser = session_processor();
-        let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, theme::selected());
+        let palette = terminal_palette::current();
+        let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, &palette);
         parser
             .advance_guarded_with_color_queries(
                 &mut term,
@@ -106,7 +107,8 @@ fn color_requests_share_the_existing_reply_budget() {
     let sink = EventSink::default();
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), sink.clone());
     let mut parser = session_processor();
-    let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, theme::selected());
+    let palette = terminal_palette::current();
+    let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, &palette);
     let mut feed = b"\x1b]11;?\x07".repeat(MAX_REPLY_EVENTS - 1);
     feed.extend_from_slice(b"\x1b[c\x1b]10;?\x07");
     parser
@@ -123,7 +125,7 @@ fn guarded_osc_four_accepts_sixteen_pairs_and_rejects_an_oversized_operation_ato
     let sink = EventSink::default();
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), sink.clone());
     let mut parser = session_processor();
-    let palette = theme::selected();
+    let palette = &terminal_palette::current();
     let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, palette);
     let mut request = String::from("\x1b]4");
     for index in 0..16 {
@@ -139,7 +141,7 @@ fn guarded_osc_four_accepts_sixteen_pairs_and_rejects_an_oversized_operation_ato
         )
         .unwrap();
     let expected = (0..16)
-        .map(|index| expected_color(&format!("4;{index}"), palette.terminal_ansi[index]))
+        .map(|index| expected_color(&format!("4;{index}"), palette.ansi[index]))
         .collect::<Vec<_>>();
     assert_eq!(replies(&sink), expected);
 
@@ -165,4 +167,46 @@ fn guarded_osc_four_accepts_sixteen_pairs_and_rejects_an_oversized_operation_ato
         ),
         Err(failure)
     );
+}
+
+/// The terminal palette is its own setting: a query reports the colours the
+/// terminal actually draws with, not the interface theme's, and a colour the
+/// program set itself still wins over both.
+#[test]
+fn color_queries_report_the_selected_palette_and_program_colors_still_win() {
+    use terminal_palette::{Mode, Overrides, Token};
+    let mut overrides = Overrides::NONE;
+    overrides.set(Token::Ansi(1), Some((1, 2, 3)));
+    overrides.set(Token::Cursor, Some((200, 100, 50)));
+    // The light terminal palette with two edits, whatever the interface theme.
+    terminal_palette::with_test_state(Mode::Light, overrides, || {
+        let sink = EventSink::default();
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), sink.clone());
+        let mut parser = session_processor();
+        let palette = terminal_palette::current();
+        assert_eq!(palette.background, terminal_palette::LIGHT.background);
+        let mut query = |term: &Term<EventSink>| sink.resolve_color_query(term, &palette);
+        let feed = b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07\x1b]4;1;?\x07\x1b]4;2;?\x07\
+                     \x1b]4;2;#445566\x07\x1b]4;2;?\x07\x1b]11;#778899\x07\x1b]11;?\x07";
+        parser
+            .advance_guarded_with_color_queries(
+                &mut term,
+                feed,
+                allow_terminal_character,
+                &mut query,
+            )
+            .unwrap();
+        assert_eq!(
+            replies(&sink),
+            [
+                expected_color("10", terminal_palette::LIGHT.foreground),
+                expected_color("11", terminal_palette::LIGHT.background),
+                expected_color("12", (200, 100, 50)),
+                expected_color("4;1", (1, 2, 3)),
+                expected_color("4;2", terminal_palette::LIGHT.ansi[2]),
+                expected_color("4;2", (0x44, 0x55, 0x66)),
+                expected_color("11", (0x77, 0x88, 0x99)),
+            ]
+        );
+    });
 }

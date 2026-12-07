@@ -146,7 +146,7 @@ pub fn candidate_at<T: EventListener>(
         return None;
     }
     let content = term.renderable_content();
-    let palette = crate::theme::selected();
+    let palette = &crate::terminal_palette::current();
     let glyphs: Vec<_> = (0..columns)
         .filter_map(|column| {
             let point = Point::new(Line(row), Column(column));
@@ -181,7 +181,7 @@ fn any_visible_candidate<T: EventListener>(
         return false;
     }
     let content = term.renderable_content();
-    let palette = crate::theme::selected();
+    let palette = &crate::terminal_palette::current();
     let mut display = term.grid().display_iter().peekable();
     let mut glyphs = Vec::with_capacity(columns);
     while let Some(cell) = display.peek() {
@@ -203,7 +203,7 @@ fn any_visible_candidate<T: EventListener>(
 fn visible_cell(
     cell: &Indexed<&Cell>,
     content: &RenderableContent<'_>,
-    palette: &crate::theme::Palette,
+    palette: &crate::terminal_palette::TerminalPalette,
 ) -> bool {
     if cell.flags.contains(Flags::HIDDEN) {
         return false;
