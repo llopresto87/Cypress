@@ -1,0 +1,1408 @@
+//! Routes a pane's pointer gesture to its terminal program or its local selection.
+
+use crate::{
+    hit_test::LinkPress,
+    terminal_input::Modifiers,
+    terminal_mouse::{self, Button, MouseEvent, WheelDirection},
+    terminal_selection::{self, CellPosition, Viewport},
+};
+use alacritty_terminal::{
+    event::EventListener,
+    grid::Scroll,
+    index::Point,
+    term::{Term, TermMode},
+};
+use fltk::{
+    app,
+    enums::{Event, Shortcut},
+};
+
+#[derive(Default)]
+pub struct Pointer {
+    gesture: Option<Gesture>,
+    link: LinkPress,
+    hover: Option<Point>,
+}
+
+enum Gesture {
+    Local,
+    Suppressed(Button),
+    Terminal {
+        button: Button,
+        mode: TermMode,
+        last: Point,
+        modifiers: Modifiers,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    None,
+    Redraw,
+    Report(Vec<u8>),
+    Release(Vec<u8>),
+    Open(String),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Input {
+    pub(crate) event: Event,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) button: Option<Button>,
+    modifiers: Modifiers,
+    single_click: bool,
+    local_only: bool,
+    display_offset: Option<usize>,
+    wheel_x: i32,
+    wheel_y: i32,
+}
+
+impl Pointer {
+    pub fn cancel(&mut self) {
+        self.gesture = None;
+        self.link.cancel();
+        self.hover = None;
+    }
+
+    pub fn leave(&mut self) {
+        self.link.cancel();
+        self.hover = None;
+    }
+
+    pub fn release_on_focus_loss<T>(&mut self, term: &Term<T>) -> Option<Vec<u8>> {
+        let gesture = self.gesture.take();
+        self.cancel();
+        let Some(Gesture::Terminal {
+            button,
+            mode,
+            last,
+            modifiers,
+        }) = gesture
+        else {
+            return None;
+        };
+        if mode != mouse_mode(term) {
+            return None;
+        }
+        terminal_mouse::encode(mode, last, MouseEvent::Release(button), modifiers)
+    }
+}
+
+impl Input {
+    pub(crate) fn matches_viewport<T>(self, term: &Term<T>) -> bool {
+        self.display_offset
+            .is_none_or(|offset| offset == term.grid().display_offset())
+    }
+
+    pub(crate) fn for_stopped_terminal(self) -> Self {
+        Self {
+            local_only: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn with_event(self, event: Event) -> Self {
+        Self { event, ..self }
+    }
+
+    pub(crate) fn outside_viewport(self) -> Self {
+        Self {
+            x: i32::MIN,
+            y: i32::MIN,
+            single_click: false,
+            ..self
+        }
+    }
+
+    pub(crate) fn capture(event: Event, display_offset: usize) -> Self {
+        let state = app::event_state();
+        let button = match app::event_button() {
+            1 => Some(Button::Left),
+            2 => Some(Button::Middle),
+            3 => Some(Button::Right),
+            _ => None,
+        };
+        Self {
+            event,
+            x: app::event_x(),
+            y: app::event_y(),
+            button,
+            modifiers: Modifiers {
+                shift: state.contains(Shortcut::Shift),
+                alt: state.contains(Shortcut::Alt),
+                control: state.contains(Shortcut::Ctrl),
+                meta: state.contains(Shortcut::Meta),
+            },
+            local_only: false,
+            display_offset: Some(display_offset),
+            single_click: !app::event_clicks() && (event == Event::Push || app::event_is_click()),
+            wheel_x: app::event_dx_value(),
+            wheel_y: app::event_dy_value(),
+        }
+    }
+}
+
+impl Pointer {
+    pub(crate) fn route<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        viewport: Viewport,
+        input: Input,
+        identifier: impl Fn(&Term<T>, CellPosition) -> Option<String>,
+    ) -> Action {
+        let mode = if input.local_only {
+            TermMode::empty()
+        } else {
+            mouse_mode(term)
+        };
+        let reporting = mode.intersects(TermMode::MOUSE_MODE);
+        if let Some(Gesture::Terminal {
+            button,
+            mode: original,
+            ..
+        }) = &self.gesture
+        {
+            if *original != mode {
+                self.gesture = Some(Gesture::Suppressed(*button));
+                self.hover = None;
+            }
+        }
+        let position = viewport.position(term, input.x, input.y);
+        let viewport_matches = input.matches_viewport(term);
+        let plain_click =
+            viewport_matches && input.single_click && input.modifiers == Modifiers::default();
+        let report = |event, point| {
+            terminal_mouse::encode(mode, point, event, input.modifiers)
+                .map_or(Action::None, Action::Report)
+        };
+        match input.event {
+            Event::Push => {
+                if self.gesture.is_some() || !viewport_matches {
+                    return Action::None;
+                }
+                let (Some(position), Some(button)) = (position, input.button) else {
+                    return Action::None;
+                };
+                if reporting && !input.modifiers.shift {
+                    let action = report(MouseEvent::Press(button), position.point);
+                    if matches!(action, Action::Report(_)) {
+                        self.gesture = Some(Gesture::Terminal {
+                            button,
+                            mode,
+                            last: position.point,
+                            modifiers: input.modifiers,
+                        });
+                        self.hover = Some(position.point);
+                    }
+                    return action;
+                }
+                if button != Button::Left {
+                    return Action::None;
+                }
+                let had_selection = term.renderable_content().selection.is_some();
+                let candidate = if !reporting && plain_click && !had_selection {
+                    identifier(term, position)
+                } else {
+                    None
+                };
+                self.link.begin(input.x, input.y, candidate);
+                self.gesture = Some(Gesture::Local);
+                terminal_selection::begin(term, position);
+                Action::Redraw
+            }
+            Event::Drag => {
+                self.link.cancel();
+                if !viewport_matches {
+                    return Action::None;
+                }
+                match self.gesture.as_mut() {
+                    Some(Gesture::Local) => {
+                        if let Some(position) = viewport.clamped_position(term, input.x, input.y) {
+                            terminal_selection::update(term, position);
+                            return Action::Redraw;
+                        }
+                    }
+                    Some(Gesture::Terminal {
+                        button,
+                        last,
+                        modifiers,
+                        ..
+                    }) => {
+                        if let Some(position) = position.filter(|position| position.point != *last)
+                        {
+                            let action = report(MouseEvent::Motion(Some(*button)), position.point);
+                            if matches!(
+                                report(MouseEvent::Release(*button), position.point),
+                                Action::Report(_)
+                            ) {
+                                *last = position.point;
+                                *modifiers = input.modifiers;
+                            }
+                            return action;
+                        }
+                    }
+                    _ => {}
+                }
+                Action::None
+            }
+            Event::Released => {
+                let gesture = match &self.gesture {
+                    Some(Gesture::Terminal { button, .. } | Gesture::Suppressed(button))
+                        if input.button != Some(*button) =>
+                    {
+                        return Action::None
+                    }
+                    Some(Gesture::Local) if input.button != Some(Button::Left) => {
+                        return Action::None
+                    }
+                    _ => self.gesture.take(),
+                };
+                match gesture {
+                    Some(Gesture::Local) => {
+                        let candidate = if !reporting
+                            && plain_click
+                            && term.renderable_content().selection.is_none()
+                        {
+                            position.and_then(|position| identifier(term, position))
+                        } else {
+                            None
+                        };
+                        if let Some(candidate) = candidate {
+                            if self.link.release(input.x, input.y, Some(&candidate)) {
+                                return Action::Open(candidate);
+                            }
+                        }
+                        self.link.cancel();
+                    }
+                    Some(Gesture::Terminal {
+                        button, mode, last, ..
+                    }) => {
+                        if mode != mouse_mode(term) {
+                            return Action::None;
+                        }
+                        return position
+                            .filter(|_| viewport_matches)
+                            .and_then(|position| {
+                                terminal_mouse::encode(
+                                    mode,
+                                    position.point,
+                                    MouseEvent::Release(button),
+                                    input.modifiers,
+                                )
+                            })
+                            .or_else(|| {
+                                terminal_mouse::encode(
+                                    mode,
+                                    last,
+                                    MouseEvent::Release(button),
+                                    input.modifiers,
+                                )
+                            })
+                            .map_or(Action::None, Action::Release);
+                    }
+                    _ => {}
+                }
+                Action::None
+            }
+            Event::Move if self.gesture.is_none() && viewport_matches => {
+                let point = position.map(|position| position.point);
+                if point == self.hover {
+                    return Action::None;
+                }
+                let action = point.map_or(Action::None, |point| {
+                    report(MouseEvent::Motion(None), point)
+                });
+                self.hover = if matches!(action, Action::Report(_)) {
+                    point
+                } else {
+                    None
+                };
+                action
+            }
+            Event::MouseWheel if self.gesture.is_none() && position.is_some() => {
+                self.link.cancel();
+                self.hover = None;
+                if reporting && !input.modifiers.shift {
+                    if !viewport_matches {
+                        return Action::None;
+                    }
+                    // One bounded input chunk per event, including diagonal trackpad motion.
+                    let Some(position) = position else {
+                        return Action::None;
+                    };
+                    let mut bytes = Vec::new();
+                    for (steps, negative, positive) in [
+                        (input.wheel_y, WheelDirection::Up, WheelDirection::Down),
+                        (input.wheel_x, WheelDirection::Left, WheelDirection::Right),
+                    ] {
+                        let direction = if steps < 0 { negative } else { positive };
+                        if let Action::Report(sequence) =
+                            report(MouseEvent::Wheel(direction), position.point)
+                        {
+                            for _ in 0..steps.unsigned_abs().min(32) {
+                                bytes.extend_from_slice(&sequence);
+                            }
+                        }
+                    }
+                    if !bytes.is_empty() {
+                        return Action::Report(bytes);
+                    }
+                } else if !input.local_only
+                    && term
+                        .mode()
+                        .contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+                    && !input.modifiers.shift
+                {
+                    if !viewport_matches {
+                        return Action::None;
+                    }
+                    // The pinned Alacritty frontend uses application cursor
+                    // sequences for alternate scroll, independently of DECCKM.
+                    let mut bytes = Vec::new();
+                    for (steps, negative, positive) in
+                        [(input.wheel_y, b'A', b'B'), (input.wheel_x, b'D', b'C')]
+                    {
+                        let final_byte = if steps < 0 { negative } else { positive };
+                        for _ in 0..steps.unsigned_abs().min(32) {
+                            bytes.extend_from_slice(&[27, b'O', final_byte]);
+                        }
+                    }
+                    if !bytes.is_empty() {
+                        return Action::Report(bytes);
+                    }
+                } else if !term.mode().contains(TermMode::ALT_SCREEN) && input.wheel_y != 0 {
+                    terminal_selection::scroll(term, Scroll::Delta(-input.wheel_y.clamp(-32, 32)));
+                    return Action::Redraw;
+                }
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+}
+
+fn mouse_mode<T>(term: &Term<T>) -> TermMode {
+    *term.mode() & (TermMode::MOUSE_MODE | TermMode::SGR_MOUSE | TermMode::UTF8_MOUSE)
+}
+
+pub(crate) fn offscreen_viewport_fixture() {
+    use fltk::{frame::Frame, prelude::*, window::Window};
+
+    let window = Window::new(0, 0, 400, 180, "Terminal pointer viewport");
+    let frame = Frame::new(10, 10, 360, 68, "");
+    let mut status = Frame::new(10, 96, 360, 28, "");
+    window.end();
+    let size = crate::TermSize::new(40, 4);
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &size,
+        crate::EventSink::default(),
+    );
+    let viewport = Viewport::new(frame.x(), frame.y(), frame.w(), frame.h(), 9, 17);
+    let mut parser = crate::session_processor();
+    for row in 0..12 {
+        parser.advance(&mut term, format!("Historical row {row:02}\r\n").as_bytes());
+    }
+    let input = |event, x, display_offset| Input {
+        event,
+        x,
+        y: 18,
+        button: Some(Button::Left),
+        modifiers: Modifiers::default(),
+        single_click: true,
+        local_only: false,
+        display_offset: Some(display_offset),
+        wheel_x: 0,
+        wheel_y: -3,
+    };
+    terminal_selection::scroll(&mut term, Scroll::Top);
+    let historical = term.grid().display_offset();
+    assert!(historical > 0);
+    let mut pointer = Pointer::default();
+    let stale_push = input(Event::Push, 12, historical);
+    terminal_selection::scroll(&mut term, Scroll::Bottom);
+    assert_eq!(
+        pointer.route(&mut term, viewport, stale_push, |_, _| None),
+        Action::None
+    );
+    assert!(term.selection.is_none());
+
+    terminal_selection::scroll(&mut term, Scroll::Top);
+    for (event, x) in [(Event::Push, 12), (Event::Drag, 95)] {
+        assert_eq!(
+            pointer.route(&mut term, viewport, input(event, x, historical), |_, _| {
+                None
+            }),
+            Action::Redraw
+        );
+    }
+    let selected = terminal_selection::copy_text(&term).unwrap().unwrap();
+    terminal_selection::scroll(&mut term, Scroll::Bottom);
+    assert_eq!(
+        pointer.route(
+            &mut term,
+            viewport,
+            input(Event::Drag, 135, historical),
+            |_, _| None
+        ),
+        Action::None
+    );
+    assert_eq!(
+        pointer.route(
+            &mut term,
+            viewport,
+            input(Event::Released, 135, historical),
+            |_, _| None
+        ),
+        Action::None
+    );
+    assert_eq!(
+        terminal_selection::copy_text(&term).unwrap(),
+        Some(selected)
+    );
+    term.selection = None;
+
+    parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
+    let stale_hover = pointer.route(
+        &mut term,
+        viewport,
+        input(Event::Move, 12, historical),
+        |_, _| None,
+    );
+    let stale_wheel = pointer.route(
+        &mut term,
+        viewport,
+        input(Event::MouseWheel, 12, historical),
+        |_, _| None,
+    );
+    assert_eq!(stale_hover, Action::None);
+    assert_eq!(stale_wheel, Action::None);
+
+    assert_eq!(
+        pointer.route(&mut term, viewport, input(Event::Push, 12, 0), |_, _| None),
+        Action::Report(b"\x1b[<0;1;1M".to_vec())
+    );
+    terminal_selection::scroll(&mut term, Scroll::Top);
+    assert_eq!(
+        pointer.route(
+            &mut term,
+            viewport,
+            input(Event::Released, 95, 0),
+            |_, _| None
+        ),
+        Action::Release(b"\x1b[<0;1;1m".to_vec())
+    );
+
+    parser.advance(&mut term, b"\x1b[?1003l");
+    terminal_selection::scroll(&mut term, Scroll::Bottom);
+    assert_eq!(
+        pointer.route(
+            &mut term,
+            viewport,
+            input(Event::MouseWheel, 12, historical),
+            |_, _| None
+        ),
+        Action::Redraw
+    );
+    assert_eq!(term.grid().display_offset(), 3);
+    parser.advance(&mut term, b"\x1b[?1049h\x1b[?1007h");
+    assert_eq!(
+        pointer.route(
+            &mut term,
+            viewport,
+            input(Event::MouseWheel, 12, historical),
+            |_, _| None
+        ),
+        Action::None
+    );
+    status.set_label("Stale pointer coordinates ignored");
+    assert!(status.label().contains("ignored"));
+    println!("Offscreen terminal pointer viewport fixture passed");
+    assert!(!window.shown());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{hit_test, ClipboardPaste, Session};
+    use alacritty_terminal::{
+        event::VoidListener,
+        term::{test::TermSize, Config},
+        vte::ansi::Processor,
+    };
+
+    fn pointer_event(event: Event, x: i32, y: i32) -> Input {
+        Input {
+            event,
+            x,
+            y,
+            button: Some(Button::Left),
+            modifiers: Modifiers::default(),
+            single_click: true,
+            local_only: false,
+            display_offset: None,
+            wheel_x: 0,
+            wheel_y: 0,
+        }
+    }
+
+    fn route<T: EventListener>(pointer: &mut Pointer, term: &mut Term<T>, input: Input) -> Action {
+        let viewport = Viewport::new(100, 200, 720, 408, 9, 17);
+        pointer.route(term, viewport, input, |term, position| {
+            hit_test::link_candidate_at(term, position.point.line.0, position.point.column.0, 80)
+                .map(|candidate| candidate.text)
+        })
+    }
+
+    #[test]
+    fn queued_click_resolves_before_fresh_terminal_output() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let term = Rc::new(RefCell::new(Term::new(
+            Config::default(),
+            &TermSize::new(80, 24),
+            VoidListener,
+        )));
+        let pointer = Rc::new(RefCell::new(Pointer::default()));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut *term.borrow_mut(), b" ADR-034 ");
+        let opened = Rc::new(RefCell::new(None));
+        let paste = ClipboardPaste::default();
+        let queue_state = Rc::new(crate::PointerQueue::default());
+        assert!(paste.request(0));
+
+        for event in [Event::Push, Event::Released] {
+            let input = pointer_event(event, 109, 202);
+            let (term, pointer, opened) = (term.clone(), pointer.clone(), opened.clone());
+            assert!(paste.queue_pointer_action(&queue_state, input, move || {
+                if let Action::Open(token) =
+                    route(&mut pointer.borrow_mut(), &mut term.borrow_mut(), input)
+                {
+                    *opened.borrow_mut() = Some(token);
+                }
+            }));
+        }
+        let output_ready = paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => {}
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        });
+        assert!(output_ready);
+        parser.advance(&mut *term.borrow_mut(), b"\r ADR-035 ");
+        assert_eq!(opened.borrow().as_deref(), Some("ADR-034"));
+        assert_eq!(
+            hit_test::link_candidate_at(&term.borrow(), 0, 1, 80)
+                .unwrap()
+                .text,
+            "ADR-035",
+        );
+    }
+
+    #[test]
+    fn unmatched_ups_leave_release_reserve_for_the_held_button() {
+        use std::{cell::Cell, rc::Rc};
+
+        let paste = ClipboardPaste::default();
+        let queue_state = Rc::new(crate::PointerQueue::default());
+        let press = pointer_event(Event::Push, 109, 202);
+        assert!(paste.queue_pointer_action(&queue_state, press, || {}));
+        for _ in 0..crate::MAX_INPUT_CHUNKS {
+            assert!(paste.request(0));
+        }
+
+        let mut wrong = pointer_event(Event::Released, 109, 202);
+        wrong.button = Some(Button::Right);
+        for _ in 0..crate::MAX_INPUT_WITH_RELEASES {
+            assert!(
+                paste.queue_pointer_action(&queue_state, wrong, || panic!("unmatched release ran"))
+            );
+        }
+        let released = Rc::new(Cell::new(false));
+        let completed = released.clone();
+        let release = pointer_event(Event::Released, 109, 202);
+        assert!(paste.queue_pointer_action(&queue_state, release, move || completed.set(true)));
+        assert!(paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => assert!(!released.get()),
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        }));
+        assert!(released.get());
+    }
+
+    #[test]
+    fn ignored_queued_right_press_does_not_consume_left_release() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let term = Rc::new(RefCell::new(Term::new(
+            Config::default(),
+            &TermSize::new(80, 24),
+            VoidListener,
+        )));
+        let pointer = Rc::new(RefCell::new(Pointer::default()));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut *term.borrow_mut(), b" ADR-034 ");
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let paste = ClipboardPaste::default();
+        let state = Rc::new(crate::PointerQueue::default());
+        assert!(paste.request(0));
+
+        let mut right = pointer_event(Event::Push, 109, 202);
+        right.button = Some(Button::Right);
+        for input in [
+            right,
+            pointer_event(Event::Push, 109, 202),
+            pointer_event(Event::Released, 109, 202),
+        ] {
+            let (term, pointer, actions) = (term.clone(), pointer.clone(), actions.clone());
+            assert!(paste.queue_pointer_action(&state, input, move || {
+                actions.borrow_mut().push(route(
+                    &mut pointer.borrow_mut(),
+                    &mut term.borrow_mut(),
+                    input,
+                ));
+            }));
+        }
+        assert!(paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => {}
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        }));
+        assert_eq!(
+            *actions.borrow(),
+            [Action::None, Action::Redraw, Action::Open("ADR-034".into())]
+        );
+        assert!(pointer.borrow().gesture.is_none());
+    }
+
+    #[test]
+    fn click_from_scrollback_cannot_open_an_identifier_revealed_by_paste() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let term = Rc::new(RefCell::new(Term::new(
+            Config::default(),
+            &TermSize::new(80, 24),
+            VoidListener,
+        )));
+        let pointer = Rc::new(RefCell::new(Pointer::default()));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut *term.borrow_mut(), b" ADR-034 \r\n ADR-035 ");
+        for _ in 0..23 {
+            parser.advance(&mut *term.borrow_mut(), b"\r\nrow");
+        }
+        terminal_selection::scroll(&mut term.borrow_mut(), Scroll::Delta(1));
+        assert_eq!(term.borrow().grid().display_offset(), 1);
+        assert_eq!(
+            hit_test::link_candidate_at(&term.borrow(), -1, 1, 80)
+                .unwrap()
+                .text,
+            "ADR-034"
+        );
+
+        let paste = ClipboardPaste::default();
+        let state = Rc::new(crate::PointerQueue::default());
+        assert!(paste.request(0));
+        for event in [Event::Push, Event::Released] {
+            let mut input = pointer_event(event, 109, 202);
+            input.display_offset = Some(term.borrow().grid().display_offset());
+            let (term, pointer) = (term.clone(), pointer.clone());
+            assert!(paste.queue_pointer_action(&state, input, move || {
+                assert_eq!(
+                    route(&mut pointer.borrow_mut(), &mut term.borrow_mut(), input),
+                    Action::None
+                );
+            }));
+        }
+        assert!(paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => {
+                terminal_selection::scroll(&mut term.borrow_mut(), Scroll::Bottom);
+            }
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        }));
+        assert_eq!(
+            hit_test::link_candidate_at(&term.borrow(), 0, 1, 80)
+                .unwrap()
+                .text,
+            "ADR-035"
+        );
+        assert!(term.borrow().selection.is_none());
+        assert!(pointer.borrow().gesture.is_none());
+    }
+
+    #[test]
+    fn stale_viewport_cannot_start_terminal_press_but_can_release_held_button() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        for _ in 0..30 {
+            parser.advance(&mut term, b"row\r\n");
+        }
+        parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+        terminal_selection::scroll(&mut term, Scroll::Delta(1));
+        let mut press = pointer_event(Event::Push, 109, 202);
+        press.display_offset = Some(term.grid().display_offset());
+
+        // A preceding paste can return to live before the native press replays.
+        terminal_selection::scroll(&mut term, Scroll::Bottom);
+        let mut pointer = Pointer::default();
+        assert_eq!(route(&mut pointer, &mut term, press), Action::None);
+        assert!(pointer.gesture.is_none());
+        assert_eq!(
+            route(&mut pointer, &mut term, press.with_event(Event::Released)),
+            Action::None,
+        );
+
+        press.display_offset = Some(term.grid().display_offset());
+        assert_eq!(
+            route(&mut pointer, &mut term, press),
+            Action::Report(b"\x1b[<0;2;1M".to_vec()),
+        );
+        let mut release = pointer_event(Event::Released, 145, 202);
+        release.display_offset = press.display_offset;
+        terminal_selection::scroll(&mut term, Scroll::Delta(1));
+        assert_eq!(
+            route(&mut pointer, &mut term, release),
+            Action::Release(b"\x1b[<0;2;1m".to_vec()),
+        );
+        assert!(pointer.gesture.is_none());
+    }
+
+    #[test]
+    fn held_mouse_drag_from_old_viewport_preserves_last_reportable_point() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        for _ in 0..30 {
+            parser.advance(&mut term, b"row\r\n");
+        }
+        parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+
+        let mut pointer = Pointer::default();
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Push, 109, 202)
+            ),
+            Action::Report(b"\x1b[<0;2;1M".to_vec()),
+        );
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Drag, 127, 202)
+            ),
+            Action::Report(b"\x1b[<32;4;1M".to_vec()),
+        );
+
+        terminal_selection::scroll(&mut term, Scroll::Delta(1));
+        let mut stale_drag = pointer_event(Event::Drag, 145, 202);
+        stale_drag.display_offset = Some(term.grid().display_offset());
+        // A preceding paste can return to live before the native drag replays.
+        terminal_selection::scroll(&mut term, Scroll::Bottom);
+        assert_eq!(route(&mut pointer, &mut term, stale_drag), Action::None);
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                stale_drag.with_event(Event::Released)
+            ),
+            Action::Release(b"\x1b[<0;4;1m".to_vec()),
+        );
+        assert!(pointer.gesture.is_none());
+    }
+
+    #[test]
+    fn click_opens_identifier_and_drag_selects_even_when_started_on_identifier() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b" ADR-034 ");
+        let mut pointer = Pointer::default();
+        let press = || pointer_event(Event::Push, 109, 202);
+        let release = || pointer_event(Event::Released, 109, 202);
+
+        assert_eq!(route(&mut pointer, &mut term, press()), Action::Redraw);
+        assert_eq!(
+            route(&mut pointer, &mut term, release()),
+            Action::Open("ADR-034".into())
+        );
+        assert_eq!(route(&mut pointer, &mut term, press()), Action::Redraw);
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Drag, 170, 202)
+            ),
+            Action::Redraw
+        );
+        assert_eq!(route(&mut pointer, &mut term, release()), Action::None);
+        assert_eq!(
+            terminal_selection::copy_text(&term).unwrap().as_deref(),
+            Some("ADR-034")
+        );
+        assert_eq!(route(&mut pointer, &mut term, press()), Action::Redraw);
+        assert_eq!(route(&mut pointer, &mut term, release()), Action::None);
+        assert_eq!(terminal_selection::copy_text(&term), Ok(None));
+    }
+
+    #[test]
+    fn gesture_owner_stays_fixed_and_mode_change_cancels_reports() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b" ADR-034 \x1b[?1002h\x1b[?1006h");
+        let mut pointer = Pointer::default();
+
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Push, 109, 190)
+            ),
+            Action::None
+        );
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Released, 109, 202)
+            ),
+            Action::None
+        );
+        let mut shifted = pointer_event(Event::Push, 109, 202);
+        shifted.modifiers.shift = true;
+        assert_eq!(route(&mut pointer, &mut term, shifted), Action::Redraw);
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Drag, 170, 202)
+            ),
+            Action::Redraw
+        );
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Released, 170, 202)
+            ),
+            Action::None
+        );
+        assert_eq!(
+            terminal_selection::copy_text(&term).unwrap().as_deref(),
+            Some("ADR-034")
+        );
+
+        let press = || pointer_event(Event::Push, 109, 202);
+        let release = || pointer_event(Event::Released, 170, 202);
+        assert_eq!(
+            route(&mut pointer, &mut term, press()),
+            Action::Report(b"\x1b[<0;2;1M".to_vec())
+        );
+        pointer.cancel();
+        assert_eq!(route(&mut pointer, &mut term, release()), Action::None);
+        assert!(matches!(
+            route(&mut pointer, &mut term, press()),
+            Action::Report(_)
+        ));
+        parser.advance(&mut term, b"\x1b[?1006l");
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Drag, 170, 202)
+            ),
+            Action::None
+        );
+        parser.advance(&mut term, b"\x1b[?1006h");
+        assert_eq!(route(&mut pointer, &mut term, release()), Action::None);
+    }
+
+    #[test]
+    fn focus_loss_releases_once_at_last_reportable_cell_in_unchanged_mode() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+        let mut pointer = Pointer::default();
+        let press = || pointer_event(Event::Push, 109, 202);
+        let up = || pointer_event(Event::Released, 127, 202);
+
+        assert!(matches!(
+            route(&mut pointer, &mut term, press()),
+            Action::Report(_)
+        ));
+        let mut drag = pointer_event(Event::Drag, 127, 202);
+        drag.modifiers.alt = true;
+        assert_eq!(
+            route(&mut pointer, &mut term, drag),
+            Action::Report(b"\x1b[<40;4;1M".to_vec())
+        );
+        assert_eq!(
+            pointer.release_on_focus_loss(&term).as_deref(),
+            Some(b"\x1b[<8;4;1m".as_slice())
+        );
+        assert_eq!(pointer.release_on_focus_loss(&term), None);
+        assert_eq!(route(&mut pointer, &mut term, up()), Action::None);
+
+        assert!(matches!(
+            route(&mut pointer, &mut term, press()),
+            Action::Report(_)
+        ));
+        parser.advance(&mut term, b"\x1b[?1006l");
+        assert_eq!(pointer.release_on_focus_loss(&term), None);
+        assert_eq!(route(&mut pointer, &mut term, up()), Action::None);
+
+        parser.advance(&mut term, b"\x1b[?1006h");
+        assert!(matches!(
+            route(&mut pointer, &mut term, press()),
+            Action::Report(_)
+        ));
+        assert_eq!(
+            route(&mut pointer, &mut term, up()),
+            Action::Release(b"\x1b[<0;4;1m".to_vec())
+        );
+
+        let mut shifted = press();
+        shifted.modifiers.shift = true;
+        assert_eq!(route(&mut pointer, &mut term, shifted), Action::Redraw);
+        assert_eq!(pointer.release_on_focus_loss(&term), None);
+    }
+
+    #[test]
+    fn stopped_grid_uses_local_clicks_even_with_mouse_reporting_enabled() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1000h");
+        let mut pointer = Pointer::default();
+        for event in [Event::Push, Event::Released] {
+            let input = pointer_event(event, 102, 202).for_stopped_terminal();
+            let result = route(&mut pointer, &mut term, input);
+            assert!(!matches!(result, Action::Report(_) | Action::Release(_)));
+        }
+    }
+
+    #[test]
+    fn wheel_scrolls_local_history_and_active_mouse_mode_bounds_reports() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        for _ in 0..50 {
+            parser.advance(&mut term, b"line\r\n");
+        }
+        let mut pointer = Pointer::default();
+        let mut wheel = pointer_event(Event::MouseWheel, 102, 202);
+        wheel.wheel_y = -10;
+        assert_eq!(route(&mut pointer, &mut term, wheel), Action::Redraw);
+        assert_eq!(term.grid().display_offset(), 10);
+        terminal_selection::scroll(&mut term, Scroll::Bottom);
+        parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
+        let mut wheel = pointer_event(Event::MouseWheel, 102, 202);
+        wheel.wheel_y = -10;
+        wheel.modifiers.shift = true;
+        assert_eq!(route(&mut pointer, &mut term, wheel), Action::Redraw);
+        assert_eq!(term.grid().display_offset(), 10);
+        terminal_selection::scroll(&mut term, Scroll::Bottom);
+        let mut wheel = pointer_event(Event::MouseWheel, 102, 202);
+        wheel.wheel_y = i32::MIN;
+        wheel.wheel_x = i32::MAX;
+        let mut expected = b"\x1b[<64;1;1M".repeat(32);
+        expected.extend(b"\x1b[<67;1;1M".repeat(32));
+        assert_eq!(
+            route(&mut pointer, &mut term, wheel),
+            Action::Report(expected)
+        );
+        assert_eq!(term.grid().display_offset(), 0);
+        let hover = || pointer_event(Event::Move, 102, 202);
+        assert_eq!(
+            route(&mut pointer, &mut term, hover()),
+            Action::Report(b"\x1b[<35;1;1M".to_vec())
+        );
+        assert_eq!(route(&mut pointer, &mut term, hover()), Action::None);
+    }
+
+    #[test]
+    fn alternate_scroll_is_bounded_and_defers_to_actual_mouse_tracking() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let mut pointer = Pointer::default();
+        parser.advance(&mut term, b"\x1b[?1049h\x1b[?1007h");
+        let wheel = || {
+            let mut input = pointer_event(Event::MouseWheel, 102, 202);
+            input.wheel_y = i32::MIN;
+            input
+        };
+        assert_eq!(
+            route(&mut pointer, &mut term, wheel()),
+            Action::Report(b"\x1bOA".repeat(32))
+        );
+        let mut shifted = wheel();
+        shifted.modifiers.shift = true;
+        assert_eq!(route(&mut pointer, &mut term, shifted), Action::None);
+        parser.advance(&mut term, b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(
+            route(&mut pointer, &mut term, wheel()),
+            Action::Report(b"\x1b[<64;1;1M".repeat(32))
+        );
+        parser.advance(&mut term, b"\x1b[?1000l\x1b[?1007l");
+        assert_eq!(route(&mut pointer, &mut term, wheel()), Action::None);
+    }
+
+    #[test]
+    #[ignore = "requires a disposable PTY"]
+    fn session_writer_reserves_fifo_capacity_for_mouse_release() {
+        use crate::{Session, MAX_INPUT_CHUNKS};
+        use portable_pty::CommandBuilder;
+        use std::sync::mpsc;
+
+        let mut command = CommandBuilder::new("/bin/sleep");
+        command.arg("10");
+        let mut session = Session::open_command(command).unwrap();
+        let (writer, reader) = mpsc::sync_channel(1);
+        writer.try_send(b"older in-flight input".to_vec()).unwrap();
+        session.writer = Some(writer);
+        for index in 0..MAX_INPUT_CHUNKS {
+            session.write(&[index as u8]).unwrap();
+        }
+        assert!(session.write(b"ordinary overflow").is_err());
+        assert!(!session.write_mouse_release(b"mouse release"));
+        assert_eq!(reader.try_recv().unwrap(), b"older in-flight input");
+        for index in 0..MAX_INPUT_CHUNKS {
+            session.flush_input();
+            assert_eq!(reader.try_recv().unwrap(), [index as u8]);
+        }
+        session.flush_input();
+        assert_eq!(reader.try_recv().unwrap(), b"mouse release");
+        drop(reader);
+        assert!(session.write_mouse_release(b"closed"));
+        assert_eq!(
+            session.input_notice.as_deref(),
+            Some("Terminal mouse release could not be sent: input is closed")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn full_screen_keys_and_wheel_share_ordered_input_with_injected_paste() {
+        use crate::terminal_input::{self, Key as TerminalKey};
+        use fltk::enums::Key;
+        use portable_pty::CommandBuilder;
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"stty raw -echo || exit
+                i=0
+                while [ "$i" -lt 50 ]; do printf 'history\r\n'; i=$((i + 1)); done
+                printf 'PRIMARY_READY\r\n'
+                primary=$(dd bs=1 count=3 2>/dev/null)
+                [ "$primary" = ppk ] || exit 3
+                printf '\033[?1049h\033[?1h\033=\033[?1007h\033[?2004h'
+                received=$(dd bs=1 count=33 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+                printf '\033[?1049l\r\nINPUT=%s\r\n' "$received""#,
+        ]);
+        let mut session = Session::open_command(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        fn wait_for(
+            session: &mut Session,
+            deadline: Instant,
+            predicate: impl Fn(&Session) -> bool,
+        ) {
+            while !predicate(session) {
+                assert!(
+                    Instant::now() < deadline,
+                    "synthetic PTY did not acknowledge input"
+                );
+                session.receive();
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        wait_for(&mut session, deadline, |session| {
+            session.rows().join("\n").contains("PRIMARY_READY")
+        });
+        let page = session
+            .scrollback_key(Key::PageUp, Shortcut::Shift)
+            .unwrap();
+        let page_down = session
+            .scrollback_key(Key::PageDown, Shortcut::Shift)
+            .unwrap();
+        assert_eq!(page_down, -page);
+
+        let session = std::rc::Rc::new(std::cell::RefCell::new(session));
+        let paste = ClipboardPaste::default();
+        for (delta, expected) in [(page_down, 0), (page, page as usize)] {
+            {
+                let mut session = session.borrow_mut();
+                assert!(session.scrollback(crate::Scroll::Delta(page)));
+                session.scrollback(crate::Scroll::Delta(page));
+                assert!(session.term.grid().display_offset() > page as usize);
+                assert!(paste.request(0));
+                assert!(!paste.scroll(0, &mut session, delta));
+            }
+            if delta > 0 {
+                let pointer = std::rc::Rc::new(std::cell::RefCell::new(Pointer::default()));
+                for event in [
+                    pointer_event(Event::Push, 100, 202),
+                    pointer_event(Event::Drag, 172, 202),
+                ] {
+                    let session = session.clone();
+                    let pointer = pointer.clone();
+                    assert!(paste.viewport_action(
+                        move || {
+                            let mut session = session.borrow_mut();
+                            assert_eq!(session.term.grid().display_offset(), expected);
+                            assert_eq!(
+                                route(&mut pointer.borrow_mut(), &mut session.term, event),
+                                Action::Redraw
+                            );
+                        },
+                        false
+                    ));
+                }
+                paste.request_copy(0, &mut session.borrow_mut());
+            }
+            let mut copied = None;
+            paste.drain(|input| match input {
+                crate::ClipboardInput::Paste(0, _) => {
+                    session
+                        .borrow_mut()
+                        .paste_clipboard(Ok(Some("p".into())), 0);
+                }
+                crate::ClipboardInput::Scroll(0, delta) => {
+                    session.borrow_mut().scrollback(delta);
+                }
+                crate::ClipboardInput::Viewport { run, .. } => run(),
+                crate::ClipboardInput::CopySelection(0) => {
+                    copied = terminal_selection::copy_text(&session.borrow().term).unwrap();
+                }
+                _ => panic!("unexpected viewport operation"),
+            });
+            assert_eq!(session.borrow().term.grid().display_offset(), expected);
+            if delta > 0 {
+                assert!(copied
+                    .as_deref()
+                    .is_some_and(|text| text.contains("history")));
+            }
+        }
+        let shared_session = session;
+        let mut session = shared_session.borrow_mut();
+        assert!(paste.write_key(0, &mut session, b"k".to_vec()));
+        assert_eq!(session.term.grid().display_offset(), 0);
+
+        let modes = TermMode::ALT_SCREEN
+            | TermMode::APP_KEYPAD
+            | TermMode::APP_CURSOR
+            | TermMode::BRACKETED_PASTE;
+        wait_for(&mut session, deadline, |session| {
+            session.term.mode().contains(modes)
+        });
+        assert_eq!(session.scrollback_key(Key::PageUp, Shortcut::Shift), None);
+        let mode = *session.term.mode();
+        assert!(paste.request(0));
+        for key in [TerminalKey::Keypad('2'), TerminalKey::Up] {
+            let bytes = terminal_input::encode(key, Modifiers::default(), "", mode).unwrap();
+            assert!(!paste.write_key(0, &mut session, bytes));
+        }
+        let mut wheel = pointer_event(Event::MouseWheel, 102, 202);
+        wheel.wheel_y = -2;
+        wheel.wheel_x = 1;
+        let wheel_session = shared_session.clone();
+        assert!(paste.viewport_action(
+            move || {
+                let mut session = wheel_session.borrow_mut();
+                let Action::Report(bytes) =
+                    route(&mut Pointer::default(), &mut session.term, wheel)
+                else {
+                    panic!("alternate screen did not produce bounded wheel cursor codes");
+                };
+                session.write(&bytes).unwrap();
+            },
+            false
+        ));
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let bytes = terminal_input::encode(TerminalKey::Character('/'), ctrl, "", mode).unwrap();
+        assert!(!paste.write_key(0, &mut session, bytes));
+        drop(session);
+        paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => {
+                assert!(shared_session
+                    .borrow_mut()
+                    .paste_clipboard(Ok(Some("PASTE".into())), 0));
+            }
+            crate::ClipboardInput::Key(0, bytes) => {
+                shared_session.borrow_mut().write(&bytes).unwrap()
+            }
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        });
+        let mut session = shared_session.borrow_mut();
+        let expected = b"\x1b[200~PASTE\x1b[201~\x1bOr\x1bOA\x1bOA\x1bOA\x1bOC\x1f";
+        let expected = expected
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        wait_for(&mut session, deadline, |session| {
+            session
+                .rows()
+                .join("\n")
+                .contains(&format!("INPUT={expected}"))
+        });
+        assert!(!session.term.mode().contains(TermMode::ALT_SCREEN));
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn synthetic_pty_receives_exact_mouse_bytes_and_copy_uses_injected_destination() {
+        use portable_pty::CommandBuilder;
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"stty raw -echo && printf ' ADR-034 \033[?1002h\033[?1006h' &&
+                received=$(dd bs=1 count=44 2>/dev/null | od -An -v -tx1 | tr -d ' \n') &&
+                printf '\r\nREPORT=%s\r\n' "$received""#,
+        ]);
+        let mut session = Session::open_command(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session
+            .term
+            .mode()
+            .contains(TermMode::SGR_MOUSE | TermMode::MOUSE_DRAG)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "synthetic PTY did not enable mouse tracking"
+            );
+            session.receive();
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let shared_session = std::rc::Rc::new(std::cell::RefCell::new(session));
+        let shared_pointer = std::rc::Rc::new(std::cell::RefCell::new(Pointer::default()));
+        let paste = ClipboardPaste::default();
+        assert!(paste.request(0));
+        let mut wheel = pointer_event(Event::MouseWheel, 127, 202);
+        wheel.wheel_y = 1;
+        for input in [
+            wheel,
+            pointer_event(Event::Push, 109, 202),
+            pointer_event(Event::Drag, 127, 202),
+        ] {
+            let session = shared_session.clone();
+            let pointer = shared_pointer.clone();
+            assert!(paste.viewport_action(
+                move || {
+                    let mut session = session.borrow_mut();
+                    let Action::Report(bytes) =
+                        route(&mut pointer.borrow_mut(), &mut session.term, input)
+                    else {
+                        panic!("mouse event did not produce a report");
+                    };
+                    session.write(&bytes).unwrap();
+                },
+                false
+            ));
+        }
+        assert!(paste.push(crate::ClipboardInput::Key(1, b"new pane".to_vec())));
+        assert!(!paste.write_key(0, &mut shared_session.borrow_mut(), b"!".to_vec()));
+        let release_session = shared_session.clone();
+        let release_pointer = shared_pointer.clone();
+        assert!(paste.viewport_action(
+            move || {
+                let mut session = release_session.borrow_mut();
+                let Action::Release(bytes) = route(
+                    &mut release_pointer.borrow_mut(),
+                    &mut session.term,
+                    pointer_event(Event::Released, 127, 202),
+                ) else {
+                    panic!("expected matching release");
+                };
+                assert!(!session.write_mouse_release(&bytes));
+            },
+            true
+        ));
+        paste.drain(|input| match input {
+            crate::ClipboardInput::Paste(0, _) => {
+                assert!(shared_session
+                    .borrow_mut()
+                    .paste_clipboard(Ok(Some("PASTE".into())), 0));
+            }
+            crate::ClipboardInput::Key(0, bytes) => {
+                shared_session.borrow_mut().write(&bytes).unwrap()
+            }
+            crate::ClipboardInput::Key(1, bytes) => assert_eq!(bytes, b"new pane"),
+            crate::ClipboardInput::Viewport { run, .. } => run(),
+            _ => panic!("unexpected clipboard operation"),
+        });
+        let mut session = shared_session.borrow_mut();
+        let mut pointer = shared_pointer.borrow_mut();
+        let expected = b"PASTE\x1b[<65;4;1M\x1b[<0;2;1M\x1b[<32;4;1M!\x1b[<0;4;1m";
+        let expected = expected
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        while !session
+            .rows()
+            .join("")
+            .contains(&format!("REPORT={expected}"))
+        {
+            assert!(
+                Instant::now() < deadline,
+                "synthetic PTY did not receive expected mouse bytes"
+            );
+            session.receive();
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut press = pointer_event(Event::Push, 109, 202);
+        press.modifiers.shift = true;
+        assert_eq!(
+            route(&mut pointer, &mut session.term, press),
+            Action::Redraw
+        );
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut session.term,
+                pointer_event(Event::Drag, 170, 202)
+            ),
+            Action::Redraw
+        );
+        let selection = crate::terminal_selection::copy_text(&session.term);
+        let copied = session.finish_copy(selection);
+        assert_eq!(copied.as_deref(), Some("ADR-034"));
+
+        pointer.cancel();
+        assert!(matches!(
+            route(
+                &mut pointer,
+                &mut session.term,
+                pointer_event(Event::Push, 109, 202)
+            ),
+            Action::Report(_)
+        ));
+        for _ in 0..crate::MAX_INPUT_CHUNKS {
+            assert!(paste.request(1));
+        }
+        assert!(!paste.request(1));
+        assert!(!paste.finish_pointer(0, &mut session, &mut pointer));
+        assert!(paste.push(crate::ClipboardInput::Release(2, b"second pane".to_vec())));
+        let mut release_destinations = Vec::new();
+        paste.drain(|input| {
+            if let crate::ClipboardInput::Release(id, _) = input {
+                release_destinations.push(id);
+            } else {
+                assert!(release_destinations.is_empty());
+            }
+        });
+        assert_eq!(release_destinations, [0, 2]);
+        assert!(!paste.finish_pointer(0, &mut session, &mut pointer));
+    }
+}

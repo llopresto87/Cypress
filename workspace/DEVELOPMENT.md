@@ -1,0 +1,274 @@
+# Developing CYPRESS Workspace
+
+The optional native application is `cypress-workspace` and uses FLTK.
+The separate Iced fixture supports interface development. Both are
+experimental local builds. Ordinary CYPRESS installation and seed checks
+do not require Rust or the workspace.
+
+## What the helper does
+
+On native Apple Silicon macOS, `workspace/scripts/dev.sh bootstrap`
+provisions the pinned Rust/Cargo **1.100.1** toolchain and CMake **4.1.3**
+under the checkout's ignored `workspace/.build/`. Its default is offline.
+Place the exact archives in `workspace/.build/downloads/` or explicitly
+allow a download for this invocation.
+
+```sh
+workspace/scripts/dev.sh --online bootstrap
+workspace/scripts/dev.sh --use-local doctor
+workspace/scripts/dev.sh --use-local run
+```
+
+Bootstrap preserves existing tool directories and does not attest those
+existing files. `--use-local` explicitly selects and trusts the current
+contents of `.build/toolchain` and the project-local CMake bundle.
+`--toolchain DIR` and `--cmake-dir DIR` explicitly select other trusted
+local files. The helper rejects redirected tool directories and symlink
+executables. Version probes use a clean environment and a sandbox that
+blocks writes, network access, and child forks. Probes have a 15-second
+deadline, a 64 KiB combined output limit, and require successful process
+exit. Version
+checks do not authenticate an existing manual installation. A successful
+bootstrap authenticates the extracted files at installation time.
+Xcode, Command Line Tools, and system packages remain separately managed.
+
+### Pinned download provenance
+
+| Tool | Pinned artifact | Compressed bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| Rust/Cargo 1.100.1 | [Rust arm64 release archive](https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-aarch64-apple-darwin.tar.xz) | 156751084 | `d3ef86b9c27587497485824d8d485146c6759041c6f343e81f962213b3ea6752` |
+| CMake 4.1.3 | [Kitware macOS Universal release archive](https://github.com/Kitware/CMake/releases/download/v4.1.3/cmake-4.1.3-macos-universal.tar.gz) | 81205391 | `c49928ef376f563214902d0a9b5de619febc7d3cef9a42b8ce8e208911d3e50b` |
+
+The Rust archive and release-manifest OpenPGP signatures verified against
+the Rust release key `108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE`.
+The manifest's SHA-256 was
+`5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273`.
+[Release announcement](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/)
+and [release manifest](https://static.rust-lang.org/dist/channel-rust-1.100.1.toml).
+
+Kitware's signed checksum file matched the asset digest published alongside
+the release. Its OpenPGP signing subkey was
+`C6C265324BBEBDC350B513D02D2CEF1034921684` under Brad King's primary key
+`CBA23971357C2E6590D9EFD3EC8FEF3A7BFB4EDA`. The app bundle is verified
+against the Apple Developer ID team `W38PE5Y733` and bundle identifier
+`org.cmake.cmake` before local publication.
+[Kitware release assets](https://github.com/Kitware/CMake/releases/expanded_assets/v4.1.3).
+
+Normal provisioning compares cached or downloaded bytes to the reviewed pins
+in [bootstrap.py](scripts/bootstrap.py). It does not retrieve trust sidecars
+or require GPG. Verified archives are unpacked under private staging with
+path, type, decoder-memory, decompressed-byte and tar-metadata limits.
+Global PAX records and GNU sparse metadata are rejected before processing,
+and processed member metadata is discarded.
+A downloaded archive
+enters the shared cache only after staging and verification complete, as a
+separate file from the private extraction snapshot. Known CMake framework
+links are created only after ordinary files are in place. The bootstrap assembles Rust components
+directly without running the upstream installer. Tools are probed in a
+network-denying, read-only sandbox before an exclusive atomic move. Existing
+custom and project-local installations are left in place.
+
+The selected Xcode or Apple Command Line Tools must provide `xcrun`, `clang`,
+`clang++`, `ar` and a macOS SDK. Select or install those tools separately using
+Apple's procedures; the helper will only check and use them. It sets `CC`,
+`CXX`, `AR` and `SDKROOT` for the invoked Cargo process to the paths reported
+by `xcrun`. The exact Apple toolchain and SDK version are not pinned, so a
+successful local build alone does not establish a bit-reproducible release.
+
+The native terminal also requires CMake **4.1.3** and `/usr/bin/make`.
+Tool probes and bootstrap require Python 3.9 or later from the selected
+Apple developer tools. During earlier validation, a
+reconfiguration of an old FLTK CMake cache attempted to install `libfltk_z.a`
+in `/usr/local/lib`; the OS rejected that write. The file was absent afterward.
+Changing native compiler settings may reset cached values, so checking the
+prefix before a build is insufficient. Terminal builds now run under macOS
+`sandbox-exec` with writes restricted to the local Cargo cache, a fresh
+terminal target, local temporary files, and `/dev/null`. The helper rejects
+symlinked build directories and nondefault terminal build locations. A clean
+offline build and terminal tests passed; a separate deliberate CMake install
+targeting `/usr/local` was denied by the sandbox. This check is for this host
+and does not establish support for other macOS versions or platforms.
+`sandbox-exec` is a deprecated macOS facility. If it is absent, tool probes
+and native builds fail with a diagnostic. The sandbox is not a security guarantee for arbitrary
+untrusted build scripts, and it does not sandbox the application or its shells.
+
+On Apple Silicon macOS 27.2.1, the offline command installed both pinned
+toolchains from copied, checksum-verified archives into an empty disposable
+workspace. The bootstrap took 17.55 seconds and local prerequisite checks
+passed. The freshly installed Cargo built and ran a dependency-free
+`aarch64-apple-darwin` executable with a lockfile, fresh caches and a
+network-denying sandbox. The checkout's original cached archives and 13
+selected host and workspace tool paths had no observed changes. Tool probes
+and the smoke build had sandboxed write limits. The complete bootstrap ran
+without an outer sandbox because macOS prevents nesting the tool probes.
+
+## Commands
+
+Run from the repository root after installing the local tools with
+bootstrap or supplying trusted compatible paths.
+
+```sh
+workspace/scripts/dev.sh --use-local run
+```
+
+The native workspace is the default component. The same tool arguments
+support `doctor`, `check`, `test`, and `build-release`. Existing
+`--component terminal` invocations still select this binary. Use
+`--component fixture` for the separate Iced UI fixture, which does not
+require CMake. The test action leaves opt-in tests ignored. To run the
+disposable terminal self-check, append `-- --self-check` to the launch command.
+Use `-- --terminal-fixture` only when intentionally opening the fixed
+four-console fixture.
+
+The local release build can also be started directly.
+
+```sh
+workspace/scripts/dev.sh --use-local build-release
+workspace/.build/terminal-helper-target/release/cypress-workspace
+```
+
+The `cypress-workspace` manifest enables read-only plant capabilities by default.
+`--plant-links` remains accepted for previous invocations. Launching the
+terminal does not connect to either sibling plant unless you explicitly select
+its opt-in read-only trial or register and inspect that project. The explicit
+read-only trial is documented in the [native workspace guide](experiments/terminal-stack/README.md).
+
+`doctor` checks executables, versions, host and native prerequisites; it does
+not build, check that dependencies are cached, or establish platform support.
+`check`, `test`, `run` and `build-release` use `--locked --offline` by default.
+If dependencies are missing, the action fails rather than downloading them. To
+explicitly permit Cargo to acquire the selected lockfile's dependencies, add
+`--online` **before** a build action. That invocation may use the network
+for the selected Cargo dependencies. Only the separate bootstrap action
+can acquire Rust or CMake.
+
+```sh
+workspace/scripts/dev.sh --use-local --component fixture --online check
+```
+
+By default, Cargo's home is `workspace/.build/cargo`, temporary files are under
+`workspace/.build/tmp`, and fixture outputs go to `workspace/.build/target`.
+The native build target is `workspace/.build/terminal-helper-target`, separate
+from the old experimental target. The terminal build accepts only these default
+locations and requires real directories, rather than symlinks, so its write
+sandbox cannot inadvertently grant access to an external directory. The `run`
+action builds under that sandbox, restores the caller's original environment,
+then launches the program outside it; the environment and normal permissions of
+its interactive shells are not replaced with the build environment.
+The optional `CYPRESS_WORKSPACE_CARGO_HOME`, `CYPRESS_WORKSPACE_TARGET_DIR` and
+`CYPRESS_WORKSPACE_TMP_DIR` environment variables explicitly select different
+fixture build
+locations. These may be outside the repository; the person selecting them owns
+their contents and lifecycle. The selected toolchain's `rustc` is passed to
+Cargo directly. None of these settings changes the user's global Cargo or Rust
+configuration.
+
+To inspect what Cargo would remove from the fixture's default build-output
+location, run the following from the repository root:
+
+```sh
+CARGO_HOME="$PWD/workspace/.build/cargo" \
+CARGO_TARGET_DIR="$PWD/workspace/.build/target" \
+RUSTC="$PWD/workspace/.build/toolchain/bin/rustc" \
+  workspace/.build/toolchain/bin/cargo clean --offline --locked \
+    --manifest-path workspace/Cargo.toml --dry-run
+```
+
+Remove `--dry-run` only when intentionally clearing that entire build-output
+location. This does not clean the separate terminal target, dependency cache,
+downloads or toolchain. No cleanup is performed automatically.
+
+## Local workspace packaging
+
+`build-release` still builds an executable only. To produce a local
+experimental archive on the tested Apple Silicon macOS build host, run
+
+```sh
+workspace/scripts/dev.sh --use-local package
+```
+
+The selected Apple developer tools must also provide Python 3.9 or later
+through `xcrun`. The package action excludes `--online`. It seeds a fresh
+workspace-local Cargo home with the existing registry index and compressed
+archives, snapshots the terminal source into that slot, and builds with
+`--locked --offline`. It does not import Cargo configuration, compiled
+artifacts, or unpacked dependency directories from the ordinary development
+cache. The invoked Cargo and native build run with a narrow environment and
+the macOS sandbox confines writes to the isolated Cargo cache, build outputs,
+and scratch directory, and disallows network access. The staged application
+source and metadata remain outside those writable directories. Before
+compilation, the packer compares unpacked registry source to the verified
+archives and makes the registry read-only to the build. It checks both the
+registry and staged application source again before packaging. The recorded
+tool paths and executable hashes identify the compiler drivers, linker,
+archiver, Cargo and CMake selected for the build. Tool selection and version
+probes run as trusted host commands outside the Cargo sandbox.
+Rust paths in the output use workspace-relative placeholders.
+The action removes its temporary slot and retains the finished archive.
+
+The archive and its SHA-256 sidecar are under the ignored
+`workspace/.build/releases/` directory. From the artifact directory, verify
+and unpack the archive as follows
+
+```sh
+shasum -a 256 -c cypress-workspace-aarch64-apple-darwin.tar.gz.sha256
+tar -xzf cypress-workspace-aarch64-apple-darwin.tar.gz
+./cypress-workspace/cypress-workspace
+```
+
+The archive contains build provenance and the lockfile, the staged application
+source with a per-file SHA-256 manifest, notices found in the selected Cargo
+build graph, and exact registry crate archives checked against their lockfile
+hashes. The staged source identifies the workspace at invocation time, even
+if the checkout changes while the build runs. It also
+includes the local VTE source and patch notes. The native FLTK dependency
+archive contains its bundled C sources. Cargo metadata reports build and
+normal dependencies, so inclusion in the archive does not establish that a
+crate or native library is linked into the executable. The package records
+declared licenses and groups each dependency's notices with its exact
+source. The thirteen registry crates whose archives omitted standalone
+license files now have pinned upstream texts. See the [supplemental
+provenance](experiments/terminal-stack/notices/upstream/README.md) for the
+AccessKit Chromium notice and the objc2-encode license history. Missing
+Cargo-graph notice coverage or a provenance mismatch stops packaging. Rust
+standard-library notices are collected from the selected toolchain when
+provided. Redistribution clearance remains unverified. The included sources are not a complete
+Cargo bootstrap cache.
+
+The packer snapshots one regular executable from the build outputs. It
+verifies the snapshot is arm64 with a macOS build platform, checks that
+dynamic library paths are canonical paths under the macOS system locations,
+and uses that snapshot for the archive and checksum. The archive uses normalized timestamps,
+permissions and entry order. Builds still depend on the selected Xcode and
+SDK, whose versions are recorded. Byte-identical builds across environments,
+clean-host execution, an app bundle, distribution signing, notarization and
+publication are outside this local trial. The seed release workflow is
+independent.
+
+## Manual native workspace CI
+
+Once the workflow is on the default branch, open **CYPRESS Workspace build**
+in GitHub Actions and choose the branch to build. The workflow uses the
+GitHub-hosted `macos-15` arm64 runner, checks the actual host architecture,
+and records the runner's Xcode and SDK.
+Their versions can differ from a local machine. The package records its
+selected tools and SDK and passes the same checks as a local build.
+
+Run the same steps on an Apple Silicon Mac with selected Apple developer tools.
+
+```sh
+workspace/scripts/ci-native.sh --online
+```
+
+The online step provisions the pinned Rust and CMake archives and fetches
+locked crates for `aarch64-apple-darwin` into the workspace-local cache.
+Omit `--online` to use an already prepared toolchain and cache. The test
+step blocks IP networking while preserving Unix-domain startup tests. The
+package build blocks networking entirely. The command checks the
+archive checksum and the presence of the executable, lockfile, build
+provenance and notice inventory under `workspace/.build/releases/`.
+
+GitHub keeps only workflow logs by default. In a private repository, select
+**Keep an experimental Actions artifact** to retain the archive and checksum
+for seven days within the workflow run. The workflow has no tag, release, or
+deployment trigger. The seed gates and release workflow are independent.

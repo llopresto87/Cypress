@@ -1,0 +1,241 @@
+//! Commands and visible controls for the retained pane layout.
+
+use super::{theme, Action, Focus};
+use crate::pane_layout::{Axis, Direction, Order};
+use fltk::{
+    app,
+    button::Button,
+    enums::{Align, Event, Key, Shortcut},
+    frame::Frame,
+    group::Flex,
+    prelude::*,
+};
+use std::rc::Rc;
+
+pub(super) const ARRANGE_HEIGHT: i32 = 34;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Command {
+    New,
+    Split(Axis),
+    Zoom,
+    Close,
+    SelectOrder(Order),
+    SelectAttention,
+    SelectDirection(Direction),
+    Move(Order),
+    ToggleArrange,
+}
+
+impl Command {
+    pub(super) fn from_shortcut(
+        key: Key,
+        state: Shortcut,
+        arrangement_enabled: bool,
+        arranging: bool,
+    ) -> Option<Self> {
+        let modifiers = Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt | Shortcut::Meta;
+        if state & modifiers != Shortcut::Ctrl | Shortcut::Shift {
+            return None;
+        }
+        // FLTK's to_char truncates X11 keysyms to one byte. A non-ASCII
+        // key like Page Down would otherwise alias the V split shortcut.
+        let letter = match key.bits() {
+            32..=126 => (key.bits() as u8 as char).to_ascii_lowercase(),
+            _ => '\0',
+        };
+        Some(match (key, letter) {
+            (_, 'n') => Self::New,
+            (_, 'h') => Self::Split(Axis::Horizontal),
+            (_, 'v') => Self::Split(Axis::Vertical),
+            (_, 'z') => Self::Zoom,
+            (_, 'w') => Self::Close,
+            (Key::Left, _) => Self::SelectDirection(Direction::Left),
+            (Key::Right, _) => Self::SelectDirection(Direction::Right),
+            (Key::Up, _) => Self::SelectDirection(Direction::Up),
+            (Key::Down, _) => Self::SelectDirection(Direction::Down),
+            (Key::PageUp, _) => Self::SelectOrder(Order::Earlier),
+            (Key::PageDown, _) => Self::SelectOrder(Order::Later),
+            (Key::F5, _) => Self::SelectAttention,
+            (Key::F6, _) if arrangement_enabled => Self::ToggleArrange,
+            (_, '[' | '{') if arrangement_enabled && arranging => Self::Move(Order::Earlier),
+            (_, ']' | '}') if arrangement_enabled && arranging => Self::Move(Order::Later),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn available(self, focus: &Focus) -> bool {
+        self != Self::SelectAttention || focus.attention_available.get()
+    }
+
+    pub(super) fn queue(self, focus: &Focus, send: app::Sender<Action>, from_terminal: bool) {
+        if focus.observe_window()
+            && focus.launch.get().is_none()
+            && !focus.confirming_dialog.get()
+            && !focus.review_blocks_input.get()
+        {
+            let epoch = focus.ownership.begin_navigation_action();
+            send.send(Action::PaneCommand(self, epoch, from_terminal));
+        }
+    }
+
+    pub(super) fn bind(self, button: &mut Button, focus: &Rc<Focus>, send: app::Sender<Action>) {
+        let focus = focus.clone();
+        button.set_callback(move |_| self.queue(&focus, send, false));
+    }
+}
+
+pub(super) struct Arrange {
+    pub(super) panel: Flex,
+    pub(super) position: Frame,
+    pub(super) previous: Button,
+    pub(super) earlier: Button,
+    pub(super) later: Button,
+    pub(super) done: Button,
+}
+
+impl Arrange {
+    pub(super) fn new(focus: &Rc<Focus>, send: app::Sender<Action>) -> Self {
+        let palette = theme::selected();
+        let mut panel = Flex::default().row();
+        panel.set_frame(fltk::enums::FrameType::FlatBox);
+        panel.set_color(theme::Role::Header.color());
+        panel.set_margins(4, 2, 4, 2);
+        panel.set_pad(4);
+        let mut position = Frame::default();
+        palette.style_frame(&mut position, theme::Role::Header, 12);
+        position.set_align(Align::Left | Align::Inside);
+        let mut previous = Button::default().with_label("Previous console");
+        let mut earlier = Button::default().with_label("Move earlier");
+        let mut later = Button::default().with_label("Move later");
+        let mut done = Button::default().with_label("Done arranging");
+        for (button, width) in [
+            (&mut previous, 128),
+            (&mut earlier, 116),
+            (&mut later, 116),
+            (&mut done, 122),
+        ] {
+            palette.style_button(button);
+            panel.fixed(button, width);
+        }
+        palette.style_primary_button(&mut done);
+        previous.set_tooltip("Control+Shift+Page Up");
+        earlier.set_tooltip("Control+Shift+[");
+        later.set_tooltip("Control+Shift+]");
+        done.set_tooltip("Escape or Control+Shift+F6");
+        Command::SelectOrder(Order::Earlier).bind(&mut previous, focus, send);
+        Command::Move(Order::Earlier).bind(&mut earlier, focus, send);
+        Command::Move(Order::Later).bind(&mut later, focus, send);
+        Command::ToggleArrange.bind(&mut done, focus, send);
+        for button in [&mut previous, &mut earlier, &mut later, &mut done] {
+            let focus = focus.clone();
+            button.handle(move |_, event| {
+                if event == Event::KeyDown && app::event_key() == Key::Escape {
+                    Command::ToggleArrange.queue(&focus, send, false);
+                    return true;
+                }
+                false
+            });
+        }
+        panel.end();
+        panel.hide();
+        Self {
+            panel,
+            position,
+            previous,
+            earlier,
+            later,
+            done,
+        }
+    }
+
+    pub(super) fn update(&mut self, position: Option<usize>, count: usize) {
+        let label = match position {
+            Some(index) => format!("Console {} of {count}", index + 1),
+            None => "No console selected".into(),
+        };
+        if self.position.label() != label {
+            self.position.set_label(&label);
+        }
+        for (button, enabled) in [
+            (&mut self.previous, count > 1),
+            (
+                &mut self.earlier,
+                position
+                    .and_then(|index| Order::Earlier.adjacent_index(index, count))
+                    .is_some(),
+            ),
+            (
+                &mut self.later,
+                position
+                    .and_then(|index| Order::Later.adjacent_index(index, count))
+                    .is_some(),
+            ),
+        ] {
+            if enabled && !button.active() {
+                button.activate();
+            } else if !enabled && button.active() {
+                if button.has_focus() {
+                    let _ = self.done.take_focus();
+                }
+                button.deactivate();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_arrangement_leaves_the_function_key_to_the_terminal() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        assert_eq!(Command::from_shortcut(Key::F6, chord, false, false), None);
+        assert_eq!(
+            Command::from_shortcut(Key::F6, chord, true, false),
+            Some(Command::ToggleArrange)
+        );
+    }
+
+    #[test]
+    fn exact_workspace_chords_preserve_plain_terminal_keys_and_other_modifiers() {
+        let control_shift = Shortcut::Ctrl | Shortcut::Shift;
+        assert_eq!(
+            Command::from_shortcut(Key::PageDown, control_shift, true, false),
+            Some(Command::SelectOrder(Order::Later))
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::End, control_shift, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('w'), control_shift, true, false),
+            Some(Command::Close)
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('w'), Shortcut::Ctrl, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('v'), Shortcut::Meta, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::Left, control_shift | Shortcut::Alt, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::PageUp, Shortcut::Shift, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('['), control_shift, true, false),
+            None
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('['), control_shift, true, true),
+            Some(Command::Move(Order::Earlier))
+        );
+    }
+}

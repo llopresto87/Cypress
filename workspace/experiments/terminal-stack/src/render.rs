@@ -1,0 +1,1420 @@
+//! Minimal Alacritty grid presentation for the technical experiment.
+//! This is not a complete terminal renderer.
+use alacritty_terminal::{
+    event::EventListener,
+    term::{
+        cell::{Cell, Flags},
+        color::Colors,
+        point_to_viewport, Term,
+    },
+    vte::ansi::{Color as TerminalColor, CursorShape, NamedColor, Rgb},
+};
+use fltk::{
+    draw,
+    enums::{Align, Color, Font},
+};
+
+fn palette_rgb(input: TerminalColor, colors: &Colors, palette: &crate::theme::Palette) -> Rgb {
+    let index = match input {
+        TerminalColor::Named(named) => Some(named as usize),
+        TerminalColor::Indexed(i) => Some(i as usize),
+        TerminalColor::Spec(_) => None,
+    };
+    if let Some(rgb) = index.and_then(|i| colors[i]) {
+        return rgb;
+    }
+    let rgb = match input {
+        TerminalColor::Spec(rgb) => (rgb.r, rgb.g, rgb.b),
+        TerminalColor::Named(NamedColor::Background) => palette.terminal_background,
+        TerminalColor::Named(NamedColor::Cursor) => palette.focus,
+        TerminalColor::Named(named) if (named as usize) < 16 => {
+            palette.terminal_ansi[named as usize]
+        }
+        TerminalColor::Named(_) => palette.terminal_text,
+        TerminalColor::Indexed(i) if i < 16 => palette.terminal_ansi[i as usize],
+        TerminalColor::Indexed(i) if i < 232 => {
+            let n = i - 16;
+            let channel = |x: u8| if x == 0 { 0 } else { 55 + x * 40 };
+            (channel(n / 36), channel((n / 6) % 6), channel(n % 6))
+        }
+        TerminalColor::Indexed(i) => {
+            let value = 8 + (i - 232) * 10;
+            (value, value, value)
+        }
+    };
+    Rgb {
+        r: rgb.0,
+        g: rgb.1,
+        b: rgb.2,
+    }
+}
+
+fn color(input: TerminalColor, colors: &Colors, palette: &crate::theme::Palette) -> Color {
+    let rgb = palette_rgb(input, colors, palette);
+    Color::from_rgb(rgb.r, rgb.g, rgb.b)
+}
+
+pub(crate) fn queried_color(
+    index: usize,
+    colors: &Colors,
+    palette: &crate::theme::Palette,
+) -> Option<Rgb> {
+    let input = match index {
+        0..=255 => TerminalColor::Indexed(index as u8),
+        index if index == NamedColor::Foreground as usize => {
+            TerminalColor::Named(NamedColor::Foreground)
+        }
+        index if index == NamedColor::Background as usize => {
+            TerminalColor::Named(NamedColor::Background)
+        }
+        index if index == NamedColor::Cursor as usize => TerminalColor::Named(NamedColor::Cursor),
+        _ => return None,
+    };
+    Some(palette_rgb(input, colors, palette))
+}
+
+pub(crate) fn foreground(
+    cell: &Cell,
+    selected: bool,
+    colors: &Colors,
+    palette: &crate::theme::Palette,
+) -> Color {
+    if selected {
+        return crate::theme::color(palette.selection_text);
+    }
+    let input = if cell.flags.contains(Flags::INVERSE) {
+        cell.bg
+    } else {
+        cell.fg
+    };
+    let fg = palette_rgb(input, colors, palette);
+    if !cell.flags.contains(Flags::DIM) {
+        return Color::from_rgb(fg.r, fg.g, fg.b);
+    }
+
+    // Bring the visible foreground one third toward its background. This
+    // reduces contrast in both themes and keeps even a one-step RGB
+    // difference distinct for the shared visibility checks.
+    let (r, g, b) = background(cell, false, colors, palette).to_rgb();
+    let mix = |fg, bg| ((2 * u16::from(fg) + u16::from(bg) + 1) / 3) as u8;
+    Color::from_rgb(mix(fg.r, r), mix(fg.g, g), mix(fg.b, b))
+}
+
+pub(crate) fn background(
+    cell: &Cell,
+    selected: bool,
+    colors: &Colors,
+    palette: &crate::theme::Palette,
+) -> Color {
+    if selected {
+        crate::theme::color(palette.selection_background)
+    } else if cell.flags.contains(Flags::INVERSE) {
+        color(cell.fg, colors, palette)
+    } else {
+        color(cell.bg, colors, palette)
+    }
+}
+
+fn block_cursor_text(cursor: Color, foreground: Color, background: Color) -> Color {
+    if foreground == background {
+        return cursor;
+    }
+    let luminance = |color: Color| {
+        let linear = |channel: u8| {
+            let channel = f64::from(channel) / 255.0;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (red, green, blue) = color.to_rgb();
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    };
+    let cursor = luminance(cursor) + 0.05;
+    let original = luminance(background) + 0.05;
+    if cursor.max(original) / cursor.min(original) >= 4.5 {
+        background
+    } else if cursor / 0.05 >= 1.05 / cursor {
+        Color::Black
+    } else {
+        Color::White
+    }
+}
+
+fn cursor_span(shape: CursorShape, flags: Flags) -> i32 {
+    if matches!(
+        shape,
+        CursorShape::Block | CursorShape::HollowBlock | CursorShape::Underline
+    ) && flags.contains(Flags::WIDE_CHAR)
+    {
+        2
+    } else {
+        1
+    }
+}
+
+const CURSOR_BLINK_PHASE: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[derive(Default)]
+pub(crate) struct CursorBlink {
+    phase: Option<BlinkPhase>,
+}
+
+struct BlinkPhase {
+    shape: CursorShape,
+    deadline: std::time::Instant,
+    visible: bool,
+}
+
+impl CursorBlink {
+    pub(crate) fn update<T: EventListener>(
+        &mut self,
+        now: std::time::Instant,
+        term: &Term<T>,
+        focused: bool,
+        viewport_pixels: (i32, i32),
+        text: crate::terminal_geometry::TextSize,
+    ) -> bool {
+        let previously_visible = self.visible();
+        if !focused || !term.cursor_style().blinking {
+            self.phase = None;
+            return !previously_visible;
+        }
+        let content = term.renderable_content();
+        let cursor = content.cursor;
+        let onscreen = point_to_viewport(content.display_offset, cursor.point).is_some_and(|p| {
+            (p.column.0 as i32) * text.cell_width() < viewport_pixels.0
+                && (p.line as i32) * text.cell_height() < viewport_pixels.1
+        });
+        if !onscreen || cursor.shape == CursorShape::Hidden {
+            self.phase = None;
+        } else {
+            match &mut self.phase {
+                Some(phase) if phase.shape == cursor.shape => {
+                    if now >= phase.deadline {
+                        phase.visible = !phase.visible;
+                        phase.deadline = now + CURSOR_BLINK_PHASE;
+                    }
+                }
+                _ => {
+                    self.phase = Some(BlinkPhase {
+                        shape: cursor.shape,
+                        deadline: now + CURSOR_BLINK_PHASE,
+                        visible: true,
+                    });
+                }
+            }
+        }
+        self.visible() != previously_visible
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        self.phase.as_ref().is_none_or(|phase| phase.visible)
+    }
+
+    pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
+        self.phase.as_ref().map(|phase| phase.deadline)
+    }
+}
+
+fn cell_font(flags: Flags) -> Font {
+    match (flags.contains(Flags::BOLD), flags.contains(Flags::ITALIC)) {
+        (false, false) => Font::Courier,
+        (true, false) => Font::CourierBold,
+        (false, true) => Font::CourierItalic,
+        (true, true) => Font::CourierBoldItalic,
+    }
+}
+
+fn draw_light_box_line(character: char, x: i32, y: i32, width: i32, height: i32) -> bool {
+    const LEFT: u8 = 1;
+    const RIGHT: u8 = 2;
+    const TOP: u8 = 4;
+    const BOTTOM: u8 = 8;
+    let edges = match character {
+        '─' => LEFT | RIGHT,
+        '│' => TOP | BOTTOM,
+        '┌' => RIGHT | BOTTOM,
+        '┐' => LEFT | BOTTOM,
+        '└' => RIGHT | TOP,
+        '┘' => LEFT | TOP,
+        '├' => TOP | RIGHT | BOTTOM,
+        '┤' => TOP | LEFT | BOTTOM,
+        '┬' => LEFT | RIGHT | BOTTOM,
+        '┴' => LEFT | RIGHT | TOP,
+        '┼' => LEFT | RIGHT | TOP | BOTTOM,
+        _ => return false,
+    };
+    let mid_x = width / 2;
+    let mid_y = height / 2;
+    if edges & (LEFT | RIGHT) != 0 {
+        let start = if edges & LEFT != 0 { 0 } else { mid_x };
+        let end = if edges & RIGHT != 0 { width } else { mid_x + 1 };
+        draw::draw_rectf(x + start, y + mid_y, end - start, 1);
+    }
+    if edges & (TOP | BOTTOM) != 0 {
+        let start = if edges & TOP != 0 { 0 } else { mid_y };
+        let end = if edges & BOTTOM != 0 {
+            height
+        } else {
+            mid_y + 1
+        };
+        draw::draw_rectf(x + mid_x, y + start, 1, end - start);
+    }
+    true
+}
+
+fn draw_underline(flags: Flags, origin: i32, x: i32, y: i32, width: i32) {
+    // All patterns share the grid origin so runs stay continuous from cell
+    // to cell, including wide glyphs. y is the ordinary underline baseline.
+    let left = x - origin;
+    if flags.contains(Flags::UNDERCURL) {
+        let wave = [0, 1, 2, 2, 1, 0];
+        for offset in 0..width {
+            let height = wave[((left + offset) % 6) as usize];
+            draw::draw_rectf(x + offset, y - 2 + height, 1, 1);
+        }
+    } else if flags.intersects(Flags::DOTTED_UNDERLINE | Flags::DASHED_UNDERLINE) {
+        let (period, ink) = if flags.contains(Flags::DOTTED_UNDERLINE) {
+            (3, 1)
+        } else {
+            (6, 4)
+        };
+        let right = left + width;
+        for start in (left - left % period..right).step_by(period as usize) {
+            let end = (start + ink).min(right);
+            let start = start.max(left);
+            if start < end {
+                draw::draw_rectf(origin + start, y, end - start, 1);
+            }
+        }
+    } else {
+        draw::draw_rectf(x, y, width, 1);
+        if flags.contains(Flags::DOUBLE_UNDERLINE) {
+            draw::draw_rectf(x, y - 2, width, 1);
+        }
+    }
+}
+
+/// The grid is traversed without copying scrollback. Drawing each occupied
+/// cell is intentionally simple; it still needs measurement and optimization.
+pub fn grid<T: EventListener>(
+    term: &Term<T>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    text: crate::terminal_geometry::TextSize,
+    selected: bool,
+) {
+    let cell_width = text.cell_width();
+    let cell_height = text.cell_height();
+    let palette = crate::theme::selected();
+    let content = term.renderable_content();
+    let cursor = content.cursor;
+    let cursor_color = color(
+        TerminalColor::Named(NamedColor::Cursor),
+        content.colors,
+        palette,
+    );
+    let cursor_rect = if selected && cursor.shape != CursorShape::Hidden {
+        point_to_viewport(content.display_offset, cursor.point).map(|point| {
+            let flags = term.grid()[cursor.point.line][cursor.point.column].flags;
+            let px = x + cursor.point.column.0 as i32 * cell_width;
+            let py = y + point.line as i32 * cell_height;
+            let cursor_width = cell_width * cursor_span(cursor.shape, flags);
+            (px, py, cursor_width)
+        })
+    } else {
+        None
+    };
+    let block_cursor = cursor_rect.is_some() && cursor.shape == CursorShape::Block;
+    draw::push_clip(x, y, width, height);
+    draw::set_font(Font::Courier, text.points());
+    // Paint backgrounds before glyphs, so the trailing cell of a wide glyph
+    // cannot erase the right half of the glyph when its background is colored.
+    let default_background = color(
+        TerminalColor::Named(NamedColor::Background),
+        content.colors,
+        palette,
+    );
+    // The PTY grid can be smaller than its pixel viewport during resize or
+    // because cell dimensions do not divide it evenly.
+    if default_background != crate::theme::color(palette.terminal_background) {
+        draw::set_draw_color(default_background);
+        draw::draw_rectf(x, y, width, height);
+    }
+    let mut run: Option<(i32, i32, i32, Color)> = None;
+    let paint_run = |(left, right, y, color)| {
+        draw::set_draw_color(color);
+        draw::draw_rectf(left, y, right - left, cell_height);
+    };
+    for cell in term.renderable_content().display_iter {
+        let Some(point) = point_to_viewport(content.display_offset, cell.point) else {
+            continue;
+        };
+        let row = point.line as i32;
+        let column = cell.point.column.0 as i32;
+        let px = x + column * cell_width;
+        let py = y + row * cell_height;
+        if px >= x + width || py >= y + height {
+            continue;
+        }
+        let in_selection = content.selection.as_ref().is_some_and(|selection| {
+            selection.contains_cell(&cell, content.cursor.point, CursorShape::Hidden)
+        });
+        let bg = background(&cell, in_selection, content.colors, palette);
+        if bg == default_background {
+            continue;
+        }
+        let right = px + cell_width;
+        if let Some((_, end, previous_y, previous_bg)) = run.as_mut() {
+            if *end == px && *previous_y == py && *previous_bg == bg {
+                *end = right;
+                continue;
+            }
+        }
+        if let Some(previous) = run.replace((px, right, py, bg)) {
+            paint_run(previous);
+        }
+    }
+    if let Some(run) = run {
+        paint_run(run);
+    }
+    if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| block_cursor) {
+        draw::set_draw_color(cursor_color);
+        draw::draw_rectf(px, py, cursor_width, cell_height);
+    }
+    let mut grapheme = String::new();
+    let mut font = Font::Courier;
+    for cell in content.display_iter {
+        let Some(point) = point_to_viewport(content.display_offset, cell.point) else {
+            continue;
+        };
+        let row = point.line as i32;
+        let column = cell.point.column.0 as i32;
+        let px = x + column * cell_width;
+        let py = y + row * cell_height;
+        if px >= x + width || py >= y + height {
+            continue;
+        }
+        if cell.c.is_control()
+            || cell.flags.intersects(
+                Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+        {
+            continue;
+        }
+        let decorated = cell
+            .flags
+            .intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
+        if cell.c == ' ' && !decorated {
+            continue;
+        }
+        let in_selection = content.selection.as_ref().is_some_and(|selection| {
+            selection.contains_cell(&cell, content.cursor.point, CursorShape::Hidden)
+        });
+        let mut fg = foreground(&cell, in_selection, content.colors, palette);
+        let bg = background(&cell, in_selection, content.colors, palette);
+        // Quartz can leave antialiasing pixels even when text and its
+        // backing rectangle use the same RGB value.
+        if fg == bg {
+            continue;
+        }
+        let on_block_cursor = block_cursor && cell.point == cursor.point;
+        if on_block_cursor {
+            fg = block_cursor_text(cursor_color, fg, bg);
+        }
+        let span = if cell.flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        let glyph_width = cell_width * span;
+        draw::set_draw_color(fg);
+        let box_line = matches!(cell.c, '─'..='┼')
+            && !cell
+                .flags
+                .intersects(Flags::BOLD | Flags::ITALIC | Flags::WIDE_CHAR)
+            && cell.zerowidth().is_none()
+            && draw_light_box_line(cell.c, px, py, glyph_width, cell_height);
+        if cell.c != ' ' && !box_line {
+            grapheme.clear();
+            grapheme.push(cell.c);
+            if let Some(extra) = cell.zerowidth() {
+                grapheme.extend(extra.iter());
+            }
+            let next_font = cell_font(cell.flags);
+            if next_font != font {
+                draw::set_font(next_font, text.points());
+                font = next_font;
+            }
+            draw::draw_text2(
+                &grapheme,
+                px,
+                py,
+                glyph_width,
+                cell_height,
+                Align::Left | Align::Inside | Align::Clip,
+            );
+        }
+        if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+            if let Some(underline) = cell.underline_color() {
+                if !in_selection && !on_block_cursor {
+                    draw::set_draw_color(color(underline, content.colors, palette));
+                }
+            }
+            draw_underline(cell.flags, x, px, py + cell_height - 2, glyph_width);
+        }
+        if cell.flags.contains(Flags::STRIKEOUT) {
+            draw::set_draw_color(fg);
+            draw::draw_rectf(px, py + cell_height / 2, glyph_width, 1);
+        }
+    }
+    if font != Font::Courier {
+        draw::set_font(Font::Courier, text.points());
+    }
+    if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| !block_cursor) {
+        draw::set_draw_color(cursor_color);
+        match cursor.shape {
+            CursorShape::Underline => draw::draw_line(
+                px,
+                py + cell_height - 2,
+                px + cursor_width - 1,
+                py + cell_height - 2,
+            ),
+            CursorShape::Beam => draw::draw_line(px, py, px, py + cell_height - 1),
+            CursorShape::HollowBlock => draw::draw_rect(px, py, cursor_width, cell_height),
+            CursorShape::Hidden | CursorShape::Block => {}
+        }
+    }
+    draw::pop_clip();
+}
+
+pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let columns = 22;
+    let rows = 4;
+    let width = columns * text.cell_width();
+    let height = rows * text.cell_height();
+    let capture = |style, accent| {
+        let size = crate::TermSize::new(columns as usize, rows as usize);
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &size,
+            crate::EventSink::default(),
+        );
+        let bytes = format!("P {style}Wje4 界 e{accent}\x1b[0m Q\r\nRegular after reset");
+        crate::session_processor().advance(&mut term, bytes.as_bytes());
+        let mut surface = draw::Offscreen::new(width, height)
+            .ok_or("Could not allocate offscreen terminal style fixture")?;
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(
+            crate::theme::selected().terminal_background,
+        ));
+        draw::draw_rectf(0, 0, width, height);
+        let advances = [
+            Font::Courier,
+            Font::CourierBold,
+            Font::CourierItalic,
+            Font::CourierBoldItalic,
+        ]
+        .map(|font| {
+            draw::set_font(font, text.points());
+            draw::width("M")
+        });
+        assert!(advances
+            .iter()
+            .all(|advance| (*advance - advances[0]).abs() < 0.1));
+        grid(&term, 0, 0, width, height, text, false);
+        surface.end();
+        let image = draw::capture_offscreen(&mut surface, width, height)?;
+        Ok::<_, Box<dyn std::error::Error>>(image.to_rgb_data())
+    };
+    let plain = capture("", "\u{301}")?;
+    let styles = ["\x1b[1m", "\x1b[3m", "\x1b[1;3m"];
+    let styled = [
+        capture(styles[0], "\u{301}")?,
+        capture(styles[1], "\u{301}")?,
+        capture(styles[2], "\u{301}")?,
+    ];
+    let pixel_width = width as usize;
+    let cell_width = text.cell_width() as usize;
+    let cell_height = text.cell_height() as usize;
+    let changed = styled.each_ref().map(|pixels| {
+        assert_eq!(pixels.len(), plain.len());
+        let mut changed = 0;
+        for (index, (left, right)) in pixels
+            .chunks_exact(3)
+            .zip(plain.chunks_exact(3))
+            .enumerate()
+        {
+            if left != right {
+                let column = index % pixel_width / cell_width;
+                let row = index / pixel_width / cell_height;
+                assert_eq!(row, 0, "plain row changed after SGR reset");
+                assert!((2..11).contains(&column), "styled glyph crossed its cells");
+                changed += 1;
+            }
+        }
+        let contains_ink = |columns: std::ops::Range<usize>| {
+            pixels.chunks_exact(3).enumerate().any(|(index, pixel)| {
+                index / pixel_width < cell_height
+                    && columns.contains(&(index % pixel_width / cell_width))
+                    && pixel != &plain[..3]
+            })
+        };
+        assert!(contains_ink(7..9), "wide glyph vanished");
+        assert!(contains_ink(10..11), "combined glyph vanished");
+        changed
+    });
+    assert!(
+        changed.iter().all(|count| *count > 0),
+        "ANSI styles must change their glyphs"
+    );
+    assert!(styled[0] != styled[1] && styled[1] != styled[2] && styled[0] != styled[2]);
+    for (style, pixels) in styles.into_iter().zip(&styled) {
+        let base_only = capture(style, "")?;
+        let mut mark_visible = false;
+        for (index, (left, right)) in pixels
+            .chunks_exact(3)
+            .zip(base_only.chunks_exact(3))
+            .enumerate()
+        {
+            if left != right {
+                assert_eq!(index / pixel_width / cell_height, 0);
+                assert_eq!(index % pixel_width / cell_width, 10);
+                mark_visible = true;
+            }
+        }
+        assert!(mark_visible, "styled zero-width accent was lost");
+    }
+    println!("Offscreen styled glyph differences (bold, italic, combined): {changed:?}");
+    offscreen_decoration_fixture()?;
+    offscreen_faint_fixture()?;
+    offscreen_underline_color_fixture()?;
+    offscreen_underline_pattern_fixture()?;
+    offscreen_equal_color_fixture()?;
+    offscreen_cursor_blink_fixture()?;
+    offscreen_background_runs_fixture()?;
+    offscreen_background_canvas_fixture()?;
+    offscreen_box_lines_fixture()?;
+    Ok(())
+}
+
+fn offscreen_decoration_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width() as usize;
+    let ch = text.cell_height() as usize;
+    let width = 12 * cw;
+    let height = 4 * ch;
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(12, 4),
+        crate::EventSink::default(),
+    );
+    let sequence = concat!(
+        " x\x1b[4m  界\x1b[0m x\r\n",
+        " x\x1b[4:2m  界\x1b[0m x\r\n",
+        " x\x1b[9m  界\x1b[0m x\r\n",
+        " x\x1b[8;4;9m  界\x1b[0m x",
+    );
+    crate::session_processor().advance(&mut term, sequence.as_bytes());
+    let mut surface = draw::Offscreen::new(width as i32, height as i32)
+        .ok_or("Could not allocate offscreen terminal decoration fixture")?;
+    surface.begin();
+    let bg = crate::theme::selected().terminal_background;
+    draw::set_draw_color(crate::theme::color(bg));
+    draw::draw_rectf(0, 0, width as i32, height as i32);
+    grid(&term, 0, 0, width as i32, height as i32, text, false);
+    surface.end();
+    let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+    let pixels = image.to_rgb_data();
+    let ink = |x: usize, y: usize| {
+        let start = 3 * (y * width + x);
+        pixels[start..start + 3] != pixels[..3]
+    };
+    let rules = (0..4)
+        .map(|row| {
+            (0..ch)
+                .filter(|&y| (2 * cw..6 * cw).all(|x| ink(x, row * ch + y)))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    println!("Offscreen ANSI decoration rule rows: {rules:?}");
+    assert_eq!(
+        rules,
+        [vec![ch - 2], vec![ch - 4, ch - 2], vec![ch / 2], vec![]]
+    );
+    for row in 0..4 {
+        assert!((0..ch).all(|y| !ink(6 * cw, row * ch + y)));
+    }
+    assert!((0..ch).all(|y| (2 * cw..6 * cw).all(|x| !ink(x, 3 * ch + y))));
+    Ok(())
+}
+
+fn offscreen_underline_pattern_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width() as usize;
+    let ch = text.cell_height() as usize;
+    let width = 8 * cw;
+    let height = 4 * ch;
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(8, 4),
+        crate::EventSink::default(),
+    );
+    let sequence = concat!(
+        " \x1b[4:3;58:2::240:30:110m  界\x1b[0m \r\n",
+        " \x1b[4:4;58:2::240:30:110m  界\x1b[0m \r\n",
+        " \x1b[4:5;58:2::240:30:110m  界\x1b[0m \r\n",
+        " \x1b[4:3;58:2::240:30:110;8m  界\x1b[0m ",
+    );
+    crate::session_processor().advance(&mut term, sequence.as_bytes());
+    let mut surface = draw::Offscreen::new(width as i32, height as i32)
+        .ok_or("Could not allocate offscreen terminal underline pattern fixture")?;
+    surface.begin();
+    draw::set_draw_color(crate::theme::color(
+        crate::theme::selected().terminal_background,
+    ));
+    draw::draw_rectf(0, 0, width as i32, height as i32);
+    grid(&term, 0, 0, width as i32, height as i32, text, false);
+    surface.end();
+    let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+    let pixels = image.to_rgb_data();
+    let ink = |x: usize, y: usize| {
+        let start = 3 * (y * width + x);
+        pixels[start..start + 3] == [240, 30, 110]
+    };
+    let counts = (0..4)
+        .map(|row| {
+            (0..ch)
+                .map(|y| (cw..5 * cw).filter(|&x| ink(x, row * ch + y)).count())
+                .filter(|&count| count > 0)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    println!("Offscreen colored underline pattern counts: {counts:?}");
+    for row in 0..4 {
+        for x in 0..width {
+            for y in 0..ch {
+                let pattern = match row {
+                    0 => y == ch - 4 + [0, 1, 2, 2, 1, 0][x % 6],
+                    1 => y == ch - 2 && x % 3 == 0,
+                    2 => y == ch - 2 && x % 6 < 4,
+                    _ => false,
+                };
+                assert_eq!(
+                    ink(x, row * ch + y),
+                    (cw..5 * cw).contains(&x) && pattern,
+                    "row {row}, x {x}, local y {y}",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn offscreen_underline_color_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width() as usize;
+    let ch = text.cell_height() as usize;
+    let width = 8 * cw;
+    let height = 4 * ch;
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(8, 4),
+        crate::EventSink::default(),
+    );
+    let sequence = concat!(
+        "\x1b[4;9;58:2::240:30:110mA 界\x1b[59m B\r\n",
+        "\x1b[58:2::240:30:110;8mA 界 B\r\n",
+        "\x1b[28;38:2::20:40:60;48:2::20:40:60mA 界 B\r\n",
+        "\x1b[0;4;58:5:4mA",
+    );
+    crate::session_processor().advance(&mut term, sequence.as_bytes());
+    let mut surface = draw::Offscreen::new(width as i32, height as i32)
+        .ok_or("Could not allocate offscreen terminal underline color fixture")?;
+    surface.begin();
+    let palette = crate::theme::selected();
+    draw::set_draw_color(crate::theme::color(palette.terminal_background));
+    draw::draw_rectf(0, 0, width as i32, height as i32);
+    grid(&term, 0, 0, width as i32, height as i32, text, false);
+    surface.end();
+    let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+    let pixels = image.to_rgb_data();
+    let rgb = |x: usize, y: usize| {
+        let start = 3 * (y * width + x);
+        &pixels[start..start + 3]
+    };
+    let custom = [240, 30, 110];
+    let (r, g, b) = palette.terminal_text;
+    let default = [r, g, b];
+    let (r, g, b) = palette.terminal_ansi[4];
+    let indexed = [r, g, b];
+    println!(
+        "Offscreen SGR 58, SGR 59 and indexed underline: {:?}, {:?}, {:?}",
+        rgb(cw, ch - 2),
+        rgb(4 * cw, ch - 2),
+        rgb(0, 4 * ch - 2)
+    );
+    assert!((0..4 * cw).all(|x| rgb(x, ch - 2) == custom));
+    assert!((4 * cw..6 * cw).all(|x| rgb(x, ch - 2) == default));
+    assert!((0..4 * cw).all(|x| rgb(x, ch / 2) != custom));
+    assert!((0..6 * cw).all(|x| (ch..2 * ch).all(|y| rgb(x, y) != custom)));
+    // Antialiasing can round same-color glyphs by a channel step. The
+    // decoration itself must match the painted background exactly.
+    let concealed_background = rgb(0, 2 * ch);
+    assert!((0..6 * cw).all(|x| rgb(x, 3 * ch - 2) == concealed_background));
+    assert!((0..cw).all(|x| rgb(x, 4 * ch - 2) == indexed));
+    Ok(())
+}
+
+fn offscreen_equal_color_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let width = 8 * text.cell_width();
+    let height = 4 * text.cell_height();
+    let capture = |glyphs, cursor| {
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(8, 4),
+            crate::EventSink::default(),
+        );
+        let sequence =
+            format!("\x1b[38:2::20:40:60;48:2::20:40:60m{glyphs}\r\n\x1b[7;1;3m{glyphs}\x1b[H");
+        crate::session_processor().advance(&mut term, sequence.as_bytes());
+        let mut surface = draw::Offscreen::new(width, height)
+            .ok_or("Could not allocate offscreen terminal concealment fixture")?;
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(
+            crate::theme::selected().terminal_background,
+        ));
+        draw::draw_rectf(0, 0, width, height);
+        grid(&term, 0, 0, width, height, text, cursor);
+        surface.end();
+        let image = draw::capture_offscreen(&mut surface, width, height)?;
+        Ok::<_, Box<dyn std::error::Error>>(image.to_rgb_data())
+    };
+    let mut differences = [0; 2];
+    for (index, cursor) in [false, true].into_iter().enumerate() {
+        let glyphs = capture("MW界e\u{301}", cursor)?;
+        let blanks = capture("     ", cursor)?;
+        differences[index] = glyphs
+            .chunks_exact(3)
+            .zip(blanks.chunks_exact(3))
+            .filter(|(glyph, blank)| glyph != blank)
+            .count();
+    }
+    println!("Offscreen equal-color glyph pixels (plain, block cursor): {differences:?}");
+    assert_eq!(differences, [0, 0]);
+    Ok(())
+}
+
+fn offscreen_cursor_blink_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+    use std::time::{Duration, Instant};
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let width = 8 * text.cell_width();
+    let height = 4 * text.cell_height();
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(8, 4),
+        crate::EventSink::default(),
+    );
+    let mut parser = crate::session_processor();
+    parser.advance(&mut term, b"visible text\r\n\x1b[5 q");
+    assert!(term.cursor_style().blinking);
+    assert_eq!(term.cursor_style().shape, CursorShape::Beam);
+    let capture = |blink: &mut CursorBlink, term: &Term<_>, time, focused| {
+        blink.update(time, term, focused, (width, height), text);
+        let mut surface = draw::Offscreen::new(width, height)
+            .ok_or("Could not allocate offscreen terminal cursor blink fixture")?;
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(
+            crate::theme::selected().terminal_background,
+        ));
+        draw::draw_rectf(0, 0, width, height);
+        grid(term, 0, 0, width, height, text, focused && blink.visible());
+        surface.end();
+        let image = draw::capture_offscreen(&mut surface, width, height)?;
+        Ok::<_, Box<dyn std::error::Error>>(image.to_rgb_data())
+    };
+    let mut blink = CursorBlink::default();
+    let start = Instant::now();
+    let unfocused = capture(&mut blink, &term, start, false)?;
+    assert_eq!(blink.deadline(), None);
+    let focused = capture(&mut blink, &term, start, true)?;
+    assert!(focused != unfocused, "beam should be visible");
+    let phase = start + Duration::from_millis(500);
+    assert_eq!(blink.deadline(), Some(phase));
+    let off = capture(&mut blink, &term, phase, true)?;
+    println!(
+        "Offscreen requested cursor blink reaches hidden phase: {}",
+        off == unfocused
+    );
+    assert!(off == unfocused, "blink should hide only the cursor");
+    assert!(capture(&mut blink, &term, phase + Duration::from_millis(500), true)? == focused);
+    assert!(capture(&mut blink, &term, phase, false)? == unfocused);
+    assert_eq!(blink.deadline(), None);
+    assert!(capture(&mut blink, &term, phase, true)? == focused);
+    blink.update(phase, &term, true, (0, height), text);
+    assert_eq!(blink.deadline(), None);
+    parser.advance(&mut term, b"\x1b[?25l");
+    assert!(capture(&mut blink, &term, phase, true)? == unfocused);
+    assert_eq!(blink.deadline(), None);
+    parser.advance(&mut term, b"\x1b[?25h\x1b[6 q");
+    assert!(!term.cursor_style().blinking);
+    assert!(capture(&mut blink, &term, phase + Duration::from_secs(30), true)? == focused);
+    assert_eq!(blink.deadline(), None);
+    Ok(())
+}
+
+fn offscreen_faint_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width() as usize;
+    let ch = text.cell_height() as usize;
+    let width = 8 * cw;
+    let height = 4 * ch;
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(8, 4),
+        crate::EventSink::default(),
+    );
+    let sequence = "MW界\r\n\x1b[2mMW界\r\n\x1b[22mMW界\r\n\x1b[2;8mMW界";
+    crate::session_processor().advance(&mut term, sequence.as_bytes());
+    let mut surface = draw::Offscreen::new(width as i32, height as i32)
+        .ok_or("Could not allocate offscreen terminal faint fixture")?;
+    surface.begin();
+    let bg = crate::theme::selected().terminal_background;
+    draw::set_draw_color(crate::theme::color(bg));
+    draw::draw_rectf(0, 0, width as i32, height as i32);
+    grid(&term, 0, 0, width as i32, height as i32, text, false);
+    surface.end();
+    let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+    let pixels = image.to_rgb_data();
+    let row_bytes = 3 * width * ch;
+    let rows = pixels.chunks_exact(row_bytes).collect::<Vec<_>>();
+    assert_eq!(rows[0], rows[2], "literal text changed after SGR 22");
+    let bg: [u8; 3] = pixels[..3].try_into()?;
+    let contrast = |row: &[u8]| {
+        row.chunks_exact(3)
+            .map(|px| {
+                (0..3)
+                    .map(|i| usize::from(px[i].abs_diff(bg[i])))
+                    .sum::<usize>()
+            })
+            .sum::<usize>()
+    };
+    let plain = contrast(rows[0]);
+    let faint = contrast(rows[1]);
+    println!("Offscreen glyph contrast (plain, faint): {plain}, {faint}");
+    assert!(
+        faint > 0 && faint < plain,
+        "faint text retains lower contrast"
+    );
+    assert_eq!(
+        contrast(rows[3]),
+        0,
+        "concealed faint text must remain hidden"
+    );
+    let palette = crate::theme::selected();
+    let colors = term.colors();
+    let explicit = |r, g, b| TerminalColor::Spec(Rgb { r, g, b });
+    let mut cell = Cell::default();
+    cell.flags = Flags::DIM | Flags::INVERSE;
+    cell.fg = explicit(100, 50, 0);
+    cell.bg = explicit(103, 53, 3);
+    assert_eq!(
+        background(&cell, false, colors, palette).to_rgb(),
+        (100, 50, 0)
+    );
+    assert_eq!(
+        foreground(&cell, false, colors, palette).to_rgb(),
+        (102, 52, 2)
+    );
+    assert_eq!(
+        foreground(&cell, true, colors, palette),
+        crate::theme::color(palette.selection_text)
+    );
+    cell.bg = explicit(101, 51, 1);
+    assert_eq!(
+        foreground(&cell, false, colors, palette).to_rgb(),
+        (101, 51, 1)
+    );
+    cell.bg = cell.fg;
+    assert_eq!(
+        foreground(&cell, false, colors, palette),
+        background(&cell, false, colors, palette)
+    );
+    Ok(())
+}
+
+fn offscreen_box_lines_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    for points in [12, 14, 16, 18, 20] {
+        let text = crate::terminal_geometry::TextSize::from_points(points).unwrap();
+        let cw = text.cell_width() as usize;
+        let ch = text.cell_height() as usize;
+        let width = 8 * cw;
+        let height = 6 * ch;
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(8, 6),
+            crate::EventSink::default(),
+        );
+        let sequence = "┌─┬─┐\r\n│ │ │\r\n├─┼─┤\r\n│ │ │\r\n└─┴─┘";
+        crate::session_processor().advance(&mut term, sequence.as_bytes());
+        let mut surface = draw::Offscreen::new(width as i32, height as i32)
+            .ok_or("Could not allocate offscreen terminal box-line fixture")?;
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(
+            crate::theme::selected().terminal_background,
+        ));
+        draw::draw_rectf(0, 0, width as i32, height as i32);
+        grid(&term, 0, 0, width as i32, height as i32, text, false);
+        surface.end();
+        let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+        let pixels = image.to_rgb_data();
+        let ink = |x: usize, y: usize| {
+            let start = 3 * (y * width + x);
+            pixels[start..start + 3] != pixels[..3]
+        };
+        let horizontal = [0, 2, 4].map(|row| {
+            (row * ch..(row + 1) * ch)
+                .map(|y| (cw..4 * cw).filter(|&x| !ink(x, y)).count())
+                .min()
+                .unwrap()
+        });
+        let vertical = [0, 2, 4].map(|column| {
+            (column * cw..(column + 1) * cw)
+                .map(|x| (ch..4 * ch).filter(|&y| !ink(x, y)).count())
+                .min()
+                .unwrap()
+        });
+        println!("Offscreen box-line internal seams at {points}pt (horizontal, vertical): {horizontal:?}, {vertical:?}");
+        assert_eq!(horizontal, [0; 3]);
+        assert_eq!(vertical, [0; 3]);
+        for y in 0..height {
+            for x in 0..width {
+                let horizontal = [0, 2, 4].contains(&(y / ch))
+                    && y % ch == ch / 2
+                    && (cw / 2..=4 * cw + cw / 2).contains(&x);
+                let vertical = [0, 2, 4].contains(&(x / cw))
+                    && x % cw == cw / 2
+                    && (ch / 2..=4 * ch + ch / 2).contains(&y);
+                assert_eq!(ink(x, y), horizontal || vertical, "box line x {x}, y {y}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn offscreen_background_canvas_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width();
+    let ch = text.cell_height();
+    let width = 8 * cw + 7;
+    let height = 4 * ch + 7;
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(8, 4),
+        crate::EventSink::default(),
+    );
+    let palette = crate::theme::selected();
+    let (r, g, b) = palette.terminal_background;
+    let theme = [r, g, b];
+    let mut parser = crate::session_processor();
+    parser.advance(
+        &mut term,
+        format!("\x1b]11;#204060\x07\x1b[48:2::{r}:{g}:{b}m \x1b[0m").as_bytes(),
+    );
+    let capture = |term: &Term<_>| {
+        let mut surface = draw::Offscreen::new(width + 4, height + 4)
+            .ok_or("Could not allocate offscreen terminal canvas fixture")?;
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(palette.terminal_background));
+        draw::draw_rectf(0, 0, width + 4, height + 4);
+        grid(term, 2, 2, width, height, text, false);
+        surface.end();
+        let image = draw::capture_offscreen(&mut surface, width + 4, height + 4)?;
+        let pixels = image.to_rgb_data();
+        Ok::<_, Box<dyn std::error::Error>>(
+            [
+                (2, 2),
+                (cw + 2, 2),
+                (width + 1, height + 1),
+                (width + 2, height + 2),
+            ]
+            .map(|(x, y)| {
+                let start = 3 * (y * (width + 4) + x) as usize;
+                [pixels[start], pixels[start + 1], pixels[start + 2]]
+            }),
+        )
+    };
+    let override_color = [32, 64, 96];
+    let during = capture(&term)?;
+    println!("Offscreen OSC 11 canvas pixels (cell override, grid, gutter, outside): {during:?}");
+    assert_eq!(during, [theme, override_color, override_color, theme]);
+    parser.advance(&mut term, b"\x1b]111\x07");
+    assert_eq!(capture(&term)?, [theme; 4]);
+    Ok(())
+}
+
+fn offscreen_background_runs_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use alacritty_terminal::{
+        index::{Column, Line, Point, Side},
+        selection::{Selection, SelectionType},
+    };
+    use fltk::prelude::ImageExt;
+    use std::{
+        hash::{DefaultHasher, Hash, Hasher},
+        time::Instant,
+    };
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let size = crate::TermSize::new(72, 22);
+    let cw = text.cell_width();
+    let ch = text.cell_height();
+    let width = 72 * cw + 6;
+    let height = 22 * ch + 6;
+    let mut samples = Vec::new();
+    for mode in ["plain", "panels", "alternating"] {
+        let mut panes = (0..4)
+            .map(|pane| {
+                let mut term = Term::new(
+                    alacritty_terminal::term::Config::default(),
+                    &size,
+                    crate::EventSink::default(),
+                );
+                let mut stream = String::new();
+                if mode == "panels" && pane == 0 {
+                    stream.push_str("\x1b]11;#1f355a\x07");
+                }
+                for row in 0..22 {
+                    match mode {
+                        "plain" => stream.push_str(" Plain prompt · 界 e\u{301} "),
+                        "panels" => {
+                            stream.push_str("\x1b[48:2::100:20:30m M界e\u{301} ");
+                            stream.push_str(&" ".repeat(24));
+                            stream.push_str("\x1b[0m default ");
+                            stream.push_str("\x1b[7;34m inverse ");
+                            stream.push_str(&" ".repeat(14));
+                            stream.push_str("\x1b[0m");
+                        }
+                        _ => {
+                            for i in 0..35 {
+                                stream.push_str(if (i + row) % 2 == 0 {
+                                    "\x1b[44m \x1b[0m "
+                                } else {
+                                    "\x1b[0m \x1b[44m "
+                                });
+                            }
+                            stream.push_str("\x1b[0m");
+                        }
+                    }
+                    if row < 21 {
+                        stream.push_str("\r\n");
+                    }
+                }
+                stream.push_str("\x1b[2;4H");
+                crate::session_processor().advance(&mut term, stream.as_bytes());
+                if pane == 1 || pane == 3 {
+                    let mut selection = Selection::new(
+                        SelectionType::Simple,
+                        Point::new(Line(1), Column(3)),
+                        Side::Left,
+                    );
+                    selection.update(Point::new(Line(2), Column(13)), Side::Right);
+                    term.selection = Some(selection);
+                }
+                let surface = draw::Offscreen::new(width, height)
+                    .ok_or("Could not allocate offscreen terminal paint fixture")?;
+                Ok::<_, Box<dyn std::error::Error>>((term, surface))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let paint = |index, term: &Term<_>, surface: &draw::Offscreen| {
+            surface.begin();
+            draw::set_draw_color(crate::theme::color(
+                crate::theme::selected().terminal_background,
+            ));
+            draw::draw_rectf(0, 0, width, height);
+            grid(
+                term,
+                3,
+                3,
+                width - 6 - index * 2,
+                height - 6 - index * 2,
+                text,
+                index == 1,
+            );
+            surface.end();
+        };
+        let mut fingerprint = DefaultHasher::new();
+        for (index, (term, surface)) in panes.iter_mut().enumerate() {
+            paint(index as i32, term, surface);
+            draw::capture_offscreen(surface, width, height)?
+                .to_rgb_data()
+                .hash(&mut fingerprint);
+        }
+        let mut timings = Vec::new();
+        for _ in 0..5 {
+            let now = Instant::now();
+            for _ in 0..8 {
+                for (index, (term, surface)) in panes.iter().enumerate() {
+                    paint(index as i32, term, surface);
+                }
+            }
+            timings.push(now.elapsed());
+        }
+        timings.sort_unstable();
+        samples.push((mode, fingerprint.finish(), timings[2]));
+    }
+    println!(
+        "Offscreen terminal background paint (case, fingerprint, median of 32 paints): {samples:?}"
+    );
+    Ok(())
+}
+
+pub(crate) fn sync_paint_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::{terminal_geometry, Session};
+    use fltk::prelude::ImageExt;
+    use std::{sync::mpsc, time::Instant};
+
+    let text = terminal_geometry::TextSize::DEFAULT;
+    let size = terminal_geometry::TerminalSize::new(36, 12);
+    let width = i32::from(size.cols) * text.cell_width();
+    let height = i32::from(size.rows) * text.cell_height();
+    let frame = |line: &str| format!("\x1b[H{}", line.repeat(11));
+    let initial = frame("\x1b[1;34mInitial frame 界 e\u{301} 1234\x1b[0m\r\n");
+    let update = frame("\x1b[7;4mNew frame 界 e\u{301} 5678\x1b[0m\r\n");
+    let draw_frame = |surface: &draw::Offscreen, session: &Session| {
+        surface.begin();
+        draw::set_draw_color(crate::theme::color(
+            crate::theme::selected().terminal_background,
+        ));
+        draw::draw_rectf(0, 0, width, height);
+        grid(&session.term, 0, 0, width, height, text, true);
+        surface.end();
+    };
+
+    let run = |draw_all| -> Result<_, Box<dyn std::error::Error>> {
+        let panes = (0..4)
+            .map(|_| {
+                let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
+                command.arg("15");
+                let mut session =
+                    Session::open_command_in(command, &std::env::temp_dir(), true, size)?;
+                let (send, output) = mpsc::sync_channel(1);
+                session.output = Some(output);
+                let surface = draw::Offscreen::new(width, height)
+                    .ok_or("Could not allocate offscreen terminal fixture")?;
+                Ok::<_, Box<dyn std::error::Error>>((session, send, surface))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut panes = panes;
+        let started = Instant::now();
+        let mut paints = 0;
+        for i in 0..26 {
+            let bytes = match i {
+                0 => format!("{initial}\x1b[?2026h"),
+                25 => "\x1b[?2026l".into(),
+                _ => format!("\x1b[?2026h{update}"),
+            };
+            for (session, send, surface) in &mut panes {
+                send.send(bytes.as_bytes().to_vec())?;
+                let changed = session.receive_at(started);
+                if draw_all || changed {
+                    draw_frame(surface, session);
+                    paints += 1;
+                }
+            }
+        }
+        let elapsed = started.elapsed();
+        for (session, _, _) in &panes {
+            assert!(session.rows().join("").contains("New frame"));
+        }
+        let images = panes
+            .iter_mut()
+            .map(|(_, _, surface)| {
+                draw::capture_offscreen(surface, width, height).map(|image| image.to_rgb_data())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((paints, elapsed, images))
+    };
+    let (control, control_time, control_images) = run(true)?;
+    let (candidate, candidate_time, candidate_images) = run(false)?;
+    assert_eq!((control, candidate), (104, 8));
+    assert!(
+        control_images == candidate_images,
+        "final grid pixels changed"
+    );
+    println!(
+        "Four offscreen terminals: full repaint {control} paints in {control_time:?}; by output changes {candidate} paints in {candidate_time:?}"
+    );
+
+    let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
+    command.arg("15");
+    let mut session = Session::open_command(command)?;
+    let (send, output) = mpsc::sync_channel(1);
+    session.output = Some(output);
+    let before_timeout = Instant::now();
+    send.send(b"\x1b[?2026h".to_vec())?;
+    assert!(session.receive_at(before_timeout));
+    let revision = session.terminal_revision;
+    send.send(b"BUFFERED".to_vec())?;
+    assert!(!session.receive_at(before_timeout));
+    assert_ne!(session.terminal_revision, revision);
+    assert!(!session.rows().join("").contains("BUFFERED"));
+
+    send.send(b"\x1b[?2026lVISIBLE\x1b[?2026hLATER".to_vec())?;
+    assert!(
+        session.receive_at(before_timeout),
+        "end and restart must repaint"
+    );
+    assert!(session.rows().join("").contains("BUFFEREDVISIBLE"));
+    assert!(!session.rows().join("").contains("LATER"));
+    let timeout = session.parser.sync_timeout().sync_timeout().unwrap();
+    assert!(session.receive_at(timeout), "timeout replay must repaint");
+    assert!(session.rows().join("").contains("BUFFEREDVISIBLELATER"));
+
+    send.send(b"\r\n\x1b[?2026hOVERFLOW_REPLAY".to_vec())?;
+    assert!(session.receive_at(before_timeout));
+    assert!(!session.rows().join("").contains("OVERFLOW_REPLAY"));
+    // Force VTE's pinned 2 MiB synchronization overflow in a single fixture
+    // receive. Production PTY reads remain 8 KiB.
+    send.send(vec![b'\r'; 2 * 1024 * 1024])?;
+    assert!(
+        session.receive_at(before_timeout),
+        "forced synchronization overflow must repaint"
+    );
+    assert!(session.rows().join("").contains("OVERFLOW_REPLAY"));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::{
+        event::VoidListener,
+        term::{test::TermSize, Config},
+        vte::ansi::{Processor, Rgb},
+    };
+
+    #[test]
+    fn cursor_shapes_cover_wide_cells_except_the_beam() {
+        for shape in [
+            CursorShape::Block,
+            CursorShape::HollowBlock,
+            CursorShape::Underline,
+        ] {
+            assert_eq!(cursor_span(shape, Flags::empty()), 1);
+            assert_eq!(cursor_span(shape, Flags::WIDE_CHAR), 2);
+        }
+        assert_eq!(cursor_span(CursorShape::Beam, Flags::WIDE_CHAR), 1);
+    }
+
+    #[test]
+    fn block_cursor_preserves_concealment_and_uses_contrasting_text() {
+        let dark = Color::from_rgb(12, 12, 12);
+        let light = Color::from_rgb(245, 245, 245);
+        let near_light = Color::from_rgb(238, 238, 238);
+        assert_eq!(block_cursor_text(light, dark, dark), light);
+        assert_eq!(block_cursor_text(light, light, dark), dark);
+        assert_eq!(block_cursor_text(light, dark, near_light), Color::Black);
+        let green = Color::from_rgb(0, 216, 0);
+        let dim_green = Color::from_rgb(0, 96, 0);
+        assert_eq!(block_cursor_text(green, dark, Color::White), Color::Black);
+        assert_eq!(block_cursor_text(green, dark, dark), green);
+        assert_eq!(
+            block_cursor_text(dim_green, light, Color::Black),
+            Color::White
+        );
+    }
+
+    #[test]
+    fn osc_cursor_color_and_reset_follow_terminal_palette() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let cursor = TerminalColor::Named(NamedColor::Cursor);
+
+        parser.advance(&mut term, b"\x1b]12;#123456\x07");
+        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+            assert_eq!(
+                color(cursor, term.colors(), palette),
+                Color::from_rgb(18, 52, 86)
+            );
+        }
+        parser.advance(&mut term, b"\x1b]112\x07");
+        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+            assert_eq!(
+                color(cursor, term.colors(), palette),
+                crate::theme::color(palette.focus)
+            );
+        }
+    }
+
+    #[test]
+    fn palette_changes_defaults_without_overriding_terminal_colors() {
+        let mut overrides = Colors::default();
+        let background = TerminalColor::Named(NamedColor::Background);
+        for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+            assert_eq!(
+                color(background, &overrides, palette),
+                crate::theme::color(palette.terminal_background)
+            );
+            assert_eq!(
+                color(TerminalColor::Indexed(202), &overrides, palette),
+                Color::from_rgb(255, 95, 0)
+            );
+            assert_eq!(
+                color(
+                    TerminalColor::Spec(Rgb {
+                        r: 12,
+                        g: 34,
+                        b: 56
+                    }),
+                    &overrides,
+                    palette
+                ),
+                Color::from_rgb(12, 34, 56)
+            );
+        }
+
+        let override_rgb = Rgb {
+            r: 78,
+            g: 90,
+            b: 123,
+        };
+        overrides[NamedColor::Background] = Some(override_rgb);
+        overrides[NamedColor::Cursor] = Some(override_rgb);
+        overrides[NamedColor::Red] = Some(override_rgb);
+        for input in [
+            background,
+            TerminalColor::Named(NamedColor::Cursor),
+            TerminalColor::Named(NamedColor::Red),
+            TerminalColor::Indexed(1),
+        ] {
+            assert_eq!(
+                color(input, &overrides, &crate::theme::LIGHT),
+                Color::from_rgb(78, 90, 123)
+            );
+        }
+    }
+}

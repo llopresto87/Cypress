@@ -1,0 +1,32 @@
+[package]
+name = "cypress-workspace"
+version = "0.1.0-alpha.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+fltk = "=1.5.23"
+fltk-accesskit = "=0.2.1"
+accesskit = "=0.21.1"
+alacritty_terminal = { version = "=0.25.1", default-features = false }
+libc = "=0.2.191"
+portable-pty = "=0.9.0"
+unicode-width = "=0.2.3"
+rustix = { version = "=1.1.6", features = ["event", "fs", "process"] }
+serde_json = "1.0"
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+flate2 = { version = "=1.1.11", optional = true }
+png = { version = "=0.17.16", optional = true }
+pulldown-cmark = { version = "=0.13.6", default-features = false, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos = "=0.22.2"
+objc2 = "=0.5.3"
+objc2-app-kit = { version = "=0.2.2", features = ["NSAppearance", "NSPasteboard", "NSWindow"] }
+
+[features]
+default = ["plant-link-check"]
+plant-link-check = ["dep:pulldown-cmark", "dep:png", "dep:flate2", "dep:serde"]
+
+[patch.crates-io]
+vte = { path = "vendor/vte" }

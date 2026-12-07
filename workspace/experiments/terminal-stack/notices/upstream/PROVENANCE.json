@@ -1,0 +1,353 @@
+{
+  "crates": {
+    "accesskit-0.21.1": {
+      "crate_sha256": "cf203f9d3bd8f29f98833d1fbef628df18f759248a547e7e01cfbf63cda36a99",
+      "declared_license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "commit": "0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09",
+          "file": "texts/accesskit/LICENSE-MIT",
+          "git_blob_sha1": "31aa79387f27e730e33d871925e152e35e428031",
+          "name": "LICENSE-MIT",
+          "purpose": "license-text",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT"
+        },
+        {
+          "commit": "0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09",
+          "file": "texts/accesskit/LICENSE-APACHE",
+          "git_blob_sha1": "1b5ec8b78e237b5c3b3d812a7c0a6589d0f7161d",
+          "name": "LICENSE-APACHE",
+          "purpose": "license-text",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "upstream_path": "LICENSE-APACHE"
+        },
+        {
+          "commit": "0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09",
+          "file": "texts/accesskit/LICENSE.chromium",
+          "git_blob_sha1": "a32e00ce6be3620adca152e53734f7de8fda38cf",
+          "name": "LICENSE.chromium",
+          "purpose": "license-text",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308",
+          "upstream_path": "LICENSE.chromium"
+        },
+        {
+          "commit": "0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09",
+          "file": "texts/accesskit/AUTHORS",
+          "git_blob_sha1": "432f1b7bb779a9082fd10a4ef1e4f29c44b512c3",
+          "name": "AUTHORS",
+          "purpose": "attribution",
+          "sha256": "3bab8c36f6a85657504aaefb37c7ff34e29b8c917290f3d28a1f0920c992e502",
+          "upstream_path": "AUTHORS"
+        }
+      ],
+      "manifest_git_blob_sha1": "96941c351c954bd8a67de82fe912b3c377620502",
+      "path_in_vcs": "common",
+      "release_commit": "0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09",
+      "repository": "https://github.com/AccessKit/accesskit",
+      "source_attribution": [
+        {
+          "note": "Derived from kurbo. Copyright 2018 The kurbo Authors. The archived source retains its MIT/Apache-2.0 notice.",
+          "path": "src/geometry.rs"
+        }
+      ]
+    },
+    "accesskit_consumer-0.31.0": {
+      "crate_sha256": "db81010a6895d8707f9072e6ce98070579b43b717193d2614014abd5cb17dd43",
+      "declared_license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE-MIT",
+          "git_blob_sha1": "31aa79387f27e730e33d871925e152e35e428031",
+          "name": "LICENSE-MIT",
+          "purpose": "license-text",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE-APACHE",
+          "git_blob_sha1": "1b5ec8b78e237b5c3b3d812a7c0a6589d0f7161d",
+          "name": "LICENSE-APACHE",
+          "purpose": "license-text",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "upstream_path": "LICENSE-APACHE"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE.chromium",
+          "git_blob_sha1": "a32e00ce6be3620adca152e53734f7de8fda38cf",
+          "name": "LICENSE.chromium",
+          "purpose": "license-text",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308",
+          "upstream_path": "LICENSE.chromium"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/AUTHORS",
+          "git_blob_sha1": "432f1b7bb779a9082fd10a4ef1e4f29c44b512c3",
+          "name": "AUTHORS",
+          "purpose": "attribution",
+          "sha256": "3bab8c36f6a85657504aaefb37c7ff34e29b8c917290f3d28a1f0920c992e502",
+          "upstream_path": "AUTHORS"
+        }
+      ],
+      "manifest_git_blob_sha1": "6a3a9b15701a769671f49a0675d8b46aa1a917a5",
+      "path_in_vcs": "consumer",
+      "release_commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+      "repository": "https://github.com/AccessKit/accesskit"
+    },
+    "accesskit_macos-0.22.2": {
+      "crate_sha256": "a0089e5c0ac0ca281e13ea374773898d9354cc28d15af9f0f7394d44a495b575",
+      "declared_license": "MIT OR Apache-2.0",
+      "files": [
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE-MIT",
+          "git_blob_sha1": "31aa79387f27e730e33d871925e152e35e428031",
+          "name": "LICENSE-MIT",
+          "purpose": "license-text",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE-APACHE",
+          "git_blob_sha1": "1b5ec8b78e237b5c3b3d812a7c0a6589d0f7161d",
+          "name": "LICENSE-APACHE",
+          "purpose": "license-text",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "upstream_path": "LICENSE-APACHE"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/LICENSE.chromium",
+          "git_blob_sha1": "a32e00ce6be3620adca152e53734f7de8fda38cf",
+          "name": "LICENSE.chromium",
+          "purpose": "license-text",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308",
+          "upstream_path": "LICENSE.chromium"
+        },
+        {
+          "commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+          "file": "texts/accesskit/AUTHORS",
+          "git_blob_sha1": "432f1b7bb779a9082fd10a4ef1e4f29c44b512c3",
+          "name": "AUTHORS",
+          "purpose": "attribution",
+          "sha256": "3bab8c36f6a85657504aaefb37c7ff34e29b8c917290f3d28a1f0920c992e502",
+          "upstream_path": "AUTHORS"
+        }
+      ],
+      "manifest_git_blob_sha1": "4e6f0bf6849833e3ed2f758b0f1511a49f569b59",
+      "path_in_vcs": "platforms/macos",
+      "release_commit": "5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3",
+      "repository": "https://github.com/AccessKit/accesskit"
+    },
+    "block2-0.5.1": {
+      "crate_sha256": "2c132eebf10f5cad5289222520a4a058514204aed6d791f1cf4fe8088b82d15f",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "f37b8febd9e680ff1cbe070397d8cf066d6ec68a",
+      "path_in_vcs": "crates/block2",
+      "release_commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc-sys-0.3.5": {
+      "crate_sha256": "cdb91bdd390c7ce1a8607f35f3ca7151b65afc0ff5ff3b34fa350f7d7c7e4310",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "6c276c8e405a57069e11c0e235ae7d74109f7110",
+      "path_in_vcs": "crates/objc-sys",
+      "release_commit": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-0.5.3": {
+      "crate_sha256": "19d5490aaf8f1d7cf7688dfa9b0ce07900e168852c45cd2c03f534dfd27cfd0b",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "5237cbf081d04ef75a1f6a207b4018e7c1ae7438",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "075dc5c9582a4268e2c6818297f1de07b41b3011",
+      "path_in_vcs": "crates/objc2",
+      "release_commit": "5237cbf081d04ef75a1f6a207b4018e7c1ae7438",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-app-kit-0.2.2": {
+      "crate_sha256": "e4e89ad9e3d7d297152b17d39ed92cd50ca8063a89a9fa569046d41568891eff",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "13a8093a72a3bf8674b6dfc3a3dd4d649e6f528d",
+      "path_in_vcs": "framework-crates/objc2-app-kit",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-core-data-0.2.2": {
+      "crate_sha256": "617fbf49e071c178c0b24c080767db52958f716d9eabdf0890523aeae54773ef",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "03337329e977867c8603cbffde45ce2c546c4d61",
+      "path_in_vcs": "framework-crates/objc2-core-data",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-core-image-0.2.2": {
+      "crate_sha256": "55260963a527c99f1819c4f8e3b47fe04f9650694ef348ffd2227e8196d34c80",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "946d1cdf4551287bbe6d883c367bbd6008da9606",
+      "path_in_vcs": "framework-crates/objc2-core-image",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-encode-4.1.0": {
+      "crate_sha256": "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+          "file": "texts/objc2/LICENSE.md",
+          "git_blob_sha1": "540ae4c81adb5f64a9f61e222b688880da24300e",
+          "name": "LICENSE.md",
+          "purpose": "upstream-license-statement",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+          "upstream_path": "LICENSE.md"
+        },
+        {
+          "commit": "757cd841d0293341dbefd9b99d7548dec244ffde",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE-MIT-historical.txt",
+          "purpose": "retained-license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "license_history": {
+        "note": "The exact revision designates objc2-encode MIT in LICENSE.md. The retained MIT text is the last LICENSE.txt before that upstream clarification; the preceding manifest also declares MIT.",
+        "notice_parent": "757cd841d0293341dbefd9b99d7548dec244ffde",
+        "statement_transition": "cfb199226661ec6e4939fcd7cd7531b3c5453076"
+      },
+      "manifest_git_blob_sha1": "23b775fc8c647005b853e1aa48c5452d776a2cde",
+      "path_in_vcs": "crates/objc2-encode",
+      "release_commit": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-foundation-0.2.2": {
+      "crate_sha256": "0ee638a5da3799329310ad4cfa62fbf045d5f56e3ef5ba4149e7452dcf89d5a8",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "b67c0ca67f4efb3d3e094cdab42a9632a4c18438",
+      "path_in_vcs": "framework-crates/objc2-foundation",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-metal-0.2.2": {
+      "crate_sha256": "dd0cba1276f6023976a406a14ffa85e1fdd19df6b0f737b063b95f6c8c7aadd6",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "ae58d092be07fb06a02d86c040e8d68b77e36947",
+      "path_in_vcs": "framework-crates/objc2-metal",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    },
+    "objc2-quartz-core-0.2.2": {
+      "crate_sha256": "e42bee7bff906b14b167da2bac5efe6b6a07e6f7c0a21a7308d40c960242dc7a",
+      "declared_license": "MIT",
+      "files": [
+        {
+          "commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "file": "texts/objc2/LICENSE.txt",
+          "git_blob_sha1": "e9ab3babc0d8602b83dccde8a462f8f3dc1e52ad",
+          "name": "LICENSE.txt",
+          "purpose": "license-text",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+          "upstream_path": "LICENSE.txt"
+        }
+      ],
+      "manifest_git_blob_sha1": "e5374dca9c2059ab7db2d2d7ba87d2da2cefe0cc",
+      "path_in_vcs": "framework-crates/objc2-quartz-core",
+      "release_commit": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+      "repository": "https://github.com/madsmtm/objc2"
+    }
+  },
+  "version": 1
+}

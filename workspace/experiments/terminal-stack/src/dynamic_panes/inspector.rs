@@ -1,0 +1,4506 @@
+//! Synthetic project navigation in the native layout trial.
+#[cfg(feature = "plant-link-check")]
+mod authored_plan_rows;
+mod catalog;
+#[cfg(feature = "plant-link-check")]
+mod catalog_worker;
+#[cfg(feature = "plant-link-check")]
+mod contract_mappings;
+#[cfg(feature = "plant-link-check")]
+mod decision_refs;
+mod document_pages;
+#[cfg(feature = "plant-link-check")]
+mod document_structure;
+#[cfg(feature = "plant-link-check")]
+mod evidence_records;
+#[cfg(feature = "plant-link-check")]
+mod knowledge_graph;
+#[cfg(feature = "plant-link-check")]
+mod plan_decisions;
+#[cfg(feature = "plant-link-check")]
+mod plan_handoff;
+#[cfg(feature = "plant-link-check")]
+mod plan_issues;
+#[cfg(feature = "plant-link-check")]
+mod record_metadata;
+#[cfg(feature = "plant-link-check")]
+mod recorded_batch;
+mod recorded_usage;
+#[cfg(feature = "plant-link-check")]
+mod session_handoff;
+#[cfg(feature = "plant-link-check")]
+mod source_prefix;
+#[cfg(feature = "plant-link-check")]
+mod spec_contracts;
+#[cfg(feature = "plant-link-check")]
+mod spec_criteria;
+#[cfg(feature = "plant-link-check")]
+mod spec_related;
+#[cfg(feature = "plant-link-check")]
+mod spec_values;
+#[cfg(feature = "plant-link-check")]
+mod verification_gates;
+#[cfg(feature = "plant-link-check")]
+mod verification_records;
+
+use super::{reader::Context, ProjectId};
+use crate::theme;
+use accesskit::{Action, ActionRequest, Node, NodeId, Rect, Role};
+use fltk::{
+    app,
+    browser::HoldBrowser,
+    button::Button,
+    enums::{Align, CallbackTrigger, Event as NativeEvent, FrameType, Key},
+    frame::Frame,
+    group::Flex,
+    input::Input,
+    menu::Choice,
+    prelude::*,
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+const WIDE_AT: i32 = 1100;
+const OVERVIEW_DETAILS_HEIGHT: i32 = 84;
+const SEARCH_SCOPE_HEIGHT: i32 = 26;
+pub(super) const SIDEBAR_WIDTH: i32 = 248;
+pub(super) const NODE_BASE: u64 = 1 << 61;
+const NAVIGATION_START: u64 = 4;
+const RECORD_LIST_NODE: u64 = NAVIGATION_START + NAVIGATION.len() as u64;
+const PREVIOUS_PAGE_NODE: u64 = RECORD_LIST_NODE + 1;
+const NEXT_PAGE_NODE: u64 = PREVIOUS_PAGE_NODE + 1;
+const FIRST_RECORD_NODE: u64 = NEXT_PAGE_NODE + 1;
+const SEARCH_QUERY_NODE: u64 = FIRST_RECORD_NODE + catalog::PAGE_SIZE as u64;
+const SEARCH_SUBMIT_NODE: u64 = SEARCH_QUERY_NODE + 1;
+const REFRESH_NODE: u64 = SEARCH_SUBMIT_NODE + 1;
+const NODES_PER_PRESENTATION: u64 = REFRESH_NODE + 1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Placement {
+    Hidden,
+    Sidebar,
+    WorkArea,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Section {
+    #[default]
+    Overview,
+    Specifications,
+    Development,
+    DefaultPlan,
+    AuthoredPlanRows,
+    Decisions,
+    Design,
+    Verification,
+    RecordedEvidence,
+    RecordedBatchRows,
+    RecordedUsage,
+    Evaluations,
+    Sessions,
+    Api,
+    Data,
+    KnowledgeGraph,
+    Architecture,
+    Runbooks,
+    Documents,
+    Search,
+}
+
+const NAVIGATION: [(&str, Option<Section>); 24] = [
+    ("Overview", Some(Section::Overview)),
+    ("@bEngineering records", None),
+    ("  Specifications", Some(Section::Specifications)),
+    ("  Development", Some(Section::Development)),
+    ("  Default plan file", Some(Section::DefaultPlan)),
+    ("  Authored plan rows", Some(Section::AuthoredPlanRows)),
+    ("  Decisions", Some(Section::Decisions)),
+    ("@bEvidence and handoff", None),
+    ("  Verification", Some(Section::Verification)),
+    ("  Recorded evidence", Some(Section::RecordedEvidence)),
+    ("  Recorded batch rows", Some(Section::RecordedBatchRows)),
+    ("  Recorded usage", Some(Section::RecordedUsage)),
+    ("  Evaluations", Some(Section::Evaluations)),
+    ("  Sessions", Some(Section::Sessions)),
+    ("@bArchitecture and operations", None),
+    ("  Design", Some(Section::Design)),
+    ("  Architecture", Some(Section::Architecture)),
+    ("  API", Some(Section::Api)),
+    ("  Data", Some(Section::Data)),
+    ("  Runbooks", Some(Section::Runbooks)),
+    ("@bKnowledge and discovery", None),
+    ("  Knowledge graph", Some(Section::KnowledgeGraph)),
+    ("  All documents", Some(Section::Documents)),
+    ("Search project", Some(Section::Search)),
+];
+
+impl Section {
+    #[cfg(feature = "plant-link-check")]
+    fn collection(self) -> Option<crate::plant::Collection> {
+        use crate::plant::Collection;
+        Some(match self {
+            Self::Overview => Collection::Index,
+            Self::Specifications => Collection::Specifications,
+            Self::Development => Collection::Plans,
+            Self::DefaultPlan | Self::AuthoredPlanRows => Collection::DefaultPlan,
+            Self::Decisions => Collection::Decisions,
+            Self::Design => Collection::Design,
+            Self::Verification => Collection::Verification,
+            Self::RecordedEvidence => Collection::RecordedEvidence,
+            Self::RecordedBatchRows => Collection::RecordedBatchRows,
+            Self::RecordedUsage => Collection::Changelog,
+            Self::Evaluations => Collection::Evaluations,
+            Self::Sessions => Collection::Sessions,
+            Self::Api => Collection::Api,
+            Self::Data => Collection::Data,
+            Self::KnowledgeGraph => Collection::Nodes,
+            Self::Architecture => Collection::Architecture,
+            Self::Runbooks => Collection::Runbooks,
+            Self::Documents => Collection::Documents,
+            Self::Search => return None,
+        })
+    }
+
+    fn has_fixture_catalog(self) -> bool {
+        matches!(
+            self,
+            Self::Overview
+                | Self::Specifications
+                | Self::AuthoredPlanRows
+                | Self::DefaultPlan
+                | Self::Decisions
+                | Self::Verification
+                | Self::RecordedEvidence
+                | Self::RecordedBatchRows
+                | Self::RecordedUsage
+                | Self::Evaluations
+                | Self::Sessions
+                | Self::Api
+                | Self::Architecture
+                | Self::Data
+                | Self::Runbooks
+                | Self::KnowledgeGraph
+                | Self::Documents
+        )
+    }
+
+    fn has_source_outline(self) -> bool {
+        matches!(
+            self,
+            Self::Specifications
+                | Self::Decisions
+                | Self::Sessions
+                | Self::Evaluations
+                | Self::Api
+                | Self::Architecture
+                | Self::Data
+                | Self::Verification
+                | Self::RecordedEvidence
+                | Self::RecordedBatchRows
+                | Self::DefaultPlan
+        )
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    fn retains_outline_catalog(self) -> bool {
+        matches!(
+            self,
+            Self::Verification
+                | Self::Sessions
+                | Self::Evaluations
+                | Self::Api
+                | Self::Architecture
+                | Self::Data
+                | Self::RecordedEvidence
+                | Self::RecordedBatchRows
+                | Self::DefaultPlan
+        )
+    }
+
+    fn supports_path_filter(self) -> bool {
+        matches!(
+            self,
+            Self::Specifications
+                | Self::Development
+                | Self::Decisions
+                | Self::Design
+                | Self::Evaluations
+                | Self::Sessions
+                | Self::Api
+                | Self::Data
+                | Self::Architecture
+                | Self::Runbooks
+        )
+    }
+
+    fn catalog_filter(self) -> Option<catalog::Filter> {
+        if self == Self::AuthoredPlanRows {
+            Some(catalog::Filter::PlanCaption)
+        } else {
+            self.supports_path_filter().then_some(catalog::Filter::Path)
+        }
+    }
+
+    fn catalog_name(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview records",
+            Self::Development => "Development documents",
+            _ => NAVIGATION[self.line() as usize - 1].0.trim(),
+        }
+    }
+
+    fn line(self) -> i32 {
+        NAVIGATION
+            .iter()
+            .position(|(_, section)| *section == Some(self))
+            .unwrap() as i32
+            + 1
+    }
+
+    fn details(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview\nPlant metadata is unavailable in this fixture.",
+            Self::Specifications => "Specifications\nThis fixture collection is empty.",
+            Self::Development => "Development\nPlan and readiness data are unavailable.",
+            Self::DefaultPlan => {
+                "Default plan file\nAuthored docs/graph/plans/grill.md is unavailable."
+            }
+            Self::AuthoredPlanRows => "Authored plan rows unavailable · Open Default plan file",
+            Self::Decisions => "Decisions\nNo decisions are loaded.",
+            Self::Design => "Design\nNo design documents are loaded.",
+            Self::Verification => "Verification\nAuthored verification runbook unavailable.",
+            Self::RecordedEvidence => "Recorded verification evidence is unavailable.",
+            Self::RecordedBatchRows => "Recorded batch rows are unavailable.",
+            Self::RecordedUsage => "Recorded usage is unavailable.",
+            Self::Evaluations => "Evaluations\nEvaluation documents are unavailable.",
+            Self::Sessions => "Sessions\nSession records are unavailable.",
+            Self::Api => "API\nAPI references are unavailable.",
+            Self::Data => "Data\nData documents are unavailable.",
+            Self::KnowledgeGraph => "Knowledge graph\nGraph data is unavailable.",
+            Self::Architecture => "Architecture\nNo architecture documents are loaded.",
+            Self::Runbooks => "Runbooks\nNo runbooks are loaded.",
+            Self::Documents => "All documents\nThis fixture collection is empty.",
+            Self::Search => "Enter text to search this project.",
+        }
+    }
+}
+
+fn section_at(line: i32) -> Option<Section> {
+    usize::try_from(line - 1)
+        .ok()
+        .and_then(|index| NAVIGATION.get(index))
+        .and_then(|(_, section)| *section)
+}
+
+fn next_section(line: i32, direction: i32) -> Option<(i32, Section)> {
+    let mut next = line + direction;
+    while (1..=NAVIGATION.len() as i32).contains(&next) {
+        if let Some(section) = section_at(next) {
+            return Some((next, section));
+        }
+        next += direction;
+    }
+    None
+}
+
+fn pointer_record(line: i32, button: i32, click: bool, repeated: bool) -> Option<usize> {
+    (line > 0 && button == 1 && click && repeated).then(|| (line - 1) as usize)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum CatalogDetail {
+    #[default]
+    Primary,
+    DecisionRecord,
+    SpecCriteria,
+    SpecRelated,
+    SpecValues,
+    PlanChecks,
+    PlanDecisions,
+    PlanDesign,
+    PlanIssues,
+    PlanReferencedBy,
+    VerificationRecords,
+    ContractMappings,
+}
+
+#[derive(Clone)]
+pub(super) enum Event {
+    Toggle,
+    Close,
+    Select(Section),
+    Page(isize, u64),
+    GraphView(usize, u64),
+    CatalogSupplement(usize, u64),
+    ContractMappings(usize, u64),
+    GraphFilter(String, u64),
+    FilterCatalog(String, u64),
+    ResumeReader(u64),
+    OpenRecord(usize, u64),
+    FocusRecord(usize, u64),
+    SearchEdited(String),
+    SearchSubmit(String),
+    SearchScope(SearchScope, u64),
+    #[cfg(feature = "plant-link-check")]
+    Refresh,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SearchScope {
+    #[default]
+    All,
+    Specifications,
+    Decisions,
+    Development,
+    Sessions,
+}
+
+impl SearchScope {
+    const OPTIONS: [Self; 5] = [
+        Self::All,
+        Self::Specifications,
+        Self::Decisions,
+        Self::Development,
+        Self::Sessions,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All Markdown",
+            Self::Specifications => "Specifications",
+            Self::Decisions => "Decisions",
+            Self::Development => "Development plans",
+            Self::Sessions => "Sessions",
+        }
+    }
+
+    fn index(self) -> i32 {
+        Self::OPTIONS
+            .iter()
+            .position(|scope| *scope == self)
+            .unwrap_or_default() as i32
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    fn collection(self) -> Option<crate::plant::Collection> {
+        use crate::plant::Collection;
+        Some(match self {
+            Self::All => return None,
+            Self::Specifications => Collection::Specifications,
+            Self::Decisions => Collection::Decisions,
+            Self::Development => Collection::Plans,
+            Self::Sessions => Collection::Sessions,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueryMode {
+    Search,
+    Graph,
+    Paths,
+    PlanRows,
+}
+
+struct State {
+    wide_open: bool,
+    compact_open: bool,
+    project: Option<ProjectId>,
+    selection: std::collections::HashMap<ProjectId, Section>,
+    presentation: u64,
+    presented_placement: Placement,
+    native_resize_epoch: u64,
+    parked_catalog: Option<(Context, Section)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            wide_open: true,
+            compact_open: false,
+            project: None,
+            selection: std::collections::HashMap::new(),
+            presentation: 0,
+            presented_placement: Placement::Hidden,
+            native_resize_epoch: 0,
+            parked_catalog: None,
+        }
+    }
+}
+
+impl State {
+    fn placement(&self, width: i32) -> Placement {
+        if width >= WIDE_AT {
+            if self.wide_open {
+                Placement::Sidebar
+            } else {
+                Placement::Hidden
+            }
+        } else if self.compact_open {
+            Placement::WorkArea
+        } else {
+            Placement::Hidden
+        }
+    }
+
+    fn set_open(&mut self, width: i32, open: bool) {
+        let before = self.placement(width);
+        if width >= WIDE_AT {
+            self.wide_open = open;
+        } else {
+            self.compact_open = open;
+        }
+        if self.placement(width) != before {
+            self.revise();
+        }
+    }
+
+    fn park_catalog(&mut self, width: i32, context: Context) -> bool {
+        let Some(section) = self.section() else {
+            return false;
+        };
+        if self.placement(width) != Placement::WorkArea || self.project != Some(context.project) {
+            return false;
+        }
+        self.set_open(width, false);
+        self.parked_catalog = Some((context, section));
+        true
+    }
+
+    fn keeps_parked_catalog(&self, context: Option<Context>) -> bool {
+        self.parked_catalog
+            .is_some_and(|parked| context.zip(self.section()) == Some(parked))
+    }
+
+    fn revise(&mut self) {
+        self.presentation = self.presentation.wrapping_add(1);
+    }
+
+    fn sync_presentation(&mut self, width: i32, native_resize_epoch: u64) -> Placement {
+        let placement = self.placement(width);
+        if self.presented_placement != placement || self.native_resize_epoch != native_resize_epoch
+        {
+            self.presented_placement = placement;
+            self.native_resize_epoch = native_resize_epoch;
+            self.revise();
+        }
+        placement
+    }
+
+    fn section(&self) -> Option<Section> {
+        self.project.map(|project| {
+            self.selection
+                .get(&project)
+                .copied()
+                .unwrap_or(Section::Overview)
+        })
+    }
+}
+
+pub(super) struct Inspector {
+    pub(super) panel: Flex,
+    project_row: Flex,
+    project: Frame,
+    resume_reader: Button,
+    resume_serial: Rc<Cell<Option<u64>>>,
+    registered: std::collections::HashMap<ProjectId, (String, String)>,
+    navigation: HoldBrowser,
+    overview_details: Frame,
+    overview_width: i32,
+    #[cfg(feature = "plant-link-check")]
+    overview_head: Option<crate::plant::GitHead>,
+    details: Frame,
+    records: HoldBrowser,
+    record_buttons: Flex,
+    previous_page: Button,
+    next_page: Button,
+    graph_view: Button,
+    detail_supplement: Button,
+    contract_mappings: Button,
+    contract_overview: Option<(catalog::CatalogView, i32)>,
+    catalog_detail: CatalogDetail,
+    catalog: catalog::CatalogView,
+    document_pages: Option<document_pages::Pages>,
+    graph_overview: Option<(catalog::CatalogView, i32)>,
+    graph_filter_base: Option<catalog::CatalogView>,
+    query_mode: Rc<Cell<QueryMode>>,
+    catalog_filter_base: Option<catalog::CatalogView>,
+    plan_status_filter: bool,
+    record_tooltips: Rc<RefCell<Vec<String>>>,
+    catalog_presentation: Rc<Cell<u64>>,
+    title: Frame,
+    #[cfg(feature = "plant-link-check")]
+    refresh: Button,
+    #[cfg(feature = "plant-link-check")]
+    watch_unavailable: bool,
+    #[cfg(feature = "plant-link-check")]
+    git_watch_unavailable: bool,
+    search_controls: Flex,
+    search_scope_controls: Flex,
+    search_scope_choice: Choice,
+    search_scope: SearchScope,
+    search_input: Input,
+    search_submit: Button,
+    submitted_query: Option<String>,
+    fixture_search_due: Option<Instant>,
+    #[cfg(feature = "plant-link-check")]
+    loader: Option<catalog_worker::Loader>,
+    state: State,
+    shown: Rc<Cell<Option<Context>>>,
+    selected_line: Rc<Cell<i32>>,
+}
+
+impl Inspector {
+    pub(super) fn new(
+        watch_focus: impl Fn() + 'static,
+        send: impl Fn(Context, Event) + 'static,
+    ) -> Self {
+        let shown = Rc::new(Cell::new(None));
+        let displayed = shown.clone();
+        let send: Rc<dyn Fn(Event)> = Rc::new(move |event| {
+            if let Some(context) = displayed.get() {
+                send(context, event);
+            }
+        });
+        let palette = theme::selected();
+        let mut panel = Flex::default().column();
+        panel.set_frame(FrameType::FlatBox);
+        panel.set_color(theme::Role::Sidebar.color());
+        panel.set_margin(9);
+        panel.set_pad(4);
+
+        let mut header = Flex::default().row();
+        let mut title = Frame::default().with_label("Project inspector · Fixture");
+        palette.style_frame(&mut title, theme::Role::Sidebar, 14);
+        title.set_label_font(theme::UI_BOLD_FONT);
+        #[cfg(feature = "plant-link-check")]
+        let refresh = {
+            let mut button = Button::default().with_label("Refresh");
+            palette.style_button(&mut button);
+            button.set_tooltip("Refresh project metadata and the selected collection");
+            header.fixed(&button, 68);
+            button.hide();
+            let refresh = send.clone();
+            button.set_callback(move |_| refresh(Event::Refresh));
+            button
+        };
+        header.end();
+        title.set_align(Align::Left | Align::Inside | Align::Clip);
+
+        let mut project_row = Flex::default().row();
+        project_row.set_pad(4);
+        let mut project = Frame::default();
+        palette.style_frame(&mut project, theme::Role::Sidebar, 16);
+        project.set_label_font(theme::UI_BOLD_FONT);
+        project.set_align(Align::Left | Align::Inside | Align::Clip);
+        let mut resume_reader = Button::default().with_label("Resume Reader");
+        palette.style_button(&mut resume_reader);
+        project_row.fixed(&resume_reader, 113);
+        project_row.end();
+        resume_reader.hide();
+        let resume_serial = Rc::new(Cell::new(None));
+        let resume_target = resume_serial.clone();
+        let resume = send.clone();
+        resume_reader.set_callback(move |_| {
+            if let Some(serial) = resume_target.get() {
+                resume(Event::ResumeReader(serial));
+            }
+        });
+
+        let mut overview_details = Frame::default();
+        palette.style_frame(&mut overview_details, theme::Role::Sidebar, 13);
+        overview_details.set_label_color(theme::Role::Muted.color());
+        overview_details.set_align(Align::Left | Align::Inside | Align::Top | Align::Clip);
+        overview_details.hide();
+
+        let mut navigation = HoldBrowser::default();
+        navigation.set_frame(FrameType::FlatBox);
+        navigation.set_color(theme::Role::Sidebar.color());
+        navigation.set_selection_color(theme::Role::Accent.color());
+        navigation.set_text_size(14);
+        for (label, _) in NAVIGATION {
+            navigation.add(label);
+        }
+        let watch_focus = Rc::new(watch_focus);
+        let resume_focus = watch_focus.clone();
+        let close_inspector = send.clone();
+        resume_reader.handle(move |_, event| {
+            if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                resume_focus();
+            }
+            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
+                close_inspector(Event::Close);
+                return true;
+            }
+            false
+        });
+        let watch_navigation = watch_focus.clone();
+        let selected_line = Rc::new(Cell::new(1));
+        let last_line = selected_line.clone();
+        let send_choice = send.clone();
+        let arrow_line = selected_line.clone();
+        navigation.set_trigger(CallbackTrigger::Changed);
+        navigation.set_callback(move |browser| {
+            if let Some(section) = section_at(browser.value()) {
+                last_line.set(browser.value());
+                send_choice(Event::Select(section));
+            } else {
+                browser.select(last_line.get());
+            }
+        });
+        let nav_keys = send.clone();
+        navigation.handle(move |browser, event| {
+            if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                watch_navigation();
+            }
+            if event != NativeEvent::KeyDown {
+                return false;
+            }
+            let direction = match app::event_key() {
+                Key::Escape => {
+                    nav_keys(Event::Close);
+                    return true;
+                }
+                Key::Up => -1,
+                Key::Down => 1,
+                _ => return false,
+            };
+            if let Some((line, section)) = next_section(arrow_line.get(), direction) {
+                browser.select(line);
+                arrow_line.set(line);
+                nav_keys(Event::Select(section));
+            }
+            true
+        });
+
+        let catalog_presentation = Rc::new(Cell::new(0));
+        let mut search_scope_controls = Flex::default().row();
+        let mut search_scope_label = Frame::default().with_label("Search in");
+        palette.style_frame(&mut search_scope_label, theme::Role::Sidebar, 12);
+        search_scope_label.set_align(Align::Left | Align::Inside | Align::Clip);
+        search_scope_controls.fixed(&search_scope_label, 58);
+        let mut search_scope_choice = Choice::default();
+        search_scope_choice.set_color(theme::Role::Button.color());
+        search_scope_choice.set_text_color(theme::Role::Text.color());
+        search_scope_choice.set_text_font(theme::UI_FONT);
+        search_scope_choice.set_text_size(12);
+        search_scope_choice.set_selection_color(theme::Role::Accent.color());
+        search_scope_choice.add_choice(&SearchScope::OPTIONS.map(SearchScope::label).join("|"));
+        search_scope_choice.set_value(0);
+        search_scope_choice.set_tooltip("Choose which project Markdown to search");
+        let choose_scope = send.clone();
+        let scope_revision = catalog_presentation.clone();
+        search_scope_choice.set_callback(move |choice| {
+            if let Some(scope) = usize::try_from(choice.value())
+                .ok()
+                .and_then(|index| SearchScope::OPTIONS.get(index))
+                .copied()
+            {
+                choose_scope(Event::SearchScope(scope, scope_revision.get()));
+            }
+        });
+        let scope_focus = watch_focus.clone();
+        let scope_keys = send.clone();
+        search_scope_choice.handle(move |_, event| {
+            if matches!(
+                event,
+                NativeEvent::Focus | NativeEvent::Unfocus | NativeEvent::Hide
+            ) {
+                scope_focus();
+            }
+            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
+                scope_keys(Event::Close);
+                return true;
+            }
+            false
+        });
+        search_scope_controls.end();
+        search_scope_controls.hide();
+
+        let mut search_controls = Flex::default().row();
+        let mut search_input = Input::default();
+        search_input.set_maximum_size(512);
+        palette.style_input(&mut search_input);
+        search_input.set_tooltip("Literal project search text");
+        let mut search_submit = Button::default().with_label("Search");
+        palette.style_button(&mut search_submit);
+        search_controls.fixed(&search_submit, 76);
+        search_controls.end();
+        search_controls.hide();
+        let edit = send.clone();
+        search_input.set_trigger(CallbackTrigger::Changed);
+        search_input.set_callback(move |input| edit(Event::SearchEdited(input.value())));
+        let query_mode = Rc::new(Cell::new(QueryMode::Search));
+        let submit_mode = query_mode.clone();
+        let submit_revision = catalog_presentation.clone();
+        let submit = send.clone();
+        let submit_query = Rc::new(move |value| {
+            submit(match submit_mode.get() {
+                QueryMode::Search => Event::SearchSubmit(value),
+                QueryMode::Graph => Event::GraphFilter(value, submit_revision.get()),
+                QueryMode::Paths | QueryMode::PlanRows => {
+                    Event::FilterCatalog(value, submit_revision.get())
+                }
+            });
+        });
+        let input_keys = send.clone();
+        let input_submit = submit_query.clone();
+        let input_focus = watch_focus.clone();
+        search_input.handle(move |input, event| {
+            if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                input_focus();
+            }
+            if event == NativeEvent::KeyDown {
+                if matches!(app::event_key(), Key::Enter | Key::KPEnter) {
+                    input_submit(input.value());
+                    return true;
+                }
+                if app::event_key() == Key::Escape {
+                    input_keys(Event::Close);
+                    return true;
+                }
+            }
+            false
+        });
+        let query_widget = search_input.clone();
+        search_submit.set_callback(move |_| submit_query(query_widget.value()));
+        let submit_keys = send.clone();
+        let submit_focus = watch_focus.clone();
+        search_submit.handle(move |_, event| {
+            if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                submit_focus();
+            }
+            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
+                submit_keys(Event::Close);
+                return true;
+            }
+            false
+        });
+
+        let record_tooltips = Rc::new(RefCell::new(Vec::new()));
+        let mut records = HoldBrowser::default();
+        records.set_frame(FrameType::FlatBox);
+        records.set_format_char('\u{1}');
+        records.set_color(theme::Role::Sidebar.color());
+        records.set_selection_color(theme::Role::Accent.color());
+        records.set_text_size(13);
+        records.hide();
+        let open_pointer = send.clone();
+        let pointer_presentation = catalog_presentation.clone();
+        let tooltip_rows = record_tooltips.clone();
+        records.set_trigger(CallbackTrigger::Changed | CallbackTrigger::EnterKey);
+        records.set_callback(move |list| {
+            set_record_tooltip(list, &tooltip_rows.borrow());
+            // Changed may also fire on press and arrow navigation. Only the
+            // double-click callback on release opens a pointer-selected row.
+            if app::event() == NativeEvent::Released {
+                if let Some(record) = pointer_record(
+                    list.value(),
+                    app::event_button(),
+                    app::event_is_click(),
+                    app::event_clicks(),
+                ) {
+                    open_pointer(Event::OpenRecord(record, pointer_presentation.get()));
+                }
+            }
+        });
+        let open_record = send.clone();
+        let record_presentation = catalog_presentation.clone();
+        let watch_records = watch_focus.clone();
+        records.handle(move |list, event| {
+            if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                watch_records();
+            }
+            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
+                open_record(Event::Close);
+                return true;
+            }
+            if event == NativeEvent::KeyDown
+                && matches!(app::event_key(), Key::Enter | Key::KPEnter)
+                && list.value() > 0
+            {
+                open_record(Event::OpenRecord(
+                    (list.value() - 1) as usize,
+                    record_presentation.get(),
+                ));
+                return true;
+            }
+            false
+        });
+        let mut record_buttons = Flex::default().row();
+        let mut previous_page = Button::default().with_label("Previous");
+        let mut graph_view = Button::default().with_label("Relationships");
+        let mut detail_supplement = Button::default().with_label("Criteria");
+        let mut contract_mappings = Button::default().with_label("Covers");
+        let mut next_page = Button::default().with_label("Next");
+        palette.style_button(&mut previous_page);
+        palette.style_button(&mut graph_view);
+        palette.style_button(&mut detail_supplement);
+        palette.style_button(&mut contract_mappings);
+        contract_mappings
+            .set_tooltip("Inspect test-design rows that explicitly name this contract");
+        contract_mappings.hide();
+        detail_supplement.set_tooltip("Inspect authored acceptance criteria and test design");
+        detail_supplement.hide();
+        palette.style_button(&mut next_page);
+        graph_view.hide();
+        record_buttons.end();
+        record_buttons.hide();
+        let previous = send.clone();
+        let previous_revision = catalog_presentation.clone();
+        previous_page.set_callback(move |_| previous(Event::Page(-1, previous_revision.get())));
+        let next_revision = catalog_presentation.clone();
+        let next = send.clone();
+        next_page.set_callback(move |_| next(Event::Page(1, next_revision.get())));
+        let graph_send = send.clone();
+        let graph_revision = catalog_presentation.clone();
+        let graph_rows = records.clone();
+        graph_view.set_callback(move |_| {
+            let index = usize::try_from(graph_rows.value() - 1).unwrap_or(0);
+            graph_send(Event::GraphView(index, graph_revision.get()));
+        });
+        let criteria_send = send.clone();
+        let criteria_revision = catalog_presentation.clone();
+        let criteria_rows = records.clone();
+        detail_supplement.set_callback(move |_| {
+            let index = usize::try_from(criteria_rows.value() - 1).unwrap_or(0);
+            criteria_send(Event::CatalogSupplement(index, criteria_revision.get()));
+        });
+        let mapping_send = send.clone();
+        let mapping_revision = catalog_presentation.clone();
+        let mapping_rows = records.clone();
+        contract_mappings.set_callback(move |_| {
+            if let Ok(index) = usize::try_from(mapping_rows.value() - 1) {
+                mapping_send(Event::ContractMappings(index, mapping_revision.get()));
+            }
+        });
+        for button in [
+            &mut previous_page,
+            &mut graph_view,
+            &mut detail_supplement,
+            &mut contract_mappings,
+            &mut next_page,
+        ] {
+            let watch = watch_focus.clone();
+            let close = send.clone();
+            button.handle(move |_, event| {
+                if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                    watch();
+                }
+                if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
+                    close(Event::Close);
+                    return true;
+                }
+                false
+            });
+        }
+        let mut details = Frame::default();
+        palette.style_frame(&mut details, theme::Role::Sidebar, 13);
+        details.set_label_color(theme::Role::Muted.color());
+        details.set_align(Align::Left | Align::Inside | Align::Top | Align::Wrap | Align::Clip);
+
+        panel.fixed(&header, 28);
+        panel.fixed(&project_row, 26);
+        panel.fixed(&overview_details, OVERVIEW_DETAILS_HEIGHT);
+        panel.fixed(&search_scope_controls, SEARCH_SCOPE_HEIGHT);
+        panel.fixed(&search_controls, 28);
+        panel.fixed(&record_buttons, 26);
+        panel.end();
+        panel.hide();
+
+        let mut inspector = Self {
+            panel,
+            project_row,
+            project,
+            resume_reader,
+            resume_serial,
+            registered: std::collections::HashMap::new(),
+            navigation,
+            overview_details,
+            overview_width: 0,
+            #[cfg(feature = "plant-link-check")]
+            overview_head: None,
+            details,
+            records,
+            record_buttons,
+            previous_page,
+            next_page,
+            graph_view,
+            detail_supplement,
+            contract_mappings,
+            contract_overview: None,
+            catalog_detail: CatalogDetail::Primary,
+            graph_overview: None,
+            graph_filter_base: None,
+            query_mode,
+            catalog_filter_base: None,
+            plan_status_filter: false,
+            catalog: catalog::CatalogView::Unavailable,
+            document_pages: None,
+            record_tooltips,
+            catalog_presentation,
+            title,
+            #[cfg(feature = "plant-link-check")]
+            refresh,
+            #[cfg(feature = "plant-link-check")]
+            watch_unavailable: false,
+            #[cfg(feature = "plant-link-check")]
+            git_watch_unavailable: false,
+            search_controls,
+            search_scope_controls,
+            search_scope_choice,
+            search_scope: SearchScope::All,
+            search_input,
+            search_submit,
+            submitted_query: None,
+            fixture_search_due: None,
+            #[cfg(feature = "plant-link-check")]
+            loader: None,
+            state: State::default(),
+            shown,
+            selected_line,
+        };
+        inspector.render();
+        inspector
+    }
+
+    pub(super) fn placement(&self, width: i32) -> Placement {
+        self.state.placement(width)
+    }
+
+    pub(super) fn present_resume(&mut self, resume: Option<(u64, &str)>) {
+        let serial = resume.map(|(serial, _)| serial);
+        if self.resume_serial.replace(serial) != serial {
+            if let Some((_, label)) = resume {
+                self.resume_reader.set_tooltip(label);
+                self.resume_reader.show();
+            } else {
+                self.resume_reader.hide();
+                self.resume_reader.set_tooltip("");
+            }
+            self.project_row.layout();
+        }
+    }
+
+    pub(super) fn presents_resume(&self, serial: u64) -> bool {
+        self.resume_reader.visible_r()
+            && self.resume_reader.active_r()
+            && self.resume_serial.get() == Some(serial)
+    }
+
+    pub(super) fn set_open(&mut self, width: i32, open: bool) {
+        self.state.parked_catalog = None;
+        self.state.set_open(width, open);
+        if !open {
+            let filtered = self.catalog_filter_base.is_some();
+            self.cancel_catalog();
+            if filtered || self.state.section() == Some(Section::KnowledgeGraph) {
+                self.render_catalog();
+            }
+        }
+    }
+
+    pub(super) fn close_compact(&mut self, width: i32) {
+        if self.placement(width) == Placement::WorkArea {
+            self.set_open(width, false);
+        }
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn close_compact_for_record(&mut self, width: i32, context: Option<Context>) {
+        if (self.document_pages.is_some()
+            || self.catalog_filter_base.is_some()
+            || (self
+                .state
+                .section()
+                .is_some_and(Section::has_source_outline)
+                && self.graph_overview.is_some()))
+            && context.is_some_and(|context| {
+                Some(context) == self.shown.get() && self.state.park_catalog(width, context)
+            })
+        {
+            return;
+        }
+        self.close_compact(width);
+    }
+
+    pub(super) fn set_context(&mut self, context: Option<Context>) {
+        let changed = self.shown.replace(context) != context;
+        if changed {
+            self.present_resume(None);
+            self.cancel_catalog();
+            self.search_scope = SearchScope::All;
+            #[cfg(feature = "plant-link-check")]
+            {
+                self.git_watch_unavailable = false;
+            }
+            self.search_input.set_value("");
+            self.state.revise();
+            self.catalog = catalog::CatalogView::Unavailable;
+        }
+        let project = context.map(|context| context.project);
+        if changed || self.state.project != project {
+            self.state.project = project;
+            if self.is_fixture() {
+                if std::env::var("CYPRESS_DYNAMIC_EVIDENCE_FIXTURE").as_deref() == Ok("1") {
+                    if let Some(project) = project {
+                        self.state
+                            .selection
+                            .entry(project)
+                            .or_insert(Section::RecordedEvidence);
+                    }
+                } else if std::env::var("CYPRESS_DYNAMIC_RELATIONSHIPS_FIXTURE").as_deref()
+                    == Ok("1")
+                {
+                    if let Some(project) = project {
+                        self.state
+                            .selection
+                            .entry(project)
+                            .or_insert(Section::KnowledgeGraph);
+                    }
+                } else if std::env::var("CYPRESS_DYNAMIC_USAGE_FIXTURE").as_deref() == Ok("1") {
+                    if let Some(project) = project {
+                        self.state
+                            .selection
+                            .entry(project)
+                            .or_insert(Section::RecordedUsage);
+                    }
+                }
+                if let Some(section) = self.state.section() {
+                    self.show_fixture_catalog(section);
+                }
+            }
+            self.render();
+        }
+    }
+
+    pub(super) fn select(&mut self, section: Section) {
+        if let Some(project) = self.state.project {
+            if self.state.section() == Some(section) {
+                return;
+            }
+            self.cancel_catalog();
+            self.search_input.set_value("");
+            self.state.selection.insert(project, section);
+            if self.is_fixture() {
+                self.show_fixture_catalog(section);
+            } else {
+                self.catalog = catalog::CatalogView::Unavailable;
+            }
+            self.state.revise();
+            self.render();
+        }
+    }
+
+    fn show_fixture_catalog(&mut self, section: Section) {
+        if section == Section::Documents {
+            let mut pages = document_pages::Pages::default();
+            pages.accept(Vec::new(), true, false);
+            self.catalog = pages.view();
+            self.document_pages = Some(pages);
+        } else {
+            self.catalog = catalog::CatalogView::synthetic(section);
+        }
+    }
+
+    pub(super) fn focus_navigation(&mut self) -> bool {
+        self.state.project.is_some() && self.navigation.take_focus().is_ok()
+    }
+
+    pub(super) fn focus_current_section(&mut self) -> bool {
+        if self.state.section() == Some(Section::Search) {
+            self.search_input.take_focus().is_ok()
+        } else {
+            self.focus_navigation()
+        }
+    }
+
+    pub(super) fn has_focus(&self) -> bool {
+        #[cfg(feature = "plant-link-check")]
+        if self.refresh.has_focus() {
+            return true;
+        }
+        self.resume_reader.has_focus()
+            || self.navigation.has_focus()
+            || self.records.has_focus()
+            || self.previous_page.has_focus()
+            || self.graph_view.has_focus()
+            || self.detail_supplement.has_focus()
+            || self.contract_mappings.has_focus()
+            || self.next_page.has_focus()
+            || self.search_scope_choice.has_focus()
+            || self.search_input.has_focus()
+            || self.search_submit.has_focus()
+    }
+
+    pub(super) fn sync_presentation(&mut self, width: i32, native_resize_epoch: u64) -> Placement {
+        let placement = self.state.sync_presentation(width, native_resize_epoch);
+        self.catalog_presentation.set(self.state.presentation);
+        placement
+    }
+
+    pub(super) fn resize_navigation(&mut self) {
+        self.fit_overview_details();
+        let input_space = 32 * i32::from(self.search_controls.visible())
+            + (SEARCH_SCOPE_HEIGHT + 4) * i32::from(self.search_scope_controls.visible());
+        let overview_space = if self.overview_details.visible() {
+            OVERVIEW_DETAILS_HEIGHT + 4
+        } else {
+            0
+        };
+        let available = catalog_available_height(self.panel.h(), input_space, overview_space);
+        let navigation_limit = if self.graph_overview.is_some() {
+            64
+        } else {
+            215
+        };
+        let height = if self.records.visible() {
+            available / 2
+        } else {
+            available
+        }
+        .clamp(8, navigation_limit);
+        if self.panel.visible_r() && self.navigation.h() != height {
+            self.panel.fixed(&self.navigation, height);
+            self.panel.layout();
+            self.navigation.make_visible(self.selected_line.get());
+        }
+        if self.records.visible() {
+            let scrollbar = self.records.scrollbar_size();
+            let scrollbar = if scrollbar > 0 {
+                scrollbar
+            } else {
+                app::scrollbar_size()
+            };
+            let record_height =
+                catalog_record_height(self.catalog.visible().len(), available - height, scrollbar);
+            if self.records.h() != record_height {
+                self.panel.fixed(&self.records, record_height);
+                self.panel.layout();
+            }
+        }
+    }
+
+    pub(super) fn turn_page(&mut self, amount: isize, presentation: u64) {
+        if self.ax_revision_is(presentation) && self.active_catalog().is_some() {
+            let fixture = self.is_fixture();
+            if let Some(pages) = &mut self.document_pages {
+                let request = pages.request();
+                if !pages.turn(amount) {
+                    return;
+                }
+                if fixture && pages.request() != request {
+                    let row = catalog::Row::graph(
+                        "docs/fixture-continuation.md".into(),
+                        "Continuation record".into(),
+                        None,
+                    );
+                    pages.accept(vec![row], false, false);
+                }
+                self.catalog = pages.view();
+            } else {
+                self.catalog.turn(amount);
+            }
+            self.state.revise();
+            self.render_catalog();
+            let _ = self.records.take_focus();
+        }
+    }
+
+    pub(super) fn toggle_graph_view(&mut self, index: usize, presentation: u64) {
+        self.toggle_catalog_detail(index, presentation, CatalogDetail::Primary);
+    }
+
+    pub(super) fn open_detail_supplement(&mut self, index: usize, presentation: u64) {
+        if !self.ax_revision_is(presentation) {
+            return;
+        }
+        let Some(section) = self.active_catalog() else {
+            return;
+        };
+        if section == Section::AuthoredPlanRows {
+            if let Some((overview, line)) = &self.graph_overview {
+                let Some(row) = overview.visible().get((*line - 1) as usize) else {
+                    return;
+                };
+                match self.catalog_detail {
+                    CatalogDetail::Primary => {
+                        let base = self.catalog_filter_base.as_ref().unwrap_or(overview);
+                        let Some(referrers) = base.focus_plan_referrers(row) else {
+                            return;
+                        };
+                        self.catalog = referrers;
+                        self.catalog_detail = CatalogDetail::PlanReferencedBy;
+                    }
+                    CatalogDetail::PlanReferencedBy => {
+                        let base = self.catalog_filter_base.as_ref().unwrap_or(overview);
+                        let Some(dependencies) = base.focus_plan_dependencies(row) else {
+                            return;
+                        };
+                        self.catalog = dependencies;
+                        self.catalog_detail = CatalogDetail::Primary;
+                    }
+                    _ => return,
+                }
+                self.present_catalog_detail(1);
+            } else if matches!(self.catalog, catalog::CatalogView::Ready { .. }) {
+                self.reset_catalog_filter();
+                self.plan_status_filter = !self.plan_status_filter;
+                self.search_input.set_value("");
+                self.state.revise();
+                self.render_catalog();
+                let _ = self.search_input.take_focus();
+            }
+            return;
+        }
+        let detail = match (section, self.graph_overview.is_some(), self.catalog_detail) {
+            (Section::Decisions, false, _) => CatalogDetail::DecisionRecord,
+            (Section::Verification, false, _) => CatalogDetail::VerificationRecords,
+            (Section::DefaultPlan, false, _) => CatalogDetail::PlanDecisions,
+            (Section::DefaultPlan, true, CatalogDetail::PlanDecisions) => CatalogDetail::PlanIssues,
+            (Section::DefaultPlan, true, CatalogDetail::PlanIssues) => CatalogDetail::PlanDecisions,
+            (Section::DefaultPlan, true, CatalogDetail::Primary) => CatalogDetail::PlanDesign,
+            (Section::DefaultPlan, true, CatalogDetail::PlanDesign) => CatalogDetail::PlanChecks,
+            (Section::DefaultPlan, true, CatalogDetail::PlanChecks) => CatalogDetail::Primary,
+            (Section::Specifications, false, _) => CatalogDetail::SpecCriteria,
+            (Section::Specifications, true, CatalogDetail::Primary) => CatalogDetail::SpecValues,
+            (Section::Specifications, true, CatalogDetail::SpecValues) => CatalogDetail::Primary,
+            (Section::Specifications, true, CatalogDetail::SpecCriteria) => {
+                CatalogDetail::SpecRelated
+            }
+            (Section::Specifications, true, CatalogDetail::SpecRelated) => {
+                CatalogDetail::SpecCriteria
+            }
+            _ => return,
+        };
+        let Some((overview, line)) = &self.graph_overview else {
+            self.toggle_catalog_detail(index, presentation, detail);
+            return;
+        };
+        let Some(row) = overview.visible().get((*line - 1) as usize) else {
+            return;
+        };
+        self.catalog = self.source_outline_view(section, row, detail);
+        self.catalog_detail = detail;
+        self.present_catalog_detail(1);
+    }
+
+    pub(super) fn open_contract_mappings(&mut self, index: usize, presentation: u64) {
+        if self.active_catalog() != Some(Section::Specifications)
+            || self.graph_overview.is_none()
+            || self.catalog_detail != CatalogDetail::Primary
+            || !self.ax_revision_is(presentation)
+        {
+            return;
+        }
+        let Some(row) = self
+            .catalog
+            .visible()
+            .get(index)
+            .filter(|row| row.contract_slug.is_some())
+        else {
+            self.details
+                .set_label("Select an authored contract to view its Covers rows.");
+            return;
+        };
+        let mapped = self.source_outline_view(
+            Section::Specifications,
+            row,
+            CatalogDetail::ContractMappings,
+        );
+        self.contract_overview = Some((
+            std::mem::replace(&mut self.catalog, mapped),
+            index as i32 + 1,
+        ));
+        self.catalog_detail = CatalogDetail::ContractMappings;
+        self.present_catalog_detail(1);
+    }
+
+    fn source_outline_view(
+        &self,
+        section: Section,
+        row: &catalog::Row,
+        catalog_detail: CatalogDetail,
+    ) -> catalog::CatalogView {
+        if !self.is_fixture() {
+            return catalog::CatalogView::Loading;
+        }
+        let (label, tooltip) = match section {
+            Section::DefaultPlan if catalog_detail == CatalogDetail::PlanChecks => (
+                "Verification Plan",
+                Some("## 10. Verification Plan"),
+            ),
+            Section::DefaultPlan if catalog_detail == CatalogDetail::PlanDesign => (
+                "Options Considered",
+                Some("## 7. Options Considered"),
+            ),
+            Section::DefaultPlan if catalog_detail == CatalogDetail::PlanIssues => (
+                "Risk · Fixture risk",
+                Some("Risk · Fixture risk\nImpact · authored impact\nOwner · fixture owner"),
+            ),
+            Section::DefaultPlan if catalog_detail == CatalogDetail::PlanDecisions => (
+                "Decision · Fixture choice",
+                Some("Decision · Fixture choice\nRationale · recorded reason\nADR · ADR-0001"),
+            ),
+            Section::DefaultPlan => (
+                "14. Recommended Next Step",
+                Some("## 14. Recommended Next Step"),
+            ),
+            Section::RecordedEvidence => (
+                "Line 1 · Evidence ID · fixture-record",
+                Some("ID · fixture-record\nCommand · fixture-tool --check\nResult · recorded result"),
+            ),
+            Section::RecordedBatchRows => (
+                "Line 3 · review 1 fixture reviewer rev detail",
+                Some("review 1 fixture reviewer rev detail"),
+            ),
+            Section::Specifications if catalog_detail == CatalogDetail::ContractMappings => (
+                "Authored Covers row",
+                Some("Covers · FIXTURE_CONTRACT\nTest · synthetic test reference"),
+            ),
+            Section::Specifications if catalog_detail == CatalogDetail::SpecRelated => (
+                "Related ADRs · ADR-0001",
+                Some("- **Related ADRs:** ADR-0001"),
+            ),
+            Section::Specifications if catalog_detail == CatalogDetail::SpecCriteria => (
+                "Acceptance criterion · AC-1",
+                Some("- [ ] AC-1: authored fixture wording"),
+            ),
+            Section::Specifications if catalog_detail == CatalogDetail::SpecValues => (
+                "Data shapes",
+                Some("## 6. Data shapes"),
+            ),
+            Section::Specifications => (
+                "Contract · FIXTURE_CONTRACT",
+                Some("Given · fixture input\nCheck · covered by authored fixture"),
+            ),
+            Section::Verification if catalog_detail == CatalogDetail::VerificationRecords => (
+                "Increment Fixture",
+                Some("### Increment Fixture · authored verification record"),
+            ),
+            Section::Verification => (
+                "Gate · fixture check",
+                Some("Command · fixture-tool --check\nExpected outcome · recorded output\nTrusted since · authored date"),
+            ),
+            Section::Api => ("Request contract", Some("## Request contract")),
+            Section::Architecture => ("System boundary", Some("## System boundary")),
+            Section::Data => ("Dataset fields", Some("## Dataset fields")),
+            Section::Evaluations => ("Recorded observations", Some("## Recorded observations")),
+            Section::Sessions => ("Paused state", None),
+            Section::Decisions if catalog_detail == CatalogDetail::DecisionRecord => (
+                "Context",
+                Some("## Context"),
+            ),
+            _ => ("Amendment · Fixture revision", None),
+        };
+        let mut detail = catalog::Row::graph(row.path.clone(), label.into(), None);
+        detail.record_metadata = tooltip.map(str::to_owned);
+        if section == Section::Specifications && catalog_detail == CatalogDetail::Primary {
+            detail.contract_slug = Some("FIXTURE_CONTRACT".into());
+        }
+        catalog::CatalogView::ready(vec![row.clone(), detail], false)
+    }
+
+    fn toggle_catalog_detail(
+        &mut self,
+        index: usize,
+        presentation: u64,
+        catalog_detail: CatalogDetail,
+    ) {
+        let section = self.active_catalog();
+        if !self.ax_revision_is(presentation)
+            || !section.is_some_and(|section| {
+                section.has_source_outline()
+                    || matches!(section, Section::KnowledgeGraph | Section::AuthoredPlanRows)
+            })
+        {
+            return;
+        }
+        let line = if let Some((contracts, line)) = self.contract_overview.take() {
+            self.catalog_detail = CatalogDetail::Primary;
+            self.catalog = contracts;
+            line
+        } else if let Some((overview, line)) = self.graph_overview.take() {
+            self.catalog_detail = CatalogDetail::Primary;
+            self.catalog = overview;
+            line
+        } else {
+            let focused = if section == Some(Section::AuthoredPlanRows) {
+                self.catalog.visible().get(index).and_then(|row| {
+                    self.catalog_filter_base
+                        .as_ref()
+                        .unwrap_or(&self.catalog)
+                        .focus_plan_dependencies(row)
+                })
+            } else if let Some(section) = section.filter(|section| section.has_source_outline()) {
+                self.catalog
+                    .visible()
+                    .get(index)
+                    .map(|row| self.source_outline_view(section, row, catalog_detail))
+            } else {
+                self.catalog.focus_graph(index)
+            };
+            let Some(focused) = focused else { return };
+            self.catalog_detail = catalog_detail;
+            self.graph_overview = Some((
+                std::mem::replace(&mut self.catalog, focused),
+                index as i32 + 1,
+            ));
+            1
+        };
+        self.present_catalog_detail(line);
+    }
+
+    fn present_catalog_detail(&mut self, line: i32) {
+        self.state.revise();
+        self.render_catalog_rows(line);
+        if self.records.visible_r() {
+            let _ = self.records.take_focus();
+        } else {
+            let _ = self.graph_view.take_focus();
+        }
+    }
+
+    pub(super) fn filter_graph(&mut self, query: String, presentation: u64) {
+        if !self.ax_revision_is(presentation)
+            || self.active_catalog() != Some(Section::KnowledgeGraph)
+            || self.graph_overview.is_some()
+            || query.len() > 512
+        {
+            return;
+        }
+        let query = query.trim();
+        if query.is_empty() {
+            if let Some(base) = self.graph_filter_base.take() {
+                self.catalog = base;
+            }
+        } else {
+            let base = self.graph_filter_base.as_ref().unwrap_or(&self.catalog);
+            let Some(filtered) = base.filter_graph(query) else {
+                return;
+            };
+            if self.graph_filter_base.is_none() {
+                self.graph_filter_base = Some(std::mem::replace(&mut self.catalog, filtered));
+            } else {
+                self.catalog = filtered;
+            }
+        }
+        self.state.revise();
+        self.render_catalog();
+    }
+
+    fn catalog_filter(&self, section: Section) -> Option<catalog::Filter> {
+        if section == Section::AuthoredPlanRows && self.plan_status_filter {
+            Some(catalog::Filter::PlanStatus)
+        } else {
+            section.catalog_filter()
+        }
+    }
+
+    pub(super) fn filter_catalog(&mut self, query: String, presentation: u64) {
+        if !self.ax_revision_is(presentation) || self.graph_overview.is_some() || query.len() > 512
+        {
+            return;
+        }
+        let Some(field) = self
+            .active_catalog()
+            .and_then(|section| self.catalog_filter(section))
+        else {
+            return;
+        };
+        let query = query.trim();
+        if query.is_empty() {
+            let Some(base) = self.catalog_filter_base.take() else {
+                return;
+            };
+            self.catalog = base;
+        } else {
+            let base = self.catalog_filter_base.as_ref().unwrap_or(&self.catalog);
+            let Some(filtered) = base.filter(query, field) else {
+                return;
+            };
+            if self.catalog_filter_base.is_none() {
+                self.catalog_filter_base = Some(std::mem::replace(&mut self.catalog, filtered));
+            } else {
+                self.catalog = filtered;
+            }
+        }
+        self.state.revise();
+        self.render_catalog();
+    }
+
+    pub(super) fn record(&self, index: usize, presentation: u64) -> Option<&catalog::Row> {
+        if !self.ax_revision_is(presentation) || self.active_catalog().is_none() {
+            return None;
+        }
+        self.catalog
+            .visible()
+            .get(index)
+            .filter(|row| !row.detail_only)
+    }
+
+    pub(super) fn fixture_record_unavailable(&mut self) {
+        self.details.set_label("Fixture record source unavailable");
+    }
+
+    pub(super) fn focus_record(&mut self, index: usize, presentation: u64) {
+        if self.record(index, presentation).is_some() && self.records.visible_r() {
+            let line = index as i32 + 1;
+            select_record_line(&mut self.records, line, &self.record_tooltips.borrow());
+            let _ = self.records.take_focus();
+        }
+    }
+
+    pub(super) fn is_fixture(&self) -> bool {
+        #[cfg(feature = "plant-link-check")]
+        return self.loader.is_none();
+        #[cfg(not(feature = "plant-link-check"))]
+        true
+    }
+
+    pub(super) fn is_search(&self) -> bool {
+        self.state.section() == Some(Section::Search)
+    }
+
+    pub(super) fn is_recorded_usage(&self) -> bool {
+        self.state.section() == Some(Section::RecordedUsage)
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn has_authored_source_offsets(&self) -> bool {
+        matches!(
+            self.state.section(),
+            Some(Section::RecordedUsage | Section::AuthoredPlanRows)
+        ) || (self
+            .state
+            .section()
+            .is_some_and(Section::has_source_outline)
+            && self.graph_overview.is_some())
+    }
+
+    fn active_catalog(&self) -> Option<Section> {
+        let section = self.state.section()?;
+        #[cfg(feature = "plant-link-check")]
+        if let (Some(loader), Some(context)) = (&self.loader, self.shown.get()) {
+            loader.plant(context)?;
+        }
+        if section == Section::Search {
+            return Some(section);
+        }
+        if self.is_fixture() {
+            return section.has_fixture_catalog().then_some(section);
+        }
+        #[cfg(feature = "plant-link-check")]
+        return section.collection().map(|_| section);
+        #[cfg(not(feature = "plant-link-check"))]
+        None
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn use_plants(&mut self, plants: [crate::plant::Plant; 2]) {
+        self.loader = Some(catalog_worker::Loader::new(plants));
+        self.title.set_label("Project inspector · Read-only");
+        self.refresh.show();
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn registered_mode(&mut self) {
+        self.loader = Some(catalog_worker::Loader::new([]));
+        self.title.set_label("Project inspector");
+        self.refresh.show();
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn set_registered_project(
+        &mut self,
+        project: ProjectId,
+        path: String,
+        status: String,
+        plant: Option<crate::plant::Plant>,
+    ) {
+        self.registered.insert(project, (path, status));
+        if let Some(loader) = &mut self.loader {
+            if let Some(plant) = plant {
+                loader.register_plant(project, plant);
+            } else {
+                loader.remove_plant(project);
+            }
+        }
+        if self.state.project == Some(project) {
+            self.refresh_catalog();
+            self.render();
+        }
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn remove_registered_project(&mut self, project: ProjectId) {
+        self.registered.remove(&project);
+        self.state.selection.remove(&project);
+        if let Some(loader) = &mut self.loader {
+            loader.remove_plant(project);
+        }
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn refresh_catalog(&mut self) {
+        self.state.parked_catalog = None;
+        self.document_pages = None;
+        self.reset_graph_views();
+        self.reset_catalog_filter();
+        if let Some(loader) = &mut self.loader {
+            loader.select(None);
+            self.catalog = catalog::CatalogView::Unavailable;
+            self.overview_head = None;
+            self.state.revise();
+            self.render_catalog();
+        }
+    }
+
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    pub(super) fn refresh_watched_catalog(&mut self, changes: &super::project_sync::Changes) {
+        if !changes.refreshes_catalog(self.state.section().and_then(Section::collection)) {
+            return;
+        }
+        if let Some(pages) = &mut self.document_pages {
+            if let Some(loader) = &mut self.loader {
+                loader.select(None);
+                pages.stale();
+                self.catalog = pages.view();
+                self.state.revise();
+                self.render_catalog();
+                return;
+            }
+        }
+        self.reset_graph_views();
+        let filtered = self.reset_catalog_filter();
+        let snapshot_visible = matches!(
+            self.active_catalog(),
+            Some(
+                Section::KnowledgeGraph
+                    | Section::Specifications
+                    | Section::Decisions
+                    | Section::AuthoredPlanRows
+                    | Section::DefaultPlan
+                    | Section::Sessions
+                    | Section::Verification
+                    | Section::Evaluations
+                    | Section::Api
+                    | Section::Architecture
+                    | Section::Data
+                    | Section::RecordedEvidence
+                    | Section::RecordedBatchRows
+            )
+        );
+        if let Some(loader) = &mut self.loader {
+            loader.select(None);
+            if snapshot_visible || filtered {
+                // A delimited watch batch has reported a change. Retire
+                // the previous presentation and its pending open events.
+                self.catalog = catalog::CatalogView::Loading;
+                self.state.revise();
+                self.render_catalog();
+            }
+        }
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn has_selected_plant(&self, context: Context) -> bool {
+        self.loader
+            .as_ref()
+            .and_then(|loader| loader.plant(context))
+            .is_some()
+    }
+
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    pub(super) fn watch_target(
+        &self,
+        visible: bool,
+    ) -> Option<(crate::plant::Plant, Option<crate::plant::Collection>)> {
+        let context = self.shown.get()?;
+        let plant = self.loader.as_ref()?.plant(context)?.clone();
+        let collection = visible
+            .then(|| self.active_catalog())
+            .flatten()
+            .and_then(|section| {
+                if section == Section::Search {
+                    Some(
+                        self.search_scope
+                            .collection()
+                            .unwrap_or(crate::plant::Collection::Documents),
+                    )
+                } else {
+                    section.collection()
+                }
+            });
+        Some((plant, collection))
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn set_watch_unavailable(&mut self, unavailable: bool) {
+        if self.watch_unavailable == unavailable {
+            return;
+        }
+        self.watch_unavailable = unavailable;
+        self.refresh.set_tooltip(if unavailable {
+            "Live notices unavailable. Refresh project metadata and the selected collection."
+        } else {
+            "Refresh project metadata and the selected collection"
+        });
+        self.render_catalog_status();
+    }
+
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    pub(super) fn set_git_watch_unavailable(&mut self, unavailable: bool) {
+        if self.git_watch_unavailable != unavailable {
+            self.git_watch_unavailable = unavailable;
+            self.render_catalog_status();
+        }
+    }
+
+    fn cancel_catalog(&mut self) {
+        self.state.parked_catalog = None;
+        self.document_pages = None;
+        self.reset_graph_views();
+        self.reset_catalog_filter();
+        self.plan_status_filter = false;
+        self.submitted_query = None;
+        if self.fixture_search_due.take().is_some() {
+            app::remove_timeout2(wake_fixture_search);
+        }
+        #[cfg(feature = "plant-link-check")]
+        if let Some(loader) = &mut self.loader {
+            loader.select(None);
+            self.catalog = catalog::CatalogView::Unavailable;
+            self.overview_head = None;
+        }
+    }
+
+    fn reset_graph_views(&mut self) -> bool {
+        self.contract_overview = None;
+        self.catalog_detail = CatalogDetail::Primary;
+        let mut changed = false;
+        if let Some((overview, _)) = self.graph_overview.take() {
+            self.catalog = overview;
+            changed = true;
+        }
+        if let Some(base) = self.graph_filter_base.take() {
+            self.catalog = base;
+            self.search_input.set_value("");
+            changed = true;
+        }
+        changed
+    }
+
+    fn reset_catalog_filter(&mut self) -> bool {
+        let Some(base) = self.catalog_filter_base.take() else {
+            return false;
+        };
+        self.catalog = base;
+        self.search_input.set_value("");
+        true
+    }
+
+    pub(super) fn edit_search(&mut self, query: &str) {
+        if self.state.section() == Some(Section::Search)
+            && self.submitted_query.as_deref() != Some(query)
+        {
+            self.cancel_catalog();
+            self.catalog = catalog::CatalogView::Unavailable;
+            self.state.revise();
+            self.render_catalog();
+        }
+    }
+
+    pub(super) fn set_search_scope(&mut self, scope: SearchScope, presentation: u64) {
+        if !self.ax_revision_is(presentation) || self.state.section() != Some(Section::Search) {
+            self.search_scope_choice
+                .set_value(self.search_scope.index());
+            return;
+        }
+        if self.search_scope == scope {
+            return;
+        }
+        self.search_scope = scope;
+        self.cancel_catalog();
+        self.catalog = catalog::CatalogView::Unavailable;
+        self.state.revise();
+        self.render_catalog();
+    }
+
+    pub(super) fn submit_search(&mut self, query: String) {
+        if self.state.section() != Some(Section::Search) {
+            return;
+        }
+        self.cancel_catalog();
+        self.submitted_query = Some(query.clone());
+        self.catalog = if query.is_empty() || query.len() > 512 {
+            catalog::CatalogView::Failed
+        } else {
+            if self.is_fixture() {
+                let delay = Duration::from_millis(650);
+                self.fixture_search_due = Some(Instant::now() + delay);
+                app::add_timeout2(delay.as_secs_f64(), wake_fixture_search);
+            }
+            catalog::CatalogView::Loading
+        };
+        self.state.revise();
+        self.render_catalog();
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn search_query(&self) -> Option<&str> {
+        self.submitted_query.as_deref().filter(|_| self.is_search())
+    }
+
+    pub(super) fn update_catalog(&mut self, visible: bool, parked_context: Option<Context>) {
+        if visible {
+            self.state.parked_catalog = None;
+        } else if self.state.keeps_parked_catalog(parked_context) {
+            // The compact Reader temporarily replaced the collection.
+            return;
+        } else if self.state.parked_catalog.is_some() {
+            self.cancel_catalog();
+        }
+        #[cfg(feature = "plant-link-check")]
+        if self.loader.is_some() && self.state.section() == Some(Section::Documents) {
+            if visible && self.active_catalog() == Some(Section::Documents) {
+                if self.document_pages.is_none() {
+                    let pages = document_pages::Pages::default();
+                    self.catalog = pages.view();
+                    self.document_pages = Some(pages);
+                    self.state.revise();
+                    self.render_catalog();
+                }
+            } else if self.document_pages.take().is_some() {
+                self.state.revise();
+                self.catalog = catalog::CatalogView::Unavailable;
+                self.render_catalog();
+            }
+        }
+        if !visible && self.is_search() && self.submitted_query.is_some() {
+            self.cancel_catalog();
+            self.catalog = catalog::CatalogView::Unavailable;
+            self.state.revise();
+            self.render_catalog();
+        }
+        if visible
+            && self
+                .fixture_search_due
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.fixture_search_due = None;
+            if let Some(query) = &self.submitted_query {
+                self.catalog = catalog::CatalogView::fixture_search(query, self.search_scope);
+                self.state.revise();
+                self.render_catalog();
+            }
+        }
+        #[cfg(feature = "plant-link-check")]
+        let selected = self
+            .shown
+            .get()
+            .zip(self.active_catalog())
+            .filter(|_| visible)
+            .and_then(|(context, section)| {
+                if section == Section::Documents {
+                    self.document_pages
+                        .as_ref()
+                        .filter(|pages| pages.can_request())
+                        .map(|pages| catalog_worker::Request::Documents(context, pages.request()))
+                } else if section == Section::Search {
+                    self.submitted_query
+                        .as_ref()
+                        .filter(|query| crate::document_search::validate_query(query).is_ok())
+                        .map(|query| {
+                            catalog_worker::Request::Search(
+                                context,
+                                query.clone(),
+                                self.search_scope,
+                            )
+                        })
+                } else {
+                    let outline = if let Some((contracts, line)) = &self.contract_overview {
+                        let row = contracts.visible().get(usize::try_from(line - 1).ok()?)?;
+                        Some(catalog_worker::SourceOutline::ContractMappings(
+                            row.contract_slug.clone()?,
+                            row.offset?,
+                        ))
+                    } else {
+                        catalog_worker::SourceOutline::for_section(section, self.catalog_detail)
+                    };
+                    if let Some((outline, (overview, line))) =
+                        outline.zip(self.graph_overview.as_ref())
+                    {
+                        let row = overview.visible().get(usize::try_from(line - 1).ok()?)?;
+                        return Some(catalog_worker::Request::SourceOutline(
+                            context,
+                            outline,
+                            (row.path.clone(), row.version?),
+                        ));
+                    }
+                    if section.retains_outline_catalog()
+                        && matches!(self.catalog, catalog::CatalogView::Ready { .. })
+                    {
+                        return None;
+                    }
+                    if matches!(section, Section::Specifications | Section::Decisions) {
+                        let records = self.catalog.page_records();
+                        if !records.is_empty() {
+                            return Some(catalog_worker::Request::Metadata(
+                                context, section, records,
+                            ));
+                        }
+                        if self.catalog_filter_base.is_some() {
+                            return None;
+                        }
+                    }
+                    Some(catalog_worker::Request::Collection(context, section))
+                }
+            });
+        #[cfg(feature = "plant-link-check")]
+        if let Some(loader) = &mut self.loader {
+            let loading = selected.is_some();
+            let selection_changed = loader.select(selected);
+            let completed = loader.poll();
+            let mut selected_line = 1;
+            if let Some(catalog_worker::Completion::Documents(page)) = completed {
+                if let Some(pages) = &mut self.document_pages {
+                    if let Some(page) = page {
+                        pages.accept(
+                            page.records.into_iter().map(Into::into).collect(),
+                            page.more,
+                            page.incomplete,
+                        );
+                    } else {
+                        pages.stale();
+                    }
+                    self.catalog = pages.view();
+                    self.state.revise();
+                    self.render_catalog();
+                }
+                return;
+            }
+            if self.document_pages.is_some() {
+                return;
+            }
+            if self
+                .state
+                .section()
+                .is_some_and(Section::has_source_outline)
+                && self.graph_overview.is_some()
+            {
+                if let Some(catalog_worker::Completion::SourceOutline(view)) = completed {
+                    let back_focused = self.graph_view.has_focus();
+                    self.catalog = view;
+                    self.state.revise();
+                    self.render_catalog();
+                    if back_focused {
+                        let _ = self.graph_view.take_focus();
+                    }
+                }
+                return;
+            }
+            if let Some(catalog_worker::Completion::Metadata(records, labels)) = completed {
+                if let Some(base) = &mut self.catalog_filter_base {
+                    base.cache_metadata(&records, &labels);
+                }
+                if self.catalog.apply_page_metadata(&records, labels) {
+                    self.render_catalog_rows(self.records.value().max(1));
+                }
+                return;
+            }
+            if let Some(catalog_worker::Completion::List((mut view, head))) = completed {
+                let changed_graph = self.reset_graph_views();
+                let changed_filter = self.reset_catalog_filter();
+                let current = usize::try_from(self.records.value() - 1)
+                    .ok()
+                    .and_then(|index| self.catalog.visible().get(index));
+                if let Some(row) = current {
+                    selected_line = view.reveal(row).unwrap_or(1);
+                }
+                self.overview_head = head;
+                if self.catalog == view && !changed_graph && !changed_filter {
+                    self.render_catalog_status();
+                    return;
+                }
+                self.catalog = view;
+                // The first metadata page becomes requestable only after the
+                // path listing completes, even when the terminal is idle.
+                if matches!(
+                    self.state.section(),
+                    Some(Section::Specifications | Section::Decisions)
+                ) && !self.catalog.visible().is_empty()
+                {
+                    app::awake();
+                }
+            } else if selection_changed {
+                if visible
+                    && !loading
+                    && (self.catalog_filter_base.is_some()
+                        || (self
+                            .state
+                            .section()
+                            .is_some_and(Section::retains_outline_catalog)
+                            && matches!(self.catalog, catalog::CatalogView::Ready { .. })))
+                {
+                    return;
+                }
+                if loading && matches!(self.catalog, catalog::CatalogView::Ready { .. }) {
+                    return;
+                }
+                self.overview_head = None;
+                self.reset_graph_views();
+                self.reset_catalog_filter();
+                self.catalog = if loading {
+                    catalog::CatalogView::Loading
+                } else {
+                    catalog::CatalogView::Unavailable
+                };
+            } else {
+                return;
+            }
+            self.state.revise();
+            self.render_catalog_rows(selected_line);
+        }
+        #[cfg(not(feature = "plant-link-check"))]
+        let _ = visible;
+    }
+
+    fn node_id(&self, slot: u64) -> Option<NodeId> {
+        let offset = self
+            .state
+            .presentation
+            .checked_mul(NODES_PER_PRESENTATION)?
+            .checked_add(slot)?;
+        (offset < NODE_BASE).then(|| NodeId(NODE_BASE + offset))
+    }
+
+    pub(super) fn ax_append(
+        &self,
+        nodes: &mut Vec<(NodeId, Node)>,
+        focus: &mut NodeId,
+    ) -> Option<NodeId> {
+        if !self.panel.visible_r() || !self.panel.active_r() {
+            return None;
+        }
+        let root = self.node_id(0)?;
+        let project_id = self.node_id(1)?;
+        let list_id = self.node_id(2)?;
+        let details_id = self.node_id(3)?;
+        let mut project = Node::new(Role::Heading);
+        project.set_label(self.project.label());
+        project.set_level(2);
+        project.set_bounds(widget_bounds(&self.project));
+        let mut details = Node::new(Role::Label);
+        let detail = if self.overview_details.visible_r() {
+            &self.overview_details
+        } else {
+            &self.details
+        };
+        let detail_label = if self.overview_details.visible_r() {
+            detail.tooltip().unwrap_or_else(|| detail.label())
+        } else {
+            detail.label()
+        };
+        details.set_label(detail_label);
+        details.set_bounds(widget_bounds(detail));
+        let mut children = vec![project_id];
+        nodes.push((project_id, project));
+        if let Some(selected) = self.state.section() {
+            let mut list = Node::new(Role::ListBox);
+            list.set_label("Project engineering navigation");
+            list.set_bounds(widget_bounds(&self.navigation));
+            let mut options = Vec::new();
+            for (index, (label, section)) in NAVIGATION.iter().enumerate() {
+                let id = self.node_id(NAVIGATION_START + index as u64)?;
+                let mut option = if let Some(section) = section {
+                    let mut node = Node::new(Role::ListBoxOption);
+                    node.set_selected(*section == selected);
+                    node.add_action(Action::Click);
+                    node.add_action(Action::Focus);
+                    if *section == selected && self.has_focus() {
+                        *focus = id;
+                    }
+                    node
+                } else {
+                    Node::new(Role::Label)
+                };
+                option.set_label(label.trim_start_matches("@b").trim());
+                options.push(id);
+                nodes.push((id, option));
+            }
+            list.set_children(options);
+            children.push(list_id);
+            nodes.push((list_id, list));
+        }
+        if self.search_controls.visible_r() {
+            let query_id = self.node_id(SEARCH_QUERY_NODE)?;
+            let submit_id = self.node_id(SEARCH_SUBMIT_NODE)?;
+            let mut query = Node::new(Role::TextInput);
+            query.set_label(match self.query_mode.get() {
+                QueryMode::Search => "Project search text",
+                QueryMode::Graph => "Node label or source path",
+                QueryMode::Paths => "Loaded relative path filter",
+                QueryMode::PlanRows => "Loaded plan caption filter",
+            });
+            query.set_value(self.search_input.value());
+            query.set_bounds(widget_bounds(&self.search_input));
+            query.add_action(Action::Focus);
+            nodes.push((query_id, query));
+            children.push(query_id);
+            let mut submit = Node::new(Role::Button);
+            submit.set_label(self.search_submit.label().as_str());
+            submit.set_bounds(widget_bounds(&self.search_submit));
+            submit.add_action(Action::Click);
+            nodes.push((submit_id, submit));
+            children.push(submit_id);
+            if self.search_input.has_focus() {
+                *focus = query_id;
+            }
+            if self.search_submit.has_focus() {
+                *focus = submit_id;
+            }
+        }
+        if self.records.visible_r() {
+            let record_list_id = self.node_id(RECORD_LIST_NODE)?;
+            let mut list = Node::new(Role::ListBox);
+            list.set_label("Collection records");
+            list.set_bounds(widget_bounds(&self.records));
+            let mut records = Vec::new();
+            for (index, path) in self.catalog.visible().iter().enumerate() {
+                let id = self.node_id(FIRST_RECORD_NODE + index as u64)?;
+                let selected = self.records.value() == index as i32 + 1;
+                let mut record = Node::new(Role::ListBoxOption);
+                record.set_label(record_name(path));
+                record.set_selected(selected);
+                record.add_action(Action::Focus);
+                record.add_action(Action::Click);
+                if selected && self.records.has_focus() {
+                    *focus = id;
+                }
+                records.push(id);
+                nodes.push((id, record));
+            }
+            list.set_children(records);
+            children.push(record_list_id);
+            nodes.push((record_list_id, list));
+            for (slot, button) in [
+                (PREVIOUS_PAGE_NODE, &self.previous_page),
+                (NEXT_PAGE_NODE, &self.next_page),
+            ] {
+                if !button.visible_r() {
+                    continue;
+                }
+                let id = self.node_id(slot)?;
+                let mut page = Node::new(Role::Button);
+                page.set_label(format!("{} record page", button.label()));
+                page.set_bounds(widget_bounds(button));
+                if button.active_r() {
+                    page.add_action(Action::Click);
+                    if button.has_focus() {
+                        *focus = id;
+                    }
+                } else {
+                    page.set_disabled();
+                }
+                children.push(id);
+                nodes.push((id, page));
+            }
+        }
+        children.push(details_id);
+        nodes.push((details_id, details));
+        let mut group = Node::new(Role::Group);
+        group.set_label(if self.is_fixture() {
+            "Project inspector · Fixture"
+        } else {
+            "Project inspector · Read-only"
+        });
+        #[cfg(feature = "plant-link-check")]
+        if self.refresh.visible_r() {
+            let id = self.node_id(REFRESH_NODE)?;
+            let mut refresh = Node::new(Role::Button);
+            refresh.set_label("Refresh project");
+            if let Some(tooltip) = self.refresh.tooltip() {
+                refresh.set_description(tooltip);
+            }
+            refresh.set_bounds(widget_bounds(&self.refresh));
+            refresh.add_action(Action::Click);
+            if self.refresh.has_focus() {
+                *focus = id;
+            }
+            children.push(id);
+            nodes.push((id, refresh));
+        }
+        group.set_bounds(widget_bounds(&self.panel));
+        group.set_children(children);
+        nodes.push((root, group));
+        Some(root)
+    }
+
+    pub(super) fn ax_revision_is(&self, revision: u64) -> bool {
+        self.state.presentation == revision
+    }
+
+    pub(super) fn ax_event(&self, request: &ActionRequest) -> Option<(Context, u64, Event)> {
+        if !self.panel.visible_r()
+            || !self.panel.active_r()
+            || !matches!(request.action, Action::Click | Action::Focus)
+        {
+            return None;
+        }
+        let context = self.shown.get()?;
+        #[cfg(feature = "plant-link-check")]
+        if self.refresh.visible_r()
+            && request.action == Action::Click
+            && self.node_id(REFRESH_NODE) == Some(request.target)
+        {
+            return Some((context, self.state.presentation, Event::Refresh));
+        }
+        if self.is_search() && self.search_controls.visible_r() {
+            if request.action == Action::Click
+                && self.node_id(SEARCH_SUBMIT_NODE) == Some(request.target)
+            {
+                return Some((
+                    context,
+                    self.state.presentation,
+                    Event::SearchSubmit(self.search_input.value()),
+                ));
+            }
+            if request.action == Action::Focus
+                && self.node_id(SEARCH_QUERY_NODE) == Some(request.target)
+            {
+                return Some((
+                    context,
+                    self.state.presentation,
+                    Event::Select(Section::Search),
+                ));
+            }
+        }
+        if self.active_catalog().is_some() {
+            let revision = self.state.presentation;
+            if request.action == Action::Click {
+                if self.node_id(PREVIOUS_PAGE_NODE) == Some(request.target)
+                    && self.previous_page.active_r()
+                {
+                    return Some((context, revision, Event::Page(-1, revision)));
+                }
+                if self.node_id(NEXT_PAGE_NODE) == Some(request.target) && self.next_page.active_r()
+                {
+                    return Some((context, revision, Event::Page(1, revision)));
+                }
+            }
+            for index in 0..self.catalog.visible().len() {
+                if self.node_id(FIRST_RECORD_NODE + index as u64) == Some(request.target) {
+                    let event = if request.action == Action::Focus {
+                        Event::FocusRecord(index, revision)
+                    } else {
+                        Event::OpenRecord(index, revision)
+                    };
+                    return Some((context, revision, event));
+                }
+            }
+        }
+        NAVIGATION
+            .iter()
+            .enumerate()
+            .find_map(|(index, (_, section))| {
+                if self.node_id(NAVIGATION_START + index as u64) == Some(request.target) {
+                    section
+                        .map(|section| (context, self.state.presentation, Event::Select(section)))
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn render(&mut self) {
+        if let (Some(project), Some(section)) = (self.state.project, self.state.section()) {
+            #[cfg(feature = "plant-link-check")]
+            let name = self
+                .loader
+                .as_ref()
+                .zip(self.shown.get())
+                .and_then(|(loader, context)| loader.plant(context))
+                .map(|plant| plant.name.replace(char::is_control, " "));
+            #[cfg(feature = "plant-link-check")]
+            self.project.set_label(
+                name.as_deref()
+                    .or_else(|| self.registered.get(&project).map(|(path, _)| path.as_str()))
+                    .unwrap_or_else(|| project.label()),
+            );
+            #[cfg(not(feature = "plant-link-check"))]
+            self.project.set_label(project.label());
+            self.navigation.activate();
+            self.navigation.select(section.line());
+            self.selected_line.set(section.line());
+            self.navigation.make_visible(section.line());
+            let registered_status = self
+                .registered
+                .get(&project)
+                .map(|(_, status)| status.as_str());
+            self.details.set_label(
+                registered_status
+                    .filter(|status| !status.is_empty())
+                    .unwrap_or_else(|| section.details()),
+            );
+        } else {
+            self.project.set_label("No console selected");
+            self.navigation.deactivate();
+            self.details
+                .set_label("Choose New console to inspect its project.");
+        }
+        self.render_catalog();
+    }
+
+    fn overview_metadata(&self) -> String {
+        #[cfg(feature = "plant-link-check")]
+        if let Some(plant) = self
+            .loader
+            .as_ref()
+            .zip(self.shown.get())
+            .and_then(|(loader, context)| loader.plant(context))
+        {
+            let version: String = plant
+                .version
+                .chars()
+                .take(80)
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            let version = version.trim();
+            if !version.is_empty() && version != "unavailable" {
+                return format!("Recorded CYPRESS version: {version}");
+            }
+        }
+        "CYPRESS version unavailable".into()
+    }
+
+    fn overview_head_label(&self) -> String {
+        if self.is_fixture() && self.state.project == Some(ProjectId::Alpha) {
+            return "Recorded HEAD branch: fixture/example".into();
+        }
+        #[cfg(feature = "plant-link-check")]
+        match &self.overview_head {
+            Some(crate::plant::GitHead::Branch(branch)) => {
+                return format!("Recorded HEAD branch: {branch}");
+            }
+            Some(crate::plant::GitHead::Detached(oid)) => {
+                return format!("Recorded detached HEAD: {oid}");
+            }
+            None => {}
+        }
+        if matches!(self.catalog, catalog::CatalogView::Loading) {
+            return "Reading Git HEAD…".into();
+        }
+        "Recorded Git HEAD unavailable".into()
+    }
+
+    fn fit_overview_details(&mut self) {
+        let width = self.overview_details.w().saturating_sub(8);
+        if !self.overview_details.visible() || width <= 0 || self.overview_width == width {
+            return;
+        }
+        let Some(description) = self.overview_details.tooltip() else {
+            return;
+        };
+        self.overview_width = width;
+        fltk::draw::set_font(
+            self.overview_details.label_font(),
+            self.overview_details.label_size(),
+        );
+        let visible = fit_overview_label(&description, width, |line| {
+            fltk::draw::measure(line, false).0
+        });
+        self.overview_details.set_label(&visible);
+    }
+
+    fn render_catalog_status(&mut self) {
+        self.details.set_tooltip("");
+        let section = self.active_catalog();
+        let searching = section == Some(Section::Search);
+        if searching {
+            self.search_scope_choice
+                .set_value(self.search_scope.index());
+            self.search_scope_controls.show();
+        } else {
+            self.search_scope_controls.hide();
+        }
+        let graph_filtering =
+            section == Some(Section::KnowledgeGraph) && self.graph_overview.is_none();
+        let filter = section
+            .and_then(|section| self.catalog_filter(section))
+            .filter(|_| self.graph_overview.is_none());
+        self.query_mode.set(match filter {
+            Some(catalog::Filter::Path) => QueryMode::Paths,
+            Some(catalog::Filter::PlanCaption | catalog::Filter::PlanStatus) => QueryMode::PlanRows,
+            None if graph_filtering => QueryMode::Graph,
+            None => QueryMode::Search,
+        });
+        if section == Some(Section::Overview) {
+            self.overview_details.show();
+            self.details.hide();
+        } else {
+            self.overview_details.hide();
+            self.details.show();
+        }
+        if searching || graph_filtering || filter.is_some() {
+            self.search_submit.set_label(match self.query_mode.get() {
+                QueryMode::Search => "Search",
+                QueryMode::Graph => "Filter",
+                QueryMode::Paths => "Filter path",
+                QueryMode::PlanRows if self.plan_status_filter => "Status equals",
+                QueryMode::PlanRows => "Filter rows",
+            });
+            self.search_input.set_tooltip(match self.query_mode.get() {
+                QueryMode::Search => "Literal project search text",
+                QueryMode::Graph => "Filter recorded node labels and source paths",
+                QueryMode::Paths => "Filter loaded relative paths. Submit an empty field to clear.",
+                QueryMode::PlanRows if self.plan_status_filter => "Match a complete authored status. Submit an empty field to clear.",
+                QueryMode::PlanRows => "Filter case-insensitive text in loaded captions. Submit an empty field to clear.",
+            });
+            if filter.is_some() && !matches!(self.catalog, catalog::CatalogView::Ready { .. }) {
+                self.search_controls.deactivate();
+            } else {
+                self.search_controls.activate();
+            }
+            self.search_controls.show();
+        } else {
+            self.search_controls.hide();
+        }
+        if let Some(section) = section {
+            let name = if searching {
+                "Search"
+            } else if self.is_fixture() && section == Section::Decisions {
+                "Fixture records"
+            } else {
+                section.catalog_name()
+            };
+            if let Some(pages) = &self.document_pages {
+                self.details.set_label(&pages.status());
+            } else if searching && self.submitted_query.is_none() {
+                self.details.set_label("Enter text to search this project.");
+            } else if searching
+                && self
+                    .submitted_query
+                    .as_ref()
+                    .is_some_and(|query| query.is_empty() || query.len() > 512)
+            {
+                self.details.set_label("Enter 1–512 UTF-8 bytes.");
+            } else {
+                let status = filter
+                    .filter(|_| self.catalog_filter_base.is_some())
+                    .map_or_else(
+                        || self.catalog.status(name),
+                        |field| self.catalog.filter_status(field),
+                    );
+                let status = if searching {
+                    format!("{status} · {}", self.search_scope.label())
+                } else {
+                    status
+                };
+                if section == Section::Overview {
+                    let metadata = self.overview_metadata();
+                    let head = self.overview_head_label();
+                    let status = if matches!(
+                        self.catalog,
+                        catalog::CatalogView::Ready {
+                            incomplete: true,
+                            ..
+                        }
+                    ) {
+                        "\nOverview records incomplete".to_owned()
+                    } else if self.catalog.visible().is_empty() {
+                        format!("\n{status}")
+                    } else {
+                        String::new()
+                    };
+                    let description =
+                        format!("{metadata}\nWorking tree status unavailable\n{head}{status}");
+                    #[cfg(feature = "plant-link-check")]
+                    let description = if self.git_watch_unavailable && !self.watch_unavailable {
+                        format!("{description}\nHEAD watch unavailable · Use Refresh")
+                    } else {
+                        description
+                    };
+                    self.overview_details.set_tooltip(&description);
+                    self.overview_width = 0;
+                } else {
+                    if section.has_source_outline() && self.graph_overview.is_some() {
+                        let (name, empty) = match section {
+                            Section::Decisions
+                                if self.catalog_detail == CatalogDetail::DecisionRecord =>
+                            {
+                                (
+                                    "Authored decision record",
+                                    "No authored decision record sections",
+                                )
+                            }
+                            Section::DefaultPlan
+                                if self.catalog_detail == CatalogDetail::PlanChecks =>
+                            {
+                                (
+                                    "Authored verification plan and done criteria",
+                                    "No authored verification plan or done criteria",
+                                )
+                            }
+                            Section::DefaultPlan
+                                if self.catalog_detail == CatalogDetail::PlanDesign =>
+                            {
+                                (
+                                    "Authored options and architecture",
+                                    "No authored plan options or architecture",
+                                )
+                            }
+                            Section::DefaultPlan
+                                if self.catalog_detail == CatalogDetail::PlanIssues =>
+                            {
+                                (
+                                    "Authored plan risks and questions",
+                                    "No authored plan risk or question rows",
+                                )
+                            }
+                            Section::DefaultPlan
+                                if self.catalog_detail == CatalogDetail::PlanDecisions =>
+                            {
+                                ("Authored plan decisions", "No authored plan decision rows")
+                            }
+                            Section::DefaultPlan => {
+                                ("Authored plan handoff", "No authored plan handoff sections")
+                            }
+                            Section::RecordedEvidence => (
+                                "Authored evidence records",
+                                "No authored evidence records in this ledger",
+                            ),
+                            Section::RecordedBatchRows => (
+                                "Authored batch rows",
+                                "No authored batch rows in this record",
+                            ),
+                            Section::Specifications
+                                if self.catalog_detail == CatalogDetail::SpecRelated =>
+                            {
+                                (
+                                    "Authored specification relationships",
+                                    "No authored relationship fields in specification metadata",
+                                )
+                            }
+                            Section::Specifications
+                                if self.catalog_detail == CatalogDetail::ContractMappings =>
+                            {
+                                (
+                                    "Authored test mappings",
+                                    "No authored Covers rows name this contract",
+                                )
+                            }
+                            Section::Specifications
+                                if self.catalog_detail == CatalogDetail::SpecValues =>
+                            {
+                                (
+                                    "Authored declared values and data shapes",
+                                    "No authored declared values or data shapes",
+                                )
+                            }
+                            Section::Specifications
+                                if self.catalog_detail == CatalogDetail::SpecCriteria =>
+                            {
+                                (
+                                    "Authored acceptance criteria and test design",
+                                    "No supported authored criteria or test-design entries",
+                                )
+                            }
+                            Section::Specifications => (
+                                "Authored contracts and failure modes",
+                                "No supported authored contracts or failure modes",
+                            ),
+                            Section::Verification
+                                if self.catalog_detail == CatalogDetail::VerificationRecords =>
+                            {
+                                (
+                                    "Authored verification records",
+                                    "No authored per-increment verification records",
+                                )
+                            }
+                            Section::Verification => (
+                                "Authored verification gates",
+                                "No supported authored gate table rows",
+                            ),
+                            Section::Api => (
+                                "Authored API structure",
+                                "No authored headings, table rows, or examples",
+                            ),
+                            Section::Architecture => (
+                                "Authored architecture structure",
+                                "No authored headings, table rows, or examples",
+                            ),
+                            Section::Evaluations => (
+                                "Authored evaluation structure",
+                                "No authored headings, table rows, or examples",
+                            ),
+                            Section::Data => (
+                                "Authored data structure",
+                                "No authored headings, table rows, or examples",
+                            ),
+                            Section::Sessions => {
+                                ("Authored session handoff", "No authored handoff sections")
+                            }
+                            _ => (
+                                "Authored references and amendments",
+                                "No authored reference or amendment sections",
+                            ),
+                        };
+                        let label = match &self.catalog {
+                            catalog::CatalogView::Loading => format!("Reading {name}…"),
+                            catalog::CatalogView::Failed | catalog::CatalogView::Unavailable => {
+                                format!("{name} unavailable · Back or Refresh")
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: true,
+                                ..
+                            } if self.catalog_detail == CatalogDetail::ContractMappings
+                                && paths.iter().all(|row| row.record_metadata.is_none()) =>
+                            {
+                                "Covers mapping incomplete or unavailable · Open source".into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.len() == 1
+                                || (self.catalog_detail == CatalogDetail::PlanDecisions
+                                    && paths.iter().all(|row| row.record_metadata.is_none())) =>
+                            {
+                                empty.into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: true,
+                                ..
+                            } if self.catalog_detail == CatalogDetail::PlanDecisions
+                                && paths.len() <= 2 =>
+                            {
+                                "Decision table incomplete or ambiguous · Open plan source".into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: true,
+                                ..
+                            } if self.catalog_detail == CatalogDetail::VerificationRecords
+                                && paths.len() == 1 =>
+                            {
+                                "Verification records incomplete · Open runbook source".into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: true,
+                                ..
+                            } if section == Section::Verification && paths.len() == 1 => {
+                                "Gate table incomplete or ambiguous · Open runbook source".into()
+                            }
+                            _ if section == Section::RecordedBatchRows => format!(
+                                "{}\nHover for raw row · Enter opens source",
+                                self.catalog.status(name),
+                            ),
+                            _ if matches!(
+                                section,
+                                Section::Specifications | Section::Verification
+                            ) =>
+                            {
+                                format!(
+                                    "{}\nHover for fields · Enter opens source",
+                                    self.catalog.status(name),
+                                )
+                            }
+                            _ => format!("{}\nEnter opens source", self.catalog.status(name)),
+                        };
+                        self.details.set_label(&label);
+                    } else if matches!(section, Section::Specifications | Section::Decisions) {
+                        let rows = self.catalog.visible();
+                        let fields = if rows.is_empty() {
+                            ""
+                        } else if rows.iter().any(|row| row.record_metadata.is_none()) {
+                            "\nReading recorded fields…"
+                        } else {
+                            "\nLast-read metadata · Enter to open source"
+                        };
+                        self.details.set_label(&format!("{status}{fields}"));
+                    } else if section == Section::AuthoredPlanRows && self.graph_overview.is_some()
+                    {
+                        let name = match self.catalog_detail {
+                            CatalogDetail::PlanReferencedBy => "Rows referencing selected ID",
+                            _ => "Authored dependencies",
+                        };
+                        let status = self.catalog.status(name);
+                        self.details
+                            .set_label(&format!("{status}\nEnter to open source"));
+                    } else if section == Section::AuthoredPlanRows {
+                        let label = match &self.catalog {
+                            _ if self.catalog_filter_base.is_some() => status,
+                            catalog::CatalogView::Unavailable => {
+                                "Default plan file unavailable".into()
+                            }
+                            catalog::CatalogView::Loading => "Reading authored plan rows…".into(),
+                            catalog::CatalogView::Failed => {
+                                "Unable to read authored plan rows".into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.is_empty() => "No authored plan entries in section 9".into(),
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: true,
+                                ..
+                            } if paths.is_empty() => "Incomplete or ambiguous section 9".into(),
+                            _ => status,
+                        };
+                        self.details.set_label(&format!(
+                            "{label}\nAuthored values · Readiness unavailable\nLast scan · Refresh to recheck"
+                        ));
+                        self.details.set_tooltip(
+                            "Section 9 of docs/graph/plans/grill.md. Enter opens the source row. Default plan file opens the full document.",
+                        );
+                    } else if section == Section::RecordedBatchRows {
+                        let description = match &self.catalog {
+                            catalog::CatalogView::Unavailable => {
+                                "Batch record directory unavailable".into()
+                            }
+                            catalog::CatalogView::Loading => {
+                                "Looking for authored batch records…".into()
+                            }
+                            catalog::CatalogView::Failed => {
+                                "Unable to list authored batch records".into()
+                            }
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.is_empty() => {
+                                "No batch-record.txt files in direct plan units".into()
+                            }
+                            _ => status,
+                        };
+                        self.details
+                            .set_label(&format!("{description}\nLast scan · Refresh to recheck"));
+                    } else if section == Section::RecordedEvidence {
+                        let detail = match &self.catalog {
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.is_empty() => {
+                                "\nNo ledger in docs/graph/plans/<unit>/\nLast scan · Refresh to recheck"
+                            }
+                            catalog::CatalogView::Ready { paths, .. } if !paths.is_empty() => {
+                                "\nRecorded values · Enter to open\nLast scan · Refresh to recheck"
+                            }
+                            _ => "",
+                        };
+                        self.details.set_label(&format!("{status}{detail}"));
+                    } else if section == Section::RecordedUsage {
+                        let description = match &self.catalog {
+                            catalog::CatalogView::Unavailable => "Changelog unavailable",
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.is_empty() => "Last scan found no headings",
+                            catalog::CatalogView::Ready {
+                                incomplete: true, ..
+                            } => "Authored heading scan incomplete",
+                            catalog::CatalogView::Ready { .. } => {
+                                "Authored headings from last scan"
+                            }
+                            catalog::CatalogView::Loading => "Reading authored headings…",
+                            catalog::CatalogView::Failed => {
+                                self.details.set_tooltip("The changelog must be a readable regular file with one hard link.");
+                                "Unable to load authored headings"
+                            }
+                        };
+                        self.details.set_label(&format!(
+                            "{description}\n{}\nRefresh to recheck",
+                            recorded_usage::INTERPRETATION
+                        ));
+                    } else if section == Section::KnowledgeGraph && self.graph_overview.is_some() {
+                        let root = self.catalog.graph_root_label().unwrap_or("Selected node");
+                        self.details
+                            .set_label(&format!("{root}\n{status}\nDirect authored relationships"));
+                        self.details.set_tooltip(&format!(
+                            "{root}\n{status}\nDirect authored relationships"
+                        ));
+                    } else if section == Section::KnowledgeGraph {
+                        let detail = match &self.catalog {
+                            catalog::CatalogView::Ready {
+                                paths,
+                                incomplete: false,
+                                ..
+                            } if paths.is_empty() && self.graph_filter_base.is_some() => {
+                                "\nNo matching node labels or paths"
+                            }
+                            catalog::CatalogView::Ready { .. } => {
+                                "\nRelationships from last scan · Enter to open"
+                            }
+                            catalog::CatalogView::Loading => {
+                                "\nRelationship targets unavailable until scan completes"
+                            }
+                            _ => "",
+                        };
+                        self.details.set_label(&format!("{status}{detail}"));
+                    } else {
+                        self.details.set_label(&status);
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "plant-link-check")]
+        if section.is_some() && self.watch_unavailable {
+            if let Some(description) = self
+                .overview_details
+                .tooltip()
+                .filter(|_| self.overview_details.visible())
+            {
+                self.overview_details.set_tooltip(&format!(
+                    "{description}\nLive notices unavailable · Use Refresh"
+                ));
+                self.overview_width = 0;
+            } else {
+                self.details.set_label(&format!(
+                    "{}\nLive notices unavailable · Use Refresh",
+                    self.details.label()
+                ));
+            }
+        }
+        self.fit_overview_details();
+    }
+
+    fn render_catalog(&mut self) {
+        self.render_catalog_rows(1);
+    }
+
+    fn render_catalog_rows(&mut self, selected_line: i32) {
+        let record_focus = self.records.has_focus();
+        self.catalog_presentation.set(self.state.presentation);
+        self.render_catalog_status();
+        let section = self.active_catalog();
+        let rows = self.catalog.visible();
+        let show_mappings = section == Some(Section::Specifications)
+            && self.graph_overview.is_some()
+            && self.catalog_detail == CatalogDetail::Primary
+            && rows.iter().any(|row| row.contract_slug.is_some());
+        let detail = section.is_some_and(|section| {
+            section.has_source_outline()
+                || matches!(section, Section::KnowledgeGraph | Section::AuthoredPlanRows)
+        });
+        let empty_structure = rows.is_empty()
+            && matches!(
+                section,
+                Some(Section::Api | Section::Architecture | Section::Data | Section::Evaluations)
+            )
+            && self.graph_overview.is_none();
+        if detail && !empty_structure {
+            self.graph_view
+                .set_label(match (section, self.graph_overview.is_some()) {
+                    (Some(Section::DefaultPlan), true) => "Plan file",
+                    (Some(Section::DefaultPlan), false) => "Handoff",
+                    (Some(Section::RecordedEvidence), true) => "All ledgers",
+                    (Some(Section::RecordedEvidence), false) => "Records",
+                    (Some(Section::RecordedBatchRows), true) => "All records",
+                    (Some(Section::RecordedBatchRows), false) => "Rows",
+                    (Some(Section::Specifications), true)
+                        if self.catalog_detail == CatalogDetail::ContractMappings =>
+                    {
+                        "Contracts"
+                    }
+                    (Some(Section::Specifications), true) if show_mappings => "Specs",
+                    (Some(Section::Specifications), true) => "All specs",
+                    (Some(Section::Specifications), false) => "Contracts",
+                    (Some(Section::Verification), true) => "Runbook",
+                    (Some(Section::Verification), false) => "Gates",
+                    (Some(Section::Api), true) => "All API",
+                    (Some(Section::Architecture | Section::Evaluations), true) => "All docs",
+                    (Some(Section::Data), true) => "All data",
+                    (
+                        Some(
+                            Section::Api
+                            | Section::Architecture
+                            | Section::Data
+                            | Section::Evaluations,
+                        ),
+                        false,
+                    ) => "Structure",
+                    (Some(Section::Sessions), true) => "All sessions",
+                    (Some(Section::Sessions), false) => "Handoff",
+                    (Some(Section::Decisions), true) => "All decisions",
+                    (Some(Section::Decisions), false) => "References",
+                    (Some(Section::AuthoredPlanRows), true) => "Back to rows",
+                    (Some(Section::AuthoredPlanRows), false) => "Dependencies",
+                    (_, true) => "All nodes",
+                    _ => "Relationships",
+                });
+            self.graph_view
+                .set_tooltip(match (section, self.graph_overview.is_some()) {
+                    (Some(Section::DefaultPlan), true) => "Back to the default plan file",
+                    (Some(Section::DefaultPlan), false) => {
+                        "Inspect authored next step and changelog entries"
+                    }
+                    (Some(Section::RecordedEvidence), true) => "Back to the evidence ledger list",
+                    (Some(Section::RecordedEvidence), false) => "Inspect authored evidence records",
+                    (Some(Section::RecordedBatchRows), true) => "Back to the batch record list",
+                    (Some(Section::RecordedBatchRows), false) => {
+                        "Inspect authored batch record rows"
+                    }
+                    (Some(Section::Specifications), true)
+                        if self.catalog_detail == CatalogDetail::ContractMappings =>
+                    {
+                        "Back to the selected contract"
+                    }
+                    (Some(Section::Specifications), true) => "Back to the specifications page",
+                    (Some(Section::Specifications), false) => {
+                        "Inspect authored contracts and failure modes"
+                    }
+                    (Some(Section::Verification), true) => "Back to the verification runbook",
+                    (Some(Section::Verification), false) => "Inspect authored gate fields",
+                    (Some(Section::Api), true) => "Back to the API documents page",
+                    (Some(Section::Architecture), true) => {
+                        "Back to the architecture documents page"
+                    }
+                    (Some(Section::Data), true) => "Back to the data documents page",
+                    (Some(Section::Evaluations), true) => "Back to the evaluation documents page",
+                    (
+                        Some(
+                            Section::Api
+                            | Section::Architecture
+                            | Section::Data
+                            | Section::Evaluations,
+                        ),
+                        false,
+                    ) => "Inspect authored headings, tables, and examples",
+                    (Some(Section::Sessions), true) => "Back to the previous sessions page",
+                    (Some(Section::Sessions), false) => "Inspect authored session handoff sections",
+                    (Some(Section::Decisions), true) => "Back to the previous decisions page",
+                    (Some(Section::Decisions), false) => {
+                        "Inspect authored references and amendments"
+                    }
+                    _ => "",
+                });
+            self.graph_view.show();
+        } else {
+            self.graph_view.hide();
+        }
+        let supplementary = match (section, self.graph_overview.is_some(), self.catalog_detail) {
+            (Some(Section::Decisions), false, _) if !rows.is_empty() => Some((
+                "Record",
+                "Inspect authored context, decision, consequences, and status",
+            )),
+            (Some(Section::AuthoredPlanRows), true, CatalogDetail::Primary) => Some((
+                "Used by",
+                "Find rows whose authored Depends on names this ID",
+            )),
+            (Some(Section::AuthoredPlanRows), true, CatalogDetail::PlanReferencedBy) => Some((
+                "Depends",
+                "Return to the selected row’s authored dependencies",
+            )),
+            (Some(Section::AuthoredPlanRows), false, _)
+                if matches!(self.catalog, catalog::CatalogView::Ready { .. }) =>
+            {
+                if self.plan_status_filter {
+                    Some(("Captions", "Switch to the plan caption filter"))
+                } else {
+                    Some(("Status", "Switch to an exact authored status filter"))
+                }
+            }
+            (Some(Section::DefaultPlan), true, CatalogDetail::Primary) => {
+                Some(("Design", "Inspect authored options and architecture"))
+            }
+            (Some(Section::DefaultPlan), true, CatalogDetail::PlanDesign) => Some((
+                "Checks",
+                "Inspect the authored verification plan and done criteria",
+            )),
+            (Some(Section::DefaultPlan), true, CatalogDetail::PlanChecks) => {
+                Some(("Handoff", "Return to the plan handoff"))
+            }
+            (Some(Section::DefaultPlan), true, CatalogDetail::PlanDecisions) => {
+                Some(("Risks", "Inspect authored plan risks and open questions"))
+            }
+            (Some(Section::DefaultPlan), true, CatalogDetail::PlanIssues) => {
+                Some(("Decisions", "Return to authored plan decisions"))
+            }
+            (Some(Section::Verification), false, _) if !rows.is_empty() => Some((
+                "Records",
+                "Inspect authored per-increment verification records",
+            )),
+            (Some(Section::DefaultPlan), false, _) if !rows.is_empty() => Some((
+                "Decisions",
+                "Inspect authored decisions in the default plan",
+            )),
+            (Some(Section::Specifications), false, _) if !rows.is_empty() => Some((
+                "Criteria",
+                "Inspect authored acceptance criteria and test design",
+            )),
+            (Some(Section::Specifications), true, CatalogDetail::SpecCriteria) => {
+                Some(("Related", "Inspect authored related specification records"))
+            }
+            (Some(Section::Specifications), true, CatalogDetail::SpecRelated) => Some((
+                "Criteria",
+                "Return to authored acceptance criteria and test design",
+            )),
+            (Some(Section::Specifications), true, CatalogDetail::Primary) => {
+                Some(("Values", "Inspect authored declared values and data shapes"))
+            }
+            (Some(Section::Specifications), true, CatalogDetail::SpecValues) => Some((
+                "Contracts",
+                "Return to authored contracts and failure modes",
+            )),
+            _ => None,
+        };
+        if let Some((label, tooltip)) = supplementary {
+            self.detail_supplement.set_label(label);
+            self.detail_supplement.set_tooltip(tooltip);
+            self.detail_supplement.show();
+        } else {
+            self.detail_supplement.hide();
+        }
+        self.previous_page
+            .set_label(if show_mappings { "Prev" } else { "Previous" });
+        if show_mappings {
+            self.contract_mappings.show();
+        } else {
+            self.contract_mappings.hide();
+        }
+        *self.record_tooltips.borrow_mut() = if matches!(
+            section,
+            Some(
+                Section::Specifications
+                    | Section::Decisions
+                    | Section::KnowledgeGraph
+                    | Section::AuthoredPlanRows
+                    | Section::DefaultPlan
+                    | Section::Sessions
+                    | Section::Verification
+                    | Section::Evaluations
+                    | Section::Api
+                    | Section::Architecture
+                    | Section::Data
+                    | Section::RecordedEvidence
+                    | Section::RecordedBatchRows
+            )
+        ) {
+            rows.iter().map(record_tooltip).collect()
+        } else {
+            Vec::new()
+        };
+        self.records.clear();
+        if section.is_some() && !rows.is_empty() {
+            for path in self.catalog.visible() {
+                self.records.add(&record_name(path));
+            }
+            select_record_line(
+                &mut self.records,
+                selected_line,
+                &self.record_tooltips.borrow(),
+            );
+            self.records.show();
+        } else {
+            self.records.hide();
+            self.records.set_tooltip("");
+        }
+        let (previous, next) = self
+            .document_pages
+            .as_ref()
+            .map_or_else(|| self.catalog.paging(), document_pages::Pages::paging);
+        self.next_page.set_label(
+            self.document_pages
+                .as_ref()
+                .map_or("Next", document_pages::Pages::next_label),
+        );
+        if previous {
+            self.previous_page.activate();
+        } else {
+            self.previous_page.deactivate();
+        }
+        if next {
+            self.next_page.activate();
+        } else {
+            self.next_page.deactivate();
+        }
+        if previous || next || (detail && (!rows.is_empty() || self.graph_overview.is_some())) {
+            self.record_buttons.show();
+        } else {
+            self.record_buttons.hide();
+        }
+        self.panel.layout();
+        self.fit_overview_details();
+        if record_focus && !self.records.has_focus() {
+            if self.records.visible_r() {
+                let _ = self.records.take_focus();
+            } else {
+                self.focus_current_section();
+            }
+        }
+    }
+}
+
+fn catalog_available_height(panel: i32, input_space: i32, overview_space: i32) -> i32 {
+    (panel - 129 - input_space - overview_space).max(16)
+}
+
+fn catalog_record_height(rows: usize, available: i32, scrollbar: i32) -> i32 {
+    // FLTK draws the horizontal scrollbar inside the browser's content height
+    // when a relative path or search excerpt exceeds the sidebar width.
+    let rows = rows.min(8) as i32;
+    let required = (rows * 18).clamp(8, 148) + scrollbar;
+    available.clamp(8, required)
+}
+
+fn fit_overview_label(text: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
+    text.lines()
+        .map(|line| super::reader::fit_heading(line, width, &measure))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn wake_fixture_search() {
+    app::awake();
+}
+
+impl Drop for Inspector {
+    fn drop(&mut self) {
+        if self.fixture_search_due.is_some() {
+            app::remove_timeout2(wake_fixture_search);
+        }
+    }
+}
+
+pub(super) fn resume_layout_fixture() {
+    let mut layout = crate::pane_layout::Layout::default();
+    let alpha = layout.open_first().unwrap();
+    let (beta, _) = layout
+        .split(alpha, crate::pane_layout::Axis::Vertical)
+        .unwrap();
+    let observed = Rc::new(Cell::new(None));
+    let record = observed.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |context, event| {
+            if let Event::ResumeReader(serial) = event {
+                record.set(Some((context.console, serial)));
+            }
+        },
+    );
+    inspector.panel.show();
+    for (width, console, project, serial, label) in [
+        (
+            SIDEBAR_WIDTH,
+            alpha,
+            ProjectId::Alpha,
+            11,
+            "Alpha specification",
+        ),
+        (730, beta, ProjectId::Beta, 22, "Beta paged Source"),
+    ] {
+        inspector.panel.resize(0, 0, width, 400);
+        inspector.set_context(Some(Context {
+            console,
+            project,
+            selection_epoch: serial,
+        }));
+        assert!(!inspector.resume_reader.visible());
+        inspector.present_resume(Some((serial, label)));
+        inspector.panel.layout();
+        inspector.project_row.layout();
+        assert!(inspector.presents_resume(serial));
+        assert!(inspector.project.w() >= 100);
+        assert_eq!(inspector.project_row.h(), 26);
+        assert!(inspector.resume_reader.w() >= inspector.resume_reader.measure_label().0);
+        inspector.resume_reader.do_callback();
+        assert_eq!(observed.get(), Some((console, serial)));
+    }
+    inspector.present_resume(None);
+    assert!(!inspector.presents_resume(22));
+}
+
+pub(super) fn evidence_records_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::RecordedEvidence);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        let overview = inspector.state.presentation;
+        assert_eq!(inspector.graph_view.label(), "Records");
+        inspector.toggle_graph_view(0, overview);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored evidence records"));
+        assert_eq!(inspector.graph_view.label(), "All ledgers");
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Line 1 · Evidence ID · fixture-record");
+        assert_eq!(
+            row.path.to_str(),
+            Some("docs/graph/plans/fixture/evidence.jsonl")
+        );
+        assert!(record_tooltip(row).contains("Result · recorded result"));
+        inspector.toggle_graph_view(0, overview);
+        assert_eq!(inspector.graph_view.label(), "All ledgers");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn recorded_batch_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::RecordedBatchRows);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert_eq!(inspector.graph_view.label(), "Rows");
+        let catalog = inspector.state.presentation;
+        inspector.toggle_graph_view(0, catalog);
+        assert!(inspector.details.label().contains("Authored batch rows"));
+        assert_eq!(inspector.graph_view.label(), "All records");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(
+            record_name(row),
+            "Line 3 · review 1 fixture reviewer rev detail"
+        );
+        assert!(record_tooltip(row).contains("review 1 fixture reviewer rev detail"));
+        assert!(row.path.ends_with("unit-fixture/batch-record.txt"));
+        inspector.toggle_graph_view(0, catalog);
+        assert_eq!(inspector.graph_view.label(), "All records");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn plan_decisions_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let callback = Rc::new(Cell::new(None));
+    let dispatched = callback.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::CatalogSupplement(index, revision) = event {
+                dispatched.set(Some((index, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::DefaultPlan);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert_eq!(inspector.graph_view.label(), "Handoff");
+        assert_eq!(inspector.detail_supplement.label(), "Decisions");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.detail_supplement.do_callback();
+        let (index, revision) = callback.take().unwrap();
+        inspector.open_detail_supplement(index, revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored plan decisions"));
+        assert_eq!(inspector.detail_supplement.label(), "Risks");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Decision · Fixture choice");
+        assert!(record_tooltip(row).contains("ADR · ADR-0001"));
+        assert_eq!(row.path.to_str(), Some("docs/graph/plans/grill.md"));
+        inspector.toggle_graph_view(0, revision);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanDecisions);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert!(inspector.catalog_detail == CatalogDetail::Primary);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn plan_issues_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::DefaultPlan);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert_eq!(inspector.detail_supplement.label(), "Risks");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        let decisions = inspector.state.presentation;
+        inspector.open_detail_supplement(0, decisions);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored plan risks and questions"));
+        assert_eq!(inspector.detail_supplement.label(), "Decisions");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Risk · Fixture risk");
+        assert!(record_tooltip(row).contains("Impact · authored impact"));
+        inspector.open_detail_supplement(0, decisions);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanIssues);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanDecisions);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn plan_design_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let callback = Rc::new(Cell::new(None));
+    let dispatched = callback.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::CatalogSupplement(index, revision) = event {
+                dispatched.set(Some((index, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::DefaultPlan);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.detail_supplement.label(), "Design");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.detail_supplement.do_callback();
+        let (index, handoff_revision) = callback.take().unwrap();
+        inspector.open_detail_supplement(index, handoff_revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored options and architecture"));
+        assert_eq!(inspector.detail_supplement.label(), "Checks");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Options Considered");
+        assert_eq!(row.path.to_str(), Some("docs/graph/plans/grill.md"));
+        inspector.open_detail_supplement(0, handoff_revision);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanDesign);
+        let design_revision = inspector.state.presentation;
+        inspector.detail_supplement.do_callback();
+        let (index, revision) = callback.take().unwrap();
+        inspector.open_detail_supplement(index, revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored verification plan and done criteria"));
+        assert_eq!(inspector.detail_supplement.label(), "Handoff");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Verification Plan");
+        assert_eq!(row.path.to_str(), Some("docs/graph/plans/grill.md"));
+        inspector.open_detail_supplement(0, design_revision);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanChecks);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert!(inspector.details.label().contains("Authored plan handoff"));
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn plan_handoff_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::DefaultPlan);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        let overview = inspector.state.presentation;
+        assert_eq!(inspector.graph_view.label(), "Handoff");
+        inspector.toggle_graph_view(0, overview);
+        assert!(inspector.details.label().contains("Authored plan handoff"));
+        assert_eq!(inspector.graph_view.label(), "Plan file");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "14. Recommended Next Step");
+        assert_eq!(row.path.to_str(), Some("docs/graph/plans/grill.md"));
+        inspector.toggle_graph_view(0, overview);
+        assert_eq!(inspector.graph_view.label(), "Plan file");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn spec_values_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Specifications);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.search_input.set_value("spec-0002");
+        inspector.filter_catalog("spec-0002".into(), inspector.state.presentation);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.detail_supplement.label(), "Values");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        let contracts = inspector.state.presentation;
+        inspector.open_detail_supplement(0, contracts);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored declared values and data shapes"));
+        assert_eq!(inspector.detail_supplement.label(), "Contracts");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Data shapes");
+        inspector.open_detail_supplement(0, contracts);
+        assert!(inspector.catalog_detail == CatalogDetail::SpecValues);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert!(inspector.catalog_detail == CatalogDetail::Primary);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        assert_eq!(inspector.search_input.value(), "spec-0002");
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+}
+
+pub(super) fn spec_criteria_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let callback = Rc::new(Cell::new(None));
+    let dispatched = callback.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::CatalogSupplement(index, revision) = event {
+                dispatched.set(Some((index, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Specifications);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.search_input.set_value("spec-0002");
+        inspector.filter_catalog("spec-0002".into(), inspector.state.presentation);
+        assert!(inspector.detail_supplement.visible_r());
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        inspector.detail_supplement.do_callback();
+        let (index, revision) = callback.take().unwrap();
+        inspector.open_detail_supplement(index, revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored acceptance criteria and test design"));
+        assert_eq!(inspector.detail_supplement.label(), "Related");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Acceptance criterion · AC-1");
+        assert!(record_tooltip(row).contains("- [ ] AC-1"));
+        inspector.toggle_graph_view(0, revision);
+        assert!(inspector.catalog_detail == CatalogDetail::SpecCriteria);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert!(inspector.catalog_detail == CatalogDetail::Primary);
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        assert_eq!(inspector.search_input.value(), "spec-0002");
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+}
+
+pub(super) fn spec_related_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Specifications);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.search_input.set_value("spec-0002");
+        inspector.filter_catalog("spec-0002".into(), inspector.state.presentation);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert_eq!(inspector.detail_supplement.label(), "Related");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        let criteria = inspector.state.presentation;
+        inspector.open_detail_supplement(0, criteria);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored specification relationships"));
+        assert_eq!(inspector.detail_supplement.label(), "Criteria");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Related ADRs · ADR-0001");
+        assert!(record_tooltip(row).contains("- **Related ADRs:** ADR-0001"));
+        inspector.open_detail_supplement(0, criteria);
+        assert!(inspector.catalog_detail == CatalogDetail::SpecRelated);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert!(inspector.catalog_detail == CatalogDetail::SpecCriteria);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.search_input.value(), "spec-0002");
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+}
+
+pub(super) fn contract_mappings_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Specifications);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert!(inspector.contract_mappings.visible_r());
+        assert!(inspector.contract_mappings.w() >= inspector.contract_mappings.measure_label().0);
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        let contracts = inspector.state.presentation;
+        inspector.open_contract_mappings(0, contracts);
+        assert!(inspector.contract_overview.is_none());
+        inspector.open_contract_mappings(1, contracts);
+        assert!(inspector.details.label().contains("Authored test mappings"));
+        assert_eq!(inspector.graph_view.label(), "Contracts");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Authored Covers row");
+        assert!(record_tooltip(row).contains("Covers · FIXTURE_CONTRACT"));
+        inspector.toggle_graph_view(0, contracts);
+        assert!(inspector.catalog_detail == CatalogDetail::ContractMappings);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 2);
+        assert!(inspector.catalog_detail == CatalogDetail::Primary);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+    }
+}
+
+pub(super) fn spec_contracts_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Specifications);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.search_input.set_value("spec-0002");
+        inspector.filter_catalog("spec-0002".into(), inspector.state.presentation);
+        assert_eq!(inspector.graph_view.label(), "Contracts");
+        let catalog = inspector.state.presentation;
+        inspector.toggle_graph_view(0, catalog);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored contracts and failure modes"));
+        assert_eq!(inspector.graph_view.label(), "Specs");
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Contract · FIXTURE_CONTRACT");
+        assert!(record_tooltip(row).contains("Check · covered by authored fixture"));
+        inspector.toggle_graph_view(0, catalog);
+        assert_eq!(inspector.graph_view.label(), "Specs");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.search_input.value(), "spec-0002");
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        assert_eq!(inspector.records.value(), 1);
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+}
+
+pub(super) fn document_structure_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    for (section, path, status, caption, back) in [
+        (
+            Section::Data,
+            "docs/graph/data/data-contracts.md",
+            "Authored data structure",
+            "Dataset fields",
+            "All data",
+        ),
+        (
+            Section::Api,
+            "docs/graph/api/interfaces.md",
+            "Authored API structure",
+            "Request contract",
+            "All API",
+        ),
+        (
+            Section::Architecture,
+            "docs/graph/architecture/system.md",
+            "Authored architecture structure",
+            "System boundary",
+            "All docs",
+        ),
+        (
+            Section::Evaluations,
+            "docs/graph/evaluations/results/fixture.md",
+            "Authored evaluation structure",
+            "Recorded observations",
+            "All docs",
+        ),
+    ] {
+        inspector.select(section);
+        inspector.catalog = catalog::CatalogView::ready(Vec::new(), false);
+        inspector.render_catalog_rows(1);
+        assert!(!inspector.graph_view.visible_r());
+        inspector.catalog = catalog::CatalogView::ready(
+            vec![catalog::Row::graph(
+                path.into(),
+                "Fixture record".into(),
+                None,
+            )],
+            false,
+        );
+        inspector.render_catalog_rows(1);
+        for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+            inspector.panel.resize(0, 0, width, height);
+            inspector.panel.layout();
+            inspector.resize_navigation();
+            let overview = inspector.state.presentation;
+            assert_eq!(inspector.graph_view.label(), "Structure");
+            inspector.toggle_graph_view(0, overview);
+            assert!(inspector.details.label().contains(status));
+            assert_eq!(inspector.graph_view.label(), back);
+            assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+            let row = inspector.record(1, inspector.state.presentation).unwrap();
+            assert_eq!(record_name(row), caption);
+            assert_eq!(row.path.to_str(), Some(path));
+            inspector.toggle_graph_view(0, overview);
+            assert_eq!(inspector.graph_view.label(), back);
+            inspector.toggle_graph_view(0, inspector.state.presentation);
+            assert_eq!(inspector.records.value(), 1);
+        }
+    }
+}
+
+pub(super) fn verification_records_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let callback = Rc::new(Cell::new(None));
+    let dispatched = callback.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::CatalogSupplement(index, revision) = event {
+                dispatched.set(Some((index, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Verification);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert_eq!(inspector.graph_view.label(), "Gates");
+        assert_eq!(inspector.detail_supplement.label(), "Records");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.detail_supplement.do_callback();
+        let (index, revision) = callback.take().unwrap();
+        inspector.open_detail_supplement(index, revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored verification records"));
+        assert!(!inspector.detail_supplement.visible_r());
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Increment Fixture");
+        assert!(record_tooltip(row).contains("authored verification record"));
+        assert_eq!(
+            row.path.to_str(),
+            Some("docs/graph/runbooks/verification.md")
+        );
+        inspector.toggle_graph_view(0, revision);
+        assert!(inspector.catalog_detail == CatalogDetail::VerificationRecords);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn verification_gates_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Verification);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert_eq!(inspector.graph_view.label(), "Gates");
+        let catalog = inspector.state.presentation;
+        inspector.toggle_graph_view(0, catalog);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored verification gates"));
+        assert_eq!(inspector.graph_view.label(), "Runbook");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Gate · fixture check");
+        let tooltip = record_tooltip(row);
+        for field in [
+            "Command · fixture-tool --check",
+            "Expected outcome",
+            "Trusted since",
+        ] {
+            assert!(tooltip.contains(field));
+        }
+        inspector.toggle_graph_view(0, catalog);
+        assert_eq!(inspector.graph_view.label(), "Runbook");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn session_handoff_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Sessions);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.search_input.set_value("fixture-02");
+        inspector.filter_catalog("fixture-02".into(), inspector.state.presentation);
+        assert_eq!(inspector.graph_view.label(), "Handoff");
+        let overview = inspector.state.presentation;
+        inspector.toggle_graph_view(0, overview);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored session handoff"));
+        assert_eq!(inspector.graph_view.label(), "All sessions");
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        assert!(!inspector.search_controls.visible());
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Paused state");
+        inspector.toggle_graph_view(0, overview);
+        assert_eq!(inspector.graph_view.label(), "All sessions");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        assert_eq!(inspector.search_input.value(), "fixture-02");
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+    #[cfg(feature = "plant-link-check")]
+    session_handoff_worker_fixture(console);
+}
+
+#[cfg(feature = "plant-link-check")]
+fn session_handoff_worker_fixture(console: crate::pane_layout::ConsoleId) {
+    use std::{fs, path::Path};
+
+    let root =
+        std::env::temp_dir().join(format!("cypress-session-outline-ui-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join(".cypress")).unwrap();
+    fs::write(root.join(".cypress/seed.json"), br#"{"seed":"cypress"}"#).unwrap();
+    let folder = "docs/graph/plans/sessions";
+    fs::create_dir_all(root.join(folder)).unwrap();
+    let selected = format!("{folder}/2026-03-01-fixture.md");
+    let source = "# Session\n\n## Resume here\n\n### As of 2026-03-01\n";
+    fs::write(root.join(&selected), source).unwrap();
+    fs::write(root.join(folder).join("2026-03-02-other.md"), "# Other\n").unwrap();
+    let plant = crate::plant::Plant::open(&root).unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.loader = Some(catalog_worker::Loader::new([plant]));
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Sessions);
+    let load = |inspector: &mut Inspector| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while inspector.catalog.visible().is_empty() {
+            inspector.update_catalog(true, None);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    load(&mut inspector);
+    assert_eq!(inspector.catalog.visible().len(), 2);
+    inspector.search_input.set_value("fixture");
+    inspector.filter_catalog("fixture".into(), inspector.state.presentation);
+    inspector.toggle_graph_view(0, inspector.state.presentation);
+    assert!(matches!(inspector.catalog, catalog::CatalogView::Loading));
+    load(&mut inspector);
+    let row = inspector.record(2, inspector.state.presentation).unwrap();
+    assert_eq!(row.path, Path::new(&selected));
+    assert_eq!(row.offset, Some(source.find("### As of").unwrap() as u64));
+    inspector.toggle_graph_view(0, inspector.state.presentation);
+    inspector.update_catalog(true, None);
+    assert_eq!(inspector.catalog.visible().len(), 1);
+    assert_eq!(inspector.search_input.value(), "fixture");
+    assert_eq!(inspector.catalog.visible()[0].path, Path::new(&selected));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+pub(super) fn decision_refs_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let callback = Rc::new(Cell::new(None));
+    let dispatched = callback.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::GraphView(index, revision) = event {
+                dispatched.set(Some((index, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::Decisions);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        inspector.records.select(2);
+        let overview = inspector.state.presentation;
+        assert_eq!(inspector.graph_view.label(), "References");
+        inspector.toggle_graph_view(1, overview);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored references and amendments"));
+        assert!(!inspector.search_controls.visible());
+        assert_eq!(inspector.graph_view.label(), "All decisions");
+        assert!(inspector.records.h() >= 18);
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Amendment · Fixture revision");
+        inspector.toggle_graph_view(0, overview);
+        assert_eq!(inspector.graph_view.label(), "All decisions");
+        inspector.catalog = catalog::CatalogView::Loading;
+        inspector.state.revise();
+        inspector.render_catalog();
+        assert!(inspector.graph_view.visible_r());
+        assert!(inspector.graph_view.w() >= inspector.graph_view.measure_label().0);
+        inspector.graph_view.do_callback();
+        let (index, revision) = callback.take().unwrap();
+        inspector.toggle_graph_view(index, revision);
+        assert_eq!(inspector.records.value(), 2);
+
+        let overview = inspector.state.presentation;
+        assert_eq!(inspector.detail_supplement.label(), "Record");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.open_detail_supplement(1, overview);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored decision record"));
+        assert!(!inspector.detail_supplement.visible_r());
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(record_name(row), "Context");
+        assert!(record_tooltip(row).contains("## Context"));
+        inspector.toggle_graph_view(0, overview);
+        assert!(inspector.catalog_detail == CatalogDetail::DecisionRecord);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 2);
+    }
+}
+
+pub(super) fn plan_rows_layout_fixture() {
+    let mut layout = crate::pane_layout::Layout::default();
+    let console = layout.open_first().unwrap();
+    let submitted = Rc::new(RefCell::new(None));
+    let dispatched = submitted.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::FilterCatalog(query, revision) = event {
+                dispatched.replace(Some((query, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::AuthoredPlanRows);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert!(inspector.records.h() >= 18);
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert!(record_name(row).contains("Depends on 1 · Status held"));
+        assert_eq!(row.path.to_str(), Some("docs/graph/plans/grill.md"));
+        assert!(inspector.details.label().contains("Readiness unavailable"));
+        assert_eq!(inspector.graph_view.label(), "Dependencies");
+        inspector.records.select(2);
+        let overview = inspector.state.presentation;
+        inspector.toggle_graph_view(1, overview);
+        assert_eq!(inspector.graph_view.label(), "Back to rows");
+        assert!(inspector.details.label().contains("Authored dependencies"));
+        assert!(!inspector.search_controls.visible());
+        let target = inspector.record(2, inspector.state.presentation).unwrap();
+        assert!(record_name(target).contains("1 → Line 8"));
+        let dependency_revision = inspector.state.presentation;
+        assert_eq!(inspector.detail_supplement.label(), "Used by");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.open_detail_supplement(0, dependency_revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Rows referencing selected ID"));
+        assert_eq!(inspector.detail_supplement.label(), "Depends");
+        assert!(inspector.detail_supplement.w() >= inspector.detail_supplement.measure_label().0);
+        inspector.open_detail_supplement(0, dependency_revision);
+        assert!(inspector.catalog_detail == CatalogDetail::PlanReferencedBy);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert!(inspector.details.label().contains("Authored dependencies"));
+        inspector.toggle_graph_view(0, overview);
+        assert_eq!(inspector.graph_view.label(), "Back to rows");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 2);
+        inspector.search_input.set_value("Follow-up");
+        inspector.filter_catalog("Follow-up".into(), inspector.state.presentation);
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert!(inspector.record(2, inspector.state.presentation).is_some());
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.search_input.value(), "Follow-up");
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+        inspector.search_input.set_value("Baseline");
+        inspector.filter_catalog("Baseline".into(), inspector.state.presentation);
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        let referrer = inspector.record(1, inspector.state.presentation).unwrap();
+        assert!(record_name(referrer).contains("Fixture follow-up"));
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.search_input.value(), "Baseline");
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        inspector.filter_catalog(String::new(), inspector.state.presentation);
+    }
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        let rows = (1..=171)
+            .map(|row| {
+                let caption = if row == 169 {
+                    "Line 181 · Work notes · Late fixture marker".into()
+                } else {
+                    format!("Line {} · # {row} · Subject Fixture row", row + 12)
+                };
+                let mut record =
+                    catalog::Row::graph("docs/graph/plans/grill.md".into(), caption, None);
+                if row == 170 {
+                    record.plan_status = Some("held until review".into());
+                }
+                if row == 171 {
+                    record.plan_status = Some("held".into());
+                }
+                record
+            })
+            .collect();
+        inspector.catalog = catalog::CatalogView::ready(rows, true);
+        inspector.state.revise();
+        inspector.panel.resize(0, 0, width, height);
+        inspector.render_catalog();
+        inspector.resize_navigation();
+        assert_eq!(inspector.search_submit.label(), "Filter rows");
+        let caption_revision = inspector.state.presentation;
+        assert_eq!(inspector.detail_supplement.label(), "Status");
+        inspector.open_detail_supplement(0, caption_revision);
+        assert!(inspector.plan_status_filter);
+        assert_eq!(inspector.search_submit.label(), "Status equals");
+        assert!(inspector.search_submit.w() >= inspector.search_submit.measure_label().0);
+        assert_eq!(inspector.detail_supplement.label(), "Captions");
+        inspector.open_detail_supplement(0, caption_revision);
+        assert!(inspector.plan_status_filter);
+        inspector.search_input.set_value("HELD");
+        inspector.search_submit.do_callback();
+        let (query, revision) = submitted.borrow_mut().take().unwrap();
+        inspector.filter_catalog(query, revision);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Authored Status matches"));
+        assert_eq!(inspector.catalog.visible().len(), 1);
+        assert_eq!(
+            inspector.catalog.visible()[0].plan_status.as_deref(),
+            Some("held")
+        );
+        inspector.open_detail_supplement(0, inspector.state.presentation);
+        assert_eq!(inspector.search_submit.label(), "Filter rows");
+
+        assert!(inspector.search_controls.active_r());
+        inspector.turn_page(20, inspector.state.presentation);
+        let previous_page = inspector.catalog.visible()[0].graph_label.clone();
+        assert!(previous_page
+            .as_deref()
+            .is_some_and(|label| label.contains("# 161")));
+        for input in ["LaTe Fixture marker", "Not present", ""] {
+            inspector.search_input.set_value(input);
+            inspector.search_submit.do_callback();
+            let (query, revision) = submitted.borrow_mut().take().unwrap();
+            inspector.filter_catalog(query, revision);
+            match input {
+                "" => assert_eq!(inspector.catalog.visible()[0].graph_label, previous_page),
+                "Not present" => assert!(inspector
+                    .details
+                    .label()
+                    .contains("scanned captions · Incomplete")),
+                _ => {
+                    assert_eq!(inspector.catalog.visible().len(), 1);
+                    assert!(inspector.details.label().contains("Row matches"));
+                    assert!(record_name(&inspector.catalog.visible()[0]).contains("Line 181"));
+                }
+            }
+        }
+    }
+    for (view, status) in [
+        (
+            catalog::CatalogView::Unavailable,
+            "Default plan file unavailable",
+        ),
+        (
+            catalog::CatalogView::ready(Vec::new(), false),
+            "No authored plan entries",
+        ),
+        (
+            catalog::CatalogView::ready(Vec::new(), true),
+            "Incomplete or ambiguous",
+        ),
+    ] {
+        inspector.catalog = view;
+        inspector.state.revise();
+        inspector.render_catalog();
+        assert!(inspector.details.label().contains(status));
+        assert!(!inspector.records.visible());
+    }
+}
+
+pub(super) fn search_scope_layout_fixture() {
+    let mut layout = crate::pane_layout::Layout::default();
+    let alpha = layout.open_first().unwrap();
+    let (beta, _) = layout
+        .split(alpha, crate::pane_layout::Axis::Vertical)
+        .unwrap();
+    let dispatched = Rc::new(Cell::new(None));
+    let capture = dispatched.clone();
+    let mut inspector = Inspector::new(
+        || {},
+        move |_, event| {
+            if let Event::SearchScope(scope, revision) = event {
+                capture.set(Some((scope, revision)));
+            }
+        },
+    );
+    inspector.panel.show();
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.set_context(Some(Context {
+            console: alpha,
+            project: ProjectId::Alpha,
+            selection_epoch: 1,
+        }));
+        inspector.select(Section::Search);
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert!(inspector.search_scope_controls.visible_r());
+        assert!(inspector.search_scope_choice.w() >= 120);
+        assert_eq!(
+            inspector.search_scope_choice.value(),
+            SearchScope::All.index()
+        );
+        inspector.search_input.set_value("identity");
+        inspector.catalog = catalog::CatalogView::fixture_search("identity", SearchScope::All);
+        inspector.submitted_query = Some("identity".into());
+        inspector.render_catalog();
+        assert_eq!(inspector.catalog.visible().len(), 1);
+
+        inspector
+            .search_scope_choice
+            .set_value(SearchScope::Specifications.index());
+        inspector.search_scope_choice.do_callback();
+        let (scope, revision) = dispatched.take().unwrap();
+        inspector.set_search_scope(scope, revision);
+        assert!(inspector.catalog.visible().is_empty() && inspector.submitted_query.is_none());
+        assert_eq!(inspector.search_input.value(), "identity");
+        inspector.set_search_scope(SearchScope::Decisions, revision);
+        assert!(inspector.search_scope == SearchScope::Specifications);
+
+        inspector.submitted_query = Some("identity".into());
+        inspector.catalog =
+            catalog::CatalogView::fixture_search("identity", SearchScope::Specifications);
+        inspector.render_catalog();
+        assert!(inspector
+            .details
+            .label()
+            .contains("No matches · Specifications"));
+        inspector.catalog = catalog::CatalogView::ready(Vec::new(), true);
+        inspector.render_catalog();
+        assert!(inspector
+            .details
+            .label()
+            .contains("incomplete · Specifications"));
+
+        inspector.set_context(Some(Context {
+            console: beta,
+            project: ProjectId::Beta,
+            selection_epoch: 2,
+        }));
+        inspector.select(Section::Search);
+        assert_eq!(
+            inspector.search_scope_choice.value(),
+            SearchScope::All.index()
+        );
+        assert!(inspector.search_input.value().is_empty());
+    }
+}
+
+fn widget_bounds(widget: &impl WidgetExt) -> Rect {
+    Rect::new(
+        widget.x().into(),
+        widget.y().into(),
+        f64::from(widget.x()) + f64::from(widget.w()),
+        f64::from(widget.y()) + f64::from(widget.h()),
+    )
+}
+
+fn record_tooltip(row: &catalog::Row) -> String {
+    let path = row.path.to_string_lossy().replace(char::is_control, " ");
+    let label = row.record_metadata.as_ref().or(row.graph_label.as_ref());
+    if let (Some(label), Some(status)) = (label, &row.plan_status) {
+        return format!("{label}\nAuthored Status · {status}\n{path}");
+    }
+    match (label, path.is_empty()) {
+        (Some(label), true) => label.clone(),
+        (Some(label), false) => format!("{label}\n{path}"),
+        (None, _) => path,
+    }
+}
+
+fn select_record_line(browser: &mut HoldBrowser, line: i32, tooltips: &[String]) {
+    browser.select(line);
+    browser.make_visible(line);
+    set_record_tooltip(browser, tooltips);
+}
+
+fn set_record_tooltip(browser: &mut HoldBrowser, labels: &[String]) {
+    browser.set_tooltip(record_tooltip_for_line(browser.value(), labels));
+}
+
+fn record_tooltip_for_line(line: i32, labels: &[String]) -> &str {
+    line.checked_sub(1)
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| labels.get(index))
+        .map_or("", String::as_str)
+}
+
+fn record_name(row: &catalog::Row) -> String {
+    if let Some(label) = &row.graph_label {
+        return label.clone();
+    }
+    if let Some(label) = &row.record_metadata {
+        return label.clone();
+    }
+    let path = row.path.to_string_lossy().replace(char::is_control, " ");
+    #[cfg(feature = "plant-link-check")]
+    if let Some(offset) = row.offset {
+        return format!("{path} · byte {offset}");
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_path_filter_reaches_later_pages_and_does_not_match_metadata_labels() {
+        let mut fixture = catalog::CatalogView::synthetic(Section::Specifications);
+        assert!(fixture.paging().1);
+        let filtered = fixture
+            .filter("spec-0012.MD", catalog::Filter::Path)
+            .unwrap();
+        assert_eq!(filtered.visible().len(), 1);
+        assert_eq!(
+            filtered.visible()[0].path.to_str(),
+            Some("docs/graph/specs/SPEC-0012.md")
+        );
+        fixture.turn(1);
+        assert!(fixture
+            .visible()
+            .iter()
+            .any(|row| row == &filtered.visible()[0]));
+        fixture.turn(-1);
+        assert!(!filtered.paging().1);
+        let empty = fixture
+            .filter("terminal focus ownership", catalog::Filter::Path)
+            .unwrap();
+        assert_eq!(
+            empty.filter_status(catalog::Filter::Path),
+            "No matching paths"
+        );
+        assert!(fixture.paging().1);
+        assert!(Section::Specifications.supports_path_filter());
+        assert!(!Section::Documents.supports_path_filter());
+        assert!(!Section::Search.supports_path_filter());
+    }
+
+    #[test]
+    fn an_incomplete_catalog_cannot_claim_a_filter_found_no_project_matches() {
+        let fixture = catalog::CatalogView::synthetic(Section::Evaluations);
+        let empty = fixture
+            .filter("no-such-path", catalog::Filter::Path)
+            .unwrap();
+        assert!(empty.visible().is_empty());
+        assert_eq!(
+            empty.filter_status(catalog::Filter::Path),
+            "No matches in loaded paths · Incomplete"
+        );
+        assert!(catalog::CatalogView::Loading
+            .filter("fixture", catalog::Filter::Path)
+            .is_none());
+    }
+
+    #[test]
+    fn temporary_compact_reader_retains_only_its_catalog_context() {
+        let mut layout = crate::pane_layout::Layout::default();
+        let console = layout.open_first().unwrap();
+        let alpha = Context {
+            project: ProjectId::Alpha,
+            console,
+            selection_epoch: 2,
+        };
+        let other = Context {
+            project: ProjectId::Beta,
+            ..alpha
+        };
+        let revised = Context {
+            selection_epoch: 3,
+            ..alpha
+        };
+        let mut state = State {
+            project: Some(ProjectId::Alpha),
+            ..State::default()
+        };
+        for section in [Section::Documents, Section::Specifications] {
+            state.selection.insert(ProjectId::Alpha, section);
+            state.set_open(700, true);
+            assert!(state.park_catalog(700, alpha));
+            assert_eq!(state.placement(700), Placement::Hidden);
+            assert!(state.keeps_parked_catalog(Some(alpha)));
+            assert!(!state.keeps_parked_catalog(None));
+            assert!(!state.keeps_parked_catalog(Some(other)));
+            assert!(!state.keeps_parked_catalog(Some(revised)));
+            state.selection.insert(ProjectId::Alpha, Section::Search);
+            assert!(!state.keeps_parked_catalog(Some(alpha)));
+        }
+    }
+
+    #[test]
+    fn a_single_wide_result_leaves_room_above_its_horizontal_scrollbar() {
+        use super::super::{ARRANGE_HEIGHT, LIFECYCLE_HEIGHT, TOOLBAR_HEIGHT, WINDOW_MIN_HEIGHT};
+        assert_eq!(catalog_record_height(1, 200, 16), 34);
+        let panel = WINDOW_MIN_HEIGHT - ARRANGE_HEIGHT - LIFECYCLE_HEIGHT - TOOLBAR_HEIGHT;
+        for (input, overview) in [(32, 0), (0, OVERVIEW_DETAILS_HEIGHT + 4)] {
+            let available = catalog_available_height(panel, input, overview);
+            assert_eq!(catalog_record_height(1, available - available / 2, 16), 34);
+        }
+    }
+
+    #[test]
+    fn matching_captions_keep_distinct_source_tooltips() {
+        let mut first = catalog::Row::graph(
+            "docs/graph/specs/alpha/SPEC-0001.md".into(),
+            "fixture".into(),
+            None,
+        );
+        first.graph_label = None;
+        first.record_metadata = Some("SPEC-0001 · draft · Same title".into());
+        let mut second = first.clone();
+        second.path = "docs/graph/specs/beta/SPEC-0001.md".into();
+        assert_eq!(record_name(&first), record_name(&second));
+        assert!(record_tooltip(&first).ends_with("docs/graph/specs/alpha/SPEC-0001.md"));
+        let labels = [record_tooltip(&first), record_tooltip(&second)];
+        assert!(
+            record_tooltip_for_line(1, &labels).ends_with("docs/graph/specs/alpha/SPEC-0001.md")
+        );
+        assert!(record_tooltip_for_line(2, &labels).ends_with("docs/graph/specs/beta/SPEC-0001.md"));
+        assert_eq!(record_tooltip_for_line(0, &labels), "");
+        assert_eq!(record_tooltip_for_line(3, &labels), "");
+    }
+
+    #[test]
+    fn populated_search_and_query_accessibility_nodes_do_not_overlap() {
+        let navigation_end = NAVIGATION_START + NAVIGATION.len() as u64;
+        assert!(navigation_end <= RECORD_LIST_NODE);
+        assert!(FIRST_RECORD_NODE + catalog::PAGE_SIZE as u64 <= SEARCH_QUERY_NODE);
+        assert!(SEARCH_SUBMIT_NODE < NODES_PER_PRESENTATION);
+    }
+
+    #[test]
+    fn overview_elides_metadata_without_hiding_collection_completeness() {
+        let description = format!(
+            "CYPRESS version: {}\nWorking tree status unavailable\nRecorded HEAD branch: {}\nOverview records incomplete",
+            "x".repeat(90),
+            "é".repeat(90)
+        );
+        let compact = fit_overview_label(&description, 34, |line| line.chars().count() as i32);
+        assert!(compact.lines().next().unwrap().ends_with('…'));
+        assert!(compact.lines().nth(2).unwrap().ends_with('…'));
+        assert_eq!(compact.lines().last(), Some("Overview records incomplete"));
+    }
+
+    #[test]
+    fn only_a_left_double_click_on_a_selected_record_opens_it() {
+        assert_eq!(pointer_record(3, 1, true, true), Some(2));
+        assert_eq!(pointer_record(0, 1, true, true), None);
+        assert_eq!(pointer_record(3, 1, false, true), None);
+        assert_eq!(pointer_record(3, 1, true, false), None);
+        assert_eq!(pointer_record(3, 2, true, true), None);
+        assert_eq!(pointer_record(3, 3, true, true), None);
+    }
+
+    #[test]
+    fn wide_sidebar_preference_survives_compact_navigation() {
+        let mut state = State::default();
+        assert_eq!(state.placement(1512), Placement::Sidebar);
+        assert_eq!(state.placement(900), Placement::Hidden);
+        state.set_open(900, true);
+        assert_eq!(state.placement(900), Placement::WorkArea);
+        state.set_open(1512, false);
+        assert_eq!(state.placement(1512), Placement::Hidden);
+        assert_eq!(state.placement(900), Placement::WorkArea);
+    }
+
+    #[test]
+    fn section_history_follows_project_switches_without_fabricated_empty_context() {
+        let mut state = State::default();
+        assert!(state.section().is_none());
+        state.project = Some(ProjectId::Alpha);
+        state
+            .selection
+            .insert(ProjectId::Alpha, Section::Development);
+        state.project = Some(ProjectId::Beta);
+        assert_eq!(state.section(), Some(Section::Overview));
+        state.project = Some(ProjectId::Alpha);
+        assert_eq!(state.section(), Some(Section::Development));
+    }
+
+    #[test]
+    fn a_heading_does_not_replace_the_last_valid_navigation_row() {
+        let clicked = Section::Decisions.line();
+        assert_eq!(section_at(clicked), Some(Section::Decisions));
+        assert_eq!(section_at(clicked + 1), None);
+        assert_eq!(
+            next_section(clicked, 1),
+            Some((Section::Verification.line(), Section::Verification))
+        );
+    }
+
+    #[test]
+    fn reopen_invalidates_an_older_row_action_while_retaining_project_navigation() {
+        let mut state = State::default();
+        state.project = Some(ProjectId::Alpha);
+        state
+            .selection
+            .insert(ProjectId::Alpha, Section::Development);
+        state.set_open(900, true);
+        let queued = state.presentation;
+        state.set_open(900, false);
+        state.set_open(900, true);
+        assert_ne!(queued, state.presentation);
+        assert_eq!(state.section(), Some(Section::Development));
+    }
+
+    #[test]
+    fn a_native_resize_epoch_invalidates_queued_rows_even_after_a_width_round_trip() {
+        let mut state = State::default();
+        assert_eq!(state.sync_presentation(1280, 0), Placement::Sidebar);
+        let before = state.presentation;
+        // Two native resizes were delivered before the queued row action.
+        assert_eq!(state.sync_presentation(1280, 2), Placement::Sidebar);
+        assert_ne!(before, state.presentation);
+    }
+}

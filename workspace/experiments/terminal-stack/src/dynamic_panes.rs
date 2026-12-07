@@ -1,0 +1,7300 @@
+//! Native workspace and explicit dynamic trial modes.
+mod accessibility;
+mod inspector;
+mod multiline_paste;
+mod pane_controls;
+#[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+mod project_sync;
+mod reader;
+#[cfg(feature = "plant-link-check")]
+mod reader_resume;
+mod registration;
+pub(super) mod scrollback;
+mod stop_terminal;
+mod terminal_attention;
+mod terminal_find;
+mod terminal_review;
+pub(crate) use registration::{exec_registered, EXEC_ARG};
+
+use crate::{
+    clipboard_copy_shortcut, clipboard_paste_shortcut, encode_terminal_key,
+    pane_layout::{Axis, Close, ConsoleId, Layout, NodeId, Order, SplitId},
+    render, terminal_focus,
+    terminal_geometry::{TerminalSize, TextSize},
+    terminal_pointer::{Action as PointerAction, Input as PointerInput, Pointer},
+    terminal_selection::Viewport,
+    theme, ClipboardInput, ClipboardPaste, PointerQueue, Session, SessionCleanup, SyncWakeup,
+    TerminalRetirement, SESSION_SHUTDOWN_TIMEOUT,
+};
+use fltk::{
+    app,
+    button::Button,
+    draw,
+    enums::{Align, CallbackReason, Event, FrameType, Key, Shortcut},
+    frame::Frame,
+    group::{Flex, Group, Tile},
+    prelude::*,
+    window::Window,
+};
+use pane_controls::{Arrange, Command as PaneCommand, ARRANGE_HEIGHT};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    fs,
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
+const MIN_WIDTH: i32 = 160;
+const MIN_HEIGHT: i32 = 112;
+const WINDOW_MIN_WIDTH: i32 = 730;
+const WINDOW_MIN_HEIGHT: i32 = 400;
+const DEFAULT_WINDOW_SIZE: (i32, i32) = (1000, 680);
+const TOOLBAR_HEIGHT: i32 = 38;
+const LIFECYCLE_HEIGHT: i32 = 32;
+const CHROME_INSET: i32 = 4;
+const CHROME_GAP: i32 = 4;
+const WORKSPACE_TOOLBAR_WIDTHS: [i32; 5] = [92, 102, 91, 48, 86];
+const ARRANGE_BUTTON_WIDTH: i32 = 64;
+const REFERENCE_BUTTON_WIDTH: i32 = 116;
+const INSPECTOR_BUTTON_WIDTH: i32 = 88;
+const LIFECYCLE_WIDTHS: [i32; 9] = [142, 96, 36, 48, 36, 156, 114, 114, 114];
+const COMPACT_LIFECYCLE_WIDTHS: [i32; 9] = [112, 78, 26, 34, 26, 112, 96, 96, 94];
+
+fn compact_lifecycle_controls_fit(width: i32, actions: usize) -> bool {
+    let ordinary_width =
+        LIFECYCLE_WIDTHS[..6].iter().sum::<i32>() + LIFECYCLE_WIDTHS[6] * actions as i32;
+    ordinary_width + (6 + actions) as i32 * CHROME_GAP + 2 * CHROME_INSET > width
+}
+
+fn review_shortcut(key: Key, state: Shortcut) -> bool {
+    key == Key::F7
+        && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+}
+
+fn references_shortcut(key: Key, state: Shortcut) -> bool {
+    key == Key::F8
+        && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+}
+
+fn inspector_shortcut(key: Key, state: Shortcut) -> bool {
+    key == Key::F9
+        && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+}
+
+#[derive(Clone)]
+enum Action {
+    PaneCommand(PaneCommand, u64, bool),
+    New,
+    StartExisting(FocusStamp),
+    FocusStartExisting(FocusStamp),
+    ApplyConsoleControl(ConsoleControl, u64),
+    ResolveConsoleConfirmation(u64, bool),
+    ResolveMultilinePaste(u64, bool),
+    Split(Axis),
+    Launch(ProjectId),
+    ProjectForm(registration::Request),
+    CancelLaunch,
+    Resize(SplitId, f64),
+    Zoom,
+    SelectOrder(Order),
+    SelectAttention,
+    SelectDirection(crate::pane_layout::Direction),
+    MoveConsole(Order),
+    ToggleArrange,
+    CloseConsole(ConsoleId),
+    Accessibility(accesskit::ActionRequest, Option<u64>),
+    FocusPane(ConsoleId),
+    Review(terminal_review::Event),
+    ReviewButton(FocusStamp, accesskit::Action),
+    Reader(
+        FocusStamp,
+        Option<reader::Ticket>,
+        Option<u64>,
+        reader::Event,
+    ),
+    Inspector(Option<FocusStamp>, Option<u64>, inspector::Event),
+    Appearance(AppearanceAction, u64),
+    TerminalFind(FocusStamp, terminal_find::Command, Option<String>),
+    Capture,
+}
+
+impl Action {
+    fn allowed_while_reviewing(&self) -> bool {
+        matches!(
+            self,
+            Action::Review(_)
+                | Action::ReviewButton(..)
+                | Action::Accessibility(..)
+                // These actions must reach dispatch to release their input gate.
+                | Action::Appearance(..)
+                | Action::ApplyConsoleControl(..)
+                | Action::PaneCommand(..)
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AppearanceAction {
+    Focus,
+    ToggleTheme,
+    StepText(i8),
+    Scrollback(scrollback::Limit),
+}
+
+fn update_appearance_footer(
+    toggle: &mut Button,
+    smaller: &mut Button,
+    points: &mut Frame,
+    larger: &mut Button,
+    text: TextSize,
+) {
+    toggle.set_label(&format!("Theme: {}", theme::Theme::current().title()));
+    points.set_label(&format!("{} pt", text.points()));
+    for (button, direction) in [(smaller, -1), (larger, 1)] {
+        if text.step(direction).is_some() {
+            button.activate();
+        } else {
+            if button.has_focus() {
+                let _ = toggle.take_focus();
+            }
+            button.deactivate();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+enum ProjectId {
+    Alpha,
+    Beta,
+    Registered(usize),
+}
+
+impl ProjectId {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Alpha => "Synthetic Alpha",
+            Self::Beta => "Synthetic Beta",
+            Self::Registered(_) => "Registered project",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Alpha => 0,
+            Self::Beta => 1,
+            Self::Registered(index) => index + 2,
+        }
+    }
+
+    #[cfg(feature = "plant-link-check")]
+    fn reader_index(self) -> usize {
+        self.index()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LaunchTarget {
+    First,
+    Existing(ConsoleId),
+    Split { console: ConsoleId, axis: Axis },
+}
+
+struct RegisteredLaunchIntent {
+    target: LaunchTarget,
+    project: usize,
+    executable: PathBuf,
+    arguments: Vec<std::ffi::OsString>,
+    owner_epoch: u64,
+    size: TerminalSize,
+}
+
+struct PendingRetirement {
+    console: ConsoleId,
+    deadline: Instant,
+    intent: RegisteredLaunchIntent,
+}
+
+impl RegisteredLaunchIntent {
+    fn start(
+        self,
+        registry: &registration::Registry,
+        focus: &Focus,
+        admission: &crate::terminal_admission::Budget,
+    ) -> Result<PendingRegisteredLaunch, String> {
+        let project = registry
+            .get(self.project)
+            .ok_or("The original project is unavailable")?;
+        let lease = admission.reserve()?;
+        let job =
+            registration::Job::start(project, self.executable, self.arguments, self.size, lease)
+                .map_err(|error| error.to_string())?;
+        focus.pending_startup.replace(Some(job.cancellation()));
+        let label = project.path.file_name().unwrap_or(project.path.as_os_str());
+        Ok(PendingRegisteredLaunch {
+            job,
+            target: self.target,
+            project: self.project,
+            label: label.to_string_lossy().into_owned(),
+            owner_epoch: self.owner_epoch,
+            initial_size: self.size,
+            approved: false,
+            geometry_changed: false,
+        })
+    }
+}
+
+enum ProjectForget {
+    Preparing {
+        request: u64,
+        project: usize,
+    },
+    Confirming {
+        project: usize,
+        permit: registration::ForgetPermit,
+    },
+    Saving {
+        request: u64,
+        project: usize,
+    },
+}
+
+struct PendingRegisteredLaunch {
+    job: registration::Job,
+    target: LaunchTarget,
+    project: usize,
+    label: String,
+    owner_epoch: u64,
+    initial_size: TerminalSize,
+    approved: bool,
+    geometry_changed: bool,
+}
+
+#[derive(Default)]
+struct Focus {
+    selected: Cell<Option<ConsoleId>>,
+    input: Cell<Option<ConsoleId>>,
+    focus_targets: RefCell<HashMap<ConsoleId, FocusTarget>>,
+    projected_focus_before: Cell<Option<ConsoleId>>,
+    reader_blocks_input: Cell<bool>,
+    review_blocks_input: Cell<bool>,
+    arrangement_enabled: bool,
+    arranging: Cell<bool>,
+    confirming_dialog: Cell<bool>,
+    review_pending: Cell<Option<FocusStamp>>,
+    find_pending: Cell<Option<FocusStamp>>,
+    find_owner: Cell<Option<ConsoleId>>,
+    find_hit: Cell<Option<(ConsoleId, u64, terminal_find::Hit)>>,
+    attention_available: Cell<bool>,
+    launch: Cell<Option<LaunchTarget>>,
+    paste: ClipboardPaste<ConsoleId>,
+    selection_epoch: Cell<u64>,
+    ownership: Arc<Ownership>,
+    window_inactive: Cell<bool>,
+    pending_startup: RefCell<Option<std::sync::Weak<registration::Cancellation>>>,
+    reference_console: Cell<Option<ConsoleId>>,
+    #[cfg(target_os = "macos")]
+    native_window: RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>>,
+}
+
+#[derive(Clone)]
+struct FocusTarget {
+    session: std::rc::Weak<RefCell<Session>>,
+    negotiation: Arc<terminal_focus::Negotiation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FocusStamp {
+    console: ConsoleId,
+    ownership_epoch: u64,
+}
+
+#[derive(Default)]
+struct Ownership {
+    epoch: AtomicU64,
+    navigation_actions: AtomicUsize,
+    review_epoch: AtomicU64,
+}
+
+impl Ownership {
+    fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    fn begin_navigation_action(&self) -> u64 {
+        let epoch = self.epoch();
+        self.navigation_actions.fetch_add(1, Ordering::AcqRel);
+        epoch
+    }
+
+    fn end_navigation_action(&self) {
+        self.navigation_actions.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    fn begin_review_action(&self, stamp: FocusStamp) {
+        if let Some(epoch) = stamp.ownership_epoch.checked_add(1) {
+            self.review_epoch.fetch_max(epoch, Ordering::AcqRel);
+        }
+    }
+
+    fn end_review_action(&self, stamp: FocusStamp) {
+        if let Some(epoch) = stamp.ownership_epoch.checked_add(1) {
+            let _ =
+                self.review_epoch
+                    .compare_exchange(epoch, 0, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+
+    fn review_blocks_input(&self) -> bool {
+        self.epoch()
+            .checked_add(1)
+            .is_some_and(|epoch| self.review_epoch.load(Ordering::Acquire) == epoch)
+    }
+
+    fn blocks_input(&self) -> bool {
+        self.navigation_actions.load(Ordering::Acquire) != 0
+    }
+}
+
+impl Focus {
+    #[cfg(target_os = "macos")]
+    fn attach_window(&self, window: &Window) {
+        let handle = window.raw_handle().cast::<objc2_app_kit::NSWindow>();
+        // A shown FLTK window's macOS raw handle is its NSWindow.
+        *self.native_window.borrow_mut() = unsafe { objc2::rc::Retained::retain(handle) };
+        self.observe_window();
+    }
+
+    fn observe_window(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(window) = self.native_window.borrow().as_ref() {
+            self.set_window_active(window.isKeyWindow());
+        }
+        !self.window_inactive.get()
+    }
+
+    fn set_window_active(&self, active: bool) {
+        if self.window_inactive.replace(!active) != !active {
+            self.advance_owner();
+            if !active {
+                self.finish_focus_projection();
+                self.clear_input();
+            }
+        }
+    }
+
+    fn advance_owner(&self) {
+        if let Some(startup) = self
+            .pending_startup
+            .borrow()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            startup.cancel();
+        }
+        self.ownership.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn select(&self, id: ConsoleId) {
+        self.reader_blocks_input.set(false);
+        if self.selected.replace(Some(id)) != Some(id) {
+            self.selection_epoch
+                .set(self.selection_epoch.get().wrapping_add(1));
+        }
+        self.advance_owner();
+    }
+
+    fn clear_selection(&self) {
+        if self.selected.take().is_some() {
+            self.selection_epoch
+                .set(self.selection_epoch.get().wrapping_add(1));
+        }
+        self.advance_owner();
+    }
+
+    fn launch_focus_is_current(&self, owner_epoch: u64, form_owns_widget: bool) -> bool {
+        form_owns_widget
+            && self.observe_window()
+            && self.launch.get().is_some()
+            && self.ownership.epoch() == owner_epoch
+    }
+
+    fn gate_reader(&self, console: ConsoleId) -> Option<FocusStamp> {
+        if !self.observe_window()
+            || self.launch.get().is_some()
+            || self.confirming_dialog.get()
+            || self.selected.get() != Some(console)
+        {
+            return None;
+        }
+        // Stop accepting new input immediately. Keep the prior owner until
+        // dispatch so its held terminal button can be released in queue order.
+        self.reader_blocks_input.set(true);
+        self.paste.cancel_pastes();
+        Some(FocusStamp {
+            console,
+            ownership_epoch: self.ownership.epoch(),
+        })
+    }
+
+    fn owns(&self, stamp: FocusStamp) -> bool {
+        self.observe_window()
+            && self.launch.get().is_none()
+            && self.selected.get() == Some(stamp.console)
+            && self.ownership.epoch() == stamp.ownership_epoch
+    }
+
+    fn resize_input_stamp(&self) -> Option<FocusStamp> {
+        let console = self.input.get()?;
+        (self.observe_window() && !self.confirming_dialog.get() && self.accepts_input(console))
+            .then(|| FocusStamp {
+                console,
+                ownership_epoch: self.ownership.epoch(),
+            })
+    }
+
+    fn can_restore_resize_input(&self, stamp: FocusStamp) -> bool {
+        self.owns(stamp)
+            && !self.confirming_dialog.get()
+            && !self.review_intent_blocks_input()
+            && !self.review_blocks_input.get()
+            && !self.reader_blocks_input.get()
+            && !self.ownership.blocks_input()
+    }
+
+    fn reader_context(&self, panes: &HashMap<ConsoleId, Pane>) -> Option<reader::Context> {
+        let console = self.selected.get()?;
+        Some(reader::Context {
+            console,
+            project: panes.get(&console)?.project?,
+            selection_epoch: self.selection_epoch.get(),
+        })
+    }
+
+    fn register_focus_target(&self, id: ConsoleId, session: &Rc<RefCell<Session>>) {
+        let mut targets = self.focus_targets.borrow_mut();
+        targets.retain(|_, target| target.session.strong_count() != 0);
+        targets.insert(
+            id,
+            FocusTarget {
+                session: Rc::downgrade(session),
+                negotiation: session.borrow().focus_negotiation.clone(),
+            },
+        );
+    }
+
+    fn set_input(&self, desired: Option<ConsoleId>) -> Option<ConsoleId> {
+        let desired =
+            desired.filter(|id| self.selected.get() == Some(*id) && self.observe_window());
+        let previous = self.input.replace(desired);
+        if self.projected_focus_before.get().is_none() {
+            self.report_input_transition(previous, desired);
+        }
+        previous
+    }
+
+    fn finish_focus_projection(&self) {
+        if let Some(previous) = self.projected_focus_before.take() {
+            self.report_input_transition(Some(previous), self.input.get());
+        }
+    }
+
+    fn report_input_transition(&self, previous: Option<ConsoleId>, desired: Option<ConsoleId>) {
+        if previous == desired {
+            return;
+        }
+        if let Some(id) = previous {
+            self.queue_focus_report(id, terminal_focus::Change::Lost);
+        }
+        if let Some(id) = desired {
+            self.queue_focus_report(id, terminal_focus::Change::Gained);
+        }
+    }
+
+    fn queue_focus_report(&self, id: ConsoleId, change: terminal_focus::Change) {
+        let Some(target) = self.focus_targets.borrow().get(&id).cloned() else {
+            return;
+        };
+        let Some(observed) = target.negotiation.current() else {
+            return;
+        };
+        let endpoint = target.session;
+        if !self.paste.queue_focus_report(id, move || {
+            if let Some(session) = endpoint.upgrade() {
+                session.borrow_mut().write_focus_report(change, observed);
+            }
+        }) {
+            target.negotiation.note_overflow();
+        }
+        app::awake();
+    }
+
+    fn clear_input(&self) -> Option<ConsoleId> {
+        let previous = self.set_input(None);
+        self.reader_blocks_input.set(false);
+        self.paste.cancel_pastes();
+        previous
+    }
+
+    fn request_review(&self, console: ConsoleId) {
+        if self.observe_window() {
+            self.request_review_at(FocusStamp {
+                console,
+                ownership_epoch: self.ownership.epoch(),
+            });
+        }
+    }
+
+    fn request_review_at(&self, stamp: FocusStamp) {
+        if !self.review_blocks_input.get()
+            && self.review_pending.get().is_none()
+            && self.owns(stamp)
+        {
+            // Gate the native callback itself, before FLTK can deliver more
+            // input in this event batch.
+            self.review_pending.set(Some(stamp));
+            app::awake();
+        }
+    }
+
+    fn take_ready_review(&self, older_input_drained: bool) -> Option<FocusStamp> {
+        if !older_input_drained {
+            return None;
+        }
+        self.review_pending.take().filter(|stamp| {
+            self.owns(*stamp) && !self.confirming_dialog.get() && !self.reader_blocks_input.get()
+        })
+    }
+
+    fn request_terminal_find(&self, console: ConsoleId) {
+        if self.observe_window()
+            && self.selected.get() == Some(console)
+            && !self.confirming_dialog.get()
+            && !self.review_intent_blocks_input()
+        {
+            self.find_pending.set(Some(FocusStamp {
+                console,
+                ownership_epoch: self.ownership.epoch(),
+            }));
+            app::awake();
+        }
+    }
+
+    fn yield_terminal_find(&self) {
+        self.find_pending.set(None);
+        self.find_owner.set(None);
+        self.find_hit.set(None);
+    }
+
+    fn find_blocks_new_input(&self, console: ConsoleId) -> bool {
+        self.find_owner.get() == Some(console)
+            || self
+                .find_pending
+                .get()
+                .is_some_and(|stamp| stamp.console == console)
+    }
+
+    fn can_claim_native_input(&self, id: ConsoleId) -> bool {
+        self.selected.get() == Some(id)
+            && self.observe_window()
+            && self.launch.get().is_none()
+            && !self.confirming_dialog.get()
+            && !self.ownership.blocks_input()
+            && !self.reader_blocks_input.get()
+            && !self.review_blocks_input.get()
+            && !self.review_intent_blocks_input()
+            && !self.find_blocks_new_input(id)
+    }
+
+    fn accepts_input(&self, id: ConsoleId) -> bool {
+        !self.review_intent_blocks_input()
+            && !self.find_blocks_new_input(id)
+            && self.accepts_pointer_replay(id)
+    }
+
+    fn review_intent_blocks_input(&self) -> bool {
+        self.review_pending.get().is_some() || self.ownership.review_blocks_input()
+    }
+
+    fn accepts_pointer_replay(&self, id: ConsoleId) -> bool {
+        self.launch.get().is_none()
+            && !self.confirming_dialog.get()
+            && !self.reader_blocks_input.get()
+            && !self.review_blocks_input.get()
+            && !self.ownership.blocks_input()
+            && self.selected.get() == Some(id)
+            && self.input.get() == Some(id)
+    }
+}
+
+struct OwnedDir {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl OwnedDir {
+    fn create(path: PathBuf) -> io::Result<Self> {
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let metadata = fs::symlink_metadata(&path)?;
+        Ok(Self {
+            path,
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        })
+    }
+
+    fn verified_path(&self) -> io::Result<&Path> {
+        let metadata = fs::symlink_metadata(&self.path)?;
+        if !metadata.is_dir() || metadata.dev() != self.dev || metadata.ino() != self.ino {
+            return Err(io::Error::other("Synthetic project directory was replaced"));
+        }
+        Ok(&self.path)
+    }
+}
+
+impl Drop for OwnedDir {
+    fn drop(&mut self) {
+        match self.verified_path().and_then(fs::remove_dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!(
+                    "Retained synthetic directory {} · {error}",
+                    self.path.display()
+                );
+            }
+        }
+    }
+}
+
+pub(crate) struct SyntheticProjects {
+    alpha: OwnedDir,
+    beta: OwnedDir,
+    root: OwnedDir,
+}
+
+impl SyntheticProjects {
+    pub(crate) fn create() -> io::Result<Self> {
+        // Use the system temporary directory directly, independently of any
+        // caller-controlled TMPDIR that may point into a registered plant.
+        Self::create_in(Path::new(crate::SHELL_SCRATCH_BASE))
+    }
+
+    fn create_in(base: &Path) -> io::Result<Self> {
+        let mut random = fs::File::open("/dev/urandom")?;
+        let root = loop {
+            let mut bytes = [0; 16];
+            random.read_exact(&mut bytes)?;
+            let mut name = String::from("cypress-synthetic-projects-");
+            for byte in bytes {
+                write!(name, "{byte:02x}").expect("formatting into String");
+            }
+            let candidate = base.join(name);
+            match OwnedDir::create(candidate) {
+                Ok(dir) => break dir,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        let alpha = OwnedDir::create(root.path.join("synthetic-alpha"))?;
+        let beta = OwnedDir::create(root.path.join("synthetic-beta"))?;
+        Ok(Self { alpha, beta, root })
+    }
+
+    fn path(&self, project: ProjectId) -> io::Result<&Path> {
+        self.root.verified_path()?;
+        match project {
+            ProjectId::Alpha => self.alpha.verified_path(),
+            ProjectId::Beta => self.beta.verified_path(),
+            ProjectId::Registered(_) => {
+                Err(io::Error::other("Registered project is not a fixture"))
+            }
+        }
+    }
+
+    #[cfg(any(feature = "plant-link-check", test))]
+    pub(crate) fn working_directory(&self, secondary: bool) -> io::Result<&Path> {
+        self.path(if secondary {
+            ProjectId::Beta
+        } else {
+            ProjectId::Alpha
+        })
+    }
+}
+
+fn pane_tooltip(location: Option<&Path>, name: &str, diagnostic: &str) -> String {
+    let details = location.map_or_else(|| name.to_owned(), |path| path.display().to_string());
+    if diagnostic.is_empty() {
+        details
+    } else {
+        format!("{details}\n{diagnostic}")
+    }
+}
+
+struct ActiveTerminalFind {
+    stamp: FocusStamp,
+    revision: u64,
+    query: String,
+    search: Option<terminal_find::Search>,
+    first_move: terminal_find::Command,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConsoleControl {
+    Stop,
+    ClearHistory,
+    RetryResize,
+    ReturnLive,
+}
+
+struct ConsoleControlRequest {
+    kind: ConsoleControl,
+    serial: u64,
+    stamp: FocusStamp,
+    session: std::rc::Weak<RefCell<Session>>,
+}
+
+struct PendingClearHistory {
+    request: Rc<ConsoleControlRequest>,
+    confirmed: bool,
+}
+
+impl ConsoleControlRequest {
+    fn session(
+        &self,
+        focus: &Focus,
+        panes: &HashMap<ConsoleId, Pane>,
+    ) -> Option<Rc<RefCell<Session>>> {
+        if !focus.owns(self.stamp) || focus.review_blocks_input.get() {
+            return None;
+        }
+        let current = panes.get(&self.stamp.console)?.session.as_ref()?;
+        let eligible = self.matches_session(current)
+            && match self.kind {
+                ConsoleControl::Stop => current.borrow().can_stop(),
+                ConsoleControl::ClearHistory => scrollback::can_clear(&current.borrow().term),
+                ConsoleControl::RetryResize => current.borrow().can_retry_resize(),
+                ConsoleControl::ReturnLive => current.borrow().can_return_live(),
+            };
+        eligible.then(|| current.clone())
+    }
+
+    fn matches_session(&self, current: &Rc<RefCell<Session>>) -> bool {
+        self.session.ptr_eq(&Rc::downgrade(current))
+    }
+
+    fn can_return_focus(
+        &self,
+        focus: &Focus,
+        current: Option<&Rc<RefCell<Session>>>,
+        confirmation_owns_focus: bool,
+    ) -> bool {
+        confirmation_owns_focus
+            && focus.owns(self.stamp)
+            && !focus.ownership.blocks_input()
+            && !focus.review_intent_blocks_input()
+            && !focus.review_blocks_input.get()
+            && !focus.reader_blocks_input.get()
+            && current.is_some_and(|session| self.matches_session(session))
+    }
+}
+
+#[derive(Default)]
+struct PaneProjectLabel {
+    project: Option<ProjectId>,
+    path: Option<PathBuf>,
+    name: String,
+    diagnostic: String,
+}
+
+struct Pane {
+    frame: Frame,
+    attention: Rc<Cell<terminal_attention::Attention>>,
+    session: Option<Rc<RefCell<Session>>>,
+    pointer: Rc<RefCell<Pointer>>,
+    pointer_queue: Rc<PointerQueue>,
+    project: Option<ProjectId>,
+    project_label: Rc<RefCell<PaneProjectLabel>>,
+    saved_project: Option<registration::SavedIdentity>,
+    checking_project: bool,
+    fixture_retry: Option<&'static str>,
+    title: String,
+}
+
+impl Pane {
+    fn retries_session(&self) -> bool {
+        self.fixture_retry.is_some()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.borrow().can_retry())
+    }
+
+    fn start_label(&self, enable_retry: bool) -> Option<&'static str> {
+        if let Some(session) = self.session.as_ref().map(|session| session.borrow()) {
+            if session.user_stop_requested {
+                return (session.retirement() == TerminalRetirement::Confirmed)
+                    .then_some("Start console");
+            }
+        }
+        if enable_retry && self.retries_session() {
+            Some("Retry console")
+        } else if self.session.is_none() {
+            Some("Start console")
+        } else {
+            None
+        }
+    }
+
+    fn status(&self) -> String {
+        if let Some(status) = self.fixture_retry {
+            return status.into();
+        }
+        match (&self.session, self.project) {
+            (Some(session), _) => session.borrow().status_label(),
+            (None, Some(_)) => "Stopped · Start console to open a terminal".into(),
+            (None, None) if self.checking_project => {
+                "Stopped · Checking original project folder…".into()
+            }
+            (None, None) => "Stopped · Original project folder unavailable".into(),
+        }
+    }
+
+    fn sync_project_label(&mut self, location: Option<&Path>) {
+        let diagnostic = self
+            .session
+            .as_ref()
+            .map_or_else(String::new, |session| session.borrow().status_label());
+        let mut label = self.project_label.borrow_mut();
+        let same_identity = !label.name.is_empty()
+            && label.project == self.project
+            && label.path.as_deref() == location;
+        if same_identity && label.diagnostic == diagnostic {
+            return;
+        }
+        if !same_identity {
+            label.project = self.project;
+            label.path = location.map(Path::to_owned);
+            label.name = if let Some(path) = location {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .replace(char::is_control, " ")
+            } else {
+                self.project
+                    .map_or("Project unavailable", ProjectId::label)
+                    .to_owned()
+            };
+        }
+        label.diagnostic = diagnostic;
+        let details = pane_tooltip(location, &label.name, &label.diagnostic);
+        self.frame.set_tooltip(&details);
+        self.frame.redraw();
+    }
+
+    fn redraw_stopped(&mut self) {
+        self.frame
+            .set_label(&format!("{}\n\n{}", self.title, self.status()));
+        self.frame.redraw();
+    }
+
+    fn remove_frame(mut self) -> Option<Rc<RefCell<Session>>> {
+        self.pointer_queue.reset();
+        self.pointer.borrow_mut().cancel();
+        self.frame.hide();
+        if let Some(mut parent) = self.frame.parent() {
+            parent.remove(&self.frame);
+        }
+        app::delete_widget(self.frame);
+        self.session.take()
+    }
+}
+
+fn console_viewport(frame: &Frame, text: TextSize) -> Viewport {
+    Viewport::new(
+        frame.x() + 6,
+        frame.y() + 28,
+        frame.w() - 12,
+        frame.h() - 32,
+        text.cell_width(),
+        text.cell_height(),
+    )
+}
+
+fn pane_references(pane: &Pane, read_only: bool) -> crate::hit_test::VisibleReferences {
+    let include = if read_only {
+        reader::plant_reference
+    } else {
+        reader::fixture_reference
+    };
+    pane.session
+        .as_ref()
+        .map_or_else(Default::default, |session| {
+            let session = session.borrow();
+            crate::hit_test::visible_references_in_viewport(
+                &session.term,
+                console_viewport(&pane.frame, session.geometry.actual.text),
+                include,
+            )
+        })
+}
+
+fn pane_reference_is_visible(pane: &Pane, token: &str) -> bool {
+    pane.session.as_ref().is_some_and(|session| {
+        let session = session.borrow();
+        console_viewport(&pane.frame, session.geometry.actual.text).fits_grid(&session.term)
+            && crate::hit_test::contains_visible_reference(&session.term, token)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Bounds {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl Bounds {
+    fn of(widget: &impl WidgetExt) -> Self {
+        Self {
+            x: widget.x(),
+            y: widget.y(),
+            w: widget.w(),
+            h: widget.h(),
+        }
+    }
+
+    fn divide(self, axis: Axis, ratio: f64, first: (i32, i32), second: (i32, i32)) -> [Self; 2] {
+        match axis {
+            Axis::Vertical => {
+                let w = ((self.w as f64 * ratio).round() as i32).clamp(first.0, self.w - second.0);
+                [
+                    Self { w, ..self },
+                    Self {
+                        x: self.x + w,
+                        w: self.w - w,
+                        ..self
+                    },
+                ]
+            }
+            Axis::Horizontal => {
+                let h = ((self.h as f64 * ratio).round() as i32).clamp(first.1, self.h - second.1);
+                [
+                    Self { h, ..self },
+                    Self {
+                        y: self.y + h,
+                        h: self.h - h,
+                        ..self
+                    },
+                ]
+            }
+        }
+    }
+
+    fn apply(self, widget: &mut impl WidgetExt) {
+        widget.resize(self.x, self.y, self.w, self.h);
+    }
+}
+
+fn fit_window_content(
+    origin: (i32, i32),
+    requested: (i32, i32),
+    work: Bounds,
+    side_border: i32,
+    title_bar: i32,
+) -> Bounds {
+    let fit_axis = |position, size: i32, start, available: i32, before, after, minimum| {
+        // Keep the content and its decorations in the work area when the
+        // display can accommodate the workspace's minimum usable size.
+        let first = start + before;
+        let capacity = available - before - after;
+        let extent = size.min(capacity).max(minimum);
+        let last = first + (capacity - extent).max(0);
+        (i32::clamp(position, first, last), extent)
+    };
+    let (x, w) = fit_axis(
+        origin.0,
+        requested.0,
+        work.x,
+        work.w,
+        side_border,
+        side_border,
+        WINDOW_MIN_WIDTH,
+    );
+    let (y, h) = fit_axis(
+        origin.1,
+        requested.1,
+        work.y,
+        work.h,
+        title_bar,
+        0,
+        WINDOW_MIN_HEIGHT,
+    );
+    Bounds { x, y, w, h }
+}
+
+fn fit_window(window: &mut Window, requested: (i32, i32)) -> (i32, i32) {
+    let (x, y, w, h) = app::screen_work_area(window.screen_num());
+    if w <= 0 || h <= 0 {
+        window.set_size(requested.0, requested.1);
+        return requested;
+    }
+    let fitted = fit_window_content(
+        (window.x(), window.y()),
+        requested,
+        Bounds { x, y, w, h },
+        (window.decorated_w() - window.w()).max(0) / 2,
+        (window.decorated_h() - window.h()).max(0),
+    );
+    if Bounds::of(window) != fitted {
+        fitted.apply(window);
+    }
+    (fitted.w, fitted.h)
+}
+
+fn pane_minimum(text: TextSize) -> (i32, i32) {
+    let (width, height) = TerminalSize::pane_dimensions(16, 4, text);
+    (width.max(MIN_WIDTH), height.max(MIN_HEIGHT))
+}
+
+fn minimums(
+    layout: &Layout,
+    root: NodeId,
+    split_target: Option<(ConsoleId, Axis)>,
+    text: TextSize,
+) -> HashMap<NodeId, (i32, i32)> {
+    let (pane_w, pane_h) = pane_minimum(text);
+    let mut sizes: HashMap<_, (i32, i32)> = HashMap::new();
+    let mut pending = vec![(root, false)];
+    while let Some((id, children_ready)) = pending.pop() {
+        let minimum = match id {
+            NodeId::Console(id) => match split_target.filter(|(target, _)| *target == id) {
+                Some((_, Axis::Vertical)) => (2 * pane_w, pane_h),
+                Some((_, Axis::Horizontal)) => (pane_w, 2 * pane_h),
+                None => (pane_w, pane_h),
+            },
+            NodeId::Split(id) => {
+                let branch = layout.branch(id).expect("existing split");
+                if !children_ready {
+                    pending.push((NodeId::Split(id), true));
+                    pending.push((branch.second, false));
+                    pending.push((branch.first, false));
+                    continue;
+                }
+                let (aw, ah) = sizes[&branch.first];
+                let (bw, bh) = sizes[&branch.second];
+                match branch.axis {
+                    Axis::Vertical => (aw.saturating_add(bw), ah.max(bh)),
+                    Axis::Horizontal => (aw.max(bw), ah.saturating_add(bh)),
+                }
+            }
+        };
+        sizes.insert(id, minimum);
+    }
+    sizes
+}
+
+fn projected_neighbor(
+    layout: &Layout,
+    bounds: Bounds,
+    console: ConsoleId,
+    direction: crate::pane_layout::Direction,
+    text: TextSize,
+) -> Option<ConsoleId> {
+    let root = layout.root()?;
+    if layout.zoomed().is_some() {
+        return layout.adjacent(console, direction);
+    }
+    let sizes = minimums(layout, root, None, text);
+    let (min_w, min_h) = sizes[&root];
+    if bounds.w < min_w || bounds.h < min_h {
+        return layout.adjacent(console, direction);
+    }
+    let mut ratios = HashMap::new();
+    let mut pending = vec![(root, bounds)];
+    while let Some((node, bounds)) = pending.pop() {
+        let NodeId::Split(id) = node else { continue };
+        let branch = layout.branch(id).expect("existing split");
+        let [first, second] = bounds.divide(
+            branch.axis,
+            branch.ratio,
+            sizes[&branch.first],
+            sizes[&branch.second],
+        );
+        let ratio = match branch.axis {
+            Axis::Vertical => f64::from(first.w) / f64::from(bounds.w),
+            Axis::Horizontal => f64::from(first.h) / f64::from(bounds.h),
+        };
+        ratios.insert(id, ratio);
+        pending.push((branch.first, first));
+        pending.push((branch.second, second));
+    }
+    layout.adjacent_with(console, direction, |id, _| ratios[&id])
+}
+
+fn initial_console_size(
+    layout: &Layout,
+    target: LaunchTarget,
+    bounds: Bounds,
+    text: TextSize,
+) -> Option<TerminalSize> {
+    let size = |bounds: Bounds| TerminalSize::for_text(bounds.w, bounds.h, text);
+    let (console, split_axis) = match target {
+        LaunchTarget::First => return layout.root().is_none().then(|| size(bounds)),
+        LaunchTarget::Split { console, axis } => (console, Some(axis)),
+        LaunchTarget::Existing(console) if layout.zoomed() == Some(console) => {
+            return Some(size(bounds));
+        }
+        LaunchTarget::Existing(console) => (console, None),
+    };
+    let root = layout.root()?;
+    let sizes = minimums(layout, root, split_axis.map(|axis| (console, axis)), text);
+    if !sizes.contains_key(&NodeId::Console(console)) {
+        return None;
+    }
+    let (min_w, min_h) = sizes[&root];
+    if bounds.w < min_w || bounds.h < min_h {
+        // A newly selected console owns the whole host in compact view.
+        return Some(size(bounds));
+    }
+    let mut pending = vec![(root, bounds)];
+    while let Some((node, bounds)) = pending.pop() {
+        match node {
+            NodeId::Console(id) if id == console => {
+                let min = pane_minimum(text);
+                return Some(size(
+                    split_axis.map_or(bounds, |axis| bounds.divide(axis, 0.5, min, min)[1]),
+                ));
+            }
+            NodeId::Split(id) => {
+                let branch = layout.branch(id).expect("existing split");
+                let [first, second] = bounds.divide(
+                    branch.axis,
+                    branch.ratio,
+                    sizes[&branch.first],
+                    sizes[&branch.second],
+                );
+                pending.push((branch.second, second));
+                pending.push((branch.first, first));
+            }
+            NodeId::Console(_) => {}
+        }
+    }
+    None
+}
+
+fn launch_bounds(window: &Window, inspector: Option<&inspector::Inspector>) -> Bounds {
+    let mut bounds = Bounds::of(window);
+    // At launch the old reader closes and the lifecycle row is visible.
+    // The compact inspector overlay can hide the grid, but it does not reserve
+    // width once the console is shown.
+    if inspector
+        .is_some_and(|inspector| inspector.placement(window.w()) == inspector::Placement::Sidebar)
+    {
+        bounds.w -= inspector::SIDEBAR_WIDTH;
+    }
+    bounds.h -= TOOLBAR_HEIGHT + LIFECYCLE_HEIGHT;
+    bounds
+}
+
+fn workspace_notice(explicit: Option<&str>, compact: bool, has_project: bool) -> Option<&str> {
+    explicit.or((compact && has_project).then_some("Use Next console to switch panes"))
+}
+
+fn notice_in_footer(header_visible: bool, available: i32, combined_width: i32) -> bool {
+    !header_visible || combined_width > available.saturating_sub(6)
+}
+
+fn draw_console_header(
+    bounds: Bounds,
+    title: &str,
+    project: &str,
+    status: &str,
+    selected: bool,
+    input: bool,
+) {
+    let Bounds { x, y, w, h } = bounds;
+    draw::set_draw_color(theme::Role::TerminalBackground.color());
+    draw::draw_rectf(x, y, w, h);
+    draw::set_draw_color(
+        if selected {
+            theme::Role::Accent
+        } else {
+            theme::Role::Header
+        }
+        .color(),
+    );
+    draw::draw_rectf(x + 1, y + 1, (w - 2).max(0), 24);
+    if selected {
+        draw::set_draw_color(theme::Role::Focus.color());
+        draw::draw_rectf(x + 1, y + 1, 3, 24);
+    }
+    draw::set_draw_color(
+        if input {
+            theme::Role::Focus
+        } else {
+            theme::Role::Border
+        }
+        .color(),
+    );
+    draw::draw_rect(x, y, w, h);
+    if input && w > 2 && h > 2 {
+        draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
+    }
+    let title = title
+        .rsplit_once(" · ")
+        .and_then(|(_, suffix)| suffix.starts_with("Console ").then_some(suffix))
+        .unwrap_or(title);
+    let heading = if project.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} · {project}")
+    };
+    let available = (w - 18).max(0);
+    let status_width = if status.is_empty() {
+        0
+    } else {
+        draw::set_font(theme::UI_FONT, 12);
+        draw::measure(status, false)
+            .0
+            .min(available.saturating_sub(40).max(0))
+    };
+    if status_width > 0 {
+        draw::set_draw_color(theme::Role::Muted.color());
+        let visible =
+            reader::fit_heading(status, status_width, |value| draw::measure(value, false).0);
+        draw::draw_text2(
+            &visible,
+            x + w - status_width - 9,
+            y + 2,
+            status_width,
+            20,
+            Align::Right | Align::Inside | Align::Clip,
+        );
+    }
+    draw::set_draw_color(theme::Role::Text.color());
+    draw::set_font(
+        if selected {
+            theme::UI_BOLD_FONT
+        } else {
+            theme::UI_FONT
+        },
+        12,
+    );
+    let heading_width = (available - status_width - if status_width > 0 { 8 } else { 0 }).max(0);
+    let visible = reader::fit_heading(&heading, heading_width, |value| {
+        draw::measure(value, false).0
+    });
+    draw::draw_text2(
+        &visible,
+        x + 9,
+        y + 2,
+        heading_width,
+        20,
+        Align::Left | Align::Inside | Align::Clip,
+    );
+}
+
+fn new_pane(
+    session: Session,
+    id: ConsoleId,
+    project: ProjectId,
+    title: String,
+    focus: Rc<Focus>,
+    pane_actions: app::Sender<Action>,
+    reader_actions: Option<app::Sender<Action>>,
+    review_enabled: bool,
+    inspector_actions: Option<app::Sender<Action>>,
+    read_only_reader: bool,
+    workspace_actions: app::Sender<Action>,
+) -> Pane {
+    let session = Rc::new(RefCell::new(session));
+    focus.register_focus_target(id, &session);
+    let mut frame = Frame::default();
+    let draw_session = Rc::downgrade(&session);
+    let draw_focus = focus.clone();
+    let draw_title = title.clone();
+    let project_label = Rc::new(RefCell::new(PaneProjectLabel::default()));
+    let draw_project = project_label.clone();
+    let attention = Rc::new(Cell::new(terminal_attention::Attention::default()));
+    let draw_attention = attention.clone();
+    frame.draw(move |frame| {
+        let bounds = Bounds::of(frame);
+        let Bounds { x, y, w, h } = bounds;
+        let Some(session) = draw_session.upgrade() else {
+            return;
+        };
+        let session = session.borrow();
+        let input = draw_focus.accepts_input(id)
+            && !session.user_stop_requested
+            && !session.connection_closed
+            && session.exit_status.is_none();
+        let status = session.status_label();
+        let status = draw_attention.get().header_status(&status);
+        draw_console_header(
+            bounds,
+            &draw_title,
+            &draw_project.borrow().name,
+            &status,
+            draw_focus.selected.get() == Some(id),
+            input,
+        );
+        render::grid(
+            &session.term,
+            x + 6,
+            y + 28,
+            (w - 12).max(0),
+            (h - 32).max(0),
+            session.geometry.actual.text,
+            input && session.cursor_blink.visible(),
+        );
+        if let Some((console, revision, hit)) = draw_focus.find_hit.get() {
+            if console == id && revision == session.terminal_revision {
+                let text = session.geometry.actual.text;
+                hit.outline(
+                    &session.term,
+                    (x + 6, y + 28),
+                    (w - 12, h - 32),
+                    (text.cell_width(), text.cell_height()),
+                );
+            }
+        }
+    });
+    let event_session = Rc::downgrade(&session);
+    let pointer = Rc::new(RefCell::new(Pointer::default()));
+    let event_pointer = pointer.clone();
+    let pointer_state = event_pointer.clone();
+    let pointer_session = event_session.clone();
+    let pointer_focus = Rc::downgrade(&focus);
+    let route_pointer = Rc::new(move |frame: &mut Frame, input: PointerInput| {
+        let Some(focus) = pointer_focus.upgrade() else {
+            return;
+        };
+        let Some(session) = pointer_session.upgrade() else {
+            return;
+        };
+        let mut session = session.borrow_mut();
+        let mut pointer = pointer_state.borrow_mut();
+        if input.event == Event::Leave {
+            pointer.leave();
+            return;
+        }
+        if !focus.accepts_pointer_replay(id)
+            || !frame.has_focus()
+            || !frame.visible_r()
+            || !frame.active_r()
+        {
+            if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
+                frame.redraw();
+            }
+            return;
+        }
+        let viewport = console_viewport(frame, session.geometry.actual.text);
+        let input = if session.user_stop_requested {
+            input.for_stopped_terminal()
+        } else {
+            input
+        };
+        match pointer.route(&mut session.term, viewport, input, |term, position| {
+            reader_actions
+                .filter(|_| focus.reference_console.get() == Some(id))
+                .and_then(|_| {
+                    crate::hit_test::viewport_link_candidate(term, viewport, position)
+                        .filter(|candidate| {
+                            if read_only_reader {
+                                reader::plant_reference(&candidate.text)
+                            } else {
+                                reader::fixture_reference(&candidate.text)
+                            }
+                        })
+                        .map(|candidate| candidate.text)
+                })
+        }) {
+            PointerAction::Report(bytes) => {
+                if session.write_mouse_report(&bytes).is_err() {
+                    if input.event == Event::Push {
+                        pointer.cancel();
+                    }
+                    frame.redraw();
+                }
+            }
+            PointerAction::Release(bytes) => {
+                if session.write_mouse_release(&bytes) {
+                    frame.redraw();
+                }
+            }
+            PointerAction::Redraw => {
+                frame.redraw();
+            }
+            PointerAction::Open(token) => {
+                if let Some(send) = reader_actions {
+                    if let Some(stamp) = focus.gate_reader(id) {
+                        focus.paste.cancel_later_terminal_keys(id);
+                        send.send(Action::Reader(
+                            stamp,
+                            None,
+                            None,
+                            reader::Event::Open(token),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    let pointer_queue = Rc::new(PointerQueue::default());
+    let event_pointer_queue = pointer_queue.clone();
+    frame.handle(move |frame, event| {
+        let queue_pointer = |frame: &mut Frame| {
+            let Some(session) = event_session.upgrade() else {
+                return false;
+            };
+            let offset = session.borrow().term.grid().display_offset();
+            let input = PointerInput::capture(event, offset);
+            if !focus
+                .paste
+                .queue_pointer(frame, input, &event_pointer_queue, &route_pointer)
+            {
+                session.borrow_mut().input_notice =
+                    Some("Terminal pointer action queue is full".into());
+                frame.redraw();
+            }
+            true
+        };
+        if matches!(
+            event,
+            Event::Push | Event::Drag | Event::Move | Event::MouseWheel | Event::Leave
+        ) && (focus.review_intent_blocks_input() || focus.find_blocks_new_input(id))
+        {
+            return true;
+        }
+        match event {
+            Event::Push => {
+                if !focus_pane(frame, id, &focus, true) {
+                    return false;
+                }
+                queue_pointer(frame);
+                true
+            }
+            Event::Enter => true,
+            Event::Leave => {
+                queue_pointer(frame);
+                false
+            }
+            Event::Move | Event::Drag | Event::Released | Event::MouseWheel => queue_pointer(frame),
+            Event::Focus => {
+                // AppKit/FLTK restores the actual pane widget after app
+                // activation. A selected pane without this event is not
+                // enough to claim keyboard input or send a focus report.
+                if focus.can_claim_native_input(id)
+                    && event_session.upgrade().is_some_and(|session| {
+                        session
+                            .try_borrow()
+                            .is_ok_and(|session| !session.input_stop.is_stopped())
+                    })
+                {
+                    focus.set_input(Some(id));
+                    frame.redraw();
+                }
+                true
+            }
+            Event::Unfocus | Event::Hide => {
+                event_pointer_queue.reset();
+                focus.paste.cancel(id);
+                if let Some(session) = event_session.upgrade() {
+                    if focus.paste.finish_pointer(
+                        id,
+                        &mut session.borrow_mut(),
+                        &mut event_pointer.borrow_mut(),
+                    ) {
+                        frame.redraw();
+                    }
+                }
+                focus.observe_window();
+                if focus.input.get() == Some(id) {
+                    focus.set_input(None);
+                    frame.redraw();
+                }
+                event == Event::Unfocus
+            }
+            Event::KeyDown if focus.accepts_input(id) => {
+                let Some(session) = event_session.upgrade() else {
+                    return false;
+                };
+                let key = app::event_key();
+                let state = app::event_state();
+                if key == Key::F11
+                    && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+                    && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+                {
+                    focus.request_terminal_find(id);
+                    return true;
+                }
+                if matches!(project, ProjectId::Registered(_))
+                    && key == Key::F10
+                    && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+                    && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+                {
+                    if focus.observe_window() && focus.launch.get().is_none() {
+                        workspace_actions.send(Action::Appearance(
+                            AppearanceAction::Focus,
+                            focus.ownership.begin_navigation_action(),
+                        ));
+                    }
+                    return true;
+                }
+                if let Some(command) = PaneCommand::from_shortcut(
+                    key,
+                    state,
+                    focus.arrangement_enabled,
+                    focus.arranging.get(),
+                )
+                .filter(|command| command.available(&focus))
+                {
+                    command.queue(&focus, pane_actions, true);
+                    return true;
+                }
+                if !read_only_reader
+                    && key == Key::F12
+                    && std::env::var_os("CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR").is_some()
+                {
+                    if let Some(send) = reader_actions.or(inspector_actions) {
+                        send.send(Action::Capture);
+                        return true;
+                    }
+                }
+                if review_enabled && review_shortcut(key, state) {
+                    focus.request_review(id);
+                    return true;
+                }
+                if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
+                    if let Some(send) = reader_actions {
+                        if let Some(stamp) = focus.gate_reader(id) {
+                            send.send(Action::Reader(
+                                stamp,
+                                None,
+                                None,
+                                reader::Event::FindReferences,
+                            ));
+                        }
+                        return true;
+                    }
+                }
+                if inspector_shortcut(key, state) {
+                    if let Some(send) = inspector_actions {
+                        if let Some(stamp) = focus.gate_reader(id) {
+                            send.send(Action::Inspector(
+                                Some(stamp),
+                                None,
+                                inspector::Event::Toggle,
+                            ));
+                        }
+                        return true;
+                    }
+                }
+                if clipboard_copy_shortcut(key, state) && frame.has_focus() {
+                    focus.paste.request_copy(id, &mut session.borrow_mut());
+                    frame.redraw();
+                    return true;
+                }
+                if clipboard_paste_shortcut(key, state) {
+                    if session.borrow().user_stop_requested {
+                        return true;
+                    }
+                    if frame.has_focus() {
+                        if !focus.paste.request_paste(id, &mut session.borrow_mut()) {
+                            frame.redraw();
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                let mut session = session.borrow_mut();
+                if let Some(delta) = session.scrollback_key(key, state) {
+                    if focus.paste.scroll(id, &mut session, delta) {
+                        event_pointer.borrow_mut().leave();
+                        frame.redraw();
+                    }
+                    return true;
+                }
+                if session.user_stop_requested {
+                    return true;
+                }
+                if let Some(bytes) =
+                    encode_terminal_key(key, state, &app::event_text(), *session.term.mode())
+                {
+                    if focus.paste.write_key(id, &mut session, bytes) {
+                        event_pointer.borrow_mut().leave();
+                        frame.redraw();
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    });
+    Pane {
+        frame,
+        attention,
+        session: Some(session),
+        pointer,
+        pointer_queue,
+        project: Some(project),
+        project_label,
+        saved_project: None,
+        checking_project: false,
+        fixture_retry: None,
+        title,
+    }
+}
+
+fn stopped_pane(
+    id: ConsoleId,
+    project: Option<ProjectId>,
+    title: String,
+    focus: Rc<Focus>,
+    pane_actions: app::Sender<Action>,
+) -> Pane {
+    let palette = theme::selected();
+    let mut frame = Frame::default();
+    palette.style_frame(&mut frame, theme::Role::TerminalBackground, 14);
+    let draw_focus = focus.clone();
+    let draw_title = title.clone();
+    let project_label = Rc::new(RefCell::new(PaneProjectLabel::default()));
+    let draw_project = project_label.clone();
+    frame.draw(move |frame| {
+        let bounds = Bounds::of(frame);
+        let selected = draw_focus.selected.get() == Some(id);
+        draw_console_header(
+            bounds,
+            &draw_title,
+            &draw_project.borrow().name,
+            "",
+            selected,
+            false,
+        );
+        let label = frame.label();
+        let status = label
+            .split_once("\n\n")
+            .map_or(label.as_str(), |(_, status)| status);
+        let inset = 12;
+        draw::set_draw_color(theme::Role::Muted.color());
+        draw::set_font(theme::UI_FONT, 13);
+        draw::draw_text2(
+            status,
+            bounds.x + inset,
+            bounds.y + 26,
+            (bounds.w - 2 * inset).max(0),
+            (bounds.h - 28).max(0),
+            Align::Inside | Align::Center | Align::Wrap | Align::Clip,
+        );
+    });
+    frame.handle(move |frame, event| match event {
+        Event::Push => focus_pane(frame, id, &focus, false),
+        Event::Focus => true,
+        Event::KeyDown if focus.selected.get() == Some(id) => {
+            if let Some(command) = PaneCommand::from_shortcut(
+                app::event_key(),
+                app::event_state(),
+                focus.arrangement_enabled,
+                focus.arranging.get(),
+            )
+            .filter(|command| command.available(&focus))
+            {
+                command.queue(&focus, pane_actions, true);
+                return true;
+            }
+            false
+        }
+        Event::Unfocus | Event::Hide => {
+            if focus.input.get() == Some(id) {
+                focus.set_input(None);
+            }
+            event == Event::Unfocus
+        }
+        _ => false,
+    });
+    let mut pane = Pane {
+        frame,
+        attention: Rc::new(Cell::new(terminal_attention::Attention::default())),
+        session: None,
+        pointer: Rc::new(RefCell::new(Pointer::default())),
+        pointer_queue: Rc::new(PointerQueue::default()),
+        project,
+        project_label,
+        saved_project: None,
+        checking_project: false,
+        fixture_retry: None,
+        title,
+    };
+    pane.redraw_stopped();
+    pane
+}
+
+fn identify_stopped_project(
+    panes: &mut HashMap<ConsoleId, Pane>,
+    identity: registration::SavedIdentity,
+    resolved: Option<usize>,
+) {
+    for pane in panes
+        .values_mut()
+        .filter(|pane| pane.saved_project == Some(identity))
+    {
+        pane.checking_project = false;
+        if let Some(index) = resolved {
+            pane.project = Some(ProjectId::Registered(index));
+        }
+        pane.redraw_stopped();
+    }
+}
+
+fn clear_console_input(focus: &Focus, panes: &mut HashMap<ConsoleId, Pane>) {
+    if let Some(id) = focus.input.get() {
+        if let Some(pane) = panes.get_mut(&id) {
+            pane.pointer_queue.reset();
+            if let Some(session) = &pane.session {
+                if focus.paste.finish_pointer(
+                    id,
+                    &mut session.borrow_mut(),
+                    &mut pane.pointer.borrow_mut(),
+                ) {
+                    pane.frame.redraw();
+                }
+            }
+        }
+    }
+    focus.clear_input();
+}
+
+fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bool {
+    if focus.launch.get().is_some() || !frame.visible_r() || !frame.active_r() {
+        return false;
+    }
+    if focus.input.get().is_some_and(|active| active != id) {
+        let _ = focus.clear_input();
+    }
+    focus.select(id);
+    let input = (frame.take_focus().is_ok() && live).then_some(id);
+    focus.set_input(input);
+    app::redraw();
+    true
+}
+
+fn project(
+    host: &mut Group,
+    layout: &Layout,
+    selected: Option<ConsoleId>,
+    panes: &mut HashMap<ConsoleId, Pane>,
+    actions: app::Sender<Action>,
+    text: TextSize,
+) -> bool {
+    for pane in panes.values_mut() {
+        if let Some(mut parent) = pane.frame.parent() {
+            parent.remove(&pane.frame);
+        }
+        pane.frame.hide();
+    }
+    host.clear();
+    let bounds = Bounds::of(host);
+    let Some(root) = layout.root() else {
+        let mut empty = Frame::new(bounds.x, bounds.y, bounds.w, bounds.h, "No consoles open");
+        let palette = theme::selected();
+        palette.style_frame(&mut empty, theme::Role::Window, 22);
+        empty.set_label_color(theme::Role::Muted.color());
+        host.add(&empty);
+        host.init_sizes();
+        host.redraw();
+        return false;
+    };
+    let sizes = minimums(layout, root, None, text);
+    let (min_w, min_h) = sizes[&root];
+    let compact = bounds.w < min_w || bounds.h < min_h;
+    let visible_root = match (layout.zoomed(), compact) {
+        (Some(id), _) => NodeId::Console(id),
+        (None, true) => NodeId::Console(selected.expect("selected console")),
+        (None, false) => root,
+    };
+
+    let mut pending = vec![(visible_root, host.clone(), bounds)];
+    let mut tiles = Vec::new();
+    while let Some((node, mut parent, bounds)) = pending.pop() {
+        match node {
+            NodeId::Console(id) => {
+                let frame = &mut panes.get_mut(&id).expect("registered console").frame;
+                bounds.apply(frame);
+                parent.add(frame);
+                frame.show();
+            }
+            NodeId::Split(id) => {
+                let branch = *layout.branch(id).expect("existing split");
+                let first = sizes[&branch.first];
+                let second = sizes[&branch.second];
+                let [a, b] = bounds.divide(branch.axis, branch.ratio, first, second);
+                let mut tile = Tile::new(bounds.x, bounds.y, bounds.w, bounds.h, None);
+                tile.end();
+                parent.add(&tile);
+                tile.set_clip_children(true);
+                let group = tile.as_group().expect("tile group");
+                pending.push((branch.second, group.clone(), b));
+                pending.push((branch.first, group, a));
+                tiles.push((tile, id, branch.axis, first, second));
+            }
+        }
+    }
+
+    for (mut tile, id, axis, first, second) in tiles.into_iter().rev() {
+        let a = tile.child(0).expect("first tile child");
+        let b = tile.child(1).expect("second tile child");
+        tile.size_range_by_child(&a, first.0, first.1, 0, 0);
+        tile.size_range_by_child(&b, second.0, second.1, 0, 0);
+        tile.init_sizes();
+        tile.set_callback(move |tile| {
+            if app::callback_reason() == CallbackReason::Changed {
+                if let Some(first) = tile.child(0) {
+                    let ratio = match axis {
+                        Axis::Vertical => first.w() as f64 / tile.w() as f64,
+                        Axis::Horizontal => first.h() as f64 / tile.h() as f64,
+                    };
+                    actions.send(Action::Resize(id, ratio));
+                }
+            }
+        });
+    }
+    host.init_sizes();
+    host.redraw();
+    compact
+}
+
+fn launch_console(
+    layout: &mut Layout,
+    projects: &SyntheticProjects,
+    target: LaunchTarget,
+    project: ProjectId,
+    size: TerminalSize,
+) -> Result<(ConsoleId, Session), Box<dyn std::error::Error>> {
+    let path = projects.path(project)?;
+    allocate_console(layout, target, || {
+        Session::open_project_shell_sized(path, size)
+    })
+}
+
+fn allocate_console(
+    layout: &mut Layout,
+    target: LaunchTarget,
+    launch: impl FnOnce() -> Result<Session, Box<dyn std::error::Error>>,
+) -> Result<(ConsoleId, Session), Box<dyn std::error::Error>> {
+    let previous_zoom = layout.zoomed();
+    let id = allocate_slot(layout, target).ok_or("Unable to allocate another console")?;
+    match launch() {
+        Ok(session) => Ok((id, session)),
+        Err(error) => {
+            layout.close(id);
+            if let Some(id) = previous_zoom {
+                layout.zoom(id);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn allocate_slot(layout: &mut Layout, target: LaunchTarget) -> Option<ConsoleId> {
+    match target {
+        LaunchTarget::First => layout.open_first(),
+        LaunchTarget::Existing(_) => None,
+        LaunchTarget::Split { console, axis } => layout.split(console, axis).map(|(id, _)| id),
+    }
+}
+
+fn registered_console_capacity(layout: &Layout, target: LaunchTarget) -> Result<(), String> {
+    if matches!(target, LaunchTarget::Existing(_))
+        || layout.consoles().len() < registration::MAX_SAVED_CONSOLES
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "{} console panes maximum. Close a pane before adding another.",
+        registration::MAX_SAVED_CONSOLES
+    ))
+}
+
+fn console_capacity_fixture() {
+    let mut layout = Layout::default();
+    let first = layout.open_first().unwrap();
+    let split = LaunchTarget::Split {
+        console: first,
+        axis: Axis::Vertical,
+    };
+    for _ in 1..registration::MAX_SAVED_CONSOLES - 1 {
+        assert!(registered_console_capacity(&layout, split).is_ok());
+        allocate_slot(&mut layout, split).unwrap();
+    }
+    assert!(registered_console_capacity(&layout, split).is_ok());
+    let last = allocate_slot(&mut layout, split).unwrap();
+    assert!(registered_console_capacity(&layout, LaunchTarget::Existing(first)).is_ok());
+    registration::Form::capacity_fixture(&registered_console_capacity(&layout, split).unwrap_err());
+    assert_eq!(layout.consoles().len(), registration::MAX_SAVED_CONSOLES);
+    layout.close(last).unwrap();
+    assert!(registered_console_capacity(&layout, split).is_ok());
+}
+
+fn pty_admission_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    let budget = crate::terminal_admission::Budget::new(1);
+    registration::Form::capacity_fixture(crate::terminal_admission::CAPACITY_NOTICE);
+    let projects = SyntheticProjects::create()?;
+    let mut registry = registration::Registry::default();
+    let (project, _) = registry.register(projects.working_directory(false)?, |_, _| Ok(()))?;
+    let pending = registration::Job::start(
+        registry.get(project).expect("fixture registration"),
+        PathBuf::from("/bin/sleep"),
+        vec!["15".into()],
+        TerminalSize::DEFAULT,
+        budget.reserve()?,
+    )?;
+    assert!(budget.reserve().is_err(), "pending startup owns admission");
+    pending.cancel();
+    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+    loop {
+        if let Some(result) = pending.poll() {
+            assert!(
+                result.is_err(),
+                "cancelled startup did not authorize execution"
+            );
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("Cancelled registered startup did not resolve".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    while budget.reserve().is_err() {
+        if Instant::now() >= deadline {
+            return Err("Cancelled registered startup did not return admission".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let run = |program, arguments: &[&str]| {
+        let mut command = portable_pty::CommandBuilder::new(program);
+        command.args(arguments);
+        Session::open_command_with_admission(
+            command,
+            projects.working_directory(false)?,
+            true,
+            TerminalSize::DEFAULT,
+            Some(budget.reserve()?),
+        )
+    };
+    let launch = registration::Job::start(
+        registry.get(project).expect("fixture registration"),
+        PathBuf::from("/usr/bin/printf"),
+        vec!["CAPACITY_FINAL\r\n".into()],
+        TerminalSize::DEFAULT,
+        budget.reserve()?,
+    )?;
+    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+    let mut exited = loop {
+        launch.approve();
+        if let Some(result) = launch.poll() {
+            break result?;
+        }
+        if Instant::now() >= deadline {
+            return Err("Registered admission launch did not resolve".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(matches!(
+        budget.reserve(),
+        Err(crate::terminal_admission::CAPACITY_NOTICE)
+    ));
+    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+    loop {
+        exited.receive();
+        if let Ok(lease) = budget.reserve() {
+            assert!(exited.rows().join("").contains("CAPACITY_FINAL"));
+            assert!(exited.connection_closed && exited.exit_status.is_some());
+            drop(lease);
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("Natural PTY exit did not return its admission slot".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let mut closing = run("/bin/sleep", &["15"])?;
+    let late_worker = closing
+        .admission
+        .as_ref()
+        .expect("registered lease")
+        .clone();
+    let (closed, reader_finished) = std::sync::mpsc::sync_channel(1);
+    closing.reader_finished = Some(reader_finished);
+    let deadline = Instant::now() + Duration::from_millis(50);
+    closing
+        .begin_shutdown(deadline)
+        .ok_or("Missing disposable terminal cleanup")?
+        .wait(deadline);
+    assert!(closing.retirement() == TerminalRetirement::Unconfirmed);
+    assert!(
+        budget.reserve().is_err(),
+        "late worker must retain admission"
+    );
+    drop(closed);
+    drop(late_worker);
+    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+    while budget.reserve().is_err() {
+        if Instant::now() >= deadline {
+            return Err("Retired PTY did not return its admission slot".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Inject the exact wait/recovery outcome used by the observer rather than
+    // forcing a failure against a live PID. An unrecoverable result keeps its
+    // slot even after the last resource reference has dropped.
+    let budget = crate::terminal_admission::Budget::new(1);
+    let recovered = budget.reserve()?;
+    crate::require_child_cleanup(Ok(()), Some(&recovered))?;
+    drop(recovered);
+    let failed = budget.reserve()?;
+    let worker = failed.clone();
+    assert!(crate::require_child_cleanup::<()>(
+        Err(io::Error::other("Fixture unconfirmed wait")),
+        Some(&worker),
+    )
+    .is_err());
+    worker.quarantine();
+    drop(failed);
+    drop(worker);
+    assert!(budget.has_quarantined_slot());
+    assert!(matches!(
+        budget.reserve(),
+        Err(crate::terminal_admission::QUARANTINED_CAPACITY_NOTICE)
+    ));
+    registration::Form::capacity_fixture(crate::terminal_admission::QUARANTINED_CAPACITY_NOTICE);
+    Ok(())
+}
+
+fn output_turns_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    let window = Window::new(0, 0, 360, 160, "Output responsiveness");
+    let mut select = Button::new(12, 12, 140, 32, "Select quiet pane");
+    let status = Frame::new(12, 54, 336, 30, "Busy pane selected");
+    window.end();
+    let mut updated_status = status.clone();
+    select.set_callback(move |_| updated_status.set_label("Quiet pane selected"));
+
+    let mut layout = Layout::default();
+    let busy = layout.open_first().unwrap();
+    let (quiet, _) = layout.split(busy, Axis::Vertical).unwrap();
+    let (hidden, _) = layout.split(quiet, Axis::Horizontal).unwrap();
+    let mut turns = OutputTurns::default();
+    let ready = || [hidden, busy, quiet].into_iter();
+    assert_eq!(turns.next(ready(), Some(busy)), (Some(busy), true));
+    select.do_callback();
+    assert_eq!(status.label(), "Quiet pane selected");
+    assert_eq!(turns.next(ready(), Some(quiet)), (Some(quiet), true));
+    assert_eq!(turns.next(ready(), Some(quiet)), (Some(hidden), true));
+    assert_eq!(turns.next(ready(), Some(quiet)), (Some(busy), true));
+    assert_eq!(turns.next(std::iter::empty(), Some(quiet)), (None, false));
+    assert_eq!(turns.next(ready(), Some(quiet)), (Some(quiet), true));
+    assert!(!window.shown());
+
+    // Both commands are system-shell builtins in disposable fixture sessions.
+    // Saturate one reader while the other waits for a later input/event.
+    let shell = |script| {
+        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+        command.args(["-c", script]);
+        Session::open_command(command)
+    };
+    let mut busy_session = shell(
+        "i=0; while [ \"$i\" -lt 96 ]; do printf '%8192s' ''; i=$((i + 1)); done; printf '\\r\\nBUSY_FINAL\\r\\n'",
+    )?;
+    let mut quiet_session = shell("IFS= read -r line; printf '\\r\\nQUIET_FINAL\\r\\n'")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !busy_session
+        .output_backpressured
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        if Instant::now() >= deadline {
+            return Err("Busy fixture did not fill its PTY output queue".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let mut turns = OutputTurns::default();
+    assert_eq!(
+        turns.next([busy, quiet].into_iter(), Some(busy)),
+        (Some(busy), true)
+    );
+    busy_session.receive();
+    assert!(!busy_session.rows().join("").contains("BUSY_FINAL"));
+    assert!(busy_session.master.is_some());
+    quiet_session.receive(); // Consume initial readiness before the later wake.
+                             // Queue overflow must redraw even an idle pane with no PTY wake.
+    assert!(!quiet_session.output_turn_ready(Instant::now()));
+    quiet_session.focus_negotiation.note_overflow();
+    assert!(quiet_session.output_turn_ready(Instant::now()));
+    assert!(quiet_session.receive());
+    assert_eq!(
+        quiet_session.input_notice.as_deref(),
+        Some(crate::FOCUS_REPORT_QUEUE_FULL)
+    );
+    assert!(!quiet_session.output_turn_ready(Instant::now()));
+    quiet_session.write(b"continue\n")?;
+    while !quiet_session.output_turn_ready(Instant::now()) {
+        if Instant::now() >= deadline {
+            return Err("Quiet fixture did not publish its late PTY wake".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let ready = [
+        busy_session
+            .output_turn_ready(Instant::now())
+            .then_some(busy),
+        Some(quiet),
+    ];
+    assert_eq!(
+        turns.next(ready.into_iter().flatten(), Some(busy)).0,
+        Some(quiet)
+    );
+    quiet_session.receive();
+    assert!(!busy_session.rows().join("").contains("BUSY_FINAL"));
+
+    loop {
+        let now = Instant::now();
+        let ready = [
+            busy_session.output_turn_ready(now).then_some(busy),
+            quiet_session.output_turn_ready(now).then_some(quiet),
+        ];
+        match turns.next(ready.into_iter().flatten(), Some(busy)).0 {
+            Some(id) if id == busy => {
+                busy_session.receive();
+            }
+            Some(_) => {
+                quiet_session.receive();
+            }
+            None => std::thread::sleep(Duration::from_millis(1)),
+        }
+        let quiet_finished = quiet_session.rows().join("").contains("QUIET_FINAL");
+        let busy_finished = busy_session.rows().join("").contains("BUSY_FINAL");
+        if quiet_finished
+            && busy_finished
+            && quiet_session.connection_closed
+            && busy_session.connection_closed
+            && quiet_session.exit_status.is_some()
+            && busy_session.exit_status.is_some()
+        {
+            assert!(busy_session.master.is_none());
+            assert!(quiet_session.master.is_none());
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("PTY output or exit did not complete through the turn scheduler".into());
+        }
+    }
+}
+
+#[derive(Default)]
+struct OutputTurns {
+    last: Option<ConsoleId>,
+}
+
+impl OutputTurns {
+    fn next(
+        &mut self,
+        ready: impl Iterator<Item = ConsoleId>,
+        selected: Option<ConsoleId>,
+    ) -> (Option<ConsoleId>, bool) {
+        let mut multiple = false;
+        let mut seen = false;
+        let next = ready
+            .inspect(|_| {
+                multiple |= seen;
+                seen = true;
+            })
+            .min_by_key(|id| {
+                (
+                    self.last.is_some_and(|last| *id <= last),
+                    self.last.is_none() && Some(*id) != selected,
+                    *id,
+                )
+            });
+        self.last = next;
+        (next, multiple)
+    }
+}
+
+pub(crate) fn run(
+    app: app::App,
+    enable_accessibility: bool,
+    allow_trials: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let enabled = |variable| allow_trials && std::env::var(variable).as_deref() == Ok("1");
+    if enabled("CYPRESS_DYNAMIC_TERMINAL_STYLE_FIXTURE") {
+        crate::render::offscreen_font_style_fixture()?;
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_POINTER_VIEWPORT_FIXTURE") {
+        crate::terminal_pointer::offscreen_viewport_fixture();
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SYNC_PAINT_FIXTURE") {
+        crate::render::sync_paint_fixture()?;
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_RETURN_LIVE_FIXTURE") {
+        scrollback::return_live_fixture()?;
+        println!("Offscreen terminal return-to-live fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_RESIZE_RECOVERY_FIXTURE") {
+        scrollback::resize_recovery_fixture()?;
+        println!("Offscreen terminal resize recovery fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PTY_ADMISSION_FIXTURE") {
+        pty_admission_fixture()?;
+        println!("Offscreen terminal PTY admission fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_REFERENCE_ROW_FIXTURE") {
+        crate::hit_test::offscreen_pointer_fixture();
+        println!("Offscreen terminal reference row fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_INPUT_BACKPRESSURE_FIXTURE") {
+        stop_terminal::input_backpressure_fixture()?;
+        println!("Offscreen terminal input backpressure fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_CLEAR_HISTORY_FIXTURE") {
+        scrollback::clear_history_fixture()?;
+        println!("Offscreen clear scrollback fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_EXIT_OUTPUT_FIXTURE") {
+        stop_terminal::exit_output_fixture()?;
+        println!("Offscreen terminal exit output fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_STOP_OUTPUT_FIXTURE") {
+        stop_terminal::output_fixture()?;
+        println!("Offscreen Stop output fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_CONSOLE_CAPACITY_FIXTURE") {
+        console_capacity_fixture();
+        println!("Offscreen console capacity fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_OUTPUT_TURNS_FIXTURE") {
+        output_turns_fixture()?;
+        println!("Offscreen terminal output responsiveness fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_RESUME_LAYOUT_FIXTURE") {
+        inspector::resume_layout_fixture();
+        println!("Offscreen Resume Reader fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_EVIDENCE_RECORDS_LAYOUT_FIXTURE") {
+        inspector::evidence_records_layout_fixture();
+        println!("Offscreen evidence records fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_RECORDED_BATCH_LAYOUT_FIXTURE") {
+        inspector::recorded_batch_layout_fixture();
+        println!("Offscreen recorded batch rows fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PLAN_ISSUES_LAYOUT_FIXTURE") {
+        inspector::plan_issues_layout_fixture();
+        println!("Offscreen plan risks and questions fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PLAN_DECISIONS_LAYOUT_FIXTURE") {
+        inspector::plan_decisions_layout_fixture();
+        println!("Offscreen plan decisions fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PLAN_DESIGN_LAYOUT_FIXTURE") {
+        inspector::plan_design_layout_fixture();
+        println!("Offscreen plan design fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PLAN_HANDOFF_LAYOUT_FIXTURE") {
+        inspector::plan_handoff_layout_fixture();
+        println!("Offscreen plan handoff fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SPEC_VALUES_LAYOUT_FIXTURE") {
+        inspector::spec_values_layout_fixture();
+        println!("Offscreen specification values fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SPEC_CRITERIA_LAYOUT_FIXTURE") {
+        inspector::spec_criteria_layout_fixture();
+        println!("Offscreen specification criteria fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SPEC_RELATED_LAYOUT_FIXTURE") {
+        inspector::spec_related_layout_fixture();
+        println!("Offscreen specification related-records fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_CONTRACT_MAPPINGS_LAYOUT_FIXTURE") {
+        inspector::contract_mappings_layout_fixture();
+        println!("Offscreen contract mappings fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SPEC_CONTRACTS_LAYOUT_FIXTURE") {
+        inspector::spec_contracts_layout_fixture();
+        println!("Offscreen specification contracts fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_DOCUMENT_STRUCTURE_LAYOUT_FIXTURE") {
+        inspector::document_structure_layout_fixture();
+        println!("Offscreen API, architecture, data, and evaluation structure fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_VERIFICATION_RECORDS_LAYOUT_FIXTURE") {
+        inspector::verification_records_layout_fixture();
+        println!("Offscreen verification records fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_VERIFICATION_GATES_LAYOUT_FIXTURE") {
+        inspector::verification_gates_layout_fixture();
+        println!("Offscreen verification gates fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SESSION_HANDOFF_LAYOUT_FIXTURE") {
+        inspector::session_handoff_layout_fixture();
+        println!("Offscreen session handoff fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_DECISION_REFS_LAYOUT_FIXTURE") {
+        inspector::decision_refs_layout_fixture();
+        println!("Offscreen decision references fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_PLAN_ROWS_LAYOUT_FIXTURE") {
+        inspector::plan_rows_layout_fixture();
+        println!("Offscreen authored plan rows fixture passed");
+        return Ok(());
+    }
+    if enabled("CYPRESS_DYNAMIC_SEARCH_SCOPE_LAYOUT_FIXTURE") {
+        inspector::search_scope_layout_fixture();
+        println!("Offscreen Search in fixture passed");
+        return Ok(());
+    }
+    let scrollback_fixture = enabled("CYPRESS_DYNAMIC_SCROLLBACK_FIXTURE");
+    let fixture_inspector = enabled("CYPRESS_DYNAMIC_INSPECTOR_FIXTURE");
+    let real_inspector = enabled("CYPRESS_DYNAMIC_READONLY_INSPECTOR");
+    let read_only_requested = enabled(reader::READ_ONLY_ENV);
+    let inspector_enabled = fixture_inspector || real_inspector;
+    if fixture_inspector && read_only_requested {
+        return Err("The inspector fixture uses synthetic projects".into());
+    }
+    if real_inspector && !read_only_requested {
+        return Err("The read-only inspector requires the read-only reader".into());
+    }
+    let stopped_fixture = allow_trials
+        && std::env::var("CYPRESS_DYNAMIC_REGISTRATION_FIXTURE").as_deref() == Ok("stopped");
+    let retry_fixture = allow_trials
+        && std::env::var("CYPRESS_DYNAMIC_REGISTRATION_FIXTURE").as_deref() == Ok("retry");
+    let arrange_fixture = allow_trials
+        && std::env::var("CYPRESS_DYNAMIC_REGISTRATION_FIXTURE").as_deref() == Ok("arrange");
+    let registration_fixture = stopped_fixture
+        || retry_fixture
+        || arrange_fixture
+        || enabled("CYPRESS_DYNAMIC_REGISTRATION_FIXTURE");
+    let reader_backend = if allow_trials {
+        reader::Backend::configured()?
+    } else {
+        None
+    };
+    let read_only_reader = reader_backend
+        .as_ref()
+        .is_some_and(reader::Backend::is_real);
+    let trial_projects = reader_backend.is_some() || inspector_enabled;
+    let registered_mode = !trial_projects && !registration_fixture;
+    #[cfg(feature = "plant-link-check")]
+    let reader_backend = reader_backend.or_else(|| {
+        registered_mode.then(|| reader::Backend::ReadOnly(crate::link_demo::LinkDemo::new([])))
+    });
+    let reader_enabled = reader_backend.is_some();
+    let inspector_enabled =
+        inspector_enabled || (registered_mode && cfg!(feature = "plant-link-check"));
+    let document_reader = read_only_reader || registered_mode;
+    let review_enabled = enable_accessibility;
+    let arrangement_enabled = registered_mode || arrange_fixture;
+    if trial_projects && registration_fixture {
+        return Err(
+            "The registration fixture is separate from the reader and inspector trials".into(),
+        );
+    }
+    let projects = trial_projects.then(SyntheticProjects::create).transpose()?;
+    let mut registry = registration::Registry::default();
+    #[cfg(feature = "plant-link-check")]
+    let mut metadata = registration::plant_loader::Loader::default();
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    let mut project_watch = registered_mode
+        .then(project_sync::Sync::new)
+        .and_then(|watch| {
+            watch
+                .map_err(|error| eprintln!("Live project notices unavailable: {error}"))
+                .ok()
+        });
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    let mut plant_revision = 0_u64;
+    let palette = theme::selected();
+    let mut layout = Layout::default();
+    let focus = Rc::new(Focus {
+        arrangement_enabled,
+        ..Focus::default()
+    });
+    let (send, receive) = app::channel::<Action>();
+
+    let mut window = Window::default()
+        .with_size(DEFAULT_WINDOW_SIZE.0, DEFAULT_WINDOW_SIZE.1)
+        .with_label(if allow_trials {
+            "CYPRESS dynamic terminal experiment"
+        } else {
+            "CYPRESS Workspace"
+        });
+    palette.style_window(&mut window);
+    let mut outer = Flex::default_fill().column();
+    let mut toolbar = Flex::default().row();
+    toolbar.set_frame(FrameType::FlatBox);
+    toolbar.set_color(theme::Role::Header.color());
+    toolbar.set_margin(CHROME_INSET);
+    toolbar.set_pad(CHROME_GAP);
+    let mut new_console = Button::default().with_label("New console");
+    let mut horizontal = Button::default().with_label("Split horizontal");
+    let mut vertical = Button::default().with_label("Split vertical");
+    let mut zoom = Button::default().with_label("Zoom");
+    let mut next = Button::default().with_label("Next console");
+    let mut arrange_button = Button::default().with_label("Arrange");
+    palette.style_button(&mut arrange_button);
+    arrange_button.set_tooltip("Arrange panes · Control+Shift+F6");
+    toolbar.fixed(&arrange_button, ARRANGE_BUTTON_WIDTH);
+    arrange_button.deactivate();
+    if !arrangement_enabled {
+        arrange_button.hide();
+    }
+    let mut open_reference = reader_enabled.then(|| {
+        let mut button = Button::default().with_label("Terminal references");
+        palette.style_button(&mut button);
+        toolbar.fixed(&button, REFERENCE_BUTTON_WIDTH);
+        button.set_shortcut(Shortcut::Ctrl | Shortcut::Shift | Key::F8);
+        let watch_focus = focus.clone();
+        button.handle(move |_, event| {
+            if matches!(event, Event::Focus | Event::Unfocus) {
+                watch_focus.observe_window();
+            }
+            false
+        });
+        let focus = focus.clone();
+        button.set_callback(move |_| {
+            if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                send.send(Action::Reader(
+                    stamp,
+                    None,
+                    None,
+                    reader::Event::FindReferences,
+                ));
+            }
+        });
+        button.deactivate();
+        button
+    });
+    let mut inspector_toggle = inspector_enabled.then(|| {
+        let mut button = Button::default().with_label("Inspector");
+        palette.style_button(&mut button);
+        toolbar.fixed(&button, INSPECTOR_BUTTON_WIDTH);
+        button.set_shortcut(Shortcut::Ctrl | Shortcut::Shift | Key::F9);
+        button.set_tooltip("Control+Shift+F9");
+        let focus = focus.clone();
+        button.set_callback(move |_| {
+            if let Some(id) = focus.selected.get() {
+                if let Some(stamp) = focus.gate_reader(id) {
+                    send.send(Action::Inspector(
+                        Some(stamp),
+                        None,
+                        inspector::Event::Toggle,
+                    ));
+                }
+            } else if focus.observe_window() && focus.launch.get().is_none() {
+                send.send(Action::Inspector(None, None, inspector::Event::Toggle));
+            }
+        });
+        button
+    });
+    let mut status = Frame::default().with_label("Choose New console");
+    palette.style_frame(&mut status, theme::Role::Header, 12);
+    status.set_align(Align::Inside | Align::Left | Align::Clip);
+    for (button, width) in [
+        &mut new_console,
+        &mut horizontal,
+        &mut vertical,
+        &mut zoom,
+        &mut next,
+    ]
+    .into_iter()
+    .zip(WORKSPACE_TOOLBAR_WIDTHS)
+    {
+        palette.style_button(button);
+        toolbar.fixed(
+            button,
+            if inspector_enabled && reader_enabled {
+                width
+            } else {
+                107
+            },
+        );
+    }
+    palette.style_primary_button(&mut new_console);
+    for (button, command, tooltip) in [
+        (&mut new_console, PaneCommand::New, "Control+Shift+N"),
+        (
+            &mut horizontal,
+            PaneCommand::Split(Axis::Horizontal),
+            "Control+Shift+H",
+        ),
+        (
+            &mut vertical,
+            PaneCommand::Split(Axis::Vertical),
+            "Control+Shift+V",
+        ),
+        (&mut zoom, PaneCommand::Zoom, "Control+Shift+Z"),
+        (
+            &mut next,
+            PaneCommand::SelectOrder(Order::Later),
+            "Control+Shift+Page Down",
+        ),
+    ] {
+        command.bind(button, &focus, send);
+        button.set_tooltip(tooltip);
+    }
+    PaneCommand::ToggleArrange.bind(&mut arrange_button, &focus, send);
+    toolbar.end();
+
+    let mut arrange = Arrange::new(&focus, send);
+    outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
+
+    let mut chooser = Flex::default().row();
+    chooser.set_frame(FrameType::FlatBox);
+    chooser.set_color(theme::Role::Header.color());
+    chooser.set_margin(CHROME_INSET);
+    chooser.set_pad(CHROME_GAP);
+    let mut cancel = Button::default().with_label("Cancel");
+    let mut alpha = Button::default().with_label(ProjectId::Alpha.label());
+    let mut beta = Button::default().with_label(ProjectId::Beta.label());
+    let mut prompt = Frame::default().with_label("Choose a project for the new disposable shell");
+    if let Some(backend) = reader_backend.as_ref().filter(|_| read_only_reader) {
+        let alpha_label = backend.project_label(ProjectId::Alpha);
+        let beta_label = backend.project_label(ProjectId::Beta);
+        alpha.set_tooltip(alpha_label);
+        beta.set_tooltip(beta_label);
+        prompt.set_label(&format!(
+            "Read-only plants · Alpha: {alpha_label} · Beta: {beta_label} · Shells use temporary directories"
+        ));
+    }
+    palette.style_frame(&mut prompt, theme::Role::Header, 12);
+    prompt.set_align(Align::Inside | Align::Left | Align::Wrap);
+    for button in [&mut cancel, &mut alpha, &mut beta] {
+        palette.style_button(button);
+    }
+    chooser.fixed(&cancel, 111);
+    chooser.fixed(&alpha, 143);
+    chooser.fixed(&beta, 143);
+    cancel.emit(send, Action::CancelLaunch);
+    alpha.emit(send, Action::Launch(ProjectId::Alpha));
+    beta.emit(send, Action::Launch(ProjectId::Beta));
+    chooser.end();
+    chooser.hide();
+
+    let mut registration = (!trial_projects).then(|| registration::Form::new(send, focus.clone()));
+    let mut preferences = registration::Writes::default();
+    let mut preference_request = 0_u64;
+    let mut skipped_restores = 0_usize;
+    let mut restore = if registered_mode {
+        let form = registration
+            .as_mut()
+            .expect("registered mode has launch form");
+        match registration::start_restore() {
+            Ok(restore) => {
+                form.set_feedback("Checking saved project folders…");
+                Some(restore)
+            }
+            Err(error) => {
+                form.set_feedback(&format!("Workspace preferences unavailable: {error}"));
+                preferences.unavailable();
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut work = Flex::default().row();
+    let mut inspector = inspector_enabled.then(|| {
+        let focus = focus.clone();
+        let watch_focus = focus.clone();
+        let inspector = inspector::Inspector::new(
+            move || {
+                watch_focus.observe_window();
+            },
+            move |context, event| {
+                if focus.selection_epoch.get() == context.selection_epoch {
+                    if let Some(stamp) = focus.gate_reader(context.console) {
+                        send.send(Action::Inspector(Some(stamp), None, event));
+                    }
+                }
+            },
+        );
+        #[cfg(feature = "plant-link-check")]
+        let inspector = {
+            let mut inspector = inspector;
+            if registered_mode {
+                inspector.registered_mode();
+            } else if real_inspector {
+                if let Some(plants) = reader_backend
+                    .as_ref()
+                    .and_then(reader::Backend::cloned_plants)
+                {
+                    inspector.use_plants(plants);
+                }
+            }
+            inspector
+        };
+        inspector
+    });
+    let mut host = Group::default();
+    host.set_frame(FrameType::FlatBox);
+    host.set_color(theme::Role::Window.color());
+    host.set_clip_children(true);
+    host.end();
+    let mut terminal_review = review_enabled.then(|| terminal_review::Review::new(send));
+    let mut reader = reader_backend.map(|backend| {
+        let focus = focus.clone();
+        let watch_focus = focus.clone();
+        reader::Reader::new(
+            backend,
+            enable_accessibility,
+            reader::SIDE_WIDTH.min(WINDOW_MIN_WIDTH - inspector::SIDEBAR_WIDTH),
+            move || {
+                watch_focus.observe_window();
+            },
+            move |ticket, event| {
+                if focus.selection_epoch.get() != ticket.context.selection_epoch {
+                    return;
+                }
+                if let Some(stamp) = focus.gate_reader(ticket.context.console) {
+                    send.send(Action::Reader(stamp, Some(ticket), None, event));
+                }
+            },
+        )
+    });
+    work.end();
+    let mut scrollback_limit = scrollback::Limit::DEFAULT;
+    let mut lifecycle = Flex::default().row();
+    lifecycle.set_frame(FrameType::FlatBox);
+    lifecycle.set_color(theme::Role::Header.color());
+    lifecycle.set_margins(CHROME_INSET, 3, CHROME_INSET, 3);
+    lifecycle.set_pad(CHROME_GAP);
+    let mut theme_toggle = Button::default();
+    let mut text_smaller = Button::default().with_label("A−");
+    let mut terminal_points = Frame::default();
+    let mut text_larger = Button::default().with_label("A+");
+    let mut scrollback_menu = fltk::menu::MenuButton::default();
+    let confirmation_serial = Rc::new(Cell::new(0_u64));
+    let clear_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
+    let resize_retry_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
+    let return_live_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
+    scrollback::style(&mut scrollback_menu);
+    scrollback::configure(&mut scrollback_menu, scrollback_limit);
+    lifecycle.fixed(&scrollback_menu, 142);
+    let menu_focus = focus.clone();
+    let menu_clear_target = clear_target.clone();
+    let menu_resize_target = resize_retry_target.clone();
+    let menu_live_target = return_live_target.clone();
+    scrollback_menu.set_callback(move |menu| {
+        if let Some(limit) = scrollback::selected(menu) {
+            if menu_focus.observe_window() && menu_focus.launch.get().is_none() {
+                send.send(Action::Appearance(
+                    AppearanceAction::Scrollback(limit),
+                    menu_focus.ownership.begin_navigation_action(),
+                ));
+            }
+        } else {
+            let target = if scrollback::clear_item_selected(menu) {
+                &menu_clear_target
+            } else if scrollback::retry_resize_selected(menu) {
+                &menu_resize_target
+            } else if scrollback::return_live_selected(menu) {
+                &menu_live_target
+            } else {
+                return;
+            };
+            if let Some(request) = target.borrow().as_ref() {
+                if menu_focus.owns(request.stamp) {
+                    menu_focus.ownership.begin_navigation_action();
+                    send.send(Action::ApplyConsoleControl(request.kind, request.serial));
+                }
+            }
+        }
+    });
+    if !registered_mode && !scrollback_fixture {
+        scrollback_menu.hide();
+    }
+    let mut footer_status = Frame::default();
+    palette.style_frame(&mut footer_status, theme::Role::Header, 11);
+    footer_status.set_align(Align::Inside | Align::Left | Align::Wrap | Align::Clip);
+    palette.style_frame(&mut terminal_points, theme::Role::Header, 12);
+    lifecycle.fixed(&terminal_points, 48);
+    for (control, width, description, appearance) in [
+        (
+            &mut theme_toggle,
+            96,
+            "Switch between Dark and Light themes (Ctrl+Shift+F10 focuses this control)",
+            AppearanceAction::ToggleTheme,
+        ),
+        (
+            &mut text_smaller,
+            36,
+            "Decrease terminal text size",
+            AppearanceAction::StepText(-1),
+        ),
+        (
+            &mut text_larger,
+            36,
+            "Increase terminal text size",
+            AppearanceAction::StepText(1),
+        ),
+    ] {
+        palette.style_button(control);
+        lifecycle.fixed(control, width);
+        control.set_tooltip(description);
+        let focus = focus.clone();
+        control.set_callback(move |_| {
+            if focus.observe_window() && focus.launch.get().is_none() {
+                send.send(Action::Appearance(
+                    appearance,
+                    focus.ownership.begin_navigation_action(),
+                ));
+            }
+        });
+        if !registered_mode {
+            control.hide();
+        }
+    }
+    if !registered_mode {
+        terminal_points.hide();
+    }
+    let mut text_size = TextSize::DEFAULT;
+    update_appearance_footer(
+        &mut theme_toggle,
+        &mut text_smaller,
+        &mut terminal_points,
+        &mut text_larger,
+        text_size,
+    );
+    let mut review_screen = Button::default().with_label("Review terminal screen");
+    palette.style_button(&mut review_screen);
+    lifecycle.fixed(&review_screen, 156);
+    review_screen.hide();
+    let review_focus = focus.clone();
+    review_screen.set_callback(move |_| {
+        if let Some(console) = review_focus.selected.get() {
+            review_focus.request_review(console);
+        }
+    });
+    let mut start_console = Button::default().with_label("Start console");
+    palette.style_primary_button(&mut start_console);
+    lifecycle.fixed(&start_console, 114);
+    let start_focus = focus.clone();
+    start_console.set_callback(move |_| {
+        if let Some(console) = start_focus
+            .selected
+            .get()
+            .filter(|_| start_focus.observe_window())
+        {
+            send.send(Action::StartExisting(FocusStamp {
+                console,
+                ownership_epoch: start_focus.ownership.epoch(),
+            }));
+        }
+    });
+    start_console.hide();
+    let mut stop_console = Button::default().with_label("Stop terminal");
+    palette.style_button(&mut stop_console);
+    stop_console.set_tooltip("End the terminal session and keep its pane");
+    lifecycle.fixed(&stop_console, 114);
+    stop_console.hide();
+    let stop_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
+    let stop_button_target = stop_target.clone();
+    let stop_focus = focus.clone();
+    stop_console.set_callback(move |_| {
+        if let Some(request) = stop_button_target.borrow().clone() {
+            if stop_focus.owns(request.stamp) {
+                stop_focus.ownership.begin_navigation_action();
+                send.send(Action::ApplyConsoleControl(
+                    ConsoleControl::Stop,
+                    request.serial,
+                ));
+            }
+        }
+    });
+    let confirmation_target = Rc::new(RefCell::new(None::<Rc<ConsoleControlRequest>>));
+    let mut pending_clear_history = None::<PendingClearHistory>;
+    let mut close_console = Button::default().with_label("Close console");
+    palette.style_button(&mut close_console);
+    lifecycle.fixed(&close_console, 114);
+    PaneCommand::Close.bind(&mut close_console, &focus, send);
+    close_console.set_tooltip("Control+Shift+W");
+    lifecycle.end();
+    lifecycle.hide();
+    let mut stop_confirmation = stop_terminal::Confirmation::new();
+    for (button, confirm) in [
+        (&mut stop_confirmation.keep, false),
+        (&mut stop_confirmation.stop, true),
+    ] {
+        let target = confirmation_target.clone();
+        button.set_callback(move |_| {
+            if let Some(request) = target.borrow().as_ref() {
+                send.send(Action::ResolveConsoleConfirmation(request.serial, confirm));
+            }
+        });
+        let target = confirmation_target.clone();
+        let confirmation_focus = focus.clone();
+        button.handle(move |_, event| {
+            if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
+                confirmation_focus.observe_window();
+            }
+            if event == Event::KeyDown && app::event_key() == Key::Escape {
+                if let Some(request) = target.borrow().as_ref() {
+                    send.send(Action::ResolveConsoleConfirmation(request.serial, false));
+                }
+                return true;
+            }
+            false
+        });
+    }
+    let find_dispatch_stamp = Rc::new(Cell::new(None));
+    let find_callback_stamp = find_dispatch_stamp.clone();
+    let find_focus = focus.clone();
+    let mut find_bar = terminal_find::Bar::new(
+        move |command, query| {
+            if let Some(stamp) = find_callback_stamp.get() {
+                send.send(Action::TerminalFind(stamp, command, query));
+            }
+        },
+        move || {
+            find_focus.observe_window();
+        },
+    );
+    let mut active_find: Option<ActiveTerminalFind> = None;
+    let mut paste_confirmation = multiline_paste::confirmation();
+    let paste_confirmation_target = Rc::new(Cell::new(None));
+    let mut pending_multiline: Option<multiline_paste::Pending> = None;
+    let mut paste_confirmation_serial = 0u64;
+    for (button, confirm) in [
+        (&mut paste_confirmation.keep, false),
+        (&mut paste_confirmation.stop, true),
+    ] {
+        let target = paste_confirmation_target.clone();
+        button.set_callback(move |_| {
+            if let Some(serial) = target.get() {
+                send.send(Action::ResolveMultilinePaste(serial, confirm));
+            }
+        });
+        let target = paste_confirmation_target.clone();
+        let confirmation_focus = focus.clone();
+        button.handle(move |_, event| {
+            if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
+                confirmation_focus.observe_window();
+            }
+            if event == Event::KeyDown && app::event_key() == Key::Escape {
+                if let Some(serial) = target.get() {
+                    send.send(Action::ResolveMultilinePaste(serial, false));
+                }
+                return true;
+            }
+            false
+        });
+    }
+    outer.fixed(&paste_confirmation.panel, LIFECYCLE_HEIGHT);
+    outer.fixed(&find_bar.panel, LIFECYCLE_HEIGHT);
+    outer.fixed(&stop_confirmation.panel, LIFECYCLE_HEIGHT);
+    outer.fixed(&lifecycle, LIFECYCLE_HEIGHT);
+    outer.fixed(&toolbar, TOOLBAR_HEIGHT);
+    outer.fixed(&chooser, TOOLBAR_HEIGHT);
+    if let Some(form) = &registration {
+        outer.fixed(&form.panel, registration::HEIGHT);
+    }
+    outer.end();
+    window.end();
+    window.make_resizable(true);
+    let inspector_resize_epoch = Rc::new(Cell::new(0_u64));
+    let resize_epoch = inspector_resize_epoch.clone();
+    let mut previous = (window.w(), window.h());
+    window.resize_callback(move |_, _, _, width, height| {
+        if previous != (width, height) {
+            previous = (width, height);
+            resize_epoch.set(resize_epoch.get().wrapping_add(1));
+            app::awake();
+        }
+    });
+    window.size_range(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT, 0, 0);
+    let shortcut_focus = focus.clone();
+    let shortcut_widgets = [
+        &new_console,
+        &horizontal,
+        &vertical,
+        &zoom,
+        &next,
+        &close_console,
+        &arrange_button,
+        &arrange.previous,
+        &arrange.earlier,
+        &arrange.later,
+        &arrange.done,
+    ]
+    .map(WidgetExt::as_base_widget);
+    window.handle(move |_, event| {
+        if event == Event::Shortcut
+            && app::focus().is_some_and(|widget| {
+                shortcut_widgets
+                    .iter()
+                    .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
+            })
+        {
+            if let Some(command) = PaneCommand::from_shortcut(
+                app::event_key(),
+                app::event_state(),
+                shortcut_focus.arrangement_enabled,
+                shortcut_focus.arranging.get(),
+            )
+            .filter(|command| command.available(&shortcut_focus))
+            {
+                command.queue(&shortcut_focus, send, false);
+                return true;
+            }
+        }
+        if allow_trials
+            && !document_reader
+            && event == Event::KeyDown
+            && app::event_key() == Key::F12
+            && std::env::var_os("CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR").is_some()
+        {
+            send.send(Action::Capture);
+            return true;
+        }
+        false
+    });
+
+    let mut panes = HashMap::new();
+    let mut number = 0u64;
+    if stopped_fixture || retry_fixture || arrange_fixture {
+        let first = layout.open_first().expect("fixture first pane");
+        let (second, _) = layout
+            .split(first, Axis::Vertical)
+            .expect("fixture second pane");
+        panes.insert(
+            first,
+            stopped_pane(
+                first,
+                Some(ProjectId::Registered(0)),
+                "Example · Console 1".into(),
+                focus.clone(),
+                send,
+            ),
+        );
+        panes.insert(
+            second,
+            stopped_pane(second, None, "Console 2".into(), focus.clone(), send),
+        );
+        if retry_fixture {
+            for (id, status) in [
+                (first, "Exited · Exit status 7"),
+                (second, "Failed · Terminal input unavailable"),
+            ] {
+                let pane = panes.get_mut(&id).expect("fixture pane");
+                pane.project = Some(ProjectId::Registered(0));
+                pane.fixture_retry = Some(status);
+                pane.redraw_stopped();
+            }
+        }
+        if arrange_fixture {
+            let (third, inner) = layout
+                .split(second, Axis::Horizontal)
+                .expect("nested fixture split");
+            assert!(layout.resize(inner, 0.38));
+            panes.insert(
+                third,
+                stopped_pane(third, None, "Console 3".into(), focus.clone(), send),
+            );
+        }
+        focus.select(first);
+        number = panes.len() as u64;
+        registration
+            .as_mut()
+            .expect("fixture form")
+            .show_project(0, "/Example")?;
+    }
+    let mut previous_bounds = Bounds::of(&host);
+    let mut compact = project(
+        &mut host,
+        &layout,
+        focus.selected.get(),
+        &mut panes,
+        send,
+        text_size,
+    );
+    for button in [&mut horizontal, &mut vertical, &mut zoom, &mut next] {
+        button.deactivate();
+    }
+    let mut notice = None;
+    let mut last_attention_count = 0;
+    let mut compact_lifecycle = false;
+    let mut appearance_request = 0_u64;
+    let mut appearance_requests = [None; 3];
+    let mut appearance_pending = [false; 3];
+    let mut appearance_errors = [false; 3];
+    let mut pending_scrollback = None;
+    let mut chooser_origin: Option<Button> = None;
+    let mut work_layout = None;
+    window.show();
+    fit_window(&mut window, DEFAULT_WINDOW_SIZE);
+    let startup_resize_epoch = inspector_resize_epoch.get();
+    let mut last_projected_resize_epoch = startup_resize_epoch;
+    let mut last_projected_text = text_size;
+    let mut fitted_saved_geometry = None;
+    theme::Theme::current().style_native_chrome(&window);
+    #[cfg(target_os = "macos")]
+    focus.attach_window(&window);
+    let mut accessibility = enable_accessibility.then(|| {
+        accessibility::WorkspaceAccessibility::attach(
+            &window,
+            [
+                &new_console,
+                &horizontal,
+                &vertical,
+                &zoom,
+                &next,
+                &cancel,
+                &alpha,
+                &beta,
+                &close_console,
+                &start_console,
+                &review_screen,
+                &theme_toggle,
+                &text_smaller,
+                &text_larger,
+                &arrange_button,
+                &arrange.previous,
+                &arrange.earlier,
+                &arrange.later,
+                &arrange.done,
+            ],
+            [
+                &status,
+                &prompt,
+                &terminal_points,
+                &arrange.position,
+                &footer_status,
+            ],
+            open_reference.as_ref(),
+            inspector_toggle.as_ref(),
+            focus.ownership.clone(),
+            send,
+        )
+    });
+    let mut sync_wakeup = SyncWakeup::default();
+    let mut output_turns = OutputTurns::default();
+    let mut closing: Vec<SessionCleanup> = Vec::new();
+    let mut cleanup_notice = None;
+    let admission = crate::terminal_admission::Budget::new(registration::MAX_SAVED_CONSOLES);
+    let mut pending_launch: Option<PendingRegisteredLaunch> = None;
+    let mut project_forget = None;
+    let mut pending_retirement: Option<PendingRetirement> = None;
+    let mut layout_changes = registration::LayoutChanges::default();
+    let mut layout_notice = None;
+    let mut return_from_review = false;
+    let mut pending_layout: Option<(
+        registration::LayoutRevision,
+        HashSet<registration::SavedIdentity>,
+    )> = None;
+    while app.wait() {
+        let mut reproject = false;
+        closing.retain(|cleanup| {
+            if cleanup.is_unconfirmed() {
+                cleanup_notice = Some("Terminal cleanup could not be confirmed");
+            }
+            cleanup.is_pending()
+        });
+        if let (Some(worker), Some(form)) = (&restore, &mut registration) {
+            let mut finished = false;
+            while let Ok(update) = worker.try_recv() {
+                use registration::RestoreUpdate;
+                match update {
+                    RestoreUpdate::Opened {
+                        store,
+                        geometry,
+                        appearance,
+                        layout: saved,
+                        layout_damaged,
+                        checking,
+                    } => {
+                        if appearance_requests[0].is_none() {
+                            if let Some(theme) = appearance.theme {
+                                theme.apply();
+                                theme.style_native_chrome(&window);
+                            }
+                        }
+                        if appearance_requests[1].is_none() {
+                            if let Some(text) = appearance.text {
+                                text_size = text;
+                            }
+                        }
+                        update_appearance_footer(
+                            &mut theme_toggle,
+                            &mut text_smaller,
+                            &mut terminal_points,
+                            &mut text_larger,
+                            text_size,
+                        );
+                        if appearance_requests[2].is_none() {
+                            if let Some(limit) = appearance.scrollback {
+                                scrollback_limit = limit;
+                                scrollback::configure(&mut scrollback_menu, limit);
+                            }
+                        }
+                        scrollback::style(&mut scrollback_menu);
+                        let apply_restored = layout_changes.observe(saved.revision);
+                        if layout_damaged {
+                            layout_notice = Some(
+                                "Saved pane layout could not be read. Change the layout to replace it.",
+                            );
+                        }
+                        if apply_restored {
+                            pending_layout = Some((saved, checking));
+                        }
+                        if let Some((width, height)) = geometry {
+                            if inspector_resize_epoch.get() == startup_resize_epoch
+                                && focus.launch.get().is_none()
+                            {
+                                let requested = (width, height);
+                                let fitted = fit_window(&mut window, requested);
+                                if fitted != requested {
+                                    fitted_saved_geometry = Some(fitted);
+                                }
+                            }
+                        }
+                        if let Err(error) = preferences.attach(store) {
+                            preferences.unavailable();
+                            form.set_feedback(&format!(
+                                "Workspace preferences unavailable: {error}"
+                            ));
+                        }
+                    }
+                    RestoreUpdate::Project(project) => {
+                        let identity = project.persistent_identity().ok();
+                        let result = registry.add_restored(project, |id, path| {
+                            form.restore_project(
+                                id,
+                                path.to_str().expect("preferences path is UTF-8"),
+                            )
+                        });
+                        if let Some(identity) = identity {
+                            if let Some((_, checking)) = &mut pending_layout {
+                                checking.remove(&identity);
+                            }
+                            identify_stopped_project(
+                                &mut panes,
+                                identity,
+                                result.as_ref().ok().copied(),
+                            );
+                        }
+                        if let Err(error) = result {
+                            form.set_feedback(&format!(
+                                "Could not restore a saved project: {error}"
+                            ));
+                        }
+                    }
+                    RestoreUpdate::Skipped(identity) => {
+                        if let Some(identity) = identity {
+                            if let Some((_, checking)) = &mut pending_layout {
+                                checking.remove(&identity);
+                            }
+                            identify_stopped_project(&mut panes, identity, None);
+                        }
+                        skipped_restores += 1;
+                        form.announce_skipped_project(skipped_restores);
+                    }
+                    RestoreUpdate::Finished => {
+                        if skipped_restores == 0 {
+                            form.finish_restore_notice(
+                                "Choose a registered folder or enter a new folder path.",
+                            );
+                        }
+                        finished = true;
+                    }
+                    RestoreUpdate::Unavailable(error) => {
+                        preferences.unavailable();
+                        form.set_feedback(&format!("Workspace preferences unavailable: {error}"));
+                        finished = true;
+                    }
+                }
+            }
+            if finished {
+                restore = None;
+            }
+        }
+        if layout_changes.topology_changed() {
+            pending_layout.take();
+        } else if focus.launch.get().is_none() && layout.root().is_none() {
+            if let Some((saved, checking)) = pending_layout.take() {
+                match saved.saved.restore() {
+                    Ok(restored) => {
+                        layout = restored.layout;
+                        for (id, identity) in restored.consoles {
+                            number += 1;
+                            let project = identity
+                                .and_then(|id| registry.find_persistent(id))
+                                .map(ProjectId::Registered);
+                            let mut pane = stopped_pane(
+                                id,
+                                project,
+                                format!("Console {number}"),
+                                focus.clone(),
+                                send,
+                            );
+                            pane.saved_project = identity;
+                            pane.checking_project = project.is_none()
+                                && identity.is_some_and(|id| checking.contains(&id));
+                            pane.redraw_stopped();
+                            panes.insert(id, pane);
+                        }
+                        if let Some(id) = restored.selected.or_else(|| panes.keys().copied().min())
+                        {
+                            focus.select(id);
+                        }
+                        layout_changes.restore_selection(focus.selected.get());
+                        reproject = !panes.is_empty();
+                    }
+                    Err(error) => {
+                        if let Some(form) = &mut registration {
+                            form.set_feedback(&format!(
+                                "Could not restore the pane layout: {error}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for outcome in preferences.poll() {
+            if let Some(form) = &mut registration {
+                use registration::PreferenceResult;
+                match outcome {
+                    PreferenceResult::Project(request, _, Ok(()))
+                        if form.matches_preference_edit(request) =>
+                    {
+                        form.mark_preferences_saved();
+                    }
+                    PreferenceResult::Project(request, path, Err(error)) => {
+                        if form.matches_preference_edit(request) {
+                            form.show_forget(true);
+                            form.set_feedback(&format!(
+                                "Could not save workspace project: {error}"
+                            ));
+                        } else {
+                            eprintln!("Could not save project {}: {error}", path.display());
+                        }
+                    }
+                    PreferenceResult::PrepareForget(request, result) if matches!(project_forget, Some(ProjectForget::Preparing { request: expected, .. }) if expected == request) =>
+                    {
+                        let Some(ProjectForget::Preparing { project, .. }) = project_forget.take()
+                        else {
+                            unreachable!()
+                        };
+                        form.set_busy(false);
+                        if form.matches_preference_edit(request) && focus.launch.get().is_some() {
+                            match result {
+                                Ok(permit) if form.selected_project() == Some(project) => {
+                                    project_forget =
+                                        Some(ProjectForget::Confirming { project, permit });
+                                    form.arm_forget(project);
+                                }
+                                Ok(_) => form.set_feedback(
+                                    "Project selection changed. Choose a folder again.",
+                                ),
+                                Err(error) => form.set_feedback(&format!(
+                                    "Could not prepare to forget the project: {error}"
+                                )),
+                            }
+                        }
+                    }
+                    PreferenceResult::ForgetProject(request, result) if matches!(project_forget, Some(ProjectForget::Saving { request: expected, .. }) if expected == request) =>
+                    {
+                        let Some(ProjectForget::Saving { project, .. }) = project_forget.take()
+                        else {
+                            unreachable!()
+                        };
+                        form.set_busy(false);
+                        form.disarm_forget();
+                        match result {
+                            Ok(result) => {
+                                // Only the recorded registration is removed. Existing
+                                // consoles are checked before queueing this edit.
+                                registry.remove(project);
+                                #[cfg(feature = "plant-link-check")]
+                                {
+                                    metadata.invalidate(project);
+                                    let id = ProjectId::Registered(project);
+                                    if let Some(reader) = &mut reader {
+                                        reader.remove_plant(id);
+                                    }
+                                    if let Some(inspector) = &mut inspector {
+                                        inspector.remove_registered_project(id);
+                                    }
+                                }
+                                if result.layout_written.is_some() {
+                                    layout_changes.committed(result.revision, focus.selected.get());
+                                } else {
+                                    layout_changes
+                                        .advance_if_current(result.prior_revision, result.revision);
+                                }
+                                let message = if form.remove_project(project).is_ok() {
+                                    String::from("Project forgotten. Its files were kept.")
+                                } else {
+                                    String::from(
+                                        "Project forgotten. Reopen the workspace to refresh the chooser.",
+                                    )
+                                };
+                                form.set_feedback(&message);
+                            }
+                            Err(error) => {
+                                form.set_feedback(&format!("Could not forget the project: {error}"))
+                            }
+                        }
+                    }
+                    PreferenceResult::Forget(request, Ok(removed))
+                        if form.matches_preference_edit(request) =>
+                    {
+                        form.show_forget(false);
+                        form.set_feedback(&format!(
+                            "Forgot {removed} unavailable saved project folders."
+                        ));
+                    }
+                    PreferenceResult::Appearance(request, result) => {
+                        if let Some(field) = appearance_requests
+                            .iter()
+                            .position(|id| *id == Some(request))
+                        {
+                            appearance_pending[field] = false;
+                            appearance_errors[field] = result.is_err();
+                            if field == 2 {
+                                if let Some(limit) =
+                                    pending_scrollback.take().filter(|_| result.is_ok())
+                                {
+                                    scrollback_limit = limit;
+                                }
+                                scrollback::configure(&mut scrollback_menu, scrollback_limit);
+                                scrollback_menu.activate();
+                            }
+                        }
+                        if let Err(error) = result {
+                            eprintln!("Could not save workspace appearance: {error}");
+                        }
+                    }
+                    PreferenceResult::Forget(request, Err(error)) => {
+                        if form.matches_preference_edit(request) {
+                            form.set_feedback(&format!(
+                                "Could not forget unavailable projects: {error}"
+                            ));
+                        } else {
+                            eprintln!("Could not forget unavailable projects: {error}");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if preferences.is_unavailable() {
+            if project_forget.take().is_some() {
+                if let Some(form) = &mut registration {
+                    form.set_busy(false);
+                    form.disarm_forget();
+                    form.set_feedback(
+                        "Could not forget the project: workspace preferences are unavailable.",
+                    );
+                }
+            }
+            if pending_scrollback.take().is_some() {
+                scrollback_menu.activate();
+            }
+            for (failed, pending) in appearance_errors.iter_mut().zip(&mut appearance_pending) {
+                *failed |= std::mem::take(pending);
+            }
+        }
+        let was_choosing = focus.launch.get().is_some();
+        let mut restore_console_focus = None;
+        let mut focus_inspector = None;
+        let mut restore_reader_focus = None;
+        let mut picker_opened = None;
+        if let Some(review) = &mut terminal_review {
+            if review.console().is_some_and(|id| {
+                focus.selected.get() != Some(id)
+                    || !panes.contains_key(&id)
+                    || !window.visible()
+                    || !focus.observe_window()
+            }) {
+                review.clear();
+                focus.review_blocks_input.set(false);
+            }
+        }
+        while let Some(action) = receive.recv() {
+            if focus.review_blocks_input.get() && !action.allowed_while_reviewing() {
+                continue;
+            }
+            let mut keyboard_terminal_focus = false;
+            let action = if let Action::PaneCommand(command, epoch, from_terminal) = action {
+                focus.ownership.end_navigation_action();
+                if !focus.observe_window()
+                    || focus.ownership.epoch() != epoch
+                    || focus.launch.get().is_some()
+                    || focus.confirming_dialog.get()
+                    || focus.review_blocks_input.get()
+                {
+                    continue;
+                }
+                keyboard_terminal_focus = from_terminal;
+                match command {
+                    PaneCommand::New => Action::New,
+                    PaneCommand::Split(axis) => Action::Split(axis),
+                    PaneCommand::Zoom => Action::Zoom,
+                    PaneCommand::Close => match focus.selected.get() {
+                        Some(console) => Action::CloseConsole(console),
+                        None => continue,
+                    },
+                    PaneCommand::SelectOrder(order) => Action::SelectOrder(order),
+                    PaneCommand::SelectAttention => Action::SelectAttention,
+                    PaneCommand::SelectDirection(direction) => Action::SelectDirection(direction),
+                    PaneCommand::Move(order) => Action::MoveConsole(order),
+                    PaneCommand::ToggleArrange => Action::ToggleArrange,
+                }
+            } else {
+                action
+            };
+            match action {
+                Action::TerminalFind(stamp, command, query) => {
+                    let Some(find) = active_find.as_mut().filter(|find| {
+                        find.stamp == stamp
+                            && focus.find_owner.get() == Some(stamp.console)
+                            && focus.owns(stamp)
+                    }) else {
+                        continue;
+                    };
+                    let Some(pane) = panes.get_mut(&stamp.console) else {
+                        continue;
+                    };
+                    let Some(session) = &pane.session else {
+                        continue;
+                    };
+                    match command {
+                        terminal_find::Command::Done => {
+                            active_find = None;
+                            find_dispatch_stamp.set(None);
+                            focus.find_owner.set(None);
+                            focus.find_hit.set(None);
+                            find_bar.clear();
+                            pane.frame.redraw();
+                            restore_console_focus = Some(stamp);
+                        }
+                        terminal_find::Command::Edit => {
+                            find.search = None;
+                            focus.find_hit.set(None);
+                            find_bar.status.set_label("Enter to search");
+                            pane.frame.redraw();
+                        }
+                        command => {
+                            let Some(query) = query else { continue };
+                            let mut session = session.borrow_mut();
+                            if query != find.query
+                                || find.search.is_none()
+                                || find.revision != session.terminal_revision
+                            {
+                                find.query = query;
+                                find.revision = session.terminal_revision;
+                                find.first_move = command;
+                                focus.find_hit.set(None);
+                                match terminal_find::Search::new(&session.term, &find.query) {
+                                    Ok(search) => {
+                                        find_bar.status.set_label("Searching retained output…");
+                                        find.search = Some(search);
+                                        app::awake();
+                                    }
+                                    Err(message) => {
+                                        find.search = None;
+                                        find_bar.status.set_label(message);
+                                    }
+                                }
+                                pane.frame.redraw();
+                            } else if let Some(search) = find.search.as_mut() {
+                                if let Some(hit) = search.step(command) {
+                                    hit.show(&mut session.term);
+                                    focus
+                                        .find_hit
+                                        .set(Some((stamp.console, find.revision, hit)));
+                                    find_bar.status.set_label(&search.status());
+                                    pane.frame.redraw();
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::ResolveMultilinePaste(serial, confirm) => {
+                    if pending_multiline
+                        .as_ref()
+                        .is_some_and(|pending| pending.serial == serial)
+                    {
+                        let pending = pending_multiline
+                            .take()
+                            .expect("matched paste confirmation");
+                        paste_confirmation_target.set(None);
+                        focus.confirming_dialog.set(false);
+                        if let Some(session) = pending.session(&panes) {
+                            let mut session = session.borrow_mut();
+                            // Include pending mode updates before deciding whether the
+                            // captured plain submission still belongs to this grid.
+                            session.receive();
+                            let current = pending.is_current(&focus, &session);
+                            let accepted = confirm
+                                && paste_confirmation.panel.visible_r()
+                                && current
+                                && !session.keyboard_input_paused(session.keyboard_rejection_epoch)
+                                && session.paste_clipboard(
+                                    Ok(Some(pending.text)),
+                                    pending.rejection_epoch,
+                                );
+                            if !accepted {
+                                session.block_paste_submission();
+                            }
+                            if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                                pane.frame.redraw();
+                            }
+                            if focus.owns(pending.stamp) {
+                                restore_console_focus = Some(pending.stamp);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::ApplyConsoleControl(kind, serial) => {
+                    focus.ownership.end_navigation_action();
+                    if registered_mode && !focus.confirming_dialog.get() {
+                        let target = match kind {
+                            ConsoleControl::Stop => &stop_target,
+                            ConsoleControl::ClearHistory => &clear_target,
+                            ConsoleControl::RetryResize => &resize_retry_target,
+                            ConsoleControl::ReturnLive => &return_live_target,
+                        };
+                        let request = target
+                            .borrow()
+                            .clone()
+                            .filter(|request| request.serial == serial);
+                        if let Some((request, session)) = request.and_then(|request| {
+                            request
+                                .session(&focus, &panes)
+                                .map(|session| (request, session))
+                        }) {
+                            if kind == ConsoleControl::RetryResize {
+                                let visible = panes
+                                    .get(&request.stamp.console)
+                                    .is_some_and(|pane| pane.frame.visible_r());
+                                if visible && session.borrow_mut().retry_resize() {
+                                    app::awake();
+                                }
+                                continue;
+                            }
+                            if kind == ConsoleControl::ReturnLive {
+                                let id = request.stamp.console;
+                                if let Some(pane) =
+                                    panes.get_mut(&id).filter(|pane| pane.frame.visible_r())
+                                {
+                                    if focus.paste.scroll_viewport(
+                                        id,
+                                        &mut session.borrow_mut(),
+                                        alacritty_terminal::grid::Scroll::Bottom,
+                                    ) {
+                                        pane.pointer.borrow_mut().leave();
+                                        pane.frame.redraw();
+                                    }
+                                }
+                                continue;
+                            }
+                            if kind == ConsoleControl::Stop {
+                                let id = request.stamp.console;
+                                let pane = panes.get_mut(&id).expect("validated stop pane");
+                                pane.pointer_queue.reset();
+                                focus.paste.finish_pointer(
+                                    id,
+                                    &mut session.borrow_mut(),
+                                    &mut pane.pointer.borrow_mut(),
+                                );
+                                if focus.input.get() == Some(id) {
+                                    focus.set_input(None);
+                                }
+                            }
+                            stop_confirmation.configure(kind == ConsoleControl::ClearHistory);
+                            focus.confirming_dialog.set(true);
+                            confirmation_target.replace(Some(request));
+                        }
+                    }
+                    continue;
+                }
+                Action::ResolveConsoleConfirmation(serial, confirm) => {
+                    if confirmation_target
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|target| target.serial == serial)
+                    {
+                        let request = confirmation_target
+                            .replace(None)
+                            .expect("matched confirmation");
+                        if request.kind == ConsoleControl::ClearHistory {
+                            pending_clear_history = Some(PendingClearHistory {
+                                request,
+                                confirmed: confirm,
+                            });
+                            continue;
+                        }
+                        focus.confirming_dialog.set(false);
+                        if confirm {
+                            if let Some(session) = request.session(&focus, &panes) {
+                                let id = request.stamp.console;
+                                focus.paste.discard_session(id);
+                                let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                                closing
+                                    .extend(session.borrow_mut().stop_preserving_output(deadline));
+                                if let Some(pane) = panes.get_mut(&id) {
+                                    pane.frame.redraw();
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::Appearance(action, epoch) => {
+                    focus.ownership.end_navigation_action();
+                    let fixture_action =
+                        scrollback_fixture && matches!(action, AppearanceAction::Scrollback(_));
+                    if !(registered_mode || fixture_action)
+                        || !lifecycle.visible_r()
+                        || !focus.observe_window()
+                        || focus.ownership.epoch() != epoch
+                        || focus.launch.get().is_some()
+                        || focus.review_blocks_input.get()
+                        || focus.confirming_dialog.get()
+                    {
+                        continue;
+                    }
+                    clear_console_input(&focus, &mut panes);
+                    let (field, edit) = match action {
+                        AppearanceAction::Focus => {
+                            let _ = theme_toggle.take_focus();
+                            continue;
+                        }
+                        AppearanceAction::ToggleTheme => {
+                            let theme = theme::Theme::current().toggle();
+                            theme.apply();
+                            theme.style_native_chrome(&window);
+                            scrollback::style(&mut scrollback_menu);
+                            (0, registration::AppearanceEdit::Theme(theme))
+                        }
+                        AppearanceAction::Scrollback(limit) => {
+                            if limit == scrollback_limit || pending_scrollback.is_some() {
+                                continue;
+                            }
+                            if limit.lines() < scrollback_limit.lines() {
+                                focus.confirming_dialog.set(true);
+                                let confirmed = fltk::dialog::choice2_default(
+                                    "Lowering the limit discards older terminal history in this window. Apply the lower limit?",
+                                    "",
+                                    "Keep current limit",
+                                    "Lower limit",
+                                ) == Some(2);
+                                focus.confirming_dialog.set(false);
+                                if !confirmed {
+                                    continue;
+                                }
+                            }
+                            if fixture_action {
+                                scrollback_limit = limit;
+                                scrollback::configure(&mut scrollback_menu, limit);
+                                continue;
+                            }
+                            (2, registration::AppearanceEdit::Scrollback(limit))
+                        }
+                        AppearanceAction::StepText(direction) => {
+                            let Some(text) = text_size.step(direction) else {
+                                continue;
+                            };
+                            text_size = text;
+                            (1, registration::AppearanceEdit::Text(text))
+                        }
+                    };
+                    update_appearance_footer(
+                        &mut theme_toggle,
+                        &mut text_smaller,
+                        &mut terminal_points,
+                        &mut text_larger,
+                        text_size,
+                    );
+                    appearance_request = appearance_request.wrapping_add(1);
+                    appearance_requests[field] = Some(appearance_request);
+                    if let Err(error) = preferences.submit(
+                        registration::PreferenceEdit::Appearance(appearance_request, edit),
+                    ) {
+                        eprintln!("Could not queue workspace appearance: {error}");
+                        appearance_pending[field] = false;
+                        appearance_errors[field] = true;
+                    } else {
+                        appearance_pending[field] = true;
+                        if let registration::AppearanceEdit::Scrollback(limit) = edit {
+                            pending_scrollback = Some(limit);
+                            scrollback_menu.deactivate();
+                        }
+                    }
+                    app::redraw();
+                    continue;
+                }
+                Action::Capture => {
+                    if !allow_trials || document_reader {
+                        continue;
+                    }
+                    if let Some(directory) =
+                        std::env::var_os("CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR")
+                    {
+                        match crate::capture::capture_window(
+                            &mut window,
+                            std::path::Path::new(&directory),
+                        ) {
+                            Ok(path) => {
+                                eprintln!("Private fixture capture saved: {}", path.display())
+                            }
+                            Err(error) => eprintln!("Fixture capture failed: {error}"),
+                        }
+                    }
+                    continue;
+                }
+                Action::ReviewButton(stamp, action) => {
+                    if action == accesskit::Action::Click {
+                        focus.request_review_at(stamp);
+                        focus.ownership.end_review_action(stamp);
+                    } else if action == accesskit::Action::Focus
+                        && focus.owns(stamp)
+                        && review_screen.visible_r()
+                        && review_screen.active_r()
+                    {
+                        let _ = review_screen.take_focus();
+                    }
+                    continue;
+                }
+                Action::Review(event) => {
+                    let Some(review) = &mut terminal_review else {
+                        continue;
+                    };
+                    match event {
+                        terminal_review::Event::Refresh(revision)
+                            if review.accepts(revision) && focus.observe_window() =>
+                        {
+                            if let Some(console) = review.console() {
+                                if let Some(pane) = panes
+                                    .get(&console)
+                                    .filter(|_| focus.selected.get() == Some(console))
+                                {
+                                    review.capture(console, pane, true);
+                                }
+                            }
+                        }
+                        terminal_review::Event::Close(revision) if review.accepts(revision) => {
+                            review.clear();
+                            focus.review_blocks_input.set(false);
+                            return_from_review = true;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Action::Accessibility(request, action_epoch) => {
+                    let gated_intent = accessibility::inspector_target(request.target)
+                        || accessibility::appearance_target(request.target)
+                        || accessibility::pane_control_intent(&request);
+                    if action_epoch.is_none() && gated_intent {
+                        continue;
+                    }
+                    if action_epoch.is_some_and(|epoch| {
+                        !focus.observe_window() || focus.ownership.epoch() != epoch
+                    }) {
+                        if gated_intent {
+                            focus.ownership.end_navigation_action();
+                        }
+                        continue;
+                    }
+                    if focus.review_blocks_input.get() {
+                        if let Some(review) = &mut terminal_review {
+                            review.ax_action(&request);
+                        }
+                        if gated_intent && action_epoch.is_some() {
+                            focus.ownership.end_navigation_action();
+                        }
+                        continue;
+                    }
+                    if terminal_review::is_target(request.target) {
+                        continue;
+                    }
+                    if let Some(accessibility) = &mut accessibility {
+                        if request.target.0 >= reader::ax::READER_ID_START {
+                            if let Some(reader) = &mut reader {
+                                reader.select(focus.reader_context(&panes));
+                                if focus.observe_window() && focus.launch.get().is_none() {
+                                    if let Some((ticket, revision, event)) =
+                                        reader.ax_action(&request)
+                                    {
+                                        if let Some(stamp) =
+                                            focus.gate_reader(ticket.context.console)
+                                        {
+                                            send.send(Action::Reader(
+                                                stamp,
+                                                Some(ticket),
+                                                Some(revision),
+                                                event,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        } else if request.target.0 >= inspector::NODE_BASE {
+                            if let Some(inspector) = &mut inspector {
+                                inspector.set_context(focus.reader_context(&panes));
+                                inspector
+                                    .sync_presentation(window.w(), inspector_resize_epoch.get());
+                                if let Some((context, revision, event)) =
+                                    inspector.ax_event(&request)
+                                {
+                                    if let Some(stamp) = focus.gate_reader(context.console) {
+                                        send.send(Action::Inspector(
+                                            Some(stamp),
+                                            Some(revision),
+                                            event,
+                                        ));
+                                    }
+                                }
+                            }
+                        } else if let Some(id) = accessibility::requested_console(&request, &panes)
+                        {
+                            // Button AX actions enqueue their normal callbacks too.
+                            send.send(Action::FocusPane(id));
+                        } else {
+                            if !registration
+                                .as_mut()
+                                .is_some_and(|form| form.ax_dispatch(&request))
+                            {
+                                accessibility.dispatch(request);
+                            }
+                        }
+                    }
+                    if gated_intent && action_epoch.is_some() {
+                        focus.ownership.end_navigation_action();
+                    }
+                    continue;
+                }
+                Action::FocusStartExisting(stamp) => {
+                    if focus.owns(stamp) && start_console.visible_r() && start_console.active_r() {
+                        let _ = start_console.take_focus();
+                    }
+                    continue;
+                }
+                Action::FocusPane(id) => {
+                    if !reproject && Bounds::of(&host) == previous_bounds {
+                        if let Some(pane) = panes.get_mut(&id) {
+                            focus_pane(&mut pane.frame, id, &focus, pane.session.is_some());
+                        }
+                    }
+                    continue;
+                }
+                Action::Inspector(stamp, ax_revision, event) => {
+                    if let Some(inspector) = &mut inspector {
+                        let current = focus.reader_context(&panes);
+                        inspector.set_context(current);
+                        let placement =
+                            inspector.sync_presentation(window.w(), inspector_resize_epoch.get());
+                        let authorized = stamp.map_or_else(
+                            || {
+                                current.is_none()
+                                    && focus.observe_window()
+                                    && focus.launch.get().is_none()
+                            },
+                            |stamp| focus.owns(stamp),
+                        );
+                        if authorized
+                            && ax_revision.is_none_or(|revision| inspector.ax_revision_is(revision))
+                        {
+                            let width = window.w();
+                            focus.yield_terminal_find();
+                            clear_console_input(&focus, &mut panes);
+                            match event {
+                                inspector::Event::Toggle
+                                    if placement == inspector::Placement::Hidden =>
+                                {
+                                    inspector.set_open(width, true);
+                                    focus_inspector = Some(stamp);
+                                    restore_console_focus = None;
+                                    restore_reader_focus = None;
+                                }
+                                inspector::Event::Toggle | inspector::Event::Close => {
+                                    inspector.set_open(width, false);
+                                    focus_inspector = None;
+                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                        restore_reader_focus = stamp;
+                                    } else {
+                                        restore_console_focus = stamp;
+                                    }
+                                }
+                                inspector::Event::Select(section)
+                                    if placement != inspector::Placement::Hidden =>
+                                {
+                                    inspector.select(section);
+                                    focus_inspector = Some(stamp);
+                                    restore_console_focus = None;
+                                    restore_reader_focus = None;
+                                }
+                                inspector::Event::Select(_) => {}
+                                #[cfg(feature = "plant-link-check")]
+                                inspector::Event::Refresh => {
+                                    inspector.refresh_catalog();
+                                    focus_inspector = Some(stamp);
+                                    if let Some(ProjectId::Registered(id)) =
+                                        focus.reader_context(&panes).map(|context| context.project)
+                                    {
+                                        metadata.invalidate(id);
+                                        if let Some(reader) = &mut reader {
+                                            reader.set_refresh_allowed(false);
+                                            reader.mark_stale("Project metadata is being refreshed. The previous document snapshot is still displayed.");
+                                        }
+                                        #[cfg(target_os = "macos")]
+                                        if let Some(watch) = &mut project_watch {
+                                            watch.set(None);
+                                        }
+                                    }
+                                }
+                                inspector::Event::Page(amount, revision) => {
+                                    inspector.turn_page(amount, revision);
+                                }
+                                inspector::Event::GraphView(index, revision) => {
+                                    inspector.toggle_graph_view(index, revision);
+                                }
+                                inspector::Event::CatalogSupplement(index, revision) => {
+                                    inspector.open_detail_supplement(index, revision);
+                                }
+                                inspector::Event::ContractMappings(index, revision) => {
+                                    inspector.open_contract_mappings(index, revision);
+                                }
+                                inspector::Event::GraphFilter(query, revision) => {
+                                    inspector.filter_graph(query, revision);
+                                }
+                                inspector::Event::FilterCatalog(query, revision) => {
+                                    inspector.filter_catalog(query, revision);
+                                }
+                                inspector::Event::ResumeReader(serial) => {
+                                    #[cfg(feature = "plant-link-check")]
+                                    if inspector.presents_resume(serial)
+                                        && (!registered_mode
+                                            || current.is_some_and(|context| {
+                                                inspector.has_selected_plant(context)
+                                            }))
+                                    {
+                                        if let Some(reader) = &mut reader {
+                                            reader.select(current);
+                                            if reader.resume_document(serial) {
+                                                inspector
+                                                    .close_compact_for_record(window.w(), current);
+                                                focus_inspector = None;
+                                                restore_console_focus = None;
+                                                restore_reader_focus = stamp;
+                                            }
+                                        }
+                                    }
+                                    #[cfg(not(feature = "plant-link-check"))]
+                                    let _ = serial;
+                                }
+                                inspector::Event::SearchScope(scope, revision) => {
+                                    inspector.set_search_scope(scope, revision);
+                                }
+                                inspector::Event::SearchEdited(query) => {
+                                    inspector.edit_search(&query);
+                                }
+                                inspector::Event::SearchSubmit(query) => {
+                                    inspector.submit_search(query)
+                                }
+                                inspector::Event::FocusRecord(index, revision) => {
+                                    inspector.focus_record(index, revision);
+                                }
+                                inspector::Event::OpenRecord(index, revision) => {
+                                    if let Some(path) = inspector.record(index, revision).cloned() {
+                                        if inspector.is_fixture() {
+                                            let fixture = match path.path.to_str() {
+                                                Some("docs/graph/plans/fixture/evidence.jsonl") => {
+                                                    Some(reader::EVIDENCE_FIXTURE)
+                                                }
+                                                Some("docs/graph/changelog.md")
+                                                    if inspector.is_recorded_usage() =>
+                                                {
+                                                    Some(reader::USAGE_FIXTURE)
+                                                }
+                                                _ => None,
+                                            };
+                                            if let Some(token) = fixture {
+                                                if let Some(reader) = reader.as_mut() {
+                                                    reader.select(current);
+                                                    reader.handle(reader::Event::Open(
+                                                        token.to_owned(),
+                                                    ));
+                                                    inspector.close_compact(window.w());
+                                                    focus_inspector = None;
+                                                    restore_console_focus = None;
+                                                    restore_reader_focus = stamp;
+                                                }
+                                            } else if inspector.is_search() {
+                                                if let Some((reader, token)) = reader.as_mut().zip(
+                                                    reader::fixture_document_reference(&path.path),
+                                                ) {
+                                                    reader.select(current);
+                                                    reader.handle(reader::Event::Open(
+                                                        token.to_owned(),
+                                                    ));
+                                                    inspector.close_compact(window.w());
+                                                    focus_inspector = None;
+                                                    restore_console_focus = None;
+                                                    restore_reader_focus = stamp;
+                                                } else {
+                                                    inspector.fixture_record_unavailable();
+                                                }
+                                            } else {
+                                                inspector.fixture_record_unavailable();
+                                            }
+                                        }
+                                        #[cfg(feature = "plant-link-check")]
+                                        if !inspector.is_fixture() {
+                                            if let (Some(reader), Some(version)) =
+                                                (&mut reader, path.version)
+                                            {
+                                                let event = if let Some(offset) = path.offset {
+                                                    let query = inspector.search_query();
+                                                    if query.is_none()
+                                                        && !inspector.has_authored_source_offsets()
+                                                    {
+                                                        continue;
+                                                    }
+                                                    reader::Event::OpenSourceRecord(
+                                                        crate::document_search::DocumentHit {
+                                                            path: path.path,
+                                                            offset,
+                                                            version,
+                                                        },
+                                                        query.map(str::to_owned),
+                                                    )
+                                                } else {
+                                                    let origin = path.graph_origin.map(|origin| {
+                                                        (origin.path, origin.version)
+                                                    });
+                                                    reader::Event::OpenCatalogRecord(
+                                                        path.path, version, origin,
+                                                    )
+                                                };
+                                                reader.select(current);
+                                                reader.handle(event);
+                                                inspector
+                                                    .close_compact_for_record(window.w(), current);
+                                                focus_inspector = None;
+                                                restore_console_focus = None;
+                                                restore_reader_focus = stamp;
+                                            }
+                                        }
+                                        #[cfg(not(feature = "plant-link-check"))]
+                                        let _ = path;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::Reader(stamp, ticket, ax_revision, event) => {
+                    if let Some(reader) = &mut reader {
+                        reader.select(focus.reader_context(&panes));
+                        let intentional_open = ticket.is_none()
+                            && matches!(
+                                &event,
+                                reader::Event::FindReferences | reader::Event::Open(_)
+                            );
+                        let inspector_covers_reader = inspector.as_ref().is_some_and(|inspector| {
+                            inspector.placement(window.w()) == inspector::Placement::WorkArea
+                        });
+                        if focus.owns(stamp)
+                            && panes
+                                .get(&stamp.console)
+                                .and_then(|pane| pane.project)
+                                .is_some_and(|project| reader.supports_project(project))
+                            && ticket.is_none_or(|ticket| reader.presents(ticket))
+                            && ax_revision.is_none_or(|revision| reader.ax_revision_is(revision))
+                            && (!inspector_covers_reader || intentional_open)
+                        {
+                            focus.yield_terminal_find();
+                            clear_console_input(&focus, &mut panes);
+                            if !focus.paste.has_pending()
+                                && matches!(
+                                    event,
+                                    reader::Event::FindReferences | reader::Event::OpenChoice
+                                )
+                            {
+                                if let Some(pane) = panes.get_mut(&stamp.console) {
+                                    if let Some(session) = &pane.session {
+                                        if session.borrow_mut().receive() && pane.frame.visible_r()
+                                        {
+                                            pane.frame.redraw();
+                                        }
+                                    }
+                                }
+                            }
+                            let result = match event {
+                                reader::Event::FindReferences => {
+                                    picker_opened = Some(stamp);
+                                    let choices = panes
+                                        .get(&stamp.console)
+                                        .map_or_else(Default::default, |pane| {
+                                            pane_references(pane, document_reader)
+                                        });
+                                    reader.pick(choices)
+                                }
+                                reader::Event::OpenChoice => {
+                                    if let Some(token) =
+                                        reader.selected_reference().map(str::to_owned)
+                                    {
+                                        if panes.get(&stamp.console).is_some_and(|pane| {
+                                            pane_reference_is_visible(pane, &token)
+                                        }) {
+                                            reader.handle(reader::Event::Open(token))
+                                        } else {
+                                            reader.reject_changed_reference()
+                                        }
+                                    } else {
+                                        reader.handle(event)
+                                    }
+                                }
+                                reader::Event::Open(ref token)
+                                    if ticket.is_none()
+                                        && !panes.get(&stamp.console).is_some_and(|pane| {
+                                            pane_reference_is_visible(pane, token)
+                                        }) =>
+                                {
+                                    reader::FocusChange::Console
+                                }
+                                _ => reader.handle(event),
+                            };
+                            match result {
+                                reader::FocusChange::Keep => {}
+                                reader::FocusChange::Reader => {
+                                    restore_console_focus = None;
+                                    focus_inspector = None;
+                                    if intentional_open && inspector_covers_reader {
+                                        if let Some(inspector) = &mut inspector {
+                                            inspector.close_compact(window.w());
+                                        }
+                                    }
+                                    if ax_revision.is_some() {
+                                        reader.ax_focus_body();
+                                    }
+                                }
+                                reader::FocusChange::Console => {
+                                    restore_console_focus = Some(stamp);
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some(target) = focus.launch.get() {
+                let launch = match action {
+                    Action::Launch(project) => {
+                        let Some(projects) = &projects else { continue };
+                        let launched = (|| {
+                            let size = initial_console_size(
+                                &layout,
+                                target,
+                                launch_bounds(&window, inspector.as_ref()),
+                                text_size,
+                            )
+                            .ok_or("Console layout changed before startup")?;
+                            panes.try_reserve(1)?;
+                            launch_console(&mut layout, projects, target, project, size)
+                        })();
+                        if let Err(error) = &launched {
+                            eprintln!("{} shell launch failed · {error}", project.label());
+                            notice = Some("Unable to open the selected synthetic shell");
+                        }
+                        focus.launch.set(None);
+                        launched
+                            .ok()
+                            .map(|(id, session)| (id, session, project, project.label().to_owned()))
+                    }
+                    Action::ProjectForm(request) => {
+                        let Some(form) = registration
+                            .as_mut()
+                            .filter(|form| form.is_current(&request, &focus))
+                        else {
+                            continue;
+                        };
+                        let action = request.action;
+                        if registration_fixture {
+                            form.fixture_action(action);
+                            continue;
+                        }
+                        match action {
+                            registration::FormAction::ForgetSelected { project, confirm } => {
+                                let previous = project_forget.take();
+                                form.disarm_forget();
+                                let result =
+                                    (|| -> Result<ProjectForget, Box<dyn std::error::Error>> {
+                                        if restore.is_some() {
+                                            return Err(
+                                                "Wait for saved project folders to finish loading."
+                                                    .into(),
+                                            );
+                                        }
+                                        let entry = registry
+                                            .get(project)
+                                            .ok_or("The selected registration is unavailable.")?;
+                                        let identity = entry.persistent_identity()?;
+                                        if panes.values().any(|pane| {
+                                            pane.project == Some(ProjectId::Registered(project))
+                                                || pane.saved_project == Some(identity)
+                                        }) || pending_launch
+                                            .as_ref()
+                                            .is_some_and(|job| job.project == project)
+                                            || pending_retirement
+                                                .as_ref()
+                                                .is_some_and(|job| job.intent.project == project)
+                                        {
+                                            return Err("Close this project's live and stopped consoles before forgetting it.".into());
+                                        }
+                                        preference_request = preference_request.wrapping_add(1);
+                                        let request = preference_request;
+                                        if !confirm {
+                                            preferences.submit(
+                                                registration::PreferenceEdit::PrepareForget(
+                                                    request,
+                                                    entry.path.clone(),
+                                                    identity,
+                                                ),
+                                            )?;
+                                            Ok(ProjectForget::Preparing { request, project })
+                                        } else {
+                                            let Some(ProjectForget::Confirming {
+                                                project: confirmed,
+                                                permit,
+                                            }) = previous
+                                            else {
+                                                return Err("Review the selected project and confirm again.".into());
+                                            };
+                                            if confirmed != project {
+                                                return Err("Project selection changed. Choose a folder again.".into());
+                                            }
+                                            let edit = layout_changes
+                                                .revision_for_edit(focus.selected.get())
+                                                .map(|expected_revision| {
+                                                    registration::SavedLayout::capture(
+                                                        &layout,
+                                                        focus.selected.get(),
+                                                        |id| {
+                                                            let pane = panes.get(&id)?;
+                                                            pane.project
+                                                                .and_then(|project| match project {
+                                                                    ProjectId::Registered(
+                                                                        index,
+                                                                    ) => registry
+                                                                        .get(index)?
+                                                                        .persistent_identity()
+                                                                        .ok(),
+                                                                    _ => None,
+                                                                })
+                                                                .or(pane.saved_project)
+                                                        },
+                                                    )
+                                                    .map(|saved| registration::LayoutEdit {
+                                                        expected_revision,
+                                                        saved,
+                                                    })
+                                                })
+                                                .transpose()?;
+                                            preferences.submit(
+                                                registration::PreferenceEdit::ForgetProject(
+                                                    request, permit, edit,
+                                                ),
+                                            )?;
+                                            Ok(ProjectForget::Saving { request, project })
+                                        }
+                                    })();
+                                match result {
+                                    Ok(next) => {
+                                        form.set_busy(true);
+                                        let message = if confirm {
+                                            "Forgetting project…"
+                                        } else {
+                                            "Checking saved registration…"
+                                        };
+                                        form.begin_preference_edit(preference_request, message);
+                                        project_forget = Some(next);
+                                        app::awake();
+                                    }
+                                    Err(error) => form.set_feedback(&error.to_string()),
+                                }
+                                None
+                            }
+                            registration::FormAction::ForgetUnavailable => {
+                                preference_request = preference_request.wrapping_add(1);
+                                match preferences.submit(registration::PreferenceEdit::Forget(
+                                    preference_request,
+                                )) {
+                                    Ok(()) => {
+                                        form.begin_preference_edit(
+                                            preference_request,
+                                            "Checking unavailable saved folders…",
+                                        );
+                                        app::awake();
+                                    }
+                                    Err(error) => form.set_feedback(&format!(
+                                        "Could not forget unavailable projects: {error}"
+                                    )),
+                                }
+                                None
+                            }
+                            registration::FormAction::Register(path) => {
+                                project_forget = None;
+                                form.disarm_forget();
+                                let registration =
+                                    registry.register(Path::new(&path), |id, canonical| {
+                                        form.show_project(
+                                            id,
+                                            canonical.to_str().expect("displayable directory path"),
+                                        )
+                                    });
+                                match registration {
+                                    Ok((index, outcome)) => {
+                                        let project =
+                                            registry.get(index).expect("registered project");
+                                        if let Ok(identity) = project.persistent_identity() {
+                                            identify_stopped_project(
+                                                &mut panes,
+                                                identity,
+                                                Some(index),
+                                            );
+                                        }
+                                        let activity = match outcome {
+                                            registration::Registration::New => "Registered",
+                                            registration::Registration::Existing => {
+                                                "Already registered"
+                                            }
+                                            registration::Registration::Relocated => {
+                                                "Updated the registered folder to"
+                                            }
+                                        };
+                                        let message =
+                                            format!("{activity} {}", project.path.display());
+                                        #[cfg(feature = "plant-link-check")]
+                                        if outcome != registration::Registration::New {
+                                            metadata.invalidate(index);
+                                            let id = ProjectId::Registered(index);
+                                            if let Some(inspector) = &mut inspector {
+                                                inspector.set_registered_project(
+                                                    id,
+                                                    project.path.display().to_string(),
+                                                    "Checking for CYPRESS records…".into(),
+                                                    None,
+                                                );
+                                            }
+                                            if let Some(reader) = &mut reader {
+                                                reader.remove_plant(id);
+                                            }
+                                        }
+                                        preference_request = preference_request.wrapping_add(1);
+                                        let queued = project.try_clone().and_then(|project| {
+                                            preferences.submit(
+                                                registration::PreferenceEdit::Project(
+                                                    preference_request,
+                                                    project,
+                                                ),
+                                            )
+                                        });
+                                        match queued {
+                                            Ok(()) => {
+                                                form.begin_preference_edit(
+                                                    preference_request,
+                                                    &format!("{message} · Saving preferences…"),
+                                                );
+                                                app::awake();
+                                            }
+                                            Err(error) => form.set_feedback(&format!(
+                                                "{message} · Could not queue preferences: {error}"
+                                            )),
+                                        }
+                                    }
+                                    Err(error) => {
+                                        form.set_feedback(&format!("Registration failed: {error}"))
+                                    }
+                                }
+                                None
+                            }
+                            registration::FormAction::Launch {
+                                project,
+                                executable,
+                                arguments,
+                            } => {
+                                if let Err(message) = registered_console_capacity(&layout, target) {
+                                    form.set_feedback(&message);
+                                    continue;
+                                }
+                                let Some(project) =
+                                    project.filter(|id| registry.get(*id).is_some())
+                                else {
+                                    form.set_feedback("Select a registered project.");
+                                    continue;
+                                };
+                                let arguments = match arguments {
+                                    Ok(arguments) => arguments,
+                                    Err(message) => {
+                                        form.set_feedback(message);
+                                        continue;
+                                    }
+                                };
+                                let previous = if let LaunchTarget::Existing(id) = target {
+                                    let Some(pane) = panes.get(&id).filter(|pane| {
+                                        pane.project == Some(ProjectId::Registered(project))
+                                    }) else {
+                                        form.set_feedback(
+                                            "Select the original project for this console.",
+                                        );
+                                        continue;
+                                    };
+                                    if pane.start_label(registered_mode).is_none() {
+                                        let collecting =
+                                            pane.session.as_ref().is_some_and(|session| {
+                                                session.borrow().retry_waiting_for_output()
+                                            });
+                                        form.set_feedback(if collecting {
+                                            crate::COLLECTING_EXIT_OUTPUT
+                                        } else {
+                                            "This console is no longer available to start."
+                                        });
+                                        continue;
+                                    }
+                                    pane.session.clone().map(|session| (id, session))
+                                } else {
+                                    None
+                                };
+                                if pending_launch.is_some() || pending_retirement.is_some() {
+                                    continue;
+                                }
+                                let Some(size) = initial_console_size(
+                                    &layout,
+                                    target,
+                                    launch_bounds(&window, inspector.as_ref()),
+                                    text_size,
+                                ) else {
+                                    form.set_feedback(
+                                        "Console layout changed before startup. Try again.",
+                                    );
+                                    continue;
+                                };
+                                let intent = RegisteredLaunchIntent {
+                                    target,
+                                    project,
+                                    executable: PathBuf::from(executable),
+                                    arguments,
+                                    owner_epoch: focus.ownership.epoch(),
+                                    size,
+                                };
+                                if let Some((id, session)) = previous {
+                                    let mut session = session.borrow_mut();
+                                    match session.retirement() {
+                                        TerminalRetirement::Unconfirmed => {
+                                            form.set_feedback("Cleanup unconfirmed. Close this pane and open a new console to continue.");
+                                            continue;
+                                        }
+                                        TerminalRetirement::OpenOrPending => {
+                                            // Keep the visible old grid, and prevent any
+                                            // remaining input from reaching its replacement.
+                                            let deadline =
+                                                Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                                            match session.retire_for_retry(deadline) {
+                                                Ok(cleanup) => closing.extend(cleanup),
+                                                Err(message) => {
+                                                    form.set_feedback(message);
+                                                    continue;
+                                                }
+                                            }
+                                            focus.paste.discard_session(id);
+                                            pending_retirement = Some(PendingRetirement {
+                                                console: id,
+                                                deadline,
+                                                intent,
+                                            });
+                                            form.set_busy(true);
+                                            form.set_feedback("Closing previous terminal…");
+                                            app::awake();
+                                            continue;
+                                        }
+                                        TerminalRetirement::Confirmed => {}
+                                    }
+                                }
+                                match intent.start(&registry, &focus, &admission) {
+                                    Ok(pending) => {
+                                        pending_launch = Some(pending);
+                                        form.set_busy(true);
+                                        form.set_feedback("Starting console…");
+                                    }
+                                    Err(error) => {
+                                        form.set_feedback(&format!("Launch failed: {error}"))
+                                    }
+                                }
+                                None
+                            }
+                        }
+                    }
+                    Action::CancelLaunch => {
+                        if matches!(project_forget, Some(ProjectForget::Saving { .. })) {
+                            continue;
+                        }
+                        let canceled_forget = project_forget.take().is_some();
+                        let canceled_retirement = pending_retirement.take().is_some();
+                        if let Some(pending) = &pending_launch {
+                            pending.job.cancel();
+                        }
+                        if let Some(form) = &mut registration {
+                            if canceled_retirement || canceled_forget {
+                                form.set_busy(false);
+                            }
+                            form.disarm_forget();
+                            form.invalidate();
+                        }
+                        focus.launch.set(None);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some((id, session, project, label)) = launch {
+                    number += 1;
+                    let pane = new_pane(
+                        session,
+                        id,
+                        project,
+                        if matches!(project, ProjectId::Registered(_)) {
+                            format!("{label} · Console {number}")
+                        } else {
+                            format!("{label} · Shell {number}")
+                        },
+                        focus.clone(),
+                        send,
+                        reader_enabled.then_some(send),
+                        review_enabled,
+                        inspector_enabled.then_some(send),
+                        read_only_reader,
+                        send,
+                    );
+                    panes.insert(id, pane);
+                    focus.select(id);
+                    reproject = true;
+                }
+                continue;
+            }
+
+            if matches!(action, Action::CloseConsole(id) if focus.selected.get() != Some(id)) {
+                continue;
+            }
+            clear_console_input(&focus, &mut panes);
+            notice = None;
+            let selected = focus.selected.get();
+            match action {
+                Action::CloseConsole(id) => {
+                    let question = if panes.get(&id).is_some_and(|pane| pane.session.is_some()) {
+                        "Close the selected console and end its terminal session?"
+                    } else {
+                        "Remove the selected stopped console?"
+                    };
+                    focus.confirming_dialog.set(true);
+                    let confirmed = fltk::dialog::choice2_default(
+                        question,
+                        "Close console",
+                        "Keep console",
+                        "",
+                    ) == Some(0);
+                    focus.confirming_dialog.set(false);
+                    if confirmed {
+                        if let Some(closed) = layout.close(id) {
+                            let Some(pane) = panes.remove(&id) else {
+                                continue;
+                            };
+                            if let Some(session) = pane.remove_frame() {
+                                let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                                closing.extend(session.borrow_mut().begin_shutdown(deadline));
+                            }
+                            layout_changes.mark_topology_changed();
+                            match closed {
+                                Close::Empty => focus.clear_selection(),
+                                Close::Remaining { neighbor } => {
+                                    focus.select(neighbor);
+                                    restore_console_focus = focus.gate_reader(neighbor);
+                                }
+                            }
+                            #[cfg(feature = "plant-link-check")]
+                            if let Some(reader) = &mut reader {
+                                reader.select(focus.reader_context(&panes));
+                                reader.forget_console(id);
+                            }
+                            reproject = true;
+                        }
+                    } else {
+                        restore_console_focus = focus.gate_reader(id);
+                    }
+                }
+                Action::StartExisting(stamp) => {
+                    if !focus.owns(stamp) {
+                        continue;
+                    }
+                    let id = stamp.console;
+                    let Some(pane) = panes.get(&id).filter(|pane| {
+                        pane.start_label(registered_mode || retry_fixture).is_some()
+                    }) else {
+                        continue;
+                    };
+                    let Some(ProjectId::Registered(project)) = pane.project else {
+                        continue;
+                    };
+                    let Some(form) = &mut registration else {
+                        continue;
+                    };
+                    if form.pin_project(project) {
+                        if pane
+                            .session
+                            .as_ref()
+                            .is_some_and(|session| session.borrow().user_stop_requested)
+                        {
+                            form.reset_retry_executable();
+                            form.set_feedback(
+                                "Start this stopped console in its original project.",
+                            );
+                        } else if pane.retries_session() {
+                            form.reset_retry_executable();
+                            form.set_feedback("Retry this console in its original project. Confirm Launch console to start a new process.");
+                        }
+                        chooser_origin = Some(start_console.clone());
+                        focus.launch.set(Some(LaunchTarget::Existing(id)));
+                    }
+                }
+                Action::New => {
+                    if let Some(form) = &mut registration {
+                        form.invalidate();
+                    }
+                    chooser_origin = Some(new_console.clone());
+                    focus.launch.set(Some(match selected {
+                        Some(console) => LaunchTarget::Split {
+                            console,
+                            axis: Axis::Vertical,
+                        },
+                        None => LaunchTarget::First,
+                    }));
+                }
+                Action::Split(axis) => {
+                    if let Some(console) = selected {
+                        if let Some(form) = &mut registration {
+                            form.invalidate();
+                        }
+                        chooser_origin = Some(match axis {
+                            Axis::Horizontal => horizontal.clone(),
+                            Axis::Vertical => vertical.clone(),
+                        });
+                        focus
+                            .launch
+                            .set(Some(LaunchTarget::Split { console, axis }));
+                    }
+                }
+                Action::Resize(id, ratio) => {
+                    if layout
+                        .branch(id)
+                        .is_some_and(|branch| branch.ratio != ratio)
+                        && layout.resize(id, ratio)
+                    {
+                        layout_changes.mark_topology_changed();
+                        reproject = true;
+                    }
+                }
+                Action::Zoom => {
+                    if let Some(id) = selected {
+                        if layout.zoomed().is_some() {
+                            layout.restore();
+                        } else {
+                            layout.zoom(id);
+                        }
+                        reproject = true;
+                        if keyboard_terminal_focus {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                    }
+                }
+                Action::SelectAttention => {
+                    let consoles = layout.consoles();
+                    if let Some(id) = terminal_attention::next_marked(&consoles, selected, |id| {
+                        panes
+                            .get(&id)
+                            .is_some_and(|pane| pane.attention.get().pending())
+                    }) {
+                        focus.select(id);
+                        if layout.zoomed().is_some() {
+                            layout.zoom(id);
+                        }
+                        reproject |= compact || layout.zoomed().is_some();
+                        if keyboard_terminal_focus {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                    }
+                }
+                Action::SelectOrder(order) => {
+                    let consoles = layout.consoles();
+                    if let Some(index) =
+                        selected.and_then(|id| consoles.iter().position(|&console| console == id))
+                    {
+                        let next =
+                            order
+                                .adjacent_index(index, consoles.len())
+                                .unwrap_or_else(|| {
+                                    if order == Order::Earlier {
+                                        consoles.len() - 1
+                                    } else {
+                                        0
+                                    }
+                                });
+                        let id = consoles[next];
+                        focus.select(id);
+                        if layout.zoomed().is_some() {
+                            layout.zoom(id);
+                        }
+                        reproject |= compact || layout.zoomed().is_some();
+                        if keyboard_terminal_focus {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                    }
+                }
+                Action::SelectDirection(direction) => {
+                    if let Some(id) = selected.and_then(|console| {
+                        projected_neighbor(
+                            &layout,
+                            Bounds::of(&host),
+                            console,
+                            direction,
+                            text_size,
+                        )
+                    }) {
+                        focus.select(id);
+                        if layout.zoomed().is_some() {
+                            layout.zoom(id);
+                        }
+                        reproject |= compact || layout.zoomed().is_some();
+                    }
+                    if keyboard_terminal_focus {
+                        restore_console_focus =
+                            focus.selected.get().and_then(|id| focus.gate_reader(id));
+                    }
+                }
+                Action::MoveConsole(order) => {
+                    if arrangement_enabled && focus.arranging.get() {
+                        if selected.is_some_and(|id| layout.move_relative(id, order)) {
+                            layout_changes.mark_topology_changed();
+                            reproject = true;
+                        }
+                    }
+                    if keyboard_terminal_focus {
+                        restore_console_focus =
+                            focus.selected.get().and_then(|id| focus.gate_reader(id));
+                    }
+                }
+                Action::ToggleArrange => {
+                    if arrangement_enabled && layout.consoles().len() > 1 {
+                        let arranging = !focus.arranging.get();
+                        focus.arranging.set(arranging);
+                        if arranging {
+                            arrange.panel.show();
+                            let _ = arrange.previous.take_focus();
+                        } else {
+                            arrange.panel.hide();
+                            let _ = arrange_button.take_focus();
+                        }
+                        outer.layout();
+                        reproject = true;
+                    }
+                }
+                Action::Launch(_)
+                | Action::PaneCommand(..)
+                | Action::ProjectForm(_)
+                | Action::CancelLaunch
+                | Action::Accessibility(..)
+                | Action::FocusPane(_)
+                | Action::FocusStartExisting(_)
+                | Action::ApplyConsoleControl(..)
+                | Action::ResolveConsoleConfirmation(..)
+                | Action::ResolveMultilinePaste(..)
+                | Action::TerminalFind(..)
+                | Action::Reader(..)
+                | Action::Review(_)
+                | Action::ReviewButton(..)
+                | Action::Inspector(..)
+                | Action::Appearance(..)
+                | Action::Capture => {}
+            }
+            app::redraw();
+        }
+
+        if let Some(pending) = &pending_retirement {
+            let current = focus.observe_window()
+                && focus.ownership.epoch() == pending.intent.owner_epoch
+                && focus.launch.get().is_some()
+                && focus.selected.get() == Some(pending.console);
+            let retirement = panes
+                .get(&pending.console)
+                .and_then(|pane| pane.session.as_ref())
+                .map(|session| session.borrow().retirement());
+            let decision = match (current, retirement) {
+                (false, _) => Some(Err("Console retry cancelled.")),
+                (true, Some(TerminalRetirement::Confirmed)) => {
+                    let geometry_matches = initial_console_size(
+                        &layout,
+                        pending.intent.target,
+                        launch_bounds(&window, inspector.as_ref()),
+                        text_size,
+                    ) == Some(pending.intent.size);
+                    Some(if geometry_matches {
+                        Ok(())
+                    } else {
+                        Err("Console area changed during cleanup. Retry again.")
+                    })
+                }
+                (true, Some(TerminalRetirement::OpenOrPending))
+                    if Instant::now() < pending.deadline =>
+                {
+                    None
+                }
+                _ => Some(Err(
+                    "Cleanup unconfirmed. Close this pane and open a new console to continue.",
+                )),
+            };
+            if let Some(decision) = decision {
+                let pending = pending_retirement.take().expect("pending retirement");
+                if let Some(form) = &mut registration {
+                    match decision
+                        .map_err(str::to_owned)
+                        .and_then(|()| pending.intent.start(&registry, &focus, &admission))
+                    {
+                        Ok(launch) => {
+                            pending_launch = Some(launch);
+                            form.set_feedback("Starting console…");
+                        }
+                        Err(error) => {
+                            form.set_busy(false);
+                            form.set_feedback(&error);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(pending) = &mut pending_launch {
+            if !focus.observe_window() || focus.ownership.epoch() != pending.owner_epoch {
+                pending.job.cancel();
+            } else if !pending.approved {
+                if initial_console_size(
+                    &layout,
+                    pending.target,
+                    launch_bounds(&window, inspector.as_ref()),
+                    text_size,
+                ) != Some(pending.initial_size)
+                {
+                    pending.geometry_changed = true;
+                    pending.job.cancel();
+                } else {
+                    pending.approved = pending.job.approve();
+                }
+            }
+            if let Some(result) = pending.job.poll() {
+                focus.pending_startup.take();
+                let pending = pending_launch.take().expect("pending launch");
+                if let Some(form) = &mut registration {
+                    let focus_new_console = focus
+                        .launch_focus_is_current(pending.owner_epoch, form.owns_widget_focus());
+                    form.set_busy(false);
+                    if pending.job.is_cancelled() || focus.launch.get().is_none() {
+                        if let Ok(mut session) = result {
+                            let _ = session.abort_registered_startup();
+                            closing.extend(
+                                session.begin_shutdown(Instant::now() + SESSION_SHUTDOWN_TIMEOUT),
+                            );
+                        }
+                        form.set_feedback(if pending.geometry_changed {
+                            "Console area changed during startup. Try launching again."
+                        } else {
+                            "Console launch cancelled."
+                        });
+                    } else {
+                        let outcome = match result {
+                            Ok(mut session) => {
+                                let slot = match pending.target {
+                                    LaunchTarget::Existing(id) => panes
+                                        .get(&id)
+                                        .filter(|pane| {
+                                            pane.session.as_ref().is_none_or(|session| {
+                                                session.borrow().retirement()
+                                                    == TerminalRetirement::Confirmed
+                                            }) && pane.project
+                                                == Some(ProjectId::Registered(pending.project))
+                                        })
+                                        .map(|_| id),
+                                    target
+                                        if registered_console_capacity(&layout, target).is_ok()
+                                            && panes.try_reserve(1).is_ok() =>
+                                    {
+                                        allocate_slot(&mut layout, target)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(id) = slot {
+                                    Ok((id, session))
+                                } else {
+                                    let _ = session.abort_registered_startup();
+                                    closing.extend(
+                                        session.begin_shutdown(
+                                            Instant::now() + SESSION_SHUTDOWN_TIMEOUT,
+                                        ),
+                                    );
+                                    Err("Unable to allocate another console".into())
+                                }
+                            }
+                            Err(error) => Err(error),
+                        };
+                        match outcome {
+                            Ok((id, session)) => {
+                                focus.launch.set(None);
+                                chooser_origin = None;
+                                let title = if let LaunchTarget::Existing(_) = pending.target {
+                                    focus.paste.discard_session(id);
+                                    let previous =
+                                        panes.remove(&id).expect("verified previous console");
+                                    let title = previous.title.clone();
+                                    previous.remove_frame();
+                                    title
+                                } else {
+                                    layout_changes.mark_topology_changed();
+                                    number += 1;
+                                    format!("{} · Console {number}", pending.label)
+                                };
+                                let pane = new_pane(
+                                    session,
+                                    id,
+                                    ProjectId::Registered(pending.project),
+                                    title,
+                                    focus.clone(),
+                                    send,
+                                    reader_enabled.then_some(send),
+                                    review_enabled,
+                                    inspector_enabled.then_some(send),
+                                    document_reader,
+                                    send,
+                                );
+                                panes.insert(id, pane);
+                                focus.select(id);
+                                if focus_new_console {
+                                    restore_console_focus = focus.gate_reader(id);
+                                }
+                                reproject = true;
+                            }
+                            Err(error) => form.set_feedback(&format!("Launch failed: {error}")),
+                        }
+                    }
+                }
+            }
+        }
+
+        for pane in panes.values_mut() {
+            let location = match pane.project {
+                Some(ProjectId::Registered(id)) => {
+                    registry.get(id).map(|project| project.path.as_path())
+                }
+                _ => None,
+            };
+            pane.sync_project_label(location);
+        }
+        let choosing = focus.launch.get().is_some();
+        let reviewing = focus.review_blocks_input.get();
+        if active_find.as_ref().is_some_and(|find| {
+            choosing
+                || reviewing
+                || focus.confirming_dialog.get()
+                || focus.find_owner.get() != Some(find.stamp.console)
+                || !focus.owns(find.stamp)
+        }) {
+            focus.find_hit.set(None);
+            if let Some(id) = active_find.as_ref().map(|find| find.stamp.console) {
+                if let Some(pane) = panes.get_mut(&id) {
+                    pane.frame.redraw();
+                }
+            }
+            active_find = None;
+            focus.find_owner.set(None);
+            find_dispatch_stamp.set(None);
+            find_bar.clear();
+        }
+        let finding = active_find.is_some();
+        if find_bar.panel.visible() != finding {
+            if finding {
+                find_bar.panel.show();
+            } else {
+                find_bar.panel.hide();
+            }
+            outer.layout();
+            if finding {
+                let _ = find_bar.input.take_focus();
+            }
+        }
+        if focus.arranging.get() && (choosing || reviewing || panes.len() < 2) {
+            focus.arranging.set(false);
+            arrange.panel.hide();
+            outer.layout();
+            reproject = true;
+        }
+        if pending_multiline.as_ref().is_some_and(|pending| {
+            !pending
+                .session(&panes)
+                .is_some_and(|session| pending.is_current(&focus, &session.borrow()))
+        }) {
+            if let Some(pending) = pending_multiline.take() {
+                if let Some(session) = pending.session(&panes) {
+                    session.borrow_mut().block_paste_submission();
+                    if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                        pane.frame.redraw();
+                    }
+                }
+            }
+            paste_confirmation_target.set(None);
+            focus.confirming_dialog.set(false);
+        }
+        let confirming_paste = pending_multiline.is_some();
+        let mut focus_paste_confirmation = false;
+        if paste_confirmation.panel.visible() != confirming_paste {
+            if let Some(pending) = &pending_multiline {
+                paste_confirmation
+                    .question
+                    .set_label(&multiline_paste::question(pending.breaks));
+                paste_confirmation.panel.show();
+                focus_paste_confirmation = true;
+            } else {
+                paste_confirmation.panel.hide();
+            }
+            outer.layout();
+        }
+        let confirmation_current = pending_clear_history.is_some()
+            || confirmation_target
+                .borrow()
+                .as_ref()
+                .is_some_and(|request| request.session(&focus, &panes).is_some());
+        if !confirmation_current && confirmation_target.replace(None).is_some() {
+            focus.confirming_dialog.set(false);
+        }
+        let mut focus_stop_confirmation = false;
+        if stop_confirmation.panel.visible() != confirmation_current {
+            if confirmation_current {
+                stop_confirmation.panel.show();
+                focus_stop_confirmation = true;
+            } else {
+                stop_confirmation.panel.hide();
+            }
+            outer.layout();
+        }
+        let show_lifecycle = !choosing
+            && !reviewing
+            && !finding
+            && !confirming_paste
+            && !confirmation_current
+            && (registered_mode || scrollback_fixture || focus.selected.get().is_some());
+        if lifecycle.visible() != show_lifecycle {
+            if show_lifecycle {
+                lifecycle.show();
+            } else {
+                lifecycle.hide();
+            }
+            outer.layout();
+        }
+        if focus_stop_confirmation {
+            let _ = stop_confirmation.keep.take_focus();
+        }
+        if focus_paste_confirmation {
+            let _ = paste_confirmation.keep.take_focus();
+        }
+        if choosing != was_choosing {
+            if choosing {
+                toolbar.hide();
+                host.deactivate();
+                if let Some(reader) = &mut reader {
+                    reader.panel.deactivate();
+                }
+                if let Some(inspector) = &mut inspector {
+                    inspector.panel.deactivate();
+                }
+                if let Some(form) = &mut registration {
+                    form.panel.show();
+                    work.hide();
+                    if pending_launch.is_some() {
+                        form.set_feedback("Waiting for the previous launch to stop…");
+                    }
+                    form.take_focus();
+                } else {
+                    chooser.show();
+                    let _ = cancel.take_focus();
+                }
+            } else {
+                chooser.hide();
+                if let Some(form) = &mut registration {
+                    form.panel.hide();
+                    form.clear_pin();
+                    work.show();
+                }
+                toolbar.show();
+                host.activate();
+                if let Some(reader) = &mut reader {
+                    reader.panel.activate();
+                }
+                if let Some(inspector) = &mut inspector {
+                    inspector.panel.activate();
+                }
+                if let Some(mut origin) = chooser_origin.take() {
+                    let _ = origin.take_focus();
+                }
+            }
+            outer.layout();
+        }
+        let context = focus.reader_context(&panes);
+        #[cfg(feature = "plant-link-check")]
+        if registered_mode {
+            use registration::plant_loader::Update;
+            let selected = context.and_then(|context| match context.project {
+                ProjectId::Registered(id) => registry.get(id).map(|project| (id, project)),
+                _ => None,
+            });
+            if let Some(update) = metadata.update(selected) {
+                let (id, status, plant) = match update {
+                    Update::Loading(id) => (id, "Checking for CYPRESS records…".to_owned(), None),
+                    Update::Busy(id) => (
+                        id,
+                        "Project inspection is waiting for another folder check to finish."
+                            .to_owned(),
+                        None,
+                    ),
+                    Update::Ready(id, Ok(plant)) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            plant_revision = plant_revision.wrapping_add(1);
+                        }
+                        (id, String::new(), Some(plant))
+                    }
+
+                    Update::Ready(id, Err(error)) => (
+                        id,
+                        format!(
+                            "CYPRESS records unavailable for this folder. {error}. Choose Refresh to retry."
+                        ),
+                        None,
+                    ),
+                };
+                let project = ProjectId::Registered(id);
+                if let Some(inspector) = &mut inspector {
+                    let path = registry
+                        .get(id)
+                        .map_or_else(String::new, |entry| entry.path.display().to_string());
+                    inspector.set_registered_project(project, path, status, plant.clone());
+                }
+                if let (Some(reader), Some(plant)) = (&mut reader, plant) {
+                    reader.register_plant(project, plant);
+                }
+            }
+        }
+        if let Some(reader) = &mut reader {
+            #[cfg(feature = "plant-link-check")]
+            let project_ready = !registered_mode
+                || context
+                    .zip(inspector.as_ref())
+                    .is_some_and(|(context, inspector)| inspector.has_selected_plant(context));
+            #[cfg(not(feature = "plant-link-check"))]
+            let project_ready = true;
+            #[cfg(feature = "plant-link-check")]
+            reader.set_refresh_allowed(project_ready);
+            reader.select(context);
+            reader.complete_due();
+            let available = context.filter(|context| {
+                project_ready
+                    && reader.supports_project(context.project)
+                    && panes
+                        .get(&context.console)
+                        .is_some_and(|pane| pane.session.is_some())
+            });
+            focus
+                .reference_console
+                .set(available.map(|context| context.console));
+            if let Some(button) = &mut open_reference {
+                if available.is_some() {
+                    button.activate();
+                } else {
+                    button.deactivate();
+                }
+            }
+        }
+        let inspector_placement = if reviewing {
+            inspector::Placement::Hidden
+        } else {
+            inspector
+                .as_mut()
+                .map_or(inspector::Placement::Hidden, |inspector| {
+                    inspector.set_context(context);
+                    #[cfg(feature = "plant-link-check")]
+                    {
+                        let plant_ready = !registered_mode
+                            || context.is_some_and(|context| inspector.has_selected_plant(context));
+                        inspector.present_resume(
+                            reader
+                                .as_ref()
+                                .filter(|_| plant_ready)
+                                .and_then(reader::Reader::resume_label),
+                        );
+                    }
+                    inspector.sync_presentation(window.w(), inspector_resize_epoch.get())
+                })
+        };
+        #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+        if registered_mode {
+            let inspector_visible =
+                !choosing && inspector_placement != inspector::Placement::Hidden;
+            if let Some(watch) = &mut project_watch {
+                let desired = context
+                    .zip(
+                        inspector
+                            .as_ref()
+                            .and_then(|inspector| inspector.watch_target(inspector_visible)),
+                    )
+                    .map(|(context, (plant, collection))| {
+                        (
+                            project_sync::Target {
+                                selection: context.selection_epoch,
+                                plant_revision,
+                                collection,
+                                document: reader
+                                    .as_ref()
+                                    .and_then(reader::Reader::watched_document),
+                                image: reader.as_ref().and_then(reader::Reader::watched_image),
+                            },
+                            plant,
+                        )
+                    });
+                watch.set(desired);
+                if watch.failed() {
+                    if let Some(inspector) = &mut inspector {
+                        inspector.set_watch_unavailable(true);
+                    }
+                }
+                if let Some(changes) = watch.poll() {
+                    if let Some(inspector) = &mut inspector {
+                        inspector.refresh_watched_catalog(&changes);
+                        if changes.unavailable || changes.armed {
+                            inspector.set_watch_unavailable(changes.unavailable);
+                        }
+                        if changes.git_unavailable || changes.armed {
+                            inspector.set_git_watch_unavailable(changes.git_unavailable);
+                        }
+                    }
+                    if changes.metadata {
+                        if let Some(ProjectId::Registered(id)) =
+                            context.map(|context| context.project)
+                        {
+                            metadata.invalidate(id);
+                            watch.set(None);
+                        }
+                    }
+                    if let Some(reader) = &mut reader {
+                        if changes.metadata {
+                            reader.set_refresh_allowed(false);
+                            reader.mark_stale("Project metadata may have changed. The previous document snapshot is still displayed.");
+                        } else if changes.document || changes.unavailable {
+                            reader.mark_stale("Refresh to read the current file. Live notifications are not a content snapshot.");
+                        } else if changes.image {
+                            reader.mark_image_stale();
+                        }
+                    }
+                    if changes.metadata {
+                        // Start the bounded metadata reload on the next loop wake.
+                        app::awake();
+                    }
+                }
+            } else if let Some(inspector) = &mut inspector {
+                inspector.set_watch_unavailable(true);
+            }
+        }
+        if let Some(inspector) = &mut inspector {
+            inspector.update_catalog(
+                !choosing && inspector_placement != inspector::Placement::Hidden,
+                (!choosing && !reviewing).then_some(context).flatten(),
+            );
+        }
+        if let Some(button) = &mut inspector_toggle {
+            let label = if inspector_placement == inspector::Placement::Hidden {
+                "Inspector"
+            } else {
+                "Hide inspector"
+            };
+            if button.label() != label {
+                button.set_label(label);
+            }
+        }
+        let status_in_footer =
+            registered_mode && inspector_enabled && reader_enabled && window.w() < 820;
+        if inspector_enabled && reader_enabled {
+            let show_status = window.w() >= 820;
+            if status.visible() != show_status {
+                if show_status {
+                    status.show();
+                } else {
+                    status.hide();
+                }
+                toolbar.layout();
+            }
+        }
+        let inspector_full = inspector_placement == inspector::Placement::WorkArea;
+        let reader_visible =
+            !reviewing && !inspector_full && reader.as_ref().is_some_and(reader::Reader::is_open);
+        let reader_full = reader_visible
+            && reader
+                .as_ref()
+                .is_some_and(|reader| reader.occupies_work_area(window.w()));
+        let next_layout = (inspector_placement, reader_visible, reader_full, reviewing);
+        let reader_visibility_changed = reader
+            .as_ref()
+            .is_some_and(|reader| reader.panel.visible() != reader_visible);
+        let presentation_changed = work_layout != Some(next_layout) || reader_visibility_changed;
+        if presentation_changed {
+            if let Some(inspector) = &mut inspector {
+                if inspector_full
+                    && work_layout.is_none_or(|(placement, _, _, _)| {
+                        placement != inspector::Placement::WorkArea
+                    })
+                    && !choosing
+                    && !inspector.has_focus()
+                    && focus_inspector.is_none()
+                {
+                    if let Some(id) = focus.selected.get() {
+                        if let Some(stamp) = focus.gate_reader(id) {
+                            clear_console_input(&focus, &mut panes);
+                            focus_inspector = Some(Some(stamp));
+                            restore_reader_focus = None;
+                            restore_console_focus = None;
+                        }
+                    } else {
+                        focus_inspector = Some(None);
+                    }
+                }
+                if inspector_placement == inspector::Placement::Hidden {
+                    if inspector.has_focus()
+                        && restore_reader_focus.is_none()
+                        && restore_console_focus.is_none()
+                    {
+                        if let Some(stamp) =
+                            focus.selected.get().and_then(|id| focus.gate_reader(id))
+                        {
+                            if reader_visible {
+                                restore_reader_focus = Some(stamp);
+                            } else {
+                                restore_console_focus = Some(stamp);
+                            }
+                        }
+                    }
+                    inspector.panel.hide();
+                } else {
+                    work.fixed(
+                        &inspector.panel,
+                        if inspector_full {
+                            0
+                        } else {
+                            inspector::SIDEBAR_WIDTH
+                        },
+                    );
+                    inspector.panel.show();
+                }
+            }
+            if let Some(reader) = &mut reader {
+                if reader_visible {
+                    work.fixed(
+                        &reader.panel,
+                        if reader_full { 0 } else { reader::SIDE_WIDTH },
+                    );
+                    reader.panel.show();
+                } else {
+                    reader.panel.hide();
+                }
+            }
+            if reviewing {
+                toolbar.hide();
+                outer.layout();
+            } else if !choosing {
+                toolbar.show();
+                outer.layout();
+            }
+            if reviewing || inspector_full || reader_full {
+                host.hide();
+            } else {
+                host.show();
+            }
+            if reviewing {
+                if let Some(review) = &mut terminal_review {
+                    review.show();
+                }
+            }
+            work.layout();
+            work_layout = Some(next_layout);
+        }
+        if let Some(reader) = &mut reader {
+            reader.refresh_heading();
+        }
+        if let Some(inspector) = &mut inspector {
+            inspector.resize_navigation();
+        }
+        let bounds = Bounds::of(&host);
+        let viewport_resized = bounds != previous_bounds;
+        let window_resize_epoch = inspector_resize_epoch.get();
+        let native_window_resized = window_resize_epoch != last_projected_resize_epoch;
+        let text_changed = text_size != last_projected_text;
+        let resize_input = if native_window_resized
+            && viewport_resized
+            && !text_changed
+            && !reproject
+            && !choosing
+            && !reviewing
+            && focus_inspector.is_none()
+            && restore_reader_focus.is_none()
+            && restore_console_focus.is_none()
+        {
+            focus.resize_input_stamp().filter(|stamp| {
+                panes.get(&stamp.console).is_some_and(|pane| {
+                    pane.session.is_some() && pane.frame.visible_r() && pane.frame.has_focus()
+                })
+            })
+        } else {
+            None
+        };
+        reproject |= viewport_resized || text_changed;
+        previous_bounds = bounds;
+        last_projected_resize_epoch = window_resize_epoch;
+        last_projected_text = text_size;
+        if reproject {
+            // Resizing reparents the FLTK frames and can emit temporary
+            // unfocus. Report only if the previous input owner is lost.
+            focus
+                .projected_focus_before
+                .set(resize_input.map(|stamp| stamp.console));
+            clear_console_input(&focus, &mut panes);
+            compact = project(
+                &mut host,
+                &layout,
+                focus.selected.get(),
+                &mut panes,
+                send,
+                text_size,
+            );
+            zoom.set_label(if layout.zoomed().is_some() {
+                "Restore"
+            } else {
+                "Zoom"
+            });
+            for button in [&mut horizontal, &mut vertical, &mut zoom] {
+                if panes.is_empty() {
+                    button.deactivate();
+                } else {
+                    button.activate();
+                }
+            }
+            if panes.len() > 1 {
+                next.activate();
+            } else {
+                next.deactivate();
+            }
+        }
+        if arrangement_enabled {
+            if panes.len() > 1 && !arrange_button.active() {
+                arrange_button.activate();
+            } else if panes.len() < 2 && arrange_button.active() {
+                arrange_button.deactivate();
+            }
+            let order = layout.consoles();
+            let position = focus
+                .selected
+                .get()
+                .and_then(|id| order.iter().position(|&pane| pane == id));
+            arrange.update(position, order.len());
+        }
+        if focus_inspector.is_some_and(|stamp| {
+            stamp.map_or_else(
+                || focus.selected.get().is_none() && focus.observe_window(),
+                |stamp| focus.owns(stamp),
+            )
+        }) && !choosing
+        {
+            if !inspector
+                .as_mut()
+                .is_some_and(inspector::Inspector::focus_current_section)
+            {
+                if let Some(button) = &mut inspector_toggle {
+                    let _ = button.take_focus();
+                }
+            }
+        }
+        if let Some(stamp) = restore_reader_focus.filter(|stamp| focus.owns(*stamp)) {
+            if let Some(reader) = reader.as_mut().filter(|reader| reader.panel.visible_r()) {
+                reader.ax_focus_body();
+            } else {
+                restore_console_focus = Some(stamp);
+            }
+        }
+        if let Some(stamp) = restore_console_focus.filter(|stamp| focus.owns(*stamp)) {
+            if let Some(pane) = panes.get_mut(&stamp.console) {
+                focus_pane(
+                    &mut pane.frame,
+                    stamp.console,
+                    &focus,
+                    pane.session.is_some(),
+                );
+            }
+        }
+        if let Some(stamp) = resize_input.filter(|stamp| focus.can_restore_resize_input(*stamp)) {
+            if let Some(pane) = panes.get_mut(&stamp.console).filter(|pane| {
+                pane.session.is_some() && pane.frame.visible_r() && pane.frame.active_r()
+            }) {
+                if pane.frame.take_focus().is_ok() {
+                    focus.set_input(Some(stamp.console));
+                    pane.frame.redraw();
+                }
+            }
+        }
+        focus.finish_focus_projection();
+        let project = focus
+            .selected
+            .get()
+            .and_then(|id| panes.get(&id))
+            .map(|pane| {
+                let Some(project) = pane.project else {
+                    return ("Original project folder unavailable".into(), None);
+                };
+                if let ProjectId::Registered(index) = project {
+                    return registry.get(index).map_or_else(
+                        || (project.label().to_owned(), None),
+                        |entry| {
+                            let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
+                            (
+                                name.to_string_lossy().replace(char::is_control, " "),
+                                Some(entry.path.display().to_string()),
+                            )
+                        },
+                    );
+                }
+                if read_only_reader {
+                    (
+                        format!(
+                            "{} · read-only {}",
+                            project.label(),
+                            reader.as_ref().unwrap().project_label(project)
+                        ),
+                        None,
+                    )
+                } else {
+                    (project.label().to_owned(), None)
+                }
+            });
+        let appearance_notice = if appearance_errors[2] {
+            Some("Could not save terminal scrollback")
+        } else {
+            appearance_errors[..2]
+                .iter()
+                .any(|&failed| failed)
+                .then_some("Could not save workspace appearance")
+        };
+        let current_notice = workspace_notice(
+            admission
+                .has_quarantined_slot()
+                .then_some(crate::terminal_admission::QUARANTINE_NOTICE)
+                .or(appearance_notice)
+                .or(notice)
+                .or(layout_notice)
+                .or(cleanup_notice),
+            compact,
+            project.is_some(),
+        );
+        let summary = |project: Option<&str>| match (project, current_notice) {
+            (Some(project), Some(notice)) => format!("{project} · {notice}"),
+            (Some(project), None) => project.to_owned(),
+            (None, Some(notice)) => notice.to_owned(),
+            (None, None) => "Choose New console".to_owned(),
+        };
+        let name = project.as_ref().map(|(name, _)| name.as_str());
+        let combined = summary(name);
+        let move_notice = current_notice.is_some() && {
+            draw::set_font(status.label_font(), status.label_size());
+            notice_in_footer(
+                status.visible(),
+                status.w(),
+                draw::measure(&combined, false).0,
+            )
+        };
+        let details = summary(
+            project
+                .as_ref()
+                .map(|(name, path)| path.as_deref().unwrap_or(name)),
+        );
+        let label = if move_notice {
+            name.unwrap_or("Choose New console")
+        } else {
+            &combined
+        };
+        if status.label() != label {
+            status.set_label(label);
+        }
+        if status.tooltip().as_deref() != Some(&details) {
+            status.set_tooltip(&details);
+            footer_status.set_tooltip(&details);
+        }
+        let footer_label = if move_notice {
+            current_notice.unwrap_or_default()
+        } else if status_in_footer {
+            label
+        } else {
+            ""
+        };
+        if footer_status.label() != footer_label {
+            footer_status.set_label(footer_label);
+        }
+        let output_ready = focus
+            .paste
+            .drain_stamped(|input, keyboard_epoch| match input {
+                ClipboardInput::Paste(id, rejection_epoch) => {
+                    let mut accepted = false;
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        // Review gates new input. A paste already in the FIFO can
+                        // finish before review if its terminal still owns focus.
+                        let owns_paste = || {
+                            focus.observe_window()
+                                && !session.borrow().keyboard_input_paused(keyboard_epoch)
+                                && focus.accepts_pointer_replay(id)
+                                && pane.frame.visible_r()
+                                && pane.frame.active_r()
+                                && pane.frame.has_focus()
+                        };
+                        if let Some(snapshot) = focus.paste.read_owned_clipboard(
+                            id,
+                            owns_paste,
+                            crate::terminal_paste::clipboard_text,
+                        ) {
+                            let mut terminal = session.borrow_mut();
+                            let breaks =
+                                multiline_paste::confirmation_breaks(registered_mode, &snapshot);
+                            match (snapshot, breaks) {
+                                (Ok(Some(text)), 1..) => {
+                                    paste_confirmation_serial =
+                                        paste_confirmation_serial.wrapping_add(1);
+                                    let serial = paste_confirmation_serial;
+                                    pending_multiline = Some(multiline_paste::Pending {
+                                        serial,
+                                        stamp: FocusStamp {
+                                            console: id,
+                                            ownership_epoch: focus.ownership.epoch(),
+                                        },
+                                        session: Rc::downgrade(&session),
+                                        revision: terminal.terminal_revision,
+                                        bracketed: terminal.bracketed_paste(),
+                                        rejection_epoch,
+                                        breaks,
+                                        text,
+                                    });
+                                    paste_confirmation_target.set(Some(serial));
+                                    focus.confirming_dialog.set(true);
+                                    focus.paste.hold_multiline_paste(id);
+                                    app::awake();
+                                }
+                                (snapshot, _) => {
+                                    accepted = terminal.paste_clipboard(snapshot, rejection_epoch);
+                                }
+                            }
+                        }
+                        pane.frame.redraw();
+                    }
+                    if !accepted {
+                        focus.paste.discard_paste_submissions(id);
+                    }
+                }
+                ClipboardInput::Copy(id, selection) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        let text = session.borrow_mut().finish_copy(selection);
+                        if let Some(text) = text {
+                            app::copy(&text);
+                        }
+                        pane.frame.redraw();
+                    }
+                }
+                ClipboardInput::CopySelection(id) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        let mut session = session.borrow_mut();
+                        let selection = crate::terminal_selection::copy_text(&session.term);
+                        if let Some(text) = session.finish_copy(selection) {
+                            app::copy(&text);
+                        }
+                        pane.frame.redraw();
+                    }
+                }
+                ClipboardInput::Viewport { run, .. } | ClipboardInput::FocusReport(_, run) => run(),
+                ClipboardInput::Scroll(id, delta) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        if session.borrow_mut().scrollback(delta) {
+                            pane.pointer.borrow_mut().leave();
+                            pane.frame.redraw();
+                        }
+                    }
+                }
+                ClipboardInput::Key(id, bytes) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        if session
+                            .borrow_mut()
+                            .write_terminal_key_in_epoch(keyboard_epoch, &bytes)
+                        {
+                            pane.pointer.borrow_mut().leave();
+                            pane.frame.redraw();
+                        }
+                    }
+                }
+                ClipboardInput::PasteRecovery(id, epoch) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        session
+                            .borrow_mut()
+                            .recover_paste_in_epoch(epoch, keyboard_epoch);
+                        pane.frame.redraw();
+                    }
+                }
+                ClipboardInput::GuardedSubmission(id, epoch, bytes) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        if session.borrow_mut().write_guarded_submission_in_epoch(
+                            epoch,
+                            keyboard_epoch,
+                            &bytes,
+                        ) {
+                            pane.pointer.borrow_mut().leave();
+                            pane.frame.redraw();
+                        }
+                    }
+                }
+                ClipboardInput::Release(id, bytes) => {
+                    if let Some((pane, session)) = panes
+                        .get_mut(&id)
+                        .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
+                    {
+                        if session.borrow_mut().write_mouse_release(&bytes) {
+                            pane.frame.redraw();
+                        }
+                    }
+                }
+            });
+        // A pending review gates new input, but earlier accepted key and
+        // scroll operations finish in FIFO order before the snapshot opens.
+        if output_ready {
+            if let Some(pending) = pending_clear_history.take() {
+                let request = pending.request;
+                if pending.confirmed {
+                    if let Some(session) = request.session(&focus, &panes) {
+                        if session.borrow_mut().clear_scrollback() {
+                            if let Some(pane) = panes.get_mut(&request.stamp.console) {
+                                pane.pointer_queue.reset();
+                                pane.pointer.borrow_mut().leave();
+                                pane.frame.redraw();
+                            }
+                        }
+                    }
+                }
+                // Return before hiding the presently focused confirmation.
+                // Native focus otherwise falls back while the menu is hidden.
+                if !choosing && !reviewing && !finding && !confirming_paste {
+                    lifecycle.show();
+                    outer.layout();
+                    let current = panes
+                        .get(&request.stamp.console)
+                        .and_then(|pane| pane.session.as_ref());
+                    if request.can_return_focus(&focus, current, stop_confirmation.owns_focus())
+                        && scrollback_menu.visible_r()
+                        && scrollback_menu.active_r()
+                    {
+                        let _ = scrollback_menu.take_focus();
+                    }
+                }
+                stop_confirmation.panel.hide();
+                outer.layout();
+                focus.confirming_dialog.set(false);
+                app::awake();
+            }
+        }
+        if let Some(stamp) = focus.take_ready_review(output_ready) {
+            if let Some(review) = &mut terminal_review {
+                if panes.get(&stamp.console).is_some_and(|pane| {
+                    pane.frame.active_r() && review.capture(stamp.console, pane, true)
+                }) {
+                    clear_console_input(&focus, &mut panes);
+                    focus.review_blocks_input.set(true);
+                    // The next pass lays out and publishes the exclusive
+                    // review surface before exposing its contents through AX.
+                    app::awake();
+                    continue;
+                }
+            }
+        }
+        if output_ready && active_find.is_none() {
+            if let Some(stamp) = focus.find_pending.take().filter(|stamp| {
+                focus.owns(*stamp)
+                    && !focus.confirming_dialog.get()
+                    && !focus.review_blocks_input.get()
+                    && !focus.reader_blocks_input.get()
+                    && panes
+                        .get(&stamp.console)
+                        .is_some_and(|pane| pane.session.is_some())
+            }) {
+                // Older input retained its normal ownership while the FIFO drained.
+                clear_console_input(&focus, &mut panes);
+                active_find = Some(ActiveTerminalFind {
+                    stamp,
+                    revision: 0,
+                    query: String::new(),
+                    search: None,
+                    first_move: terminal_find::Command::Next,
+                });
+                focus.find_owner.set(Some(stamp.console));
+                find_dispatch_stamp.set(Some(stamp));
+                find_bar.clear();
+                app::awake();
+                continue;
+            }
+        }
+        if output_ready {
+            let foreground = focus.observe_window();
+            let selected = focus.selected.get();
+            let now = Instant::now();
+            let (output_console, more_output) = output_turns.next(
+                panes.iter().filter_map(|(&id, pane)| {
+                    pane.session
+                        .as_ref()
+                        .filter(|session| session.borrow().output_turn_ready(now))
+                        .map(|_| id)
+                }),
+                selected,
+            );
+            if more_output {
+                app::awake();
+            }
+            for (&id, pane) in &mut panes {
+                let Some(session) = &pane.session else {
+                    continue;
+                };
+                let mut session = session.borrow_mut();
+                if scrollback::trims_active_history(&session.term, scrollback_limit) {
+                    pane.pointer_queue.reset();
+                    focus
+                        .paste
+                        .finish_pointer(id, &mut session, &mut pane.pointer.borrow_mut());
+                }
+                let scrollback_changed = session.set_scrollback(scrollback_limit);
+                let visible = pane.frame.visible_r();
+                let resized = visible
+                    && session.resize(TerminalSize::for_text(
+                        pane.frame.w(),
+                        pane.frame.h(),
+                        text_size,
+                    ));
+                // Every turn can service chrome and input. Only one ready
+                // terminal gets the existing bounded PTY receive allowance.
+                let output_changed = output_console == Some(id) && session.receive();
+                let content_changed = output_changed || resized || scrollback_changed;
+                let previous_attention = pane.attention.get();
+                let mut attention = previous_attention;
+                attention.observe(
+                    foreground && selected == Some(id) && visible,
+                    session.take_terminal_bell(),
+                    matches!(session.exit_status, Some(Ok(_))) && !session.user_stop_requested,
+                );
+                pane.attention.set(attention);
+                if let Some(find) = active_find.as_mut().filter(|find| find.stamp.console == id) {
+                    if find.revision != session.terminal_revision && find.search.take().is_some() {
+                        focus.find_hit.set(None);
+                        if visible {
+                            pane.frame.redraw();
+                        }
+                        find_bar
+                            .status
+                            .set_label("Terminal changed · Enter to rescan");
+                    }
+                    if let Some(search) = find.search.as_mut().filter(|search| !search.completed())
+                    {
+                        if search.advance(&session.term) {
+                            if let Some(hit) = search.step(find.first_move) {
+                                hit.show(&mut session.term);
+                                focus.find_hit.set(Some((id, find.revision, hit)));
+                                pane.frame.redraw();
+                            }
+                            find_bar.status.set_label(&search.status());
+                        } else {
+                            app::awake();
+                        }
+                    }
+                }
+                if (content_changed || attention != previous_attention) && visible {
+                    pane.frame.redraw();
+                }
+            }
+            if reproject {
+                if let Some(stamp) = picker_opened.filter(|stamp| focus.owns(*stamp)) {
+                    if let (Some(reader), Some(pane)) = (&mut reader, panes.get(&stamp.console)) {
+                        reader.refresh_references(pane_references(pane, document_reader));
+                    }
+                }
+            }
+        }
+        if let Some(review) = &mut terminal_review {
+            if let Some(pane) = review.console().and_then(|id| panes.get(&id)) {
+                review.observe_exit(pane);
+            }
+        }
+        let selected = focus.selected.get();
+        let attention_count = panes
+            .iter()
+            .filter(|(id, pane)| selected != Some(**id) && pane.attention.get().pending())
+            .count();
+        if last_attention_count != attention_count {
+            last_attention_count = attention_count;
+            focus.attention_available.set(attention_count != 0);
+            terminal_attention::update_next(&mut next, attention_count);
+        }
+        let starting_pane = focus.selected.get().and_then(|id| panes.get(&id));
+        let next_confirmation = |kind, target: &RefCell<Option<Rc<ConsoleControlRequest>>>| {
+            if !registered_mode || !show_lifecycle {
+                return None;
+            }
+            focus
+                .selected
+                .get()
+                .zip(starting_pane.and_then(|pane| pane.session.as_ref()))
+                .filter(|(_, session)| match kind {
+                    ConsoleControl::Stop => session.borrow().can_stop(),
+                    ConsoleControl::ClearHistory => scrollback::can_clear(&session.borrow().term),
+                    ConsoleControl::RetryResize => {
+                        starting_pane.is_some_and(|pane| pane.frame.visible_r())
+                            && session.borrow().can_retry_resize()
+                    }
+                    ConsoleControl::ReturnLive => {
+                        starting_pane.is_some_and(|pane| pane.frame.visible_r())
+                            && session.borrow().can_return_live()
+                    }
+                })
+                .map(|(console, session)| {
+                    let stamp = FocusStamp {
+                        console,
+                        ownership_epoch: focus.ownership.epoch(),
+                    };
+                    let session = Rc::downgrade(session);
+                    if let Some(current) = target.borrow().as_ref().filter(|current| {
+                        current.stamp.console == stamp.console
+                            && current.stamp.ownership_epoch == stamp.ownership_epoch
+                            && current.session.ptr_eq(&session)
+                    }) {
+                        return current.clone();
+                    }
+                    let serial = confirmation_serial.get().wrapping_add(1);
+                    confirmation_serial.set(serial);
+                    Rc::new(ConsoleControlRequest {
+                        kind,
+                        serial,
+                        stamp,
+                        session,
+                    })
+                })
+        };
+        let next_stop = next_confirmation(ConsoleControl::Stop, &stop_target);
+        let next_clear = next_confirmation(ConsoleControl::ClearHistory, &clear_target);
+        let next_resize = next_confirmation(ConsoleControl::RetryResize, &resize_retry_target);
+        let next_live = next_confirmation(ConsoleControl::ReturnLive, &return_live_target);
+        scrollback::enable_clear_item(&scrollback_menu, next_clear.is_some());
+        clear_target.replace(next_clear);
+        scrollback::enable_retry_resize(&scrollback_menu, next_resize.is_some());
+        resize_retry_target.replace(next_resize);
+        scrollback::enable_return_live(&scrollback_menu, next_live.is_some());
+        return_live_target.replace(next_live);
+        if stop_console.visible() != next_stop.is_some() {
+            if next_stop.is_some() {
+                stop_console.show();
+            } else {
+                stop_console.hide();
+            }
+            lifecycle.layout();
+        }
+        stop_target.replace(next_stop);
+        let start_label =
+            starting_pane.and_then(|pane| pane.start_label(registered_mode || retry_fixture));
+        let show_start = show_lifecycle && start_label.is_some();
+        let allow_start = show_start && starting_pane.is_some_and(|pane| pane.project.is_some());
+        if let Some(label) = start_label {
+            if start_console.label() != label {
+                start_console.set_label(label);
+            }
+        }
+        if start_console.visible() != show_start {
+            if show_start {
+                start_console.show();
+            } else {
+                start_console.hide();
+            }
+            lifecycle.layout();
+        }
+        if allow_start {
+            start_console.activate();
+        } else {
+            start_console.deactivate();
+        }
+        let show_review = review_enabled
+            && show_lifecycle
+            && focus
+                .selected
+                .get()
+                .and_then(|id| panes.get(&id))
+                .is_some_and(|pane| pane.session.is_some() && pane.frame.visible_r());
+        if review_screen.visible() != show_review {
+            if show_review {
+                review_screen.show();
+            } else {
+                review_screen.hide();
+            }
+            lifecycle.layout();
+        }
+        let actions = 1 + usize::from(show_start) + usize::from(stop_console.visible());
+        let next_compact_lifecycle = compact_lifecycle_controls_fit(window.w(), actions);
+        if compact_lifecycle != next_compact_lifecycle {
+            compact_lifecycle = next_compact_lifecycle;
+            let widths = if compact_lifecycle {
+                COMPACT_LIFECYCLE_WIDTHS
+            } else {
+                LIFECYCLE_WIDTHS
+            };
+            lifecycle.fixed(&scrollback_menu, widths[0]);
+            for (widget, width) in [
+                &theme_toggle,
+                &text_smaller,
+                &text_larger,
+                &review_screen,
+                &start_console,
+                &stop_console,
+                &close_console,
+            ]
+            .into_iter()
+            .zip([
+                widths[1], widths[2], widths[4], widths[5], widths[6], widths[7], widths[8],
+            ]) {
+                lifecycle.fixed(widget, width);
+            }
+            lifecycle.fixed(&terminal_points, widths[3]);
+            review_screen.set_label(if compact_lifecycle {
+                "Review screen"
+            } else {
+                "Review terminal screen"
+            });
+            lifecycle.layout();
+        }
+        if return_from_review && !reviewing {
+            return_from_review = false;
+            if review_screen.visible_r() {
+                let _ = review_screen.take_focus();
+            } else {
+                let _ = new_console.take_focus();
+            }
+        }
+        if let Some(accessibility) = &mut accessibility {
+            // Publish actions with the ownership epoch corresponding to the
+            // key-window state of this accessibility snapshot.
+            focus.observe_window();
+            accessibility.refresh(
+                &panes,
+                &focus,
+                reader.as_ref(),
+                inspector.as_ref(),
+                registration.as_ref(),
+                terminal_review.as_ref(),
+            );
+        }
+        let now = Instant::now();
+        let key_window = crate::native_window_is_key(&window);
+        sync_wakeup.schedule(
+            panes
+                .iter_mut()
+                .filter_map(|(&id, pane)| {
+                    let mut session = pane.session.as_ref()?.borrow_mut();
+                    if session.update_cursor_blink(
+                        now,
+                        &pane.frame,
+                        key_window && focus.accepts_input(id),
+                    ) {
+                        pane.frame.redraw();
+                    }
+                    session.wake_deadline(pane.frame.visible_r())
+                })
+                .chain(pending_retirement.as_ref().map(|pending| pending.deadline))
+                .min(),
+        );
+    }
+    let closing_size = (window.w(), window.h());
+    // A smaller display should not overwrite a saved size unless the user
+    // actually chooses a different size while using that display.
+    let saved_window = (fitted_saved_geometry != Some(closing_size)).then_some(closing_size);
+    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    drop(project_watch.take());
+    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+    if let Some(pending) = pending_launch.take() {
+        if let Some(Ok(mut session)) = pending.job.finish_on_exit(deadline) {
+            let _ = session.abort_registered_startup();
+            closing.extend(session.begin_shutdown(deadline));
+        }
+    }
+    closing.extend(
+        panes
+            .values()
+            .filter_map(|pane| pane.session.as_ref()?.borrow_mut().begin_shutdown(deadline)),
+    );
+    for cleanup in closing {
+        cleanup.wait(deadline);
+    }
+    let revision = registered_mode
+        .then(|| layout_changes.revision_for_edit(focus.selected.get()))
+        .flatten();
+    let layout_edit = if let Some(expected_revision) = revision {
+        match registration::SavedLayout::capture(&layout, focus.selected.get(), |id| {
+            let pane = panes.get(&id)?;
+            if let Some(ProjectId::Registered(index)) = pane.project {
+                registry
+                    .get(index)?
+                    .persistent_identity()
+                    .ok()
+                    .or(pane.saved_project)
+            } else {
+                pane.saved_project
+            }
+        }) {
+            Ok(saved) => Some(registration::LayoutEdit {
+                expected_revision,
+                saved,
+            }),
+            Err(error) => {
+                eprintln!("Could not save workspace layout: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    preferences.finish(
+        saved_window,
+        layout_edit,
+        match project_forget {
+            Some(ProjectForget::Saving { request, .. }) => Some(request),
+            _ => None,
+        },
+        Instant::now() + Duration::from_millis(250),
+    );
+    Ok(())
+}
+
+pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::{Duration, Instant};
+
+    fn verify_shell(
+        session: &mut Session,
+        path: &Path,
+        expected_token: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        session.resize(TerminalSize::new(180, 32));
+        session.write(b"printf '\\nCYPRESS_CWD=%s\\nCYPRESS_HOME=%s\\nCYPRESS_TOKEN=%s\\n' \"$(pwd -P)\" \"$HOME\" \"$PANE_TOKEN\"\n")?;
+        let expected = [
+            format!("CYPRESS_CWD={}", path.display()),
+            format!("CYPRESS_HOME={}", path.display()),
+            format!("CYPRESS_TOKEN={expected_token}"),
+        ];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            session.receive();
+            let output = session.rows().join("\n");
+            if expected.iter().all(|line| output.contains(line)) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    "Synthetic project shell did not report its expected cwd, HOME and state"
+                        .into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let parent_home = std::env::var_os("HOME");
+    let parent_cwd = std::env::current_dir()?;
+    let projects = SyntheticProjects::create()?;
+    let mut registry = registration::Registry::default();
+    let (project, _) = registry.register(projects.working_directory(false)?, |_, _| Ok(()))?;
+    let job = registration::Job::start(
+        registry
+            .get(project)
+            .expect("fixture project was registered"),
+        PathBuf::from("/usr/bin/printf"),
+        ["<%s>\n", "two words", "caffè", "", "$(echo untouched)"]
+            .map(std::ffi::OsString::from)
+            .into(),
+        TerminalSize::new(80, 24),
+        crate::terminal_admission::Budget::new(1).reserve()?,
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut verified = loop {
+        job.approve();
+        if let Some(result) = job.poll() {
+            break result?;
+        }
+        if Instant::now() >= deadline {
+            return Err("The synthetic registered argv check could not start".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    loop {
+        verified.receive();
+        let expected = ["<two words>", "<caffè>", "<>", "<$(echo untouched)>"];
+        if verified
+            .rows()
+            .windows(expected.len())
+            .any(|rows| rows.iter().map(|row| row.trim_end()).eq(expected))
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("The synthetic registered PTY did not preserve argv".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(verified);
+    let root = projects.root.path.clone();
+    let mut layout = Layout::default();
+    let (a, mut alpha) = launch_console(
+        &mut layout,
+        &projects,
+        LaunchTarget::First,
+        ProjectId::Alpha,
+        TerminalSize::DEFAULT,
+    )?;
+    let (b, mut beta) = launch_console(
+        &mut layout,
+        &projects,
+        LaunchTarget::Split {
+            console: a,
+            axis: Axis::Vertical,
+        },
+        ProjectId::Beta,
+        TerminalSize::DEFAULT,
+    )?;
+
+    alpha.write(b"PANE_TOKEN=alpha\n")?;
+    beta.write(b"PANE_TOKEN=beta\n")?;
+    verify_shell(&mut alpha, projects.path(ProjectId::Alpha)?, "alpha")?;
+    verify_shell(&mut beta, projects.path(ProjectId::Beta)?, "beta")?;
+    if !layout.zoom(b) {
+        return Err("Unable to zoom the synthetic Beta console".into());
+    }
+    layout.restore();
+
+    if Session::open_project_shell(&root.join("missing")).is_ok() {
+        return Err("An absent project directory unexpectedly started a shell".into());
+    }
+    alpha.write(b"PANE_TOKEN=alpha_after_split\n")?;
+    beta.write(b"PANE_TOKEN=beta_after_split\n")?;
+    verify_shell(
+        &mut alpha,
+        projects.path(ProjectId::Alpha)?,
+        "alpha_after_split",
+    )?;
+    verify_shell(
+        &mut beta,
+        projects.path(ProjectId::Beta)?,
+        "beta_after_split",
+    )?;
+
+    if std::env::var_os("HOME") != parent_home || std::env::current_dir()? != parent_cwd {
+        return Err("The synthetic shell modified the application environment".into());
+    }
+    drop(beta);
+    drop(alpha);
+    drop(projects);
+    if root.exists() {
+        return Err("The empty temporary project root was not cleaned up".into());
+    }
+    println!(
+        "PASS: two synthetic project PTYs, independent physical cwd and HOME, preserved shell state, missing-cwd launch rejection, unchanged parent environment, and empty-directory cleanup"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_move_out_of_a_narrow_header_and_full_diagnostics_remain_in_pane_tooltips() {
+        assert!(notice_in_footer(true, 90, 220));
+        assert!(notice_in_footer(false, 420, 220));
+        assert!(!notice_in_footer(true, 420, 220));
+        let compact = workspace_notice(None, true, true).unwrap();
+        assert_eq!(compact, "Use Next console to switch panes");
+        assert!(notice_in_footer(
+            true,
+            90,
+            ("Long project name · ".len() + compact.len()) as i32 * 6
+        ));
+        assert_eq!(
+            workspace_notice(Some("Save failed"), true, true),
+            Some("Save failed")
+        );
+        assert!(workspace_notice(None, true, false).is_none());
+
+        let path = Path::new("/work/example-project");
+        let diagnosis = "Failed · Terminal input unavailable";
+        assert_eq!(
+            pane_tooltip(Some(path), "example-project", diagnosis),
+            format!("/work/example-project\n{diagnosis}")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn negotiated_focus_reports_keep_prior_input_and_exact_session_order() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"/bin/stty raw -echo && printf '\033[?1004hREADY' &&
+                received=$(/bin/dd bs=1 count=7 2>/dev/null | /usr/bin/od -An -v -tx1 | /usr/bin/tr -d ' \n') &&
+                printf '\r\nFOCUS=%s\r\n' "$received""#,
+        ]);
+        let shared = Rc::new(RefCell::new(
+            Session::open_command_in(
+                command,
+                scratch.working_directory(false).unwrap(),
+                true,
+                TerminalSize::new(80, 24),
+            )
+            .unwrap(),
+        ));
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.register_focus_target(id, &shared);
+        focus.select(id);
+        assert!(
+            focus.paste.pending.borrow().is_empty(),
+            "selection is not focus"
+        );
+        let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+        while shared.borrow().focus_negotiation.current().is_none() {
+            shared.borrow_mut().receive();
+            assert!(
+                Instant::now() < deadline,
+                "PTY did not negotiate focus mode"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        focus.set_input(Some(id));
+        focus.set_input(Some(id));
+        focus.projected_focus_before.set(Some(id));
+        focus.set_input(None);
+        focus.set_input(Some(id));
+        focus.finish_focus_projection();
+        focus
+            .paste
+            .write_key(id, &mut shared.borrow_mut(), b"x".to_vec());
+        focus.set_window_active(false);
+        assert!(focus.paste.drain(|input| match input {
+            ClipboardInput::FocusReport(target, run) => {
+                assert_eq!(target, id);
+                run();
+            }
+            ClipboardInput::Key(target, bytes) => {
+                assert_eq!(target, id);
+                shared.borrow_mut().write_terminal_key(&bytes);
+            }
+            _ => panic!("unexpected focus fixture event"),
+        }));
+        let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+        loop {
+            let mut session = shared.borrow_mut();
+            session.receive();
+            if session
+                .rows()
+                .iter()
+                .any(|row| row.contains("FOCUS=1b5b49781b5b4f"))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "out-of-order PTY focus bytes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn native_focus_claim_requires_current_visible_input_context() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let other = layout.split(id, Axis::Vertical).unwrap().0;
+        let focus = Focus::default();
+        focus.select(id);
+        assert!(focus.can_claim_native_input(id));
+        assert!(!focus.can_claim_native_input(other));
+        assert!(focus.input.get().is_none(), "selection is not native focus");
+
+        focus.set_input(Some(id));
+        focus.set_window_active(false);
+        assert!(!focus.can_claim_native_input(id));
+        assert!(focus.input.get().is_none());
+        focus.set_window_active(true);
+        assert!(
+            focus.input.get().is_none(),
+            "window activation alone is not pane focus"
+        );
+        assert!(
+            focus.can_claim_native_input(id),
+            "actual pane Focus can reclaim input"
+        );
+        focus.ownership.begin_navigation_action();
+        assert!(
+            !focus.can_claim_native_input(id),
+            "queued navigation gates native claims"
+        );
+        focus.ownership.end_navigation_action();
+        assert!(focus.can_claim_native_input(id));
+        focus.confirming_dialog.set(true);
+        assert!(!focus.can_claim_native_input(id));
+        focus.confirming_dialog.set(false);
+        focus.reader_blocks_input.set(true);
+        assert!(!focus.can_claim_native_input(id));
+    }
+
+    #[test]
+    fn supported_toolbar_controls_fit_the_minimum_window() {
+        let widths = WORKSPACE_TOOLBAR_WIDTHS.into_iter().sum::<i32>()
+            + ARRANGE_BUTTON_WIDTH
+            + REFERENCE_BUTTON_WIDTH
+            + INSPECTOR_BUTTON_WIDTH;
+        assert!(widths + 7 * CHROME_GAP + 2 * CHROME_INSET <= WINDOW_MIN_WIDTH);
+    }
+
+    #[test]
+    fn stop_and_retry_controls_can_fit_the_minimum_window() {
+        assert!(compact_lifecycle_controls_fit(WINDOW_MIN_WIDTH, 3));
+        assert!(
+            COMPACT_LIFECYCLE_WIDTHS.into_iter().sum::<i32>() + 9 * CHROME_GAP + 2 * CHROME_INSET
+                <= WINDOW_MIN_WIDTH
+        );
+    }
+
+    #[test]
+    fn appearance_action_reaches_gate_cleanup_when_review_is_active() {
+        let ownership = Ownership::default();
+        let epoch = ownership.begin_navigation_action();
+        assert!(ownership.blocks_input());
+        let action = Action::Appearance(AppearanceAction::StepText(1), epoch);
+        assert!(action.allowed_while_reviewing());
+        ownership.end_navigation_action();
+        assert!(!ownership.blocks_input());
+    }
+
+    #[test]
+    fn replacement_discards_old_terminal_bytes_without_touching_other_panes() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(first, b"stale".to_vec())));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Release(first, b"release".to_vec())));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(second, b"other".to_vec())));
+        assert!(focus.paste.request(first));
+
+        focus.paste.discard_session(first);
+        let mut keys = 0;
+        focus.paste.drain(|input| match input {
+            ClipboardInput::Key(id, bytes) if id == second && bytes == b"other" => keys += 1,
+            _ => panic!("old session input survived"),
+        });
+        assert_eq!(keys, 1);
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn failed_console_retirement_confirms_cleanup_without_erasing_output() {
+        use portable_pty::CommandBuilder;
+
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"printf 'OLD_TERMINAL_OUTPUT\r\n'; exec /bin/sleep 15"#,
+        ]);
+        let mut session = Session::open_command(command).unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !session.rows().join("").contains("OLD_TERMINAL_OUTPUT") {
+            assert!(
+                Instant::now() < limit,
+                "disposable PTY did not produce output"
+            );
+            session.receive();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session.failure = Some("Synthetic input failure".into());
+        assert!(session.retirement() == TerminalRetirement::OpenOrPending);
+        let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+        session
+            .begin_shutdown(deadline)
+            .expect("retirement job")
+            .wait(deadline);
+        assert!(session.retirement() == TerminalRetirement::Confirmed);
+        assert!(session.write(b"stale").is_err());
+        assert!(session.rows().join("").contains("OLD_TERMINAL_OUTPUT"));
+        assert!(session.status_label().contains("Synthetic input failure"));
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn stop_request_is_bound_to_the_exact_session_and_focus_epoch() {
+        let run = || {
+            let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
+            command.arg("15");
+            Rc::new(RefCell::new(Session::open_command(command).unwrap()))
+        };
+        let original = run();
+        let replacement = run();
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let other = layout.split(id, Axis::Vertical).unwrap().0;
+        let focus = Focus::default();
+        focus.select(id);
+        let request = ConsoleControlRequest {
+            kind: ConsoleControl::Stop,
+            serial: 1,
+            stamp: FocusStamp {
+                console: id,
+                ownership_epoch: focus.ownership.epoch(),
+            },
+            session: Rc::downgrade(&original),
+        };
+        assert!(request.matches_session(&original));
+        assert!(!request.matches_session(&replacement));
+        assert!(focus.owns(request.stamp));
+        focus.select(other);
+        focus.select(id);
+        assert!(!focus.owns(request.stamp));
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn retry_retirement_accepts_worker_completion_later_than_initial_grace() {
+        let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
+        command.arg("15");
+        let mut session = Session::open_command(command).unwrap();
+        let (finished, reader) = std::sync::mpsc::sync_channel(1);
+        session.reader_finished = Some(reader);
+        let late_reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(650));
+            finished.send(()).unwrap();
+        });
+
+        let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+        session
+            .retire_for_retry(deadline)
+            .expect("ready to retry")
+            .expect("retirement job")
+            .wait(deadline);
+        late_reader.join().unwrap();
+        assert!(session.retirement() == TerminalRetirement::Confirmed);
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn retry_retirement_marks_unread_tail_after_one_bounded_receive_pass() {
+        let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
+        command.arg("15");
+        let mut session = Session::open_command(command).unwrap();
+        let (output, pending) = std::sync::mpsc::sync_channel(17);
+        session.output = Some(pending);
+        for index in 0..17 {
+            output
+                .send(format!("ROW_{index:02}\r\n").into_bytes())
+                .unwrap();
+        }
+        drop(output);
+
+        let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+        session
+            .retire_for_retry(deadline)
+            .expect("ready to retry")
+            .expect("retirement job")
+            .wait(deadline);
+        let text = session.rows().join("");
+        assert!(text.contains("ROW_15"));
+        assert!(!text.contains("ROW_16"));
+        assert!(session
+            .status_label()
+            .contains("Previous terminal output may be incomplete"));
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn review_waits_until_paste_and_enter_reach_the_owned_pty_in_order() {
+        use portable_pty::CommandBuilder;
+
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"IFS= read -r line; printf 'OBSERVED=[%s]\r\n' "$line""#,
+        ]);
+        let mut session = Session::open_command(command).unwrap();
+        session.write(b"existing-").unwrap();
+        let mut layout = Layout::default();
+        let console = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(console);
+        focus.input.set(Some(console));
+        assert!(focus.paste.request(console));
+        assert!(!focus.paste.write_key(console, &mut session, b"\r".to_vec()));
+
+        focus.request_review(console);
+        assert!(!focus.accepts_input(console));
+        assert!(focus.take_ready_review(false).is_none());
+        let drained = focus.paste.drain(|input| match input {
+            ClipboardInput::Paste(id, epoch) if id == console => {
+                assert!(focus.accepts_pointer_replay(id));
+                let injected = focus
+                    .paste
+                    .read_clipboard(id, || Ok(Some("pasted".into())))
+                    .unwrap();
+                assert!(session.paste_clipboard(injected, epoch));
+            }
+            ClipboardInput::Key(id, bytes) if id == console => {
+                session.write_terminal_key(&bytes);
+            }
+            _ => panic!("unexpected input"),
+        });
+        assert_eq!(focus.take_ready_review(drained).unwrap().console, console);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session
+            .rows()
+            .join("")
+            .contains("OBSERVED=[existing-pasted]")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "PTY did not receive paste before Enter"
+            );
+            session.receive();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn focus_loss_before_review_cannot_submit_a_discarded_paste() {
+        let mut layout = Layout::default();
+        let console = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(console);
+        focus.input.set(Some(console));
+        assert!(focus.paste.request(console));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(console, b"\r".to_vec())));
+
+        focus.paste.cancel(console);
+        focus.input.set(None);
+        focus.request_review(console);
+        assert!(focus
+            .paste
+            .drain(|_| panic!("canceled paste or dependent Enter survived")));
+        assert_eq!(focus.take_ready_review(true).unwrap().console, console);
+    }
+
+    #[test]
+    fn pending_review_replays_accepted_drag_before_deferred_copy() {
+        use alacritty_terminal::{
+            event::VoidListener,
+            index::{Column, Line, Point, Side},
+            selection::{Selection, SelectionType},
+            term::{test::TermSize, Config, Term},
+            vte::ansi::Processor,
+        };
+
+        let mut layout = Layout::default();
+        let console = layout.open_first().unwrap();
+        let focus = Rc::new(Focus::default());
+        focus.select(console);
+        focus.input.set(Some(console));
+        let mut term = Term::new(Config::default(), &TermSize::new(12, 3), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"visible text");
+        let start = Point::new(Line(0), Column(0));
+        term.selection = Some(Selection::new(SelectionType::Simple, start, Side::Left));
+        let term = Rc::new(RefCell::new(term));
+
+        assert!(focus.paste.request(console));
+        let replay_focus = focus.clone();
+        let replay_term = term.clone();
+        assert!(focus.paste.viewport_action(
+            move || {
+                if replay_focus.accepts_pointer_replay(console) {
+                    replay_term
+                        .borrow_mut()
+                        .selection
+                        .as_mut()
+                        .unwrap()
+                        .update(Point::new(Line(0), Column(6)), Side::Right);
+                }
+            },
+            false
+        ));
+        assert!(focus.paste.push(ClipboardInput::CopySelection(console)));
+        focus.request_review(console);
+        assert!(!focus.accepts_input(console));
+        let drained = focus.paste.drain(|input| match input {
+            ClipboardInput::Paste(id, _) if id == console => {}
+            ClipboardInput::Viewport { run, .. } => run(),
+            ClipboardInput::CopySelection(id) if id == console => {
+                let copied = crate::terminal_selection::copy_text(&term.borrow()).unwrap();
+                assert_eq!(copied.as_deref(), Some("visible"));
+            }
+            _ => panic!("unexpected pending action"),
+        });
+        assert!(focus.take_ready_review(drained).is_some());
+    }
+
+    #[test]
+    fn review_intent_gates_new_input_and_waits_for_preceding_key_and_scroll() {
+        let mut layout = Layout::default();
+        let console = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(console);
+        focus.input.set(Some(console));
+        assert!(focus.accepts_input(console));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(console, b"k".to_vec())));
+        assert!(focus.paste.push(ClipboardInput::Scroll(
+            console,
+            alacritty_terminal::grid::Scroll::Delta(1),
+        )));
+
+        focus.request_review(console);
+        assert!(!focus.accepts_input(console));
+        assert!(focus.take_ready_review(false).is_none());
+        let mut order = Vec::new();
+        let drained = focus.paste.drain(|input| {
+            assert!(!focus.accepts_input(console));
+            order.push(match input {
+                ClipboardInput::Key(id, _) if id == console => "key",
+                ClipboardInput::Scroll(id, _) if id == console => "scroll",
+                _ => panic!("unexpected input"),
+            });
+        });
+        let stamp = focus
+            .take_ready_review(drained)
+            .expect("review on drained input");
+        assert_eq!(stamp.console, console);
+        assert_eq!(order, ["key", "scroll"]);
+    }
+
+    #[test]
+    fn native_resize_can_reacquire_only_the_unchanged_input_owner() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        focus.select(first);
+        assert!(focus.resize_input_stamp().is_none());
+        focus.input.set(Some(first));
+        let stamp = focus.resize_input_stamp().unwrap();
+        assert_eq!(focus.clear_input(), Some(first));
+        assert!(focus.can_restore_resize_input(stamp));
+
+        focus.confirming_dialog.set(true);
+        assert!(!focus.can_restore_resize_input(stamp));
+        focus.confirming_dialog.set(false);
+        focus.request_review(first);
+        assert!(!focus.can_restore_resize_input(stamp));
+        focus.review_pending.set(None);
+
+        focus.select(second);
+        focus.select(first);
+        assert!(!focus.can_restore_resize_input(stamp));
+        focus.input.set(Some(first));
+        let current = focus.resize_input_stamp().unwrap();
+        focus.set_window_active(false);
+        focus.set_window_active(true);
+        assert!(!focus.can_restore_resize_input(current));
+    }
+
+    #[test]
+    fn restored_window_fits_logical_work_areas_and_preserves_a_valid_origin() {
+        let hd = Bounds {
+            x: 0,
+            y: 30,
+            w: 1920,
+            h: 1050,
+        };
+        let maximum = fit_window_content((90, 90), (3440, 1440), hd, 2, 28);
+        assert_eq!(
+            (maximum.x, maximum.y, maximum.w, maximum.h),
+            (2, 58, 1916, 1022)
+        );
+
+        let laptop = Bounds {
+            x: 0,
+            y: 24,
+            w: 1280,
+            h: 752,
+        };
+        let fitted = fit_window_content((30, 55), (1920, 1080), laptop, 0, 28);
+        assert_eq!((fitted.x, fitted.y, fitted.w, fitted.h), (0, 52, 1280, 724));
+
+        let tiny = Bounds {
+            x: -640,
+            y: 120,
+            w: 640,
+            h: 500,
+        };
+        let fitted = fit_window_content((-400, 350), (1000, 680), tiny, 2, 28);
+        // Keep the content minimum and anchor the reachable title bar.
+        assert_eq!(
+            (fitted.x, fitted.y, fitted.w, fitted.h),
+            (-638, 148, 730, 472)
+        );
+
+        let ultrawide = Bounds {
+            x: -3440,
+            y: 0,
+            w: 3440,
+            h: 1440,
+        };
+        let fitted = fit_window_content((-3200, 60), (1920, 1080), ultrawide, 2, 28);
+        assert_eq!(
+            (fitted.x, fitted.y, fitted.w, fitted.h),
+            (-3200, 60, 1920, 1080)
+        );
+    }
+
+    #[test]
+    fn larger_font_keeps_a_readable_minimum_grid_and_compacts_the_initial_split() {
+        let larger = TextSize::from_points(20).unwrap();
+        let (w, h) = pane_minimum(larger);
+        let grid = TerminalSize::for_text(w, h, larger);
+        assert!(grid.cols >= 16 && grid.rows >= 4);
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            w: 2 * w - 1,
+            h: 500,
+        };
+        let target = LaunchTarget::Existing(second);
+        assert_eq!(
+            initial_console_size(&layout, target, bounds, larger),
+            Some(TerminalSize::for_text(bounds.w, bounds.h, larger)),
+        );
+        assert_ne!(
+            initial_console_size(&layout, target, bounds, TextSize::DEFAULT),
+            Some(TerminalSize::for_text(
+                bounds.w,
+                bounds.h,
+                TextSize::DEFAULT
+            )),
+        );
+    }
+
+    #[test]
+    fn directional_navigation_uses_the_minimum_clamped_projection() {
+        use crate::pane_layout::Direction;
+        let mut layout = Layout::default();
+        let top_left = layout.open_first().unwrap();
+        let (top_right, _) = layout.split(top_left, Axis::Vertical).unwrap();
+        let (_, left_divider) = layout.split(top_left, Axis::Horizontal).unwrap();
+        let (bottom_right, right_divider) = layout.split(top_right, Axis::Horizontal).unwrap();
+        layout.split(top_right, Axis::Horizontal).unwrap();
+        assert!(layout.resize(left_divider, 0.6));
+        assert!(layout.resize(right_divider, 0.25));
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            w: 2 * MIN_WIDTH,
+            h: 3 * MIN_HEIGHT,
+        };
+        assert_eq!(
+            layout.adjacent(top_left, Direction::Right),
+            Some(bottom_right)
+        );
+        assert_eq!(
+            projected_neighbor(
+                &layout,
+                bounds,
+                top_left,
+                Direction::Right,
+                TextSize::DEFAULT
+            ),
+            Some(top_right)
+        );
+        let compact = Bounds {
+            h: bounds.h - 1,
+            ..bounds
+        };
+        assert_eq!(
+            projected_neighbor(
+                &layout,
+                compact,
+                top_left,
+                Direction::Right,
+                TextSize::DEFAULT
+            ),
+            Some(bottom_right)
+        );
+        assert!(layout.zoom(top_left));
+        assert_eq!(
+            projected_neighbor(
+                &layout,
+                bounds,
+                top_left,
+                Direction::Right,
+                TextSize::DEFAULT
+            ),
+            Some(bottom_right)
+        );
+    }
+
+    #[test]
+    fn initial_size_matches_nested_split_projection_and_compact_mode() {
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            w: 920,
+            h: 500,
+        };
+        let mut layout = Layout::default();
+        assert_eq!(
+            initial_console_size(&layout, LaunchTarget::First, bounds, TextSize::DEFAULT),
+            Some(TerminalSize::for_pane(920, 500))
+        );
+        let left = layout.open_first().unwrap();
+        let (right, divider) = layout.split(left, Axis::Vertical).unwrap();
+        assert!(layout.resize(divider, 0.6));
+        assert!(layout.zoom(left));
+        let target = LaunchTarget::Split {
+            console: right,
+            axis: Axis::Horizontal,
+        };
+        assert_eq!(
+            initial_console_size(&layout, target, bounds, TextSize::DEFAULT),
+            Some(TerminalSize::for_pane(368, 250))
+        );
+        let compact = Bounds { w: 300, ..bounds };
+        assert_eq!(
+            initial_console_size(&layout, target, compact, TextSize::DEFAULT),
+            Some(TerminalSize::for_pane(300, 500))
+        );
+        assert_eq!(layout.zoomed(), Some(left));
+        assert!(layout.close(right).is_some());
+        assert_eq!(
+            initial_console_size(&layout, target, bounds, TextSize::DEFAULT),
+            None
+        );
+    }
+
+    #[test]
+    fn only_the_explicit_application_chord_opens_terminal_references() {
+        assert!(references_shortcut(
+            Key::F8,
+            Shortcut::Ctrl | Shortcut::Shift
+        ));
+        assert!(!references_shortcut(Key::F8, Shortcut::None));
+        assert!(!references_shortcut(Key::F8, Shortcut::Ctrl));
+        assert!(!references_shortcut(
+            Key::F8,
+            Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt
+        ));
+        assert!(!references_shortcut(
+            Key::F9,
+            Shortcut::Ctrl | Shortcut::Shift
+        ));
+    }
+
+    #[test]
+    fn inspector_accessibility_handoff_blocks_input_at_callback_and_detects_a_new_owner() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(id);
+        focus.input.set(Some(id));
+        let epoch = focus.ownership.begin_navigation_action();
+        assert!(!focus.accepts_input(id));
+        focus.select(id);
+        assert_ne!(focus.ownership.epoch(), epoch);
+        focus.ownership.end_navigation_action();
+        assert!(focus.accepts_input(id));
+    }
+
+    #[test]
+    fn launch_focus_handoff_requires_current_form_and_targets_the_launched_console() {
+        let mut layout = Layout::default();
+        let original = layout.open_first().unwrap();
+        let (launched, _) = layout.split(original, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        focus.select(original);
+        focus.launch.set(Some(LaunchTarget::Existing(launched)));
+        let epoch = focus.ownership.epoch();
+        assert!(focus.launch_focus_is_current(epoch, true));
+        assert!(!focus.launch_focus_is_current(epoch, false));
+        focus.set_window_active(false);
+        assert!(!focus.launch_focus_is_current(epoch, true));
+        focus.set_window_active(true);
+        assert!(!focus.launch_focus_is_current(epoch, true));
+
+        assert!(focus.launch_focus_is_current(focus.ownership.epoch(), true));
+        focus.launch.set(None);
+        focus.select(launched);
+        let stamp = focus.gate_reader(launched).unwrap();
+        assert!(focus.owns(stamp));
+        focus.select(original);
+        assert!(!focus.owns(stamp));
+    }
+
+    #[test]
+    fn chooser_blocks_input_and_switching_only_targets_the_focused_console() {
+        let mut layout = Layout::default();
+        let a = layout.open_first().unwrap();
+        let (b, _) = layout.split(a, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        focus.selected.set(Some(a));
+        focus.input.set(Some(a));
+        assert!(focus.accepts_input(a));
+        assert!(!focus.accepts_input(b));
+
+        focus.launch.set(Some(LaunchTarget::Split {
+            console: a,
+            axis: Axis::Vertical,
+        }));
+        assert!(!focus.accepts_input(a));
+        assert!(!focus.accepts_input(b));
+        focus.input.set(None);
+        focus.launch.set(None);
+        focus.selected.set(Some(b));
+        assert!(!focus.accepts_input(a));
+        assert!(!focus.accepts_input(b));
+        focus.input.set(Some(b));
+        assert!(focus.accepts_input(b));
+    }
+
+    #[test]
+    fn reader_gates_input_before_dispatch_and_cannot_clear_a_new_terminal_owner() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(id);
+        focus.input.set(Some(id));
+
+        let reader = focus.gate_reader(id).unwrap();
+        assert!(
+            !focus.accepts_input(id),
+            "keys in the same event batch are blocked"
+        );
+        assert!(focus.owns(reader));
+        focus.select(id);
+        focus.input.set(Some(id));
+        assert!(
+            !focus.owns(reader),
+            "queued reader focus is obsolete even on the same console"
+        );
+        assert!(focus.accepts_input(id));
+    }
+
+    #[test]
+    fn synchronous_reader_gate_preserves_owner_for_queued_cleanup() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        focus.select(first);
+        focus.input.set(Some(first));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(first, b"press".to_vec())));
+        assert!(focus.paste.request(first));
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Key(second, b"other console".to_vec())));
+
+        assert!(focus.gate_reader(first).is_some());
+        assert!(!focus.accepts_input(first));
+        let owner = focus.clear_input().expect("held gesture's console");
+        assert_eq!(owner, first);
+        assert!(focus
+            .paste
+            .push(ClipboardInput::Release(owner, b"release".to_vec())));
+        assert_eq!(focus.clear_input(), None);
+
+        let mut entries = Vec::new();
+        focus.paste.drain(|entry| match entry {
+            ClipboardInput::Key(id, bytes) | ClipboardInput::Release(id, bytes) => {
+                entries.push((id, bytes))
+            }
+            _ => panic!("stale paste was not cancelled"),
+        });
+        assert_eq!(
+            entries,
+            [
+                (first, b"press".to_vec()),
+                (second, b"other console".to_vec()),
+                (first, b"release".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_console_round_trip_invalidates_queued_reader_open_and_its_selection() {
+        let mut layout = Layout::default();
+        let a = layout.open_first().unwrap();
+        let (b, _) = layout.split(a, Axis::Vertical).unwrap();
+        let focus = Focus::default();
+        focus.select(a);
+        let selection = focus.selection_epoch.get();
+        let open = focus.gate_reader(a).unwrap();
+        focus.select(b);
+        assert!(focus.gate_reader(a).is_none());
+        focus.select(a);
+        assert_ne!(focus.selection_epoch.get(), selection);
+        assert!(!focus.owns(open));
+    }
+
+    #[test]
+    fn window_deactivation_invalidates_stamps_without_changing_the_console() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let focus = Focus::default();
+        focus.select(id);
+        let stamp = focus.gate_reader(id).unwrap();
+        focus.set_window_active(true);
+        assert!(
+            focus.owns(stamp),
+            "widget focus transfer stays within the key window"
+        );
+        focus.set_window_active(false);
+        assert!(focus.gate_reader(id).is_none());
+        assert!(!focus.owns(stamp));
+        focus.set_window_active(true);
+        assert_eq!(focus.selected.get(), Some(id));
+        assert!(!focus.owns(stamp));
+        assert!(focus.gate_reader(id).is_some());
+    }
+
+    #[test]
+    fn synthetic_roots_are_unique_and_cleanup_keeps_nonempty_data() -> io::Result<()> {
+        // The build helper confines test writes to its own temporary directory.
+        let base = std::env::temp_dir();
+        let first = SyntheticProjects::create_in(&base)?;
+        let second = SyntheticProjects::create_in(&base)?;
+        assert_ne!(first.root.path, second.root.path);
+        assert_eq!(fs::metadata(&first.root.path)?.mode() & 0o777, 0o700);
+        let existing = first.path(ProjectId::Alpha)?.to_path_buf();
+        let sentinel = existing.join("retained.txt");
+        fs::write(&sentinel, "retain")?;
+        assert!(
+            matches!(OwnedDir::create(existing.clone()), Err(error) if error.kind() == io::ErrorKind::AlreadyExists)
+        );
+        let root = first.root.path.clone();
+        let empty_root = second.root.path.clone();
+        drop(second);
+        assert!(!empty_root.exists());
+        drop(first);
+        assert_eq!(fs::read_to_string(&sentinel)?, "retain");
+        fs::remove_file(sentinel)?;
+        fs::remove_dir(existing)?;
+        fs::remove_dir(root)?;
+        Ok(())
+    }
+}

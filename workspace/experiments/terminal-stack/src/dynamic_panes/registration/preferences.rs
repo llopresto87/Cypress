@@ -1,0 +1,1608 @@
+use super::{
+    registry::{saved_identity, Project, SavedIdentity},
+    topology::{LayoutEdit, LayoutRevision},
+};
+use crate::dynamic_panes::scrollback::Limit;
+use crate::{terminal_geometry::TextSize, theme::Theme};
+use rustix::fs::{open, openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+use serde_json::{json, Value};
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path, PathBuf},
+};
+
+const LIMIT: usize = 256 * 1024;
+const NUMERIC_LAYOUT_VERSION: u64 = 3;
+const OPAQUE_LAYOUT_VERSION: u64 = 4;
+const APPEARANCE_VERSION: u64 = 5;
+const SCROLLBACK_VERSION: u64 = 6;
+const NAME: &str = "workspace.json";
+const LEGACY_NAME: &str = "projects-v1.json";
+
+pub(in crate::dynamic_panes) struct Preferences(File);
+
+type PreferenceStamp = (u64, u64, u64, i64, i64);
+
+fn preference_stamp(file: &File) -> io::Result<PreferenceStamp> {
+    let meta = file.metadata()?;
+    Ok((
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
+pub(in crate::dynamic_panes) struct ForgetPermit {
+    // An open descriptor keeps the acknowledged inode alive across atomic
+    // replacements, including a remove-and-register cycle at the same path.
+    _file: File,
+    stamp: PreferenceStamp,
+    path: PathBuf,
+    identity: SavedIdentity,
+}
+
+pub(in crate::dynamic_panes) struct ForgetResult {
+    pub(in crate::dynamic_panes) prior_revision: u128,
+    pub(in crate::dynamic_panes) revision: u128,
+    pub(in crate::dynamic_panes) layout_written: Option<LayoutEdit>,
+}
+
+pub(in crate::dynamic_panes) struct SavedProject {
+    pub(in crate::dynamic_panes) path: PathBuf,
+    pub(in crate::dynamic_panes) identity: Option<SavedIdentity>,
+}
+
+#[derive(Default)]
+pub(in crate::dynamic_panes) struct SavedWorkspace {
+    pub(in crate::dynamic_panes) projects: Vec<SavedProject>,
+    pub(in crate::dynamic_panes) window: Option<(i32, i32)>,
+    appearance: SavedAppearance,
+    pub(in crate::dynamic_panes) layout: LayoutRevision,
+    layout_damaged: bool,
+    schema_version: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::dynamic_panes) struct SavedAppearance {
+    pub(in crate::dynamic_panes) theme: Option<Theme>,
+    pub(in crate::dynamic_panes) text: Option<TextSize>,
+    pub(in crate::dynamic_panes) scrollback: Option<Limit>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::dynamic_panes) enum AppearanceEdit {
+    Theme(Theme),
+    Text(TextSize),
+    Scrollback(Limit),
+}
+
+impl Preferences {
+    pub(in crate::dynamic_panes) fn open() -> io::Result<Self> {
+        let folder = if let Some(path) = std::env::var_os("CYPRESS_WORKSPACE_CONFIG_DIR") {
+            PathBuf::from(path)
+        } else {
+            let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is unset"))?;
+            PathBuf::from(home).join(".cypress-workspace")
+        };
+        Self::open_at(&folder)
+    }
+
+    fn open_at(folder: &Path) -> io::Result<Self> {
+        if !folder.is_absolute() {
+            return Err(io::Error::other(
+                "Workspace config directory must be absolute",
+            ));
+        }
+        let base = folder
+            .parent()
+            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
+        let name = folder
+            .file_name()
+            .ok_or_else(|| io::Error::other("Invalid workspace config directory"))?;
+        let mut parent = open(Path::new("/"), directory_flags(), Mode::empty())?;
+        for component in base.components() {
+            match component {
+                Component::RootDir => {}
+                Component::Normal(name) => {
+                    parent = openat(&parent, name, directory_flags(), Mode::empty())?;
+                }
+                _ => {
+                    return Err(io::Error::other(
+                        "Workspace config path must have ordinary components",
+                    ));
+                }
+            }
+        }
+        match rustix::fs::mkdirat(&parent, name, Mode::from_bits_truncate(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let directory = File::from(openat(
+            &parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        private(&directory)?;
+        Ok(Self(directory))
+    }
+
+    fn open_saved(&self) -> io::Result<Option<File>> {
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let preferred = openat(&self.0, NAME, flags, Mode::empty());
+        let file = match preferred.or_else(|error| {
+            if error == rustix::io::Errno::NOENT {
+                openat(&self.0, LEGACY_NAME, flags, Mode::empty())
+            } else {
+                Err(error)
+            }
+        }) {
+            Ok(file) => File::from(file),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        private(&file)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other(
+                "Workspace preferences are not a regular file",
+            ));
+        }
+        Ok(Some(file))
+    }
+
+    pub(in crate::dynamic_panes) fn load(&self) -> io::Result<SavedWorkspace> {
+        match self.open_saved()? {
+            Some(file) => Self::read_saved(&file),
+            None => Ok(SavedWorkspace::default()),
+        }
+    }
+
+    fn read_saved(file: &File) -> io::Result<SavedWorkspace> {
+        let mut bytes = Vec::new();
+        file.take((LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > LIMIT {
+            return Err(io::Error::other(
+                "Workspace preferences exceed the size limit",
+            ));
+        }
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let version = supported_version(&value, SCROLLBACK_VERSION)?;
+        let list = value["projects"]
+            .as_array()
+            .filter(|list| list.len() <= 64)
+            .ok_or_else(|| io::Error::other("Invalid workspace projects list"))?;
+        let projects = list
+            .iter()
+            .map(|record| {
+                let invalid = || io::Error::other("Invalid saved project");
+                let path = record["path"]
+                    .as_str()
+                    .filter(|path| !path.chars().any(char::is_control))
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .ok_or_else(invalid)?;
+                let device = record["device"].as_u64().ok_or_else(invalid)?;
+                let inode = record["inode"].as_u64().ok_or_else(invalid)?;
+                let identity = if version == 1 || record["created_seconds"].is_null() {
+                    None
+                } else {
+                    let seconds = record["created_seconds"].as_u64().ok_or_else(invalid)?;
+                    let nanos = record["created_nanos"]
+                        .as_u64()
+                        .filter(|nanos| *nanos < 1_000_000_000)
+                        .ok_or_else(invalid)?;
+                    Some((device, inode, seconds, nanos as u32))
+                };
+                Ok(SavedProject { path, identity })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let width = value["window"]["width"]
+            .as_i64()
+            .filter(|width| (730..=4096).contains(width));
+        let height = value["window"]["height"]
+            .as_i64()
+            .filter(|height| (200..=4096).contains(height));
+        let window = width
+            .zip(height)
+            .map(|(width, height)| (width as i32, height as i32));
+        let (layout, layout_damaged) = if version >= 3 {
+            let value = &value["layout"];
+            match LayoutRevision::decode(value) {
+                Ok(layout) => (layout, false),
+                Err(_) => {
+                    let mut layout = LayoutRevision::default();
+                    layout.revision = LayoutRevision::decode_revision(&value["revision"])
+                        .unwrap_or_else(|| {
+                            if version >= OPAQUE_LAYOUT_VERSION {
+                                u128::from(u64::MAX)
+                            } else {
+                                0
+                            }
+                        });
+                    (layout, true)
+                }
+            }
+        } else {
+            (LayoutRevision::default(), false)
+        };
+        let appearance = SavedAppearance {
+            theme: value["appearance"]["theme"].as_str().and_then(Theme::parse),
+            text: value["appearance"]["terminal_text_points"]
+                .as_u64()
+                .and_then(|points| u8::try_from(points).ok())
+                .and_then(TextSize::from_points),
+            scrollback: value["appearance"]["scrollback_lines"]
+                .as_u64()
+                .and_then(Limit::from_lines),
+        };
+        Ok(SavedWorkspace {
+            projects,
+            window,
+            appearance,
+            layout,
+            layout_damaged,
+            schema_version: version,
+        })
+    }
+
+    pub(in crate::dynamic_panes) fn save_project(&self, entry: &Project) -> io::Result<()> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        let identity = entry.persistent_identity()?;
+        // A queued edit can outlive its path. Re-open it under the same lock
+        // used for comparing and replacing the saved record.
+        Project::restore(entry.path.clone(), identity)?;
+        let identity = Some(identity);
+        if let Some(previous) = saved
+            .projects
+            .iter_mut()
+            .find(|saved| saved.identity == identity)
+        {
+            // A second instance may already have saved the same directory's
+            // moved path. Keep that valid location unless it is now stale.
+            if previous.path != entry.path && stale_record(previous) {
+                previous.path.clone_from(&entry.path);
+            }
+        } else {
+            saved.projects.retain(|record| record.path != entry.path);
+            saved.projects.push(SavedProject {
+                path: entry.path.clone(),
+                identity,
+            });
+        }
+        self.write(&saved)
+    }
+
+    pub(in crate::dynamic_panes) fn save_window(
+        &self,
+        window: impl Into<Option<(i32, i32)>>,
+        edit: Option<LayoutEdit>,
+    ) -> io::Result<()> {
+        let window = window.into();
+        if window.is_none() && edit.is_none() {
+            return Ok(());
+        }
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        let layout_result = edit.map_or(Ok(()), |edit| {
+            saved.layout.apply(edit)?;
+            saved.layout_damaged = false;
+            Ok(())
+        });
+        if let Some(window) = window {
+            saved.window = Some(window);
+        }
+        self.write(&saved)?;
+        layout_result
+    }
+
+    pub(in crate::dynamic_panes) fn save_appearance(&self, edit: AppearanceEdit) -> io::Result<()> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        match edit {
+            AppearanceEdit::Theme(theme) => saved.appearance.theme = Some(theme),
+            AppearanceEdit::Text(text) => saved.appearance.text = Some(text),
+            AppearanceEdit::Scrollback(limit) => saved.appearance.scrollback = Some(limit),
+        }
+        self.write(&saved)
+    }
+
+    fn verify_forget_record(
+        saved: &SavedWorkspace,
+        path: &Path,
+        identity: SavedIdentity,
+    ) -> io::Result<usize> {
+        let mut matches = saved
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.path == path || record.identity == Some(identity));
+        let Some((index, record)) = matches.next() else {
+            return Err(io::Error::other(
+                "The saved registration is unavailable. Reopen the workspace and try again.",
+            ));
+        };
+        if record.path != path || record.identity != Some(identity) || matches.next().is_some() {
+            return Err(io::Error::other(
+                "The saved registration changed. Reopen the workspace and try again.",
+            ));
+        }
+        Ok(index)
+    }
+
+    fn prepare_forget(&self, path: PathBuf, identity: SavedIdentity) -> io::Result<ForgetPermit> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let file = self
+            .open_saved()?
+            .ok_or_else(|| io::Error::other("Workspace preferences are unavailable"))?;
+        let stamp = preference_stamp(&file)?;
+        let saved = Self::read_saved(&file)?;
+        if preference_stamp(&file)? != stamp {
+            return Err(io::Error::other(
+                "Workspace preferences changed. Try again.",
+            ));
+        }
+        Self::verify_forget_record(&saved, &path, identity)?;
+        if saved.layout_damaged {
+            return Err(io::Error::other(
+                "The saved pane layout is unreadable. Repair it before forgetting a project.",
+            ));
+        }
+        Project::restore(path.clone(), identity)?;
+        Ok(ForgetPermit {
+            _file: file,
+            stamp,
+            path,
+            identity,
+        })
+    }
+
+    fn forget_project(
+        &self,
+        permit: ForgetPermit,
+        edit: Option<LayoutEdit>,
+    ) -> io::Result<ForgetResult> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let stale = || {
+            io::Error::other("Workspace preferences changed. Review the project and confirm again.")
+        };
+        let file = self.open_saved()?.ok_or_else(stale)?;
+        if preference_stamp(&file)? != permit.stamp {
+            return Err(stale());
+        }
+        let mut saved = Self::read_saved(&file)?;
+        if preference_stamp(&file)? != permit.stamp || saved.layout_damaged {
+            return Err(stale());
+        }
+        let index = Self::verify_forget_record(&saved, &permit.path, permit.identity)?;
+        Project::restore(permit.path, permit.identity)?;
+        let prior_revision = saved.layout.revision;
+        let layout_written = edit.clone();
+        if let Some(edit) = edit {
+            if edit.saved.contains_project(permit.identity) {
+                return Err(io::Error::other(
+                    "Close the project's saved panes before forgetting the folder.",
+                ));
+            }
+            // Commit this window's valid dirty layout even if the previous
+            // layout did not refer to the project. Window close may follow
+            // immediately, before the GUI observes the new revision.
+            saved.layout.apply(edit)?;
+        } else {
+            if saved.layout.saved.contains_project(permit.identity) {
+                return Err(io::Error::other(
+                    "Close the project's saved panes before forgetting the folder.",
+                ));
+            }
+            // Invalidate a previously opened window's pending layout edit.
+            // It must not restore references to the forgotten registration.
+            saved.layout.apply(LayoutEdit {
+                expected_revision: saved.layout.revision,
+                saved: saved.layout.saved.clone(),
+            })?;
+        }
+        saved.projects.remove(index);
+        self.write(&saved)?;
+        Ok(ForgetResult {
+            prior_revision,
+            revision: saved.layout.revision,
+            layout_written,
+        })
+    }
+
+    pub(in crate::dynamic_panes) fn forget_unavailable(&self) -> io::Result<usize> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        let count = saved.projects.len();
+        saved.projects.retain(|record| !stale_record(record));
+        let removed = count - saved.projects.len();
+        if removed != 0 {
+            self.write(&saved)?;
+        }
+        Ok(removed)
+    }
+
+    fn write(&self, saved: &SavedWorkspace) -> io::Result<()> {
+        let records = &saved.projects;
+        if records.len() > 64 {
+            return Err(io::Error::other(
+                "Workspace preferences exceed the project limit",
+            ));
+        }
+        let items: Vec<_> = records
+            .iter()
+            .map(|record| {
+                json!({
+                    "path": record.path, "device": record.identity.map_or(0, |id| id.0), "inode": record.identity.map_or(0, |id| id.1),
+                    "created_seconds": record.identity.map(|id| id.2), "created_nanos": record.identity.map(|id| id.3),
+                })
+            })
+            .collect();
+        let window = saved.window.map(|(width, height)| {
+            json!({
+                "width": width.clamp(730, 4096), "height": height.clamp(200, 4096),
+            })
+        });
+        // An older writer checks the file version before attempting to
+        // repair a layout it cannot decode. Keep v4 once it has been written.
+        let version = if saved.schema_version >= SCROLLBACK_VERSION
+            || saved.appearance.scrollback.is_some()
+        {
+            SCROLLBACK_VERSION
+        } else if saved.schema_version >= APPEARANCE_VERSION
+            || saved.appearance != SavedAppearance::default()
+        {
+            APPEARANCE_VERSION
+        } else if saved.schema_version >= OPAQUE_LAYOUT_VERSION
+            || saved.layout.revision > u128::from(u64::MAX)
+        {
+            OPAQUE_LAYOUT_VERSION
+        } else {
+            NUMERIC_LAYOUT_VERSION
+        };
+        let data = serde_json::to_vec(&json!({
+            "version": version,
+            "projects": items,
+            "window": window,
+            "appearance": {
+                "theme": saved.appearance.theme.map(Theme::name),
+                "terminal_text_points": saved.appearance.text.map(TextSize::points),
+                "scrollback_lines": saved.appearance.scrollback.map(Limit::lines),
+            },
+            "layout": if saved.layout_damaged {
+                json!({"revision": saved.layout.encode_revision(), "unavailable": true})
+            } else {
+                saved.layout.encode()
+            },
+        }))?;
+        if data.len() > LIMIT {
+            return Err(io::Error::other(
+                "Workspace preferences exceed the size limit",
+            ));
+        }
+        let mut seed = [0; 16];
+        File::open("/dev/urandom")?.read_exact(&mut seed)?;
+        let name: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut output = File::from(openat(
+            &self.0,
+            name.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )?);
+        let result = (|| {
+            output.write_all(&data)?;
+            output.sync_all()?;
+            renameat(&self.0, name.as_str(), &self.0, NAME)?;
+            self.0.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = unlinkat(&self.0, name.as_str(), AtFlags::empty());
+        }
+        result
+    }
+}
+
+fn supported_version(value: &Value, maximum: u64) -> io::Result<u64> {
+    value["version"]
+        .as_u64()
+        .filter(|version| (1..=maximum).contains(version))
+        .ok_or_else(|| io::Error::other("Unsupported workspace preferences version"))
+}
+
+fn directory_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+fn stale_record(record: &SavedProject) -> bool {
+    let Some(expected) = record.identity else {
+        return true;
+    };
+    match std::fs::symlink_metadata(&record.path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() || saved_identity(&metadata) != Some(expected) {
+                return true;
+            }
+        }
+        Err(error) => return unavailable_path(&error),
+    }
+    match record.path.canonicalize() {
+        Ok(path) => path != record.path,
+        Err(error) => unavailable_path(&error),
+    }
+}
+
+fn unavailable_path(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) || error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+}
+
+fn private(file: &File) -> io::Result<()> {
+    let owner = rustix::process::geteuid().as_raw();
+    let metadata = file.metadata()?;
+    if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Workspace preferences must be private and user-owned",
+        ));
+    }
+    Ok(())
+}
+
+struct DirectoryLock<'a>(&'a File);
+
+impl<'a> DirectoryLock<'a> {
+    fn acquire(directory: &'a File) -> io::Result<Self> {
+        use rustix::fs::{flock, FlockOperation};
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match flock(directory, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(Self(directory)),
+                Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Drop for DirectoryLock<'_> {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Registry;
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
+    };
+
+    #[test]
+    fn writer_disconnect_reports_unavailable_with_work_already_in_flight() {
+        let (send, input) = std::sync::mpsc::sync_channel(2);
+        let (result, completed) = std::sync::mpsc::sync_channel(1);
+        let mut writes = Writes {
+            worker: Some((send, completed)),
+            ..Writes::default()
+        };
+        writes
+            .submit(PreferenceEdit::Appearance(
+                1,
+                AppearanceEdit::Theme(Theme::Light),
+            ))
+            .unwrap();
+        writes
+            .submit(PreferenceEdit::Appearance(
+                2,
+                AppearanceEdit::Text(TextSize::DEFAULT),
+            ))
+            .unwrap();
+        assert!(writes.poll().is_empty());
+        assert_eq!(input.try_iter().count(), 2);
+        // No queued writes remain from which to synthesize an error.
+        drop(result);
+        assert!(writes.poll().is_empty());
+        assert!(writes.is_unavailable());
+        assert!(writes.submit(PreferenceEdit::Forget(3)).is_err());
+    }
+
+    #[test]
+    fn appearance_edits_merge_by_field_and_preserve_older_preferences() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let directory = scratch
+            .working_directory(false)?
+            .join("appearance-preferences");
+        let first = Preferences::open_at(&directory)?;
+        let second = Preferences::open_at(&directory)?;
+        first.save_window((1000, 680), None)?;
+        assert_eq!(first.load()?.appearance, SavedAppearance::default());
+
+        first.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let largest = TextSize::from_points(20).unwrap();
+        second.save_appearance(AppearanceEdit::Text(largest))?;
+        first.save_window((1180, 800), None)?;
+        let stored = second.load()?;
+        assert_eq!(stored.schema_version, APPEARANCE_VERSION);
+        assert_eq!(stored.window, Some((1180, 800)));
+        assert_eq!(
+            stored.appearance,
+            SavedAppearance {
+                theme: Some(Theme::Light),
+                text: Some(largest),
+                scrollback: None,
+            },
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn committed_scrollback_survives_other_edits_and_rejects_old_writers() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let directory = scratch
+            .working_directory(false)?
+            .join("scrollback-preferences");
+        let store = Preferences::open_at(&directory)?;
+        let limit = Limit::from_lines(2000).unwrap();
+        store.save_appearance(AppearanceEdit::Scrollback(limit))?;
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        store.save_window((1180, 800), None)?;
+        let saved = store.load()?;
+        assert_eq!(saved.schema_version, SCROLLBACK_VERSION);
+        assert_eq!(saved.appearance.scrollback, Some(limit));
+        assert_eq!(saved.appearance.text, Some(TextSize::DEFAULT));
+        assert_eq!(saved.window, Some((1180, 800)));
+        assert!(
+            supported_version(&json!({"version": SCROLLBACK_VERSION}), APPEARANCE_VERSION).is_err()
+        );
+        assert!(Limit::from_lines(2001).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn shutdown_suppresses_only_an_exact_successful_forget_layout() {
+        let written = LayoutEdit {
+            expected_revision: 20,
+            saved: super::super::SavedLayout::default(),
+        };
+        let success = ForgetResult {
+            prior_revision: 20,
+            revision: 21,
+            layout_written: Some(written.clone()),
+        };
+        let mut same = Some(written.clone());
+        suppress_committed_shutdown_layout(&mut same, Some(&success));
+        assert!(same.is_none());
+
+        let mut changed = Some(LayoutEdit {
+            expected_revision: 21,
+            saved: written.saved.clone(),
+        });
+        suppress_committed_shutdown_layout(&mut changed, Some(&success));
+        assert!(changed.is_some());
+
+        let mut failed = Some(written);
+        suppress_committed_shutdown_layout(&mut failed, None);
+        assert!(failed.is_some());
+    }
+
+    #[test]
+    fn forgetting_a_project_preserves_files_and_checks_saved_panes_and_aba() -> io::Result<()> {
+        use super::super::SavedLayout;
+        use crate::pane_layout::{Axis, Layout};
+
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project_a = root.join("a");
+        let project_b = root.join("b");
+        fs::create_dir(&project_a)?;
+        fs::create_dir(&project_b)?;
+        fs::write(project_a.join("keep.txt"), "Keep this project file")?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let other = Preferences::open_at(&config)?;
+            let mut registry = Registry::default();
+            let (a, _) = registry.register(&project_a, |_, _| Ok(()))?;
+            let (b, _) = registry.register(&project_b, |_, _| Ok(()))?;
+            let a = registry.get(a).unwrap();
+            let b = registry.get(b).unwrap();
+            let aid = a.persistent_identity()?;
+            let bid = b.persistent_identity()?;
+            store.save_project(a)?;
+            store.save_project(b)?;
+            let mut layout = Layout::default();
+            let first = layout.open_first().unwrap();
+            let second = layout.split(first, Axis::Vertical).unwrap().0;
+            let with_target = SavedLayout::capture(&layout, Some(second), |id| {
+                Some(if id == first { aid } else { bid })
+            })?;
+            let with_survivor = SavedLayout::capture(
+                &{
+                    let mut layout = Layout::default();
+                    layout.open_first().unwrap();
+                    layout
+                },
+                Some(first),
+                |_| Some(bid),
+            )?;
+            store.save_window(
+                (1100, 620),
+                Some(LayoutEdit {
+                    expected_revision: 0,
+                    saved: with_target.clone(),
+                }),
+            )?;
+            let revision = store.load()?.layout.revision;
+            let prepare = || store.prepare_forget(a.path.clone(), aid);
+            let error = store.forget_project(prepare()?, None).err().unwrap();
+            assert!(error.to_string().contains("Close"));
+            assert!(store
+                .forget_project(
+                    prepare()?,
+                    Some(LayoutEdit {
+                        expected_revision: 0,
+                        saved: with_survivor.clone(),
+                    })
+                )
+                .is_err());
+            assert_eq!(store.load()?.layout.saved, with_target);
+            assert_eq!(store.load()?.projects.len(), 2);
+
+            let stale_permit = prepare()?;
+            let success = store.forget_project(
+                prepare()?,
+                Some(LayoutEdit {
+                    expected_revision: revision,
+                    saved: with_survivor.clone(),
+                }),
+            )?;
+            assert!(success.layout_written.is_some());
+            let saved = store.load()?;
+            assert_eq!(saved.projects.len(), 1);
+            assert_eq!(saved.projects[0].identity, Some(bid));
+            assert_eq!(saved.layout.saved, with_survivor);
+            assert_eq!(saved.window, Some((1100, 620)));
+            assert_eq!(
+                fs::read_to_string(project_a.join("keep.txt"))?,
+                "Keep this project file"
+            );
+
+            assert!(other
+                .save_window(
+                    None,
+                    Some(LayoutEdit {
+                        expected_revision: revision,
+                        saved: with_target.clone(),
+                    })
+                )
+                .is_err());
+            other.save_project(a)?;
+            assert!(store.forget_project(stale_permit, None).is_err());
+            assert!(store
+                .load()?
+                .projects
+                .iter()
+                .any(|entry| entry.identity == Some(aid)));
+            // The re-registered project is absent from the saved topology.
+            // A dirty edit to other panes still commits with Forget, even
+            // when a closing window can only submit the old revision again.
+            let before = store.load()?.layout.revision;
+            let success = store.forget_project(
+                prepare()?,
+                Some(LayoutEdit {
+                    expected_revision: before,
+                    saved: SavedLayout::default(),
+                }),
+            )?;
+            assert!(success.layout_written.is_some());
+            assert!(other
+                .save_window(
+                    None,
+                    Some(LayoutEdit {
+                        expected_revision: before,
+                        saved: with_survivor.clone(),
+                    })
+                )
+                .is_err());
+            assert_eq!(store.load()?.layout.saved, SavedLayout::default());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(config);
+        let _ = fs::remove_dir_all(project_a);
+        let _ = fs::remove_dir_all(project_b);
+        result
+    }
+
+    #[test]
+    fn private_preferences_merge_and_restore_only_matching_identities() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project_a = root.join("a");
+        let project_b = root.join("b");
+        let moved = root.join("moved");
+        fs::create_dir(&project_a)?;
+        fs::create_dir(&project_b)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let other = Preferences::open_at(&config)?;
+            let mut first = Registry::default();
+            let mut second = Registry::default();
+            first.register(&project_a, |_, _| Ok(()))?;
+            second.register(&project_b, |_, _| Ok(()))?;
+            store.save_project(first.get(0).unwrap())?;
+            store.save_window((1100, 620), None)?;
+            other.save_project(second.get(0).unwrap())?;
+            assert_eq!(fs::metadata(config.join(NAME))?.mode() & 0o777, 0o600);
+            let restored = store.load()?;
+            assert_eq!(restored.projects.len(), 2);
+            assert_eq!(restored.window, Some((1100, 620)));
+            fs::rename(&project_a, &moved)?;
+            fs::create_dir(&project_a)?;
+            let mut registry = Registry::default();
+            let mut restored = restored.projects.into_iter();
+            let first = restored.next().unwrap();
+            let second = restored.next().unwrap();
+            assert!(Project::restore(first.path, first.identity.unwrap()).is_err());
+            registry.add_restored(
+                Project::restore(second.path, second.identity.unwrap())?,
+                |_, _| Ok(()),
+            )?;
+            assert!(registry.get(1).is_none());
+            assert_eq!(store.forget_unavailable()?, 1);
+            assert_eq!(store.load()?.projects.len(), 1);
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project_a);
+        let _ = fs::remove_dir(project_b);
+        let _ = fs::remove_dir(moved);
+        result
+    }
+
+    #[test]
+    fn layout_revision_rejects_stale_edits_and_geometry_keeps_newer_topology() -> io::Result<()> {
+        use super::super::topology::SavedLayout;
+        use crate::pane_layout::{Axis, Layout};
+
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project_path = root.join("project");
+        fs::create_dir(&project_path)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let other = Preferences::open_at(&config)?;
+            let mut registry = Registry::default();
+            registry.register(&project_path, |_, _| Ok(()))?;
+            let project = registry.get(0).unwrap();
+            let identity = project.persistent_identity()?;
+            let mut layout = Layout::default();
+            let first = layout.open_first().unwrap();
+            let (second, divider) = layout.split(first, Axis::Vertical).unwrap();
+            assert!(layout.resize(divider, 0.64));
+            let saved = SavedLayout::capture(&layout, Some(second), |_| Some(identity))?;
+
+            store.save_window(
+                (1000, 680),
+                Some(LayoutEdit {
+                    expected_revision: 0,
+                    saved: saved.clone(),
+                }),
+            )?;
+            other.save_project(project)?;
+            other.save_window((1100, 700), None)?;
+            assert!(other
+                .save_window(
+                    (1200, 720),
+                    Some(LayoutEdit {
+                        expected_revision: 0,
+                        saved: SavedLayout::default(),
+                    })
+                )
+                .is_err());
+            let actual = store.load()?;
+            assert_eq!(actual.window, Some((1200, 720)));
+            assert_eq!(actual.layout.revision, 1);
+            assert_eq!(actual.layout.saved, saved);
+            assert_eq!(actual.projects.len(), 1);
+            assert_eq!(actual.projects[0].identity, Some(identity));
+            store.save_window(
+                None,
+                Some(LayoutEdit {
+                    expected_revision: 1,
+                    saved: SavedLayout::default(),
+                }),
+            )?;
+            let actual = other.load()?;
+            assert_eq!(actual.window, Some((1200, 720)));
+            assert_eq!(actual.layout.revision, 2);
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project_path);
+        result
+    }
+
+    #[test]
+    fn invalid_layout_does_not_discard_registrations_and_an_explicit_edit_repairs_it(
+    ) -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project_path = root.join("project");
+        fs::create_dir(&project_path)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let mut registry = Registry::default();
+            registry.register(&project_path, |_, _| Ok(()))?;
+            store.save_project(registry.get(0).unwrap())?;
+            let config_file = config.join(NAME);
+            let mut value: Value = serde_json::from_slice(&fs::read(&config_file)?)?;
+            let damaged = json!({"revision": 7, "nodes": [{"split": "vertical", "ratio": 5000}]});
+            value["layout"] = damaged.clone();
+            fs::write(&config_file, serde_json::to_vec(&value)?)?;
+
+            store.save_window((1000, 680), None)?;
+            let actual = store.load()?;
+            assert_eq!(actual.projects.len(), 1);
+            assert_eq!(actual.window, Some((1000, 680)));
+            assert!(actual.layout_damaged);
+            assert_eq!(actual.layout.revision, 7);
+            store.save_window(
+                (1000, 680),
+                Some(LayoutEdit {
+                    expected_revision: 7,
+                    saved: super::super::topology::SavedLayout::default(),
+                }),
+            )?;
+            let repaired = store.load()?;
+            assert_eq!(repaired.projects.len(), 1);
+            assert_eq!(repaired.layout.revision, 8);
+            assert!(!repaired.layout_damaged);
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project_path);
+        result
+    }
+
+    #[test]
+    fn oversized_corrupt_layout_is_quarantined_and_maximum_revision_can_recover() -> io::Result<()>
+    {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project_path = root.join("project");
+        fs::create_dir(&project_path)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            store.save_window((1000, 680), None)?;
+            let config_file = config.join(NAME);
+            let damaged = json!({
+                "version": 3,
+                "projects": [],
+                "layout": {"revision": u64::MAX, "nodes": "x".repeat(LIMIT - 126)},
+            });
+            fs::write(&config_file, serde_json::to_vec(&damaged)?)?;
+
+            let loaded = store.load()?;
+            assert!(loaded.layout_damaged);
+            assert_eq!(loaded.layout.revision, u128::from(u64::MAX));
+            let mut registry = Registry::default();
+            registry.register(&project_path, |_, _| Ok(()))?;
+            store.save_project(registry.get(0).unwrap())?;
+            assert!(fs::metadata(&config_file)?.len() < 2048);
+            assert!(store.load()?.layout_damaged);
+
+            store.save_window(
+                (1000, 680),
+                Some(LayoutEdit {
+                    expected_revision: u128::from(u64::MAX),
+                    saved: super::super::topology::SavedLayout::default(),
+                }),
+            )?;
+            let repaired = store.load()?;
+            assert!(repaired.layout.revision > u128::from(u64::MAX));
+            assert!(!repaired.layout_damaged);
+            assert_eq!(repaired.projects.len(), 1);
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project_path);
+        result
+    }
+
+    #[test]
+    fn exhausted_revision_preserves_cas_for_valid_and_quarantined_layouts() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let other = Preferences::open_at(&config)?;
+            store.save_window((1000, 680), None)?;
+            let file = config.join(NAME);
+            let numeric: Value = serde_json::from_slice(&fs::read(&file)?)?;
+            assert_eq!(supported_version(&numeric, 3)?, 3);
+            for (revision, damaged, nodes) in [
+                (u64::MAX - 1, false, json!([{"project": null}])),
+                (u64::MAX - 1, true, json!("broken")),
+                (u64::MAX, false, json!([{"project": null}])),
+                (u64::MAX, true, json!("broken")),
+            ] {
+                fs::write(
+                    &file,
+                    serde_json::to_vec(&json!({
+                        "version": 3,
+                        "projects": [],
+                        "layout": {"revision": revision, "nodes": nodes},
+                    }))?,
+                )?;
+                let original = store.load()?;
+                let baseline = original.layout.revision;
+                assert_eq!(baseline, u128::from(revision));
+                assert_eq!(original.layout_damaged, damaged);
+
+                let before_geometry: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                other.save_window((1050, 680), None)?;
+                let geometry_only: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                assert_eq!(supported_version(&geometry_only, 3)?, 3);
+                if !damaged {
+                    assert_eq!(
+                        geometry_only["layout"]["nodes"],
+                        before_geometry["layout"]["nodes"]
+                    );
+                    assert_eq!(geometry_only["layout"]["revision"], revision);
+                } else {
+                    assert_eq!(geometry_only["layout"]["unavailable"], true);
+                    assert_eq!(geometry_only["layout"]["revision"], revision);
+                }
+                store.save_window(
+                    (1000, 680),
+                    Some(LayoutEdit {
+                        expected_revision: baseline,
+                        saved: super::super::topology::SavedLayout::default(),
+                    }),
+                )?;
+                let recovered = other.load()?;
+                assert!(!recovered.layout_damaged);
+                assert!(recovered.layout.revision > u128::from(u64::MAX));
+                let opaque: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                assert_eq!(supported_version(&opaque, 4)?, 4);
+                assert!(supported_version(&opaque, 3).is_err());
+                other.save_window((1000, 680), None)?;
+                let geometry_only: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                assert_eq!(geometry_only["layout"], opaque["layout"]);
+                assert!(supported_version(&geometry_only, 3).is_err());
+
+                for stale in [0, baseline] {
+                    assert!(other
+                        .save_window(
+                            (1100, 700),
+                            Some(LayoutEdit {
+                                expected_revision: stale,
+                                saved: super::super::topology::SavedLayout::default(),
+                            })
+                        )
+                        .is_err());
+                    assert_eq!(store.load()?.layout.revision, recovered.layout.revision);
+                }
+                other.save_window(
+                    (1100, 700),
+                    Some(LayoutEdit {
+                        expected_revision: recovered.layout.revision,
+                        saved: super::super::topology::SavedLayout::default(),
+                    }),
+                )?;
+                let next = store.load()?.layout.revision;
+                assert!(next > u128::from(u64::MAX));
+                assert_ne!(next, recovered.layout.revision);
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        result
+    }
+
+    #[test]
+    fn queued_replaced_identity_cannot_overwrite_a_newer_valid_record() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project = root.join("project");
+        let moved = root.join("retired");
+        fs::create_dir(&project)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let mut older = Registry::default();
+            older.register(&project, |_, _| Ok(()))?;
+            fs::rename(&project, &moved)?;
+            fs::create_dir(&project)?;
+            let mut newer = Registry::default();
+            newer.register(&project, |_, _| Ok(()))?;
+            let current = newer.get(0).unwrap();
+            store.save_project(current)?;
+            assert!(store.save_project(older.get(0).unwrap()).is_err());
+            let saved = store.load()?;
+            assert_eq!(saved.projects.len(), 1);
+            assert_eq!(
+                saved.projects[0].identity,
+                Some(current.persistent_identity()?)
+            );
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project);
+        let _ = fs::remove_dir(moved);
+        result
+    }
+
+    #[test]
+    fn legacy_projects_are_recoverable_without_weak_identity_restore() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let config = root.join("config");
+        let project = root.join("manual");
+        fs::create_dir(&project)?;
+        let result = (|| {
+            let store = Preferences::open_at(&config)?;
+            let mut legacy = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(config.join(LEGACY_NAME))?;
+            writeln!(
+                legacy,
+                "{}",
+                json!({"version": 1, "projects": [{"path": project, "device": 1, "inode": 1}]})
+            )?;
+            assert!(store.load()?.projects[0].identity.is_none());
+            let mut registry = Registry::default();
+            registry.register(&project, |_, _| Ok(()))?;
+            store.save_project(registry.get(0).unwrap())?;
+            let saved = store.load()?;
+            assert_eq!(saved.projects.len(), 1);
+            assert!(saved.projects[0].identity.is_some());
+            Ok(())
+        })();
+        let _ = fs::remove_file(config.join(NAME));
+        let _ = fs::remove_file(config.join(LEGACY_NAME));
+        let _ = fs::remove_dir(config);
+        let _ = fs::remove_dir(project);
+        result
+    }
+
+    #[test]
+    fn unavailable_ancestor_file_is_forgettable() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let parent = root.join("file");
+        File::create(&parent)?;
+        let stale = SavedProject {
+            path: parent.join("project"),
+            identity: Some((1, 1, 1, 0)),
+        };
+        assert!(stale_record(&stale));
+        fs::remove_file(parent)
+    }
+
+    #[test]
+    fn intermediate_symlink_loop_is_skipped_individually_and_forgettable() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let looped = root.join("loop");
+        symlink("loop", &looped)?;
+        let stale = SavedProject {
+            path: looped.join("project"),
+            identity: Some((1, 1, 1, 0)),
+        };
+        assert!(stale_record(&stale));
+        assert!(matches!(restore_outcome(stale), RestoreUpdate::Skipped(_)));
+        fs::remove_file(looped)
+    }
+
+    #[test]
+    fn shutdown_geometry_has_a_reserved_slot_after_all_pending_edits() -> io::Result<()> {
+        let mut writes = Writes::default();
+        for _ in 0..64 {
+            writes.submit(PreferenceEdit::Forget(1))?;
+        }
+        assert!(writes.submit(PreferenceEdit::Forget(1)).is_err());
+        writes.queue_window_for_shutdown(Some((1000, 680)), None);
+        for _ in 0..64 {
+            assert!(matches!(
+                writes.pending.pop_front(),
+                Some(PreferenceEdit::Forget(1))
+            ));
+        }
+        assert!(matches!(
+            writes.pending.pop_front(),
+            Some(PreferenceEdit::Window(Some((1000, 680)), None))
+        ));
+        assert!(writes.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_public_or_linked_preference_paths() -> io::Result<()> {
+        let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
+            &std::env::temp_dir().canonicalize()?,
+        )?;
+        let root = scratch.working_directory(false)?;
+        let real = root.join("real");
+        let link = root.join("link");
+        fs::create_dir(&real)?;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755))?;
+        symlink(&real, &link)?;
+        assert!(Preferences::open_at(&real).is_err());
+        assert!(Preferences::open_at(&link).is_err());
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700))?;
+        symlink("/dev/null", real.join(NAME))?;
+        assert!(Preferences::open_at(&real)?.load().is_err());
+        fs::remove_file(real.join(NAME))?;
+        fs::remove_file(link)?;
+        fs::remove_dir(real)
+    }
+}
+
+pub(in crate::dynamic_panes) enum RestoreUpdate {
+    Opened {
+        store: Preferences,
+        geometry: Option<(i32, i32)>,
+        appearance: SavedAppearance,
+        layout: LayoutRevision,
+        layout_damaged: bool,
+        checking: std::collections::HashSet<SavedIdentity>,
+    },
+    Project(Project),
+    Skipped(Option<SavedIdentity>),
+    Finished,
+    Unavailable(String),
+}
+
+pub(in crate::dynamic_panes) fn start_restore(
+) -> io::Result<std::sync::mpsc::Receiver<RestoreUpdate>> {
+    let (send, receive) = std::sync::mpsc::sync_channel(2);
+    std::thread::Builder::new()
+        .name("workspace-preferences".into())
+        .spawn(move || {
+            let publish = move |update| {
+                let sent = send.send(update).is_ok();
+                if sent {
+                    fltk::app::awake();
+                }
+                sent
+            };
+            let (store, saved) = match Preferences::open()
+                .and_then(|store| store.load().map(|saved| (store, saved)))
+            {
+                Ok(state) => state,
+                Err(error) => {
+                    publish(RestoreUpdate::Unavailable(error.to_string()));
+                    return;
+                }
+            };
+            let checking = saved
+                .projects
+                .iter()
+                .filter_map(|record| record.identity)
+                .collect();
+            if !publish(RestoreUpdate::Opened {
+                store,
+                geometry: saved.window,
+                appearance: saved.appearance,
+                layout: saved.layout,
+                layout_damaged: saved.layout_damaged,
+                checking,
+            }) {
+                return;
+            }
+            let records = std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::VecDeque::from(saved.projects),
+            ));
+            let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let restore = || {
+                let records = records.clone();
+                let stopped = stopped.clone();
+                let publish = publish.clone();
+                move || {
+                    while !stopped.load(std::sync::atomic::Ordering::Acquire) {
+                        let record = records.lock().unwrap().pop_front();
+                        let Some(record) = record else { break };
+                        if !publish(restore_outcome(record)) {
+                            stopped.store(true, std::sync::atomic::Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            };
+            let second = std::thread::Builder::new()
+                .name("workspace-project-restore".into())
+                .spawn(restore());
+            restore()();
+            if let Ok(worker) = second {
+                let _ = worker.join();
+            }
+            publish(RestoreUpdate::Finished);
+        })?;
+    Ok(receive)
+}
+
+fn restore_outcome(record: SavedProject) -> RestoreUpdate {
+    match record
+        .identity
+        .and_then(|identity| Project::restore(record.path, identity).ok())
+    {
+        Some(project) => RestoreUpdate::Project(project),
+        None => RestoreUpdate::Skipped(record.identity),
+    }
+}
+
+pub(in crate::dynamic_panes) enum PreferenceEdit {
+    Project(u64, Project),
+    Forget(u64),
+    PrepareForget(u64, PathBuf, SavedIdentity),
+    ForgetProject(u64, ForgetPermit, Option<LayoutEdit>),
+    Appearance(u64, AppearanceEdit),
+    Window(Option<(i32, i32)>, Option<LayoutEdit>),
+}
+
+pub(in crate::dynamic_panes) enum PreferenceResult {
+    Project(u64, PathBuf, io::Result<()>),
+    Forget(u64, io::Result<usize>),
+    PrepareForget(u64, io::Result<ForgetPermit>),
+    ForgetProject(u64, io::Result<ForgetResult>),
+    Appearance(u64, io::Result<()>),
+    Window(io::Result<()>),
+}
+
+fn suppress_committed_shutdown_layout(
+    edit: &mut Option<LayoutEdit>,
+    result: Option<&ForgetResult>,
+) {
+    if let Some(written) = result.and_then(|result| result.layout_written.as_ref()) {
+        if edit.as_ref() == Some(written) {
+            edit.take();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(in crate::dynamic_panes) struct Writes {
+    pending: std::collections::VecDeque<PreferenceEdit>,
+    worker: Option<(
+        std::sync::mpsc::SyncSender<PreferenceEdit>,
+        std::sync::mpsc::Receiver<PreferenceResult>,
+    )>,
+    unavailable: bool,
+}
+
+impl Writes {
+    pub(in crate::dynamic_panes) fn attach(&mut self, store: Preferences) -> io::Result<()> {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let (result, completed) = std::sync::mpsc::sync_channel(1);
+        struct WakeOnExit;
+        impl Drop for WakeOnExit {
+            fn drop(&mut self) {
+                fltk::app::awake();
+            }
+        }
+        std::thread::Builder::new()
+            .name("workspace-preference-writes".into())
+            .spawn(move || {
+                let _wake_on_exit = WakeOnExit;
+                // Close the results channel before the exit wake.
+                let result = result;
+                while let Ok(edit) = receive.recv() {
+                    let outcome = match edit {
+                        PreferenceEdit::Project(request, project) => {
+                            let outcome = store.save_project(&project);
+                            PreferenceResult::Project(request, project.path, outcome)
+                        }
+                        PreferenceEdit::Forget(request) => {
+                            PreferenceResult::Forget(request, store.forget_unavailable())
+                        }
+                        PreferenceEdit::PrepareForget(request, path, identity) => {
+                            PreferenceResult::PrepareForget(
+                                request,
+                                store.prepare_forget(path, identity),
+                            )
+                        }
+                        PreferenceEdit::ForgetProject(request, permit, edit) => {
+                            PreferenceResult::ForgetProject(
+                                request,
+                                store.forget_project(permit, edit),
+                            )
+                        }
+                        PreferenceEdit::Appearance(request, edit) => {
+                            PreferenceResult::Appearance(request, store.save_appearance(edit))
+                        }
+                        PreferenceEdit::Window(size, edit) => {
+                            PreferenceResult::Window(store.save_window(size, edit))
+                        }
+                    };
+                    if result.send(outcome).is_err() {
+                        break;
+                    }
+                    fltk::app::awake();
+                }
+            })?;
+        self.worker = Some((send, completed));
+        Ok(())
+    }
+
+    pub(in crate::dynamic_panes) fn unavailable(&mut self) {
+        self.unavailable = true;
+        self.pending.clear();
+    }
+
+    pub(in crate::dynamic_panes) fn is_unavailable(&self) -> bool {
+        self.unavailable
+    }
+
+    pub(in crate::dynamic_panes) fn submit(&mut self, edit: PreferenceEdit) -> io::Result<()> {
+        if self.unavailable {
+            return Err(io::Error::other("Workspace preferences are unavailable"));
+        }
+        if self.pending.len() >= 64 {
+            return Err(io::Error::other("Workspace preference queue is full"));
+        }
+        self.pending.push_back(edit);
+        Ok(())
+    }
+
+    pub(in crate::dynamic_panes) fn poll(&mut self) -> Vec<PreferenceResult> {
+        let mut outcomes = Vec::new();
+        if let Some((send, receive)) = &self.worker {
+            loop {
+                match receive.try_recv() {
+                    Ok(outcome) => outcomes.push(outcome),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.unavailable();
+                        return outcomes;
+                    }
+                }
+            }
+            while let Some(edit) = self.pending.pop_front() {
+                match send.try_send(edit) {
+                    Ok(()) => {}
+                    Err(std::sync::mpsc::TrySendError::Full(edit)) => {
+                        self.pending.push_front(edit);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TrySendError::Disconnected(edit)) => {
+                        self.unavailable();
+                        let result = io::Error::other("Workspace preference worker stopped");
+                        outcomes.push(match edit {
+                            PreferenceEdit::Project(request, project) => {
+                                PreferenceResult::Project(request, project.path, Err(result))
+                            }
+                            PreferenceEdit::Forget(request) => {
+                                PreferenceResult::Forget(request, Err(result))
+                            }
+                            PreferenceEdit::PrepareForget(request, _, _) => {
+                                PreferenceResult::PrepareForget(request, Err(result))
+                            }
+                            PreferenceEdit::ForgetProject(request, _, _) => {
+                                PreferenceResult::ForgetProject(request, Err(result))
+                            }
+                            PreferenceEdit::Appearance(request, _) => {
+                                PreferenceResult::Appearance(request, Err(result))
+                            }
+                            PreferenceEdit::Window(..) => PreferenceResult::Window(Err(result)),
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+        outcomes
+    }
+
+    fn queue_window_for_shutdown(&mut self, size: Option<(i32, i32)>, edit: Option<LayoutEdit>) {
+        // Reserve one final slot for geometry. Earlier project edits still drain
+        // in order even when the ordinary queue is at capacity.
+        self.pending.push_back(PreferenceEdit::Window(size, edit));
+    }
+
+    pub(in crate::dynamic_panes) fn finish(
+        &mut self,
+        size: Option<(i32, i32)>,
+        mut edit: Option<LayoutEdit>,
+        mut pending_forget: Option<u64>,
+        deadline: std::time::Instant,
+    ) {
+        if self.worker.is_none() {
+            if !self.pending.is_empty() {
+                eprintln!(
+                    "Workspace preferences did not open before shutdown; pending changes were not saved"
+                );
+            }
+            return;
+        }
+        let mut queued_window = false;
+        while std::time::Instant::now() < deadline {
+            if pending_forget.is_none() && !queued_window {
+                self.queue_window_for_shutdown(size, edit.take());
+                queued_window = true;
+            }
+            for outcome in self.poll() {
+                match outcome {
+                    PreferenceResult::Window(result) => {
+                        if let Err(error) = result {
+                            eprintln!("Could not save workspace window preferences: {error}");
+                        }
+                        return;
+                    }
+                    PreferenceResult::Project(_, _, Err(error)) => {
+                        eprintln!("Could not save project preferences: {error}")
+                    }
+                    PreferenceResult::Forget(_, Err(error)) => {
+                        eprintln!("Could not forget unavailable projects: {error}")
+                    }
+                    PreferenceResult::ForgetProject(request, result) => {
+                        if pending_forget == Some(request) {
+                            pending_forget = None;
+                            suppress_committed_shutdown_layout(&mut edit, result.as_ref().ok());
+                        }
+                        if let Err(error) = result {
+                            eprintln!("Could not forget the project: {error}");
+                        }
+                    }
+                    PreferenceResult::Appearance(_, Err(error)) => {
+                        eprintln!("Could not save workspace appearance: {error}")
+                    }
+                    _ => {}
+                }
+            }
+            if self.unavailable {
+                eprintln!("Workspace preference worker stopped before shutdown writes completed");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        eprintln!("Workspace preference writes did not finish before shutdown");
+    }
+}
