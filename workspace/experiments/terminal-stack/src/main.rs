@@ -44,6 +44,7 @@ mod terminal_geometry;
 mod terminal_input;
 #[cfg(all(test, target_os = "macos"))]
 mod terminal_job_cleanup_tests;
+mod terminal_links;
 mod terminal_mouse;
 mod terminal_palette;
 mod terminal_paste;
@@ -4974,7 +4975,7 @@ fn fixed_terminal_fixture(
                         fltk::enums::Cursor::Default
                     });
                 }
-                let action = pointer.route(&mut session.term, viewport, input, |term, position| {
+                let action = pointer.route(&mut session.term, viewport, input, |term, position, _| {
                     fixture_link_at(term, viewport, position, real_link_mode)
                 });
                 match action {

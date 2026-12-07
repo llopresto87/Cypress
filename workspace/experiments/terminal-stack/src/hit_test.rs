@@ -200,6 +200,61 @@ fn any_visible_candidate<T: EventListener>(
     false
 }
 
+/// A recognized reference as it sits on the grid: the grid line (negative in
+/// scrollback) and its half-open column range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkSpan {
+    pub line: i32,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Upper bound on spans kept per scan: a screenful of references, never more.
+pub const MAX_LINK_SPANS: usize = 512;
+
+/// Every visible token that `include` accepts, with its position. This is the
+/// click path's own row scan (`row_candidates`), so a span exists exactly where
+/// a click would open something: concealed cells, soft-wrapped row edges and
+/// wide-glyph boundaries are refused here as they are there. Rows are scanned
+/// in display order; the result is cut at `MAX_LINK_SPANS`.
+pub fn reference_spans<T: EventListener>(
+    term: &Term<T>,
+    include: impl Fn(&str) -> bool,
+) -> Vec<LinkSpan> {
+    let columns = term.columns();
+    let mut spans = Vec::new();
+    if columns > 500 || columns != term.columns() {
+        return spans;
+    }
+    let content = term.renderable_content();
+    let palette = &crate::terminal_palette::current();
+    let mut display = term.grid().display_iter().peekable();
+    let mut glyphs = Vec::with_capacity(columns);
+    'rows: while let Some(cell) = display.peek() {
+        let row = cell.point.line;
+        glyphs.clear();
+        while let Some(cell) = display.next_if(|cell| cell.point.line == row) {
+            if let Some(glyph) = glyph(&cell, columns, visible_cell(&cell, &content, palette)) {
+                glyphs.push(glyph);
+            }
+        }
+        let (hard_start, hard_end) = hard_edges(term, row);
+        for candidate in row_candidates(&glyphs, columns, hard_start, hard_end) {
+            if include(&candidate.text) {
+                if spans.len() == MAX_LINK_SPANS {
+                    break 'rows;
+                }
+                spans.push(LinkSpan {
+                    line: row.0,
+                    start: candidate.start,
+                    end: candidate.end,
+                });
+            }
+        }
+    }
+    spans
+}
+
 fn visible_cell(
     cell: &Indexed<&Cell>,
     content: &RenderableContent<'_>,
@@ -261,8 +316,28 @@ pub(crate) fn viewport_link_candidate<T: EventListener>(
     viewport: Viewport,
     position: CellPosition,
 ) -> Option<Candidate> {
+    viewport_link_candidate_with(term, viewport, position, false)
+}
+
+/// `explicit` is the deliberate link-activation gesture (Shift+click): it is
+/// honoured even while the program has mouse tracking on, where a plain click
+/// belongs to the program. Everything else about the candidate is unchanged.
+pub(crate) fn viewport_link_candidate_with<T: EventListener>(
+    term: &Term<T>,
+    viewport: Viewport,
+    position: CellPosition,
+    explicit: bool,
+) -> Option<Candidate> {
     if !viewport.fits_grid(term) {
         return None;
+    }
+    if explicit {
+        return candidate_at(
+            term,
+            position.point.line.0,
+            position.point.column.0,
+            term.columns(),
+        );
     }
     link_candidate_at(
         term,

@@ -8,7 +8,7 @@ use crate::{
 };
 use alacritty_terminal::{
     event::EventListener,
-    grid::Scroll,
+    grid::{Dimensions, Scroll},
     index::Point,
     term::{Term, TermMode},
 };
@@ -22,6 +22,10 @@ pub struct Pointer {
     gesture: Option<Gesture>,
     link: LinkPress,
     hover: Option<Point>,
+    /// The recognized reference under the pointer, for the hover highlight.
+    /// Display state only: it never feeds a click, which is decided again from
+    /// the grid at press and release.
+    link_hover: Option<crate::hit_test::LinkSpan>,
 }
 
 enum Gesture {
@@ -63,11 +67,18 @@ impl Pointer {
         self.gesture = None;
         self.link.cancel();
         self.hover = None;
+        self.link_hover = None;
     }
 
     pub fn leave(&mut self) {
         self.link.cancel();
         self.hover = None;
+        self.link_hover = None;
+    }
+
+    /// The reference to highlight under the pointer, if any.
+    pub fn link_hover(&self) -> Option<crate::hit_test::LinkSpan> {
+        self.link_hover
     }
 
     pub fn release_on_focus_loss<T>(&mut self, term: &Term<T>) -> Option<Vec<u8>> {
@@ -149,7 +160,11 @@ impl Pointer {
         term: &mut Term<T>,
         viewport: Viewport,
         input: Input,
-        identifier: impl Fn(&Term<T>, CellPosition) -> Option<String>,
+        // Returns the reference under a cell, if the caller's own acceptance
+        // allows it. The flag is true for the explicit activation gesture
+        // (Shift+click while the program has mouse tracking on), where the
+        // program's ownership of the plain click must not block the lookup.
+        identifier: impl Fn(&Term<T>, CellPosition, bool) -> Option<String>,
     ) -> Action {
         let mode = if input.local_only {
             TermMode::empty()
@@ -172,6 +187,14 @@ impl Pointer {
         let viewport_matches = input.matches_viewport(term);
         let plain_click =
             viewport_matches && input.single_click && input.modifiers == Modifiers::default();
+        // While a program owns the mouse, its plain click is the program's.
+        // A reference opens only on the deliberate gesture: Shift alone.
+        let shift_only = input.modifiers
+            == Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            };
+        let explicit_click = reporting && viewport_matches && input.single_click && shift_only;
         let report = |event, point| {
             terminal_mouse::encode(mode, point, event, input.modifiers)
                 .map_or(Action::None, Action::Report)
@@ -201,8 +224,9 @@ impl Pointer {
                     return Action::None;
                 }
                 let had_selection = term.renderable_content().selection.is_some();
-                let candidate = if !reporting && plain_click && !had_selection {
-                    identifier(term, position)
+                let candidate = if !had_selection && ((!reporting && plain_click) || explicit_click)
+                {
+                    identifier(term, position, explicit_click)
                 } else {
                     None
                 };
@@ -213,6 +237,7 @@ impl Pointer {
             }
             Event::Drag => {
                 self.link.cancel();
+                self.link_hover = None;
                 if !viewport_matches {
                     return Action::None;
                 }
@@ -260,11 +285,10 @@ impl Pointer {
                 };
                 match gesture {
                     Some(Gesture::Local) => {
-                        let candidate = if !reporting
-                            && plain_click
+                        let candidate = if ((!reporting && plain_click) || explicit_click)
                             && term.renderable_content().selection.is_none()
                         {
-                            position.and_then(|position| identifier(term, position))
+                            position.and_then(|position| identifier(term, position, explicit_click))
                         } else {
                             None
                         };
@@ -307,6 +331,30 @@ impl Pointer {
             }
             Event::Move if self.gesture.is_none() && viewport_matches => {
                 let point = position.map(|position| position.point);
+                // The hover highlight follows the pointer for a plain terminal,
+                // and for a program that owns the mouse only while Shift is
+                // held (the activation gesture). It is display state; the
+                // click is decided again at press and release.
+                self.link_hover =
+                    position
+                        .filter(|_| !reporting || shift_only)
+                        .and_then(|position| {
+                            identifier(term, position, reporting).and_then(|_| {
+                                crate::hit_test::candidate_at(
+                                    term,
+                                    position.point.line.0,
+                                    position.point.column.0,
+                                    term.columns(),
+                                )
+                                .map(|candidate| {
+                                    crate::hit_test::LinkSpan {
+                                        line: position.point.line.0,
+                                        start: candidate.start,
+                                        end: candidate.end,
+                                    }
+                                })
+                            })
+                        });
                 if point == self.hover {
                     return Action::None;
                 }
@@ -323,6 +371,7 @@ impl Pointer {
             Event::MouseWheel if self.gesture.is_none() && position.is_some() => {
                 self.link.cancel();
                 self.hover = None;
+                self.link_hover = None;
                 if reporting && !input.modifiers.shift {
                     if !viewport_matches {
                         return Action::None;
@@ -423,7 +472,7 @@ pub(crate) fn offscreen_viewport_fixture() {
     let stale_push = input(Event::Push, 12, historical);
     terminal_selection::scroll(&mut term, Scroll::Bottom);
     assert_eq!(
-        pointer.route(&mut term, viewport, stale_push, |_, _| None),
+        pointer.route(&mut term, viewport, stale_push, |_, _, _| None),
         Action::None
     );
     assert!(term.selection.is_none());
@@ -431,9 +480,12 @@ pub(crate) fn offscreen_viewport_fixture() {
     terminal_selection::scroll(&mut term, Scroll::Top);
     for (event, x) in [(Event::Push, 12), (Event::Drag, 95)] {
         assert_eq!(
-            pointer.route(&mut term, viewport, input(event, x, historical), |_, _| {
-                None
-            }),
+            pointer.route(
+                &mut term,
+                viewport,
+                input(event, x, historical),
+                |_, _, _| { None }
+            ),
             Action::Redraw
         );
     }
@@ -444,7 +496,7 @@ pub(crate) fn offscreen_viewport_fixture() {
             &mut term,
             viewport,
             input(Event::Drag, 135, historical),
-            |_, _| None
+            |_, _, _| None
         ),
         Action::None
     );
@@ -453,7 +505,7 @@ pub(crate) fn offscreen_viewport_fixture() {
             &mut term,
             viewport,
             input(Event::Released, 135, historical),
-            |_, _| None
+            |_, _, _| None
         ),
         Action::None
     );
@@ -468,19 +520,21 @@ pub(crate) fn offscreen_viewport_fixture() {
         &mut term,
         viewport,
         input(Event::Move, 12, historical),
-        |_, _| None,
+        |_, _, _| None,
     );
     let stale_wheel = pointer.route(
         &mut term,
         viewport,
         input(Event::MouseWheel, 12, historical),
-        |_, _| None,
+        |_, _, _| None,
     );
     assert_eq!(stale_hover, Action::None);
     assert_eq!(stale_wheel, Action::None);
 
     assert_eq!(
-        pointer.route(&mut term, viewport, input(Event::Push, 12, 0), |_, _| None),
+        pointer.route(&mut term, viewport, input(Event::Push, 12, 0), |_, _, _| {
+            None
+        }),
         Action::Report(b"\x1b[<0;1;1M".to_vec())
     );
     terminal_selection::scroll(&mut term, Scroll::Top);
@@ -489,7 +543,7 @@ pub(crate) fn offscreen_viewport_fixture() {
             &mut term,
             viewport,
             input(Event::Released, 95, 0),
-            |_, _| None
+            |_, _, _| None
         ),
         Action::Release(b"\x1b[<0;1;1m".to_vec())
     );
@@ -501,7 +555,7 @@ pub(crate) fn offscreen_viewport_fixture() {
             &mut term,
             viewport,
             input(Event::MouseWheel, 12, historical),
-            |_, _| None
+            |_, _, _| None
         ),
         Action::Redraw
     );
@@ -512,7 +566,7 @@ pub(crate) fn offscreen_viewport_fixture() {
             &mut term,
             viewport,
             input(Event::MouseWheel, 12, historical),
-            |_, _| None
+            |_, _, _| None
         ),
         Action::None
     );
@@ -549,10 +603,178 @@ mod tests {
 
     fn route<T: EventListener>(pointer: &mut Pointer, term: &mut Term<T>, input: Input) -> Action {
         let viewport = Viewport::new(100, 200, 720, 408, 9, 17);
-        pointer.route(term, viewport, input, |term, position| {
-            hit_test::link_candidate_at(term, position.point.line.0, position.point.column.0, 80)
-                .map(|candidate| candidate.text)
+        pointer.route(term, viewport, input, |term, position, explicit| {
+            let (line, column) = (position.point.line.0, position.point.column.0);
+            if explicit {
+                hit_test::candidate_at(term, line, column, 80)
+            } else {
+                hit_test::link_candidate_at(term, line, column, 80)
+            }
+            .map(|candidate| candidate.text)
         })
+    }
+
+    fn with_modifiers(mut input: Input, shift: bool) -> Input {
+        input.modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        input
+    }
+
+    // Row 0 ends with a hard break, so "ADR-034" at columns 1..8 is a complete
+    // token. The viewport puts column 1 at x 109 and row 0 at y 202.
+    fn screen_with_reference() -> (Term<VoidListener>, Pointer) {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b" ADR-034 \r\n$ ");
+        (term, Pointer::default())
+    }
+
+    #[test]
+    fn hover_marks_the_reference_under_a_plain_pointer() {
+        let (mut term, mut pointer) = screen_with_reference();
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Move, 109, 202),
+        );
+        let span = pointer.link_hover().expect("hover on ADR-034");
+        assert_eq!((span.line, span.start, span.end), (0, 1, 8));
+        // Off the token: the highlight goes away.
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Move, 300, 202),
+        );
+        assert!(pointer.link_hover().is_none());
+        // Leaving the pane clears it.
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Move, 109, 202),
+        );
+        assert!(pointer.link_hover().is_some());
+        pointer.leave();
+        assert!(pointer.link_hover().is_none());
+    }
+
+    #[test]
+    fn a_program_that_owns_the_mouse_shows_no_hover_without_shift() {
+        let (mut term, mut pointer) = screen_with_reference();
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1003h\x1b[?1006h");
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Move, 109, 202),
+        );
+        assert!(pointer.link_hover().is_none());
+        // Shift is the deliberate gesture: the reference is marked.
+        route(
+            &mut pointer,
+            &mut term,
+            with_modifiers(pointer_event(Event::Move, 109, 202), true),
+        );
+        assert!(pointer.link_hover().is_some());
+    }
+
+    #[test]
+    fn plain_click_belongs_to_the_program_and_shift_click_opens_the_reference() {
+        let (mut term, mut pointer) = screen_with_reference();
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1000h\x1b[?1006h");
+        // A plain press goes to the program as a mouse report, and its release
+        // opens nothing.
+        assert!(matches!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Push, 109, 202)
+            ),
+            Action::Report(_)
+        ));
+        assert!(!matches!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Released, 109, 202)
+            ),
+            Action::Open(_)
+        ));
+        // Shift+click is the explicit activation gesture.
+        route(
+            &mut pointer,
+            &mut term,
+            with_modifiers(pointer_event(Event::Push, 109, 202), true),
+        );
+        assert_eq!(
+            route(
+                &mut pointer,
+                &mut term,
+                with_modifiers(pointer_event(Event::Released, 109, 202), true)
+            ),
+            Action::Open("ADR-034".into())
+        );
+    }
+
+    #[test]
+    fn shift_click_with_other_modifiers_or_off_a_reference_opens_nothing() {
+        let (mut term, mut pointer) = screen_with_reference();
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1000h\x1b[?1006h");
+        let mut chord = with_modifiers(pointer_event(Event::Push, 109, 202), true);
+        chord.modifiers.control = true;
+        route(&mut pointer, &mut term, chord);
+        chord.event = Event::Released;
+        assert!(!matches!(
+            route(&mut pointer, &mut term, chord),
+            Action::Open(_)
+        ));
+        // Shift+click on plain text, not a reference.
+        route(
+            &mut pointer,
+            &mut term,
+            with_modifiers(pointer_event(Event::Push, 400, 202), true),
+        );
+        assert!(!matches!(
+            route(
+                &mut pointer,
+                &mut term,
+                with_modifiers(pointer_event(Event::Released, 400, 202), true)
+            ),
+            Action::Open(_)
+        ));
+    }
+
+    #[test]
+    fn dragging_to_select_clears_the_hover_and_never_opens() {
+        let (mut term, mut pointer) = screen_with_reference();
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Move, 109, 202),
+        );
+        assert!(pointer.link_hover().is_some());
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Push, 109, 202),
+        );
+        route(
+            &mut pointer,
+            &mut term,
+            pointer_event(Event::Drag, 160, 202),
+        );
+        assert!(pointer.link_hover().is_none());
+        assert!(!matches!(
+            route(
+                &mut pointer,
+                &mut term,
+                pointer_event(Event::Released, 160, 202)
+            ),
+            Action::Open(_)
+        ));
     }
 
     #[test]

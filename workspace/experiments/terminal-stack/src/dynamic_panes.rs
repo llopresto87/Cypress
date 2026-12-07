@@ -1258,6 +1258,12 @@ fn new_pane(
     let draw_project = project_label.clone();
     let attention = Rc::new(Cell::new(terminal_attention::Attention::default()));
     let draw_attention = attention.clone();
+    // Link affordance (see terminal_links.rs): the draw closure styles the
+    // references the click path would open; the pointer owns the hover state.
+    let pointer = Rc::new(RefCell::new(Pointer::default()));
+    let draw_pointer = pointer.clone();
+    let link_cache = Rc::new(RefCell::new(crate::terminal_links::LinkCache::default()));
+    let links_enabled = reader_actions.is_some();
     frame.draw(move |frame| {
         let bounds = Bounds::of(frame);
         let Bounds { x, y, w, h } = bounds;
@@ -1279,7 +1285,30 @@ fn new_pane(
             draw_focus.selected.get() == Some(id),
             input,
         );
-        render::grid(
+        // Same condition as the click path: only the console whose references
+        // a click would open is styled, and not while the program owns the
+        // mouse (its own display decides; Shift marks a reference on hover).
+        let links_active = links_enabled && draw_focus.reference_console.get() == Some(id);
+        let mouse_owned = session
+            .term
+            .mode()
+            .intersects(alacritty_terminal::term::TermMode::MOUSE_MODE);
+        let mut cache = link_cache.borrow_mut();
+        let spans: &[crate::hit_test::LinkSpan] = if links_active && !mouse_owned {
+            cache.spans(&session.term, session.terminal_revision, |token| {
+                if read_only_reader {
+                    reader::plant_reference(token)
+                } else {
+                    reader::fixture_reference(token)
+                }
+            })
+        } else {
+            &[]
+        };
+        let hover = links_active
+            .then(|| draw_pointer.try_borrow().ok().and_then(|p| p.link_hover()))
+            .flatten();
+        render::grid_with_links(
             &session.term,
             x + 6,
             y + 28,
@@ -1287,7 +1316,9 @@ fn new_pane(
             (h - 32).max(0),
             session.geometry.actual.text,
             input && session.cursor_blink.visible(),
+            &crate::terminal_links::Overlay { spans, hover },
         );
+        drop(cache);
         if let Some((console, revision, hit)) = draw_focus.find_hit.get() {
             if console == id && revision == session.terminal_revision {
                 let text = session.geometry.actual.text;
@@ -1301,7 +1332,6 @@ fn new_pane(
         }
     });
     let event_session = Rc::downgrade(&session);
-    let pointer = Rc::new(RefCell::new(Pointer::default()));
     let event_pointer = pointer.clone();
     let pointer_state = event_pointer.clone();
     let pointer_session = event_session.clone();
@@ -1316,7 +1346,12 @@ fn new_pane(
         let mut session = session.borrow_mut();
         let mut pointer = pointer_state.borrow_mut();
         if input.event == Event::Leave {
+            let was_over_link = pointer.link_hover().is_some();
             pointer.leave();
+            if was_over_link {
+                frame.redraw();
+                crate::terminal_links::set_hand_cursor(frame, false);
+            }
             return;
         }
         if !focus.accepts_pointer_replay(id)
@@ -1335,11 +1370,18 @@ fn new_pane(
         } else {
             input
         };
-        match pointer.route(&mut session.term, viewport, input, |term, position| {
-            reader_actions
-                .filter(|_| focus.reference_console.get() == Some(id))
-                .and_then(|_| {
-                    crate::hit_test::viewport_link_candidate(term, viewport, position)
+        let hover_before = pointer.link_hover();
+        let action = pointer.route(
+            &mut session.term,
+            viewport,
+            input,
+            |term, position, explicit| {
+                reader_actions
+                    .filter(|_| focus.reference_console.get() == Some(id))
+                    .and_then(|_| {
+                        crate::hit_test::viewport_link_candidate_with(
+                            term, viewport, position, explicit,
+                        )
                         .filter(|candidate| {
                             if read_only_reader {
                                 reader::plant_reference(&candidate.text)
@@ -1348,8 +1390,10 @@ fn new_pane(
                             }
                         })
                         .map(|candidate| candidate.text)
-                })
-        }) {
+                    })
+            },
+        );
+        match action {
             PointerAction::Report(bytes) => {
                 if session.write_mouse_report(&bytes).is_err() {
                     if input.event == Event::Push {
@@ -1380,6 +1424,13 @@ fn new_pane(
                 }
             }
             _ => {}
+        }
+        // The hover highlight and the pointing hand follow the reference under
+        // the pointer; redraw only when that changes.
+        let hover_after = pointer.link_hover();
+        if hover_after != hover_before {
+            frame.redraw();
+            crate::terminal_links::set_hand_cursor(frame, hover_after.is_some());
         }
     });
     let pointer_queue = Rc::new(PointerQueue::default());

@@ -2,6 +2,8 @@
 //! This is not a complete terminal renderer.
 use alacritty_terminal::{
     event::EventListener,
+    grid::Dimensions,
+    index::{Column, Line, Point},
     term::{
         cell::{Cell, Flags},
         color::Colors,
@@ -318,6 +320,26 @@ fn draw_underline(flags: Flags, origin: i32, x: i32, y: i32, width: i32) {
     }
 }
 
+/// A small box with an arrow leaving its top-right corner, the mark of a
+/// link that opens elsewhere. Drawn with lines inside one blank cell.
+fn draw_external_link_mark(x: i32, y: i32, cell_width: i32, cell_height: i32) {
+    let size = (cell_width - 2).clamp(5, 11).min(cell_height - 4);
+    let left = x + (cell_width - size) / 2;
+    let top = y + (cell_height - size) / 2;
+    let right = left + size - 1;
+    let bottom = top + size - 1;
+    let third = size / 3;
+    // The box, open at the top-right where the arrow leaves it.
+    draw::draw_line(left, top + third, left, bottom);
+    draw::draw_line(left, bottom, right - third, bottom);
+    draw::draw_line(right - third, bottom, right - third, top + third + 1);
+    draw::draw_line(left, top + third, left + third, top + third);
+    // The arrow: a diagonal and its two barbs.
+    draw::draw_line(left + third, bottom - third, right, top);
+    draw::draw_line(right, top, right - third, top);
+    draw::draw_line(right, top, right, top + third);
+}
+
 /// The grid is traversed without copying scrollback. Drawing each occupied
 /// cell is intentionally simple; it still needs measurement and optimization.
 pub fn grid<T: EventListener>(
@@ -328,6 +350,32 @@ pub fn grid<T: EventListener>(
     height: i32,
     text: crate::terminal_geometry::TextSize,
     selected: bool,
+) {
+    grid_with_links(
+        term,
+        x,
+        y,
+        width,
+        height,
+        text,
+        selected,
+        &crate::terminal_links::Overlay::NONE,
+    );
+}
+
+/// `grid` plus the link affordance for recognized references: bold, underline
+/// and the link colour on every span, and a filled highlight with a small
+/// external-link mark on the hovered one. The overlay changes only how the
+/// cells are painted; the grid, selection and copied text are untouched.
+pub fn grid_with_links<T: EventListener>(
+    term: &Term<T>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    text: crate::terminal_geometry::TextSize,
+    selected: bool,
+    links: &crate::terminal_links::Overlay<'_>,
 ) {
     let cell_width = text.cell_width();
     let cell_height = text.cell_height();
@@ -404,10 +452,29 @@ pub fn grid<T: EventListener>(
     if let Some(run) = run {
         paint_run(run);
     }
+    if let Some(hover) = links.hover {
+        // Behind the glyphs, under the block cursor (which is painted next).
+        let row = hover.line + content.display_offset as i32;
+        if row >= 0 {
+            let left = x + hover.start as i32 * cell_width;
+            let top = y + row * cell_height;
+            let fill = crate::terminal_links::highlight_fill(palette.background, palette.link);
+            draw::set_draw_color(Color::from_rgb(fill.0, fill.1, fill.2));
+            draw::draw_rounded_rectf(
+                left,
+                top + 1,
+                (hover.end - hover.start) as i32 * cell_width,
+                (cell_height - 2).max(1),
+                3,
+            );
+        }
+    }
     if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| block_cursor) {
         draw::set_draw_color(cursor_color);
         draw::draw_rectf(px, py, cursor_width, cell_height);
     }
+    let link_color = Color::from_rgb(palette.link.0, palette.link.1, palette.link.2);
+    let mut next_span = 0usize;
     let mut grapheme = String::new();
     let mut font = Font::Courier;
     for cell in content.display_iter {
@@ -445,6 +512,32 @@ pub fn grid<T: EventListener>(
             continue;
         }
         let on_block_cursor = block_cursor && cell.point == cursor.point;
+        // Spans arrive in display order, as the cells do: advance past those
+        // already behind this cell instead of searching.
+        while links.spans.get(next_span).is_some_and(|span| {
+            span.line < cell.point.line.0
+                || (span.line == cell.point.line.0 && span.end <= cell.point.column.0)
+        }) {
+            next_span += 1;
+        }
+        let linked = links.spans.get(next_span).is_some_and(|span| {
+            crate::terminal_links::covers(span, cell.point.line.0, cell.point.column.0)
+        });
+        if linked
+            && !in_selection
+            && !on_block_cursor
+            && !cell.flags.contains(Flags::INVERSE)
+            && cell.fg == TerminalColor::Named(NamedColor::Foreground)
+        {
+            // Only text in the program's default colour takes the link
+            // colour; a colour the program chose stays its own.
+            fg = link_color;
+        }
+        let flags = if linked {
+            cell.flags | Flags::BOLD
+        } else {
+            cell.flags
+        };
         if on_block_cursor {
             fg = block_cursor_text(cursor_color, fg, bg);
         }
@@ -467,7 +560,7 @@ pub fn grid<T: EventListener>(
             if let Some(extra) = cell.zerowidth() {
                 grapheme.extend(extra.iter());
             }
-            let next_font = cell_font(cell.flags);
+            let next_font = cell_font(flags);
             if next_font != font {
                 draw::set_font(next_font, text.points());
                 font = next_font;
@@ -488,6 +581,9 @@ pub fn grid<T: EventListener>(
                 }
             }
             draw_underline(cell.flags, x, px, py + cell_height - 2, glyph_width);
+        } else if linked {
+            // The affordance underline: a plain line in the glyph colour.
+            draw_underline(Flags::UNDERLINE, x, px, py + cell_height - 2, glyph_width);
         }
         if cell.flags.contains(Flags::STRIKEOUT) {
             draw::set_draw_color(fg);
@@ -496,6 +592,17 @@ pub fn grid<T: EventListener>(
     }
     if font != Font::Courier {
         draw::set_font(Font::Courier, text.points());
+    }
+    if let Some(hover) = links.hover {
+        let row = hover.line + content.display_offset as i32;
+        let blank_after = hover.end < term.columns()
+            && row >= 0
+            && term.grid()[Point::new(Line(hover.line), Column(hover.end))].c == ' ';
+        let left = x + hover.end as i32 * cell_width;
+        if blank_after && left + cell_width <= x + width {
+            draw::set_draw_color(link_color);
+            draw_external_link_mark(left, y + row * cell_height, cell_width, cell_height);
+        }
     }
     if let Some((px, py, cursor_width)) = cursor_rect.filter(|_| !block_cursor) {
         draw::set_draw_color(cursor_color);
@@ -624,6 +731,298 @@ pub(crate) fn offscreen_font_style_fixture() -> Result<(), Box<dyn std::error::E
     offscreen_background_runs_fixture()?;
     offscreen_background_canvas_fixture()?;
     offscreen_box_lines_fixture()?;
+    offscreen_link_affordance_fixture()?;
+    Ok(())
+}
+
+/// Recognized references are drawn bold, underlined and in the link colour; the
+/// hovered one gets a filled highlight and an external-link mark; nothing else
+/// on the screen changes by a single pixel, in either palette, and a selection
+/// still wins over the link colour.
+fn offscreen_link_affordance_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::terminal_links::{highlight_fill, Overlay};
+    use alacritty_terminal::index::Side;
+    use alacritty_terminal::selection::{Selection, SelectionType};
+    use fltk::prelude::ImageExt;
+
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let cw = text.cell_width() as usize;
+    let ch = text.cell_height() as usize;
+    let (columns, lines) = (24usize, 6usize);
+    let (width, height) = (columns * cw, lines * ch);
+    // The click path's rule for ADR and SPEC identifiers: a kind, a hyphen,
+    // and a name that starts with a letter or digit.
+    let accepts = |token: &str| {
+        token.split_once('-').is_some_and(|(kind, name)| {
+            (kind.eq_ignore_ascii_case("adr") || kind.eq_ignore_ascii_case("spec"))
+                && name
+                    .bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        })
+    };
+    let original = crate::terminal_palette::mode();
+    for mode in [
+        crate::terminal_palette::Mode::Dark,
+        crate::terminal_palette::Mode::Light,
+    ] {
+        crate::terminal_palette::set_mode(mode);
+        let palette = crate::terminal_palette::current();
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(columns, lines),
+            crate::EventSink::default(),
+        );
+        // Row 0 is the first terminal row, which never proves a hard start:
+        // the references live on later rows, as after any command.
+        crate::session_processor().advance(
+            &mut term,
+            b"$\r\n ADR-001 plain\r\n SPEC-0012 x ADR-\r\n xADR-001y\r\n$ ",
+        );
+        let spans = crate::hit_test::reference_spans(&term, accepts);
+        assert_eq!(
+            spans.len(),
+            2,
+            "{mode:?}: ADR-001 and SPEC-0012 only: {spans:?}"
+        );
+        let capture = |term: &Term<crate::EventSink>, links: &Overlay<'_>| {
+            let mut surface = draw::Offscreen::new(width as i32, height as i32)
+                .ok_or("Could not allocate offscreen link fixture")?;
+            surface.begin();
+            draw::set_draw_color(crate::theme::color(palette.background));
+            draw::draw_rectf(0, 0, width as i32, height as i32);
+            grid_with_links(term, 0, 0, width as i32, height as i32, text, false, links);
+            surface.end();
+            let image = draw::capture_offscreen(&mut surface, width as i32, height as i32)?;
+            Ok::<_, Box<dyn std::error::Error>>(image.to_rgb_data())
+        };
+        let plain = capture(&term, &Overlay::NONE)?;
+        let linked = capture(
+            &term,
+            &Overlay {
+                spans: &spans,
+                hover: None,
+            },
+        )?;
+        let hovered = capture(
+            &term,
+            &Overlay {
+                spans: &spans,
+                hover: Some(spans[0]),
+            },
+        )?;
+        let at = |pixels: &[u8], x: usize, y: usize| {
+            let start = 3 * (y * width + x);
+            [pixels[start], pixels[start + 1], pixels[start + 2]]
+        };
+        let in_span = |x: usize, y: usize| {
+            spans.iter().any(|span| {
+                let row = span.line as usize;
+                (span.start * cw..span.end * cw).contains(&x)
+                    && (row * ch..(row + 1) * ch).contains(&y)
+            })
+        };
+        // Everything outside a recognized span is identical, pixel for pixel.
+        let mut changed_inside = 0usize;
+        for y in 0..height {
+            for x in 0..width {
+                if plain[3 * (y * width + x)..3 * (y * width + x) + 3]
+                    != linked[3 * (y * width + x)..3 * (y * width + x) + 3]
+                {
+                    assert!(
+                        in_span(x, y),
+                        "{mode:?}: pixel ({x},{y}) changed outside a span"
+                    );
+                    changed_inside += 1;
+                }
+            }
+        }
+        assert!(
+            changed_inside > 0,
+            "{mode:?}: spans must change their own cells"
+        );
+        // The underline runs the full width of each span in the link colour.
+        let link = [palette.link.0, palette.link.1, palette.link.2];
+        for span in &spans {
+            let y = span.line as usize * ch + ch - 2;
+            assert!(
+                (span.start * cw..span.end * cw).all(|x| at(&linked, x, y) == link),
+                "{mode:?}: underline missing under {span:?}"
+            );
+        }
+        // Text that merely resembles a reference gets nothing (the test above
+        // proves the pixels outside spans are untouched; check the near miss).
+        assert!(
+            (0..width).all(|x| at(&linked, x, 3 * ch + ch - 2) == at(&plain, x, 3 * ch + ch - 2)),
+            "{mode:?}: xADR-001y was styled"
+        );
+        // Hover: the filled highlight appears behind the first span only, and
+        // the external-link mark in the blank cell after it.
+        let fill = highlight_fill(palette.background, palette.link);
+        let fill = [fill.0, fill.1, fill.2];
+        let first = spans[0];
+        // The rounded edge is antialiased, so judge the fill by the pixels
+        // inside the span: most of its area is the highlight colour.
+        let row = first.line as usize;
+        let area = (first.end - first.start) * cw * ch;
+        let count_fill = |pixels: &[u8]| {
+            (first.start * cw..first.end * cw)
+                .flat_map(|x| (row * ch..(row + 1) * ch).map(move |y| (x, y)))
+                .filter(|&(x, y)| at(pixels, x, y) == fill)
+                .count()
+        };
+        let (before, after) = (count_fill(&linked), count_fill(&hovered));
+        // Glyph ink and its antialiased halo take part of each cell.
+        // A couple of antialiased glyph pixels can land on the fill colour by
+        // chance without hover; they are noise next to the highlight itself.
+        assert!(
+            before * 50 < after && after * 5 > area,
+            "{mode:?}: highlight fill covers {after} of {area} pixels (was {before} without hover)"
+        );
+        for y in 0..height {
+            for x in 0..width {
+                let a = &linked[3 * (y * width + x)..3 * (y * width + x) + 3];
+                let b = &hovered[3 * (y * width + x)..3 * (y * width + x) + 3];
+                if a != b {
+                    let row = first.line as usize;
+                    let near = (first.start * cw..(first.end + 1) * cw).contains(&x)
+                        && (row * ch..(row + 1) * ch).contains(&y);
+                    assert!(
+                        near,
+                        "{mode:?}: hover changed pixel ({x},{y}) away from its span"
+                    );
+                }
+            }
+        }
+        let mark_cell = first.end * cw..(first.end + 1) * cw;
+        assert!(
+            mark_cell.clone().any(|x| {
+                (first.line as usize * ch..(first.line as usize + 1) * ch)
+                    .any(|y| at(&hovered, x, y) == link)
+            }),
+            "{mode:?}: external-link mark missing"
+        );
+        // A selection over the reference wins over the link colour.
+        let mut selected = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(columns, lines),
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(
+            &mut selected,
+            b"$\r\n ADR-001 plain\r\n SPEC-0012 x ADR-\r\n xADR-001y\r\n$ ",
+        );
+        let mut selection = Selection::new(
+            SelectionType::Simple,
+            Point::new(Line(1), Column(0)),
+            Side::Left,
+        );
+        selection.update(Point::new(Line(1), Column(9)), Side::Right);
+        selected.selection = Some(selection);
+        let under_selection = capture(
+            &selected,
+            &Overlay {
+                spans: &spans,
+                hover: None,
+            },
+        )?;
+        let selection_text = [
+            palette.selection_text.0,
+            palette.selection_text.1,
+            palette.selection_text.2,
+        ];
+        let y = ch + ch - 2;
+        assert!(
+            (spans[0].start * cw..spans[0].end * cw)
+                .all(|x| at(&under_selection, x, y) == selection_text),
+            "{mode:?}: selection must win over the link colour"
+        );
+        println!(
+            "Offscreen link affordance {mode:?}: {changed_inside} pixels changed inside {} spans, none outside",
+            spans.len()
+        );
+    }
+    crate::terminal_palette::set_mode(original);
+    offscreen_link_cost_fixture(accepts)?;
+    Ok(())
+}
+
+/// What the affordance costs on a full 200x50 screen with a reference on every
+/// row: one scan when the screen changes, a comparison when it does not, and the
+/// extra paint work. Printed, with only a loose bound asserted.
+fn offscreen_link_cost_fixture(
+    accepts: impl Fn(&str) -> bool + Copy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::{Duration, Instant};
+    let text = crate::terminal_geometry::TextSize::DEFAULT;
+    let (columns, lines) = (200usize, 50usize);
+    let (width, height) = (
+        (columns as i32) * text.cell_width(),
+        (lines as i32) * text.cell_height(),
+    );
+    let mut term = Term::new(
+        alacritty_terminal::term::Config::default(),
+        &crate::TermSize::new(columns, lines),
+        crate::EventSink::default(),
+    );
+    let mut screen = String::from("$\r\n");
+    for row in 0..lines - 3 {
+        screen.push_str(&format!(
+            " ADR-{row:03} some text SPEC-{row:04} and more words to fill the row xxxxxxxxxxxxxxxxxxxx\r\n"
+        ));
+    }
+    screen.push_str("$ ");
+    crate::session_processor().advance(&mut term, screen.as_bytes());
+    let median = |mut samples: Vec<Duration>| {
+        samples.sort();
+        samples[samples.len() / 2]
+    };
+    let scan = median(
+        (0..16)
+            .map(|_| {
+                let start = Instant::now();
+                std::hint::black_box(crate::hit_test::reference_spans(&term, accepts));
+                start.elapsed()
+            })
+            .collect(),
+    );
+    let mut cache = crate::terminal_links::LinkCache::default();
+    let count = cache.spans(&term, 1, accepts).len();
+    let cached = median(
+        (0..64)
+            .map(|_| {
+                let start = Instant::now();
+                std::hint::black_box(cache.spans(&term, 1, accepts).len());
+                start.elapsed()
+            })
+            .collect(),
+    );
+    let spans = crate::hit_test::reference_spans(&term, accepts);
+    let paint = |links: &crate::terminal_links::Overlay<'_>| -> Result<Duration, Box<dyn std::error::Error>> {
+        let mut surface = draw::Offscreen::new(width, height)
+            .ok_or("Could not allocate offscreen link cost fixture")?;
+        let mut samples = Vec::new();
+        for _ in 0..16 {
+            surface.begin();
+            let start = Instant::now();
+            grid_with_links(&term, 0, 0, width, height, text, false, links);
+            samples.push(start.elapsed());
+            surface.end();
+        }
+        Ok(median(samples))
+    };
+    let plain = paint(&crate::terminal_links::Overlay::NONE)?;
+    let linked = paint(&crate::terminal_links::Overlay {
+        spans: &spans,
+        hover: Some(spans[0]),
+    })?;
+    println!(
+        "Offscreen link affordance cost (200x50, {count} spans): scan {scan:?}, cached lookup {cached:?}, paint without {plain:?}, paint with {linked:?}"
+    );
+    // Loose bounds, not a benchmark: an unchanged screen must not rescan, and
+    // the affordance must not make a paint several times dearer.
+    assert!(cached * 20 < scan.max(Duration::from_micros(200)));
+    assert!(linked < plain * 4 + Duration::from_millis(5));
     Ok(())
 }
 
