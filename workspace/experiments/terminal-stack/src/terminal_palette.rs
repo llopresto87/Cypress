@@ -102,8 +102,8 @@ pub(crate) const LIGHT: TerminalPalette = TerminalPalette {
 /// SVG (#0e1519, #d7e3e1, #a1cdb1, #54686c, #85be9d, #dbb584, #90bdcf). The
 /// mockup shows no red, magenta or cyan, so those, the bright variants and
 /// the selection colour are this module's own choices in the same muted range.
-/// Not the default: adopting it changes every terminal pixel, so it waits for
-/// the interface theme to change in the same step.
+/// It is what "Match interface theme" draws under the dark interface; the
+/// "Dark" preset keeps the earlier colours for anyone who prefers them.
 pub(crate) const REFERENCE: TerminalPalette = TerminalPalette {
     foreground: (215, 227, 225),
     background: (14, 21, 25),
@@ -182,7 +182,8 @@ impl Mode {
     pub(crate) fn preset(self, interface: crate::theme::Theme) -> &'static TerminalPalette {
         match self {
             Self::MatchInterface => match interface {
-                crate::theme::Theme::Dark => &DARK,
+                // The dark interface's terminal is the reference's own colours.
+                crate::theme::Theme::Dark => &REFERENCE,
                 crate::theme::Theme::Light => &LIGHT,
             },
             Self::Dark => &DARK,
@@ -630,7 +631,7 @@ mod tests {
     #[test]
     fn match_interface_follows_the_interface_theme_and_the_others_do_not() {
         let none = Overrides::NONE;
-        assert_eq!(resolve(Mode::MatchInterface, Theme::Dark, &none), DARK);
+        assert_eq!(resolve(Mode::MatchInterface, Theme::Dark, &none), REFERENCE);
         assert_eq!(resolve(Mode::MatchInterface, Theme::Light, &none), LIGHT);
         for interface in [Theme::Dark, Theme::Light] {
             assert_eq!(resolve(Mode::Dark, interface, &none), DARK);

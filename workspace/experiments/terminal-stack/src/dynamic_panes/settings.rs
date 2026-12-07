@@ -102,6 +102,11 @@ impl Field {
     /// Preset chips: six common choices. The sixteen ANSI colours have none.
     fn chips(self) -> &'static [&'static str] {
         match self {
+            // The interface chips follow the active preset, so none of them is a
+            // choice the preset would refuse.
+            Field::Ui(Slot::Surface) if Theme::current() == Theme::Light => &CHIPS_SURFACE_LIGHT,
+            Field::Ui(Slot::Text) if Theme::current() == Theme::Light => &CHIPS_TEXT_LIGHT,
+            Field::Ui(Slot::Accent) if Theme::current() == Theme::Light => &CHIPS_ACCENT_LIGHT,
             Field::Ui(Slot::Surface) => &CHIPS_SURFACE,
             Field::Ui(Slot::Text) => &CHIPS_TEXT,
             Field::Ui(Slot::Accent) => &CHIPS_ACCENT,
@@ -146,13 +151,22 @@ const ANSI_NAMES: [&str; 16] = [
 ];
 
 const CHIPS_SURFACE: [&str; 6] = [
-    "#10171b", "#161a22", "#1a1614", "#0b1220", "#eef3f2", "#f5f1e8",
+    "#10171b", "#161a22", "#1a1614", "#0b1220", "#0e1519", "#141a1d",
 ];
 const CHIPS_TEXT: [&str; 6] = [
-    "#d7e3e1", "#e8e8e8", "#c9d1d9", "#f2f2f2", "#1f2b28", "#111111",
+    "#d7e3e1", "#e8e8e8", "#c9d1d9", "#f2f2f2", "#e1e7e3", "#cfd8dc",
 ];
 const CHIPS_ACCENT: [&str; 6] = [
     "#85be9d", "#7aa7e6", "#e0b36a", "#c79ae6", "#e08a9a", "#6bc7c0",
+];
+const CHIPS_SURFACE_LIGHT: [&str; 6] = [
+    "#eef3f2", "#f5f1e8", "#f7f9f7", "#edf0f2", "#f1efe9", "#fafafa",
+];
+const CHIPS_TEXT_LIGHT: [&str; 6] = [
+    "#1f2b28", "#111111", "#202a25", "#24292f", "#2b2b2b", "#1b2a33",
+];
+const CHIPS_ACCENT_LIGHT: [&str; 6] = [
+    "#2c5e40", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
 ];
 const CHIPS_FOREGROUND: [&str; 6] = [
     "#e1e7e3", "#d7e3e1", "#c9d1d9", "#f2f2f2", "#202a25", "#111111",
@@ -1294,7 +1308,8 @@ fn paint_choice_label(
         oy,
         12,
         false,
-        t.muted,
+        // The chosen row's fill is the accent: muted text drops under 4.5:1 there.
+        if selected { t.text } else { t.muted },
         Align::Left | Align::Inside,
     );
     if selected {
@@ -1510,8 +1525,10 @@ fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
 
 fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bool, strong: bool) {
     let t = tokens();
-    if hover && active {
-        fill_round(rect, ox, oy, 7, t.accent_fill, None);
+    // A segment that can be clicked answers the pointer whether or not it is the
+    // chosen one.
+    if hover {
+        fill_round(rect, ox, oy, 7, if active { t.accent_fill } else { t.row_selected }, None);
     }
     text(
         label,
@@ -1520,7 +1537,13 @@ fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bo
         oy,
         if strong { 14 } else { 13 },
         strong,
-        if active { t.text_strong } else { t.muted },
+        if active {
+            t.text_strong
+        } else if hover {
+            t.text
+        } else {
+            t.muted
+        },
         Align::Center | Align::Inside,
     );
 }
@@ -2293,7 +2316,9 @@ impl Settings {
     fn bounds(window: (i32, i32), top: i32) -> (Bounds, Bounds) {
         // Right aligned under the top bar, where the gear and theme buttons are.
         let anchor_x = window.0 - PANEL_W - MARGIN;
-        let panel = place_panel(window, anchor_x, top + 4, (PANEL_W, PANEL_H), MARGIN);
+        // The panel ends above the status bar, which it must not cover.
+        let above_status = (window.0, window.1 - super::status_bar::STATUS_BAR_HEIGHT);
+        let panel = place_panel(above_status, anchor_x, top + 4, (PANEL_W, PANEL_H), MARGIN);
         let area = Bounds {
             x: 0,
             y: top,

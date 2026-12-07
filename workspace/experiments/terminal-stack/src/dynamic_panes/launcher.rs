@@ -1767,7 +1767,9 @@ impl Launcher {
 
     /// Window-coordinate bounds of the panel and of the area it covers.
     fn bounds(window: (i32, i32), top: i32, anchor_x: i32) -> (Bounds, Bounds) {
-        let panel = place_panel(window, anchor_x, top + 4, (PANEL_W, PANEL_H), MARGIN);
+        // The panel ends above the status bar, which it must not cover.
+        let above_status = (window.0, window.1 - super::status_bar::STATUS_BAR_HEIGHT);
+        let panel = place_panel(above_status, anchor_x, top + 4, (PANEL_W, PANEL_H), MARGIN);
         let area = Bounds {
             x: 0,
             y: top,
