@@ -41,7 +41,9 @@ was created and this is not a completed canonize or release.
   reader without a second interaction or seed modification.
 - Product code is `workspace/experiments/terminal-stack/` (Rust, FLTK
   1.5.23, Alacritty terminal 0.25.1, portable-pty 0.9.0); the Iced root
-  workspace is a separate fixture. The app is experimental macOS arm64 only.
+  workspace is a separate fixture. The app is experimental and OS-agnostic by design; the pinned build/package flow
+  and nearly all recorded verification are macOS arm64, and Linux x86_64 is now
+  checked (see "OS-agnostic correction" below).
   Registered projects, independent PTYs, recursive panes, contextual
   inspection, bounded source reading/search and authored projections are
   implemented; read the guide and this record for exact behavior and limits.
@@ -2828,3 +2830,111 @@ anchors and eight architecture documents with 839 anchors in Quick; Casa had
 four API documents with 83 anchors and 64 architecture documents with 1,564
 anchors. No catalogs or documents were incomplete. First/last anchors were
 version-checked for each document; no plant files changed or code ran.
+
+### OS-agnostic correction — 2026-12-07
+
+The owner stated on 2026-12-07 that the project must be OS agnostic; earlier
+entries that call it "macOS arm64 only" recorded where evidence was gathered,
+not the product's scope, and are superseded on that point.
+
+Resumed on Linux x86_64 (Arch, Rust 1.100.1, system CMake). `cargo check` and
+`cargo test --locked` passed after fetching the locked crates: 359 passed, 27
+ignored. Running the ignored PTY tests found three portability defects:
+
+- `SHELL_SCRATCH_BASE` was the macOS-only `/private/tmp`; it is now `/tmp`
+  elsewhere. Six ignored tests that failed on it now pass.
+- `shared_shutdown_reaps_two_children_and_leaves_the_other_pty_live` sampled a
+  status label while time-bounded exit-output collection was still showing; it
+  now waits for that to settle. Three repeated runs passed.
+- `scoped_lookup_against_explicit_plants` stays opt-in; it needs the
+  `CYPRESS_READONLY_PLANT_*` variables, which were not set.
+
+`workspace/scripts/dev.sh` now hands off on non-macOS hosts to the new
+`scripts/dev-system.sh` (system toolchain, no sandbox, offline by default).
+`bootstrap` and `package` remain macOS-only. Remaining parity gaps, recorded in
+DEVELOPMENT.md "Platform support": no live project filesystem watcher, no
+AccessKit adapter and no window-active detection outside macOS; no Linux
+launched-window check, portable package, or CI job. The full seed gate
+`bash tests/run.sh` has still not been run.
+
+### Drop-in requirement — 2026-12-07
+
+The owner stated on 2026-12-07 that the workspace is a drop-in tenant: someone on
+Linux, Windows or macOS should be able to `git clone` the project and run the
+binary as it is, installing no dependencies. This supersedes "the helper builds
+from source with a local toolchain" as the user path; `dev.sh` remains the
+contributor path. Consequences, none yet implemented or verified:
+
+- A ready-to-run binary per target (Linux x86_64 and arm64, Windows x86_64,
+  macOS arm64 and x86_64) must be present in the clone or fetched by a
+  checksum-pinned launcher, without Rust, CMake or a compiler on the user's host.
+- Each binary must link FLTK and its C/C++ code statically (the `fltk-bundled`
+  or equivalent static route, with pinned archives rather than a `latest`
+  download) and depend only on libraries every desktop of that OS ships. Linux
+  X11/Wayland libraries are the open question: list the actual `ldd` closure
+  and decide between static linking and runtime loading.
+- Binaries in git history are heavy and unreviewable; the choice between
+  committed binaries, a per-release artifact fetched by a small launcher, and
+  Git LFS is an owner decision still to be put.
+- The current CI builds macOS only; per-OS build, `ldd`/`otool`/`dumpbin`
+  dependency check, and a clean-host run belong in the release path.
+- Windows has no check at all: the PTY, process-group cleanup and Unix-socket
+  startup code are Unix-oriented and likely need ConPTY work.
+
+The owner decided on 2026-12-07 that the per-OS binaries are committed to the
+repository. Measured on Linux x86_64: the plain release build
+(`dev.sh --component workspace build-release`, 13.0 MB) links 40 shared
+libraries including pango, cairo, harfbuzz, fontconfig, glib and libsystemd,
+so it is not a drop-in binary. A drop-in Linux build needs FLTK configured
+without Pango/Cairo and a library closure limited to what every X11 or Wayland
+desktop ships (libc, libm, libgcc_s, X11 and its xcb dependencies), built
+against an old glibc for compatibility. Whether the terminal's font quality
+survives that change is unmeasured.
+
+### Linux drop-in build — 2026-12-07
+
+The owner decided on 2026-12-07 that the Linux floor is Ubuntu 24.04 and
+Debian 12 on x86_64 and aarch64 (a Raspberry Pi 4 included), with Wayland
+expected and X11 as the fallback, and that Pango and Cairo are a reasonable
+expectation on a desktop, with an AppImage as the fallback if they are not.
+
+Implemented: `workspace/scripts/linux-build.sh` builds inside a Debian 12
+container with Rust 1.100.1 and CMake 4.1.3 pinned by SHA-256 (Debian 12 ships
+CMake 3.25; FLTK needs 3.28). The `fltk` crate takes its `use-wayland` feature
+on Linux, which builds both backends; X11 stays unless `CFLTK_WAYLAND_ONLY=1`.
+
+Measured, x86_64 only: the 13.2 MB binary needs at most glibc 2.34 and 16
+shared libraries (wayland-client and -cursor, xkbcommon, dbus-1, X11 and three
+extensions, pango, pangocairo, cairo, gobject, libgcc_s, libm, libc), down from
+40; none were missing on this Arch host, and `--help` runs. Not verified: a
+launched window under Wayland or X11, Debian 12 or Ubuntu 24.04 execution,
+aarch64 (needs an arm64 runner; emulation is absent here), the AppImage
+fallback, and committing the binary. Wayland and EGL libraries are now hard
+links, so an X11-only system still needs them installed; the AppImage covers
+that case.
+
+Defect found: `--self-check` fails on Linux with "terminal input saturation was
+not reported within its bound": its fixture expects a stalled raw-mode PTY to
+reject writes within a bounded count, and Linux PTY buffering did not. Not
+yet investigated.
+
+### Linux self-check, CI jobs and committed binary — 2026-12-07
+
+The `--self-check` input-saturation failure was the fixture, not the product:
+its 132-write bound was calibrated to macOS, where the kernel PTY buffer
+absorbs about one chunk; Linux absorbs about 14 KB (measured with a raw-mode
+child that never reads), so the last write fit. The bound now allows 16 more
+chunks; `--self-check` passed three consecutive runs and the unit suite passed
+359 with 27 ignored.
+
+`workspace-native.yml` now builds Linux x86_64 and aarch64 in the Debian 12
+image on native runners (enforcing the glibc 2.36 floor and running the
+tests), keeps the macOS arm64 job, and adds a non-gating Windows `cargo check`
+job to measure the port (about 120 Unix-specific call sites). None of these
+jobs has run; they were validated only as YAML. macOS Intel has no job.
+
+`workspace/bin/linux-x86_64/` holds the stripped 9.6 MB binary and its
+SHA-256, and `workspace/cypress-workspace` (`.cmd` on Windows) is the launcher
+that verifies the checksum and runs the binary for the current OS and CPU.
+Verified here: the launcher runs `--help` on Arch. Not verified: a window, any
+Debian 12 or Ubuntu 24.04 host, the other platforms' binaries, signing.

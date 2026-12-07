@@ -1,7 +1,29 @@
 # CYPRESS Workspace
 
-The optional native application, `cypress-workspace`, is an experimental
-Apple Silicon macOS build.
+The optional native application, `cypress-workspace`, is an experimental,
+OS-agnostic build. The pinned, sandboxed build and package flow is checked on
+Apple Silicon macOS; other hosts (Linux checked) build with their system
+toolchain through the same `dev.sh` entry point. Platform parity gaps are
+listed in [DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
+## Run it (no installation)
+
+After `git clone`, run the committed binary for your machine:
+
+```sh
+workspace/cypress-workspace            # Linux and macOS
+workspace\cypress-workspace.cmd        # Windows
+```
+
+The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded
+SHA-256, and runs it. Committed today: Linux x86_64 (Debian 12 / Ubuntu 24.04
+or newer, Wayland first with X11 fallback; needs the desktop's own pango, cairo,
+wayland-client, xkbcommon and X11 libraries). Not yet committed: Linux aarch64,
+macOS and Windows; the launcher says so when its binary is missing. The binary
+is unsigned and not notarized. Build from source with the contributor path
+below.
+
+## Build from source
+
 From the repository root, use `workspace/scripts/dev.sh` with the local
 toolchain and CMake paths described in [DEVELOPMENT.md](DEVELOPMENT.md).
 Choose the `run` action with no application arguments to open the registered

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Drop-in launcher: runs the committed binary for this OS and CPU, verifying
+# its recorded SHA-256 first. Nothing needs to be installed or built.
+set -eu
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+case "$(uname -s)" in
+    Linux) os=linux ;; Darwin) os=macos ;;
+    *) echo "Unsupported OS $(uname -s); on Windows use cypress-workspace.cmd." >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+    x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;;
+    *) echo "Unsupported CPU $(uname -m)." >&2; exit 1 ;;
+esac
+bin="$dir/bin/$os-$arch"
+[ -x "$bin/cypress-workspace" ] || {
+    echo "No committed binary for $os-$arch in $bin." >&2
+    echo "See workspace/DEVELOPMENT.md to build one." >&2
+    exit 1
+}
+if command -v sha256sum >/dev/null 2>&1; then check="sha256sum -c"
+elif command -v shasum >/dev/null 2>&1; then check="shasum -a 256 -c"
+else check=; fi
+if [ -n "$check" ]; then
+    (cd "$bin" && $check cypress-workspace.sha256 >/dev/null 2>&1) || {
+        echo "Checksum mismatch for $bin/cypress-workspace; refusing to run it." >&2
+        exit 1
+    }
+fi
+exec "$bin/cypress-workspace" "$@"

@@ -1,11 +1,49 @@
 # Developing CYPRESS Workspace
 
-The optional native application is `cypress-workspace` and uses FLTK.
+The optional native application is `cypress-workspace` and uses FLTK. It is
+OS-agnostic by design; see [Platform support](#platform-support).
 The separate Iced fixture supports interface development. Both are
 experimental local builds. Ordinary CYPRESS installation and seed checks
 do not require Rust or the workspace.
 
-## What the helper does
+## Platform support
+
+`workspace/scripts/dev.sh` is the one entry point. On macOS it runs the pinned,
+sandboxed flow described below. On any other host it hands off to
+`scripts/dev-system.sh`, which uses `cargo`, `rustc`, `cmake`, `make` and a
+C++ compiler from `PATH`, builds offline unless `--online` is given, and does
+not sandbox the build. `bootstrap` and `package` exist only in the macOS flow.
+
+```sh
+workspace/scripts/dev.sh doctor
+workspace/scripts/dev.sh --online check   # first run fetches locked crates
+workspace/scripts/dev.sh test
+workspace/scripts/dev.sh run
+```
+
+Checked on Linux x86_64 (Arch, Rust 1.100.1): `check` and `test` pass; the
+opt-in PTY tests (`cargo test -- --ignored`) pass except
+`scoped_lookup_against_explicit_plants`, which needs the
+`CYPRESS_READONLY_PLANT_*` variables. Not yet checked on Linux: a launched
+window, packaging, Windows.
+
+Known parity gaps outside macOS, none of them a design limit:
+
+- The selected project's live filesystem watcher (`project_sync.rs`) exists
+  only for macOS, so plant surfaces do not refresh on change elsewhere.
+- The AccessKit adapter is attached on macOS only; accessibility is deferred.
+- Window-active detection (attention notices) is macOS only.
+- Committed binaries: only `bin/linux-x86_64/`. `scripts/linux-build.sh
+  --publish` builds one in a Debian 12 container (glibc 2.34 measured, 2.36
+  enforced; Wayland first, X11 fallback) and records its SHA-256. The
+  `workspace-native.yml` jobs build Linux aarch64 and (macOS arm64) the same
+  way on native runners; their artifacts are downloaded and committed by hand,
+  because CI never pushes. Windows is a port, tracked by a non-gating
+  `cargo check` job. macOS Intel has no job.
+- Binaries are not bit-reproducible, unsigned and not notarized; the SHA-256
+  next to each binary detects corruption, not a hostile commit.
+
+## What the helper does (macOS)
 
 On native Apple Silicon macOS, `workspace/scripts/dev.sh bootstrap`
 provisions the pinned Rust/Cargo **1.100.1** toolchain and CMake **4.1.3**

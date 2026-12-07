@@ -169,7 +169,12 @@ const OUTPUT_CHUNKS_PER_RECEIVE: usize = 16;
 const PASTE_RETRY_NOTICE: &str =
     "Paste was not queued. Retry the paste or press Ctrl+C before submitting the line.";
 
+// A fixed system scratch root, never the caller's TMPDIR (which may point into
+// a registered plant). /tmp is a symlink to /private/tmp on macOS.
+#[cfg(target_os = "macos")]
 const SHELL_SCRATCH_BASE: &str = "/private/tmp";
+#[cfg(not(target_os = "macos"))]
+const SHELL_SCRATCH_BASE: &str = "/tmp";
 
 struct ClipboardPaste<T> {
     // FLTK may dispatch several native events before the outer loop resumes.
@@ -2201,6 +2206,13 @@ mod writer_tests {
                 Instant::now() < deadline,
                 "independent child exit did not arrive"
             );
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Final-output collection is time-bounded; sample the label only after
+        // it settles, so the comparison does not depend on host timing.
+        while survivor.status_label().contains(COLLECTING_EXIT_OUTPUT) {
+            assert!(Instant::now() < deadline, "exit output collection did not settle");
+            survivor.receive();
             thread::sleep(Duration::from_millis(5));
         }
         let exit_label = survivor.status_label();
@@ -4259,7 +4271,10 @@ fn self_check() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let block = vec![b'x'; MAX_INPUT_BYTES];
     let mut rejected = false;
-    for _ in 0..(MAX_INPUT_CHUNKS * 2 + 4) {
+    // The kernel's PTY buffer absorbs a host-dependent amount before the
+    // writer blocks (about one chunk on macOS, several on Linux), so the bound
+    // allows 64 KiB of it on top of the channel and the pending queue.
+    for _ in 0..(MAX_INPUT_CHUNKS * 2 + 4 + 16) {
         if stalled.write(&block).is_err() {
             rejected = true;
             break;

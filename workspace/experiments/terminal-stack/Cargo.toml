@@ -19,6 +19,10 @@ flate2 = { version = "=1.1.11", optional = true }
 png = { version = "=0.17.16", optional = true }
 pulldown-cmark = { version = "=0.13.6", default-features = false, optional = true }
 
+# Wayland first at runtime, X11 as the fallback: the feature builds both backends.
+[target.'cfg(target_os = "linux")'.dependencies]
+fltk = { version = "=1.5.23", features = ["use-wayland"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos = "=0.22.2"
 objc2 = "=0.5.3"

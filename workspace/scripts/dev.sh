@@ -16,6 +16,9 @@ original_ar_set=${AR+x}; original_ar=${AR-}
 original_sdkroot_set=${SDKROOT+x}; original_sdkroot=${SDKROOT-}
 
 workspace_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+# The pinned, sandboxed flow below is macOS-specific; other hosts use the
+# portable entry point with the system toolchain.
+[ "$(uname -s)" = Darwin ] || exec /bin/sh "$workspace_dir/scripts/dev-system.sh" "$@"
 toolchain_dir=
 cmake_dir=
 component=workspace
@@ -42,9 +45,10 @@ run               Launch the selected workspace or fixture; arguments after -- g
 build-release     Build the selected workspace or fixture in release mode.
 package           Build and archive CYPRESS Workspace offline in a fresh local slot.
 
-Supported by this script: macOS on Apple Silicon only. The workspace builds are
-experimental. Native builds use the macOS sandbox to confine build writes
-to local Cargo, target and temporary directories. See workspace/DEVELOPMENT.md.
+On macOS this is the pinned flow (Apple Silicon checked); native builds use the
+macOS sandbox to confine build writes. On any other host the script hands off to
+scripts/dev-system.sh, which uses the system toolchain. The builds are
+experimental. See workspace/DEVELOPMENT.md.
 HELP
 }
 

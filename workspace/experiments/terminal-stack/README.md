@@ -4,7 +4,9 @@ The workspace has an independent `0.1.0-alpha.1` version. Run
 `cypress-workspace --version` to display it. This alpha designation does not
 indicate that the initial-release acceptance checks are complete.
 
-`cypress-workspace` is the optional native application for Apple Silicon macOS.
+`cypress-workspace` is the optional, OS-agnostic native application. Most
+verification recorded below was made on Apple Silicon macOS; see
+[Platform support](../../DEVELOPMENT.md#platform-support) for what is checked elsewhere.
 The no-argument entrypoint opens the registered workspace. The terminal trial
 and self-check modes below require explicit flags.
 

@@ -12,6 +12,56 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build in Debian 12, enforce the glibc 2.36 floor, record the checksum
+        run: workspace/scripts/linux-build.sh --online --publish
+
+      - name: Run the workspace's tests on this architecture
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -e CARGO_TARGET_DIR=/tmp/t \
+            cypress-workspace-build-${{ matrix.arch }} \
+            cargo test --locked --manifest-path /src/workspace/experiments/terminal-stack/Cargo.toml
+
+      - name: Keep the binary and its checksum for committing
+        if: ${{ inputs.retain_artifact && github.event.repository.visibility == 'private' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cypress-workspace-linux-${{ matrix.arch }}
+          path: workspace/bin/linux-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  windows-port-check:
+    # The code is Unix-oriented (PTY startup, process cleanup, descriptors).
+    # This job reports how far the port is; it does not gate and ships nothing.
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the native workspace compiles
+        run: cargo check --locked --manifest-path workspace/experiments/terminal-stack/Cargo.toml
+
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 30
