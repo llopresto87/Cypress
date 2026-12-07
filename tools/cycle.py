@@ -116,12 +116,14 @@ ENGINES = (HERE / "grill-lint.py",
            HERE.parent / "templates" / "knowledge-graph" / "grill-lint.py")
 
 
-def grill_lint(rel=str):
+def grill_lint(rel=str, engines=None):
     """(the first engine that carries plan_graph and pack, the older engine it
-    passed over or None). SPEC-0011 CYCLE_DRIVER_FALLS_BACK_TO_THE_TEMPLATE_ENGINE."""
+    passed over or None). SPEC-0011 CYCLE_DRIVER_FALLS_BACK_TO_THE_TEMPLATE_ENGINE.
+    `engines` replaces the nearest-first list: cycle-export.py passes only the
+    seed's own template, never a copy that sits in the plant it reads."""
     sys.dont_write_bytecode = True      # the report writes nothing, not even a bytecode cache
     older = None
-    for path in ENGINES:
+    for path in (ENGINES if engines is None else engines):
         if path.is_file():
             spec = importlib.util.spec_from_file_location("cypress_grill_lint", path)
             mod = importlib.util.module_from_spec(spec)
@@ -285,8 +287,13 @@ class Cycle:
 
     # ---- inputs --------------------------------------------------------------
     def _read_plan(self):
+        self._parse_plan(self.plan.read_text(encoding="utf-8", errors="replace"))
+
+    def _parse_plan(self, raw: str):
+        """The plan's decisions from its text; no file is touched (cycle-export.py
+        feeds it text it read through the plant-root confinement)."""
         gl = self.gl
-        text = gl.strip_comments(self.plan.read_text(encoding="utf-8", errors="replace"))
+        text = gl.strip_comments(raw)
         self.plan_sections = gl.sections(text)
         self.design_floor = design_floor(gl, self.plan_sections)
         sheets = SHEET_RE.findall(gl.mask_fences(self.plan_sections.get(0, "")))
@@ -324,6 +331,13 @@ class Cycle:
         return int(n)
 
     def _read_record(self):
+        self._blank_record()
+        if not self.record_path.is_file():
+            return
+        shown = self.rel(self.record_path)
+        self._parse_record(read_utf8(self.record_path, shown), shown)
+
+    def _blank_record(self):
         self.red: dict[int, dict[str, str]] = {}
         self.tests: dict[int, set[str]] = {}
         self.wrong: dict[int, str] = {}
@@ -333,11 +347,11 @@ class Cycle:
         self.expected: set[str] = set()
         self.not_run: set[str] = set()
         self.fails: set[tuple[int, str]] = set()
-        if not self.record_path.is_file():
-            return
-        shown = self.rel(self.record_path)
+
+    def _parse_record(self, text: str, shown: str):
+        """The batch record's lines from its text (state initialised by _read_record)."""
         extra: list[tuple[str, int, str, str]] = []
-        for i, raw in enumerate(read_utf8(self.record_path, shown).splitlines(), 1):
+        for i, raw in enumerate(text.splitlines(), 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -421,7 +435,10 @@ class Cycle:
         self.spawns: list[dict] = []
         if not log.is_file():
             return
-        for i, raw in enumerate(read_utf8(log, self.rel(log)).splitlines(), 1):
+        self._parse_spawns(read_utf8(log, self.rel(log)), self.rel(log))
+
+    def _parse_spawns(self, text: str, shown: str):
+        for i, raw in enumerate(text.splitlines(), 1):
             if not raw.strip():
                 continue
             try:
@@ -429,7 +446,7 @@ class Cycle:
             except ValueError:
                 row = None
             if not isinstance(row, dict):
-                raise Refusal(f"{self.rel(log)}:{i}: not a JSON object")
+                raise Refusal(f"{shown}:{i}: not a JSON object")
             self.spawns.append(row)
 
     def _read_questions(self):
@@ -439,15 +456,19 @@ class Cycle:
             return
         files = sorted(qdir.glob("batch-*.md"),
                        key=lambda p: (int(m.group(1)) if (m := re.search(r"(\d+)", p.stem)) else 0, p.name))
-        for path in files:
-            text = path.read_text(encoding="utf-8", errors="replace")
+        self._parse_questions([(p.name, p.read_text(encoding="utf-8", errors="replace")) for p in files])
+
+    def _parse_questions(self, files: list[tuple[str, str]]):
+        """Question entries from (file name, text) pairs already in batch order."""
+        self.entries = []
+        for name, text in files:
             ruled = set(re.findall(r"^###\s+R(\d+\.\d+)\b", text, re.M))
             for m in re.finditer(r"^##\s+Q(\d+\.\d+)\b.*?$(.*?)(?=^##\s|\Z)", text, re.M | re.S):
                 body = dict((k.lower(), v.strip()) for k, v in
                             re.findall(r"^-\s*(where|work held|proposed reading):(.*)$", m.group(2), re.M | re.I))
                 self.entries.append({
                     "id": "Q" + m.group(1), "key": tuple(int(x) for x in m.group(1).split(".")),
-                    "file": f"questions/{path.name}", "ruled": m.group(1) in ruled,
+                    "file": f"questions/{name}", "ruled": m.group(1) in ruled,
                     "provisional": body.get("proposed reading", "").lower().startswith("provisional"),
                     "text": f"{body.get('where', '')} {body.get('work held', '')}"})
 
@@ -600,28 +621,41 @@ class Cycle:
         holds = self.review_holds(n)
         return "reopen causal decision: " + ", ".join(holds) if holds else ""
 
+    def question_state(self):
+        """(the unruled question entries, those that hold work, those that touch no
+        increment), from the question files and the plan alone."""
+        unruled = sorted((e for e in self.entries if not e["ruled"]), key=lambda e: (e["file"], e["key"]))
+        holding = [e for e in unruled if not e["provisional"]]
+        return unruled, holding, [e for e in holding if not any(self.touches(e, n) for n in self.order)]
+
+    def ruling_hold(self, n: int, holding: list) -> str:
+        """The hold condition of `delegation.waves` 1-3 that holds increment n, or ""
+        (from the plan, the batch record and the question files alone: no git, no
+        file read). The cycle report and cycle-export.py both read it here."""
+        why = []
+        for e in holding:
+            c = self.touches(e, n)
+            if c == 1:
+                why.append((1, f"condition 1: unruled {e['id']} in {e['file']} touches it"))
+            elif c == 2:
+                path = next(p for p in sorted(self.red[n]) if p in e["text"])
+                why.append((2, f"condition 2: unruled {e['id']} in {e['file']} questions its test {path}"))
+        if n in self.wrong:
+            why.append((2, f"condition 2: its RED failed for the wrong reason: {self.wrong[n]}"))
+        for fn, tid in sorted(self.fails):
+            if fn == n:
+                why.append((3, f"condition 3: tip failure {tid} attributed to it"))
+        return min(why, key=lambda w: w[0])[1] if why else ""
+
     def state(self):
         nums = sorted(self.order, key=self.order.get)
         recorded = self.recorded()
-        unruled = sorted((e for e in self.entries if not e["ruled"]), key=lambda e: (e["file"], e["key"]))
-        holding = [e for e in unruled if not e["provisional"]]
+        unruled, holding, unattributed = self.question_state()
         held: dict[int, str] = {}
         for n in nums:
-            why = []
-            for e in holding:
-                c = self.touches(e, n)
-                if c == 1:
-                    why.append((1, f"condition 1: unruled {e['id']} in {e['file']} touches it"))
-                elif c == 2:
-                    path = next(p for p in sorted(self.red[n]) if p in e["text"])
-                    why.append((2, f"condition 2: unruled {e['id']} in {e['file']} questions its test {path}"))
-            if n in self.wrong:
-                why.append((2, f"condition 2: its RED failed for the wrong reason: {self.wrong[n]}"))
-            for fn, tid in sorted(self.fails):
-                if fn == n:
-                    why.append((3, f"condition 3: tip failure {tid} attributed to it"))
+            why = self.ruling_hold(n, holding)
             if why:
-                held[n] = min(why, key=lambda w: w[0])[1]
+                held[n] = why
             elif n not in self.committed or (self.governed(n) and self.review_holds(n)):
                 design = self.design_hold(n)
                 via = next((d for d in self.deps[n] if d in held), None)
@@ -630,7 +664,6 @@ class Cycle:
                 elif via is not None:
                     prefix = "design readiness: " if held[via].startswith("design readiness:") else ""
                     held[n] = prefix + f"with increment {via}, which it depends on"
-        unattributed = [e for e in holding if not any(self.touches(e, n) for n in nums)]
 
         flight: dict[int, str] = {}
         for row in self.spawns:

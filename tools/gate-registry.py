@@ -166,6 +166,14 @@ GATES: dict[str, tuple[str, str, str, str]] = {
         "and writes the batch record only through its two subcommands",
         TEMP, "representation",
         "runs on a hand-written plan in a fresh install with synthetic commits, not a real round's history"),
+    "test-cycle-export.sh": (
+        "the data-only cycle export agrees with the cycle report on every status they share, lists each "
+        "git-derived status as unavailable instead of approximating it, reads only under the plant root "
+        "without following a link, imports no plant code, stays within its size and read limits, and "
+        "writes nothing",
+        TEMP, "representation",
+        "runs on the hand-written cycle fixture in a fresh install, not a real round's plan, record or "
+        "ledger-form increment files"),
     "test-worth-check.sh": (
         "SPEC-0009 worth check: the placed worth-check.py flags each fixture read-back test in "
         "Python, TypeScript and JavaScript and spares the logic, regression and security "

@@ -45,6 +45,7 @@ which is the installed *application* knowledge graph. ADR bodies use
 | [0035](adr-0035-evidence-authorizes-a-change.md) | evidence authorizes a change and the default is no new test; test-first where a test is owed; amends ADR-0034 in part | accepted | 2026-11-30 | owner instruction of 2026-11-30 | all |
 | [0036](adr-0036-interface-quality-is-required-completeness.md) | interface quality is required completeness; design latitude bounds scope, not visual quality | accepted | 2026-12-03 | owner instruction of 2026-12-03 | all |
 | [0037](adr-0037-execution-economy-without-weaker-assurance.md) | execution economy without weaker assurance | accepted | 2026-12-04 | owner brief of 2026-12-04 | all |
+| [0038](adr-0038-the-workspace-reads-the-cycle-through-a-data-only-export.md) | the workspace reads the cycle through a data-only export | accepted | 2026-12-07 | owner decision of 2026-12-07 | all |
 
 ADRs **0001–0003** were decided inline in the plan-of-record
 [`../plans/agent-routing-and-delegation.md`](../plans/agent-routing-and-delegation.md)
