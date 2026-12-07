@@ -276,6 +276,8 @@ pub(super) struct Layout {
     pub(super) new_console: Option<Rect>,
     pub(super) caption: Option<Rect>,
     pub(super) search: Option<Rect>,
+    /// The Settings row (expanded) or gear tile (rail) at the very bottom.
+    pub(super) settings: Option<Rect>,
     pub(super) grip: Option<Rect>,
 }
 
@@ -324,8 +326,8 @@ fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
     // The owner removed the sidebar's own New console button (the toolbar and, later,
     // the Projects launcher create consoles), so the plant root takes the bottom
     // of the sidebar. `button_y` is the anchor the root block is measured from.
-    let button_y = h - 28;
-    // Plant root sits at the bottom when the rows still fit with it.
+    let button_y = h - 70;
+    // Plant root sits above the Settings row when the rows still fit with it.
     let mut show_root = true;
     let mut pitch = ROW_PITCH;
     let mut viewport_h;
@@ -378,6 +380,7 @@ fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         new_console: None,
         caption: None,
         search: None,
+        settings: Some(Rect::new(8, h - 42, w - 16, 34)),
         grip: Some(Rect::new(w - GRIP, 0, GRIP, h)),
     }
 }
@@ -391,8 +394,9 @@ fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
     };
     let tile = (w - 28).min(RAIL_TILE);
     let x = (w - tile) / 2;
-    let search_y = h - 52;
+    let settings_y = h - 52;
     let plus_y = h - 100;
+    let search_y = plus_y;
     let mut pitch = RAIL_PITCH;
     let mut viewport_h = plus_y - 8 - top_rows;
     if viewport_h < count * pitch {
@@ -428,6 +432,7 @@ fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         new_console: None,
         caption: None,
         search: Some(Rect::new(x, search_y, tile, tile)),
+        settings: Some(Rect::new(x, settings_y, tile, tile)),
         grip: None,
     }
 }
@@ -448,6 +453,9 @@ impl Layout {
         if self.search.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Hit::Search);
         }
+        if self.settings.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::Settings);
+        }
         if self.viewport.contains(x, y) {
             return self
                 .rows
@@ -463,6 +471,7 @@ impl Layout {
             Hit::Toggle => self.toggle,
             Hit::NewConsole => self.new_console,
             Hit::Search => self.search,
+            Hit::Settings => self.settings,
             Hit::Grip => self.grip,
             Hit::Destination(destination) => self
                 .rows
@@ -479,6 +488,7 @@ enum Hit {
     Destination(Destination),
     NewConsole,
     Search,
+    Settings,
     Grip,
 }
 
@@ -488,6 +498,8 @@ pub(super) enum Click {
     Destination(Destination),
     NewConsole,
     Search,
+    /// The Settings row or gear.
+    Settings,
     /// The collapsed state or the width changed.
     Layout,
     /// A drag ended or a collapse toggled: persist the layout.
@@ -516,6 +528,9 @@ pub(super) struct State {
     pub(super) browser_open: bool,
     /// A plant is selected: destinations and New console are available.
     pub(super) enabled: bool,
+    /// The Settings panel exists (a registered workspace) and is open.
+    pub(super) settings_enabled: bool,
+    pub(super) settings_open: bool,
     pub(super) scroll: i32,
     hover: Option<Hit>,
     pressed: Option<Hit>,
@@ -536,6 +551,8 @@ impl Default for State {
             active: Destination::Overview,
             browser_open: false,
             enabled: false,
+            settings_enabled: false,
+            settings_open: false,
             scroll: 0,
             hover: None,
             pressed: None,
@@ -700,6 +717,7 @@ fn current_layout(widget: &Widget, state: &State) -> Layout {
 fn enabled(hit: Hit, state: &State) -> bool {
     match hit {
         Hit::Destination(_) | Hit::NewConsole | Hit::Search => state.enabled,
+        Hit::Settings => state.settings_enabled,
         Hit::Toggle | Hit::Grip => true,
     }
 }
@@ -711,6 +729,7 @@ fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
         Hit::Destination(destination) => destination.tooltip(),
         Hit::NewConsole => c"New console in the selected plant",
         Hit::Search => c"Search in active plant",
+        Hit::Settings => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
         Hit::Grip => c"Drag to resize the sidebar",
     }
 }
@@ -879,6 +898,7 @@ fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, hit: Hit
         Hit::Destination(destination) => (links.borrow_mut().activate)(Click::Destination(destination)),
         Hit::NewConsole => (links.borrow_mut().activate)(Click::NewConsole),
         Hit::Search => (links.borrow_mut().activate)(Click::Search),
+        Hit::Settings => (links.borrow_mut().activate)(Click::Settings),
         Hit::Grip => {}
     }
 }
@@ -1011,6 +1031,9 @@ fn paint(widget: &Widget, state: &State) {
             if live { t.muted } else { t.faint },
         );
     }
+    if let Some(settings) = layout.settings.filter(|_| state.settings_enabled) {
+        paint_settings(x0, y0, settings, state, layout.rail);
+    }
     // A visible handle while hovering or dragging the right edge.
     if let Some(grip) = layout.grip {
         if state.hover == Some(Hit::Grip) || state.dragging {
@@ -1019,6 +1042,52 @@ fn paint(widget: &Widget, state: &State) {
         }
     }
     draw::pop_clip();
+}
+
+/// The Settings row at the bottom of the expanded sidebar (a divider, the gear and
+/// the word) or the gear tile on the rail. Active while the panel is open, shown
+/// by a fill and a bold label, not by colour alone.
+fn paint_settings(x0: i32, y0: i32, rect: Rect, state: &State, rail: bool) {
+    let t = tokens();
+    let hovered = state.hover == Some(Hit::Settings);
+    let active = state.settings_open;
+    let (x, y) = (x0 + rect.x, y0 + rect.y);
+    if !rail {
+        draw::set_draw_color(colour(t.border));
+        draw::draw_line(x + 4, y - 6, x + rect.w - 4, y - 6);
+    }
+    if active {
+        draw::set_draw_color(colour(t.accent_fill));
+        draw::draw_rounded_rectf(x, y, rect.w, rect.h, 6);
+        draw::set_draw_color(colour(t.accent_border));
+        draw::draw_rounded_rect(x, y, rect.w, rect.h, 6);
+    } else if hovered {
+        draw::set_draw_color(colour(t.pane_header));
+        draw::draw_rounded_rectf(x, y, rect.w, rect.h, 6);
+    }
+    let ink = if active { t.link } else { t.muted };
+    if rail {
+        icons::draw_in(Icon::Gear, x, y, rect.w, rect.h, 20, ink);
+    } else {
+        icons::draw_in(Icon::Gear, x + 8, y, 24, rect.h, 18, ink);
+        draw::set_draw_color(colour(if active { t.text_strong } else { t.text }));
+        draw::set_font(
+            if active {
+                theme::fonts::chrome_bold_font()
+            } else {
+                theme::fonts::chrome_font()
+            },
+            14,
+        );
+        draw::draw_text2(
+            "Settings",
+            x + 40,
+            y,
+            rect.w - 48,
+            rect.h,
+            Align::Left | Align::Inside,
+        );
+    }
 }
 
 pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, rail: bool) {
@@ -1308,6 +1377,7 @@ mod tests {
             ("root_label", layout.root_label),
             ("root_path", layout.root_path),
             ("caption", layout.caption),
+            ("settings", layout.settings),
         ] {
             if let Some(rect) = rect {
                 rects.push((name.into(), rect));
@@ -1422,6 +1492,25 @@ mod tests {
         assert_eq!(rail.hit(64 - 2, 400), None);
         let (x, y) = centre(rail.search.unwrap());
         assert_eq!(rail.hit(x, y), Some(Hit::Search));
+        // The Settings row (expanded) and the gear tile (rail) sit at the very
+        // bottom, answer their own clicks, and clear the plant root above them.
+        let (x, y) = centre(layout.settings.unwrap());
+        assert_eq!(layout.hit(x, y), Some(Hit::Settings));
+        let (x, y) = centre(rail.settings.unwrap());
+        assert_eq!(rail.hit(x, y), Some(Hit::Settings));
+        let root = layout.root_path.unwrap();
+        assert!(root.bottom() <= layout.settings.unwrap().y);
+        assert!(rail.settings.unwrap().y > rail.search.unwrap().bottom());
+    }
+
+    #[test]
+    fn the_settings_row_is_inert_until_the_panel_exists() {
+        let mut state = State::default();
+        assert!(!enabled(Hit::Settings, &state));
+        state.settings_enabled = true;
+        assert!(enabled(Hit::Settings, &state));
+        // It never depends on a plant being selected.
+        assert!(!state.enabled);
     }
 
     #[test]

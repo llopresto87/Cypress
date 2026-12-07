@@ -3114,6 +3114,7 @@ pub(crate) fn run(
                     };
                     send.send(Action::Inspector(stamp, None, event));
                 }
+                sidebar::Click::Settings => send.send(Action::OpenSettings),
                 sidebar::Click::Search => {
                     if let Some(stamp) = stamp() {
                         send.send(Action::Inspector(
@@ -4275,7 +4276,13 @@ pub(crate) fn run(
                     clear_console_input(&focus, &mut panes);
                     let (field, edit) = match action {
                         AppearanceAction::Focus => {
-                            let _ = theme_toggle.take_focus();
+                            // Ctrl+Shift+F10 used to focus the footer's theme button.
+                            // Theme, text size and scrollback live in Settings now, so
+                            // the same shortcut opens that panel (the footer buttons
+                            // remain as hidden holders and cannot take focus).
+                            if settings_panel.as_ref().is_some_and(|panel| !panel.is_open()) {
+                                send.send(Action::OpenSettings);
+                            }
                             continue;
                         }
                         AppearanceAction::ToggleTheme | AppearanceAction::SetTheme(_) => {
@@ -6161,7 +6168,13 @@ pub(crate) fn run(
             let view = inspector
                 .as_ref()
                 .map(|inspector| inspector.sidebar_view(window_width));
+            let has_settings = settings_panel.is_some();
+            let settings_open = settings_panel
+                .as_ref()
+                .is_some_and(settings::Settings::is_open);
             sidebar.set(|state| {
+                state.settings_enabled = has_settings;
+                state.settings_open = settings_open;
                 state.sync_window(window_width);
                 if let Some(view) = &view {
                     state.project = view.project;

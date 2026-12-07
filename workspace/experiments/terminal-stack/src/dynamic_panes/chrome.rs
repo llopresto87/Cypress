@@ -251,7 +251,7 @@ pub(super) fn build_footer(
         (
             &mut theme_toggle,
             96,
-            "Switch between Dark and Light themes (Ctrl+Shift+F10 focuses this control)",
+            "Switch between Dark and Light themes (Ctrl+Shift+F10 opens Settings)",
             AppearanceAction::ToggleTheme,
         ),
         (
