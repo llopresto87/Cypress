@@ -249,12 +249,10 @@ impl Tokens {
         out.header = step(preset.header);
         out.sidebar = step(preset.sidebar);
         out.pane_header = step(preset.pane_header);
-        out.status_bar = step(preset.status_bar);
         out.input = step(preset.input);
         out.popover = step(preset.popover);
         out.popover_shadow = step(preset.popover_shadow);
         out.terminal_surface = step(preset.terminal_surface);
-        out.icon_tile = step(preset.icon_tile);
         out.border = step(preset.border);
         out.border_input = step(preset.border_input);
         out.popover_border = step(preset.popover_border);
@@ -281,6 +279,23 @@ impl Tokens {
             accent,
             preset.accent_bright,
             preset.accent_border,
+        );
+        // The status bar and the icon tile are the interface's green-tinted surfaces:
+        // they follow the accent as well as the surface, so a new accent does not
+        // leave them green.
+        out.status_bar = blend(
+            out.window,
+            preset.window,
+            accent,
+            preset.accent_bright,
+            preset.status_bar,
+        );
+        out.icon_tile = blend(
+            out.window,
+            preset.window,
+            accent,
+            preset.accent_bright,
+            preset.icon_tile,
         );
         out.pane_header_active = blend(
             out.pane_header,

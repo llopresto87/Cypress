@@ -2027,6 +2027,14 @@ fn new_pane(
     }
 }
 
+/// Where a stopped pane's "Start console" button sits, centred in the lower part
+/// of the card: (x, y, width, height) in window coordinates.
+fn stopped_start_button(bounds: &Bounds) -> (i32, i32, i32, i32) {
+    let (w, h) = (150.min(bounds.w - 24).max(0), 34);
+    let y = bounds.y + VIEWPORT_TOP + (bounds.h - VIEWPORT_TOP) / 2 + 12;
+    (bounds.x + (bounds.w - w) / 2, y, w, h)
+}
+
 fn stopped_pane(
     id: ConsoleId,
     project: Option<ProjectId>,
@@ -2052,6 +2060,10 @@ fn stopped_pane(
         hover: header_hover,
         pressed: header_pressed,
     };
+    // The "Start console" action drawn under the status text, so a stopped pane
+    // offers its way back without opening the "more" menu.
+    let start_hover = Rc::new(Cell::new(false));
+    let draw_start_hover = start_hover.clone();
     frame.draw(move |frame| {
         let bounds = Bounds::of(frame);
         let selected = draw_focus.selected.get() == Some(id);
@@ -2076,14 +2088,28 @@ fn stopped_pane(
         let inset = 12;
         draw::set_draw_color(theme::Role::Muted.color());
         draw::set_font(theme::UI_FONT, 13);
+        let (button_x, button_y, button_w, button_h) = stopped_start_button(&bounds);
         draw::draw_text2(
             status,
             bounds.x + inset,
             bounds.y + VIEWPORT_TOP - 2,
             (bounds.w - 2 * inset).max(0),
-            (bounds.h - VIEWPORT_TOP).max(0),
-            Align::Inside | Align::Center | Align::Wrap | Align::Clip,
+            (button_y - (bounds.y + VIEWPORT_TOP) - 6).max(0),
+            Align::Inside | Align::Center | Align::Bottom | Align::Wrap | Align::Clip,
         );
+        if status.contains("unavailable") {
+            // The folder is gone: starting is not offered (Relocate is in Projects).
+            return;
+        }
+        let t = theme::tokens();
+        let hot = draw_start_hover.get();
+        draw::set_draw_color(theme::color(if hot { t.pane_header_active } else { t.pane_header }));
+        draw::draw_rounded_rectf(button_x, button_y, button_w, button_h, 6);
+        draw::set_draw_color(theme::color(t.border_input));
+        draw::draw_rounded_rect(button_x, button_y, button_w, button_h, 6);
+        draw::set_font(theme::UI_FONT, 13);
+        draw::set_draw_color(theme::color(if hot { t.text_strong } else { t.text }));
+        draw::draw_text2("Start console", button_x, button_y, button_w, button_h, Align::Center);
     });
     frame.handle(move |frame, event| {
         if let Some(handled) = pane_menu::header_event(
@@ -2097,6 +2123,29 @@ fn stopped_pane(
             pane_actions,
         ) {
             return handled;
+        }
+        if matches!(event, Event::Enter | Event::Move | Event::Leave | Event::Push) {
+            let (bx, by, bw, bh) = stopped_start_button(&Bounds::of(frame));
+            let (px, py) = (app::event_x(), app::event_y());
+            let inside = event != Event::Leave
+                && !frame.label().contains("unavailable")
+                && px >= bx
+                && px < bx + bw
+                && py >= by
+                && py < by + bh;
+            if start_hover.replace(inside) != inside {
+                frame.redraw();
+            }
+            if inside && event == Event::Push {
+                let _ = focus_pane(frame, id, &focus, false);
+                if focus.observe_window() {
+                    pane_actions.send(Action::StartExisting(FocusStamp {
+                        console: id,
+                        ownership_epoch: focus.ownership.epoch(),
+                    }));
+                }
+                return true;
+            }
         }
         match event {
         Event::Push => {
