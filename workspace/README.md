@@ -2,9 +2,11 @@
 
 The optional native application, `cypress-workspace`, is an experimental,
 OS-agnostic build. The pinned, sandboxed build and package flow is checked on
-Apple Silicon macOS; other hosts (Linux checked) build with their system
-toolchain through the same `dev.sh` entry point. Platform parity gaps are
+Apple Silicon macOS; other hosts build with their system toolchain through the
+same `dev.sh` entry point (Linux checked), and the Windows binary is cross-built
+in a container. Platform parity gaps are
 listed in [DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
+
 ## Run it (no installation)
 
 After `git clone`, run the committed binary for your machine:
@@ -15,11 +17,16 @@ workspace\cypress-workspace.cmd        # Windows
 ```
 
 The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded
-SHA-256, and runs it. Committed today: Linux x86_64, Linux aarch64 (Raspberry Pi 4 class), macOS Apple Silicon and macOS Intel (Debian 12 / Ubuntu 24.04
-or newer, Wayland first with X11 fallback; needs the desktop's own pango, cairo,
-wayland-client, xkbcommon and X11 libraries). The launcher says so when a platform's binary is missing. Windows x86_64 is committed too: a MinGW-w64 build that links only Windows system DLLs, started, ConPTY self-checked and unit-tested on a Windows runner (not yet used interactively on Windows). The binary
-is unsigned and not notarized. Build from source with the contributor path
-below.
+SHA-256, and runs it; it says so when a platform's binary is missing. Committed
+today: Linux x86_64 and aarch64 (Raspberry Pi 4 class), macOS Apple Silicon and
+Intel, and Windows x86_64. The Linux binaries need Debian 12 or Ubuntu 24.04 or
+newer with the desktop's own pango, cairo, wayland-client, xkbcommon and X11
+libraries; they use Wayland and fall back to X11. The Windows binary is a
+MinGW-w64 build that links only Windows system DLLs. The committed binaries were
+built before the latest source changes and are refreshed from CI builds. No
+window has yet been launched from a committed binary, and the Windows build has
+not been used interactively. The binaries are unsigned and not notarized. Build
+from source with the contributor path below.
 
 ### Third-party notices
 
@@ -37,7 +44,7 @@ with `python3 -I workspace/scripts/notices.py` whenever a binary is replaced.
 From the repository root, use `workspace/scripts/dev.sh` with the local
 toolchain and CMake paths described in [DEVELOPMENT.md](DEVELOPMENT.md).
 Choose the `run` action with no application arguments to open the registered
-workspace with native accessibility. Saved consoles return as stopped panes
+workspace (native accessibility is attached on macOS only). Saved consoles return as stopped panes
 and require an explicit start. The footer switches the theme and adjusts terminal
 text size. See the [native workspace guide](experiments/terminal-stack/README.md)
 for registration, console use, and trial modes.
@@ -173,7 +180,9 @@ results are identified. Discovery runs off the UI thread, with one active
 scan and a single latest pending request. There is currently no continuation beyond these
 discovery limits, so the preview is not a complete document explorer. Previous
 and Next navigate source segments. On Unix,
-the reader uses directory-relative handles and rejects symlinks; it reports
-changes in file identity, size or modification time. These checks are not an OS
-sandbox and cannot prove that a file was never modified in place. Safe plant
-inspection on non-Unix platforms is not yet available.
+the reader uses directory-relative handles and rejects symlinks; on Windows it
+emulates those opens by the parent handle's final path and refuses symlinks and
+junctions, without closing the gap between resolving a parent and opening its
+child. It reports changes in file identity, size or modification time. These
+checks are not an OS sandbox and cannot prove that a file was never modified in
+place.

@@ -35,7 +35,8 @@ still-applied sizes. Retrying preserves the terminal process and its output.
 The workspace saves appearance changes with its private preferences. Set
 `CYPRESS_WORKSPACE_THEME=light` to choose the initial palette when there is no
 saved preference or when launching a fixture. The workspace also updates the
-appearance of its own native macOS window.
+appearance of its own native window on macOS; Linux and Windows keep the
+system's window decorations, which FLTK cannot color.
 
 The no-argument launch opens the registered workspace. It restores saved
 registrations and stopped panes without starting shells. The explicitly selected
@@ -77,8 +78,8 @@ can arrive later. The observer leaves the child waitable until it acquires the
 same lock used by close signals. It reaps the child and clears the stored PID
 under that lock, preventing a close signal from targeting a reused PID.
 
-On macOS, click a terminal pane and press **Command+V** to paste clipboard
-UTF-8 text into that shell. In bracketed-paste mode, original line endings
+Click a terminal pane and paste clipboard UTF-8 text into that shell (the
+shortcut per system is given below). In bracketed-paste mode, original line endings
 are preserved. In ordinary mode, pasted line breaks act like Enter and can
 submit input. The registered workspace asks before sending any paste with
 line breaks because a PTY application can change paste modes at any time.
@@ -90,6 +91,13 @@ Each paste is limited to 64 KiB including bracket markers. The
 pane reports oversized input, invalid UTF-8, unsupported control characters,
 or insufficient queue space without inserting a partial paste. Paste is
 available in both macOS trials.
+
+On Linux and Windows, paste with Shift+Insert; copy with Ctrl+Shift+C; macOS keeps
+Command+V and Command+C. Ctrl+Shift+V is Split vertical, and plain Ctrl+V and
+Ctrl+C reach the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL),
+and a paste with line breaks asks for confirmation first. On Wayland and X11 the
+clipboard read waits up to 0.75 s for the selection owner; if none answers
+nothing is pasted.
 
 Terminal color queries report the effective palette. OSC 4 reports indexed
 colors, and OSC 10, 11 and 12 report foreground, background and cursor colors.
@@ -181,8 +189,9 @@ and the branch or detached object named by the checkout's local Git HEAD.
 The workspace reads HEAD as data. It does not read Git configuration, run
 Git or project scripts, or inspect the index or worktree. A Git file pointing
 to linked worktree metadata is unavailable. Working tree status is always
-shown as unavailable. The registered macOS overview watches the selected
-checkout's HEAD when possible. Use **Refresh** to recheck the snapshot.
+shown as unavailable. The registered overview watches the selected
+checkout's HEAD when possible (kqueue-style on macOS, inotify on Linux,
+`ReadDirectoryChangesW` on Windows). Use **Refresh** to recheck the snapshot.
 The authored graph index and changelog open as independent records when
 present.
 
@@ -255,7 +264,7 @@ dimensions. Use **Back to document** or Escape to return to the same Markdown
 snapshot. **Source** retains the original image syntax.
 
 Images are snapshots. **Reload image** reads and validates the current file
-again. The registered macOS watcher flags changes to the open image
+again. The registered workspace's watcher flags changes to the open image
 independently of the Markdown document when it can watch the file. The reader
 supports single-frame PNG up to 4 MiB encoded, 4096 pixels per side, and
 4,194,304 pixels total. Other formats, animated PNG, remote URLs, unsafe
@@ -551,7 +560,7 @@ checkouts are outside its scope. Development documents include all Markdown unde
 `docs/graph/plans/`, including nested session records and forms. Readiness,
 test outcomes and acceptance are outside these collection views.
 
-In the registered macOS workspace, live notices follow the selected project,
+In the registered workspace, live notices follow the selected project,
 its active collection and the open document. Notifications are coalesced and
 cover the watched directories and file, with bounded parent-directory
 coverage. Unwatched descendant edits and missed notifications may require

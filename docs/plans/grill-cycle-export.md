@@ -43,7 +43,7 @@ Success means: X1000 to X1006 green with `tests/test-cycle.sh` unchanged. Out of
 - Non-goals: a second readiness calculation; running git; reading specs and build sheets
 
 ## 4. Operating Constraints
-- Technical: stdlib Python 3.14; the export is seed-side and never placed in a plant
+- Technical: stdlib Python ~~3.14~~ (the embedded copy the workspace runs needs 3.10 or newer; see §15, 2026-12-07 second entry); the export is seed-side and never placed in a plant
 - Compatibility: `cycle.py`'s output and records are byte-identical to before (X508 to X989)
 - Security and privacy: no write, no subprocess, no network, no following a link, bounded reads
 - Performance: the read budget is 24 MiB and the document at most 256 KiB
@@ -95,7 +95,9 @@ See SPEC-0027 §11.
 Revert the commit.
 
 ## 14. Recommended Next Step
-The round's release pass, then the workspace calls `cycle-export.py` for its Development view.
+The round's release pass, ~~then the workspace calls `cycle-export.py` for its Development view~~ (done in 4469cae; see §15).
 
 ## 15. Changelog
 - 2026-12-07 steward: plan created with the export built; the independent tester's read of X1000 to X1006 is open. Text for the release entry, to be written by the round's release pass: "`tools/cycle-export.py` prints the git-free part of the cycle's state as one bounded JSON document for a reader that must not run a plant's code; it shares `cycle.py`'s parsers and hold function, lists landed, ready, in-flight, waits, expected-red, design readiness, acceptance and usage as unavailable, and is seed-side only (SPEC-0027, ADR-0038)."
+- 2026-12-07 steward: the workspace's Cycle readiness view (commit 4469cae) calls `cycle-export.py` from an embedded copy; the §14 next step "the workspace calls `cycle-export.py`" is done. The release pass is still owed.
+- 2026-12-07 steward: the Python floor in §4 is struck through. The workspace runs the embedded copy under Python 3.10 or newer; the export's output was byte-identical on 3.10, 3.11, 3.12 and 3.14 and the tool does not import on 3.9. The seed's own tools keep their 3.14 floor.

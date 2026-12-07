@@ -1,28 +1,31 @@
 # CYPRESS Workspace implementation record
 
-## Resume handoff — 2026-12-07
+## Resume handoff — current as of 2026-12-07
 
-**State: paused, partially complete.** The owner asked to save this work for
-continuation in Claude Code. This seed checkout has no `docs/graph/`; this
-existing seed implementation record is the continuity home. No plant graph
-was created and this is not a completed canonize or release.
+**State: working, experimental, not release-accepted.** The native application
+runs on Linux, macOS and Windows and ships as committed binaries for five
+targets. Interactive use of a launched window has been seen on macOS and, from a
+source build, on Linux (X11 through Xwayland). This seed checkout has no
+`docs/graph/`; this record is the continuity home. No plant graph was created
+and this is not a completed canonize or release.
 
-- Start here: read this handoff, the later evidence entries in this record,
+- Start here: read this handoff, its "Known gaps and open items" list, the dated
+  entries at the end of this record,
   [the native guide](../../workspace/experiments/terminal-stack/README.md),
   [development instructions](../../workspace/DEVELOPMENT.md), and
   [the seed instructions](../../CLAUDE.md). The full original product request
-  remains in the prior conversation; obtain it from the owner if its detailed
-  acceptance clauses are needed. Do not equate this abbreviated handoff with
-  the complete request.
-- At the handoff before the owner requested the `gui_beta` branch: checkout
-  `<home>/Cypress_8_5_1`, branch `main`, HEAD
-  `1a5aea000b1afcabf0e06b74e063609e23b7b883`; the effort was uncommitted.
-  Its paths are `workspace/`, this record, and
-  `.github/workflows/workspace-native.yml`. Run `git status` for current state.
-  The unrelated untracked
-  `docs/plans/static-comparison-4.9-5.5-9.0.md` is unrelated; preserve it.
-  Other listed Git worktrees are not part of this task. Do not run blanket
-  clean/reset operations or delete user files.
+  is not in this repository; obtain it from the owner if its detailed
+  acceptance clauses are needed. Do not equate this record with the complete
+  request.
+- Where the work lives: branch `gui_beta`, through commit `32fa479` at the time
+  of this rewrite. Its paths are `workspace/`, this record,
+  `docs/specs/SPEC-0027-cycle-export.md`, `docs/decisions/adr-0038-*`,
+  `docs/plans/grill-cycle-export.md`, `tools/cycle-export.py` and
+  `.github/workflows/workspace-native.yml`. The untracked
+  `docs/plans/grill-7.30.0-release-documentation.md` and
+  `docs/specs/SPEC-0006-release-documentation.md` belong to other work;
+  preserve them. Other listed Git worktrees are not part of this task. Do not
+  run blanket clean/reset operations or delete user files.
 - The owner said: “use third-plant and second-plant plants to test that the UI
   actually reads the plant surfaces correctly, but STRICT READONLY access to
   those folders”. The actual sibling roots are
@@ -32,57 +35,99 @@ was created and this is not a completed canonize or release.
   private HOME for processes and interface tests.
 - The owner said “do larger implementation batches before testing” and
   “deprioritize accessibility and defer it to after completing any and all
-  other items”. Preserve existing accessibility while deferring new work and
-  checks on it. The owner permits guarded mouse and keyboard tests but also
-  uses this host: verify the owned window is foreground and stop on interference.
-  The owner requested consistent window/button themes, adaptive high-DPI
-  layouts including 1080p, 3440×1440 and this M2 13-inch host, and direct
-  terminal identifier clicks that open the actual owning record in the right
-  reader without a second interaction or seed modification.
+  other items”. On 2026-12-07 the owner made accessibility the last job and
+  gated it behind an explicit go; nothing on it starts without that go.
+  Preserve existing accessibility meanwhile. The owner permits guarded mouse
+  and keyboard tests but also uses the host: verify the owned window is
+  foreground and stop on interference. The owner requested consistent
+  window/button themes, adaptive high-DPI layouts including 1080p, 3440×1440 and
+  an M2 13-inch host, and direct terminal identifier clicks that open the
+  actual owning record in the right reader without a second interaction or seed
+  modification.
+- Owner decisions of 2026-12-07 (each recorded with its evidence in the dated
+  entries below): the project is OS agnostic; it is a drop-in tenant, so a
+  clone runs a committed binary with nothing installed; committed binaries per
+  target (Linux x86_64 and aarch64, macOS Apple Silicon, Windows x86_64; the
+  owner does not care about macOS Intel, which was built anyway); the Linux
+  floor is Debian 12 and Ubuntu 24.04, Wayland first with X11 fallback, Pango
+  and Cairo expected on a desktop; pushing and subagents are authorized.
 - Product code is `workspace/experiments/terminal-stack/` (Rust, FLTK
   1.5.23, Alacritty terminal 0.25.1, portable-pty 0.9.0); the Iced root
-  workspace is a separate fixture. The app is experimental and OS-agnostic by design; the pinned build/package flow
-  and nearly all recorded verification are macOS arm64, and Linux x86_64 is now
-  checked (see "OS-agnostic correction" below).
-  Registered projects, independent PTYs, recursive panes, contextual
-  inspection, bounded source reading/search and authored projections are
-  implemented; read the guide and this record for exact behavior and limits.
-  Neither Quick nor Casa was modified by this work.
-- The latest two slices are Decisions → Record (authored ADR section
-  anchors) and a narrow light box-drawing fallback for visible 12/18 pt
-  seams. Their fixture checks and independent read-only review passed. The
-  latest combined `workspace/scripts/dev.sh --use-local test` passed **364**,
-  with **28 ignored** in its sandbox; ignored is not passed. `cargo fmt`
-  was run on the native crate. The full seed gate `bash tests/run.sh` has not
-  been run. No agent or command is still modifying these slices.
-- A local alpha archive at
-  `workspace/.build/releases/workspace-aarch64-apple-darwin-e4fe100d5adef2ed9ff6/cypress-workspace-aarch64-apple-darwin.tar.gz`
-  is an **older snapshot**, not the current source. Its sandboxed full
-  self-check was inconclusive; clean-host execution, signing, notarization and
-  redistribution clearance remain unverified. Do not claim a current verified
-  portable release. See [DEVELOPMENT.md](../../workspace/DEVELOPMENT.md) for
-  the actual offline build, test and package commands and prerequisites.
+  workspace is a separate fixture. Registered projects, independent PTYs,
+  recursive panes, contextual inspection, bounded source reading and search,
+  authored projections, a live project watcher (kqueue-style on macOS, inotify
+  on Linux, `ReadDirectoryChangesW` on Windows), paste and copy, and a Cycle
+  readiness view over the seed's data-only export are implemented. Read the
+  guide and the dated entries for exact behavior and limits. Neither Quick nor
+  Casa was modified by this work.
+- Tests: `workspace/scripts/dev.sh test` on Linux x86_64 passed **388** with
+  **28 ignored** at `32fa479` (ignored is not passed; one ignored test needs a
+  display and another the `CYPRESS_READONLY_PLANT_*` variables). The CI workflow
+  builds and tests Linux x86_64 and aarch64, Windows (cross-built, run on a
+  Windows runner), macOS Apple Silicon and macOS Intel. The Windows job was
+  green first at `5f0c538`; at the time of this rewrite the runs for `2d3065e`
+  and `32fa479` had not finished. The full seed gate `bash tests/run.sh` has not
+  been run for this work as a whole; its only failure known to me is
+  `seed-lint` on the untracked `SPEC-0006` draft, which is not part of it.
+- Committed binaries: `workspace/bin/<os>-<cpu>/` for `linux-x86_64`,
+  `linux-aarch64`, `macos-aarch64`, `macos-x86_64` and `windows-x86_64`, each
+  with a SHA-256 file and a `NOTICES.md`, launched by `workspace/cypress-workspace`
+  (`.cmd` on Windows). They were built before the later commits (the watcher,
+  readiness view, focus fix and paste for most of them) and are stale until they
+  are rebuilt from a green CI run and their notices regenerated. An older local
+  archive named in earlier entries is a snapshot of an earlier source, not a
+  release.
 - First resume action: `git status --short`, then read this handoff and the
-  newest evidence below; inspect current source before editing. Continue the
-  authorized product implementation in meaningful batches, then verify the
-  integrated UI and produce a current package. Preserve the seed/plant
-  boundary. Native screen capture was denied for registered mode on this
-  host; use safe existing alternatives and report inconclusive results honestly.
-- Material remaining gaps: authoritative cycle readiness/acceptance and
-  computed usage remain unavailable because current plant tools can execute
-  project-local Python or require unsafe/unbounded context; a trusted bounded
-  data-only canonical interface is needed. Working-tree status, full harness
-  compatibility (notably interactive OpenCode), complete descendant cleanup,
-  fresh release performance, real 2× and ultrawide interaction, clean-host
-  distribution, and deferred accessibility remain unverified or incomplete.
-  Detached jobs can outlive a managed terminal. The 64-slot limit covers
-  workspace-owned terminal resources, not total memory or detached jobs.
+  newest entries; inspect current source before editing. Verify CI for the head
+  commit before rebuilding the binaries. Preserve the seed/plant boundary. Use
+  disposable plants and a private HOME for any run; report inconclusive results
+  honestly.
 
-Status: **integrated experimental native macOS arm64 application**. Project
-registration, explicitly launched terminals, layout and stopped restoration,
-and read-only authored inspection are implemented. Full initial-release
-acceptance, canonical semantic projections and distribution verification remain
-open; later entries record actual evidence and limitations.
+### Known gaps and open items
+
+Open, in rough priority:
+
+- No window has been launched from a committed binary on any system. Nothing
+  has run on Debian 12, Ubuntu 24.04, a Raspberry Pi, an interactive Windows
+  desktop, macOS Gatekeeper with a cloned binary, or Windows SmartScreen; the
+  `.cmd` launcher has never run on Windows.
+- Redistribution clearance of the committed binaries in a public repository is
+  an owner decision and is unmade. Five crates ship no license text and borrow a
+  sibling crate's. Nothing is signed or notarized.
+- Foreground native checks are owed for the late reader and inspector controls
+  (Back and Forward, Find, Tables, Stop and Retry, attention marks, plan
+  dependencies, decision references, scrollback confirmation, Cycle readiness).
+- There are no fresh release performance numbers; the only baseline is an old
+  macOS build. Visual checks across themes, a real 2× display and ultrawide are
+  owed.
+- Wayland-native launch and paste are unverified (X11 through Xwayland and a
+  private X server were used); a launch on Windows has not been seen.
+- Descendant and detached-job containment on Unix is not guaranteed;
+  interactive OpenCode compatibility is unverified.
+- No populated recorded-evidence ledger and no plant older than 9.2.0 has been
+  seen.
+- Windows: no ACL check on the preferences folder, and the gap between resolving
+  a parent and opening a child is not closed the way a Unix descriptor-relative
+  open closes it. Python discovery for readiness (`py -3`) is unexercised there.
+- The native window theme is macOS-only on purpose: FLTK offers no supported way
+  to color window decorations on Wayland or X11.
+- Unavailable by design: working-tree status, and readiness items that need git
+  (landed, ready, in flight, waits, expected RED, acceptance) and computed usage.
+  ADR-0038 says a later round needs a confined, non-executing git reader.
+- The workspace has no spec, plan of record or ADR of its own for the toolkit
+  choice or the committed-binaries decision; the owner decisions are recorded in
+  the dated entries of this record. Only the export has a spec (SPEC-0027).
+- Gated: accessibility (VoiceOver is macOS-only today; Linux AT-SPI and Windows
+  UIA are unverified), on the owner's explicit go.
+- The seed-side release pass for the cycle export (version bump, CHANGELOG, one
+  documentation pass) is owed under `docs/skills/seed-release.md`; no tag is
+  pushed without the owner's go-ahead.
+
+Status: **experimental native application on three operating systems, committed
+binaries stale against the latest source, full initial-release acceptance open.**
+Project registration, explicitly launched terminals, layout and stopped
+restoration, and read-only authored inspection are implemented; later entries
+record actual evidence and limitations.
 
 ## Boundary and discovery at the start of the effort
 
@@ -1984,7 +2029,7 @@ memory, executable size and software fallback therefore remain unmeasured.
 Existing Iced fixture results cannot stand in for that runtime.
 
 Keep FLTK with Alacritty Terminal and portable-pty as the implementation
-stack for the optional macOS workspace. The decision rests on the
+stack for the optional CYPRESS Workspace. The decision rests on the
 verified implementation paths and the integration work that stock
 iced_term would require. There is no matched performance result ranking
 the toolkits, and the complete distribution and platform acceptance
@@ -3017,7 +3062,8 @@ before acting: the macOS Intel job had been deleted from the workflow by the
 Windows commit (restored); portable-pty's Windows kill result is inverted, which
 made a normal stop report "could not be confirmed" (fixed, not run on Windows);
 the launcher could trust a stale environment variable (rewritten, not run on
-Windows). Open and unfixed: reparse-point refusal also rejects OneDrive and
+Windows). Open and unfixed when this entry was written (ce40fce fixed these; see
+the correction entry below): reparse-point refusal also rejects OneDrive and
 dedup files; `ClosePseudoConsole` can block before Windows 11 24H2 and there is
 no job object; no Windows plant-confinement tests; the Windows
 `verify_registered_startup` is one `try_wait`; `open_private` creates missing
@@ -3030,3 +3076,166 @@ Windows run job (`--help`, ConPTY self-check, unit tests) passed. The committed
 `workspace/bin/windows-x86_64/cypress-workspace.exe` is now that run's artifact,
 with its SHA-256 checked, so it contains the stop-result fix. The macOS and
 other jobs of that run had not finished when this was written.
+
+### Third-party notices beside each binary — 2026-12-07
+
+Commits ae8966a and adfb4d1. `workspace/scripts/notices.py` writes
+`workspace/bin/<os>-<cpu>/NOTICES.md` for each committed binary, offline and
+deterministically, from the locked dependency graph for that target triple,
+the bundled FLTK sources, and the binary's own import table; `test_notices.py`
+checks that the files are current and that every linked crate has a row with a
+license text. Counts in the generated files: 132 Rust crates for Linux (both
+architectures), 81 for macOS, 97 for Windows. The files are an inventory, not a
+clearance. Five crates (three on Linux, two on Windows) ship no license text and
+show a sibling crate's text from the same repository, which was not compared with
+that repository's own file. Whether redistribution in a public repository is
+cleared is the owner's decision and is unmade. Whenever a binary is replaced, the
+notices must be regenerated or the staleness test fails.
+
+### Windows hardening — 2026-12-07
+
+Commit ce40fce, closing items of the independent review of the Windows port.
+Verified in the source: the Windows plant reader used to refuse every reparse
+point; `winsys::is_link_handle` now reads the reparse tag and refuses name-surrogate
+tags (symlink, mount point) and anything it cannot classify, so cloud
+placeholders and dedup files read. Console close now keeps draining the ConPTY
+reader and puts the shell in a kill-on-close job object, so grandchildren die
+with a stopped console (a grandchild started before the assignment is not
+covered). The registered-startup check settles for up to 150 ms instead of one
+`try_wait`. `open_private` creates only the final folder, as on Unix. Windows
+plant-confinement tests now exist (junctions and a replaced graph, a junction
+swap race, drive, UNC and device forms, alternate data streams, 8.3 aliases, case
+variants). An 8.3 short name could have bypassed the name-based exclusions; the
+Windows opens now require the real entry name to match the requested one, apart
+from case. Not verified: the `ClosePseudoConsole` hang and the job-object
+behavior on a real desktop or on Windows before 11 24H2, and a real OneDrive
+placeholder (only the tag classification is tested).
+
+### Correction to the Windows review entry — 2026-12-07
+
+The entry above, "Independent review of the Windows port", lists as open and
+unfixed the reparse-point refusal, the console close and job object, the missing
+Windows confinement tests, the single-`try_wait` startup check and the
+`open_private` parents. ce40fce fixed all five (see the entry above this one).
+The earlier "Windows port" entry also lists the live project watcher, the
+window-active detection and the preferences ACL check as absent on Windows; the
+watcher and window-active detection were added afterwards (next entry). The ACL
+check remains absent. The CI result recorded as green in the Windows-port entry
+(run 47799114939) concluded failure; its macOS job had been cancelled.
+
+### Live project watcher and window activity on Linux and Windows — 2026-12-07
+
+Commits ff7b4ca, ff6f574, aa64264 and 5f0c538. The selected project's watcher,
+which existed only on macOS, now exists on Linux (inotify, subscribed through
+`/proc/self/fd/N` on objects the plant's confined accessors already opened, with
+an eventfd waker) and on Windows (`ReadDirectoryChangesW` on overlapped handles,
+one reader thread per directory, the directory reopened by its confined final
+path and checked by volume and file index). The quiet period, bounds and
+read-only behavior follow the macOS watcher; a link out of the project is not
+watched. Window activity for attention notices was first taken from FLTK's focus
+widget on Linux and Windows (replaced by 2a71b22, below). Eight Linux watcher
+tests passed five runs in a row and the Windows run passed its seven (the link
+test is Unix-only). Evidence: the Windows job was red on three runs while the
+Windows tests settled (47807431609, 47807814851, 47808405941: a Windows write
+arrives as several notifications, and a directory with open descendants cannot be
+renamed) and the first run with every job green was 47809807424 at 5f0c538. Not
+verified: a launched window on Windows, and the 24-directory cap and inotify
+limits under heavy use.
+
+### Data-only cycle export — 2026-12-07
+
+Commit 864b27c. The unavailability this record repeats for readiness
+("authoritative cycle readiness ... unavailable") is answered in part by
+`tools/cycle-export.py`, a seed-side tool that prints the git-free part of the
+cycle's state as one bounded JSON document (`cypress.cycle-export/1`, at most
+256 KiB), reading only under the plant root without following a link, importing no
+plant code, starting no subprocess and writing nothing. It shares `cycle.py`'s
+parsers and hold function, so the report and the export cannot differ; every
+status that needs git, the plant's specs or `brief.py` (landed, ready, in flight,
+waits, expected RED, the RED-hash watch, design readiness, acceptance, usage) is
+listed as unavailable with its reason. SPEC-0027, ADR-0038, the plan of record
+`docs/plans/grill-cycle-export.md` and cases X1000 to X1006 hold it. The author
+reported 57 of 58 steps of `bash tests/run.sh` green before a rebase, the skipped
+step being a lint that reported it checked nothing; the gate has not been re-run
+for the whole round. The author wrote both the tool and its cases, so an
+independent read of X1000 to X1006 is open. The version bump is left to the
+round's release pass.
+
+### Cycle readiness view — 2026-12-07
+
+Commit 4469cae. The workspace's Development inspector gained a "Cycle readiness"
+section. The binary embeds `tools/cycle-export.py` and the two seed files it
+loads and, per run, writes them to a fresh private directory and runs them under a
+system Python 3.10 or newer in isolated mode (empty environment, no stdin, a 10 s
+deadline, capped output, cancellable, never the plant's copy). If no suitable
+Python is found the view says so and shows nothing else. A missing hold is shown
+as "No hold recorded here · not a readiness result"; every status the export does
+not compute is listed with its reason; refused, timed-out, oversized, malformed,
+truncated, stale and no-Python results each have a labeled state. The Python floor
+was measured: byte-identical output on 3.10, 3.11, 3.12 and 3.14, an import
+failure on 3.9. The package source inventory now covers `include_str!` targets.
+Seen working on 2026-12-07 on a disposable plant (a fresh seed install plus the
+seed's cycle fixture, X11 through Xwayland): the unit listed, Readiness run, eight
+increments shown, one with a real hold ("unruled Q1.1 in questions/batch-1.md
+touches it"). Not verified: Windows (`py -3` discovery) and the macOS system
+Python, which is older than 3.10 on some releases.
+
+### Launch cancelled on Linux — 2026-12-07
+
+Commit 2a71b22. On Linux every registered console launch ended in "Console launch
+cancelled." Root cause, shown with a temporary backtrace: the form's busy state
+deactivates the focused Launch button; FLTK then empties its focus widget and
+re-focuses inside the still-focused window in the same call, delivering a focus
+event to a form widget whose handler observed the window while the focus widget
+was empty. The `app::focus()` proxy read that as the window going inactive and
+back, which advanced the ownership epoch twice and cancelled the pending startup.
+Window activity on Linux and Windows now comes from `fl_xfocus`, the window FLTK
+records as holding the system's keyboard focus (X11 FocusIn, Wayland keyboard
+enter, `WM_SETFOCUS`), which the hand-off leaves alone and a system unfocus
+clears; macOS still reads `NSWindow.isKeyWindow`. The symbol is internal to FLTK,
+pinned by `fltk-sys` 1.5.23, so a later version that drops it fails at link time.
+The regression test `focus_hand_off_inside_the_window_keeps_launch_ownership`
+fails with the old signal and passes with the new one under Xvfb and under
+native KDE Wayland; it is ignored in the normal gate because it needs a display.
+End to end on X11 through Xwayland: register a folder, launch, type into the
+shell, open the Inspector. Not verified: a native Wayland launch driven by input,
+and a Windows launch.
+
+### Readiness view process cleanup — 2026-12-07
+
+Commit 2d3065e, after CI for 4469cae and 2a71b22 failed on Linux and on macOS
+arm64. On Linux the deadline kill reached only the direct interpreter; a
+grandchild that inherited the output pipe (Debian's `dash` forks `sleep`) kept it
+open and the reader joins waited out the grandchild's 30 s sleep. The
+interpreter now leads its own process group on Unix and the whole group is killed
+on timeout, overflow or cancel; reader threads write to a shared buffer and the
+caller waits at most 250 ms after a kill or 500 ms after a normal exit (on
+Windows the child joins the kill-on-close job object). Three new tests fail
+against the old code after 30 s each and pass in about a second. On macOS the
+work directory is deliberately under `/private/tmp`, never the caller's `TMPDIR`
+(which could point into a plant), and the macOS build sandbox only allows its own
+temp directory, so four readiness tests failed with a permission error; the
+production rule is unchanged and the tests now use the sandbox's temp directory.
+At the time of writing, the run for 2d3065e had Linux x86_64, Linux aarch64 and
+Windows green and macOS arm64 and Intel unfinished, so the macOS fix is
+unconfirmed.
+
+### Paste and copy on Linux and Windows — 2026-12-07
+
+Commit 32fa479. Paste was macOS-only: `clipboard_text()` returned nothing
+elsewhere. On Linux (Wayland first, X11 fallback) and Windows the focused terminal
+requests the clipboard from FLTK and receives the text as a paste event (on X11
+asynchronously, so the read waits up to 0.75 s for the selection owner; if none
+answers nothing is pasted). The text passes the same bounds as on macOS: 64 KiB,
+valid UTF-8, no NUL, and a paste with line breaks asks for confirmation bound to
+the pane and its focus. Paste is Shift+Insert and copy is Ctrl+Shift+C (copy
+already worked through FLTK); Ctrl+Shift+V stays Split vertical and plain Ctrl+V
+and Ctrl+C reach the terminal program as before; macOS keeps Command+V and
+Command+C unchanged. Evidence: two new tests (shortcut mapping per platform,
+paste-text validation), 385 passed with 28 ignored at the author's checkout, and
+an end-to-end run on a private X server against a disposable plant: a one-line
+paste reached the shell, a two-line paste raised the confirmation and left both
+lines unsubmitted after confirming, and a mouse selection followed by Ctrl+Shift+C
+put exactly that text on the clipboard. Not verified: native Wayland, Windows at
+runtime (cross-build only), and the macOS path after the change (CI only). The
+native window theme stays macOS-only on purpose.

@@ -136,7 +136,7 @@ the unruled and unattributed questions and the tests recorded as not run.
 
 ## 5. Non-functional requirements
 
-Stdlib Python 3.14, like every seed tool. No network, no write, no subprocess:
+Stdlib Python. The seed's tools declare a 3.14 floor; this export runs on 3.10 and newer (output byte-identical on 3.10, 3.11, 3.12 and 3.14, import failure on 3.9), which is what the workspace's embedded copy needs. No network, no write, no subprocess:
 `subprocess.run`, `Popen`, `call`, `check_call` and `check_output` are replaced by
 a function that raises before the first plant byte is read. Confinement is by
 descriptors opened one component at a time with `O_NOFOLLOW`, regular files only;
@@ -247,3 +247,4 @@ $ python3 -I tools/cycle-export.py --plant ~/proj --unit wave-3
   on 3.10, 3.11, 3.12 and 3.14, import failure on 3.9). The two §11 questions
   about locating the tool and about reading a null hold as ready are answered
   there; the independent tester's read stays open.
+- 2026-12-07 — §5 states the measured Python floor (3.10 or newer for this export) instead of the seed's 3.14; the changelog entry above recorded the measurement but the requirement text had not followed it.

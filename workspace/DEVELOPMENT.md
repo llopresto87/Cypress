@@ -30,22 +30,37 @@ display (`xvfb-run`, or a desktop session). A launched window was checked on
 Linux (X11 through Xwayland on KDE): registering a folder and launching a
 console. Not yet checked on Linux: packaging.
 
-Known parity gaps outside macOS, none of them a design limit:
+Known parity gaps outside macOS:
 
-- The AccessKit adapter is attached on macOS only; accessibility is deferred.
-- Committed binaries: `bin/linux-x86_64/`, `bin/linux-aarch64/` and
-  `bin/macos-aarch64/`, `bin/macos-x86_64/` (system toolchain, tests passed on an Intel runner, unattested), taken from the `workspace-native.yml` run artifacts of
-  the commit named in the plan (Linux built in Debian 12 on native runners and
-  tested there; macOS from the pinned package flow). `scripts/linux-cross-aarch64.sh`
-  is a local fallback for the arm64 build. `scripts/linux-build.sh
-  --publish` builds one in a Debian 12 container (glibc 2.34 measured, 2.36
-  enforced; Wayland first, X11 fallback) and records its SHA-256. The
-  `workspace-native.yml` jobs build Linux aarch64 and (macOS arm64) the same
-  way on native runners; their artifacts are downloaded and committed by hand,
-  because CI never pushes. The Windows binary is built by
-  `scripts/windows-build.sh` (see Windows below).
-- Binaries are not bit-reproducible, unsigned and not notarized; the SHA-256
-  next to each binary detects corruption, not a hostile commit.
+- The AccessKit adapter is attached on macOS only; accessibility is deferred and
+  gated on the owner's explicit go.
+- The native window theme is set on macOS only, on purpose: FLTK offers no
+  supported way to color window decorations on Wayland or X11.
+- The pinned, sandboxed bootstrap and the package flow exist only on macOS Apple
+  Silicon. Linux and Windows binaries come from the container builds below.
+
+### Committed binaries
+
+`workspace/bin/<os>-<cpu>/` holds a binary and its SHA-256 for `linux-x86_64`,
+`linux-aarch64`, `macos-aarch64`, `macos-x86_64` and `windows-x86_64`, each with a
+`NOTICES.md`. `workspace/cypress-workspace` (`.cmd` on Windows) checks the hash
+and runs the one for the host. How each is made:
+
+- Linux: `scripts/linux-build.sh --publish` builds in a Debian 12 container
+  (glibc 2.34 measured, 2.36 enforced; Wayland first with X11 fallback) and
+  records the SHA-256. `workspace-native.yml` runs it on native x86_64 and arm64
+  runners and runs the tests there; `scripts/linux-cross-aarch64.sh` is a local
+  fallback that cross-builds the arm64 binary and cannot run it.
+- macOS Apple Silicon: the pinned package flow through `scripts/ci-native.sh`.
+  macOS Intel: a native build on an Intel runner with the runner's CMake and Rust
+  1.100.1, so its toolchain is not attested.
+- Windows: `scripts/windows-build.sh` (see Windows below).
+- CI never pushes. Binaries are downloaded from a green run's artifacts and
+  committed by hand, and their notices are regenerated at the same time.
+- They are not signed or notarized, and the SHA-256 beside each detects
+  corruption, not a hostile commit. A binary is stale whenever the source or one
+  of the three embedded seed files (see Cycle readiness and Python) changes after
+  it was built.
 
 ## Third-party notices for the committed binaries
 
@@ -97,27 +112,35 @@ releases.
 
 ## Windows
 
-Known limits found by an independent review of the port (not yet fixed unless
-noted; none exercised on a real Windows desktop):
+An independent review of the port (commits 9dc0d03 to 689ecd8) found defects that
+have since been fixed, and limits that remain. None of it has been exercised on a
+real Windows desktop.
 
-- Plant reading refuses every reparse point, not only symlinks and junctions,
-  so projects under OneDrive Files On-Demand placeholders or dedup volumes
-  cannot be registered. It fails closed, with a misleading "link" message.
-- Closing a console calls `ClosePseudoConsole` before the output pipe is
-  drained; on Windows before 11 24H2 that can block the cleanup thread and leave
-  the shell running. No job object is used, so grandchildren outlive a stopped
-  console.
-- The Windows plant-confinement tests do not exist: every one is `cfg(unix)`
-  (Windows ran 292 tests with 22 ignored, Linux 359 with 27). "Links and
-  junctions are refused" is argued from code, not tested.
+Fixed since the review:
+
+- Stopping a live console no longer reports "could not be confirmed":
+  portable-pty 0.9.0's Windows `kill` returns the opposite of `TerminateProcess`'s
+  result, so it is ignored and the observer confirms the exit.
+- `cypress-workspace.cmd` clears inherited `ACTUAL` and `EXPECTED` and no longer
+  breaks on a path containing `)`.
+- Plant reading refuses only name-surrogate reparse points (symlinks, junctions)
+  and anything it cannot classify, so OneDrive placeholders and dedup files read.
+- Closing a console keeps draining the ConPTY reader, and the shell runs in a
+  kill-on-close job object, so a stopped console takes its grandchildren with it.
+- The startup check settles for up to 150 ms, `open_private` creates only the
+  final folder, and Windows plant-confinement tests exist (junctions, replaced
+  graphs, a swap race, drive, UNC and device forms, alternate data streams, 8.3
+  aliases, case variants).
+
+Still open:
+
+- The `ClosePseudoConsole` and job-object behavior on a real desktop, and on
+  Windows before 11 24H2, was not observed; a grandchild started before the job
+  assignment is not covered.
+- No ACL check on the preferences folder, and the gap between resolving a parent
+  and opening a child is not closed (see below).
 - CI runs the `.exe` directly; `cypress-workspace.cmd` has never been run on
-  Windows. Fixed since the review: it now clears inherited `ACTUAL`/`EXPECTED`
-  and no longer breaks on a path containing `)`.
-- Fixed since the review: stopping a live console no longer reports "could not
-  be confirmed" (portable-pty 0.9.0's Windows `kill` returns the opposite of
-  `TerminateProcess`'s result; it is now ignored and the exit is confirmed by
-  the observer). Not exercised on Windows.
-
+  Windows.
 
 `workspace/scripts/windows-build.sh` cross-builds `cypress-workspace.exe` and a
 unit-test executable for `x86_64-pc-windows-gnu` inside Debian 12 with
@@ -386,16 +409,33 @@ clean-host execution, an app bundle, distribution signing, notarization and
 publication are outside this local trial. The seed release workflow is
 independent.
 
-## Manual native workspace CI
+## Native workspace CI
 
-Once the workflow is on the default branch, open **CYPRESS Workspace build**
-in GitHub Actions and choose the branch to build. The workflow uses the
-GitHub-hosted `macos-15` arm64 runner, checks the actual host architecture,
-and records the runner's Xcode and SDK.
-Their versions can differ from a local machine. The package records its
-selected tools and SDK and passes the same checks as a local build.
+`.github/workflows/workspace-native.yml` builds and tests the workspace for every
+target. It runs on a push to `gui_beta` that touches `workspace/**` or the
+workflow, and by hand (**CYPRESS Workspace build** in GitHub Actions, with a
+branch choice and a **Keep an experimental Actions artifact** option once the
+workflow is on the default branch). Its jobs:
 
-Run the same steps on an Apple Silicon Mac with selected Apple developer tools.
+| Job | Runner | What it does |
+| --- | --- | --- |
+| `linux` (x86_64 and aarch64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `linux-build.sh --online --publish` in the Debian 12 image (enforces the glibc 2.36 floor, records the SHA-256), then the unit tests in that image on the same architecture |
+| `windows-build` | `ubuntu-24.04` | `windows-build.sh --online --publish`: the MinGW-w64 cross-build of the executable and the unit-test executable |
+| `windows-run` | `windows-2025` | downloads both, runs `--help`, the ConPTY `--self-check` and the unit tests |
+| `macos-x86_64` | `macos-15-intel` | Rust 1.100.1 and the runner's CMake, `cargo test`, a stripped release build |
+| `macos-arm64` | `macos-15` | `scripts/ci-native.sh --online`: the pinned, sandboxed package flow |
+
+Each build job uploads its binary and checksum (`cypress-workspace-linux-<arch>`,
+`windows-dist`, `cypress-workspace-macos-x86_64`,
+`cypress-workspace-aarch64-apple-darwin`) as an Actions artifact for seven days
+on a push or when the keep option is chosen. The workflow has no tag, release or
+deployment trigger and cannot commit; the seed gates and release workflow are
+independent. The runners record their own toolchain versions, which can differ
+from a local machine.
+
+The macOS Apple Silicon job passes the same checks as a local build and runs the
+steps below, which can also be run on an Apple Silicon Mac with selected Apple
+developer tools.
 
 ```sh
 workspace/scripts/ci-native.sh --online
@@ -408,8 +448,3 @@ step blocks IP networking while preserving Unix-domain startup tests. The
 package build blocks networking entirely. The command checks the
 archive checksum and the presence of the executable, lockfile, build
 provenance and notice inventory under `workspace/.build/releases/`.
-
-GitHub keeps only workflow logs by default. In a private repository, select
-**Keep an experimental Actions artifact** to retain the archive and checksum
-for seven days within the workflow run. The workflow has no tag, release, or
-deployment trigger. The seed gates and release workflow are independent.
