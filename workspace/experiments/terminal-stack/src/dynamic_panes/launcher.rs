@@ -381,6 +381,24 @@ pub(super) fn new_console(
     }
 }
 
+/// The harness a folder opens with: its saved record's, a shell for a folder
+/// the history has not seen.
+pub(super) fn stored_harness(records: &[LauncherRecord], path: &Path) -> HarnessKind {
+    records
+        .iter()
+        .find(|record| record.path == path)
+        .and_then(|record| record.harness)
+        .unwrap_or(HarnessKind::Shell)
+}
+
+/// What a row says when its folder is gone.
+pub(super) fn unavailable_message(path: &Path) -> String {
+    format!(
+        "{} is unavailable: its folder is missing or was replaced. Use … › Relocate to find it.",
+        folder_name(path)
+    )
+}
+
 /// The wording when a requested split does not fit.
 pub(super) fn infeasible_split(placement: Placement) -> String {
     match placement {
@@ -1765,6 +1783,11 @@ impl Launcher {
         self.overlay.is_open()
     }
 
+    /// The placement segment currently selected in the footer.
+    pub(super) fn placement(&self) -> Placement {
+        self.shared.state.borrow().placement
+    }
+
     /// Window-coordinate bounds of the panel and of the area it covers.
     fn bounds(window: (i32, i32), top: i32, anchor_x: i32) -> (Bounds, Bounds) {
         // The panel ends above the status bar, which it must not cover.
@@ -1937,6 +1960,27 @@ mod tests {
 
     fn record(path: &str) -> LauncherRecord {
         LauncherRecord::new(PathBuf::from(path))
+    }
+
+    #[test]
+    fn a_picked_folder_opens_with_its_stored_harness_or_a_shell() {
+        let mut known = record("/p/known");
+        known.harness = Some(HarnessKind::ClaudeCode);
+        let records = [known, record("/p/plain")];
+        assert_eq!(
+            stored_harness(&records, Path::new("/p/known")),
+            HarnessKind::ClaudeCode
+        );
+        assert_eq!(stored_harness(&records, Path::new("/p/plain")), HarnessKind::Shell);
+        assert_eq!(stored_harness(&records, Path::new("/p/new")), HarnessKind::Shell);
+    }
+
+    #[test]
+    fn a_missing_folder_is_named_with_the_relocate_hint_not_an_os_error() {
+        let message = unavailable_message(Path::new("/p/gone"));
+        assert!(message.starts_with("gone is unavailable"), "{message}");
+        assert!(message.contains("Relocate"), "{message}");
+        assert!(!message.contains("os error"), "{message}");
     }
 
     fn row(name: &str, pinned: bool, last_opened: u64) -> Row {

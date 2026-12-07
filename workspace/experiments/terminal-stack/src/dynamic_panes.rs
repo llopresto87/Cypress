@@ -128,6 +128,7 @@ fn launcher_rows(
     registry: &registration::Registry,
     records: &[registration::LauncherRecord],
     panes: &HashMap<ConsoleId, Pane>,
+    missing: &HashSet<PathBuf>,
 ) -> Vec<launcher::Row> {
     let registered: Vec<(usize, PathBuf)> = registry
         .iter()
@@ -146,7 +147,11 @@ fn launcher_rows(
             })
             .count()
     };
-    launcher::build_rows(&registered, records, &active)
+    let mut rows = launcher::build_rows(&registered, records, &active);
+    for row in &mut rows {
+        row.available &= !missing.contains(&row.key);
+    }
+    rows
 }
 
 /// Opens "Search project" in the sidebar: Ctrl+Shift+K (Command+Shift+K on
@@ -3513,6 +3518,16 @@ pub(crate) fn run(
     // The saved record of a project the user chose to relocate. When the next
     // registration succeeds its settings move to the new path.
     let mut launcher_relocating: Option<PathBuf> = None;
+    // A folder picked through "Open project directory…" opens straight away,
+    // in the launcher's placement, once its registration succeeds; the
+    // registration form never shows for it.
+    let mut direct_open: Option<launcher::Placement> = None;
+    // The folder of a console the registration form started, so a successful
+    // start counts as an opening in the Projects history like any other.
+    let mut form_launch: Option<PathBuf> = None;
+    // Folders whose launch failed because they are gone: their rows show as
+    // unavailable with the Relocate hint, until a registration names them again.
+    let mut launcher_missing: HashSet<PathBuf> = HashSet::new();
     window.make_resizable(true);
     let inspector_resize_epoch = Rc::new(Cell::new(0_u64));
     let resize_epoch = inspector_resize_epoch.clone();
@@ -4141,7 +4156,7 @@ pub(crate) fn run(
         }
         // A launch the Projects launcher started keeps terminal input gated
         // (`focus.launch`) but does not bring up the registration form.
-        let was_choosing = focus.launch.get().is_some() && launcher_launch.is_none();
+        let was_choosing = focus.launch.get().is_some() && launcher_launch.is_none() && direct_open.is_none();
         let mut restore_console_focus = None;
         let mut focus_inspector = None;
         let mut restore_reader_focus = None;
@@ -4238,7 +4253,7 @@ pub(crate) fn run(
                     if let Some(settings) = settings_panel.as_mut().filter(|s| s.is_open()) {
                         settings.close();
                     }
-                    let rows = launcher_rows(&registry, &launcher_records, &panes);
+                    let rows = launcher_rows(&registry, &launcher_records, &panes, &launcher_missing);
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
@@ -4369,7 +4384,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes));
+                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
                         }
                         Event::TogglePin { key } => {
                             let pinned = !launcher_records
@@ -4386,7 +4401,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes));
+                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
                         }
                         Event::Remove { key } => {
                             // History only: the registration, any open console
@@ -4403,7 +4418,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes));
+                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
                         }
                         Event::Relocate { key } => {
                             let usual = folder_picker::start_directory(
@@ -4463,6 +4478,9 @@ pub(crate) fn run(
                                         ),
                                         None => "Registering the chosen folder…".to_owned(),
                                     });
+                                }
+                                if relocating.is_none() {
+                                    direct_open = Some(panel.placement());
                                 }
                                 launcher_relocating = relocating;
                                 picked_text = Some(text);
@@ -5756,9 +5774,33 @@ pub(crate) fn run(
                                                 "{message} · Could not queue preferences: {error}"
                                             )),
                                         }
+                                        let key = project.path.clone();
+                                        launcher_missing.remove(&key);
+                                        if let Some(placement) = direct_open.take() {
+                                            // The launcher's pick: open the folder now with
+                                            // its stored harness (a shell for a new one).
+                                            focus.launch.set(None);
+                                            let harness =
+                                                launcher::stored_harness(&launcher_records, &key);
+                                            if let Err(message) = begin_project_console!(
+                                                key,
+                                                Some(index),
+                                                harness,
+                                                placement
+                                            ) {
+                                                console_notice = Some((message, Instant::now()));
+                                            }
+                                        }
                                     }
                                     Err(error) => {
-                                        form.set_feedback(&format!("Registration failed: {error}"))
+                                        form.set_feedback(&format!("Registration failed: {error}"));
+                                        if direct_open.take().is_some() {
+                                            focus.launch.set(None);
+                                            console_notice = Some((
+                                                format!("Registration failed: {error}"),
+                                                Instant::now(),
+                                            ));
+                                        }
                                     }
                                 }
                                 None
@@ -5867,6 +5909,8 @@ pub(crate) fn run(
                                 }
                                 match intent.start(&registry, &focus, &admission) {
                                     Ok(pending) => {
+                                        form_launch =
+                                            registry.get(pending.project).map(|p| p.path.clone());
                                         pending_launch = Some(pending);
                                         form.set_busy(true);
                                         form.set_feedback("Starting console…");
@@ -5885,6 +5929,7 @@ pub(crate) fn run(
                         }
                         let canceled_forget = project_forget.take().is_some();
                         launcher_relocating = None;
+                        direct_open = None;
                         let canceled_retirement = pending_retirement.take().is_some();
                         if let Some(pending) = &pending_launch {
                             pending.job.cancel();
@@ -6414,7 +6459,19 @@ pub(crate) fn run(
                             }
                             Err(error) => {
                                 form.set_feedback(&format!("Launch failed: {error}"));
-                                launcher_result = Some(Err(format!("Launch failed: {error}")));
+                                form_launch = None;
+                                let gone = launcher_launch
+                                    .as_ref()
+                                    .map(|(key, _)| key.clone())
+                                    .filter(|key| !key.is_dir());
+                                launcher_result = Some(Err(match gone {
+                                    Some(key) => {
+                                        let message = launcher::unavailable_message(&key);
+                                        launcher_missing.insert(key);
+                                        message
+                                    }
+                                    None => format!("Launch failed: {error}"),
+                                }));
                             }
                         }
                     }
@@ -6426,6 +6483,19 @@ pub(crate) fn run(
         // already has the keyboard); on failure keep it open with the reason and
         // release the input gate, with the user's selection untouched.
         if let Some(result) = launcher_result.take() {
+            if let (Some(key), Ok(())) = (form_launch.take(), &result) {
+                // A console the registration form started: only the opening is
+                // recorded; the form chose its own executable, not a harness.
+                let record = launcher::update_record(&mut launcher_records, &key, |record| {
+                    record.last_opened = Some(unix_now());
+                    record.hidden = false;
+                });
+                if let Err(message) =
+                    queue_launcher_record(&mut preferences, &mut preference_request, record)
+                {
+                    eprintln!("{message}");
+                }
+            }
             if let Some((key, harness)) = launcher_launch.take() {
                 match result {
                     Ok(()) => {
@@ -6473,7 +6543,7 @@ pub(crate) fn run(
             };
             pane.sync_project_label(location);
         }
-        let choosing = focus.launch.get().is_some() && launcher_launch.is_none();
+        let choosing = focus.launch.get().is_some() && launcher_launch.is_none() && direct_open.is_none();
         let reviewing = focus.review_blocks_input.get();
         if active_find.as_ref().is_some_and(|find| {
             choosing
@@ -7285,7 +7355,7 @@ pub(crate) fn run(
             let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open);
             launcher_open.set(panel_open);
             let projects_open =
-                (focus.launch.get().is_some() && launcher_launch.is_none()) || panel_open;
+                (focus.launch.get().is_some() && launcher_launch.is_none() && direct_open.is_none()) || panel_open;
             if let Some(reader) = &mut reader {
                 // Tell the inspector which consoles are alive, so an open
                 // document can say that its source console has closed.
@@ -7345,7 +7415,7 @@ pub(crate) fn run(
                 if panel.is_open() {
                     // Consoles opening and closing change the active counts;
                     // `set_rows` redraws only when the rows differ.
-                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes));
+                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.relayout(
                         (window.w(), window.h()),
@@ -8172,7 +8242,7 @@ mod tests {
         let mut panes = HashMap::new();
         panes.insert(first, stopped(first, Some(ProjectId::Registered(index)), PaneKind::Project));
         panes.insert(second, stopped(second, None, PaneKind::Terminal));
-        let rows = launcher_rows(&registry, &[], &panes);
+        let rows = launcher_rows(&registry, &[], &panes, &HashSet::new());
         assert_eq!(rows.len(), 1, "a plain terminal adds no row");
         // Stopped placeholders have no running program, so neither counts.
         assert_eq!(rows[0].active, 0);
@@ -8623,7 +8693,7 @@ mod tests {
                 ),
             );
         }
-        let rows = launcher_rows(&registry, &[], &panes);
+        let rows = launcher_rows(&registry, &[], &panes, &HashSet::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].active, 1, "the project console counts, the terminal does not");
         let (plants, consoles) = console_counts(panes.values());

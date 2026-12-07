@@ -45,7 +45,11 @@ use std::{
     rc::Rc,
 };
 
-pub(super) const HEIGHT: i32 = 196;
+const ROW_HEIGHT: i32 = 34;
+const CARD_WIDTH: i32 = 720;
+/// The form strip: six rows of 34 px, the card's padding and margins, and
+/// room for the feedback line.
+pub(super) const HEIGHT: i32 = 6 * ROW_HEIGHT + 7 * 8 + 28 + 16 + 40;
 const AX_BASE: u64 = 1 << 60;
 const AX_END: u64 = 1 << 61;
 const AX_SLOTS: u64 = 11;
@@ -164,7 +168,10 @@ fn handle_form_event(event: Event, send: app::Sender<Action>, focus: &Focus) -> 
 
 fn escape(widget: &mut impl WidgetBase, send: app::Sender<Action>, focus: &Rc<Focus>) {
     let focus = focus.clone();
-    widget.handle(move |_, event| handle_form_event(event, send, &focus));
+    widget.handle(move |widget, event| {
+        theme::outlined::hover(widget, event);
+        handle_form_event(event, send, &focus)
+    });
 }
 
 #[derive(Clone)]
@@ -225,11 +232,21 @@ impl Form {
         // Intercept argument drops before the native provider is queried.
         unsafe { app::event_dispatch(dispatch_launch_form_event) };
         let palette = theme::selected();
-        let mut panel = Flex::default().column();
+        // A centred card on the window surface: the strip is full width, the
+        // card is CARD_WIDTH (less in a narrow window) with spacers either side.
+        let mut panel = Flex::default().row();
         panel.set_frame(fltk::enums::FrameType::FlatBox);
-        panel.set_color(theme::Role::Header.color());
-        panel.set_margins(10, 6, 10, 6);
-        panel.set_pad(3);
+        panel.set_color(theme::Role::Window.color());
+        panel.set_margins(0, 8, 0, 8);
+        panel.set_pad(0);
+        let left_space = Frame::default();
+        let mut card = Flex::default().column();
+        card.set_frame(fltk::enums::FrameType::BorderBox);
+        card.set_color(theme::Role::Sidebar.color());
+        card.set_margins(16, 14, 16, 14);
+        card.set_pad(8);
+        panel.fixed(&card, CARD_WIDTH);
+        let _ = &left_space;
 
         let mut registration = Flex::default().row();
         registration.set_pad(6);
@@ -329,7 +346,7 @@ impl Form {
             &mut warning,
             &mut feedback,
         ] {
-            palette.style_frame(frame, theme::Role::Header, 13);
+            palette.style_frame(frame, theme::Role::Sidebar, 13);
             frame.set_align(Align::Inside | Align::Left);
         }
         argument_example.set_label_color(theme::Role::Muted.color());
@@ -345,11 +362,31 @@ impl Form {
             &argument_row,
             &controls,
         ] {
-            panel.fixed(row, 24);
+            card.fixed(row, ROW_HEIGHT);
         }
-        panel.fixed(&warning, 26);
+        card.fixed(&warning, ROW_HEIGHT);
+        card.end();
+        let _right_space = Frame::default();
         panel.end();
         panel.hide();
+        // Rounded outlined buttons with hover and pressed fills, flat bordered
+        // fields, and the cwd and choice in the same field look.
+        for (button, primary) in [
+            (&mut browse, false),
+            (&mut add, false),
+            (&mut cancel, false),
+            (&mut forget, false),
+            (&mut forget_project, false),
+            (&mut launch, true),
+        ] {
+            let face = theme::outlined::Face::Label;
+            theme::outlined::style(button, face);
+            if primary {
+                button.set_label_font(theme::UI_BOLD_FONT);
+            }
+        }
+        projects.set_frame(fltk::enums::FrameType::DownBox);
+        cwd.set_frame(fltk::enums::FrameType::DownBox);
 
         escape(&mut add, send, &focus);
         escape(&mut browse, send, &focus);
