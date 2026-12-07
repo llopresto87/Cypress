@@ -148,7 +148,10 @@ pub(super) fn header_event(
         frame,
         event,
         (app::event_x() - frame.x(), app::event_y() - frame.y()),
-        app::event_mouse_button() == app::MouseButton::Left,
+        // `event_mouse_button()` transmutes FLTK's value into an enum and panics
+        // when it is not 1 to 5, which it is not during a key event; the plain
+        // integer is safe for every event and only `Push` reads it.
+        app::event_button() == 1,
         id,
         focus,
         pointer,
