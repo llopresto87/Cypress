@@ -72,6 +72,7 @@ pub(super) enum SourceOutline {
     SpecificationRelated,
     SpecificationValues,
     RecordedBatchRows,
+    CycleReadiness,
     EvidenceRecords,
 }
 
@@ -105,6 +106,7 @@ impl SourceOutline {
             }
             Section::Specifications => Self::SpecificationContracts,
             Section::RecordedBatchRows => Self::RecordedBatchRows,
+            Section::CycleReadiness => Self::CycleReadiness,
             Section::RecordedEvidence => Self::EvidenceRecords,
             _ => return None,
         })
@@ -163,6 +165,7 @@ impl SourceOutline {
             Self::SpecificationRelated => super::spec_related::load(plant, record, cancel),
             Self::SpecificationValues => super::spec_values::load(plant, record, cancel),
             Self::RecordedBatchRows => super::recorded_batch::load(plant, record, cancel),
+            Self::CycleReadiness => super::cycle_readiness::load(plant, record, cancel),
             Self::EvidenceRecords => super::evidence_records::load(plant, record, cancel),
         }
     }

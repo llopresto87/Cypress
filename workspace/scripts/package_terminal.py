@@ -19,6 +19,7 @@ BINARY = "cypress-workspace"
 ARCHIVE_ROOT = "cypress-workspace"
 NATIVE = Path("workspace/experiments/terminal-stack")
 RUST_PATH_ATTRIBUTE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"\r\n]+)"\s*\]')
+RUST_INCLUDE_STR = re.compile(r'include_(?:str|bytes)!\(\s*"([^"\r\n]+)"\s*\)')
 
 
 def sha256(path):
@@ -96,6 +97,9 @@ def stage_application_sources(workspace, source):
             "document_links.rs", "document_search.rs", "identifier.rs",
             "markdown_tables.rs", "plant.rs",
         )),
+        # Embedded by include_str! for the cycle readiness view (SPEC-0027).
+        Path("tools/cycle-export.py"), Path("tools/cycle.py"),
+        Path("templates/knowledge-graph/grill-lint.py"),
     ]
     for relative in entries:
         copy_relative(root, relative, source / relative)
@@ -110,10 +114,15 @@ def verify_rust_module_inventory(source, files):
     for path in sorted(paths):
         if path.suffix != ".rs" or not any(path.is_relative_to(root) for root in module_roots):
             continue
-        for reference in RUST_PATH_ATTRIBUTE.findall((source / path).read_text(encoding="utf-8")):
+        text = (source / path).read_text(encoding="utf-8")
+        for reference in RUST_PATH_ATTRIBUTE.findall(text):
             relative = Path(os.path.normpath(path.parent / reference))
             if relative not in paths:
                 raise ValueError(f"Package source omits Rust module {reference!r} referenced by {path}")
+        for reference in RUST_INCLUDE_STR.findall(text):
+            relative = Path(os.path.normpath(path.parent / reference))
+            if relative not in paths:
+                raise ValueError(f"Package source omits embedded file {reference!r} referenced by {path}")
 
 
 def stage_inputs(workspace, stage):

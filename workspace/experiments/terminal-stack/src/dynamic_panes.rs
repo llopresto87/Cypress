@@ -2326,6 +2326,11 @@ pub(crate) fn run(
         println!("Offscreen evidence records fixture passed");
         return Ok(());
     }
+    if enabled("CYPRESS_DYNAMIC_CYCLE_READINESS_LAYOUT_FIXTURE") {
+        inspector::cycle_readiness_layout_fixture();
+        println!("Offscreen cycle readiness fixture passed");
+        return Ok(());
+    }
     if enabled("CYPRESS_DYNAMIC_RECORDED_BATCH_LAYOUT_FIXTURE") {
         inspector::recorded_batch_layout_fixture();
         println!("Offscreen recorded batch rows fixture passed");

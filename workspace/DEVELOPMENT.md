@@ -79,6 +79,22 @@ What this does not establish, and the owner has not decided:
   Library Exception text is in the Debian `copyright` files under `NOTICE-texts/`
   and was not separately reviewed. macOS links the system `libc++abi`.
 
+## Cycle readiness and Python
+
+The Cycle readiness inspector view embeds three seed files at compile time
+(`tools/cycle-export.py`, `tools/cycle.py`,
+`templates/knowledge-graph/grill-lint.py`) and runs them with a system Python 3.10
+or newer; it is the only workspace feature that needs Python. The floor is what
+was measured: the export's output was byte-identical on 3.10, 3.11, 3.12 and
+3.14 and the tool does not import on 3.9. The seed's declared floor for its other
+tools is 3.14; this view does not need that. The package source inventory
+lists the three files, and `test_ci_package.py` fails if a package omits an
+`include_str!` target. Editing any of the three files changes what the binary
+embeds, so the committed binaries and their `NOTICES.md` are stale after such a
+change until rebuilt. Not exercised yet: Windows (`py -3` discovery, the
+MinGW-built binary) and macOS system Python, which is older than 3.10 on some
+releases.
+
 ## Windows
 
 Known limits found by an independent review of the port (not yet fixed unless

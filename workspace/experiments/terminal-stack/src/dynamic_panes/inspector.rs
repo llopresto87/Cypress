@@ -6,6 +6,7 @@ mod catalog;
 mod catalog_worker;
 #[cfg(feature = "plant-link-check")]
 mod contract_mappings;
+mod cycle_readiness;
 #[cfg(feature = "plant-link-check")]
 mod decision_refs;
 mod document_pages;
@@ -98,6 +99,7 @@ pub(super) enum Section {
     Verification,
     RecordedEvidence,
     RecordedBatchRows,
+    CycleReadiness,
     RecordedUsage,
     Evaluations,
     Sessions,
@@ -110,7 +112,7 @@ pub(super) enum Section {
     Search,
 }
 
-const NAVIGATION: [(&str, Option<Section>); 24] = [
+const NAVIGATION: [(&str, Option<Section>); 25] = [
     ("Overview", Some(Section::Overview)),
     ("@bEngineering records", None),
     ("  Specifications", Some(Section::Specifications)),
@@ -122,6 +124,7 @@ const NAVIGATION: [(&str, Option<Section>); 24] = [
     ("  Verification", Some(Section::Verification)),
     ("  Recorded evidence", Some(Section::RecordedEvidence)),
     ("  Recorded batch rows", Some(Section::RecordedBatchRows)),
+    ("  Cycle readiness", Some(Section::CycleReadiness)),
     ("  Recorded usage", Some(Section::RecordedUsage)),
     ("  Evaluations", Some(Section::Evaluations)),
     ("  Sessions", Some(Section::Sessions)),
@@ -151,6 +154,7 @@ impl Section {
             Self::Verification => Collection::Verification,
             Self::RecordedEvidence => Collection::RecordedEvidence,
             Self::RecordedBatchRows => Collection::RecordedBatchRows,
+            Self::CycleReadiness => Collection::CycleReadiness,
             Self::RecordedUsage => Collection::Changelog,
             Self::Evaluations => Collection::Evaluations,
             Self::Sessions => Collection::Sessions,
@@ -175,6 +179,7 @@ impl Section {
                 | Self::Verification
                 | Self::RecordedEvidence
                 | Self::RecordedBatchRows
+                | Self::CycleReadiness
                 | Self::RecordedUsage
                 | Self::Evaluations
                 | Self::Sessions
@@ -200,6 +205,7 @@ impl Section {
                 | Self::Verification
                 | Self::RecordedEvidence
                 | Self::RecordedBatchRows
+                | Self::CycleReadiness
                 | Self::DefaultPlan
         )
     }
@@ -216,6 +222,7 @@ impl Section {
                 | Self::Data
                 | Self::RecordedEvidence
                 | Self::RecordedBatchRows
+                | Self::CycleReadiness
                 | Self::DefaultPlan
         )
     }
@@ -274,6 +281,7 @@ impl Section {
             Self::Verification => "Verification\nAuthored verification runbook unavailable.",
             Self::RecordedEvidence => "Recorded verification evidence is unavailable.",
             Self::RecordedBatchRows => "Recorded batch rows are unavailable.",
+            Self::CycleReadiness => "Cycle readiness is unavailable.",
             Self::RecordedUsage => "Recorded usage is unavailable.",
             Self::Evaluations => "Evaluations\nEvaluation documents are unavailable.",
             Self::Sessions => "Sessions\nSession records are unavailable.",
@@ -1357,6 +1365,10 @@ impl Inspector {
                 "Line 3 · review 1 fixture reviewer rev detail",
                 Some("review 1 fixture reviewer rev detail"),
             ),
+            Section::CycleReadiness => (
+                "Unavailable · landed · needs git (fixture)",
+                Some("This status is not computed by the workspace and is never inferred."),
+            ),
             Section::Specifications if catalog_detail == CatalogDetail::ContractMappings => (
                 "Authored Covers row",
                 Some("Covers · FIXTURE_CONTRACT\nTest · synthetic test reference"),
@@ -1692,6 +1704,7 @@ impl Inspector {
                     | Section::Data
                     | Section::RecordedEvidence
                     | Section::RecordedBatchRows
+                    | Section::CycleReadiness
             )
         );
         if let Some(loader) = &mut self.loader {
@@ -2577,6 +2590,10 @@ impl Inspector {
                                 "Authored batch rows",
                                 "No authored batch rows in this record",
                             ),
+                            Section::CycleReadiness => (
+                                "Cycle export (authored facts only)",
+                                "The export returned nothing for this unit",
+                            ),
                             Section::Specifications
                                 if self.catalog_detail == CatalogDetail::SpecRelated =>
                             {
@@ -2698,6 +2715,10 @@ impl Inspector {
                             } if section == Section::Verification && paths.len() == 1 => {
                                 "Gate table incomplete or ambiguous · Open runbook source".into()
                             }
+                            _ if section == Section::CycleReadiness => format!(
+                                "{}\nNot a readiness result · Unavailable items are listed · Enter opens source",
+                                self.catalog.status(name),
+                            ),
                             _ if section == Section::RecordedBatchRows => format!(
                                 "{}\nHover for raw row · Enter opens source",
                                 self.catalog.status(name),
@@ -2762,7 +2783,10 @@ impl Inspector {
                         self.details.set_tooltip(
                             "Section 9 of docs/graph/plans/grill.md. Enter opens the source row. Default plan file opens the full document.",
                         );
-                    } else if section == Section::RecordedBatchRows {
+                    } else if matches!(
+                        section,
+                        Section::RecordedBatchRows | Section::CycleReadiness
+                    ) {
                         let description = match &self.catalog {
                             catalog::CatalogView::Unavailable => {
                                 "Batch record directory unavailable".into()
@@ -2908,6 +2932,8 @@ impl Inspector {
                     (Some(Section::RecordedEvidence), false) => "Records",
                     (Some(Section::RecordedBatchRows), true) => "All records",
                     (Some(Section::RecordedBatchRows), false) => "Rows",
+                    (Some(Section::CycleReadiness), true) => "All units",
+                    (Some(Section::CycleReadiness), false) => "Readiness",
                     (Some(Section::Specifications), true)
                         if self.catalog_detail == CatalogDetail::ContractMappings =>
                     {
@@ -2950,6 +2976,10 @@ impl Inspector {
                     (Some(Section::RecordedBatchRows), true) => "Back to the batch record list",
                     (Some(Section::RecordedBatchRows), false) => {
                         "Inspect authored batch record rows"
+                    }
+                    (Some(Section::CycleReadiness), true) => "Back to the plan unit list",
+                    (Some(Section::CycleReadiness), false) => {
+                        "Inspect the cycle export for this unit"
                     }
                     (Some(Section::Specifications), true)
                         if self.catalog_detail == CatalogDetail::ContractMappings =>
@@ -3085,6 +3115,7 @@ impl Inspector {
                     | Section::Data
                     | Section::RecordedEvidence
                     | Section::RecordedBatchRows
+                    | Section::CycleReadiness
             )
         ) {
             rows.iter().map(record_tooltip).collect()
@@ -3286,6 +3317,42 @@ pub(super) fn recorded_batch_layout_fixture() {
         assert!(row.path.ends_with("unit-fixture/batch-record.txt"));
         inspector.toggle_graph_view(0, catalog);
         assert_eq!(inspector.graph_view.label(), "All records");
+        inspector.toggle_graph_view(0, inspector.state.presentation);
+        assert_eq!(inspector.records.value(), 1);
+    }
+}
+
+pub(super) fn cycle_readiness_layout_fixture() {
+    let console = crate::pane_layout::Layout::default().open_first().unwrap();
+    let mut inspector = Inspector::new(|| {}, |_, _| {});
+    inspector.panel.show();
+    inspector.set_context(Some(Context {
+        console,
+        project: ProjectId::Alpha,
+        selection_epoch: 1,
+    }));
+    inspector.select(Section::CycleReadiness);
+    for (width, height) in [(SIDEBAR_WIDTH, 490), (730, 330)] {
+        inspector.panel.resize(0, 0, width, height);
+        inspector.panel.layout();
+        inspector.resize_navigation();
+        assert_eq!(inspector.graph_view.label(), "Readiness");
+        let catalog = inspector.state.presentation;
+        inspector.toggle_graph_view(0, catalog);
+        assert!(inspector
+            .details
+            .label()
+            .contains("Cycle export (authored facts only)"));
+        assert_eq!(inspector.graph_view.label(), "All units");
+        let row = inspector.record(1, inspector.state.presentation).unwrap();
+        assert_eq!(
+            record_name(row),
+            "Unavailable · landed · needs git (fixture)"
+        );
+        assert!(record_tooltip(row).contains("never inferred"));
+        assert!(!record_name(row).starts_with("Ready"));
+        inspector.toggle_graph_view(0, catalog);
+        assert_eq!(inspector.graph_view.label(), "All units");
         inspector.toggle_graph_view(0, inspector.state.presentation);
         assert_eq!(inspector.records.value(), 1);
     }

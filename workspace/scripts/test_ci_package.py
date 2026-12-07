@@ -109,6 +109,18 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "omits Rust module.*markdown_tables.rs"):
             verify_rust_module_inventory(source, source_files(source))
 
+    def test_application_source_manifest_covers_embedded_seed_tools(self):
+        repository = Path(__file__).resolve().parents[2]
+        source = self.releases / "source"
+        manifest = stage_application_sources(repository / "workspace", source)
+        for relative in ("tools/cycle-export.py", "tools/cycle.py",
+                         "templates/knowledge-graph/grill-lint.py"):
+            self.assertEqual((source / relative).read_bytes(), (repository / relative).read_bytes())
+            self.assertIn(f"  application-source/{relative}\n".encode(), manifest)
+        (source / "tools/cycle.py").unlink()
+        with self.assertRaisesRegex(ValueError, "omits embedded file.*cycle.py"):
+            verify_rust_module_inventory(source, source_files(source))
+
     def test_artifact_paths_are_literal_and_consumed_without_a_glob(self):
         self.sidecar.write_text(self.record)
         output = package.action_outputs(package.verify(self.releases, self.archive))

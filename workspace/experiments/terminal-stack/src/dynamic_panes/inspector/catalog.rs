@@ -574,6 +574,16 @@ impl CatalogView {
                 false,
             );
         }
+        if section == Section::CycleReadiness {
+            return Self::ready(
+                vec![Row::graph(
+                    "docs/graph/plans/unit-fixture/batch-record.txt".into(),
+                    "unit-fixture/batch-record.txt".into(),
+                    None,
+                )],
+                false,
+            );
+        }
         if section == Section::RecordedEvidence {
             return Self::ready(
                 vec![Row::graph(

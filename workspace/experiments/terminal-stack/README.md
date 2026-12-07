@@ -481,6 +481,28 @@ CYPRESS project. To use the same lists in the read-only trial, set
   raw source at the selected line, and **All records** returns to the list.
   Use **Refresh** to recheck discovery and in-place edits. Recorded paths,
   hashes, commands, and verdicts are displayed as text.
+- **Cycle readiness** lists the same plan units. Choose **Readiness** to run
+  the seed's data-only cycle export (SPEC-0027) for the selected unit and read
+  its result. It needs a system Python 3.10 or newer on `PATH`; with none the
+  view says "Readiness unavailable" and shows nothing else. The export is the
+  seed's own `tools/cycle-export.py`, embedded in the binary with the two seed
+  files it loads and written to a fresh private temporary directory for each
+  run, never taken from the plant. It runs in isolated mode (`-I -X utf8 -B`)
+  with an empty environment, no stdin, a 10-second deadline, at most 256 KiB of
+  output, and is killed on a timeout, an overrun or a change of selection. It
+  reads under the plant root without following links and writes nothing; the
+  workspace checks the plan and batch record are unchanged when it finishes.
+  Rows show each increment's phase and the hold condition `cycle.py` records
+  (conditions 1 to 3), RED-file hash states, tip failures, unruled and
+  unattributed questions and tests recorded as not run. **A row without a hold
+  says "No hold recorded here · not a readiness result."** The first row names
+  every status the export does not compute (landed, ready, in flight, waits,
+  expected RED, design readiness, acceptance, usage: they need git or the
+  plant's specs), and each has its own **Unavailable** row with the export's
+  reason. A refused unit, a timeout, an oversized or malformed result, a
+  truncated export and a result made stale by an edit during the run are each
+  labelled in words. Tooltip detail is dropped when you page away, as in other
+  versioned lists.
 - **Recorded usage** lists authored **Session metrics** headings from the
   first 512 KiB of `docs/graph/changelog.md`, up to 160 headings. Open a row
   to read the changelog in **Source** beginning at that heading. The inspector

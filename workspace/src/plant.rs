@@ -521,6 +521,7 @@ pub(crate) enum Collection {
     Verification,
     RecordedEvidence,
     RecordedBatchRows,
+    CycleReadiness,
     Evaluations,
     Sessions,
     Api,
@@ -576,7 +577,9 @@ impl Collection {
             Self::Runbooks => Scope::GraphDirectory("runbooks"),
             Self::Documents => Scope::Project,
             Self::Verification => Scope::GraphFile("runbooks/verification.md"),
-            Self::RecordedEvidence | Self::RecordedBatchRows => Scope::GraphDirectory("plans"),
+            Self::RecordedEvidence | Self::RecordedBatchRows | Self::CycleReadiness => {
+                Scope::GraphDirectory("plans")
+            }
             Self::Evaluations => Scope::GraphDirectory("evaluations"),
             Self::Sessions => Scope::GraphDirectory("plans/sessions"),
             Self::Api => Scope::GraphDirectory("api"),
@@ -882,6 +885,13 @@ impl Plant {
         Ok(false)
     }
 
+    /// The registered root path. Callers that hand it to another process must
+    /// treat it as a name, not as the confined handle this reader holds.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn root_path(&self) -> &Path {
+        &self.root
+    }
+
     #[cfg(any(unix, windows))]
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::open_expected(path, None)
@@ -1074,7 +1084,7 @@ impl Plant {
         };
         let unit_record = match collection {
             Collection::RecordedEvidence => Some("evidence.jsonl"),
-            Collection::RecordedBatchRows => Some("batch-record.txt"),
+            Collection::RecordedBatchRows | Collection::CycleReadiness => Some("batch-record.txt"),
             _ => None,
         };
         let mut records = Vec::new();

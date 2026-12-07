@@ -232,8 +232,8 @@ $ python3 -I tools/cycle-export.py --plant ~/proj --unit wave-3
 | Question | Why it matters | Current assumption | Owner | Resolves by |
 |---|---|---|---|---|
 | Should an independent tester review X1000 to X1006? | the export and its cases were written together, and none was seen failing against an absent tool first | read by the author only | tester | an independent read, signed in §0 and §12 |
-| How does the workspace locate a trusted copy of `cycle-export.py`? | it must not run the copy inside the plant it reads | the workspace ships in the seed checkout beside `tools/`; a packaged binary has no such copy | architect | the workspace's integration round |
-| Can `ruling_hold` plus the unavailable list be read as ready by a caller? | a null hold is not readiness | §6 says so in words; the workspace must render unavailable, not green | product | the workspace's integration round |
+| How does the workspace locate a trusted copy of `cycle-export.py`? | it must not run the copy inside the plant it reads | answered 2026-12-07: the workspace embeds the export and the two seed files it loads at compile time and writes them to a fresh private directory for each run | architect | resolved in the workspace's Cycle readiness view |
+| Can `ruling_hold` plus the unavailable list be read as ready by a caller? | a null hold is not readiness | answered 2026-12-07: the workspace view labels a null hold "No hold recorded here · not a readiness result", lists every unavailable status first, and refuses an export that lacks the list | product | resolved in the workspace's Cycle readiness view |
 
 ## 12. Changelog
 
@@ -242,3 +242,8 @@ $ python3 -I tools/cycle-export.py --plant ~/proj --unit wave-3
   contracts; the report and the export share `cycle.py`'s parsers and
   `ruling_hold`, so the cases compare rather than re-derive. The independent
   tester's read is open (§11).
+- 2026-12-07 — the workspace's Cycle readiness view calls this command from an
+  embedded copy of the tool (Python 3.10 or newer; measured byte-identical output
+  on 3.10, 3.11, 3.12 and 3.14, import failure on 3.9). The two §11 questions
+  about locating the tool and about reading a null hold as ready are answered
+  there; the independent tester's read stays open.
