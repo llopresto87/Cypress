@@ -213,6 +213,88 @@ mod tests {
     }
 
     #[test]
+    fn the_reported_grid_never_exceeds_the_pixels_the_pane_draws() {
+        // The renderer draws `cols * cell_width` pixels inside the viewport
+        // `width - FRAME_HORIZONTAL`. If cols ever rounded up, the program would
+        // draw past the clip and its right edge would be cut off.
+        for points in [12, 14, 16, 18, 20] {
+            let text = TextSize::from_points(points).unwrap();
+            let cell = text.cell_width();
+            let cell_h = text.cell_height();
+            for width in 0..2200 {
+                let size = TerminalSize::for_text(width, 900, text);
+                let viewport = (width - FRAME_HORIZONTAL).max(0);
+                if (3..500).contains(&size.cols) {
+                    assert!(i32::from(size.cols) * cell <= viewport, "{points} pt, {width} px");
+                    assert!(viewport < (i32::from(size.cols) + 1) * cell, "{points} pt, {width} px");
+                }
+            }
+            for height in 0..1200 {
+                let size = TerminalSize::for_text(1200, height, text);
+                let viewport = (height - FRAME_VERTICAL).max(0);
+                if (3..300).contains(&size.rows) {
+                    assert!(i32::from(size.rows) * cell_h <= viewport, "{points} pt, {height} px");
+                    assert!(viewport < (i32::from(size.rows) + 1) * cell_h, "{points} pt, {height} px");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pane_dimensions_and_for_text_are_inverse_at_every_text_size_and_boundary() {
+        for points in [12, 14, 16, 18, 20] {
+            let text = TextSize::from_points(points).unwrap();
+            for (cols, rows) in [(2, 2), (16, 4), (80, 24), (119, 39), (157, 44)] {
+                let (w, h) = TerminalSize::pane_dimensions(cols, rows, text);
+                let exact = TerminalSize::for_text(w, h, text);
+                assert_eq!((i32::from(exact.cols), i32::from(exact.rows)), (cols, rows));
+                // One pixel short of the exact pane drops a column and a row; a
+                // pixel less than a whole cell more adds none.
+                let short = TerminalSize::for_text(w - 1, h - 1, text);
+                assert_eq!(
+                    (i32::from(short.cols), i32::from(short.rows)),
+                    ((cols - 1).max(2), (rows - 1).max(2))
+                );
+                let spare = TerminalSize::for_text(
+                    w + text.cell_width() - 1,
+                    h + text.cell_height() - 1,
+                    text,
+                );
+                assert_eq!(spare, exact);
+            }
+        }
+    }
+
+    #[test]
+    fn a_layout_that_settles_after_a_change_commits_the_final_pane_width() {
+        // A sidebar toggle, an inspector dock and a split each move the pane in
+        // several steps. Whatever the intermediate widths, and even if the first
+        // TIOCSWINSZ fails, the size the PTY ends on comes from the last width.
+        let text = TextSize::DEFAULT;
+        let mut state = ResizeState::new(TerminalSize::for_text(1086, 719, text));
+        let mut applied = Vec::new();
+        let mut now = Instant::now();
+        let widths = [1086, 840, 399, 1086 - 180 + 66, 700];
+        for (index, width) in widths.into_iter().enumerate() {
+            let want = TerminalSize::for_text(width, 719, text);
+            let fail_first = index == 1;
+            state.update(want, now, |pty| {
+                if fail_first {
+                    Err("injected".into())
+                } else {
+                    applied.push(pty);
+                    Ok(())
+                }
+            });
+            now += Duration::from_millis(1);
+        }
+        let last = TerminalSize::for_text(700, 719, text);
+        assert_eq!(state.actual, last);
+        assert_eq!(applied.last().copied(), Some(last.pty()));
+        assert!(state.error.is_none() && state.retry_at.is_none());
+    }
+
+    #[test]
     fn retries_are_delayed_bounded_and_do_not_commit_failed_geometry() {
         let initial = TerminalSize::DEFAULT;
         let target = TerminalSize::new(100, 30);
