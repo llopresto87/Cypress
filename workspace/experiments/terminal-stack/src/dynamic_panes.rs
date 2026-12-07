@@ -3339,6 +3339,16 @@ pub(crate) fn run(
         window.add(&inspector.panel);
         inspector.embed();
     }
+    // The page and the panel cover the sidebar's own grip, so the column's right
+    // edge gets a handle of its own above both while the page is open.
+    let mut sidebar_edge = match (&drill, &sidebar) {
+        (Some(_), Some(sidebar)) => {
+            let edge = sidebar::edge_handle(sidebar);
+            window.add(&edge);
+            Some(edge)
+        }
+        _ => None,
+    };
     if let Some(drill) = &drill {
         // Back and the section rows forward to the existing inspector events
         // and their gates, like the sidebar's own clicks.
@@ -6733,6 +6743,15 @@ pub(crate) fn run(
                 if !inspector.panel.visible() {
                     inspector.panel.show();
                 }
+                if let Some(edge) = &mut sidebar_edge {
+                    let rect = (x + width - sidebar::GRIP, y, sidebar::GRIP, height);
+                    if (edge.x(), edge.y(), edge.w(), edge.h()) != rect {
+                        edge.resize(rect.0, rect.1, rect.2, rect.3);
+                    }
+                    if !edge.visible() {
+                        edge.show();
+                    }
+                }
                 // FLTK repaints only the damaged widget, so a sidebar redraw
                 // (a toggle, a restored layout, a plant change) would paint over
                 // the page and the panel stacked above it. Damage them with it.
@@ -6741,9 +6760,17 @@ pub(crate) fn run(
                     drill_seen_sidebar = Some(seen);
                     drill.widget.redraw();
                     inspector.panel.redraw();
+                    if let Some(edge) = &mut sidebar_edge {
+                        edge.redraw();
+                    }
                 }
             } else {
                 drill_seen_sidebar = None;
+                if let Some(edge) = &mut sidebar_edge {
+                    if edge.visible() {
+                        edge.hide();
+                    }
+                }
                 if drill.widget.visible() {
                     drill.widget.hide();
                 }

@@ -22,21 +22,24 @@ use fltk::{
 use inspector::Section;
 use std::ffi::{CStr, CString};
 
-/// Expanded width at 1x, from the reference (mockup 01).
-pub(super) const EXPANDED_WIDTH: i32 = 246;
+/// The expanded width a new workspace starts with, and what a double-click on
+/// the right edge goes back to. The reference (mockup 01) draws 246; long file
+/// names in the drill-in page read better with a little more.
+pub(super) const EXPANDED_WIDTH: i32 = 280;
 /// Icon rail width at 1x, from the reference (mockup 03).
 pub(super) const RAIL_WIDTH: i32 = 64;
 /// The narrowest expanded width a drag may reach.
 pub(super) const MIN_EXPANDED: i32 = 200;
 /// Below this window width the sidebar starts collapsed to the rail.
 pub(super) const COLLAPSE_BELOW: i32 = 1100;
-/// Width of the draggable strip on the expanded sidebar's right edge.
-const GRIP: i32 = 6;
+/// Width of the draggable strip on the sidebar's right edge (the expanded
+/// sidebar's own, and the edge handle laid over the drill-in page).
+pub(super) const GRIP: i32 = 6;
 const ICON: i32 = 18;
 
-/// The widest expanded sidebar for a window: 40 percent of its width.
+/// The widest expanded sidebar for a window: 45 percent of its width.
 pub(super) fn max_expanded(window_width: i32) -> i32 {
-    (window_width * 2 / 5).max(MIN_EXPANDED)
+    (window_width * 9 / 20).max(MIN_EXPANDED)
 }
 
 pub(super) fn clamp_width(width: i32, window_width: i32) -> i32 {
@@ -676,6 +679,20 @@ impl State {
         }
     }
 
+    /// A double-click on the right edge: back to the starting width. Returns
+    /// whether the width changed.
+    pub(super) fn reset_width(&mut self) -> bool {
+        self.dragging = false;
+        std::mem::replace(&mut self.width, EXPANDED_WIDTH) != EXPANDED_WIDTH
+    }
+
+    /// The expanded width a drag asks for, `delta` pixels from `start`, kept in
+    /// the window's range. Returns whether it changed the chosen width.
+    pub(super) fn drag_width(&mut self, start: i32, delta: i32) -> bool {
+        let width = clamp_width(start + delta, self.window_width);
+        std::mem::replace(&mut self.width, width) != width
+    }
+
     /// Follows the window width: it starts collapsed below `COLLAPSE_BELOW`, and
     /// an automatic collapse is undone when the window grows past it again. A
     /// choice the user made is never overridden going up.
@@ -846,7 +863,7 @@ fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
         Hit::Destination(destination) => destination.tooltip(),
         Hit::Search => c"Search in active plant",
         Hit::Settings => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
-        Hit::Grip => c"Drag to resize the sidebar",
+        Hit::Grip => EDGE_TIP,
     }
 }
 
@@ -947,6 +964,16 @@ fn handle_event(
                 current_layout(widget, &state).hit(x, y)
             };
             let pressed_before = state.borrow().pressed;
+            if next == Some(Hit::Grip) && app::event_clicks() {
+                // A double-click on the edge puts the starting width back.
+                let changed = state.borrow_mut().reset_width();
+                if changed {
+                    (links.borrow_mut().activate)(Click::Layout);
+                }
+                (links.borrow_mut().activate)(Click::LayoutSettled);
+                widget.redraw();
+                return true;
+            }
             {
                 let mut state = state.borrow_mut();
                 state.pressed = next.filter(|hit| enabled(*hit, &state));
@@ -1069,6 +1096,127 @@ fn session_key(
         KeyOutcome::Ignore => {}
     }
     true
+}
+
+const EDGE_TIP: &CStr = c"Drag to resize the sidebar \xc2\xb7 double-click for the starting width";
+
+/// The sidebar's right edge while the drill-in page is open. The page and the
+/// inspector panel sit over the sidebar's column and cover its own grip, so this
+/// thin handle is laid over the column's right edge, above both, by `run()`. It
+/// shares the sidebar's state and links: a drag changes the same chosen width
+/// and reports the same `Layout` and `LayoutSettled` clicks, so the work row,
+/// the terminals and the saved layout follow exactly as for the sidebar's grip.
+/// It paints nothing at rest (the page and the panel show through) and a bar
+/// while hovered or dragged.
+pub(super) fn edge_handle(sidebar: &Sidebar) -> Widget {
+    let mut widget = Widget::new(0, 0, 0, 0, None);
+    let hot = Rc::new(Cell::new(false));
+    // The pointer's x and the column width when a drag started.
+    let anchor: Rc<Cell<Option<(i32, i32)>>> = Rc::new(Cell::new(None));
+    let draw_hot = hot.clone();
+    widget.draw(move |widget| {
+        if draw_hot.get() {
+            draw::set_draw_color(colour(tokens().accent_border));
+            draw::draw_rectf(widget.x() + widget.w() - 3, widget.y(), 3, widget.h());
+        }
+    });
+    let state = sidebar.state.clone();
+    let links = sidebar.links.clone();
+    widget.handle(move |widget, event| edge_event(widget, &state, &links, &hot, &anchor, event));
+    widget.hide();
+    widget
+}
+
+/// Repaints the handle's strip with whatever lies under it: the handle paints
+/// nothing at rest, so its own redraw alone would leave the bar behind.
+fn repaint_edge(widget: &Widget) {
+    if let Some(mut window) = widget.window() {
+        window.set_damage_area(
+            fltk::enums::Damage::All,
+            widget.x(),
+            widget.y(),
+            widget.w(),
+            widget.h(),
+        );
+    }
+}
+
+fn edge_event(
+    widget: &mut Widget,
+    state: &Rc<RefCell<State>>,
+    links: &Rc<RefCell<Links>>,
+    hot: &Cell<bool>,
+    anchor: &Cell<Option<(i32, i32)>>,
+    event: Event,
+) -> bool {
+    // No state borrow is held across a call that can deliver another event
+    // (the links, the cursor, the tooltip, a repaint).
+    match event {
+        Event::Enter | Event::Move => {
+            if !hot.replace(true) {
+                repaint_edge(widget);
+                fltk::misc::Tooltip::enter_area(widget, 0, 0, widget.w(), widget.h(), EDGE_TIP);
+            }
+            set_cursor(widget, true);
+            true
+        }
+        Event::Leave => {
+            if anchor.get().is_none() {
+                hot.set(false);
+                repaint_edge(widget);
+                set_cursor(widget, false);
+            }
+            true
+        }
+        // Every press is taken so none reaches the page or a terminal; focus
+        // is never taken (`Event::Focus` stays unhandled).
+        Event::Push => {
+            if app::event_mouse_button() != app::MouseButton::Left {
+                return true;
+            }
+            if app::event_clicks() {
+                anchor.set(None);
+                let changed = state.borrow_mut().reset_width();
+                if changed {
+                    (links.borrow_mut().activate)(Click::Layout);
+                }
+                (links.borrow_mut().activate)(Click::LayoutSettled);
+                return true;
+            }
+            let start = {
+                let state = state.borrow();
+                clamp_width(state.width, state.window_width)
+            };
+            anchor.set(Some((app::event_x(), start)));
+            true
+        }
+        Event::Drag => {
+            if let Some((x, start)) = anchor.get() {
+                let changed = state.borrow_mut().drag_width(start, app::event_x() - x);
+                if changed {
+                    (links.borrow_mut().activate)(Click::Layout);
+                }
+            }
+            true
+        }
+        Event::Released => {
+            if anchor.take().is_some() {
+                (links.borrow_mut().activate)(Click::LayoutSettled);
+                let (x, y) = (app::event_x(), app::event_y());
+                let inside = x >= widget.x()
+                    && x < widget.x() + widget.w()
+                    && y >= widget.y()
+                    && y < widget.y() + widget.h();
+                if !inside {
+                    hot.set(false);
+                    set_cursor(widget, false);
+                }
+                repaint_edge(widget);
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 fn set_cursor(widget: &Widget, resize: bool) {
@@ -1768,12 +1916,14 @@ mod tests {
     fn the_width_is_clamped_to_the_window_and_the_minimum() {
         assert_eq!(clamp_width(100, 1440), MIN_EXPANDED);
         assert_eq!(clamp_width(246, 1440), 246);
-        assert_eq!(clamp_width(9999, 1440), 1440 * 2 / 5);
+        assert_eq!(clamp_width(9999, 1440), 648, "45 percent of the window");
+        assert_eq!(clamp_width(9999, 3440), 1548);
+        assert_eq!(clamp_width(EXPANDED_WIDTH, 3440), EXPANDED_WIDTH);
         // A tiny window still allows the minimum.
         assert_eq!(clamp_width(246, 400), MIN_EXPANDED);
         let mut state = State::default();
         state.window_width = 1440;
-        assert_eq!(state.current_width(), 246);
+        assert_eq!(state.current_width(), EXPANDED_WIDTH);
         state.collapsed = true;
         assert_eq!(state.current_width(), RAIL_WIDTH);
     }
@@ -2025,7 +2175,33 @@ mod tests {
         // The width a window allows still caps what is shown.
         state.restore(None, Some(1500));
         state.window_width = 1000;
-        assert_eq!(state.current_width(), 400);
+        assert_eq!(state.current_width(), 450);
+    }
+
+    #[test]
+    fn a_drag_moves_the_edge_by_the_pointer_within_the_range_and_a_double_click_resets() {
+        let mut state = State::default();
+        state.sync_window(1440);
+        let start = state.current_width();
+        assert!(state.drag_width(start, 120));
+        assert_eq!(state.current_width(), EXPANDED_WIDTH + 120);
+        assert!(!state.drag_width(start, 120), "the same drag twice changes nothing");
+        assert!(state.drag_width(start, -5000));
+        assert_eq!(state.current_width(), MIN_EXPANDED);
+        assert!(state.drag_width(start, 5000));
+        assert_eq!(state.current_width(), 648);
+        assert!(state.reset_width());
+        assert_eq!(state.current_width(), EXPANDED_WIDTH);
+        assert!(!state.reset_width(), "a reset at the starting width changes nothing");
+        // The window caps a wide choice made in a wide window; growing the
+        // window back shows it again.
+        state.sync_window(3440);
+        state.drag_width(EXPANDED_WIDTH, 1000);
+        assert_eq!(state.current_width(), 1280);
+        state.sync_window(1440);
+        assert_eq!(state.current_width(), 648);
+        state.sync_window(3440);
+        assert_eq!(state.current_width(), 1280);
     }
 
     #[test]

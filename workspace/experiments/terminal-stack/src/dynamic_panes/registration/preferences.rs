@@ -340,7 +340,8 @@ pub(in crate::dynamic_panes) struct SidebarPrefs {
 impl SidebarPrefs {
     /// The widths a saved file may name. The sidebar clamps live drags to its
     /// own range; this only rejects nonsense read from disk.
-    pub(in crate::dynamic_panes) const WIDTH_RANGE: std::ops::RangeInclusive<i32> = 150..=1600;
+    /// The top leaves room for 45 percent of a window wider than 3440 px.
+    pub(in crate::dynamic_panes) const WIDTH_RANGE: std::ops::RangeInclusive<i32> = 150..=4000;
 
     fn is_default(self) -> bool {
         self == Self::default()
@@ -1277,6 +1278,37 @@ mod tests {
         let reset = store.load()?;
         assert_eq!(reset.appearance.sidebar, SidebarPrefs::default());
         assert_eq!(reset.schema_version, UI_COLORS_VERSION);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dragged_sidebar_width_comes_back_after_a_restart() -> io::Result<()> {
+        use crate::dynamic_panes::sidebar;
+        let (_scratch, directory) = scratch_store("sidebar-drag")?;
+        let store = Preferences::open_at(&directory)?;
+        // A drag on a 3440 px window to the widest the window allows.
+        let mut state = sidebar::State::default();
+        state.sync_window(3440);
+        state.drag_width(sidebar::EXPANDED_WIDTH, 5000);
+        assert_eq!(state.current_width(), 1548);
+        store.save_appearance(AppearanceEdit::Sidebar(SidebarPrefs {
+            collapsed: Some(state.user_collapsed),
+            width: Some(state.width),
+        }))?;
+        // No schema change: a sidebar layout was already a version 7 field.
+        let saved = store.load()?;
+        assert_eq!(saved.schema_version, UI_COLORS_VERSION);
+        let mut restored = sidebar::State::default();
+        restored.sync_window(3440);
+        restored.restore(saved.appearance.sidebar.collapsed, saved.appearance.sidebar.width);
+        assert_eq!(restored.current_width(), 1548);
+        assert!(!restored.collapsed);
+        // A file without the field (written before the sidebar existed) loads
+        // at the starting width.
+        let mut fresh = sidebar::State::default();
+        fresh.sync_window(3440);
+        fresh.restore(None, decode_sidebar(&json!({"collapsed": false})).width);
+        assert_eq!(fresh.current_width(), sidebar::EXPANDED_WIDTH);
         Ok(())
     }
 

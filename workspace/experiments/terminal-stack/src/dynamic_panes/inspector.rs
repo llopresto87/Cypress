@@ -583,6 +583,8 @@ pub(super) struct Inspector {
     records: HoldBrowser,
     record_buttons: Flex,
     name_column: i32,
+    /// How the record rows are laid out now (see `RowSpacers`).
+    row_spacers: RowSpacers,
     page_row: Flex,
     page_caption: Frame,
     search_hint: Rc<RefCell<String>>,
@@ -1081,6 +1083,7 @@ impl Inspector {
             records,
             record_buttons,
             name_column: 0,
+            row_spacers: RowSpacers::default(),
             page_row,
             page_caption,
             search_hint,
@@ -1360,6 +1363,9 @@ impl Inspector {
         if self.state.embedded {
             // No section list in the panel: the records take the room.
             if self.records.visible() {
+                if self.panel.w() != self.row_spacers.width {
+                    self.refit_record_lines();
+                }
                 // The list has no horizontal bar, so no room is kept for one.
                 let scrollbar = 0;
                 let button_rows = i32::from(self.page_row.visible())
@@ -1371,7 +1377,12 @@ impl Inspector {
                     button_rows,
                 );
                 let record_height =
-                    embedded_record_height(self.catalog.visible().len(), available, scrollbar);
+                    embedded_record_height(
+                        self.catalog.visible().len(),
+                        available,
+                        scrollbar,
+                        self.row_spacers.extra,
+                    );
                 if self.records.h() != record_height {
                     self.panel.fixed(&self.records, record_height);
                     self.panel.layout();
@@ -3158,6 +3169,50 @@ impl Inspector {
         self.render_catalog_rows(1);
     }
 
+    /// Adds the visible rows to the cleared record list, fitted to the panel's
+    /// width. The list has no horizontal bar: a name too long for its row takes
+    /// a second line (`fit_row_name`) and the row grows to hold it.
+    fn fill_record_lines(&mut self) {
+        let room = (self.panel.w() - 18 - app::scrollbar_size() - 10 - ROW_SPACER_ROOM).max(40);
+        fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
+        let line_height = fltk::draw::height();
+        let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
+        let dim = format!("\u{1}C{}", theme::Role::Muted.color().bits());
+        let (lines, column) = list_lines(&row_texts(&visible), room, &dim, &|text| {
+            fltk::draw::measure(text, false).0
+        });
+        if column != self.name_column {
+            self.name_column = column;
+            let widths = [column];
+            self.records
+                .set_column_widths(if column > 0 { &widths[..] } else { &[] });
+        }
+        self.row_spacers.width = self.panel.w();
+        self.row_spacers.extra = 0;
+        for (index, line) in lines.iter().enumerate() {
+            self.records.add(line);
+            let wrapped = line.contains('\n');
+            if wrapped {
+                self.row_spacers.extra += line_height + 2;
+            }
+            let spacer = self.row_spacers.image(line_height, wrapped);
+            self.records.set_icon(index as i32 + 1, Some(spacer));
+        }
+    }
+
+    /// The panel changed width (the sidebar's edge was dragged): fit the rows
+    /// again, keeping the selected row and the scroll position.
+    fn refit_record_lines(&mut self) {
+        let (selected, position) = (self.records.value(), self.records.position());
+        self.records.clear();
+        self.fill_record_lines();
+        if selected > 0 {
+            self.records.select(selected);
+        }
+        self.records.set_position(position);
+        self.records.redraw();
+    }
+
     fn render_catalog_rows(&mut self, selected_line: i32) {
         let record_focus = self.records.has_focus();
         self.catalog_presentation.set(self.state.presentation);
@@ -3379,27 +3434,7 @@ impl Inspector {
         };
         self.records.clear();
         if section.is_some() && !rows.is_empty() {
-            // A row too long for the list keeps its start and tail around a
-            // middle ellipsis, since the list has no horizontal bar.
-            let room = (self.panel.w() - 18 - app::scrollbar_size() - 10).max(40);
-            fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
-            let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
-            let dim = format!(
-                "\u{1}C{}",
-                theme::Role::Muted.color().bits()
-            );
-            let (lines, column) = list_lines(&row_texts(&visible), room, &dim, &|text| {
-                fltk::draw::measure(text, false).0
-            });
-            if column != self.name_column {
-                self.name_column = column;
-                let widths = [column];
-                self.records
-                    .set_column_widths(if column > 0 { &widths[..] } else { &[] });
-            }
-            for line in lines {
-                self.records.add(&line);
-            }
+            self.fill_record_lines();
             select_record_line(
                 &mut self.records,
                 selected_line,
@@ -3481,10 +3516,49 @@ fn embedded_available_height(
     (panel - (12 + 28 + 4 + 60) - 34 * button_rows - input_space - overview_space).max(16)
 }
 
+/// What a row's spacer icon takes from the text's room: FLTK's browser moves a
+/// row's text right by its icon's width plus 2.
+const ROW_SPACER_ROOM: i32 = 3;
+
+/// FLTK's browser makes a row one text line tall, or as tall as the row's icon.
+/// A name wrapped over two lines needs the taller row, so every record row
+/// carries an invisible icon one pixel wide: one line tall for most rows, two
+/// lines tall for a wrapped one. Every row has one so the text starts at the same
+/// x in all of them. The browser keeps the images by pointer, so they live here.
+#[derive(Default)]
+struct RowSpacers {
+    /// The line height the images were made for, a one-line and a two-line one.
+    images: Option<(i32, fltk::image::RgbImage, fltk::image::RgbImage)>,
+    /// The panel width the rows were last fitted to.
+    width: i32,
+    /// The height the wrapped rows add to the list.
+    extra: i32,
+}
+
+impl RowSpacers {
+    fn image(&mut self, line_height: i32, wrapped: bool) -> fltk::image::RgbImage {
+        if self.images.as_ref().is_none_or(|(height, _, _)| *height != line_height) {
+            let make = |height: i32| {
+                let height = height.max(1);
+                let pixels = vec![0_u8; height as usize * 4];
+                fltk::image::RgbImage::new(&pixels, 1, height, fltk::enums::ColorDepth::Rgba8)
+                    .expect("a transparent 1 px wide image")
+            };
+            // FLTK makes a row as tall as its icon plus 2: the one-line spacer
+            // leaves the row at its text height, the two-line one holds two
+            // lines and a little air.
+            self.images = Some((line_height, make(line_height - 2), make(2 * line_height)));
+        }
+        let (_, single, double) = self.images.as_ref().expect("made above");
+        if wrapped { double.clone() } else { single.clone() }
+    }
+}
+
 /// The embedded list shows every row of the page when the room allows, instead of
-/// the eight rows the beside-the-sidebar list was limited to.
-fn embedded_record_height(rows: usize, available: i32, scrollbar: i32) -> i32 {
-    let required = (rows.min(catalog::PAGE_SIZE) as i32 * 18).max(8) + scrollbar;
+/// the eight rows the beside-the-sidebar list was limited to. `extra` is what the
+/// wrapped rows of the page add.
+fn embedded_record_height(rows: usize, available: i32, scrollbar: i32, extra: i32) -> i32 {
+    let required = (rows.min(catalog::PAGE_SIZE) as i32 * 18).max(8) + extra + scrollbar;
     available.clamp(8, required.max(8))
 }
 
@@ -4810,10 +4884,74 @@ fn fit_folder(folder: &str, fits: &dyn Fn(&str) -> bool) -> Option<String> {
     })
 }
 
+/// Fits a row's name in two lines at most, never cutting its middle. A name that
+/// fits stays whole. Otherwise it breaks after the last separator (`-`, `_`,
+/// `.`, space, `/`) that fits on the first line, or where the first line is
+/// full when no separator falls in its second half, and the rest goes on a
+/// second line. Only when the rest does not fit either does the second line end
+/// in an ellipsis, followed by the extension (`.md`) when it can keep one.
+fn fit_row_name(name: &str, fits: &dyn Fn(&str) -> bool) -> String {
+    if fits(name) {
+        return name.to_owned();
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let text = |range: std::ops::Range<usize>| chars[range].iter().collect::<String>();
+    // The longest first line that fits, at least one character.
+    let full = (1..chars.len())
+        .rev()
+        .find(|&end| fits(&text(0..end)))
+        .unwrap_or(1);
+    // The extension's dot is no place to break: `plan.` over `md` reads badly.
+    let extension_dot = chars.iter().rposition(|ch| *ch == '.');
+    let separator = (full / 2..=full)
+        .rev()
+        .filter(|&end| end > 0 && Some(end - 1) != extension_dot)
+        .find(|&end| matches!(chars[end - 1], '-' | '_' | '.' | ' ' | '/' | '\\'));
+    let split = separator.unwrap_or(full);
+    let first = text(0..split);
+    let rest = &chars[split..];
+    if rest.is_empty() {
+        return first;
+    }
+    let second: String = rest.iter().collect();
+    if fits(&second) {
+        return format!("{first}\n{second}");
+    }
+    // The extension, when the name has a short one that the rest contains.
+    let extension = name
+        .rfind('.')
+        .map(|dot| &name[dot..])
+        .filter(|ext| ext.chars().count() <= 8 && ext.chars().count() < rest.len())
+        .unwrap_or("");
+    let ext_len = extension.chars().count();
+    let tail = |keep: usize| -> String {
+        rest[..keep]
+            .iter()
+            .chain(std::iter::once(&'…'))
+            .collect::<String>()
+            + extension
+    };
+    let body = rest.len() - ext_len;
+    let second = (1..body)
+        .rev()
+        .map(tail)
+        .find(|candidate| fits(candidate))
+        .or_else(|| {
+            // No room for the extension: a plain end ellipsis.
+            (1..rest.len())
+                .rev()
+                .map(|keep| rest[..keep].iter().chain(std::iter::once(&'…')).collect::<String>())
+                .find(|candidate| fits(candidate))
+        })
+        .unwrap_or_else(|| "…".to_owned());
+    format!("{first}\n{second}")
+}
+
 /// The browser lines for `texts` in `room` pixels and the width of the name
 /// column (0 when no row has a folder, so every line is one field). A folder is
 /// the second, dimmed field (`dim` is its format prefix); it is the folder that
-/// gives way when the room is short, never the file name.
+/// gives way when the room is short, never the file name. A name too long for
+/// its room takes a second line (see `fit_row_name`).
 fn list_lines(
     texts: &[(String, Option<String>)],
     room: i32,
@@ -4821,7 +4959,13 @@ fn list_lines(
     measure: &dyn Fn(&str) -> i32,
 ) -> (Vec<String>, i32) {
     let fits_in = |limit: i32| move |text: &str| measure(text) <= limit;
-    let widest = texts.iter().map(|(name, _)| measure(name)).max().unwrap_or(0);
+    // Only the names with a folder beside them share the column.
+    let widest = texts
+        .iter()
+        .filter(|(_, folder)| folder.is_some())
+        .map(|(name, _)| measure(name))
+        .max()
+        .unwrap_or(0);
     let column = (widest + 12).min((room * 3 / 5).max(60)).min(room);
     let folder_room = (room - column - 6).max(0);
     // A folder squeezed to a fragment says nothing: with under 40 px for it,
@@ -4832,20 +4976,22 @@ fn list_lines(
         return (
             texts
                 .iter()
-                .map(|(name, _)| crate::dynamic_panes::sidebar::ellipsise_middle(name, &fits))
+                .map(|(name, _)| fit_row_name(name, &fits))
                 .collect(),
             0,
         );
     }
     let name_fits = fits_in(column - 8);
     let folder_fits = fits_in(folder_room);
+    // A line without a tab is one field across the whole row, so a name with
+    // no folder beside it keeps the full width.
+    let whole_fits = fits_in(room);
     let lines = texts
         .iter()
         .map(|(name, folder)| {
-            let name = crate::dynamic_panes::sidebar::ellipsise_middle(name, &name_fits);
             match folder.as_deref().and_then(|folder| fit_folder(folder, &folder_fits)) {
-                Some(folder) => format!("{name}\t{dim} {folder}"),
-                None => name,
+                Some(folder) => format!("{}\t{dim} {folder}", fit_row_name(name, &name_fits)),
+                None => fit_row_name(name, &whole_fits),
             }
         })
         .collect();
@@ -4870,6 +5016,148 @@ fn record_name(row: &catalog::Row) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The drill-in page's right edge on a real display: a drag over the page
+    /// resizes the column, a double-click restores the starting width, the bar
+    /// it shows while hovered goes away with the pointer, the keyboard focus never
+    /// moves, and a wrapped name's row really is two lines tall (a press on its
+    /// second line selects it, not the next row).
+    #[test]
+    #[ignore = "requires a display and xdotool: run under xvfb-run"]
+    fn the_drill_page_edge_resizes_the_sidebar_and_wrapped_rows_are_two_lines_tall() {
+        use crate::dynamic_panes::drill::support;
+        use crate::dynamic_panes::sidebar;
+        use fltk::{
+            enums::{Color, Font, FrameType},
+            frame::Frame,
+            window::Window,
+        };
+        const CHILD: &str = "CYPRESS_SIDEBAR_EDGE_CHILD";
+        const NAME: &str = "dynamic_panes::inspector::tests::the_drill_page_edge_resizes_the_sidebar_and_wrapped_rows_are_two_lines_tall";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--ignored", "--exact", NAME, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the edge child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "edge child failed:\n{log}");
+            assert!(log.contains("sidebar-edge-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        let _app = app::App::default();
+        fltk::misc::Tooltip::disable();
+        let (window_width, height) = (1200, 600);
+        let mut window = Window::new(0, 0, window_width, height, "Sidebar edge");
+        let mut field = Input::new(1100, 10, 90, 24, None);
+        let sidebar = sidebar::Sidebar::new();
+        let mut column = sidebar.widget.clone();
+        // The page and panel stand-ins, above the sidebar as in the application.
+        let mut page = Frame::new(0, 0, 0, 0, None);
+        page.set_frame(FrameType::FlatBox);
+        page.set_color(Color::from_rgb(20, 60, 20));
+        let mut list = HoldBrowser::new(0, 0, 0, 0, None);
+        list.set_text_size(13);
+        let mut edge = sidebar::edge_handle(&sidebar);
+        window.end();
+        let place = {
+            let (mut column, mut page, mut list, mut edge) =
+                (column.clone(), page.clone(), list.clone(), edge.clone());
+            move |width: i32| {
+                column.resize(0, 0, width, height);
+                page.resize(0, 0, width, height);
+                list.resize(10, 150, width - 20, 300);
+                edge.resize(width - sidebar::GRIP, 0, sidebar::GRIP, height);
+            }
+        };
+        sidebar.state.borrow_mut().sync_window(window_width);
+        let clicks: Rc<RefCell<Vec<sidebar::Click>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let seen = clicks.clone();
+            let state = sidebar.state.clone();
+            let mut place = place.clone();
+            sidebar.links.borrow_mut().activate = Box::new(move |click| {
+                seen.borrow_mut().push(click);
+                if click == sidebar::Click::Layout {
+                    let width = state.borrow().current_width();
+                    place(width);
+                    app::redraw();
+                }
+            });
+        }
+        let mut place = place;
+        place(sidebar.width());
+        edge.show();
+        column.show();
+        window.show();
+        // A wrapped row, then a one-line row, with the spacers the list uses.
+        fltk::draw::set_font(Font::Helvetica, 13);
+        let line_height = fltk::draw::height();
+        let mut spacers = RowSpacers::default();
+        list.add("automatic-context-\nmanagement-plan.md");
+        list.set_icon(1, Some(spacers.image(line_height, true)));
+        list.add("README.md");
+        list.set_icon(2, Some(spacers.image(line_height, false)));
+        field.take_focus().expect("the field takes focus");
+        let focused = app::focus().map(|w| w.as_widget_ptr());
+        support::pump();
+
+        let start = sidebar.width();
+        assert_eq!(start, sidebar::EXPANDED_WIDTH);
+        // Hovering shows the bar; leaving takes it away again.
+        let bar_at = |window: &mut Window, x: i32| {
+            let data = support::snapshot(window);
+            let at = ((300 * window.w() + x) * 3) as usize;
+            (data[at], data[at + 1], data[at + 2])
+        };
+        support::move_to(&window, 500, 300);
+        let rest = bar_at(&mut window, start - 2);
+        support::move_to(&window, start - 3, 300);
+        assert_ne!(bar_at(&mut window, start - 2), rest, "no bar while hovered");
+        support::move_to(&window, 500, 300);
+        assert_eq!(bar_at(&mut window, start - 2), rest, "the bar stayed behind");
+
+        // A drag 100 px to the right widens the column by 100 px.
+        let drag = |from: i32, to: i32| {
+            support::move_to(&window, from, 300);
+            std::process::Command::new("xdotool").args(["mousedown", "1"]).status().unwrap();
+            support::pump();
+            for step in 1..=5 {
+                support::move_to(&window, from + (to - from) * step / 5, 300);
+            }
+            std::process::Command::new("xdotool").args(["mouseup", "1"]).status().unwrap();
+            support::pump();
+        };
+        drag(start - 3, start + 97);
+        assert_eq!(sidebar.width(), start + 100);
+        assert_eq!(column.w(), start + 100);
+        assert_eq!(clicks.borrow().last(), Some(&sidebar::Click::LayoutSettled));
+        // Past 45 percent of the window it stops there.
+        let wide = sidebar.width();
+        drag(wide - 3, 1000);
+        assert_eq!(sidebar.width(), window_width * 9 / 20);
+        // A double-click puts the starting width back.
+        let edge_x = sidebar.width() - 3;
+        support::move_to(&window, edge_x, 300);
+        std::process::Command::new("xdotool")
+            .args(["click", "--repeat", "2", "--delay", "80", "1"])
+            .status()
+            .unwrap();
+        support::pump();
+        assert_eq!(sidebar.width(), sidebar::EXPANDED_WIDTH);
+        assert_eq!(clicks.borrow().last(), Some(&sidebar::Click::LayoutSettled));
+        // Nothing on the edge moved the keyboard.
+        assert_eq!(app::focus().map(|w| w.as_widget_ptr()), focused);
+
+        // The wrapped row is two lines tall: its second line selects it.
+        let first_row = list.y() + 2;
+        support::click_at(&window, list.x() + 40, first_row + line_height + line_height / 2);
+        assert_eq!(list.value(), 1, "the second line of a wrapped row is that row");
+        support::click_at(&window, list.x() + 40, first_row + 2 * line_height + 2 + line_height / 2);
+        assert_eq!(list.value(), 2);
+        window.hide();
+        eprintln!("sidebar-edge-ok");
+    }
 
     #[test]
     fn another_plant_opens_on_the_section_the_open_page_showed() {
@@ -5155,6 +5443,15 @@ mod tests {
         assert_eq!(lines[0], "README.md\t\u{1}C1 …/architecture");
         assert_eq!(lines[1], "README.md\t\u{1}C1 docs/graph/api");
         assert_eq!(lines[2], "notes.md");
+        // A row with no folder beside it uses the whole row, not the name column.
+        let mixed = [
+            ("README.md".to_owned(), Some("docs/a".to_owned())),
+            ("README.md".to_owned(), Some("docs/b".to_owned())),
+            ("a-rather-long-decision-record-name.md".to_owned(), None),
+        ];
+        let (lines, column) = list_lines(&mixed, 300, "\u{1}C1", &measure);
+        assert!(column > 0 && measure("a-rather-long-decision-record-name.md") > column);
+        assert_eq!(lines[2], "a-rather-long-decision-record-name.md");
         // No room for a folder: the name alone, never a cut name.
         let (lines, _) = list_lines(&texts, 90, "\u{1}C1", &measure);
         assert!(lines.iter().all(|line| !line.contains('\t')));
@@ -5168,6 +5465,77 @@ mod tests {
         assert_eq!(fit_folder("a/b", &fits).as_deref(), Some("a/b"));
         let tail = fit_folder("x/very-very-long-folder-name", &fits).unwrap();
         assert!(tail.starts_with('…') && tail.ends_with("name") && tail.chars().count() <= 14);
+    }
+
+    #[test]
+    fn a_long_name_wraps_over_two_lines_and_is_never_cut_in_the_middle() {
+        let within = |chars: usize| move |text: &str| text.chars().count() <= chars;
+        let name = "automatic-context-management-plan.md";
+        // Room for the whole name: one line, untouched.
+        assert_eq!(fit_row_name(name, &within(40)), name);
+        // Not enough: it breaks after a separator and both halves are whole.
+        let wrapped = fit_row_name(name, &within(22));
+        assert_eq!(wrapped, "automatic-context-\nmanagement-plan.md");
+        assert_eq!(wrapped.replace('\n', ""), name, "nothing is dropped");
+        // The extension stays with the word before it.
+        assert_eq!(
+            fit_row_name(name, &within(34)),
+            "automatic-context-management-\nplan.md"
+        );
+        // Two lines are not enough: the second ends in an ellipsis and keeps
+        // the extension.
+        let cut = fit_row_name("avalon-draft-voice-assistant-subset-plan.md", &within(14));
+        let (first, second) = cut.split_once('\n').expect("two lines");
+        assert_eq!(first, "avalon-draft-");
+        assert!(second.ends_with("….md"), "{second:?}");
+        assert!(second.chars().count() <= 14);
+        assert!(!first.contains('…'), "the first line is never shortened");
+        // No separator in the second half of the line: a hard break where the
+        // line is full.
+        assert_eq!(fit_row_name("abcdefghijklmnop", &within(10)), "abcdefghij\nklmnop");
+        // A name without an extension ends in a plain ellipsis.
+        let plain = fit_row_name("abcdefghijklmnopqrstuvwxyz", &within(8));
+        assert_eq!(plain, "abcdefgh\nijklmno…");
+        // Nothing fits: never a panic, never an empty row.
+        assert!(!fit_row_name("name.md", &within(0)).is_empty());
+        assert_eq!(fit_row_name("", &within(0)), "");
+    }
+
+    #[test]
+    fn list_rows_stay_readable_from_the_narrowest_to_the_widest_sidebar() {
+        // About 7 px a character at the list's 13 px text.
+        let measure = |text: &str| text.chars().count() as i32 * 7;
+        let names = [
+            "automatic-context-management-plan.md",
+            "avalon-draft-voice-assistant-subset-plan.md",
+            "README.md",
+        ];
+        let texts: Vec<(String, Option<String>)> =
+            names.iter().map(|name| ((*name).to_owned(), None)).collect();
+        // The room the list gets in a 200 px sidebar, the starting 280 px one and
+        // the widest a 3440 px window allows (45 percent, 1548 px).
+        for (sidebar, wrapped_rows) in [(200, 2), (280, 2), (500, 0), (1548, 0)] {
+            let room = sidebar - 18 - 15 - 10 - ROW_SPACER_ROOM;
+            let (lines, _) = list_lines(&texts, room, "\u{1}C1", &measure);
+            for (line, name) in lines.iter().zip(names) {
+                assert!(
+                    line.lines().all(|part| measure(part) <= room),
+                    "{line:?} overflows {room} px"
+                );
+                assert!(line.lines().count() <= 2, "{line:?}");
+                if !line.contains('…') {
+                    assert_eq!(line.replace('\n', ""), name, "a whole name at {sidebar} px");
+                }
+            }
+            assert_eq!(
+                lines.iter().filter(|line| line.contains('\n')).count(),
+                wrapped_rows,
+                "{sidebar} px: {lines:?}"
+            );
+            if sidebar >= crate::dynamic_panes::sidebar::EXPANDED_WIDTH {
+                assert!(lines.iter().all(|line| !line.contains('…')), "{sidebar} px: {lines:?}");
+            }
+        }
     }
 
     #[test]
