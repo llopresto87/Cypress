@@ -791,7 +791,7 @@ fn fast_rows<T: EventListener>(
     let rgb = |color: Color| color.to_rgb();
     let offset = c.display_offset as i32;
     let row_width = c.visible_columns * cell_width;
-    let mut overlays: Vec<RowOverlay> = Vec::new();
+    let mut overlays: Vec<(i32, RowOverlay)> = Vec::new();
     let legible = |link: Color, background: Color| {
         crate::terminal_palette::contrast(link.to_rgb(), background.to_rgb()) >= 4.5
     };
@@ -805,9 +805,13 @@ fn fast_rows<T: EventListener>(
             continue;
         }
         let line = Line(row - offset);
-        let mut buffer =
-            crate::render_fast::Row::take(row_width, cell_height, rgb(c.default_background));
-        overlays.clear();
+        let mut buffer = crate::render_fast::Row::take(
+            c.x,
+            py,
+            row_width,
+            cell_height,
+            rgb(c.default_background),
+        );
         let cell_at = |column: i32| {
             let cell = &term.grid()[line][Column(column as usize)];
             alacritty_terminal::grid::Indexed {
@@ -889,12 +893,12 @@ fn fast_rows<T: EventListener>(
                 && cell.zerowidth().is_none()
                 && light_box_line_supported(cell.c);
             if box_line {
-                overlays.push(RowOverlay::BoxLine {
+                overlays.push((py, RowOverlay::BoxLine {
                     color: fg,
                     character: cell.c,
                     x: left,
                     width: glyph_width,
-                });
+                }));
             } else if cell.c != ' ' {
                 grapheme_tail.clear();
                 if let Some(extra) = cell.zerowidth() {
@@ -915,13 +919,13 @@ fn fast_rows<T: EventListener>(
                     let mut text = String::new();
                     text.push(cell.c);
                     text.push_str(&grapheme_tail);
-                    overlays.push(RowOverlay::Text {
+                    overlays.push((py, RowOverlay::Text {
                         color: fg,
                         text,
                         font,
                         x: left,
                         width: glyph_width,
-                    });
+                    }));
                 }
             }
             if cell.flags.intersects(Flags::ALL_UNDERLINES) {
@@ -931,71 +935,73 @@ fn fast_rows<T: EventListener>(
                         color_now = color(underline, c.colors, c.palette);
                     }
                 }
-                overlays.push(RowOverlay::Underline {
+                overlays.push((py, RowOverlay::Underline {
                     color: color_now,
                     flags: cell.flags,
                     x: left,
                     width: glyph_width,
-                });
+                }));
             } else if linked {
-                overlays.push(RowOverlay::Underline {
+                overlays.push((py, RowOverlay::Underline {
                     color: fg,
                     flags: Flags::UNDERLINE,
                     x: left,
                     width: glyph_width,
-                });
+                }));
             }
             if cell.flags.contains(Flags::STRIKEOUT) {
-                overlays.push(RowOverlay::Strike {
+                overlays.push((py, RowOverlay::Strike {
                     color: fg,
                     x: left,
                     width: glyph_width,
-                });
+                }));
             }
         }
-        buffer.draw(c.x, py);
-        for overlay in overlays.drain(..) {
-            match overlay {
-                RowOverlay::BoxLine {
-                    color,
-                    character,
-                    x,
+        buffer.finish();
+    }
+    // Rows reach the surface in runs; what is drawn over a row comes after.
+    crate::render_fast::flush();
+    for (py, overlay) in overlays.drain(..) {
+        match overlay {
+            RowOverlay::BoxLine {
+                color,
+                character,
+                x,
+                width,
+            } => {
+                draw::set_draw_color(color);
+                draw_light_box_line(character, c.x + x, py, width, cell_height);
+            }
+            RowOverlay::Text {
+                color,
+                text,
+                font,
+                x,
+                width,
+            } => {
+                draw::set_draw_color(color);
+                draw::set_font(font, c.text.points());
+                draw::draw_text2(
+                    &text,
+                    c.x + x,
+                    py,
                     width,
-                } => {
-                    draw::set_draw_color(color);
-                    draw_light_box_line(character, c.x + x, py, width, cell_height);
-                }
-                RowOverlay::Text {
-                    color,
-                    text,
-                    font,
-                    x,
-                    width,
-                } => {
-                    draw::set_draw_color(color);
-                    draw::set_font(font, c.text.points());
-                    draw::draw_text2(
-                        &text,
-                        c.x + x,
-                        py,
-                        width,
-                        cell_height,
-                        Align::Left | Align::Inside | Align::Clip,
-                    );
-                }
-                RowOverlay::Underline {
-                    color,
-                    flags,
-                    x,
-                    width,
-                } => {
-                    draw::set_draw_color(color);
-                    draw_underline(flags, c.x, c.x + x, py + cell_height - 2, width);
-                }
-                RowOverlay::Strike { color, x, width } => {
-                    draw::set_draw_color(color);
-                    draw::draw_rectf(c.x + x, py + cell_height / 2, width, 1);
-                }
+                    cell_height,
+                    Align::Left | Align::Inside | Align::Clip,
+                );
+            }
+            RowOverlay::Underline {
+                color,
+                flags,
+                x,
+                width,
+            } => {
+                draw::set_draw_color(color);
+                draw_underline(flags, c.x, c.x + x, py + cell_height - 2, width);
+            }
+            RowOverlay::Strike { color, x, width } => {
+                draw::set_draw_color(color);
+                draw::draw_rectf(c.x + x, py + cell_height / 2, width, 1);
             }
         }
     }

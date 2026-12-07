@@ -24,6 +24,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 /// is `cell_width * cell_height * 3` bytes (459 at the default size).
 const MAX_MASKS: usize = 6000;
 
+/// Pixels a batch of rows holds before it is painted (1 MiB): a few Cairo
+/// calls per screen instead of one per row, without keeping a whole-screen
+/// buffer alive.
+const BATCH_PIXELS: usize = 1 << 18;
+
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct Key {
     first: char,
@@ -70,16 +75,61 @@ impl Mask {
     }
 }
 
+/// A glyph without combining marks, packed into one word: the key of nearly
+/// every lookup, hashed with one multiply instead of SipHash over a `Key`.
+fn plain_key(first: char, bold: bool, italic: bool, points: i32, width: i32, height: i32) -> u64 {
+    u64::from(first)
+        | u64::from(bold) << 21
+        | u64::from(italic) << 22
+        | (points as u64 & 0xFF) << 23
+        | (width as u64 & 0xFFF) << 31
+        | (height as u64 & 0xFFF) << 43
+}
+
+#[derive(Default)]
+struct WordHasher(u64);
+
+impl std::hash::Hasher for WordHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(u64::from(*byte));
+        }
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0 ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(26);
+    }
+}
+
 #[derive(Default)]
 struct Cache {
     masks: HashMap<Key, Option<Rc<Mask>>>,
+    plain: HashMap<u64, Option<Rc<Mask>>, std::hash::BuildHasherDefault<WordHasher>>,
     surface: Option<draw::Offscreen>,
     surface_size: (i32, i32),
 }
 
+/// Composed rows not yet painted: consecutive rows of one grid, stacked, so a
+/// paint hands Cairo one image per run of rows instead of one per row.
+#[derive(Default)]
+struct Batch {
+    buf: Vec<u32>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    /// The span of columns any row of the batch touched.
+    left: i32,
+    right: i32,
+}
+
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
-    static ROW: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    static BATCH: RefCell<Batch> = RefCell::new(Batch::default());
 }
 
 /// Whether painting may use the row buffer at all. Scaled displays keep the
@@ -97,6 +147,14 @@ pub(crate) fn available() -> bool {
 }
 
 fn mask(first: char, tail: &str, font: Font, bold: bool, italic: bool, points: i32, width: i32, height: i32) -> Option<Rc<Mask>> {
+    let plain = tail
+        .is_empty()
+        .then(|| plain_key(first, bold, italic, points, width, height));
+    if let Some(plain) = plain {
+        if let Some(found) = CACHE.with(|cache| cache.borrow().plain.get(&plain).cloned()) {
+            return found;
+        }
+    }
     let key = Key {
         first,
         tail: tail.to_owned(),
@@ -161,10 +219,14 @@ fn mask(first: char, tail: &str, font: Font, bold: bool, italic: bool, points: i
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.surface = surface;
-        if cache.masks.len() >= MAX_MASKS {
+        if cache.masks.len() + cache.plain.len() >= MAX_MASKS {
             cache.masks.clear();
+            cache.plain.clear();
         }
-        cache.masks.insert(key, captured.clone());
+        match plain {
+            Some(plain) => cache.plain.insert(plain, captured.clone()),
+            None => cache.masks.insert(key, captured.clone()),
+        };
     });
     captured
 }
@@ -181,27 +243,45 @@ fn pack(rgb: (u8, u8, u8)) -> u32 {
 }
 
 /// One composed row: `width` x `height` pixels, each `0x00RRGGBB` in native
-/// byte order, which is Cairo's `RGB24` layout, so the row reaches the
-/// toolkit's Cairo context without conversion (see `blit`).
+/// byte order, which is Cairo's `RGB24` layout, so rows reach the toolkit's
+/// Cairo context without conversion (see `blit`). A row is composed in place
+/// at the end of the pending batch of rows; `finish` leaves it there, and
+/// `flush` paints the whole run of rows at once.
 pub(crate) struct Row {
-    buf: Vec<u32>,
+    batch: Batch,
+    base: usize,
     width: i32,
     height: i32,
-    /// Columns of pixels that differ from the flat default fill; only
-    /// `[touched_left, touched_right)` is drawn, the rest is left as the
+    /// Columns of pixels that differ from the flat default fill; only the
+    /// span every row of a batch touched is drawn, the rest is left as the
     /// background under the grid already shows it.
     touched_left: i32,
     touched_right: i32,
 }
 
 impl Row {
-    pub(crate) fn take(width: i32, height: i32, fill: (u8, u8, u8)) -> Self {
-        let mut buf = ROW.with(|row| std::mem::take(&mut *row.borrow_mut()));
-        let len = (width.max(0) * height.max(0)) as usize;
-        buf.clear();
-        buf.resize(len, pack(fill));
+    /// A row at (`x`, `y`), filled with `fill`. A pending batch that this row
+    /// does not continue (another grid, or a gap) is painted first.
+    pub(crate) fn take(x: i32, y: i32, width: i32, height: i32, fill: (u8, u8, u8)) -> Self {
+        let mut batch = BATCH.with(|batch| std::mem::take(&mut *batch.borrow_mut()));
+        let full = batch.buf.len() + (width.max(0) * height.max(0)) as usize > BATCH_PIXELS;
+        if batch.height > 0 && (full || batch.x != x || batch.width != width || batch.y + batch.height != y) {
+            paint_batch(&mut batch);
+        }
+        if batch.height == 0 {
+            batch.buf.clear();
+            batch.x = x;
+            batch.y = y;
+            batch.width = width;
+            batch.left = width;
+            batch.right = 0;
+        }
+        let base = batch.buf.len();
+        batch.buf.resize(base + (width.max(0) * height.max(0)) as usize, pack(fill));
+        batch.height += height.max(0);
         Self {
-            buf,
+            batch,
+            base,
             width,
             height,
             touched_left: width,
@@ -219,8 +299,8 @@ impl Row {
         self.touched_right = self.touched_right.max(right);
         let pixel = pack(rgb);
         for y in 0..self.height {
-            let base = (y * self.width) as usize;
-            self.buf[base + left as usize..base + right as usize].fill(pixel);
+            let start = self.base + (y * self.width) as usize;
+            self.batch.buf[start + left as usize..start + right as usize].fill(pixel);
         }
     }
 
@@ -253,7 +333,7 @@ impl Row {
         let solid = pack(fg);
         for y in mask.top..mask.bottom {
             let mask_row = (y * glyph_width) as usize * 3;
-            let row = (y * self.width + left) as usize;
+            let row = self.base + (y * self.width + left) as usize;
             for x in from..to {
                 let m = mask_row + x as usize * 3;
                 let (mr, mg, mb) = (
@@ -264,7 +344,7 @@ impl Row {
                 if mr | mg | mb == 0 {
                     continue;
                 }
-                let d = &mut self.buf[row + x as usize];
+                let d = &mut self.batch.buf[row + x as usize];
                 if mr & mg & mb == 255 {
                     *d = solid;
                     continue;
@@ -279,33 +359,36 @@ impl Row {
         true
     }
 
-    /// Draw the touched span; the rest of the row already shows the default
-    /// background (a full paint's pane fill, a partial paint's band fill).
-    pub(crate) fn draw(mut self, x: i32, y: i32) {
-        let (left, right) = (self.touched_left, self.touched_right);
-        if left < right
-            && self.height > 0
-            && !blit(&mut self.buf, self.width, left, right, self.height, x, y)
-        {
-            let span = (right - left) as usize;
-            let mut packed = Vec::with_capacity(span * self.height as usize * 3);
-            for row in 0..self.height as usize {
-                let start = row * self.width as usize + left as usize;
-                for pixel in &self.buf[start..start + span] {
-                    packed.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
-                }
-            }
-            let _ = draw::draw_image(
-                &packed,
-                x + left,
-                y,
-                right - left,
-                self.height,
-                ColorDepth::Rgb8,
-            );
-        }
-        ROW.with(|row| *row.borrow_mut() = std::mem::take(&mut self.buf));
+    /// The row is composed: it waits in the batch for `flush`.
+    pub(crate) fn finish(mut self) {
+        self.batch.left = self.batch.left.min(self.touched_left);
+        self.batch.right = self.batch.right.max(self.touched_right);
+        BATCH.with(|batch| *batch.borrow_mut() = std::mem::take(&mut self.batch));
     }
+}
+
+/// Paint the pending batch of rows. Callers drawing over composed rows
+/// (underlines, box lines, text the masks could not take) do it after this.
+pub(crate) fn flush() {
+    BATCH.with(|batch| paint_batch(&mut batch.borrow_mut()));
+}
+
+fn paint_batch(batch: &mut Batch) {
+    let (left, right) = (batch.left, batch.right);
+    let (x, y, width, height) = (batch.x, batch.y, batch.width, batch.height);
+    batch.height = 0;
+    if left >= right || height <= 0 || blit(&mut batch.buf, width, left, right, height, x, y) {
+        return;
+    }
+    let span = (right - left) as usize;
+    let mut packed = Vec::with_capacity(span * height as usize * 3);
+    for row in 0..height as usize {
+        let start = row * width as usize + left as usize;
+        for pixel in &batch.buf[start..start + span] {
+            packed.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+        }
+    }
+    let _ = draw::draw_image(&packed, x + left, y, right - left, height, ColorDepth::Rgb8);
 }
 
 /// Direct access to the toolkit's Cairo context, on Linux only (the Cairo
@@ -371,6 +454,8 @@ mod cairo {
         pub(super) fn cairo_rectangle(cr: *mut c_void, x: f64, y: f64, width: f64, height: f64);
         pub(super) fn cairo_fill(cr: *mut c_void);
         pub(super) fn cairo_clip(cr: *mut c_void);
+        pub(super) fn cairo_get_target(cr: *mut c_void) -> *mut c_void;
+        pub(super) fn cairo_surface_flush(surface: *mut c_void);
         pub(super) fn cairo_copy_clip_rectangle_list(cr: *mut c_void) -> *mut RectangleList;
         pub(super) fn cairo_rectangle_list_destroy(list: *mut RectangleList);
     }
@@ -428,6 +513,10 @@ fn blit(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32,
                 f64::from(height),
             );
             cairo::cairo_fill(cr);
+            // Cairo on X11 may hold a whole-surface paint back as a pending
+            // upload; FLTK copies and reads its pixmaps without Cairo, so the
+            // paint is pushed out now. On an image surface this is free.
+            cairo::cairo_surface_flush(cairo::cairo_get_target(cr));
             BLITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         // Restoring drops the source pattern; finishing then detaches the
