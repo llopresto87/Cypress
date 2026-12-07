@@ -5094,7 +5094,7 @@ mod tests {
         fltk::draw::set_font(Font::Helvetica, 13);
         let line_height = fltk::draw::height();
         let mut spacers = RowSpacers::default();
-        list.add("automatic-context-\nmanagement-plan.md");
+        list.add("rollout-checklist-\ngovernance-plan.md");
         list.set_icon(1, Some(spacers.image(line_height, true)));
         list.add("README.md");
         list.set_icon(2, Some(spacers.image(line_height, false)));
@@ -5470,23 +5470,23 @@ mod tests {
     #[test]
     fn a_long_name_wraps_over_two_lines_and_is_never_cut_in_the_middle() {
         let within = |chars: usize| move |text: &str| text.chars().count() <= chars;
-        let name = "automatic-context-management-plan.md";
+        let name = "rollout-checklist-governance-plan.md";
         // Room for the whole name: one line, untouched.
         assert_eq!(fit_row_name(name, &within(40)), name);
         // Not enough: it breaks after a separator and both halves are whole.
         let wrapped = fit_row_name(name, &within(22));
-        assert_eq!(wrapped, "automatic-context-\nmanagement-plan.md");
+        assert_eq!(wrapped, "rollout-checklist-\ngovernance-plan.md");
         assert_eq!(wrapped.replace('\n', ""), name, "nothing is dropped");
         // The extension stays with the word before it.
         assert_eq!(
             fit_row_name(name, &within(34)),
-            "automatic-context-management-\nplan.md"
+            "rollout-checklist-governance-\nplan.md"
         );
         // Two lines are not enough: the second ends in an ellipsis and keeps
         // the extension.
-        let cut = fit_row_name("avalon-draft-voice-assistant-subset-plan.md", &within(14));
+        let cut = fit_row_name("garden-draft-voice-assistant-subset-plan.md", &within(14));
         let (first, second) = cut.split_once('\n').expect("two lines");
-        assert_eq!(first, "avalon-draft-");
+        assert_eq!(first, "garden-draft-");
         assert!(second.ends_with("….md"), "{second:?}");
         assert!(second.chars().count() <= 14);
         assert!(!first.contains('…'), "the first line is never shortened");
@@ -5506,8 +5506,8 @@ mod tests {
         // About 7 px a character at the list's 13 px text.
         let measure = |text: &str| text.chars().count() as i32 * 7;
         let names = [
-            "automatic-context-management-plan.md",
-            "avalon-draft-voice-assistant-subset-plan.md",
+            "rollout-checklist-governance-plan.md",
+            "garden-draft-voice-assistant-subset-plan.md",
             "README.md",
         ];
         let texts: Vec<(String, Option<String>)> =
