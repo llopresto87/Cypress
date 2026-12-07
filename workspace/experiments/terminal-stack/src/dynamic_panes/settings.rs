@@ -297,6 +297,80 @@ enum Hit {
     Scrollback,
 }
 
+/// Something the keyboard can land on, in reading order. Every control the
+/// pointer can operate has a stop, so the whole panel works without a mouse:
+/// Up/Down or Tab move between stops, Enter or Space operates one, Left/Right
+/// adjusts the text size, Escape closes the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Theme(Theme),
+    Mode(PaletteMode),
+    /// A colour's hex field (Enter edits it).
+    Hex(Field),
+    /// A colour's Reset link, present only while the colour is overridden.
+    Reset(Field),
+    Advanced,
+    TextSize,
+    Scrollback,
+}
+
+/// The stops for the rows shown now, in row order.
+fn stops(state: &State) -> Vec<Stop> {
+    let mut out = Vec::new();
+    for row in state.rows() {
+        match row.item {
+            Item::ThemeRow(theme) => out.push(Stop::Theme(theme)),
+            Item::ModeRow(mode) => out.push(Stop::Mode(mode)),
+            Item::Colour(field) => {
+                out.push(Stop::Hex(field));
+                if field_overridden(field) {
+                    out.push(Stop::Reset(field));
+                }
+            }
+            Item::Advanced => out.push(Stop::Advanced),
+            Item::TextSize => out.push(Stop::TextSize),
+            Item::Scrollback => out.push(Stop::Scrollback),
+            Item::Section(_) | Item::Message(_) | Item::Gap => {}
+        }
+    }
+    out
+}
+
+/// The stop `delta` places from `current` (wrapping); the first stop when there
+/// is no current one and the direction is forward, the last when backward.
+fn step_stop(stops: &[Stop], current: Option<Stop>, delta: i32) -> Option<Stop> {
+    if stops.is_empty() {
+        return None;
+    }
+    let count = stops.len() as i32;
+    let index = match current.and_then(|stop| stops.iter().position(|s| *s == stop)) {
+        Some(index) => (index as i32 + delta).rem_euclid(count),
+        None if delta >= 0 => 0,
+        None => count - 1,
+    };
+    stops.get(index as usize).copied()
+}
+
+/// Where a stop sits inside its row, for the focus ring and for scrolling it
+/// into view.
+fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
+    match (item, stop) {
+        (Item::ThemeRow(theme), Stop::Theme(wanted)) if theme == wanted => Some(rect),
+        (Item::ModeRow(mode), Stop::Mode(wanted)) if mode == wanted => Some(rect),
+        (Item::Colour(field), Stop::Hex(wanted)) if field == wanted => {
+            let geo = colour_geometry(rect);
+            Some(geo.hex)
+        }
+        (Item::Colour(field), Stop::Reset(wanted)) if field == wanted => {
+            Some(colour_geometry(rect).reset)
+        }
+        (Item::Advanced, Stop::Advanced) => Some(rect),
+        (Item::TextSize, Stop::TextSize) => Some(rect),
+        (Item::Scrollback, Stop::Scrollback) => Some(dropdown_geometry(rect)),
+        _ => None,
+    }
+}
+
 struct State {
     values: Values,
     advanced: bool,
@@ -305,6 +379,9 @@ struct State {
     pressed: Option<Hit>,
     editing: Option<Field>,
     message: Option<Message>,
+    /// The stop the keyboard is on. `None` until a key moves it, and again after
+    /// a click, so the ring only shows while the keyboard is in use.
+    focus: Option<Stop>,
 }
 
 impl State {
@@ -317,6 +394,7 @@ impl State {
             pressed: None,
             editing: None,
             message: None,
+            focus: None,
         }
     }
 
@@ -888,6 +966,9 @@ fn paint_all(ox: i32, oy: i32, w: i32, h: i32, state: &State) {
             continue;
         }
         paint_row(row.item, rect, ox, oy, state);
+        if let Some(ring) = state.focus.and_then(|stop| stop_rect(row.item, rect, stop)) {
+            paint_focus_ring(ring, ox, oy);
+        }
     }
     draw::pop_clip();
 
@@ -919,6 +1000,20 @@ fn paint_all(ox: i32, oy: i32, w: i32, h: i32, state: &State) {
             None,
         );
     }
+}
+
+/// The keyboard focus ring: a two-pixel outline in the link colour with a thin
+/// outer line in the strong text colour, so it reads on both polarities and is
+/// not colour alone (the line weight and the double edge mark it too).
+fn paint_focus_ring(rect: R, ox: i32, oy: i32) {
+    let t = tokens();
+    let (x, y) = (ox + rect.x, oy + rect.y);
+    draw::set_draw_color(colour(t.text_strong));
+    draw::draw_rounded_rect(x - 3, y - 3, rect.w + 6, rect.h + 6, 8);
+    draw::set_draw_color(colour(t.link));
+    draw::set_line_style(draw::LineStyle::Solid, 2);
+    draw::draw_rounded_rect(x - 1, y - 1, rect.w + 2, rect.h + 2, 7);
+    draw::set_line_style(draw::LineStyle::Solid, 0);
 }
 
 fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
@@ -1694,6 +1789,109 @@ impl Shared {
     }
 }
 
+/// The scroll offset that brings the content span `top..bottom` fully into a
+/// viewport `viewport` tall, moving as little as possible.
+fn scroll_to_show(scroll: i32, top: i32, bottom: i32, viewport: i32, content: i32) -> i32 {
+    const MARGIN: i32 = 8;
+    let next = if top - MARGIN < scroll {
+        top - MARGIN
+    } else if bottom + MARGIN > scroll + viewport {
+        bottom + MARGIN - viewport
+    } else {
+        scroll
+    };
+    clamp_scroll(next, content, viewport)
+}
+
+/// Keyboard operation of the panel: the stops, and what each key does to them.
+impl Shared {
+    /// Move the keyboard to the next or previous stop and scroll it into view.
+    fn move_focus(&self, canvas: &mut Widget, delta: i32) {
+        // An open hex editor would no longer sit over its field.
+        if self.state.borrow().editing.is_some() {
+            self.stop_editing(canvas, false);
+        }
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let list = stops(&state);
+            let next = step_stop(&list, state.focus, delta);
+            if next == state.focus {
+                false
+            } else {
+                state.focus = next;
+                if let Some(stop) = next {
+                    let width = canvas.w();
+                    let viewport = viewport_height(canvas.h());
+                    let rows = state.rows();
+                    let content = content_height(&rows);
+                    for row in rows {
+                        if let Some(rect) = stop_rect(row.item, row_rect(row, width, 0), stop) {
+                            let top = rect.y - HEADER_H;
+                            state.scroll = scroll_to_show(
+                                state.scroll,
+                                top,
+                                top + rect.h,
+                                viewport,
+                                content,
+                            );
+                            break;
+                        }
+                    }
+                }
+                true
+            }
+        };
+        if changed {
+            canvas.redraw();
+        }
+    }
+
+    /// Operate the stop the keyboard is on, exactly as a click on it would.
+    fn activate_focus(&self, canvas: &mut Widget) {
+        let (stop, anchor) = {
+            let state = self.state.borrow();
+            let Some(stop) = state.focus else { return };
+            let anchor = popup_anchor(&state, canvas.w(), canvas.h(), Hit::Scrollback);
+            (stop, anchor)
+        };
+        let hit = match stop {
+            Stop::Theme(theme) => Hit::Theme(theme),
+            Stop::Mode(mode) => Hit::Mode(mode),
+            Stop::Hex(field) => Hit::Hex(field),
+            Stop::Reset(field) => Hit::Reset(field),
+            Stop::Advanced => Hit::Advanced,
+            Stop::Scrollback => Hit::Scrollback,
+            // The text size is stepped with Left and Right.
+            Stop::TextSize => return,
+        };
+        self.activate(hit, canvas, anchor);
+        // A reset or a toggle can remove the stop it was on.
+        let mut state = self.state.borrow_mut();
+        let list = stops(&state);
+        if state.focus.is_some_and(|stop| !list.contains(&stop)) {
+            state.focus = list.first().copied();
+        }
+    }
+
+    /// Left and Right step the text size while it has the keyboard.
+    fn adjust_focus(&self, delta: i32) {
+        let (on_text, can) = {
+            let state = self.state.borrow();
+            (
+                state.focus == Some(Stop::TextSize),
+                if delta < 0 {
+                    state.values.can_smaller
+                } else {
+                    state.values.can_larger
+                },
+            )
+        };
+        if on_text && can {
+            self.emit(Event::TextStep(delta as i8));
+        }
+    }
+}
+
 fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
     match hit {
         Hit::Close => Some(c"Close · Escape"),
@@ -1761,7 +1959,12 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
                 let state = shared.state.borrow();
                 hit_test(&state, widget.w(), widget.h(), x, y)
             };
-            shared.state.borrow_mut().pressed = hit;
+            {
+                let mut state = shared.state.borrow_mut();
+                state.pressed = hit;
+                // The pointer is in use: the keyboard ring goes away.
+                state.focus = None;
+            }
             let _ = widget.take_focus();
             widget.redraw();
             true
@@ -1800,10 +2003,15 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         // can reach a terminal underneath.
         fltk::enums::Event::Focus | fltk::enums::Event::Unfocus => true,
         fltk::enums::Event::KeyDown => {
-            let ctrl_shift = app::event_state().contains(Shortcut::Ctrl | Shortcut::Shift);
-            match key_action(app::event_key(), ctrl_shift, viewport_height(widget.h())) {
+            let state_keys = app::event_state();
+            let ctrl_shift = state_keys.contains(Shortcut::Ctrl | Shortcut::Shift);
+            let shift = state_keys.contains(Shortcut::Shift);
+            match key_action(app::event_key(), ctrl_shift, shift, viewport_height(widget.h())) {
                 KeyAction::Dismiss => shared.emit(Event::Dismiss),
                 KeyAction::Scroll(delta) => scroll_by(widget, shared, delta),
+                KeyAction::Move(delta) => shared.move_focus(widget, delta),
+                KeyAction::Activate => shared.activate_focus(widget),
+                KeyAction::Adjust(delta) => shared.adjust_focus(delta),
                 KeyAction::Ignore => {}
             }
             // Every key is consumed while the panel holds the keyboard.
@@ -1819,14 +2027,25 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
 enum KeyAction {
     Dismiss,
     Scroll(i32),
+    /// Move to the next (+1) or previous (-1) stop.
+    Move(i32),
+    /// Operate the stop the keyboard is on.
+    Activate,
+    /// Left (-1) or Right (+1): step the text size when it has the keyboard.
+    Adjust(i32),
     Ignore,
 }
 
-fn key_action(key: Key, ctrl_shift: bool, viewport: i32) -> KeyAction {
+fn key_action(key: Key, ctrl_shift: bool, shift: bool, viewport: i32) -> KeyAction {
     match key {
         Key::Escape => KeyAction::Dismiss,
-        Key::Up => KeyAction::Scroll(-48),
-        Key::Down => KeyAction::Scroll(48),
+        Key::Up => KeyAction::Move(-1),
+        Key::Down => KeyAction::Move(1),
+        Key::Tab => KeyAction::Move(if shift { -1 } else { 1 }),
+        Key::Enter | Key::KPEnter => KeyAction::Activate,
+        _ if key == Key::from_char(' ') => KeyAction::Activate,
+        Key::Left => KeyAction::Adjust(-1),
+        Key::Right => KeyAction::Adjust(1),
         Key::PageUp => KeyAction::Scroll(-(viewport - 48)),
         Key::PageDown => KeyAction::Scroll(viewport - 48),
         Key::Home => KeyAction::Scroll(-100_000),
@@ -2005,6 +2224,7 @@ impl Settings {
             state.pressed = None;
             state.editing = None;
             state.message = None;
+            state.focus = None;
         }
         self.editor.hide();
         self.window.set(window);
@@ -2393,32 +2613,122 @@ mod tests {
     }
 
     #[test]
-    fn keys_map_to_dismiss_or_scroll_and_nothing_else_acts() {
-        assert_eq!(key_action(Key::Escape, false, 700), KeyAction::Dismiss);
-        assert_eq!(key_action(Key::Down, false, 700), KeyAction::Scroll(48));
-        assert_eq!(key_action(Key::Up, false, 700), KeyAction::Scroll(-48));
+    fn keys_map_to_the_keyboard_model_and_nothing_else_acts() {
+        let key = |k, ctrl_shift, shift| key_action(k, ctrl_shift, shift, 700);
+        assert_eq!(key(Key::Escape, false, false), KeyAction::Dismiss);
+        // Up/Down and Tab move between stops; the panel scrolls to follow them.
+        assert_eq!(key(Key::Down, false, false), KeyAction::Move(1));
+        assert_eq!(key(Key::Up, false, false), KeyAction::Move(-1));
+        assert_eq!(key(Key::Tab, false, false), KeyAction::Move(1));
+        assert_eq!(key(Key::Tab, false, true), KeyAction::Move(-1));
+        // Enter and Space operate the stop; Left/Right step the text size.
+        assert_eq!(key(Key::Enter, false, false), KeyAction::Activate);
+        assert_eq!(key(Key::from_char(' '), false, false), KeyAction::Activate);
+        assert_eq!(key(Key::Left, false, false), KeyAction::Adjust(-1));
+        assert_eq!(key(Key::Right, false, false), KeyAction::Adjust(1));
+        // Paging and the ends still scroll.
+        assert_eq!(key(Key::PageDown, false, false), KeyAction::Scroll(652));
+        assert_eq!(key(Key::Home, false, false), KeyAction::Scroll(-100_000));
         assert_eq!(
-            key_action(Key::PageDown, false, 700),
-            KeyAction::Scroll(652)
-        );
-        assert_eq!(
-            key_action(Key::Home, false, 700),
-            KeyAction::Scroll(-100_000)
-        );
-        assert_eq!(
-            key_action(Key::from_char('s'), true, 700),
+            key(Key::from_char('s'), true, false),
             KeyAction::Dismiss,
             "the opening shortcut also closes the panel"
         );
+        assert_eq!(key(Key::from_char('s'), false, false), KeyAction::Ignore);
+        assert_eq!(key(Key::from_char('x'), true, false), KeyAction::Ignore);
+    }
+
+    /// Every control the pointer can operate has a keyboard stop, so nothing in
+    /// the panel needs a mouse: the interface themes, every terminal palette mode,
+    /// each colour's hex field, the Advanced toggle (and with it the 16 ANSI
+    /// colours), the text size and the scrollback limit. Escape closes the panel.
+    #[test]
+    fn every_pointer_control_has_a_keyboard_stop() {
+        let mut state = State::new();
+        let shown = stops(&state);
+        for theme in [Theme::Dark, Theme::Light] {
+            assert!(shown.contains(&Stop::Theme(theme)), "{theme:?}");
+        }
+        for mode in [
+            PaletteMode::MatchInterface,
+            PaletteMode::Dark,
+            PaletteMode::Light,
+            PaletteMode::Reference,
+        ] {
+            assert!(shown.contains(&Stop::Mode(mode)), "{mode:?}");
+        }
+        for slot in Slot::ALL {
+            assert!(shown.contains(&Stop::Hex(Field::Ui(slot))), "{slot:?}");
+        }
+        for token in [
+            Token::Foreground,
+            Token::Background,
+            Token::Cursor,
+            Token::SelectionBackground,
+        ] {
+            assert!(shown.contains(&Stop::Hex(Field::Term(token))), "{token:?}");
+        }
+        for stop in [Stop::Advanced, Stop::TextSize, Stop::Scrollback] {
+            assert!(shown.contains(&stop), "{stop:?}");
+        }
+        assert!(
+            !shown.iter().any(|s| matches!(s, Stop::Hex(Field::Term(Token::Ansi(_))))),
+            "the 16 ANSI colours stay behind the Advanced toggle"
+        );
+        state.advanced = true;
+        let expanded = stops(&state);
+        for index in 0..16 {
+            assert!(
+                expanded.contains(&Stop::Hex(Field::Term(Token::Ansi(index)))),
+                "ANSI {index}"
+            );
+        }
+        // Reading order: the interface group comes before the terminal group,
+        // and the text size and scrollback come last.
+        let position = |stop| expanded.iter().position(|s| *s == stop).unwrap();
+        assert!(position(Stop::Theme(Theme::Dark)) < position(Stop::Mode(PaletteMode::Dark)));
+        assert!(position(Stop::Mode(PaletteMode::Dark)) < position(Stop::TextSize));
+        assert!(position(Stop::TextSize) < position(Stop::Scrollback));
+    }
+
+    #[test]
+    fn stepping_wraps_and_starts_at_either_end() {
+        let list = [Stop::Advanced, Stop::TextSize, Stop::Scrollback];
+        assert_eq!(step_stop(&list, None, 1), Some(Stop::Advanced));
+        assert_eq!(step_stop(&list, None, -1), Some(Stop::Scrollback));
+        assert_eq!(step_stop(&list, Some(Stop::Advanced), 1), Some(Stop::TextSize));
+        assert_eq!(step_stop(&list, Some(Stop::Scrollback), 1), Some(Stop::Advanced));
+        assert_eq!(step_stop(&list, Some(Stop::Advanced), -1), Some(Stop::Scrollback));
+        assert_eq!(step_stop(&[], None, 1), None);
+        // A stop that vanished (a reset removed its Reset link) restarts cleanly.
+        assert_eq!(step_stop(&list, Some(Stop::Reset(Field::Ui(Slot::Accent))), 1), Some(Stop::Advanced));
+    }
+
+    #[test]
+    fn a_stop_is_scrolled_into_view_with_the_least_movement() {
+        // Viewport 400 tall over 1,000 of content.
+        assert_eq!(scroll_to_show(0, 100, 150, 400, 1000), 0, "already visible");
+        assert_eq!(scroll_to_show(0, 500, 560, 400, 1000), 168, "below: bring up");
+        assert_eq!(scroll_to_show(300, 100, 150, 400, 1000), 92, "above: bring down");
+        assert_eq!(scroll_to_show(0, 950, 1000, 400, 1000), 600, "clamped to the end");
+    }
+
+    #[test]
+    fn the_focus_ring_sits_on_the_stop_it_names() {
+        let row_rect = R { x: PAD, y: 100, w: 400, h: COLOUR_H };
+        let field = Field::Ui(Slot::Surface);
+        let hex = stop_rect(Item::Colour(field), row_rect, Stop::Hex(field)).unwrap();
+        assert_eq!(hex, colour_geometry(row_rect).hex);
+        assert_eq!(stop_rect(Item::Colour(field), row_rect, Stop::Advanced), None);
         assert_eq!(
-            key_action(Key::from_char('s'), false, 700),
-            KeyAction::Ignore
+            stop_rect(Item::ThemeRow(Theme::Dark), row_rect, Stop::Theme(Theme::Light)),
+            None,
+            "only the row it names"
         );
         assert_eq!(
-            key_action(Key::from_char('x'), true, 700),
-            KeyAction::Ignore
+            stop_rect(Item::ThemeRow(Theme::Dark), row_rect, Stop::Theme(Theme::Dark)),
+            Some(row_rect)
         );
-        assert_eq!(key_action(Key::Enter, false, 700), KeyAction::Ignore);
     }
 
     #[test]

@@ -273,8 +273,6 @@ pub(super) struct Layout {
     pub(super) content_height: i32,
     pub(super) root_label: Option<Rect>,
     pub(super) root_path: Option<Rect>,
-    pub(super) new_console: Option<Rect>,
-    pub(super) caption: Option<Rect>,
     pub(super) search: Option<Rect>,
     /// The Settings row (expanded) or gear tile (rail) at the very bottom.
     pub(super) settings: Option<Rect>,
@@ -377,8 +375,6 @@ fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         content_height,
         root_label: show_root.then(|| Rect::new(18, button_y - 52, w - 36, 16)),
         root_path: show_root.then(|| Rect::new(18, button_y - 32, w - 36, 20)),
-        new_console: None,
-        caption: None,
         search: None,
         settings: Some(Rect::new(8, h - 42, w - 16, 34)),
         grip: Some(Rect::new(w - GRIP, 0, GRIP, h)),
@@ -429,8 +425,6 @@ fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         content_height,
         root_label: None,
         root_path: None,
-        new_console: None,
-        caption: None,
         search: Some(Rect::new(x, search_y, tile, tile)),
         settings: Some(Rect::new(x, settings_y, tile, tile)),
         grip: None,
@@ -446,9 +440,6 @@ impl Layout {
         }
         if self.toggle.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Hit::Toggle);
-        }
-        if self.new_console.is_some_and(|rect| rect.contains(x, y)) {
-            return Some(Hit::NewConsole);
         }
         if self.search.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Hit::Search);
@@ -469,7 +460,6 @@ impl Layout {
     fn rect_of(&self, hit: Hit) -> Option<Rect> {
         match hit {
             Hit::Toggle => self.toggle,
-            Hit::NewConsole => self.new_console,
             Hit::Search => self.search,
             Hit::Settings => self.settings,
             Hit::Grip => self.grip,
@@ -486,7 +476,6 @@ impl Layout {
 enum Hit {
     Toggle,
     Destination(Destination),
-    NewConsole,
     Search,
     Settings,
     Grip,
@@ -496,7 +485,6 @@ enum Hit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Click {
     Destination(Destination),
-    NewConsole,
     Search,
     /// The Settings row or gear.
     Settings,
@@ -504,6 +492,12 @@ pub(super) enum Click {
     Layout,
     /// A drag ended or a collapse toggled: persist the layout.
     LayoutSettled,
+    /// Escape on the destination list: give the keyboard back to the terminal.
+    KeyboardExit,
+    /// Up/Down on a drill-in page: select the next (+1) or previous (-1) section.
+    DrillStep(i32),
+    /// Escape or Left on a drill-in page: back to the destination list.
+    DrillBack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -535,6 +529,10 @@ pub(super) struct State {
     hover: Option<Hit>,
     pressed: Option<Hit>,
     dragging: bool,
+    /// The row the keyboard is on during a keyboard session (Ctrl+Shift+E).
+    /// `None` outside one. Only the chord starts a session: a mouse click on the
+    /// sidebar never takes keyboard focus.
+    keyboard: Option<Hit>,
 }
 
 impl Default for State {
@@ -557,8 +555,78 @@ impl Default for State {
             hover: None,
             pressed: None,
             dragging: false,
+            keyboard: None,
         }
     }
+}
+
+/// What a key does during a keyboard session on the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyOutcome {
+    /// Move to the next (+1) or previous (-1) row of the destination list.
+    Move(i32),
+    /// First (false) or last (true) row.
+    Edge(bool),
+    /// Operate the row the keyboard is on.
+    Activate,
+    /// Leave the sidebar: focus goes back to the terminal.
+    Exit,
+    DrillStep(i32),
+    DrillBack,
+    Ignore,
+}
+
+/// Pure: the key table. On the destination list Up/Down/Tab move, Enter or Space
+/// opens, Escape returns to the terminal. On a drill-in page Up/Down/Tab select
+/// sections and Escape or Left goes back to the list.
+fn key_outcome(key: Key, shift: bool, drill: bool) -> KeyOutcome {
+    let forward = if shift { -1 } else { 1 };
+    match (key, drill) {
+        (Key::Escape, false) => KeyOutcome::Exit,
+        (Key::Escape, true) | (Key::Left, true) | (Key::BackSpace, true) => KeyOutcome::DrillBack,
+        (Key::Up, false) => KeyOutcome::Move(-1),
+        (Key::Down, false) => KeyOutcome::Move(1),
+        (Key::Tab, false) => KeyOutcome::Move(forward),
+        (Key::Home, false) => KeyOutcome::Edge(false),
+        (Key::End, false) => KeyOutcome::Edge(true),
+        (Key::Up, true) => KeyOutcome::DrillStep(-1),
+        (Key::Down, true) => KeyOutcome::DrillStep(1),
+        (Key::Tab, true) => KeyOutcome::DrillStep(forward),
+        (Key::Enter | Key::KPEnter, false) => KeyOutcome::Activate,
+        (_, false) if key == Key::from_char(' ') => KeyOutcome::Activate,
+        _ => KeyOutcome::Ignore,
+    }
+}
+
+/// The rows the keyboard can land on, in reading order: the destinations, then
+/// Search where the rail has it, then Settings.
+fn keyboard_stops(layout: &Layout) -> Vec<Hit> {
+    let mut stops: Vec<Hit> = layout
+        .rows
+        .iter()
+        .map(|(destination, _)| Hit::Destination(*destination))
+        .collect();
+    if layout.search.is_some() {
+        stops.push(Hit::Search);
+    }
+    if layout.settings.is_some() {
+        stops.push(Hit::Settings);
+    }
+    stops
+}
+
+/// The stop `delta` places from `current`, wrapping; the first when `current` is
+/// not among them.
+fn step_keyboard(stops: &[Hit], current: Option<Hit>, delta: i32) -> Option<Hit> {
+    if stops.is_empty() {
+        return None;
+    }
+    let count = stops.len() as i32;
+    let index = match current.and_then(|hit| stops.iter().position(|s| *s == hit)) {
+        Some(index) => (index as i32 + delta).rem_euclid(count),
+        None => 0,
+    };
+    stops.get(index as usize).copied()
 }
 
 impl State {
@@ -708,6 +776,37 @@ impl Sidebar {
     pub(super) fn width(&self) -> i32 {
         self.state.borrow().current_width()
     }
+
+    /// Starts a keyboard session (Ctrl+Shift+E): the keyboard goes to the
+    /// destination list, on the active destination or the first row. Returns
+    /// whether the sidebar took the keyboard. It refuses when no plant is
+    /// selected (nothing to navigate).
+    pub(super) fn begin_keyboard(&mut self) -> bool {
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.enabled {
+                return false;
+            }
+            let layout = current_layout(&self.widget, &state);
+            let stops = keyboard_stops(&layout);
+            let start = Hit::Destination(state.active);
+            state.keyboard = stops
+                .contains(&start)
+                .then_some(start)
+                .or_else(|| stops.first().copied());
+            if state.keyboard.is_none() {
+                return false;
+            }
+        }
+        // `take_focus` delivers `Focus` to the handler, which accepts it only
+        // while a session is open, so no state borrow may be held here.
+        let took = self.widget.take_focus().is_ok();
+        if !took {
+            self.state.borrow_mut().keyboard = None;
+        }
+        self.widget.redraw();
+        took
+    }
 }
 
 fn current_layout(widget: &Widget, state: &State) -> Layout {
@@ -716,7 +815,7 @@ fn current_layout(widget: &Widget, state: &State) -> Layout {
 
 fn enabled(hit: Hit, state: &State) -> bool {
     match hit {
-        Hit::Destination(_) | Hit::NewConsole | Hit::Search => state.enabled,
+        Hit::Destination(_) | Hit::Search => state.enabled,
         Hit::Settings => state.settings_enabled,
         Hit::Toggle | Hit::Grip => true,
     }
@@ -727,7 +826,6 @@ fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
         Hit::Toggle if state.collapsed => c"Expand the plant navigation \xc2\xb7 Control+Shift+F9",
         Hit::Toggle => c"Collapse the plant navigation \xc2\xb7 Control+Shift+F9",
         Hit::Destination(destination) => destination.tooltip(),
-        Hit::NewConsole => c"New console in the selected plant",
         Hit::Search => c"Search in active plant",
         Hit::Settings => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
         Hit::Grip => c"Drag to resize the sidebar",
@@ -857,6 +955,21 @@ fn handle_event(
             }
             true
         }
+        // The sidebar takes the keyboard only for a session the chord started.
+        // A click never does, so a click on the sidebar cannot route keystrokes
+        // to it (the rule the other chrome widgets follow).
+        Event::Focus => state.borrow().keyboard.is_some(),
+        Event::Unfocus => {
+            let ended = state.borrow_mut().keyboard.take().is_some();
+            if ended {
+                widget.redraw();
+            }
+            true
+        }
+        Event::KeyUp if state.borrow().keyboard.is_some() => true,
+        Event::KeyDown if state.borrow().keyboard.is_some() => {
+            session_key(widget, state, links, app::event_key(), app::is_event_shift())
+        }
         Event::MouseWheel => {
             let (handled, scrolled) = {
                 let mut state = state.borrow_mut();
@@ -882,6 +995,57 @@ fn handle_event(
     }
 }
 
+/// One key during a keyboard session. Takes the key as a parameter so the whole
+/// table can be driven without a real key event. Every key is consumed while the
+/// session holds the keyboard, so none reaches a terminal.
+fn session_key(
+    widget: &mut Widget,
+    state: &Rc<RefCell<State>>,
+    links: &Rc<RefCell<Links>>,
+    key: Key,
+    shift: bool,
+) -> bool {
+    let drill = state.borrow().browser_open;
+    let outcome = key_outcome(key, shift, drill);
+    match outcome {
+        KeyOutcome::Move(_) | KeyOutcome::Edge(_) => {
+            {
+                let mut state = state.borrow_mut();
+                let layout = current_layout(widget, &state);
+                let stops = keyboard_stops(&layout);
+                let next = match outcome {
+                    KeyOutcome::Edge(false) => stops.first().copied(),
+                    KeyOutcome::Edge(true) => stops.last().copied(),
+                    KeyOutcome::Move(delta) => step_keyboard(&stops, state.keyboard, delta),
+                    _ => state.keyboard,
+                };
+                state.keyboard = next.or(state.keyboard);
+            }
+            widget.redraw();
+        }
+        KeyOutcome::Activate => {
+            let current = state.borrow().keyboard;
+            match current {
+                Some(Hit::Destination(destination)) => {
+                    (links.borrow_mut().activate)(Click::Destination(destination));
+                }
+                Some(Hit::Search) => (links.borrow_mut().activate)(Click::Search),
+                Some(Hit::Settings) => (links.borrow_mut().activate)(Click::Settings),
+                _ => {}
+            }
+        }
+        KeyOutcome::Exit => {
+            state.borrow_mut().keyboard = None;
+            widget.redraw();
+            (links.borrow_mut().activate)(Click::KeyboardExit);
+        }
+        KeyOutcome::DrillStep(delta) => (links.borrow_mut().activate)(Click::DrillStep(delta)),
+        KeyOutcome::DrillBack => (links.borrow_mut().activate)(Click::DrillBack),
+        KeyOutcome::Ignore => {}
+    }
+    true
+}
+
 fn set_cursor(widget: &Widget, resize: bool) {
     if let Some(mut window) = widget.window() {
         window.set_cursor(if resize { Cursor::WE } else { Cursor::Default });
@@ -896,7 +1060,6 @@ fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, hit: Hit
             (links.borrow_mut().activate)(Click::LayoutSettled);
         }
         Hit::Destination(destination) => (links.borrow_mut().activate)(Click::Destination(destination)),
-        Hit::NewConsole => (links.borrow_mut().activate)(Click::NewConsole),
         Hit::Search => (links.borrow_mut().activate)(Click::Search),
         Hit::Settings => (links.borrow_mut().activate)(Click::Settings),
         Hit::Grip => {}
@@ -999,21 +1162,6 @@ fn paint(widget: &Widget, state: &State) {
         );
     }
 
-    if let Some(button) = layout.new_console {
-        paint_new_console(x0, y0, button, state, layout.rail);
-    }
-    if let Some(caption) = layout.caption {
-        draw::set_draw_color(colour(t.muted));
-        draw::set_font(theme::fonts::chrome_font(), 12);
-        draw::draw_text2(
-            "In selected plant",
-            x0 + caption.x,
-            y0 + caption.y,
-            caption.w,
-            caption.h,
-            Align::Center,
-        );
-    }
     if let Some(search) = layout.search {
         let live = state.enabled;
         let hovered = live && state.hover == Some(Hit::Search);
@@ -1040,6 +1188,17 @@ fn paint(widget: &Widget, state: &State) {
             draw::set_draw_color(colour(t.accent_border));
             draw::draw_rectf(x0 + grip.x + grip.w - 3, y0, 3, h);
         }
+    }
+    // The keyboard ring, only during a keyboard session: a two-tone outline so it
+    // reads on both polarities and is not colour alone.
+    if let Some(ring) = state.keyboard.and_then(|hit| layout.rect_of(hit)) {
+        let (rx, ry) = (x0 + ring.x, y0 + ring.y);
+        draw::set_draw_color(colour(t.text_strong));
+        draw::draw_rounded_rect(rx - 1, ry - 1, ring.w + 2, ring.h + 2, 7);
+        draw::set_draw_color(colour(t.link));
+        draw::set_line_style(draw::LineStyle::Solid, 2);
+        draw::draw_rounded_rect(rx + 1, ry + 1, ring.w - 2, ring.h - 2, 5);
+        draw::set_line_style(draw::LineStyle::Solid, 0);
     }
     draw::pop_clip();
 }
@@ -1232,45 +1391,144 @@ fn paint_row(
     );
 }
 
-fn paint_new_console(x0: i32, y0: i32, button: Rect, state: &State, rail: bool) {
-    let t = tokens();
-    let (x, y) = (x0 + button.x, y0 + button.y);
-    let live = state.enabled;
-    let hot = live && matches!(state.hover, Some(Hit::NewConsole));
-    let pressed = live && state.pressed == Some(Hit::NewConsole);
-    draw::set_draw_color(colour(if live {
-        if pressed || hot {
-            t.pane_header_active
-        } else {
-            t.accent_fill
-        }
-    } else {
-        t.sidebar
-    }));
-    draw::draw_rounded_rectf(x, y, button.w, button.h, 6);
-    draw::set_draw_color(colour(if live { t.accent_border } else { t.border }));
-    draw::draw_rounded_rect(x, y, button.w, button.h, 6);
-    let ink = if live { t.link } else { t.faint };
-    if rail {
-        icons::draw_in(Icon::Plus, x, y, button.w, button.h, 20, ink);
-        return;
-    }
-    icons::draw_in(Icon::Plus, x + 12, y, 26, button.h, 18, ink);
-    draw::set_draw_color(colour(ink));
-    draw::set_font(theme::fonts::chrome_bold_font(), 15);
-    draw::draw_text2(
-        "New console",
-        x + 44,
-        y,
-        button.w - 50,
-        button.h,
-        Align::Left | Align::Inside,
-    );
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key table of a keyboard session: Up/Down/Tab move along the destination
+    /// list, Enter or Space opens one, Escape returns to the terminal; on a
+    /// drill-in page Up/Down/Tab select sections and Escape or Left goes back.
+    #[test]
+    fn the_keyboard_session_key_table() {
+        let nav = |key, shift| key_outcome(key, shift, false);
+        assert_eq!(nav(Key::Down, false), KeyOutcome::Move(1));
+        assert_eq!(nav(Key::Up, false), KeyOutcome::Move(-1));
+        assert_eq!(nav(Key::Tab, false), KeyOutcome::Move(1));
+        assert_eq!(nav(Key::Tab, true), KeyOutcome::Move(-1));
+        assert_eq!(nav(Key::Home, false), KeyOutcome::Edge(false));
+        assert_eq!(nav(Key::End, false), KeyOutcome::Edge(true));
+        assert_eq!(nav(Key::Enter, false), KeyOutcome::Activate);
+        assert_eq!(nav(Key::from_char(' '), false), KeyOutcome::Activate);
+        assert_eq!(nav(Key::Escape, false), KeyOutcome::Exit);
+        assert_eq!(nav(Key::from_char('x'), false), KeyOutcome::Ignore);
+        let drill = |key, shift| key_outcome(key, shift, true);
+        assert_eq!(drill(Key::Down, false), KeyOutcome::DrillStep(1));
+        assert_eq!(drill(Key::Up, false), KeyOutcome::DrillStep(-1));
+        assert_eq!(drill(Key::Tab, true), KeyOutcome::DrillStep(-1));
+        assert_eq!(drill(Key::Escape, false), KeyOutcome::DrillBack);
+        assert_eq!(drill(Key::Left, false), KeyOutcome::DrillBack);
+        assert_eq!(drill(Key::Enter, false), KeyOutcome::Ignore, "the section is already shown");
+    }
+
+    #[test]
+    fn the_keyboard_stops_are_every_destination_then_search_then_settings() {
+        let expanded = super::layout(246, 987, false, 0);
+        let stops = keyboard_stops(&expanded);
+        let destinations: Vec<Hit> = Destination::ALL.iter().map(|d| Hit::Destination(*d)).collect();
+        assert_eq!(&stops[..destinations.len()], destinations.as_slice());
+        assert_eq!(stops.last(), Some(&Hit::Settings), "Settings is last");
+        assert!(!stops.contains(&Hit::Search), "the expanded sidebar has no search tile");
+        let rail = keyboard_stops(&super::layout(64, 987, true, 0));
+        assert!(rail.contains(&Hit::Search) && rail.contains(&Hit::Settings));
+        // Stepping wraps, and a row that is not in the list restarts at the top.
+        assert_eq!(step_keyboard(&stops, stops.last().copied(), 1), stops.first().copied());
+        assert_eq!(step_keyboard(&stops, stops.first().copied(), -1), stops.last().copied());
+        assert_eq!(step_keyboard(&stops, Some(Hit::Grip), 1), stops.first().copied());
+        assert_eq!(step_keyboard(&[], None, 1), None);
+    }
+
+    /// The sidebar takes keyboard focus only for a session the chord started, so
+    /// a click never routes keystrokes to it; a session ends by Escape (the
+    /// keyboard goes back to the terminal), by losing focus, and by Enter on a
+    /// destination, which opens it. Needs a display, so the work runs in a child
+    /// copy of this test executable (FLTK cannot be shared between display tests).
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn a_keyboard_session_enters_and_leaves_the_destination_list() {
+        const CHILD: &str = "CYPRESS_SIDEBAR_KEYS_CHILD";
+        const NAME: &str =
+            "dynamic_panes::sidebar::tests::a_keyboard_session_enters_and_leaves_the_destination_list";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--ignored", "--exact", NAME, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the sidebar keys child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "sidebar keys child failed:\n{log}");
+            assert!(log.contains("sidebar-keys-ok"), "sidebar keys child did not finish:\n{log}");
+            return;
+        }
+        use fltk::{input::Input, window::Window};
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 640, 700, "Sidebar keys");
+        let mut terminal = Input::new(300, 10, 200, 24, None);
+        let mut sidebar = Sidebar::new();
+        sidebar.widget.resize(0, 40, 246, 640);
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        sidebar.set(|state| {
+            state.enabled = true;
+            state.settings_enabled = true;
+            state.active = Destination::Specifications;
+        });
+        let clicks: Rc<RefCell<Vec<Click>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = clicks.clone();
+        sidebar.links.borrow_mut().activate = Box::new(move |click| seen.borrow_mut().push(click));
+        terminal.take_focus().expect("the stand-in terminal takes focus");
+        let terminal_ptr = terminal.as_widget_ptr();
+        assert_eq!(app::focus().map(|w| w.as_widget_ptr()), Some(terminal_ptr));
+
+        // Without a session the sidebar refuses the keyboard: a click on it, or
+        // an attempt to focus it, leaves the terminal where it was.
+        assert!(!sidebar.widget.take_focus().is_ok() || app::focus().map(|w| w.as_widget_ptr()) == Some(terminal_ptr));
+        assert_eq!(app::focus().map(|w| w.as_widget_ptr()), Some(terminal_ptr));
+
+        // The chord's session takes it, on the active destination.
+        assert!(sidebar.begin_keyboard());
+        assert_eq!(app::focus().map(|w| w.as_widget_ptr()), Some(sidebar.widget.as_widget_ptr()));
+        assert_eq!(
+            sidebar.state.borrow().keyboard,
+            Some(Hit::Destination(Destination::Specifications))
+        );
+
+        // Down moves, Enter opens it, and nothing reaches the terminal.
+        let mut widget = sidebar.widget.clone();
+        assert!(session_key(&mut widget, &sidebar.state, &sidebar.links, Key::Down, false));
+        assert_eq!(
+            sidebar.state.borrow().keyboard,
+            Some(Hit::Destination(Destination::Decisions))
+        );
+        assert!(session_key(&mut widget, &sidebar.state, &sidebar.links, Key::Enter, false));
+        assert_eq!(
+            clicks.borrow().last(),
+            Some(&Click::Destination(Destination::Decisions))
+        );
+
+        // On a drill-in page Escape goes back, not out.
+        sidebar.set(|state| state.browser_open = true);
+        assert!(session_key(&mut widget, &sidebar.state, &sidebar.links, Key::Escape, false));
+        assert_eq!(clicks.borrow().last(), Some(&Click::DrillBack));
+        assert!(sidebar.state.borrow().keyboard.is_some(), "the session stays on the list");
+        assert!(session_key(&mut widget, &sidebar.state, &sidebar.links, Key::Down, false));
+        assert_eq!(clicks.borrow().last(), Some(&Click::DrillStep(1)));
+
+        // Back on the list, Escape ends the session and asks for the terminal.
+        sidebar.set(|state| state.browser_open = false);
+        assert!(session_key(&mut widget, &sidebar.state, &sidebar.links, Key::Escape, false));
+        assert_eq!(clicks.borrow().last(), Some(&Click::KeyboardExit));
+        assert_eq!(sidebar.state.borrow().keyboard, None);
+
+        // Losing the focus also ends a session, so no ring is left behind.
+        assert!(sidebar.begin_keyboard());
+        terminal.take_focus().expect("the terminal takes focus back");
+        assert_eq!(sidebar.state.borrow().keyboard, None);
+        eprintln!("sidebar-keys-ok");
+    }
 
     #[test]
     fn every_inspector_section_belongs_to_exactly_one_destination() {
@@ -1372,11 +1630,9 @@ mod tests {
         for (name, rect) in [
             ("toggle", layout.toggle),
             ("card", layout.card),
-            ("new_console", layout.new_console),
             ("search", layout.search),
             ("root_label", layout.root_label),
             ("root_path", layout.root_path),
-            ("caption", layout.caption),
             ("settings", layout.settings),
         ] {
             if let Some(rect) = rect {
@@ -1396,7 +1652,6 @@ mod tests {
         // bottom block.
         let bottom = layout
             .root_label
-            .or(layout.new_console)
             .map(|rect| rect.y)
             .unwrap_or(i32::MAX);
         assert!(layout.viewport.bottom() <= bottom, "{label}: viewport reaches the bottom block");
@@ -1426,13 +1681,12 @@ mod tests {
         assert_eq!(layout.rows[0].1, Rect::new(8, 156, 230, 38));
         assert_eq!(layout.rows[1].1.y, 156 + 43);
         assert!(layout.root_label.is_some(), "the plant root fits at full height");
-        assert!(layout.caption.is_none() && layout.new_console.is_none());
         assert_eq!(layout.content_height, 11 * 43);
         // The rail: mockup 03 has 36 px tiles every 48 px from 133.
         let rail = super::layout(64, 987, true, 0);
         assert_eq!(rail.rows[0].1, Rect::new(14, 133, 36, 36));
         assert_eq!(rail.rows[1].1.y, 133 + 48);
-        assert!(rail.search.is_some() && rail.new_console.is_none());
+        assert!(rail.search.is_some());
     }
 
     #[test]

@@ -41,6 +41,10 @@ pub(super) enum Item {
     LeftSidebar,
     RightInspector,
     Settings,
+    /// New console in the selected plant (the retired toolbar's primary button).
+    NewConsole,
+    /// The overflow menu: Next console, Arrange panes, Terminal references.
+    More,
 }
 
 impl Item {
@@ -58,6 +62,10 @@ impl Item {
                 c"Show or hide the plant navigation \xc2\xb7 Control+Shift+F9"
             }
             (Item::RightInspector, _) => c"Show or hide the document inspector",
+            (Item::NewConsole, _) => {
+                c"New console in the selected plant \xc2\xb7 Control+Shift+N"
+            }
+            (Item::More, _) => c"More: next console, arrange panes, terminal references",
         }
     }
 }
@@ -87,6 +95,8 @@ pub(super) struct State {
     /// The Settings panel is open.
     pub(super) settings_open: bool,
     pub(super) settings_enabled: bool,
+    /// At least one entry of the overflow menu can act now.
+    pub(super) more_enabled: bool,
     hover: Option<Item>,
     pressed: Option<Item>,
 }
@@ -207,8 +217,10 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
         Item::LeftSidebar,
         Item::Theme,
         Item::Settings,
+        Item::More,
+        Item::NewConsole,
     ];
-    // Keep the three buttons in reading order on screen: theme, left, right.
+    // Reading order on screen: new console, more, settings, theme, left, right.
     let mut placed = Vec::new();
     for item in buttons.iter_mut() {
         right -= BUTTON;
@@ -458,6 +470,7 @@ fn enabled(item: Item, state: &State) -> bool {
         Item::LeftSidebar => state.left_enabled,
         Item::Theme => state.theme_enabled,
         Item::Settings => state.settings_enabled,
+        Item::More => state.more_enabled,
         _ => true,
     }
 }
@@ -615,7 +628,12 @@ fn paint(widget: &Widget, state: &State) {
                     );
                 }
             }
-            Item::Theme | Item::LeftSidebar | Item::RightInspector | Item::Settings => {
+            Item::Theme
+            | Item::LeftSidebar
+            | Item::RightInspector
+            | Item::Settings
+            | Item::NewConsole
+            | Item::More => {
                 if active {
                     draw::set_draw_color(colour(t.accent_fill));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
@@ -628,6 +646,8 @@ fn paint(widget: &Widget, state: &State) {
                 let icon = match item {
                     Item::Theme => Icon::Sun,
                     Item::Settings => Icon::Gear,
+                    Item::NewConsole => Icon::Plus,
+                    Item::More => Icon::More,
                     Item::LeftSidebar => {
                         if state.left_open {
                             Icon::SidebarLeftCollapse
@@ -668,6 +688,102 @@ fn paint(widget: &Widget, state: &State) {
 
 fn rgb_of(color: Color) -> theme::Rgb {
     color.to_rgb()
+}
+
+/// What the overflow menu can do right now. These are the commands the retired
+/// toolbar row carried that the reference gives no button of its own; each keeps
+/// its keyboard shortcut and its gates, because the menu queues the same commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct MoreAvailability {
+    pub(super) next_console: bool,
+    /// `None` when the workspace has no arrangement feature.
+    pub(super) arrange: Option<bool>,
+    /// `None` when the workspace has no reader to open references in.
+    pub(super) references: Option<bool>,
+}
+
+impl MoreAvailability {
+    /// Whether any entry can act, for the button's enabled state.
+    pub(super) fn any(self) -> bool {
+        self.next_console || self.arrange == Some(true) || self.references == Some(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MoreChoice {
+    NextConsole,
+    ArrangePanes,
+    TerminalReferences,
+}
+
+/// Pure: the entries in menu order, with their enabled state.
+pub(super) fn more_entries(
+    availability: MoreAvailability,
+) -> Vec<(MoreChoice, &'static str, bool)> {
+    let mut entries = vec![(
+        MoreChoice::NextConsole,
+        "Next console  \u{b7}  Ctrl+Shift+Page Down",
+        availability.next_console,
+    )];
+    if let Some(enabled) = availability.arrange {
+        entries.push((
+            MoreChoice::ArrangePanes,
+            "Arrange panes  \u{b7}  Ctrl+Shift+F6",
+            enabled,
+        ));
+    }
+    if let Some(enabled) = availability.references {
+        entries.push((
+            MoreChoice::TerminalReferences,
+            "Terminal references  \u{b7}  Ctrl+Shift+F8",
+            enabled,
+        ));
+    }
+    entries
+}
+
+/// Shows the menu and returns the chosen entry. Blocks in FLTK's popup loop, so
+/// it runs from the main loop and never from inside an event handler.
+pub(super) fn choose_more(
+    availability: MoreAvailability,
+    x: i32,
+    y: i32,
+) -> Option<MoreChoice> {
+    let entries = more_entries(availability);
+    let labels: Vec<&'static str> = entries.iter().map(|(_, label, _)| *label).collect();
+    let menu = fltk::menu::MenuItem::new(&labels);
+    for (index, (_, _, enabled)) in entries.iter().enumerate() {
+        if !enabled {
+            if let Some(mut item) = menu.at(index as i32) {
+                item.deactivate();
+            }
+        }
+    }
+    let picked = menu.popup(x, y)?.label()?;
+    entries
+        .iter()
+        .find(|(_, label, enabled)| *enabled && *label == picked)
+        .map(|(choice, _, _)| *choice)
+}
+
+/// Applies a chosen entry by queueing the command its shortcut queues.
+pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sender<Action>) {
+    match choice {
+        MoreChoice::NextConsole => {
+            PaneCommand::SelectOrder(crate::pane_layout::Order::Later).queue(focus, send, false);
+        }
+        MoreChoice::ArrangePanes => PaneCommand::ToggleArrange.queue(focus, send, false),
+        MoreChoice::TerminalReferences => {
+            if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                send.send(Action::Reader(
+                    stamp,
+                    None,
+                    None,
+                    reader::Event::FindReferences,
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

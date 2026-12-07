@@ -182,6 +182,14 @@ enum Action {
     PaneCommand(PaneCommand, u64, bool),
     /// The header's "more" button asked for the console's control menu.
     PaneMenu(pane_menu::MenuRequest),
+    /// The top bar's "more" button asked for its overflow menu at this window
+    /// position.
+    TopBarMenu(i32, i32),
+    /// Ctrl+Shift+E: the keyboard goes to the sidebar's destination list.
+    SidebarKeyboard,
+    /// Up/Down on a drill-in page during a keyboard session: select the next or
+    /// previous section of the destination.
+    DrillStep(i32),
     New,
     /// The Projects tab or its shortcut asked for the launcher.
     OpenLauncher,
@@ -1916,6 +1924,17 @@ fn stopped_pane(
     let draw_title = title.clone();
     let project_label = Rc::new(RefCell::new(PaneProjectLabel::default()));
     let draw_project = project_label.clone();
+    // A stopped or restored pane has the same header buttons as a live one: its
+    // "more" menu is where Start (or Retry) and Close live, so without them
+    // nothing could start it.
+    let header_hover = Rc::new(Cell::new(None::<HeaderButton>));
+    let header_pressed = Rc::new(Cell::new(None::<HeaderButton>));
+    let draw_header_hover = header_hover.clone();
+    let draw_header_pressed = header_pressed.clone();
+    let header_pointer = pane_menu::HeaderPointer {
+        hover: header_hover,
+        pressed: header_pressed,
+    };
     frame.draw(move |frame| {
         let bounds = Bounds::of(frame);
         let selected = draw_focus.selected.get() == Some(id);
@@ -1928,9 +1947,9 @@ fn stopped_pane(
                 harness: "",
                 selected,
                 input: false,
-                buttons: false,
-                hover: None,
-                pressed: None,
+                buttons: true,
+                hover: draw_header_hover.get(),
+                pressed: draw_header_pressed.get(),
             },
         );
         let label = frame.label();
@@ -1949,7 +1968,20 @@ fn stopped_pane(
             Align::Inside | Align::Center | Align::Wrap | Align::Clip,
         );
     });
-    frame.handle(move |frame, event| match event {
+    frame.handle(move |frame, event| {
+        if let Some(handled) = pane_menu::header_event(
+            frame,
+            event,
+            id,
+            &focus,
+            &header_pointer,
+            0,
+            pane_actions,
+            pane_actions,
+        ) {
+            return handled;
+        }
+        match event {
         Event::Push => {
             let focused = focus_pane(frame, id, &focus, false);
             if focused {
@@ -1979,6 +2011,7 @@ fn stopped_pane(
             event == Event::Unfocus
         }
         _ => false,
+        }
     });
     let mut pane = Pane {
         frame,
@@ -3041,6 +3074,17 @@ pub(crate) fn run(
                     }
                 }
                 top_bar::Item::Theme => theme_toggle.do_callback(),
+                top_bar::Item::NewConsole => {
+                    // The same command the retired toolbar button and
+                    // Control+Shift+N queue, with the same gates.
+                    PaneCommand::New.queue(&focus, send, false);
+                }
+                top_bar::Item::More => {
+                    send.send(Action::TopBarMenu(
+                        app::event_x(),
+                        top_bar::TOP_BAR_HEIGHT - 6,
+                    ));
+                }
                 top_bar::Item::Settings => {
                     if has_launcher {
                         send.send(Action::OpenSettings);
@@ -3090,8 +3134,6 @@ pub(crate) fn run(
         let focus = focus.clone();
         let state = sidebar.state.clone();
         let persist = sidebar_persist.clone();
-        let preselect = sidebar_new_project.clone();
-        let mut new_console = new_console.clone();
         let mut row = work.clone();
         let widget = sidebar.widget.clone();
         sidebar.links.borrow_mut().activate = Box::new(move |click| {
@@ -3124,12 +3166,18 @@ pub(crate) fn run(
                         ));
                     }
                 }
-                sidebar::Click::NewConsole => {
-                    // Opens the existing launch form with this plant selected.
-                    // Launch still asks for the explicit confirmation it always has.
-                    if focus.launch.get().is_none() {
-                        preselect.set(state.borrow().project);
-                        new_console.do_callback();
+                sidebar::Click::KeyboardExit => {
+                    // Escape on the destination list: the keyboard goes back to
+                    // the terminal that was selected.
+                    if let Some(id) = focus.selected.get() {
+                        send.send(Action::FocusPane(id));
+                    }
+                }
+                sidebar::Click::DrillStep(delta) => send.send(Action::DrillStep(delta)),
+                sidebar::Click::DrillBack => {
+                    let stamp = stamp();
+                    if stamp.is_some() {
+                        send.send(Action::Inspector(stamp, None, inspector::Event::Close));
                     }
                 }
                 sidebar::Click::Layout => {
@@ -3392,6 +3440,9 @@ pub(crate) fn run(
     // availability of Stop, Start, Review and the scrollback actions for the
     // selected console) has been refreshed; the menu then opens from it.
     let mut pending_pane_menu: Option<pane_menu::MenuRequest> = None;
+    // Whether "Terminal references" can act now (a console that supports the
+    // reader is open), for the top bar's overflow menu.
+    let mut references_ready = false;
     let mut project_forget = None;
     let mut pending_retirement: Option<PendingRetirement> = None;
     let mut layout_changes = registration::LayoutChanges::default();
@@ -3793,6 +3844,32 @@ pub(crate) fn run(
                     PaneCommand::New => Action::New,
                     PaneCommand::Projects => Action::OpenLauncher,
                     PaneCommand::Settings => Action::OpenSettings,
+                    PaneCommand::Sidebar => Action::SidebarKeyboard,
+                    PaneCommand::PaneMenu => {
+                        // The keyboard path to the header's "..." menu: it opens
+                        // for the selected console at the button's position.
+                        let Some(console) = focus.selected.get() else {
+                            continue;
+                        };
+                        let Some(pane) = panes.get(&console) else {
+                            continue;
+                        };
+                        let harness_width = pane
+                            .session
+                            .as_ref()
+                            .and_then(|session| {
+                                session
+                                    .try_borrow()
+                                    .ok()
+                                    .map(|session| pane_header::measure_harness(&session.harness))
+                            })
+                            .unwrap_or(0);
+                        Action::PaneMenu(pane_menu::keyboard_request(
+                            console,
+                            (pane.frame.x(), pane.frame.y(), pane.frame.w()),
+                            harness_width,
+                        ))
+                    }
                     PaneCommand::Split(axis) => Action::Split(axis),
                     PaneCommand::Zoom => Action::Zoom,
                     PaneCommand::Close => match focus.selected.get() {
@@ -4552,6 +4629,54 @@ pub(crate) fn run(
                 }
                 Action::PaneMenu(request) => {
                     pending_pane_menu = Some(request);
+                    continue;
+                }
+                Action::SidebarKeyboard => {
+                    if focus.observe_window()
+                        && focus.launch.get().is_none()
+                        && !focus.confirming_dialog.get()
+                    {
+                        if let Some(sidebar) = &mut sidebar {
+                            sidebar.begin_keyboard();
+                        }
+                    }
+                    continue;
+                }
+                Action::DrillStep(delta) => {
+                    if let (Some(drill), Some(_)) = (&drill, &inspector) {
+                        let (destination, section) = {
+                            let state = drill.state.borrow();
+                            (state.destination, state.section)
+                        };
+                        let sections = destination.sections();
+                        let stamp = focus.selected.get().and_then(|id| focus.gate_reader(id));
+                        if let (Some(index), Some(stamp)) =
+                            (sections.iter().position(|s| *s == section), stamp)
+                        {
+                            let count = sections.len() as i32;
+                            let next = sections[(index as i32 + delta).rem_euclid(count) as usize];
+                            if next != section {
+                                send.send(Action::Inspector(
+                                    Some(stamp),
+                                    None,
+                                    inspector::Event::Select(next),
+                                ));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::TopBarMenu(x, y) => {
+                    if focus.observe_window() && focus.launch.get().is_none() {
+                        let availability = top_bar::MoreAvailability {
+                            next_console: panes.len() > 1,
+                            arrange: arrangement_enabled.then_some(panes.len() > 1),
+                            references: reader_enabled.then_some(references_ready),
+                        };
+                        if let Some(choice) = top_bar::choose_more(availability, x, y) {
+                            top_bar::apply_more(choice, &focus, send);
+                        }
+                    }
                     continue;
                 }
                 Action::FocusPane(id) => {
@@ -5573,6 +5698,9 @@ pub(crate) fn run(
                 | Action::Accessibility(..)
                 | Action::FocusPane(_)
                 | Action::PaneMenu(_)
+                | Action::TopBarMenu(..)
+                | Action::SidebarKeyboard
+                | Action::DrillStep(_)
                 | Action::FocusStartExisting(_)
                 | Action::ApplyConsoleControl(..)
                 | Action::ResolveConsoleConfirmation(..)
@@ -6029,6 +6157,7 @@ pub(crate) fn run(
                 })
                 .map(|(id, _)| *id)
                 .collect();
+            references_ready = available.is_some();
             if let Some(button) = &mut open_reference {
                 if available.is_some() {
                     button.activate();
@@ -6691,6 +6820,12 @@ pub(crate) fn run(
                 state.left_enabled = inspector_toggle.is_some();
                 state.right_enabled = reader.is_some();
                 state.theme_enabled = registered_mode;
+                state.more_enabled = top_bar::MoreAvailability {
+                    next_console: consoles > 1,
+                    arrange: arrangement_enabled.then_some(consoles > 1),
+                    references: reader_enabled.then_some(references_ready),
+                }
+                .any();
             });
             if let Some(panel) = &mut settings_panel {
                 panel.sync_theme();

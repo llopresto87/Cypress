@@ -79,6 +79,28 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
     entries
 }
 
+/// The request for opening a console's menu from the keyboard (Control+Shift+M):
+/// at the "..." button's position in the pane header, where a click on it opens
+/// the same menu. `frame` is the pane's window position and width.
+pub(super) fn keyboard_request(
+    console: ConsoleId,
+    (frame_x, frame_y, frame_w): (i32, i32, i32),
+    harness_width: i32,
+) -> MenuRequest {
+    let layout = pane_header::layout(frame_w, harness_width);
+    let (x, y) = layout
+        .rect_of(HeaderButton::More)
+        .map_or((frame_x, frame_y), |rect| {
+            (frame_x + rect.x, frame_y + rect.y + rect.h + 2)
+        });
+    MenuRequest {
+        console,
+        x,
+        y,
+        zoom_in_menu: layout.zoom_in_menu,
+    }
+}
+
 /// Shows the menu and returns the chosen entry. Blocks in FLTK's popup loop.
 pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
     let entries = entries(snapshot);
@@ -333,6 +355,66 @@ mod tests {
         assert_eq!(enabled(&stopped, Choice::Stop), Some(false));
         assert_eq!(enabled(&stopped, Choice::Start), Some(false));
         assert_eq!(enabled(&stopped, Choice::Close), Some(true));
+    }
+
+    /// The keyboard opens the menu where the "..." button is, inside the pane and
+    /// below its header, and a narrow pane (no room for Zoom) asks for Zoom in the
+    /// menu exactly as the click does.
+    #[test]
+    fn the_keyboard_menu_opens_at_the_more_button() {
+        let id = console();
+        let wide = keyboard_request(id, (300, 120, 800), 70);
+        let more = pane_header::layout(800, 70).rect_of(HeaderButton::More).unwrap();
+        assert_eq!((wide.x, wide.y), (300 + more.x, 120 + more.y + more.h + 2));
+        assert!(wide.x > 300 && wide.x < 300 + 800, "inside the pane");
+        assert!(wide.y > 120, "below the pane's top edge");
+        assert_eq!(wide.console, id);
+        assert!(!wide.zoom_in_menu, "a wide pane has the Zoom button");
+        let narrow = keyboard_request(id, (0, 0, 190), 0);
+        assert!(narrow.zoom_in_menu, "a narrow pane carries Zoom in the menu");
+    }
+
+    /// A restored or stopped pane has no session, so its menu is the only place a
+    /// console can be started or retried. Choosing Start requests the start for
+    /// exactly that console.
+    #[test]
+    fn a_stopped_panes_menu_offers_start_and_requests_it() {
+        for label in ["Start console", "Retry console"] {
+            let snapshot = snapshot(false, Some((label, true)));
+            let all = entries(&snapshot);
+            let start = all.iter().find(|entry| entry.0 == Choice::Start);
+            assert_eq!(
+                start.map(|entry| (entry.1, entry.2)),
+                Some((label, true)),
+                "{label} is offered and enabled"
+            );
+            let focus = Rc::new(Focus::default());
+            let (send, receive) = app::channel::<Action>();
+            apply(Choice::Start, &snapshot, &focus, send);
+            match receive.recv() {
+                Some(Action::StartExisting(stamp)) => assert_eq!(stamp.console, snapshot.console),
+                other => panic!("Start sent {}", other.is_some()),
+            }
+        }
+    }
+
+    /// Every state-dependent entry follows the stopped, exited and failed rules:
+    /// a stopped pane can start and close but not stop; a pane that cannot start
+    /// (its project folder is gone) shows Start disabled, not missing.
+    #[test]
+    fn stopped_and_failed_panes_get_the_right_entries() {
+        let enabled = |entries: &[(Choice, &str, bool)], choice| {
+            entries.iter().find(|e| e.0 == choice).map(|e| e.2)
+        };
+        let stopped = entries(&snapshot(false, Some(("Start console", true))));
+        assert_eq!(enabled(&stopped, Choice::Start), Some(true));
+        assert_eq!(enabled(&stopped, Choice::Stop), Some(false));
+        assert_eq!(enabled(&stopped, Choice::Close), Some(true));
+        let failed = entries(&snapshot(false, Some(("Retry console", true))));
+        assert_eq!(enabled(&failed, Choice::Start), Some(true));
+        let unavailable = entries(&snapshot(false, Some(("Start console", false))));
+        assert_eq!(enabled(&unavailable, Choice::Start), Some(false));
+        assert_eq!(enabled(&unavailable, Choice::Close), Some(true));
     }
 
     /// Clicking the header's icon buttons must never move the keyboard focus off

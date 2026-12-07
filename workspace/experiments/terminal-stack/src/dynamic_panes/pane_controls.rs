@@ -21,6 +21,13 @@ pub(super) enum Command {
     Projects,
     /// Open the Settings panel (Ctrl+Shift+S).
     Settings,
+    /// Open the selected console's menu (Ctrl+Shift+M): Start or Retry, Stop,
+    /// Review, Clear history, Retry resize, Return to live, Close. The same menu
+    /// the pane header's "..." button opens, so it has a keyboard path.
+    PaneMenu,
+    /// Move the keyboard into the sidebar's destination list (Ctrl+Shift+E).
+    /// Ctrl+Shift+F9 still collapses or expands the sidebar.
+    Sidebar,
     Split(Axis),
     Zoom,
     Close,
@@ -52,6 +59,8 @@ impl Command {
             (_, 'n') => Self::New,
             (_, 'p') => Self::Projects,
             (_, 's') => Self::Settings,
+            (_, 'm') => Self::PaneMenu,
+            (_, 'e') => Self::Sidebar,
             (_, 'h') => Self::Split(Axis::Horizontal),
             (_, 'v') => Self::Split(Axis::Vertical),
             (_, 'z') => Self::Zoom,
@@ -193,6 +202,49 @@ impl Arrange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pane header's "..." menu holds Start or Retry, Stop, Review, Clear
+    /// history, Retry resize, Return to live and Close, so it needs a keyboard
+    /// path. Control+Shift+M opens it; plain M and other modifier mixes stay with
+    /// the terminal, and no other command uses the key.
+    #[test]
+    fn control_shift_m_opens_the_pane_menu_and_nothing_else_does() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        for arrangement in [false, true] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('m'), chord, arrangement, false),
+                Some(Command::PaneMenu)
+            );
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('M'), chord, arrangement, false),
+                Some(Command::PaneMenu),
+                "the shifted letter is the same chord"
+            );
+        }
+        for state in [
+            Shortcut::None,
+            Shortcut::Ctrl,
+            Shortcut::Shift,
+            Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt,
+        ] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('m'), state, true, false),
+                None,
+                "{state:?} must reach the terminal"
+            );
+        }
+        // Every letter chord still maps to exactly one command.
+        let letters: Vec<(char, Option<Command>)> = ('a'..='z')
+            .map(|c| (c, Command::from_shortcut(Key::from_char(c), chord, true, false)))
+            .filter(|(_, command)| command.is_some())
+            .collect();
+        let mut seen: Vec<Command> = Vec::new();
+        for (letter, command) in letters {
+            let command = command.unwrap();
+            assert!(!seen.contains(&command), "{letter} duplicates {command:?}");
+            seen.push(command);
+        }
+    }
 
     #[test]
     fn unavailable_arrangement_leaves_the_function_key_to_the_terminal() {
