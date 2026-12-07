@@ -2967,3 +2967,43 @@ release build (Mach-O x86_64, 5.4 MB), committed as `workspace/bin/macos-x86_64/
 with its SHA-256. Unlike the Apple Silicon job it is not the pinned, sandboxed
 package flow, so its toolchain is unattested; it was never launched with a
 window, and the binary is unsigned.
+
+### Windows port — 2026-12-07
+
+The owner required a drop-in binary for Windows as for the other systems, and
+authorized pushing and subagents. The port was done in two layers.
+
+Layer one gates the Unix-only code (`rustix`, `libc`, the descriptor-passing
+console launch helper, `UnixStream` wakeups, `waitid`-based child reaping) and
+supplies Windows equivalents: a child observer that waits on the process
+handle and kills through `portable-pty`'s killer; blocking ConPTY reader and
+writer threads; path-based preferences under `%LOCALAPPDATA%` with an
+exclusive lock file; direct registered-console launch in the identity-checked
+folder; OS random bytes for temporary names; and file identity from the volume
+serial number and file index. Layer two is a Windows backend for the plant
+reader: it emulates descriptor-relative opens by taking the directory handle's
+final path, opening one name below it without following links, and requiring
+the opened entry's own final path to be directly inside that directory, so the
+existing confinement logic runs unchanged. It does not close the window between
+resolving the parent and opening the child the way a Unix descriptor-relative
+open does, and Windows has no mode bits, so the preferences folder's privacy is
+not checked.
+
+The MSVC build of FLTK 1.5.23 failed on a `copysign` redefinition, so the
+binary is cross-built with MinGW-w64 (posix threads) in Debian 12
+(`workspace/scripts/windows-build.sh`); it imports only Windows system DLLs.
+Evidence: on a Windows runner (CI run 47799114939) the executable printed its
+usage, the ConPTY self-check passed (a `cmd.exe` console ran a command, its
+output arrived and its exit was reported), and the unit-test executable passed
+292 tests with 22 ignored and none failing. Under Wine 19 of the same tests
+failed on fixture directory creation and an open-file rename; those did not
+occur on Windows. Linux still passes 359 tests with 27 ignored. The committed
+`workspace/bin/windows-x86_64/cypress-workspace.exe` is the CI artifact of that
+run with its SHA-256.
+
+Not verified: any interactive use of the window on Windows, DPI scaling, a
+Windows version older than the runner's, SmartScreen behavior on a downloaded
+(not cloned) binary, and the macOS jobs for the final commit when this entry
+was written. Not on Windows: the live project file watcher, the accessibility
+adapter, window-active detection and an ACL check of the preferences folder.
+The binary is unsigned.
