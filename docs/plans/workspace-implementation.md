@@ -2945,3 +2945,18 @@ builds. The aarch64 Linux binary was cross-compiled on this x86_64 host
 aarch64 ELF needing at most glibc 2.34 and 16 libraries, committed under
 `workspace/bin/linux-aarch64/` with its SHA-256. It has not been executed; no
 arm64 host was available. macOS Intel and Windows binaries remain absent.
+
+CI run 47792088122 on `gui_beta` (commit 582aa22) passed for Linux x86_64,
+Linux aarch64 (native arm64 runner, tests included) and macOS arm64; the
+Windows `cargo check` job failed as expected, first in FLTK's C++ build under
+MSVC (`copysign` redefinition, a patch that does not apply to `Fl_win32.cxx`)
+before reaching the Rust code. An earlier macOS run had failed because the
+packaging inventory required the vendored `vte` crate's `Cargo.lock`, which that
+crate's own `.gitignore` excludes; the inventory no longer lists it. The
+runner-built x86_64 binary has the same SHA-256 as the one built locally. The
+committed `bin/` binaries are now those artifacts: Linux x86_64 and aarch64 and
+macOS Apple Silicon (a Mach-O arm64 executable extracted from the verified
+package archive). Still absent: Windows and macOS Intel. Not verified: any
+window launch, Debian 12 or Ubuntu 24.04 execution, a Raspberry Pi, macOS
+Gatekeeper behavior on a cloned (not downloaded) binary, and redistribution
+clearance for these binaries in this public repository.
