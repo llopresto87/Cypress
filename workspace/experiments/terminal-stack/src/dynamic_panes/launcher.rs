@@ -1430,9 +1430,17 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         fltk::enums::Event::Enter | fltk::enums::Event::Move | fltk::enums::Event::Drag => {
             let (x, y) = at(widget);
             let next = shared.state.borrow().hit(widget.w(), widget.h(), x, y);
-            let mut state = shared.state.borrow_mut();
-            if state.hover != next {
-                state.hover = next;
+            // FLTK can deliver another event while `redraw` or the tooltip run
+            // (a window resize does), so no state borrow may be held across them.
+            let changed = {
+                let mut state = shared.state.borrow_mut();
+                let changed = state.hover != next;
+                if changed {
+                    state.hover = next;
+                }
+                changed
+            };
+            if changed {
                 widget.redraw();
                 if let Some(tip) = next.and_then(tooltip) {
                     fltk::misc::Tooltip::enter_area(widget, 0, 0, widget.w(), widget.h(), tip);
@@ -1441,8 +1449,8 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
             true
         }
         fltk::enums::Event::Leave => {
-            let mut state = shared.state.borrow_mut();
-            if state.hover.take().is_some() {
+            let changed = shared.state.borrow_mut().hover.take().is_some();
+            if changed {
                 widget.redraw();
             }
             true
@@ -1479,18 +1487,24 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         fltk::enums::Event::MouseWheel => {
             let (w, h) = (widget.w(), widget.h());
             let dy = app::event_dy();
-            let mut state = shared.state.borrow_mut();
-            let frame = state.frame(w, h);
-            let list = items(&state.rows, &state.shown());
-            let content = content_height(&list);
-            let step = match dy {
-                fltk::app::MouseWheel::Down => 48,
-                fltk::app::MouseWheel::Up => -48,
-                _ => 0,
+            let scrolled = {
+                let mut state = shared.state.borrow_mut();
+                let frame = state.frame(w, h);
+                let list = items(&state.rows, &state.shown());
+                let content = content_height(&list);
+                let step = match dy {
+                    fltk::app::MouseWheel::Down => 48,
+                    fltk::app::MouseWheel::Up => -48,
+                    _ => 0,
+                };
+                let next = clamp_scroll(state.scroll + step, content, frame.list.h);
+                let scrolled = next != state.scroll;
+                if scrolled {
+                    state.scroll = next;
+                }
+                scrolled
             };
-            let next = clamp_scroll(state.scroll + step, content, frame.list.h);
-            if next != state.scroll {
-                state.scroll = next;
+            if scrolled {
                 widget.redraw();
             }
             true

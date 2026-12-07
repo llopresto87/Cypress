@@ -40,6 +40,7 @@ pub(super) enum Item {
     Theme,
     LeftSidebar,
     RightInspector,
+    Settings,
 }
 
 impl Item {
@@ -51,6 +52,8 @@ impl Item {
             (Item::Search, false) => c"Search in active plant \xc2\xb7 Ctrl+Shift+K",
             (Item::Search, true) => c"Search in active plant \xc2\xb7 Cmd+Shift+K",
             (Item::Theme, _) => c"Switch between the dark and light interface",
+            (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
+            (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Cmd+Shift+S",
             (Item::LeftSidebar, _) => {
                 c"Show or hide the plant navigation \xc2\xb7 Control+Shift+F9"
             }
@@ -81,6 +84,9 @@ pub(super) struct State {
     pub(super) right_enabled: bool,
     pub(super) left_enabled: bool,
     pub(super) theme_enabled: bool,
+    /// The Settings panel is open.
+    pub(super) settings_open: bool,
+    pub(super) settings_enabled: bool,
     hover: Option<Item>,
     pressed: Option<Item>,
 }
@@ -196,7 +202,12 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
 
     // Right cluster, from the right edge inwards.
     let mut right = width - PAD;
-    let mut buttons = [Item::RightInspector, Item::LeftSidebar, Item::Theme];
+    let mut buttons = [
+        Item::RightInspector,
+        Item::LeftSidebar,
+        Item::Theme,
+        Item::Settings,
+    ];
     // Keep the three buttons in reading order on screen: theme, left, right.
     let mut placed = Vec::new();
     for item in buttons.iter_mut() {
@@ -446,6 +457,7 @@ fn enabled(item: Item, state: &State) -> bool {
         Item::RightInspector => state.right_enabled,
         Item::LeftSidebar => state.left_enabled,
         Item::Theme => state.theme_enabled,
+        Item::Settings => state.settings_enabled,
         _ => true,
     }
 }
@@ -505,6 +517,7 @@ fn paint(widget: &Widget, state: &State) {
             Item::Projects => state.projects_open,
             Item::LeftSidebar => state.left_open,
             Item::RightInspector => state.right_open,
+            Item::Settings => state.settings_open,
             _ => false,
         };
         let live = enabled(*item, state);
@@ -602,7 +615,7 @@ fn paint(widget: &Widget, state: &State) {
                     );
                 }
             }
-            Item::Theme | Item::LeftSidebar | Item::RightInspector => {
+            Item::Theme | Item::LeftSidebar | Item::RightInspector | Item::Settings => {
                 if active {
                     draw::set_draw_color(colour(t.accent_fill));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
@@ -614,6 +627,7 @@ fn paint(widget: &Widget, state: &State) {
                 }
                 let icon = match item {
                     Item::Theme => Icon::Sun,
+                    Item::Settings => Icon::Gear,
                     Item::LeftSidebar => {
                         if state.left_open {
                             Icon::SidebarLeftCollapse

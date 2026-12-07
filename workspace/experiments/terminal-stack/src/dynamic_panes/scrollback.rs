@@ -34,7 +34,12 @@ impl Limit {
         usize::from(self.0)
     }
 
-    fn label(self) -> &'static str {
+    /// Every supported limit, in the order the Settings dropdown lists them.
+    pub(crate) fn presets() -> [Self; 5] {
+        Self::PRESETS
+    }
+
+    pub(crate) fn label(self) -> &'static str {
         match self.0 {
             0 => "Off",
             250 => "250",

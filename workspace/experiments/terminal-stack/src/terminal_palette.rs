@@ -527,6 +527,34 @@ pub(crate) fn set_override(token: Token, value: Option<Rgb>) -> Result<Vec<Findi
     Ok(findings)
 }
 
+/// `overrides` when default text stays at 3:1 or better against the background
+/// under `mode`, otherwise none. Pure, so the rule is tested.
+pub(crate) fn readable_overrides(
+    mode: Mode,
+    interface: crate::theme::Theme,
+    overrides: Overrides,
+) -> Overrides {
+    let palette = resolve(mode, interface, &overrides);
+    if contrast(palette.foreground, palette.background) >= 3.0 {
+        overrides
+    } else {
+        Overrides::NONE
+    }
+}
+
+/// Restore a saved mode and overrides (startup). Overrides that would leave
+/// default text unreadable (below 3:1) are dropped as a whole, so a bad file can
+/// never make the terminal unusable.
+pub(crate) fn restore(mode: Option<Mode>, overrides: Overrides) {
+    let mode = mode.unwrap_or(Mode::MatchInterface);
+    let overrides = readable_overrides(mode, crate::theme::Theme::current(), overrides);
+    with_state(|state| {
+        state.mode = mode;
+        state.overrides = overrides;
+    });
+    apply_slots();
+}
+
 /// Clear every override.
 pub(crate) fn reset_overrides() {
     with_state(|state| state.overrides = Overrides::NONE);
@@ -823,4 +851,34 @@ mod tests {
         });
         assert_eq!(mode(), before);
     }
+
+    #[test]
+    fn saved_overrides_that_would_make_text_unreadable_are_dropped_as_a_whole() {
+        use crate::theme::Theme;
+        let mut unreadable = Overrides::NONE;
+        // Background the same colour as the Dark preset's text.
+        unreadable.set(Token::Background, Some(DARK.foreground));
+        unreadable.set(Token::Cursor, Some((1, 2, 3)));
+        assert_eq!(
+            readable_overrides(Mode::Dark, Theme::Dark, unreadable),
+            Overrides::NONE
+        );
+        let mut fine = Overrides::NONE;
+        fine.set(Token::Cursor, Some((1, 2, 3)));
+        fine.set(Token::Ansi(2), Some((9, 9, 9)));
+        assert_eq!(readable_overrides(Mode::Dark, Theme::Dark, fine), fine);
+        // The same overrides are judged against the chosen mode, not the
+        // interface: a background tuned for Light is unreadable under Dark text.
+        let mut light_background = Overrides::NONE;
+        light_background.set(Token::Background, Some((250, 250, 250)));
+        assert_eq!(
+            readable_overrides(Mode::Light, Theme::Dark, light_background),
+            light_background
+        );
+        assert_eq!(
+            readable_overrides(Mode::Dark, Theme::Light, light_background),
+            Overrides::NONE
+        );
+    }
+
 }

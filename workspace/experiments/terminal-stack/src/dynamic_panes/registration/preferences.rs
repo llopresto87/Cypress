@@ -6,6 +6,7 @@ use super::{
 use crate::dynamic_panes::scrollback::Limit;
 use crate::{
     terminal_geometry::TextSize,
+    terminal_palette::{Mode as PaletteMode, Overrides as PaletteOverrides, Token as PaletteToken},
     theme::{format_hex, parse_hex, Theme, UiOverrides},
 };
 #[cfg(unix)]
@@ -293,6 +294,33 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     pub(in crate::dynamic_panes) sidebar: SidebarPrefs,
     /// The right document inspector's collapsed state and width.
     pub(in crate::dynamic_panes) reader: super::reader_prefs::ReaderPrefs,
+    /// The terminal palette: which preset and the per-colour overrides. It is a
+    /// separate setting from the interface theme above.
+    pub(in crate::dynamic_panes) terminal: TerminalPrefs,
+}
+
+/// The saved terminal palette. The mode is optional so a file written before it
+/// existed loads as "match the interface theme", and every override is optional
+/// and validated on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::dynamic_panes) struct TerminalPrefs {
+    pub(in crate::dynamic_panes) mode: Option<PaletteMode>,
+    pub(in crate::dynamic_panes) overrides: PaletteOverrides,
+}
+
+impl Default for TerminalPrefs {
+    fn default() -> Self {
+        Self {
+            mode: None,
+            overrides: PaletteOverrides::NONE,
+        }
+    }
+}
+
+impl TerminalPrefs {
+    pub(in crate::dynamic_panes) fn is_default(self) -> bool {
+        self == Self::default()
+    }
 }
 
 /// The left sidebar's saved layout. Each field is optional so a file written
@@ -326,6 +354,8 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     Sidebar(SidebarPrefs),
     /// Replaces the saved document inspector layout.
     Reader(super::reader_prefs::ReaderPrefs),
+    /// Replaces the saved terminal palette (mode and every override at once).
+    Terminal(TerminalPrefs),
 }
 
 impl Preferences {
@@ -455,6 +485,7 @@ impl Preferences {
             ui_colors: decode_ui_colors(&value["appearance"]["ui_colors"]),
             sidebar: decode_sidebar(&value["appearance"]["sidebar"]),
             reader: super::reader_prefs::decode(&value["appearance"]["reader"]),
+            terminal: decode_terminal(&value["appearance"]["terminal"]),
         };
         Ok(SavedWorkspace {
             projects,
@@ -537,6 +568,7 @@ impl Preferences {
             AppearanceEdit::UiColors(colors) => saved.appearance.ui_colors = colors,
             AppearanceEdit::Sidebar(sidebar) => saved.appearance.sidebar = sidebar,
             AppearanceEdit::Reader(reader) => saved.appearance.reader = reader,
+            AppearanceEdit::Terminal(terminal) => saved.appearance.terminal = terminal,
         }
         self.write(&saved)
     }
@@ -682,6 +714,7 @@ impl Preferences {
         let version = if saved.schema_version >= UI_COLORS_VERSION
             || !saved.appearance.ui_colors.is_default()
             || !saved.appearance.sidebar.is_default()
+            || !saved.appearance.terminal.is_default()
             || !saved.launcher.is_empty()
         {
             UI_COLORS_VERSION
@@ -712,6 +745,7 @@ impl Preferences {
                 "ui_colors": encode_ui_colors(saved.appearance.ui_colors),
                 "sidebar": encode_sidebar(saved.appearance.sidebar),
                 "reader": super::reader_prefs::encode(saved.appearance.reader),
+                "terminal": encode_terminal(saved.appearance.terminal),
             },
             "layout": if saved.layout_damaged {
                 json!({"revision": saved.layout.encode_revision(), "unavailable": true})
@@ -761,6 +795,53 @@ fn encode_ui_colors(colors: UiOverrides) -> Value {
         "surface": colors.surface.map(format_hex),
         "text": colors.text.map(format_hex),
         "accent": colors.accent.map(format_hex),
+    })
+}
+
+/// A saved terminal palette. An unknown mode or a malformed colour is ignored on
+/// its own; the rest still applies.
+fn decode_terminal(value: &Value) -> TerminalPrefs {
+    let colour = |item: &Value| item.as_str().and_then(parse_hex);
+    let colors = &value["colors"];
+    let mut overrides = PaletteOverrides::NONE;
+    overrides.set(PaletteToken::Foreground, colour(&colors["foreground"]));
+    overrides.set(PaletteToken::Background, colour(&colors["background"]));
+    overrides.set(PaletteToken::Cursor, colour(&colors["cursor"]));
+    overrides.set(PaletteToken::SelectionBackground, colour(&colors["selection"]));
+    if let Some(items) = colors["ansi"].as_array() {
+        for (index, item) in items.iter().take(16).enumerate() {
+            overrides.set(PaletteToken::Ansi(index as u8), colour(item));
+        }
+    }
+    TerminalPrefs {
+        mode: value["mode"].as_str().and_then(PaletteMode::parse),
+        overrides,
+    }
+}
+
+/// `null` when nothing is chosen, so an untouched file stays as small as before.
+fn encode_terminal(terminal: TerminalPrefs) -> Value {
+    if terminal.is_default() {
+        return Value::Null;
+    }
+    let hex = |token| terminal.overrides.get(token).map(format_hex);
+    let ansi: Vec<Option<String>> = (0..16u8)
+        .map(|index| hex(PaletteToken::Ansi(index)))
+        .collect();
+    let colors = if terminal.overrides.is_empty() {
+        Value::Null
+    } else {
+        json!({
+            "foreground": hex(PaletteToken::Foreground),
+            "background": hex(PaletteToken::Background),
+            "cursor": hex(PaletteToken::Cursor),
+            "selection": hex(PaletteToken::SelectionBackground),
+            "ansi": ansi,
+        })
+    };
+    json!({
+        "mode": terminal.mode.map(PaletteMode::name),
+        "colors": colors,
     })
 }
 
@@ -1087,6 +1168,7 @@ mod tests {
                 ui_colors: UiOverrides::default(),
                 sidebar: SidebarPrefs::default(),
                 reader: Default::default(),
+                terminal: TerminalPrefs::default(),
             },
         );
         Ok(())
@@ -1393,6 +1475,109 @@ mod tests {
         let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
         assert!(on_disk["appearance"]["ui_colors"].is_null());
         Ok(())
+    }
+
+    fn terminal_prefs() -> TerminalPrefs {
+        let mut overrides = PaletteOverrides::NONE;
+        overrides.set(PaletteToken::Foreground, Some((0xee, 0xee, 0xee)));
+        overrides.set(PaletteToken::Background, Some((0x10, 0x11, 0x12)));
+        overrides.set(PaletteToken::Cursor, Some((0x01, 0xff, 0x80)));
+        overrides.set(PaletteToken::SelectionBackground, Some((0x33, 0x44, 0x55)));
+        overrides.set(PaletteToken::Ansi(1), Some((0xaa, 0x00, 0x00)));
+        overrides.set(PaletteToken::Ansi(15), Some((0xfe, 0xdc, 0xba)));
+        TerminalPrefs {
+            mode: Some(PaletteMode::Reference),
+            overrides,
+        }
+    }
+
+    #[test]
+    fn the_terminal_palette_round_trips_and_resets_without_downgrading_the_file() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("terminal-palette-roundtrip")?;
+        let store = Preferences::open_at(&directory)?;
+        // A file that never saved a palette loads as "match the interface".
+        assert!(store.load()?.appearance.terminal.is_default());
+        let prefs = terminal_prefs();
+        store.save_appearance(AppearanceEdit::Terminal(prefs))?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.appearance.terminal, prefs);
+        assert_eq!(loaded.schema_version, UI_COLORS_VERSION);
+        let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert_eq!(on_disk["appearance"]["terminal"]["mode"], "reference");
+        assert_eq!(on_disk["appearance"]["terminal"]["colors"]["cursor"], "#01ff80");
+        assert_eq!(on_disk["appearance"]["terminal"]["colors"]["ansi"][1], "#aa0000");
+        assert!(on_disk["appearance"]["terminal"]["colors"]["ansi"][2].is_null());
+        // The interface theme and colours are separate settings: saving the
+        // palette leaves them alone, and the reverse.
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        assert_eq!(store.load()?.appearance.terminal, prefs);
+        assert_eq!(store.load()?.appearance.theme, Some(Theme::Light));
+
+        store.save_appearance(AppearanceEdit::Terminal(TerminalPrefs::default()))?;
+        let reset = store.load()?;
+        assert!(reset.appearance.terminal.is_default());
+        assert_eq!(reset.schema_version, UI_COLORS_VERSION);
+        let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert!(on_disk["appearance"]["terminal"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_terminal_palette_is_ignored_piece_by_piece_and_is_not_fatal() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("terminal-palette-invalid")?;
+        let store = Preferences::open_at(&directory)?;
+        write_raw(
+            &directory,
+            &json!({
+                "version": UI_COLORS_VERSION,
+                "projects": [],
+                "appearance": {
+                    "terminal": {
+                        "mode": "neon",
+                        "colors": {
+                            "foreground": "#102030",
+                            "background": "blue",
+                            "cursor": "#12345",
+                            "selection": 7,
+                            "ansi": ["#010203", "nope", null, "#0a0b0c", "#1", "#222222",
+                                     "#333333", "#444444", "#555555", "#666666", "#777777",
+                                     "#888888", "#999999", "#aaaaaa", "#bbbbbb", "#cccccc",
+                                     "#dddddd", "#eeeeee"],
+                        },
+                    },
+                },
+            }),
+        )?;
+        let loaded = store.load()?.appearance.terminal;
+        assert_eq!(loaded.mode, None, "an unknown mode is ignored");
+        let overrides = loaded.overrides;
+        assert_eq!(overrides.get(PaletteToken::Foreground), Some((0x10, 0x20, 0x30)));
+        assert_eq!(overrides.get(PaletteToken::Background), None);
+        assert_eq!(overrides.get(PaletteToken::Cursor), None);
+        assert_eq!(overrides.get(PaletteToken::SelectionBackground), None);
+        assert_eq!(overrides.get(PaletteToken::Ansi(0)), Some((1, 2, 3)));
+        assert_eq!(overrides.get(PaletteToken::Ansi(1)), None);
+        assert_eq!(overrides.get(PaletteToken::Ansi(3)), Some((10, 11, 12)));
+        assert_eq!(overrides.get(PaletteToken::Ansi(4)), None);
+        assert_eq!(overrides.get(PaletteToken::Ansi(15)), Some((0xcc, 0xcc, 0xcc)));
+        // Entries past sixteen are not read.
+        let wrong_type = json!({"mode": 4, "colors": "red"});
+        assert!(decode_terminal(&wrong_type).is_default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_terminal_palette_stays_far_under_the_file_limit() {
+        let mut overrides = PaletteOverrides::NONE;
+        for index in 0..16u8 {
+            overrides.set(PaletteToken::Ansi(index), Some((index, 255 - index, 7)));
+        }
+        let prefs = TerminalPrefs {
+            mode: Some(PaletteMode::Light),
+            overrides,
+        };
+        let size = serde_json::to_vec(&encode_terminal(prefs)).unwrap().len();
+        assert!(size < 1024, "{size} bytes");
     }
 
     #[test]

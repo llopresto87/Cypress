@@ -95,7 +95,9 @@ impl Theme {
             },
             std::sync::atomic::Ordering::Relaxed,
         );
-        self.palette().apply_defaults();
+        // FLTK-bound widgets follow the live tokens, so the interface colour
+        // overrides reach them as well as the custom-drawn surfaces.
+        Palette::from_tokens(self, &tokens::tokens()).apply_defaults();
         app::redraw();
     }
 
@@ -254,6 +256,30 @@ pub(crate) const LIGHT: Palette = Palette {
 };
 
 impl Palette {
+    /// The palette for `theme` built from `tokens` (the preset's tokens with any
+    /// colour overrides applied). With no overrides this equals the static
+    /// `DARK` or `LIGHT` palette.
+    pub(crate) fn from_tokens(theme: Theme, tokens: &Tokens) -> Palette {
+        Palette {
+            window: tokens.window,
+            header: tokens.header,
+            sidebar: tokens.sidebar,
+            reader: match theme {
+                Theme::Dark => tokens.sidebar,
+                Theme::Light => tokens.input,
+            },
+            text: tokens.text,
+            muted: tokens.muted,
+            link: tokens.link,
+            border: tokens.border,
+            focus: tokens.accent_bright,
+            button: tokens.pane_header,
+            button_pressed: tokens.border,
+            accent: tokens.accent_fill,
+            accent_pressed: tokens.accent_border,
+        }
+    }
+
     pub(crate) fn apply_defaults(&self) {
         let (red, green, blue) = self.window;
         app::background(red, green, blue);
@@ -393,4 +419,42 @@ mod tests {
         assert_ne!(DARK.border, DARK.focus);
         assert_ne!(LIGHT.border, LIGHT.focus);
     }
+
+    #[test]
+    fn the_live_palette_equals_the_static_one_when_nothing_is_overridden() {
+        for (theme, preset) in [(Theme::Dark, &DARK), (Theme::Light, &LIGHT)] {
+            let live = Palette::from_tokens(theme, theme.preset_tokens());
+            assert_eq!(live.window, preset.window, "{theme:?}");
+            assert_eq!(live.header, preset.header, "{theme:?}");
+            assert_eq!(live.sidebar, preset.sidebar, "{theme:?}");
+            assert_eq!(live.reader, preset.reader, "{theme:?}");
+            assert_eq!(live.text, preset.text, "{theme:?}");
+            assert_eq!(live.muted, preset.muted, "{theme:?}");
+            assert_eq!(live.link, preset.link, "{theme:?}");
+            assert_eq!(live.border, preset.border, "{theme:?}");
+            assert_eq!(live.focus, preset.focus, "{theme:?}");
+            assert_eq!(live.button, preset.button, "{theme:?}");
+            assert_eq!(live.button_pressed, preset.button_pressed, "{theme:?}");
+            assert_eq!(live.accent, preset.accent, "{theme:?}");
+            assert_eq!(live.accent_pressed, preset.accent_pressed, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn a_colour_override_reaches_the_fltk_bound_palette() {
+        let accent = (0x7a, 0xa7, 0xe6);
+        let overrides = UiOverrides {
+            accent: Some(accent),
+            ..UiOverrides::default()
+        };
+        let tokens = Tokens::resolve(Theme::Dark, overrides);
+        let live = Palette::from_tokens(Theme::Dark, &tokens);
+        assert_eq!(live.focus, tokens.accent_bright);
+        assert_ne!(live.focus, DARK.focus, "the override moved the focus colour");
+        assert_ne!(live.accent, DARK.accent, "and the accent fill");
+        // Surfaces and text were not touched by an accent edit.
+        assert_eq!(live.window, DARK.window);
+        assert_eq!(live.text, DARK.text);
+    }
+
 }

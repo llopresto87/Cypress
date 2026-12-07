@@ -14,7 +14,7 @@ mod topology;
 pub(super) use launch::{Cancellation, Job};
 pub(super) use preferences::{
     start_restore, AppearanceEdit, ForgetPermit, LauncherRecord, PreferenceEdit, PreferenceResult,
-    RestoreUpdate, SidebarPrefs, Writes,
+    RestoreUpdate, SidebarPrefs, TerminalPrefs, Writes,
 };
 pub(super) use reader_prefs::ReaderPrefs;
 #[cfg(unix)]

@@ -184,7 +184,7 @@ pub(super) fn build_footer(
     palette: &theme::Palette,
     focus: &Rc<Focus>,
     send: app::Sender<Action>,
-    registered_mode: bool,
+    _registered_mode: bool,
     scrollback_fixture: bool,
     scrollback_limit: scrollback::Limit,
 ) -> Footer {
@@ -236,7 +236,10 @@ pub(super) fn build_footer(
             }
         }
     });
-    if !registered_mode && !scrollback_fixture {
+    // The scrollback LIMIT is chosen in the Settings panel. The menu stays as a
+    // hidden holder of the limit and of the pane header's "more" menu targets,
+    // except in the scrollback fixtures that exercise it directly.
+    if !scrollback_fixture {
         scrollback_menu.hide();
     }
     let mut footer_status = Frame::default();
@@ -276,13 +279,12 @@ pub(super) fn build_footer(
                 ));
             }
         });
-        if !registered_mode {
-            control.hide();
-        }
+        // Theme and text size live in the Settings panel now. These buttons stay
+        // as hidden holders of the state the appearance actions read, and the
+        // top bar's theme button still presses the theme one.
+        control.hide();
     }
-    if !registered_mode {
-        terminal_points.hide();
-    }
+    terminal_points.hide();
     let text_size = TextSize::DEFAULT;
     update_appearance_footer(
         &mut theme_toggle,

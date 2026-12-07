@@ -19,6 +19,8 @@ pub(super) enum Command {
     New,
     /// Open the Projects launcher (Ctrl+Shift+P).
     Projects,
+    /// Open the Settings panel (Ctrl+Shift+S).
+    Settings,
     Split(Axis),
     Zoom,
     Close,
@@ -49,6 +51,7 @@ impl Command {
         Some(match (key, letter) {
             (_, 'n') => Self::New,
             (_, 'p') => Self::Projects,
+            (_, 's') => Self::Settings,
             (_, 'h') => Self::Split(Axis::Horizontal),
             (_, 'v') => Self::Split(Axis::Vertical),
             (_, 'z') => Self::Zoom,

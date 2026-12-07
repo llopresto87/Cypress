@@ -5,6 +5,7 @@ mod multiline_paste;
 mod chrome;
 mod launcher;
 mod overlay;
+mod settings;
 mod pane_controls;
 pub(crate) mod pane_header;
 mod pane_menu;
@@ -33,6 +34,7 @@ use crate::{
     render, terminal_focus,
     terminal_geometry::{TerminalSize, TextSize},
     terminal_pointer::{Action as PointerAction, Input as PointerInput, Pointer},
+    terminal_palette,
     terminal_selection::Viewport,
     theme, ClipboardInput, ClipboardPaste, PointerQueue, Session, SessionCleanup, SyncWakeup,
     TerminalRetirement, SESSION_SHUTDOWN_TIMEOUT,
@@ -185,6 +187,10 @@ enum Action {
     OpenLauncher,
     /// The launcher asked for something.
     Launcher(launcher::Event),
+    /// The gear, the sidebar row or Ctrl+Shift+S asked for the Settings panel.
+    OpenSettings,
+    /// The Settings panel asked for something.
+    Settings(settings::Event),
     StartExisting(FocusStamp),
     FocusStartExisting(FocusStamp),
     ApplyConsoleControl(ConsoleControl, u64),
@@ -237,8 +243,41 @@ impl Action {
 enum AppearanceAction {
     Focus,
     ToggleTheme,
+    /// Choose the interface preset (the Settings panel).
+    SetTheme(theme::Theme),
+    /// Replace the interface colour overrides (surface, text, accent).
+    UiColors(theme::UiOverrides),
+    /// Choose the terminal palette preset.
+    TerminalMode(terminal_palette::Mode),
+    /// Set or clear one terminal colour.
+    TerminalColor(terminal_palette::Token, Option<theme::Rgb>),
     StepText(i8),
     Scrollback(scrollback::Limit),
+}
+
+/// What the Settings panel shows of the values `run()` owns.
+fn settings_values(
+    text: TextSize,
+    limit: scrollback::Limit,
+    scrollback_busy: bool,
+) -> settings::Values {
+    settings::Values {
+        text_points: text.points(),
+        can_smaller: text.step(-1).is_some(),
+        can_larger: text.step(1).is_some(),
+        scrollback: limit,
+        scrollback_busy,
+    }
+}
+
+/// The terminal palette as it is saved: the default mode is stored as absent, so
+/// an untouched palette leaves the file as small as before.
+fn terminal_prefs() -> registration::TerminalPrefs {
+    let mode = terminal_palette::mode();
+    registration::TerminalPrefs {
+        mode: (mode != terminal_palette::Mode::MatchInterface).then_some(mode),
+        overrides: terminal_palette::overrides(),
+    }
 }
 
 fn update_appearance_footer(
@@ -3002,6 +3041,11 @@ pub(crate) fn run(
                     }
                 }
                 top_bar::Item::Theme => theme_toggle.do_callback(),
+                top_bar::Item::Settings => {
+                    if has_launcher {
+                        send.send(Action::OpenSettings);
+                    }
+                }
                 top_bar::Item::LeftSidebar => {
                     if let Some(button) = inspector_toggle.as_mut() {
                         button.do_callback();
@@ -3145,6 +3189,10 @@ pub(crate) fn run(
     let mut launcher = registration
         .as_ref()
         .map(|_| launcher::Launcher::new(&mut window, send));
+    // The Settings panel, above the launcher. Only one of the two is open at a time.
+    let mut settings_panel = registration
+        .as_ref()
+        .map(|_| settings::Settings::new(&mut window, send));
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
     // A launch the launcher started: the project it opens and the harness used,
     // so success can be recorded and failure shown inside the panel.
@@ -3277,10 +3325,11 @@ pub(crate) fn run(
     let mut last_attention_count = 0;
     let mut compact_lifecycle = false;
     let mut appearance_request = 0_u64;
-    // Theme, text size, scrollback, sidebar layout, document inspector layout.
-    let mut appearance_requests = [None; 5];
-    let mut appearance_pending = [false; 5];
-    let mut appearance_errors = [false; 5];
+    // Fields: 0 theme, 1 text size, 2 scrollback, 3 sidebar layout, 4 document
+    // inspector layout, 5 interface colours, 6 terminal palette.
+    let mut appearance_requests = [None; 7];
+    let mut appearance_pending = [false; 7];
+    let mut appearance_errors = [false; 7];
     let mut pending_scrollback = None;
     let mut chooser_origin: Option<Button> = None;
     let mut work_layout = None;
@@ -3379,6 +3428,22 @@ pub(crate) fn run(
                                 theme.apply();
                                 theme.style_native_chrome(&window);
                             }
+                        }
+                        // Interface colour edits and the terminal palette are saved
+                        // separately from the theme preset.
+                        if appearance_requests[5].is_none() {
+                            let theme = theme::Theme::current();
+                            theme::set_ui_overrides(theme::effective_overrides(
+                                theme,
+                                appearance.ui_colors,
+                            ));
+                            theme.apply();
+                        }
+                        if appearance_requests[6].is_none() {
+                            terminal_palette::restore(
+                                appearance.terminal.mode,
+                                appearance.terminal.overrides,
+                            );
                         }
                         if appearance_requests[1].is_none() {
                             if let Some(text) = appearance.text {
@@ -3726,6 +3791,7 @@ pub(crate) fn run(
                 match command {
                     PaneCommand::New => Action::New,
                     PaneCommand::Projects => Action::OpenLauncher,
+                    PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Split(axis) => Action::Split(axis),
                     PaneCommand::Zoom => Action::Zoom,
                     PaneCommand::Close => match focus.selected.get() {
@@ -3754,6 +3820,9 @@ pub(crate) fn run(
                     {
                         continue;
                     }
+                    if let Some(settings) = settings_panel.as_mut().filter(|s| s.is_open()) {
+                        settings.close();
+                    }
                     let rows = launcher_rows(&registry, &launcher_records, &panes);
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
@@ -3762,6 +3831,68 @@ pub(crate) fn run(
                         anchor,
                         rows,
                     );
+                    continue;
+                }
+                Action::OpenSettings => {
+                    let Some(panel) = &mut settings_panel else {
+                        continue;
+                    };
+                    if panel.is_open() {
+                        // The gear and the shortcut toggle the panel.
+                        panel.close();
+                        if let Some(id) = focus.selected.get() {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                        continue;
+                    }
+                    if focus.launch.get().is_some()
+                        || !focus.observe_window()
+                        || focus.confirming_dialog.get()
+                        || focus.review_blocks_input.get()
+                    {
+                        continue;
+                    }
+                    if let Some(launcher) = launcher.as_mut().filter(|l| l.is_open()) {
+                        launcher.close();
+                    }
+                    panel.open(
+                        (window.w(), window.h()),
+                        top_bar::TOP_BAR_HEIGHT,
+                        settings_values(text_size, scrollback_limit, pending_scrollback.is_some()),
+                    );
+                    continue;
+                }
+                Action::Settings(event) => {
+                    use settings::Event;
+                    let Some(panel) = &mut settings_panel else {
+                        continue;
+                    };
+                    if !panel.is_open() {
+                        continue;
+                    }
+                    let appearance = match event {
+                        Event::Dismiss => {
+                            panel.close();
+                            if let Some(id) = focus.selected.get() {
+                                restore_console_focus = focus.gate_reader(id);
+                            }
+                            continue;
+                        }
+                        Event::Theme(theme) => AppearanceAction::SetTheme(theme),
+                        Event::UiColors(colors) => AppearanceAction::UiColors(colors),
+                        Event::TerminalMode(mode) => AppearanceAction::TerminalMode(mode),
+                        Event::TerminalColor(token, value) => {
+                            AppearanceAction::TerminalColor(token, value)
+                        }
+                        Event::TextStep(direction) => AppearanceAction::StepText(direction),
+                        Event::Scrollback(limit) => AppearanceAction::Scrollback(limit),
+                    };
+                    // The same gate, confirmation and persistence as the footer
+                    // controls these replace.
+                    send.send(Action::Appearance(
+                        appearance,
+                        focus.ownership.begin_navigation_action(),
+                    ));
                     continue;
                 }
                 Action::Launcher(event) => {
@@ -4147,12 +4278,64 @@ pub(crate) fn run(
                             let _ = theme_toggle.take_focus();
                             continue;
                         }
-                        AppearanceAction::ToggleTheme => {
-                            let theme = theme::Theme::current().toggle();
+                        AppearanceAction::ToggleTheme | AppearanceAction::SetTheme(_) => {
+                            let theme = match action {
+                                AppearanceAction::SetTheme(theme) => theme,
+                                _ => theme::Theme::current().toggle(),
+                            };
+                            if theme == theme::Theme::current() {
+                                continue;
+                            }
                             theme.apply();
                             theme.style_native_chrome(&window);
                             scrollback::style(&mut scrollback_menu);
+                            // The terminal palette is its own setting; keep it
+                            // readable on the new interface (Match mode follows it).
+                            terminal_palette::restore(
+                                Some(terminal_palette::mode()),
+                                terminal_palette::overrides(),
+                            );
+                            // Colour edits tuned for the other preset can be
+                            // unreadable on this one: drop them and say so.
+                            let colors = theme::ui_overrides();
+                            if !colors.is_default()
+                                && theme::check_overrides(theme, colors).rejected.is_some()
+                            {
+                                theme::set_ui_overrides(theme::UiOverrides::default());
+                                theme.apply();
+                                send.send(Action::Appearance(
+                                    AppearanceAction::UiColors(theme::UiOverrides::default()),
+                                    focus.ownership.begin_navigation_action(),
+                                ));
+                                if let Some(panel) = &mut settings_panel {
+                                    panel.set_message(Some(settings::Message {
+                                        scope: settings::Scope::Interface,
+                                        applied: true,
+                                        text: format!(
+                                            "Your colour edits were reset: they were unreadable on the {} theme.",
+                                            theme.title()
+                                        ),
+                                    }));
+                                }
+                            }
                             (0, registration::AppearanceEdit::Theme(theme))
+                        }
+                        AppearanceAction::UiColors(colors) => {
+                            let theme = theme::Theme::current();
+                            let colors = theme::effective_overrides(theme, colors);
+                            theme::set_ui_overrides(colors);
+                            theme.apply();
+                            (5, registration::AppearanceEdit::UiColors(colors))
+                        }
+                        AppearanceAction::TerminalMode(mode) => {
+                            terminal_palette::restore(Some(mode), terminal_palette::overrides());
+                            (6, registration::AppearanceEdit::Terminal(terminal_prefs()))
+                        }
+                        AppearanceAction::TerminalColor(token, value) => {
+                            if terminal_palette::set_override(token, value).is_err() {
+                                continue;
+                            }
+                            (6, registration::AppearanceEdit::Terminal(terminal_prefs()))
                         }
                         AppearanceAction::Scrollback(limit) => {
                             if limit == scrollback_limit || pending_scrollback.is_some() {
@@ -5141,7 +5324,10 @@ pub(crate) fn run(
             let selected = focus.selected.get();
             match action {
                 // Both were handled above and never reach this point.
-                Action::OpenLauncher | Action::Launcher(_) => {}
+                Action::OpenLauncher
+                | Action::Launcher(_)
+                | Action::OpenSettings
+                | Action::Settings(_) => {}
                 Action::CloseConsole(id) => {
                     let question = if panes.get(&id).is_some_and(|pane| pane.session.is_some()) {
                         "Close the selected console and end its terminal session?"
@@ -6384,6 +6570,7 @@ pub(crate) fn run(
         } else {
             appearance_errors[..2]
                 .iter()
+                .chain(&appearance_errors[4..])
                 .any(|&failed| failed)
                 .then_some("Could not save workspace appearance")
         };
@@ -6475,7 +6662,13 @@ pub(crate) fn run(
                 reader.sync_sources(&live);
             }
             let dark = theme::Theme::current() == theme::Theme::Dark;
+            let settings_open = settings_panel
+                .as_ref()
+                .is_some_and(settings::Settings::is_open);
+            let has_settings = settings_panel.is_some();
             top_bar.set(|state| {
+                state.settings_open = settings_open;
+                state.settings_enabled = has_settings;
                 state.plants = plants.len();
                 state.consoles = consoles;
                 state.projects_open = projects_open;
@@ -6486,6 +6679,17 @@ pub(crate) fn run(
                 state.right_enabled = reader.is_some();
                 state.theme_enabled = registered_mode;
             });
+            if let Some(panel) = &mut settings_panel {
+                panel.sync_theme();
+                if panel.is_open() {
+                    panel.set_values(settings_values(
+                        text_size,
+                        scrollback_limit,
+                        pending_scrollback.is_some(),
+                    ));
+                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
+                }
+            }
             if let Some(panel) = &mut launcher {
                 panel.sync_theme();
                 if panel.is_open() {

@@ -255,7 +255,11 @@ pub(super) fn measure_harness(harness: &str) -> i32 {
 pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     let Bounds { x, y, w, h } = bounds;
     let t = tokens();
-    draw::set_draw_color(colour(t.terminal_surface));
+    // The terminal body is the terminal palette's background, not an interface
+    // colour: the two are separate settings, so a light interface can carry a dark
+    // terminal. Default-background cells are not repainted by the grid, so this
+    // fill is what the console shows behind its text.
+    draw::set_draw_color(colour(crate::terminal_palette::current().background));
     draw::draw_rectf(x, y, w, h);
     draw::set_draw_color(colour(if view.selected {
         t.pane_header_active
