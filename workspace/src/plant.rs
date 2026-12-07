@@ -1236,30 +1236,30 @@ impl Plant {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Unsupported Git HEAD"))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn watch_git_head(&self) -> io::Result<(fs::File, FileVersion)> {
         let file = open_regular(&self.root_handle, Path::new(".git/HEAD"))?;
         let version = FileVersion::from_metadata(&file_meta(&file)?);
         Ok((file, version))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn watch_root(&self) -> io::Result<fs::File> {
         self.validate_identity()?;
         self.root_handle.try_clone()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn watch_directory(&self, path: &Path) -> io::Result<fs::File> {
         open_scoped_directory(&self.root_handle, path, true)?.ok_or_else(nested_plant_error)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn watch_seed(&self) -> io::Result<fs::File> {
         open_regular(&self.root_handle, Path::new(".cypress/seed.json"))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn watch_document(&self, path: &Path) -> io::Result<(fs::File, FileVersion)> {
         self.validate_identity()?;
         let file = self.open_owned_document(path)?;
@@ -1267,7 +1267,7 @@ impl Plant {
         Ok((file, version))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn collection_watch_path(collection: Collection) -> PathBuf {
         match collection.scope() {
             Scope::Project => PathBuf::new(),

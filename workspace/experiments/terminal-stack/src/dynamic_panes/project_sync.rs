@@ -1,5 +1,6 @@
 //! One nonrecursive watcher for the selected project and its open document.
 
+#[allow(unused_imports)]
 use crate::plant::{Collection, FileVersion, Plant};
 use std::path::PathBuf;
 
@@ -769,5 +770,10 @@ mod macos {
     }
 }
 
+#[cfg(any(target_os = "linux", windows))]
+mod portable;
+
 #[cfg(target_os = "macos")]
 pub(super) use macos::Sync;
+#[cfg(any(target_os = "linux", windows))]
+pub(super) use portable::Sync;

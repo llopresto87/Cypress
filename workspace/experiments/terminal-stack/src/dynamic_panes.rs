@@ -3,7 +3,7 @@ mod accessibility;
 mod inspector;
 mod multiline_paste;
 mod pane_controls;
-#[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+#[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
 mod project_sync;
 mod reader;
 #[cfg(feature = "plant-link-check")]
@@ -306,6 +306,9 @@ struct Focus {
     reference_console: Cell<Option<ConsoleId>>,
     #[cfg(target_os = "macos")]
     native_window: RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>>,
+    /// Elsewhere the toolkit reports window activity: set once the window is shown.
+    #[cfg(not(target_os = "macos"))]
+    toolkit_window: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -376,10 +379,23 @@ impl Focus {
         self.observe_window();
     }
 
+    /// FLTK clears its focus widget exactly when no application window has the
+    /// operating system's keyboard focus (and assigns the window itself when it
+    /// has it), so on Linux and Windows `app::focus()` is the activity signal.
+    #[cfg(not(target_os = "macos"))]
+    fn attach_window(&self, _window: &Window) {
+        self.toolkit_window.set(true);
+        self.observe_window();
+    }
+
     fn observe_window(&self) -> bool {
         #[cfg(target_os = "macos")]
         if let Some(window) = self.native_window.borrow().as_ref() {
             self.set_window_active(window.isKeyWindow());
+        }
+        #[cfg(not(target_os = "macos"))]
+        if self.toolkit_window.get() {
+            self.set_window_active(app::focus().is_some());
         }
         !self.window_inactive.get()
     }
@@ -2445,7 +2461,7 @@ pub(crate) fn run(
     let mut registry = registration::Registry::default();
     #[cfg(feature = "plant-link-check")]
     let mut metadata = registration::plant_loader::Loader::default();
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     let mut project_watch = registered_mode
         .then(project_sync::Sync::new)
         .and_then(|watch| {
@@ -2453,7 +2469,8 @@ pub(crate) fn run(
                 .map_err(|error| eprintln!("Live project notices unavailable: {error}"))
                 .ok()
         });
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
+    #[allow(unused_mut)]
     let mut plant_revision = 0_u64;
     let palette = theme::selected();
     let mut layout = Layout::default();
@@ -3079,7 +3096,6 @@ pub(crate) fn run(
     let mut last_projected_text = text_size;
     let mut fitted_saved_geometry = None;
     theme::Theme::current().style_native_chrome(&window);
-    #[cfg(target_os = "macos")]
     focus.attach_window(&window);
     let mut accessibility = enable_accessibility.then(|| {
         accessibility::WorkspaceAccessibility::attach(
@@ -3993,7 +4009,7 @@ pub(crate) fn run(
                                             reader.set_refresh_allowed(false);
                                             reader.mark_stale("Project metadata is being refreshed. The previous document snapshot is still displayed.");
                                         }
-                                        #[cfg(target_os = "macos")]
+                                        #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
                                         if let Some(watch) = &mut project_watch {
                                             watch.set(None);
                                         }
@@ -5297,7 +5313,7 @@ pub(crate) fn run(
                     inspector.sync_presentation(window.w(), inspector_resize_epoch.get())
                 })
         };
-        #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+        #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
         if registered_mode {
             let inspector_visible =
                 !choosing && inspector_placement != inspector::Placement::Hidden;
@@ -6206,7 +6222,7 @@ pub(crate) fn run(
     // A smaller display should not overwrite a saved size unless the user
     // actually chooses a different size while using that display.
     let saved_window = (fitted_saved_geometry != Some(closing_size)).then_some(closing_size);
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     drop(project_watch.take());
     let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
     if let Some(pending) = pending_launch.take() {

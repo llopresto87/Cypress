@@ -1659,7 +1659,7 @@ impl Inspector {
         }
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn refresh_watched_catalog(&mut self, changes: &super::project_sync::Changes) {
         if !changes.refreshes_catalog(self.state.section().and_then(Section::collection)) {
             return;
@@ -1714,7 +1714,7 @@ impl Inspector {
             .is_some()
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn watch_target(
         &self,
         visible: bool,
@@ -1752,7 +1752,7 @@ impl Inspector {
         self.render_catalog_status();
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn set_git_watch_unavailable(&mut self, unavailable: bool) {
         if self.git_watch_unavailable != unavailable {
             self.git_watch_unavailable = unavailable;

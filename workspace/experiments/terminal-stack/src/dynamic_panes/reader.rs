@@ -1138,7 +1138,7 @@ impl Reader {
         true
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn watched_document(&self) -> Option<super::project_sync::Document> {
         let Backend::ReadOnly(demo) = &self.backend else {
             return None;
@@ -1964,7 +1964,7 @@ impl Reader {
         }
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn watched_image(&self) -> Option<super::project_sync::Document> {
         let (path, version) = self.image_version.as_ref()?;
         Some(super::project_sync::Document {
@@ -1973,7 +1973,7 @@ impl Reader {
         })
     }
 
-    #[cfg(all(feature = "plant-link-check", target_os = "macos"))]
+    #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     pub(super) fn mark_image_stale(&mut self) {
         if self.image_version.take().is_some() && self.image.panel.visible() {
             self.image
