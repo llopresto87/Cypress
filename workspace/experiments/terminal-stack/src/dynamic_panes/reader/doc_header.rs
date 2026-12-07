@@ -16,7 +16,7 @@ use fltk::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-const PAD: i32 = 18;
+const PAD: i32 = 6;
 const BUTTON: i32 = 28;
 const ICON: i32 = 16;
 const STATUS_FONT: i32 = 13;
@@ -361,14 +361,14 @@ fn paint(widget: &Widget, state: &State) {
     }
     for (hit, rect, icon) in [
         (Hit::Copy, lay.copy, Icon::Copy),
-        (Hit::Collapse, lay.collapse, Icon::Close),
+        (Hit::Collapse, lay.collapse, Icon::InspectorToggle),
     ] {
         let hovered = state.hover == Some(hit);
         let pressed = state.pressed == Some(hit);
         let (rx, ry) = (x0 + rect.x, y0 + rect.y);
         // Both are plain icon buttons; the × is always outlined so that the way
         // to dismiss the inspector is visible without hovering.
-        if hit == Hit::Collapse || hovered || pressed {
+        if hovered || pressed {
             draw::set_draw_color(colour(t.pane_header));
             draw::draw_rounded_rectf(rx, ry, rect.w, rect.h, 5);
             draw::set_draw_color(colour(if hovered { t.border_input } else { t.border }));
@@ -376,8 +376,6 @@ fn paint(widget: &Widget, state: &State) {
         }
         let ink = if hovered {
             t.text_strong
-        } else if hit == Hit::Collapse {
-            t.text
         } else {
             t.muted
         };
@@ -505,7 +503,7 @@ fn paint(widget: &Widget, state: &State) {
         // The plant-relative path, small and monospaced, wrapping.
         if let Some(path) = &state.path {
             draw::set_draw_color(colour(t.muted));
-            draw::set_font(fltk::enums::Font::Courier, 11);
+            draw::set_font(fltk::enums::Font::Courier, 12);
             draw::draw_text2(
                 path,
                 x0 + PAD,

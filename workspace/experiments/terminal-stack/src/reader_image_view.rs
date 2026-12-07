@@ -31,7 +31,7 @@ impl View {
         panel.set_pad(4);
         let mut header = Flex::default().row();
         let mut title = Frame::default();
-        palette.style_frame(&mut title, theme::Role::Reader, 14);
+        palette.style_frame(&mut title, theme::Role::Sidebar, 14);
         title.set_align(Align::Inside | Align::Left | Align::Clip);
         let mut reload = Button::default().with_label("Reload image");
         palette.style_button(&mut reload);
@@ -43,7 +43,7 @@ impl View {
 
         let mut canvas = Frame::default();
         let mut status = Frame::default();
-        palette.style_frame(&mut status, theme::Role::Reader, 12);
+        palette.style_frame(&mut status, theme::Role::Sidebar, 12);
         status.set_align(Align::Inside | Align::Left | Align::Clip);
         panel.fixed(&header, 32);
         panel.fixed(&status, 26);

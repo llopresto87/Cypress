@@ -19,7 +19,7 @@ use fltk::{
 use std::{cell::RefCell, rc::Rc};
 
 pub(super) const HEIGHT: i32 = 42;
-const PAD: i32 = 18;
+const PAD: i32 = 6;
 const SEARCH: i32 = 28;
 const TAB_PAD: i32 = 9;
 const TAB_GAP: i32 = 6;
@@ -326,7 +326,7 @@ fn paint(widget: &Widget, state: &State) {
         let enabled = state.enabled(hit);
         let hovered = enabled && state.hover == Some(hit);
         let ink = if active {
-            t.text_strong
+            t.link
         } else if !enabled {
             t.faint
         } else if hovered {
@@ -380,7 +380,7 @@ fn paint(widget: &Widget, state: &State) {
         },
     );
     draw::set_draw_color(colour(t.border));
-    draw::draw_line(x0, y0 + h - 1, x0 + w, y0 + h - 1);
+    draw::draw_line(x0 + PAD, y0 + h - 1, x0 + w - PAD, y0 + h - 1);
     draw::pop_clip();
 }
 

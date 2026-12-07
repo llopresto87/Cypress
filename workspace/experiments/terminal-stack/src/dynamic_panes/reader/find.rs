@@ -53,7 +53,7 @@ impl View {
         let change = send.clone();
         input.set_callback(move |input| change(Action::Edited(input.value())));
         let mut scope = Button::default().with_label("This chunk");
-        palette.style_button(&mut scope);
+        theme::outlined::style(&mut scope, theme::outlined::Face::Label);
         scope.set_tooltip("Search the whole Markdown source");
         row.fixed(&scope, 85);
         scope.hide();
@@ -61,36 +61,45 @@ impl View {
         scope.set_callback(move |_| toggle(Action::Scope));
         let scope_focus = watch_focus.clone();
         let scope_keys = send.clone();
-        scope.handle(move |_, event| watch_keys(event, &scope_focus, &scope_keys));
+        scope.handle(move |button, event| {
+            theme::outlined::hover(button, event);
+            watch_keys(event, &scope_focus, &scope_keys)
+        });
         let mut status = Frame::default();
-        palette.style_frame(&mut status, theme::Role::Reader, 12);
+        palette.style_frame(&mut status, theme::Role::Sidebar, 12);
         status.set_label_color(theme::Role::Muted.color());
         status.set_align(Align::Left | Align::Inside | Align::Clip);
         row.fixed(&status, 138);
-        for (caption, tooltip, direction) in [
-            ("Prev", "Previous match", Direction::Previous),
-            ("Next", "Next match", Direction::Next),
+        for (caption, icon, tooltip, direction) in [
+            ("Prev", crate::icons::Icon::ChevronLeft, "Previous match", Direction::Previous),
+            ("Next", crate::icons::Icon::ChevronRight, "Next match", Direction::Next),
         ] {
             let mut button = Button::default().with_label(caption);
-            palette.style_button(&mut button);
+            theme::outlined::style(&mut button, theme::outlined::Face::Icon(icon));
             button.set_tooltip(tooltip);
-            row.fixed(&button, 44);
+            row.fixed(&button, 32);
             let submit = send.clone();
             let query = input.clone();
             button.set_callback(move |_| submit(Action::Submit(query.value(), direction)));
             let watch = watch_focus.clone();
             let close = send.clone();
-            button.handle(move |_, event| watch_keys(event, &watch, &close));
+            button.handle(move |button, event| {
+                theme::outlined::hover(button, event);
+                watch_keys(event, &watch, &close)
+            });
         }
         let mut close = Button::default().with_label("×");
-        palette.style_button(&mut close);
+        theme::outlined::style(&mut close, theme::outlined::Face::Icon(crate::icons::Icon::Close));
         close.set_tooltip("Close Find");
-        row.fixed(&close, 26);
+        row.fixed(&close, 32);
         let dismiss = send.clone();
         close.set_callback(move |_| dismiss(Action::Close));
         let close_focus = watch_focus.clone();
         let close_keys = send.clone();
-        close.handle(move |_, event| watch_keys(event, &close_focus, &close_keys));
+        close.handle(move |button, event| {
+            theme::outlined::hover(button, event);
+            watch_keys(event, &close_focus, &close_keys)
+        });
         input.handle(move |input, event| {
             if watch_keys(event, &watch_focus, &send) {
                 return true;

@@ -4781,14 +4781,36 @@ pub(crate) fn run(
                 }
                 Action::Appearance(action, epoch) => {
                     focus.ownership.end_navigation_action();
-                    if !registered_mode
-                        || !lifecycle.visible_r()
-                        || !focus.observe_window()
-                        || focus.ownership.epoch() != epoch
-                        || focus.launch.get().is_some()
-                        || focus.review_blocks_input.get()
-                        || focus.confirming_dialog.get()
-                    {
+                    // An appearance change the gates refuse used to vanish. Say
+                    // so in the Settings panel: the change was not applied.
+                    let refusal = if !registered_mode {
+                        Some("appearance changes are saved only in a registered workspace")
+                    } else if !lifecycle.visible_r() {
+                        Some("the window is hidden")
+                    } else if !focus.observe_window() {
+                        Some("the window is not active; click it and try again")
+                    } else if focus.launch.get().is_some() {
+                        Some("a console is being launched")
+                    } else if focus.review_blocks_input.get() || focus.confirming_dialog.get() {
+                        Some("a dialog or the terminal review is open")
+                    } else {
+                        None
+                    };
+                    if let (Some(reason), true) = (refusal, focus.ownership.epoch() == epoch) {
+                        if let Some(panel) = &mut settings_panel {
+                            let scope = match action {
+                                AppearanceAction::TerminalMode(_)
+                                | AppearanceAction::TerminalColor(..) => settings::Scope::Terminal,
+                                _ => settings::Scope::Interface,
+                            };
+                            panel.set_message(Some(settings::Message {
+                                scope,
+                                applied: false,
+                                text: format!("Not applied: {reason}."),
+                            }));
+                        }
+                    }
+                    if refusal.is_some() || focus.ownership.epoch() != epoch {
                         continue;
                     }
                     clear_console_input(&focus, &mut panes);

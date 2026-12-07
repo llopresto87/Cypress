@@ -1837,7 +1837,9 @@ impl LinkDemo {
         } else if self.source_mode {
             "SOURCE SNAPSHOT"
         } else {
-            "DOCUMENT SNAPSHOT"
+            // The plain case needs no caption: the tab strip already says what
+            // is open.
+            ""
         };
         let chars: Vec<char> = source.filename.chars().collect();
         let visible_name = if chars.len() > 38 {
@@ -1852,7 +1854,8 @@ impl LinkDemo {
         Some((
             format!("{kind}\n{visible_name}"),
             format!(
-                "{kind} · {}\nSnapshot from when the file was opened. Reopen to check for changes.",
+                "{}{}\nSnapshot from when the file was opened. Reopen to check for changes.",
+                if kind.is_empty() { String::new() } else { format!("{kind} · ") },
                 source.filename
             ),
         ))

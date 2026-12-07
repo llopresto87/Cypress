@@ -504,7 +504,7 @@ impl Reader {
         let palette = theme::selected();
         let mut panel = Flex::default().column();
         panel.set_frame(FrameType::FlatBox);
-        panel.set_color(theme::Role::Reader.color());
+        panel.set_color(theme::Role::Sidebar.color());
         panel.set_margin(PANEL_MARGIN);
         panel.set_pad(4);
 
@@ -526,7 +526,7 @@ impl Reader {
         panel.fixed(&doc_tabs.widget, ABSENT);
         let mut header = Flex::default().row();
         let mut title = Frame::default();
-        palette.style_frame(&mut title, theme::Role::Reader, 14);
+        palette.style_frame(&mut title, theme::Role::Sidebar, 14);
         title.set_label_font(theme::UI_BOLD_FONT);
         header.set_pad(4);
         title.set_align(Align::Inside | Align::Left | Align::Clip);
@@ -555,7 +555,7 @@ impl Reader {
 
         let mut status_row = Flex::default().row();
         let mut status = Frame::default();
-        palette.style_frame(&mut status, theme::Role::Reader, 12);
+        palette.style_frame(&mut status, theme::Role::Sidebar, 12);
         status.set_label_color(theme::Role::Muted.color());
         status.set_align(Align::Inside | Align::Left | Align::Clip);
         let mut find_button = Button::default().with_label("Find");
@@ -686,29 +686,38 @@ impl Reader {
         }
         let mut footer = Flex::default().row();
         let mut section_footer = Flex::default().row();
+        Frame::default();
         let mut previous_section = Button::default().with_label("Previous text");
         let mut next_section = Button::default().with_label("Next text");
-        palette.style_button(&mut previous_section);
-        palette.style_button(&mut next_section);
+        footer_button(&mut previous_section);
+        footer_button(&mut next_section);
+        section_footer.fixed(&previous_section, FOOTER_BUTTON);
+        section_footer.fixed(&next_section, FOOTER_BUTTON);
         section_footer.end();
         section_footer.hide();
         #[cfg(feature = "plant-link-check")]
         let (link_footer, mut next_link, mut open_link) = {
             let mut footer = Flex::default().row();
+            Frame::default();
             let mut next = Button::default().with_label("Next local link");
             let mut open = Button::default().with_label("Open local link");
-            palette.style_button(&mut next);
-            palette.style_button(&mut open);
+            footer_button(&mut next);
+            footer_button(&mut open);
+            footer.fixed(&next, FOOTER_BUTTON + 20);
+            footer.fixed(&open, FOOTER_BUTTON + 20);
             open.deactivate();
             footer.end();
             footer.hide();
             (footer, next, open)
         };
         let mut source_footer = Flex::default().row();
+        Frame::default();
         let mut previous_source = Button::default().with_label("Previous chunk");
         let mut next_source = Button::default().with_label("Next chunk");
-        palette.style_button(&mut previous_source);
-        palette.style_button(&mut next_source);
+        footer_button(&mut previous_source);
+        footer_button(&mut next_source);
+        source_footer.fixed(&previous_source, FOOTER_BUTTON);
+        source_footer.fixed(&next_source, FOOTER_BUTTON);
         source_footer.end();
         source_footer.hide();
         footer.end();
@@ -744,6 +753,7 @@ impl Reader {
         let (history_footer, previous_document, next_document) = {
             use crate::link_demo::DocumentMovement;
             let mut group = Flex::default().row();
+            Frame::default();
             let mut previous = Button::default().with_label("Back");
             let mut next = Button::default().with_label("Forward");
             previous.set_tooltip("Return to the previous document location");
@@ -752,7 +762,8 @@ impl Reader {
                 (&mut previous, DocumentMovement::Back),
                 (&mut next, DocumentMovement::Forward),
             ] {
-                palette.style_button(button);
+                footer_button(button);
+                group.fixed(&*button, FOOTER_BUTTON - 20);
                 let navigate = send.clone();
                 let history_revision = document_history_revision.clone();
                 button.set_callback(move |_| {
@@ -760,7 +771,8 @@ impl Reader {
                 });
                 let watch = watch_focus.clone();
                 let close = send.clone();
-                button.handle(move |_, event| {
+                button.handle(move |button, event| {
+                    theme::outlined::hover(button, event);
                     if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                         watch();
                     }
@@ -4605,4 +4617,17 @@ mod tests {
             fs::remove_dir_all(root.join("docs")).unwrap();
         }
     }
+}
+
+/// Width of a reader footer button: the footers sit at the right and no longer
+/// stretch with the panel.
+const FOOTER_BUTTON: i32 = 120;
+
+/// A reader footer button in the outlined look, with its hover repaint.
+fn footer_button(button: &mut Button) {
+    theme::outlined::style(button, theme::outlined::Face::Label);
+    button.handle(|button, event| {
+        theme::outlined::hover(button, event);
+        false
+    });
 }

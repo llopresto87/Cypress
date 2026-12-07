@@ -258,6 +258,9 @@ fn render_with_path(
     let mut metadata = String::new();
     let mut h1_title: Option<String> = None;
     let mut first_h1: Option<String> = None;
+    // Where the last heading ended: a paragraph that follows it directly takes no
+    // blank line between them.
+    let mut heading_end = usize::MAX;
     let mut stack = vec!['A'];
     let mut destinations = Vec::new();
     let mut heading: Option<Heading> = None;
@@ -340,7 +343,8 @@ fn render_with_path(
                 }
                 Tag::Paragraph => {
                     if lists.is_empty() {
-                        newline(&mut out, 2);
+                        let blank = if out.text.len() == heading_end { 1 } else { 2 };
+                        newline(&mut out, blank);
                     } else if out.text.ends_with('\n') {
                         indent_list(&mut out, list_text_indent(&lists));
                     }
@@ -452,6 +456,7 @@ fn render_with_path(
                         navigation_incomplete |= !heading.index(&mut out.anchors, &mut suffixes);
                     }
                     newline(&mut out, 1);
+                    heading_end = out.text.len();
                 }
                 TagEnd::MetadataBlock(_) => {
                     in_metadata = false;

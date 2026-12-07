@@ -3976,7 +3976,7 @@ fn reader_surface() -> ReaderSurface {
         style_buffer.clone(),
         vec![
             entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
-            entry(theme::Role::Text.color(), sans_bold, 20),
+            entry(theme::Role::Text.color(), sans_bold, 17),
             entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
             entry(theme::Role::Muted.color(), sans, 13),
             entry(theme::Role::Text.color(), sans_bold, READER_BODY_SIZE),
@@ -3986,19 +3986,19 @@ fn reader_surface() -> ReaderSurface {
             entry(theme::Role::Text.color(), Font::CourierBold, READER_MONO_SIZE),
             entry(theme::Role::Link.color(), Font::Courier, READER_MONO_SIZE),
             entry(theme::Role::Text.color(), Font::CourierItalic, READER_MONO_SIZE),
-            entry(theme::Role::Text.color(), sans_bold, 24),
+            entry(theme::Role::Text.color(), sans_bold, 20),
             entry(theme::Role::Text.color(), sans_bold, 17),
             entry(theme::Role::Muted.color(), sans_bold, 13),
         ],
     );
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);
-    reader_display.set_color(theme::Role::Reader.color());
+    reader_display.set_color(theme::Role::Sidebar.color());
     reader_display.set_selection_color(theme::Role::SelectionBackground.color());
     reader_display.set_text_color(theme::Role::Text.color());
     reader_display.set_text_font(sans);
     reader_display.set_text_size(READER_BODY_SIZE);
     reader_display.wrap_mode(WrapMode::AtBounds, 0);
-    theme::style_display_scrollbars(&reader_display, theme::Role::Reader);
+    theme::style_display_scrollbars(&reader_display, theme::Role::Sidebar);
     ReaderSurface {
         display: reader_display,
         text: text_buffer,
