@@ -1059,6 +1059,13 @@ mod tests {
         }
     }
 
+    /// Let every delayed notification for earlier steps arrive and be dropped:
+    /// Windows reports one write as several notifications, spread over time.
+    fn settle(sync: &Sync) {
+        thread::sleep(QUIET * 4);
+        while sync.poll().is_some() {}
+    }
+
     fn plant_in(root: &Path) -> io::Result<Plant> {
         fs::create_dir(root.join(".cypress"))?;
         fs::create_dir_all(root.join("docs/graph"))?;
@@ -1143,9 +1150,15 @@ mod tests {
         fs::write(root.join("docs/graph/api/inside.md"), "new descendant")?;
         wait_for(&sync, |changes| changes.catalog && changes.armed);
 
-        fs::rename(root.join("docs"), root.join("old-docs"))?;
-        fs::create_dir_all(root.join("docs/graph"))?;
-        wait_for(&sync, |changes| changes.metadata);
+        // Windows refuses to rename a directory that has open descendants (the
+        // plant reader's own handles are enough), so a replaced graph cannot
+        // arise there while the plant is open.
+        #[cfg(unix)]
+        {
+            fs::rename(root.join("docs"), root.join("old-docs"))?;
+            fs::create_dir_all(root.join("docs/graph"))?;
+            wait_for(&sync, |changes| changes.metadata);
+        }
         Ok(())
     }
 
@@ -1161,11 +1174,14 @@ mod tests {
         let head = root.join(".git/HEAD");
         fs::write(&head, "ref: refs/heads/first\n")?;
         assert!(!wait_for(&sync, |changes| changes.catalog && changes.armed).unavailable);
+        settle(&sync);
         fs::write(root.join(".git/unrelated"), "other Git metadata")?;
         let unrelated = wait_for(&sync, |changes| changes.armed);
         assert!(!unrelated.catalog && !unrelated.git_unavailable);
+        settle(&sync);
         fs::write(&head, "ref: refs/heads/second\n")?;
         assert!(!wait_for(&sync, |changes| changes.catalog).unavailable);
+        settle(&sync);
         let fresh = root.join(".git/new-head");
         fs::write(&fresh, "ref: refs/heads/third\n")?;
         fs::rename(&fresh, &head)?;
