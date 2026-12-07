@@ -3919,6 +3919,10 @@ mod tests {
     /// The text of every span the production recogniser marks on a screen of
     /// `lines`, as a program such as Claude Code draws them.
     fn marked(lines: &[&str], alternate_screen: bool) -> Vec<String> {
+        marked_in(110, lines, alternate_screen)
+    }
+
+    fn marked_in(columns: usize, lines: &[&str], alternate_screen: bool) -> Vec<String> {
         use alacritty_terminal::{
             event::VoidListener,
             grid::Dimensions,
@@ -3938,7 +3942,7 @@ mod tests {
                 self.0
             }
         }
-        let mut term = Term::new(Config::default(), &Size(110, lines.len() + 3), VoidListener);
+        let mut term = Term::new(Config::default(), &Size(columns, lines.len() + 3), VoidListener);
         let mut parser: Processor = Processor::new();
         let mut text = String::new();
         if alternate_screen {
@@ -3975,9 +3979,9 @@ mod tests {
             "  ? for shortcuts            Opus 4.1 \u{b7} 12% context",
         ];
         let expected = [
-            // A path: only the filename piece is accepted (see the test below).
-            "SPEC-0007-prompt-token-estimate-accuracy.md",
-            "adr-0001-target-architecture.md",
+            // A full owner-record path is one reference (see the test below).
+            "docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md",
+            "docs/graph/decisions/adr-0001-target-architecture.md",
             "ADR-0001",
             "SPEC-0034",
             "ADR-0002",
@@ -3993,15 +3997,90 @@ mod tests {
     }
 
     #[test]
-    fn plant_relative_document_paths_are_recognised_only_by_their_file_name() {
-        // The full path is not one reference (its folder prefix is not an
-        // identifier), but its file name piece is, and the lookup by that name
-        // is project-local and read-only.
-        assert!(!plant_reference("docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md"));
-        assert!(plant_reference("SPEC-0007-prompt-token-estimate-accuracy.md"));
-        assert!(plant_reference("adr-0001-target-architecture.md"));
-        assert!(!plant_reference("README.md"));
-        assert!(!plant_reference("src/main.rs"));
+    fn owner_record_paths_are_one_reference_and_every_near_miss_is_not() {
+        for accepted in [
+            "docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md",
+            "docs/graph/specs/spec-0012-account-settings.md",
+            "docs/graph/decisions/adr-0001-target-architecture.md",
+            "docs/graph/decisions/ADR-0002-q4-native-mtp-training.md",
+            // The bare file name stays a reference of its own.
+            "SPEC-0007-prompt-token-estimate-accuracy.md",
+            "adr-0001-target-architecture.md",
+        ] {
+            assert!(plant_reference(accepted), "{accepted}");
+        }
+        for rejected in [
+            "README.md",
+            "src/main.rs",
+            "docs/graph/README.md",
+            "docs/graph/specs/README.md",
+            "docs/graph/specs/",
+            "docs/graph/specs",
+            "docs/graph/specs/SPEC-0007.md",
+            "docs/graph/specs/../x.md",
+            "docs/graph/specs/../SPEC-0007-x.md",
+            "docs/graph/specs/archive/SPEC-0007-x.md",
+            "docs/graph/specs/adr-0001-x.md",
+            "docs/graph/decisions/SPEC-0007-x.md",
+            "docs/graph/decisions/archive/adr-0001-x.md",
+            "docs/graph/nodes/SPEC-0007-x.md",
+            "docs/other/specs/SPEC-0007-x.md",
+            "./docs/graph/specs/SPEC-0007-x.md",
+            "/docs/graph/specs/SPEC-0007-x.md",
+            "/etc/docs/graph/specs/SPEC-0007-x.md",
+            "C:/docs/graph/specs/SPEC-0007-x.md",
+            "C:\\docs\\graph\\specs\\SPEC-0007-x.md",
+            "\\\\host\\share\\docs/graph/specs/SPEC-0007-x.md",
+            "docs/graph/specs/SPEC-0007-x.md.bak",
+            "docs/graph/specs/SPEC-0007-x.txt",
+            "docs/graph/specs/.SPEC-0007-x.md",
+            "docs/graph/specs/SPEC-0007-%2e%2e.md",
+            "docs/graph//specs/SPEC-0007-x.md",
+            "Docs/graph/specs/SPEC-0007-x.md",
+            "docs/graph/Specs/SPEC-0007-x.md",
+        ] {
+            assert!(!plant_reference(rejected), "{rejected}");
+        }
+    }
+
+    #[test]
+    fn owner_record_paths_are_marked_whole_in_every_terminal_decoration() {
+        let path = "docs/graph/specs/spec-0012-account-settings.md";
+        let lines = [
+            format!("\u{23fa} Read({path})"),
+            format!("see {path}, then"),
+            format!("`{path}`"),
+            format!("**{path}**"),
+            format!("\u{2502} {path} \u{2502} active \u{2502}"),
+            format!("{path}:123"),
+            format!("{path}:12:3"),
+            format!("({path}:7)"),
+            format!("{path}: failed"),
+        ];
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        for alternate in [false, true] {
+            assert_eq!(
+                marked(&lines, alternate),
+                vec![path; lines.len()],
+                "alternate={alternate}"
+            );
+        }
+        // Near misses next to a path mark only what they did before.
+        assert_eq!(
+            marked(&["docs/graph/specs/../x.md", "docs/graph/specs/", "src/main.rs:12"], false),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_path_that_wraps_across_rows_is_marked_only_when_the_grid_proves_it_whole() {
+        // A soft wrap in the middle of a path leaves neither half complete, so
+        // nothing is marked (the same refusal as any wrapped token).
+        let path = "docs/graph/specs/spec-0012-account-settings.md";
+        let wrapped = format!("read {path}");
+        assert!(marked_in(30, &[wrapped.as_str()], false).is_empty());
+        // The same path on a row of its own is marked.
+        assert_eq!(marked_in(70, &[wrapped.as_str()], false), vec![path]);
     }
 
     #[test]

@@ -34,10 +34,40 @@ impl Candidate {
                 ..self.clone()
             });
         }
+        if let Some(path) = self.without_position().filter(|path| include(&path.text)) {
+            return (path.start <= column && column < path.end).then_some(path);
+        }
         self.parts
             .iter()
             .find(|part| part.start <= column && column < part.end && include(&part.text))
             .cloned()
+    }
+
+    /// A path with a trailing source position (`docs/x.md:123`, `docs/x.md:12:3`)
+    /// without it: the path part alone, with its own columns. Only a token that
+    /// has a slash and a non-empty path before the position has one.
+    fn without_position(&self) -> Option<Candidate> {
+        if !self.text.contains('/') {
+            return None;
+        }
+        let mut path = self.text.as_str();
+        for _ in 0..2 {
+            match path.rsplit_once(':') {
+                Some((head, tail))
+                    if !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit()) =>
+                {
+                    path = head;
+                }
+                _ => break,
+            }
+        }
+        (path.len() < self.text.len() && !path.is_empty()).then(|| Candidate {
+            text: path.to_owned(),
+            start: self.start,
+            // The removed suffix is ASCII: one cell per byte.
+            end: self.end - (self.text.len() - path.len()),
+            parts: Vec::new(),
+        })
     }
 
     /// Every piece `include` accepts: the whole token, or else each accepted
@@ -45,6 +75,8 @@ impl Candidate {
     fn accepted_pieces(&self, include: &impl Fn(&str) -> bool) -> Vec<(usize, usize)> {
         if include(&self.text) {
             vec![(self.start, self.end)]
+        } else if let Some(path) = self.without_position().filter(|path| include(&path.text)) {
+            vec![(path.start, path.end)]
         } else {
             self.parts
                 .iter()
@@ -397,7 +429,15 @@ pub fn visible_references<T: EventListener>(
 }
 
 pub fn contains_visible_reference<T: EventListener>(term: &Term<T>, token: &str) -> bool {
-    any_visible_candidate(term, |candidate| candidate.text == token)
+    // What a click opens is the whole token, its path without a trailing
+    // `:line`, or a slash-separated piece: all three are on screen.
+    any_visible_candidate(term, |candidate| {
+        candidate.text == token
+            || candidate
+                .without_position()
+                .is_some_and(|path| path.text == token)
+            || candidate.parts.iter().any(|part| part.text == token)
+    })
 }
 
 pub(crate) fn visible_references_in_viewport<T: EventListener>(
@@ -607,6 +647,26 @@ mod tests {
         assert_eq!(candidate_at(&term, 0, 2, 140), None);
         assert_eq!(candidate_at(&term, 0, 2, 501), None);
     }
+    #[test]
+    fn a_path_with_a_source_position_is_accepted_without_it() {
+        let mut term = Term::new(Config::default(), &TermSize::new(60, 2), VoidListener);
+        let mut processor: Processor = Processor::new();
+        processor.advance(&mut term, b" docs/x.md:12:3 ");
+        let include = |text: &str| text == "docs/x.md";
+        let hit = candidate_at(&term, 0, 3, 60).unwrap();
+        assert_eq!(hit.text, "docs/x.md:12:3");
+        let path = hit.accepted_at(3, include).unwrap();
+        assert_eq!((path.text.as_str(), path.start, path.end), ("docs/x.md", 1, 10));
+        // The position itself is not the reference.
+        assert_eq!(hit.accepted_at(11, include), None);
+        assert_eq!(
+            reference_spans(&term, include),
+            [LinkSpan { line: 0, start: 1, end: 10 }]
+        );
+        // The path is on screen for the click's visibility check.
+        assert!(contains_visible_reference(&term, "docs/x.md"));
+    }
+
     #[test]
     fn trims_sentence_punctuation_without_losing_internal_punctuation() {
         let mut term = Term::new(Config::default(), &TermSize::new(40, 2), VoidListener);

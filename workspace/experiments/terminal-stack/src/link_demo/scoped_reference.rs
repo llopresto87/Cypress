@@ -20,6 +20,33 @@ pub(crate) enum Reference<'a> {
     Contract { spec: &'a str, slug: &'a str },
     Node(&'a str),
     Plan(&'a str),
+    /// A full plant-relative owner-record path, `docs/graph/specs/<file>.md` or
+    /// `docs/graph/decisions/<file>.md`: the folder and the file name.
+    Record {
+        folder: &'a str,
+        file: &'a str,
+    },
+}
+
+/// `docs/graph/specs/SPEC-0007-x.md` and `docs/graph/decisions/adr-0001-x.md`
+/// and nothing else: the exact prefix, one of the two owner folders, and a file
+/// name of the owner shape whose kind belongs to that folder. No `./`, no
+/// absolute or drive path, no `..`, no nested (archive) folder.
+fn record_path(value: &str) -> Option<(&str, &str)> {
+    let rest = value.strip_prefix("docs/graph/")?;
+    let (folder, file) = rest.split_once('/')?;
+    let kind = match folder {
+        "specs" => "spec",
+        "decisions" => "adr",
+        _ => return None,
+    };
+    let safe = !file.starts_with('.')
+        && file
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    let (head, _) = file.split_once('-')?;
+    (safe && head.eq_ignore_ascii_case(kind) && super::file_name_identifier(file).is_some())
+        .then_some((folder, file))
 }
 
 pub(crate) fn parse(value: &str) -> Option<Reference<'_>> {
@@ -38,6 +65,9 @@ pub(crate) fn parse(value: &str) -> Option<Reference<'_>> {
         {
             return Some(Reference::Contract { spec, slug });
         }
+    }
+    if let Some((folder, file)) = record_path(value) {
+        return Some(Reference::Record { folder, file });
     }
     let file = value.strip_prefix("docs/graph/").unwrap_or(value);
     if file.starts_with("plans/")
@@ -94,6 +124,10 @@ pub(super) fn resolve(
         Reference::Contract { spec, slug } => {
             return contract(plant, spec, slug, native_columns, paging, cancel)
                 .map(Completed::Search)
+                .map_err(|error| error.to_string());
+        }
+        Reference::Record { folder, file } => {
+            return super::lookup_record_path(plant, folder, file, native_columns, paging, cancel)
                 .map_err(|error| error.to_string());
         }
         Reference::Node(id) => (

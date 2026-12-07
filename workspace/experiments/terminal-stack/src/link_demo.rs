@@ -313,6 +313,52 @@ fn lookup_legacy_reference(
     lookup_identifier(plant, token, native_columns, paging, cancel)
 }
 
+/// A full printed record path (`docs/graph/specs/<file>.md`,
+/// `docs/graph/decisions/<file>.md`) opens the owner record found by the same
+/// project-local lookup as its file name, and only when that record is exactly
+/// `<folder>/<file>` in this plant. Anything else (a different slug, a copy in
+/// a nested or archive folder, a file that is not there) opens nothing and
+/// shows the not-found state; no other file is offered.
+fn lookup_record_path(
+    plant: &plant::Plant,
+    folder: &str,
+    file: &str,
+    native_columns: Option<usize>,
+    paging: bool,
+    cancel: &AtomicBool,
+) -> io::Result<Completed> {
+    let not_found = |incomplete: bool| {
+        Completed::Search(Lookup {
+            results: identifier::Results {
+                hits: Vec::new(),
+                incomplete,
+            },
+            primary: None,
+            source: None,
+            owner_notice: Some("No matching owner record was established."),
+        })
+    };
+    let Some(id) = file_name_identifier(file) else {
+        return Ok(not_found(false));
+    };
+    let done = lookup_identifier(plant, id, native_columns, paging, cancel)?;
+    if let Completed::Search(lookup) = &done {
+        let exact = lookup.primary.is_some_and(|index| {
+            let path = &lookup.results.hits[index].path;
+            path.parent() == Some(std::path::Path::new("docs/graph").join(folder).as_path())
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(file))
+        });
+        if exact && lookup.source.is_some() {
+            return Ok(done);
+        }
+        return Ok(not_found(lookup.results.incomplete));
+    }
+    Ok(not_found(false))
+}
+
 fn lookup_identifier(
     plant: &plant::Plant,
     token: &str,
@@ -2811,6 +2857,90 @@ mod tests {
         // A different slug is another file: it must not open this one.
         assert!(!opens("SPEC-0007-other-name.md"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What `scoped_reference` makes of a printed token: the opened file, or
+    /// `None` for the not-found state.
+    fn opened_record(
+        plant: &plant::Plant,
+        token: &str,
+        cancel: &AtomicBool,
+    ) -> Option<std::path::PathBuf> {
+        let reference = scoped_reference::parse(token)
+            .unwrap_or_else(|| panic!("{token} is not a record path"));
+        match scoped_reference::resolve(reference, plant, Some(90), true, cancel).unwrap() {
+            Completed::Search(lookup) => {
+                let index = lookup.primary?;
+                assert!(lookup.source.is_some_and(|source| source.is_ok()), "{token}");
+                Some(lookup.results.hits[index].path.clone())
+            }
+            _ => panic!("expected a lookup"),
+        }
+    }
+
+    #[test]
+    fn a_printed_record_path_opens_only_the_owner_file_at_that_path() {
+        let root = std::env::temp_dir().join(format!("cypress-link-rpath-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(".cypress")).unwrap();
+        fs::write(root.join(".cypress/seed.json"), br#"{"seed":"cypress"}"#).unwrap();
+        for (dir, name, title) in [
+            ("specs", "spec-0012-account-settings.md", "SPEC-0012"),
+            ("decisions", "adr-0001-target-architecture.md", "ADR-0001"),
+            ("specs/archive", "SPEC-0030-old.md", "SPEC-0030"),
+        ] {
+            fs::create_dir_all(root.join("docs/graph").join(dir)).unwrap();
+            fs::write(
+                root.join("docs/graph").join(dir).join(name),
+                format!("# {title} \u{2014} Title\n\nBody\n"),
+            )
+            .unwrap();
+        }
+        let plant = plant::Plant::open(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let opened = |token| opened_record(&plant, token, &cancel);
+        assert!(opened("docs/graph/specs/spec-0012-account-settings.md")
+            .is_some_and(|path| path.ends_with("specs/spec-0012-account-settings.md")));
+        assert!(opened("docs/graph/decisions/adr-0001-target-architecture.md")
+            .is_some_and(|path| path.ends_with("decisions/adr-0001-target-architecture.md")));
+        // Another slug, another number, a file that is not there: not found.
+        assert_eq!(opened("docs/graph/specs/spec-0012-other-name.md"), None);
+        assert_eq!(opened("docs/graph/specs/spec-0099-missing.md"), None);
+        // The file exists in the other folder than the one printed.
+        assert_eq!(opened("docs/graph/decisions/adr-0012-account-settings.md"), None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Read-only: the owner's real plant. Opt in with CYPRESS_REAL_PLANT.
+    #[test]
+    #[ignore = "reads a real plant: set CYPRESS_REAL_PLANT"]
+    fn a_real_plants_record_paths_open_their_owning_files() {
+        let Some(root) = std::env::var_os("CYPRESS_REAL_PLANT") else {
+            return;
+        };
+        let plant = plant::Plant::open(std::path::Path::new(&root)).unwrap();
+        let cancel = AtomicBool::new(false);
+        for (token, file) in [
+            (
+                "docs/graph/specs/SPEC-0007-prompt-token-estimate-accuracy.md",
+                Some("specs/SPEC-0007-prompt-token-estimate-accuracy.md"),
+            ),
+            (
+                "docs/graph/decisions/adr-0001-target-architecture.md",
+                Some("decisions/adr-0001-target-architecture.md"),
+            ),
+            ("docs/graph/specs/SPEC-0007-other-slug.md", None),
+        ] {
+            let path = opened_record(&plant, token, &cancel);
+            eprintln!("{token}: {path:?}");
+            match file {
+                Some(file) => assert!(
+                    path.as_ref().is_some_and(|path| path.ends_with(file)),
+                    "{token} -> {path:?}"
+                ),
+                None => assert_eq!(path, None, "{token}"),
+            }
+        }
     }
 
     #[test]
