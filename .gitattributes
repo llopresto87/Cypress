@@ -1,1 +1,2 @@
 workspace/bin/** binary
+workspace/bin/**/NOTICES.md text
