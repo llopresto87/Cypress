@@ -6,9 +6,9 @@ mod launch;
 #[cfg(feature = "plant-link-check")]
 pub(super) mod plant_loader;
 mod preferences;
+mod reader_prefs;
 mod registry;
 #[cfg(unix)]
-mod reader_prefs;
 mod startup;
 mod topology;
 pub(super) use launch::{Cancellation, Job};
