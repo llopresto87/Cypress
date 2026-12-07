@@ -2565,18 +2565,21 @@ mod tests {
         }
 
         fn junction(link: &Path, target: &Path) {
+            // cmd reads a `/` as a switch, so give mklink backslash-only paths.
+            let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
             let output = Command::new("cmd")
                 .arg("/C")
                 .arg("mklink")
                 .arg("/J")
-                .arg(link)
-                .arg(target)
+                .arg(native(link))
+                .arg(native(target))
                 .output()
                 .unwrap();
             assert!(
                 output.status.success(),
-                "mklink /J failed: {}",
-                String::from_utf8_lossy(&output.stdout)
+                "mklink /J failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
             );
         }
 
