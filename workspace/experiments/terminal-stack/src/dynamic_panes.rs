@@ -253,6 +253,7 @@ fn settings_values(
     text: TextSize,
     limit: scrollback::Limit,
     scrollback_busy: bool,
+    hide_inspector: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -260,6 +261,7 @@ fn settings_values(
         can_larger: text.step(1).is_some(),
         scrollback: limit,
         scrollback_busy,
+        hide_inspector,
     }
 }
 
@@ -3823,7 +3825,12 @@ pub(crate) fn run(
                     panel.open(
                         (window.w(), window.h()),
                         top_bar::TOP_BAR_HEIGHT,
-                        settings_values(text_size, scrollback_limit, pending_scrollback.is_some()),
+                        settings_values(
+                            text_size,
+                            scrollback_limit,
+                            pending_scrollback.is_some(),
+                            reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                        ),
                     );
                     continue;
                 }
@@ -3836,6 +3843,20 @@ pub(crate) fn run(
                         continue;
                     }
                     let appearance = match event {
+                        Event::HideInspector(enabled) => {
+                            // A preference, not an appearance change: the reader
+                            // takes it and the layout save persists it.
+                            if let Some(reader) = &mut reader {
+                                reader.set_hide_on_terminal_click(enabled);
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                enabled,
+                            ));
+                            continue;
+                        }
                         Event::Dismiss => {
                             panel.close();
                             if let Some(id) = focus.selected.get() {
@@ -6609,6 +6630,7 @@ pub(crate) fn run(
                         text_size,
                         scrollback_limit,
                         pending_scrollback.is_some(),
+                        reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                     ));
                     panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
                 }

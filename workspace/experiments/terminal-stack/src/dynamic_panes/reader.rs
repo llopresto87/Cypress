@@ -2477,9 +2477,13 @@ impl Reader {
         ))
     }
 
+    /// Whether a click in a terminal hides the docked inspector.
+    pub(super) fn hides_on_terminal_click(&self) -> bool {
+        self.hide_on_terminal_click
+    }
+
     /// Change the "hide when a terminal is clicked" preference (the Settings
     /// panel calls this) and ask for it to be saved.
-    #[allow(dead_code)] // called by the Settings panel
     pub(super) fn set_hide_on_terminal_click(&mut self, enabled: bool) {
         if self.hide_on_terminal_click != enabled {
             self.hide_on_terminal_click = enabled;

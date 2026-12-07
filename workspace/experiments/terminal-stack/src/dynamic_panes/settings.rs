@@ -184,6 +184,8 @@ pub(super) enum Event {
     TextStep(i8),
     /// Choose the scrollback limit.
     Scrollback(Limit),
+    /// Hide (true) or keep (false) the document inspector when a terminal is clicked.
+    HideInspector(bool),
 }
 
 /// Values `run()` owns and the panel only shows.
@@ -195,6 +197,8 @@ pub(super) struct Values {
     pub(super) scrollback: Limit,
     /// A scrollback change is being saved; the dropdown waits.
     pub(super) scrollback_busy: bool,
+    /// The document inspector hides when a terminal is clicked.
+    pub(super) hide_inspector: bool,
 }
 
 impl Default for Values {
@@ -205,6 +209,7 @@ impl Default for Values {
             can_larger: true,
             scrollback: Limit::DEFAULT,
             scrollback_busy: false,
+            hide_inspector: true,
         }
     }
 }
@@ -217,6 +222,7 @@ enum Section {
     Terminal,
     Text,
     Scrollback,
+    Behaviour,
 }
 
 impl Section {
@@ -226,6 +232,7 @@ impl Section {
             Section::Terminal => "TERMINAL PALETTE",
             Section::Text => "TERMINAL TEXT",
             Section::Scrollback => "SCROLLBACK",
+            Section::Behaviour => "BEHAVIOUR",
         }
     }
 
@@ -235,6 +242,7 @@ impl Section {
             Section::Terminal => "Colours inside every console. Separate from the interface.",
             Section::Text => "Size of the text in every console.",
             Section::Scrollback => "Lines of history kept for each console.",
+            Section::Behaviour => "How the document inspector reacts to the consoles.",
         }
     }
 }
@@ -249,6 +257,7 @@ enum Item {
     Advanced,
     TextSize,
     Scrollback,
+    HideInspector,
     Gap,
 }
 
@@ -261,7 +270,7 @@ impl Item {
             Item::Colour(_) => COLOUR_H,
             Item::Message(_) => MESSAGE_H,
             Item::Advanced => ADVANCED_H,
-            Item::TextSize | Item::Scrollback => CONTROL_H,
+            Item::TextSize | Item::Scrollback | Item::HideInspector => CONTROL_H,
             Item::Gap => GAP_H,
         }
     }
@@ -295,6 +304,8 @@ enum Hit {
     TextSmaller,
     TextLarger,
     Scrollback,
+    /// The On (true) or Off (false) segment of the hide-inspector toggle.
+    HideInspector(bool),
 }
 
 /// Something the keyboard can land on, in reading order. Every control the
@@ -312,6 +323,7 @@ enum Stop {
     Advanced,
     TextSize,
     Scrollback,
+    HideInspector,
 }
 
 /// The stops for the rows shown now, in row order.
@@ -330,6 +342,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::Advanced => out.push(Stop::Advanced),
             Item::TextSize => out.push(Stop::TextSize),
             Item::Scrollback => out.push(Stop::Scrollback),
+            Item::HideInspector => out.push(Stop::HideInspector),
             Item::Section(_) | Item::Message(_) | Item::Gap => {}
         }
     }
@@ -366,6 +379,10 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
         }
         (Item::Advanced, Stop::Advanced) => Some(rect),
         (Item::TextSize, Stop::TextSize) => Some(rect),
+        (Item::HideInspector, Stop::HideInspector) => {
+            let (off, on) = toggle_geometry(rect);
+            Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
+        }
         (Item::Scrollback, Stop::Scrollback) => Some(dropdown_geometry(rect)),
         _ => None,
     }
@@ -446,6 +463,9 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::Gap);
     items.push(Item::Section(Section::Scrollback));
     items.push(Item::Scrollback);
+    items.push(Item::Gap);
+    items.push(Item::Section(Section::Behaviour));
+    items.push(Item::HideInspector);
     items.push(Item::Gap);
     let mut top = 0;
     items
@@ -574,6 +594,15 @@ fn text_size_geometry(row: R) -> (R, R, R) {
     (smaller, points, larger)
 }
 
+/// The Off and On segments of the hide-inspector toggle, right aligned.
+fn toggle_geometry(row: R) -> (R, R) {
+    let h = 34;
+    let y = row.y + (row.h - h) / 2;
+    let on = R { x: row.x + row.w - 64, y, w: 64, h };
+    let off = R { x: on.x - 64, y, w: 64, h };
+    (off, on)
+}
+
 fn dropdown_geometry(row: R) -> R {
     let h = 34;
     R {
@@ -646,6 +675,16 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     Some(Hit::TextSmaller)
                 } else if larger.contains(x, y) && state.values.can_larger {
                     Some(Hit::TextLarger)
+                } else {
+                    None
+                }
+            }
+            Item::HideInspector => {
+                let (off, on) = toggle_geometry(rect);
+                if on.contains(x, y) {
+                    Some(Hit::HideInspector(true))
+                } else if off.contains(x, y) {
+                    Some(Hit::HideInspector(false))
                 } else {
                     None
                 }
@@ -1165,6 +1204,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
         }
         Item::TextSize => paint_text_size(rect, ox, oy, state),
         Item::Scrollback => paint_scrollback(rect, ox, oy, state),
+        Item::HideInspector => paint_hide_inspector(rect, ox, oy, state),
         Item::Gap => {}
     }
 }
@@ -1550,6 +1590,60 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
     );
 }
 
+fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
+    let t = tokens();
+    let (off, on) = toggle_geometry(rect);
+    text(
+        "Hide the document inspector when a terminal is clicked",
+        R {
+            x: rect.x + 8,
+            y: rect.y,
+            w: off.x - rect.x - 16,
+            h: rect.h,
+        },
+        ox,
+        oy,
+        13,
+        false,
+        t.text,
+        Align::Left | Align::Inside,
+    );
+    let whole = R {
+        x: off.x,
+        y: off.y,
+        w: on.x + on.w - off.x,
+        h: off.h,
+    };
+    fill_round(whole, ox, oy, 8, t.input, Some(t.border_input));
+    let chosen = if state.values.hide_inspector { on } else { off };
+    fill_round(
+        R {
+            x: chosen.x + 3,
+            y: chosen.y + 3,
+            w: chosen.w - 6,
+            h: chosen.h - 6,
+        },
+        ox,
+        oy,
+        6,
+        t.row_selected,
+        None,
+    );
+    draw::set_draw_color(colour(t.border));
+    draw::draw_line(ox + on.x, oy + whole.y + 6, ox + on.x, oy + whole.y + whole.h - 6);
+    for (segment, label, value) in [(off, "Off", false), (on, "On", true)] {
+        paint_segment(
+            segment,
+            ox,
+            oy,
+            label,
+            state.values.hide_inspector == value,
+            state.hover == Some(Hit::HideInspector(value)),
+            true,
+        );
+    }
+}
+
 fn paint_scrollback(rect: R, ox: i32, oy: i32, state: &State) {
     let t = tokens();
     text(
@@ -1757,6 +1851,11 @@ impl Shared {
                 let viewport = viewport_height(canvas.h());
                 state.scroll = clamp_scroll(state.scroll, content, viewport);
             }
+            Hit::HideInspector(value) => {
+                if self.state.borrow().values.hide_inspector != value {
+                    self.emit(Event::HideInspector(value));
+                }
+            }
             Hit::TextSmaller => self.emit(Event::TextStep(-1)),
             Hit::TextLarger => self.emit(Event::TextStep(1)),
             Hit::Scrollback => {
@@ -1861,6 +1960,10 @@ impl Shared {
             Stop::Reset(field) => Hit::Reset(field),
             Stop::Advanced => Hit::Advanced,
             Stop::Scrollback => Hit::Scrollback,
+            Stop::HideInspector => {
+                let now = self.state.borrow().values.hide_inspector;
+                Hit::HideInspector(!now)
+            }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
         };
@@ -1900,6 +2003,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         Hit::Chip(..) => Some(c"Use this colour"),
         Hit::TextSmaller => Some(c"Smaller terminal text"),
         Hit::TextLarger => Some(c"Larger terminal text"),
+        Hit::HideInspector(_) => Some(c"Whether clicking a terminal hides the document inspector"),
         _ => None,
     }
 }
@@ -2328,7 +2432,8 @@ mod tests {
                 "INTERFACE THEME",
                 "TERMINAL PALETTE",
                 "TERMINAL TEXT",
-                "SCROLLBACK"
+                "SCROLLBACK",
+                "BEHAVIOUR"
             ]
         );
         // Tops are cumulative with no overlap.
@@ -2399,6 +2504,29 @@ mod tests {
         assert!(smaller.x > row.x + 120, "the label keeps its room");
         let drop = dropdown_geometry(row);
         assert!(drop.x + drop.w <= row.x + row.w && drop.x > row.x + 120);
+    }
+
+    #[test]
+    fn the_hide_inspector_toggle_hits_its_segments_and_has_a_stop() {
+        let (w, h) = (PANEL_W, PANEL_H);
+        let mut state = state_with(false, None);
+        state.scroll = clamp_scroll(i32::MAX, content_height(&state.rows()), viewport_height(h));
+        let row = state
+            .rows()
+            .into_iter()
+            .find(|row| row.item == Item::HideInspector)
+            .map(|row| row_rect(row, w, state.scroll))
+            .unwrap();
+        let (off, on) = toggle_geometry(row);
+        assert!(off.x + off.w <= on.x && on.x + on.w <= row.x + row.w);
+        assert!(off.x > row.x + 330, "the label keeps its room");
+        let mid = |r: R| (r.x + r.w / 2, r.y + r.h / 2);
+        let (x, y) = mid(on);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::HideInspector(true)));
+        let (x, y) = mid(off);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::HideInspector(false)));
+        assert!(stops(&state).contains(&Stop::HideInspector));
+        assert!(Values::default().hide_inspector, "the default is On");
     }
 
     #[test]
