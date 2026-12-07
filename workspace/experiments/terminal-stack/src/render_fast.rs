@@ -8,7 +8,8 @@
 //! composed in one RGB buffer: cell backgrounds, then every glyph blended with
 //! the same OVER rule pixman applies to a solid source and an A8 mask
 //! (`dst = fg * m + dst * (255 - m)`, each product rounded with the 8-bit
-//! `div255`), then the buffer is drawn once. Underlines, strikethrough and
+//! `div255`), then the buffer is painted once, straight from its memory as a
+//! Cairo `RGB24` image (`blit`). Underlines, strikethrough and
 //! light box lines are drawn afterwards with the same calls as before, in the
 //! same per-cell order. `render::offscreen_fast_paint_fixture` paints a wide
 //! variety of cells both ways and requires byte-identical results.
@@ -78,7 +79,7 @@ struct Cache {
 
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
-    static ROW: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ROW: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Whether painting may use the row buffer at all. Scaled displays keep the
@@ -174,14 +175,21 @@ fn mul(a: u32, b: u32) -> u32 {
     (t + (t >> 8)) >> 8
 }
 
-/// One composed row: `width` x `height` RGB bytes.
+#[inline]
+fn pack(rgb: (u8, u8, u8)) -> u32 {
+    u32::from(rgb.0) << 16 | u32::from(rgb.1) << 8 | u32::from(rgb.2)
+}
+
+/// One composed row: `width` x `height` pixels, each `0x00RRGGBB` in native
+/// byte order, which is Cairo's `RGB24` layout, so the row reaches the
+/// toolkit's Cairo context without conversion (see `blit`).
 pub(crate) struct Row {
-    buf: Vec<u8>,
+    buf: Vec<u32>,
     width: i32,
     height: i32,
     /// Columns of pixels that differ from the flat default fill; only
-    /// `[touched_left, touched_right)` is handed to FLTK (its image path
-    /// converts every pixel it is given), the rest is left as it was painted.
+    /// `[touched_left, touched_right)` is drawn, the rest is left as the
+    /// background under the grid already shows it.
     touched_left: i32,
     touched_right: i32,
 }
@@ -189,14 +197,9 @@ pub(crate) struct Row {
 impl Row {
     pub(crate) fn take(width: i32, height: i32, fill: (u8, u8, u8)) -> Self {
         let mut buf = ROW.with(|row| std::mem::take(&mut *row.borrow_mut()));
+        let len = (width.max(0) * height.max(0)) as usize;
         buf.clear();
-        for _ in 0..width {
-            buf.extend_from_slice(&[fill.0, fill.1, fill.2]);
-        }
-        let row_bytes = buf.len();
-        for _ in 1..height {
-            buf.extend_from_within(..row_bytes);
-        }
+        buf.resize(len, pack(fill));
         Self {
             buf,
             width,
@@ -209,18 +212,15 @@ impl Row {
     /// Fill `[left, right)` of every pixel row with a flat colour.
     pub(crate) fn fill(&mut self, left: i32, right: i32, rgb: (u8, u8, u8)) {
         let (left, right) = (left.max(0), right.min(self.width));
-        if left < right {
-            self.touched_left = self.touched_left.min(left);
-            self.touched_right = self.touched_right.max(right);
+        if left >= right {
+            return;
         }
+        self.touched_left = self.touched_left.min(left);
+        self.touched_right = self.touched_right.max(right);
+        let pixel = pack(rgb);
         for y in 0..self.height {
-            let base = (y * self.width) as usize * 3;
-            for x in left..right {
-                let at = base + x as usize * 3;
-                self.buf[at] = rgb.0;
-                self.buf[at + 1] = rgb.1;
-                self.buf[at + 2] = rgb.2;
-            }
+            let base = (y * self.width) as usize;
+            self.buf[base + left as usize..base + right as usize].fill(pixel);
         }
     }
 
@@ -249,9 +249,13 @@ impl Row {
             self.touched_left = self.touched_left.min(left + from);
             self.touched_right = self.touched_right.max(left + to);
         }
+        let (fr, fgreen, fb) = (u32::from(fg.0), u32::from(fg.1), u32::from(fg.2));
+        let solid = pack(fg);
         for y in mask.top..mask.bottom {
+            let mask_row = (y * glyph_width) as usize * 3;
+            let row = (y * self.width + left) as usize;
             for x in from..to {
-                let m = ((y * glyph_width + x) * 3) as usize;
+                let m = mask_row + x as usize * 3;
                 let (mr, mg, mb) = (
                     u32::from(mask.data[m]),
                     u32::from(mask.data[m + 1]),
@@ -260,24 +264,40 @@ impl Row {
                 if mr | mg | mb == 0 {
                     continue;
                 }
-                let at = ((y * self.width + left + x) * 3) as usize;
-                let d = &mut self.buf[at..at + 3];
-                d[0] = (mul(u32::from(fg.0), mr) + mul(u32::from(d[0]), 255 - mr)).min(255) as u8;
-                d[1] = (mul(u32::from(fg.1), mg) + mul(u32::from(d[1]), 255 - mg)).min(255) as u8;
-                d[2] = (mul(u32::from(fg.2), mb) + mul(u32::from(d[2]), 255 - mb)).min(255) as u8;
+                let d = &mut self.buf[row + x as usize];
+                if mr & mg & mb == 255 {
+                    *d = solid;
+                    continue;
+                }
+                let (dr, dg, db) = ((*d >> 16) & 255, (*d >> 8) & 255, *d & 255);
+                let r = (mul(fr, mr) + mul(dr, 255 - mr)).min(255);
+                let g = (mul(fgreen, mg) + mul(dg, 255 - mg)).min(255);
+                let b = (mul(fb, mb) + mul(db, 255 - mb)).min(255);
+                *d = r << 16 | g << 8 | b;
             }
         }
         true
     }
 
-    pub(crate) fn draw(mut self, x: i32, y: i32) {
-        let (left, right) = (self.touched_left, self.touched_right);
-        if left < right {
+    /// Draw the touched span, or the whole row when `whole` (a partial
+    /// repaint, where nothing under the row can be assumed).
+    pub(crate) fn draw(mut self, x: i32, y: i32, whole: bool) {
+        let (left, right) = if whole {
+            (0, self.width)
+        } else {
+            (self.touched_left, self.touched_right)
+        };
+        if left < right
+            && self.height > 0
+            && !blit(&mut self.buf, self.width, left, right, self.height, x, y)
+        {
             let span = (right - left) as usize;
             let mut packed = Vec::with_capacity(span * self.height as usize * 3);
             for row in 0..self.height as usize {
-                let start = (row * self.width as usize + left as usize) * 3;
-                packed.extend_from_slice(&self.buf[start..start + span * 3]);
+                let start = row * self.width as usize + left as usize;
+                for pixel in &self.buf[start..start + span] {
+                    packed.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+                }
             }
             let _ = draw::draw_image(
                 &packed,
@@ -289,6 +309,182 @@ impl Row {
             );
         }
         ROW.with(|row| *row.borrow_mut() = std::mem::take(&mut self.buf));
+    }
+}
+
+/// Direct access to the toolkit's Cairo context, on Linux only (the Cairo
+/// graphics driver of both the Wayland and the X11 backend). Cairo is already
+/// linked by FLTK's Pango build.
+#[cfg(target_os = "linux")]
+mod cairo {
+    use std::os::raw::{c_int, c_void};
+
+    #[repr(C)]
+    pub(super) struct Matrix {
+        pub xx: f64,
+        pub yx: f64,
+        pub xy: f64,
+        pub yy: f64,
+        pub x0: f64,
+        pub y0: f64,
+    }
+
+    #[repr(C)]
+    pub(super) struct Rectangle {
+        pub x: f64,
+        pub y: f64,
+        pub width: f64,
+        pub height: f64,
+    }
+
+    #[repr(C)]
+    pub(super) struct RectangleList {
+        pub status: c_int,
+        pub rectangles: *mut Rectangle,
+        pub num_rectangles: c_int,
+    }
+
+    pub(super) const FORMAT_RGB24: c_int = 1;
+    pub(super) const ANTIALIAS_NONE: c_int = 1;
+    pub(super) const STATUS_SUCCESS: c_int = 0;
+
+    extern "C" {
+        /// cfltk: the Cairo context of the current FLTK drawing surface (a
+        /// window, or an offscreen while it is current), or null.
+        pub(super) fn Fl_cairo_gc() -> *mut c_void;
+    }
+
+    #[link(name = "cairo")]
+    extern "C" {
+        pub(super) fn cairo_image_surface_create_for_data(
+            data: *mut u8,
+            format: c_int,
+            width: c_int,
+            height: c_int,
+            stride: c_int,
+        ) -> *mut c_void;
+        pub(super) fn cairo_surface_status(surface: *mut c_void) -> c_int;
+        pub(super) fn cairo_surface_finish(surface: *mut c_void);
+        pub(super) fn cairo_surface_destroy(surface: *mut c_void);
+        pub(super) fn cairo_save(cr: *mut c_void);
+        pub(super) fn cairo_restore(cr: *mut c_void);
+        pub(super) fn cairo_get_matrix(cr: *mut c_void, matrix: *mut Matrix);
+        pub(super) fn cairo_set_matrix(cr: *mut c_void, matrix: *const Matrix);
+        pub(super) fn cairo_set_source_surface(cr: *mut c_void, surface: *mut c_void, x: f64, y: f64);
+        pub(super) fn cairo_set_antialias(cr: *mut c_void, antialias: c_int);
+        pub(super) fn cairo_rectangle(cr: *mut c_void, x: f64, y: f64, width: f64, height: f64);
+        pub(super) fn cairo_fill(cr: *mut c_void);
+        pub(super) fn cairo_copy_clip_rectangle_list(cr: *mut c_void) -> *mut RectangleList;
+        pub(super) fn cairo_rectangle_list_destroy(list: *mut RectangleList);
+    }
+
+    /// The current context, inside `cairo_save`, with its transform reduced
+    /// to whole-pixel toolkit coordinates: FLTK adds half a pixel for lines,
+    /// and its own image path takes it off the same way. None when there is
+    /// no context or the transform scales (the caller falls back).
+    pub(super) unsafe fn begin() -> Option<*mut c_void> {
+        let cr = Fl_cairo_gc();
+        if cr.is_null() {
+            return None;
+        }
+        let mut matrix = Matrix { xx: 0.0, yx: 0.0, xy: 0.0, yy: 0.0, x0: 0.0, y0: 0.0 };
+        cairo_get_matrix(cr, &mut matrix);
+        if matrix.xx != 1.0 || matrix.yy != 1.0 || matrix.xy != 0.0 || matrix.yx != 0.0 {
+            return None;
+        }
+        cairo_save(cr);
+        matrix.x0 -= 0.5;
+        matrix.y0 -= 0.5;
+        cairo_set_matrix(cr, &matrix);
+        Some(cr)
+    }
+}
+
+/// Paint `[left, right)` of the row buffer at (`x + left`, `y`) straight from
+/// its memory: no copy, no per-pixel conversion and no image-sized
+/// allocation, where `draw_image` builds two image-sized buffers and converts
+/// every pixel on each call. The pixels are opaque and land on whole pixels
+/// with antialiasing off, so the result is the very bytes `draw_image` gives.
+/// False when the context cannot take it (the caller uses `draw_image`).
+fn blit(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32, y: i32) -> bool {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let Some(cr) = cairo::begin() else {
+            return false;
+        };
+        let surface = cairo::cairo_image_surface_create_for_data(
+            buf.as_mut_ptr().add(left as usize).cast(),
+            cairo::FORMAT_RGB24,
+            right - left,
+            height,
+            width * 4,
+        );
+        let ok = cairo::cairo_surface_status(surface) == cairo::STATUS_SUCCESS;
+        if ok {
+            cairo::cairo_set_source_surface(cr, surface, f64::from(x + left), f64::from(y));
+            cairo::cairo_set_antialias(cr, cairo::ANTIALIAS_NONE);
+            cairo::cairo_rectangle(
+                cr,
+                f64::from(x + left),
+                f64::from(y),
+                f64::from(right - left),
+                f64::from(height),
+            );
+            cairo::cairo_fill(cr);
+        }
+        // Restoring drops the source pattern; finishing then detaches the
+        // surface from the buffer before the buffer is reused.
+        cairo::cairo_restore(cr);
+        cairo::cairo_surface_finish(surface);
+        cairo::cairo_surface_destroy(surface);
+        ok
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (buf, width, left, right, height, x, y);
+        false
+    }
+}
+
+/// The current clip as whole-pixel rectangles (x, y, w, h) in toolkit
+/// coordinates, exactly as Cairo holds it; None when it cannot say (no Cairo
+/// context, a scaled transform, or a clip that is not whole rectangles). A
+/// repaint uses it to know which rows really reached the surface.
+pub(crate) fn clip_rectangles() -> Option<Vec<(i32, i32, i32, i32)>> {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let cr = cairo::begin()?;
+        let list = cairo::cairo_copy_clip_rectangle_list(cr);
+        let mut out = None;
+        if !list.is_null() && (*list).status == cairo::STATUS_SUCCESS {
+            let count = (*list).num_rectangles.max(0) as usize;
+            let rects = if count == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts((*list).rectangles, count)
+            };
+            let whole = |v: f64| (v.round() - v).abs() < 1e-6;
+            if rects
+                .iter()
+                .all(|r| whole(r.x) && whole(r.y) && whole(r.width) && whole(r.height))
+            {
+                out = Some(
+                    rects
+                        .iter()
+                        .map(|r| (r.x.round() as i32, r.y.round() as i32, r.width.round() as i32, r.height.round() as i32))
+                        .collect(),
+                );
+            }
+        }
+        if !list.is_null() {
+            cairo::cairo_rectangle_list_destroy(list);
+        }
+        cairo::cairo_restore(cr);
+        out
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 

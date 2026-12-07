@@ -914,7 +914,7 @@ fn fast_rows<T: EventListener>(
                 });
             }
         }
-        buffer.draw(c.x, py);
+        buffer.draw(c.x, py, false);
         for overlay in overlays.drain(..) {
             match overlay {
                 RowOverlay::BoxLine {
