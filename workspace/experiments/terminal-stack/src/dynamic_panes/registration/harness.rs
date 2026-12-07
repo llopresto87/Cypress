@@ -135,9 +135,72 @@ pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
 }
 
+/// The shell a plain terminal runs: the user's own (`SHELL`) when it names an
+/// absolute executable file, otherwise the platform default. Windows has no
+/// `SHELL` convention, so it always takes the default.
+pub(in crate::dynamic_panes) fn user_shell() -> PathBuf {
+    choose_shell(std::env::var_os("SHELL").as_deref())
+}
+
+fn choose_shell(shell_var: Option<&OsStr>) -> PathBuf {
+    #[cfg(unix)]
+    if let Some(candidate) = shell_var.map(PathBuf::from) {
+        if candidate.is_absolute() && is_executable(&candidate) {
+            return candidate;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = shell_var;
+    default_shell()
+}
+
+/// The user's home folder, where a plain terminal starts. `None` when the
+/// environment names no absolute existing folder.
+pub(in crate::dynamic_panes) fn user_home() -> Option<PathBuf> {
+    home_from(
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+    )
+}
+
+fn home_from(home: Option<&OsStr>, profile: Option<&OsStr>) -> Option<PathBuf> {
+    let candidates = if cfg!(windows) {
+        [profile, home]
+    } else {
+        [home, profile]
+    };
+    candidates
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from)
+        .find(|path| path.is_absolute() && path.is_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plain_terminal_runs_the_users_shell_when_it_is_usable() {
+        let directory = scratch("shell");
+        let shell = write_program(&directory, "myshell", true);
+        assert_eq!(choose_shell(Some(shell.as_os_str())), shell);
+        // Not executable, relative, or missing: the platform default.
+        let plain = write_program(&directory, "plain", false);
+        assert_eq!(choose_shell(Some(plain.as_os_str())), default_shell());
+        assert_eq!(choose_shell(Some(OsStr::new("zsh"))), default_shell());
+        assert_eq!(choose_shell(None), default_shell());
+    }
+
+    #[test]
+    fn a_plain_terminal_starts_in_an_existing_absolute_home() {
+        let home = scratch("home");
+        assert_eq!(home_from(Some(home.as_os_str()), None), Some(home.clone()));
+        assert_eq!(home_from(Some(OsStr::new("relative")), None), None);
+        assert_eq!(home_from(Some(home.join("missing").as_os_str()), None), None);
+        assert_eq!(home_from(None, None), None);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let mut random = [0u8; 8];

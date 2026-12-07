@@ -2554,6 +2554,23 @@ impl Session {
         Self::open_command_in(command, cwd, true, size)
     }
 
+    /// A plain terminal: the user's shell in the user's home folder, tied to no
+    /// project. It takes an admission lease like every other console, but it
+    /// never touches a registered folder and has no startup handshake to wait
+    /// for, so the shell starts directly.
+    fn open_plain_terminal(
+        shell: &std::path::Path,
+        home: &std::path::Path,
+        size: TerminalSize,
+        admission: terminal_admission::Lease,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut command = CommandBuilder::new(shell);
+        // Test hooks of the read-only plant fixtures never belong in a user shell.
+        command.env_remove("CYPRESS_READONLY_PLANT_CASA");
+        command.env_remove("CYPRESS_READONLY_PLANT_QUICK");
+        Self::open_command_with_admission(command, home, false, size, Some(admission))
+    }
+
     #[cfg(unix)]
     fn open_registered_console(
         command: CommandBuilder,

@@ -16,7 +16,11 @@ pub(super) const ARRANGE_HEIGHT: i32 = 34;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Command {
+    /// New console in the project of the selected console (Ctrl+Shift+N); the
+    /// Projects launcher when there is none.
     New,
+    /// New plain terminal in the home folder, in no project (Ctrl+Shift+T).
+    NewTerminal,
     /// Open the Projects launcher (Ctrl+Shift+P).
     Projects,
     /// Open the Settings panel (Ctrl+Shift+S).
@@ -57,6 +61,7 @@ impl Command {
         };
         Some(match (key, letter) {
             (_, 'n') => Self::New,
+            (_, 't') => Self::NewTerminal,
             (_, 'p') => Self::Projects,
             (_, 's') => Self::Settings,
             (_, 'm') => Self::PaneMenu,
@@ -243,6 +248,37 @@ mod tests {
             let command = command.unwrap();
             assert!(!seen.contains(&command), "{letter} duplicates {command:?}");
             seen.push(command);
+        }
+    }
+
+    /// The two creation chords: Control+Shift+N keeps its place (a console in
+    /// the project of the selected console) and Control+Shift+T is the new one
+    /// (a plain terminal). Neither leaks to the terminal without the full chord.
+    #[test]
+    fn control_shift_n_and_t_are_new_console_and_new_terminal() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        for arrangement in [false, true] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('n'), chord, arrangement, false),
+                Some(Command::New)
+            );
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('T'), chord, arrangement, false),
+                Some(Command::NewTerminal)
+            );
+        }
+        for state in [
+            Shortcut::None,
+            Shortcut::Ctrl,
+            Shortcut::Shift,
+            Shortcut::Ctrl | Shortcut::Alt,
+            Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt,
+        ] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('t'), state, true, false),
+                None,
+                "{state:?} must reach the terminal"
+            );
         }
     }
 

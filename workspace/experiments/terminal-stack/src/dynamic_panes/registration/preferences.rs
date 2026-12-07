@@ -26,6 +26,11 @@ const SCROLLBACK_VERSION: u64 = 6;
 /// Adds `appearance.ui_colors` (the optional surface, text and accent overrides)
 /// and `appearance.sidebar` (the left sidebar's collapsed state and width).
 const UI_COLORS_VERSION: u64 = 7;
+/// Adds the plain-terminal pane node (`{"terminal": true}`) to the saved layout.
+/// Written only once a plain terminal is saved, so a layout without one stays
+/// readable by the previous build; the previous build refuses a version it does
+/// not know instead of reading a node it cannot place.
+const TERMINAL_VERSION: u64 = 8;
 const NAME: &str = "workspace.json";
 const LEGACY_NAME: &str = "projects-v1.json";
 
@@ -414,7 +419,7 @@ impl Preferences {
             ));
         }
         let value: Value = serde_json::from_slice(&bytes)?;
-        let version = supported_version(&value, UI_COLORS_VERSION)?;
+        let version = supported_version(&value, TERMINAL_VERSION)?;
         let list = value["projects"]
             .as_array()
             .filter(|list| list.len() <= 64)
@@ -711,7 +716,11 @@ impl Preferences {
         });
         // An older writer checks the file version before attempting to
         // repair a layout it cannot decode. Keep v4 once it has been written.
-        let version = if saved.schema_version >= UI_COLORS_VERSION
+        let version = if saved.schema_version >= TERMINAL_VERSION
+            || (!saved.layout_damaged && saved.layout.saved.has_terminal())
+        {
+            TERMINAL_VERSION
+        } else if saved.schema_version >= UI_COLORS_VERSION
             || !saved.appearance.ui_colors.is_default()
             || !saved.appearance.sidebar.is_default()
             || !saved.appearance.terminal.is_default()
@@ -1171,6 +1180,71 @@ mod tests {
                 terminal: TerminalPrefs::default(),
             },
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_v7_file_still_loads_and_only_a_saved_plain_terminal_makes_it_v8() -> io::Result<()> {
+        use super::super::topology::{SavedConsole, SavedLayout};
+        use crate::pane_layout::{Axis, Layout};
+
+        let (_scratch, directory) = scratch_store("plain-terminal-migration")?;
+        let store = Preferences::open_at(&directory)?;
+        // A file as the previous build wrote it: version 7, project panes only.
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        write_raw(
+            &directory,
+            &json!({
+                "version": UI_COLORS_VERSION,
+                "projects": [],
+                "appearance": {"theme": "light"},
+                "layout": {
+                    "revision": 3,
+                    "nodes": [
+                        {"split": "vertical", "ratio": 5000},
+                        {"project": null},
+                        {"project": null},
+                    ],
+                    "selected": 0,
+                },
+            }),
+        )?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.schema_version, UI_COLORS_VERSION);
+        assert!(!loaded.layout.saved.has_terminal());
+        assert_eq!(loaded.layout.saved.restore()?.consoles.len(), 2);
+        // Saving a window size alone keeps the file at v7.
+        store.save_window((1000, 700), None)?;
+        assert_eq!(store.load()?.schema_version, UI_COLORS_VERSION);
+
+        // Saving a layout that holds a plain terminal moves it to v8.
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let saved = SavedLayout::capture_with(&layout, Some(second), |id| {
+            if id == second {
+                SavedConsole::Terminal
+            } else {
+                SavedConsole::Project(None)
+            }
+        })?;
+        store.save_window(
+            None,
+            Some(LayoutEdit {
+                expected_revision: 3,
+                saved: saved.clone(),
+            }),
+        )?;
+        let after = store.load()?;
+        assert_eq!(after.schema_version, TERMINAL_VERSION);
+        assert_eq!(after.layout.saved, saved);
+        assert_eq!(after.layout.saved.restore()?.terminals.len(), 1);
+        // The rest of the file survived, and v8 is kept once written.
+        assert_eq!(after.appearance.theme, Some(Theme::Light));
+        store.save_window((1100, 700), None)?;
+        assert_eq!(store.load()?.schema_version, TERMINAL_VERSION);
+        // A version this build does not know is still refused.
+        assert!(supported_version(&json!({"version": TERMINAL_VERSION + 1}), TERMINAL_VERSION).is_err());
         Ok(())
     }
 

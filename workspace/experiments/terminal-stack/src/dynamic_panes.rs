@@ -10,6 +10,7 @@ mod pane_controls;
 pub(crate) mod pane_header;
 mod pane_menu;
 mod drill;
+mod folder_picker;
 mod sidebar;
 mod status_bar;
 mod top_bar;
@@ -135,7 +136,9 @@ fn launcher_rows(
     let active = |id: usize| {
         panes
             .values()
-            .filter(|pane| pane.project == Some(ProjectId::Registered(id)))
+            .filter(|pane| {
+                pane.kind == PaneKind::Project && pane.project == Some(ProjectId::Registered(id))
+            })
             .filter(|pane| {
                 pane.session
                     .as_ref()
@@ -178,7 +181,19 @@ enum Action {
     /// Up/Down on a drill-in page during a keyboard session: select the next or
     /// previous section of the destination.
     DrillStep(i32),
+    /// The registration form (a typed folder path and an executable).
     New,
+    /// "New console": another console in the project of the selected console,
+    /// or the Projects launcher when there is no such project.
+    NewConsole,
+    /// "New terminal": the user's shell in the home folder, in no project.
+    NewTerminal,
+    /// Something the user should read in the notice strip, from a place that
+    /// owns no notice of its own (a click in a plain terminal).
+    ConsoleNotice(String),
+    /// The folder chooser returned this path: register it in the form as if it
+    /// had been typed. Queued behind the `New` that opens the form.
+    RegisterPicked(String),
     /// The Projects tab or its shortcut asked for the launcher.
     OpenLauncher,
     /// The launcher asked for something.
@@ -409,8 +424,16 @@ struct Focus {
     /// `reference_console` (the selected console, for the keyboard picker) this
     /// is per pane, so hover and a first click work in an unfocused pane too.
     link_consoles: RefCell<Vec<ConsoleId>>,
+    /// The consoles that are plain terminals (no project): a click on a
+    /// reference in one says so instead of doing nothing.
+    plain_terminals: RefCell<Vec<ConsoleId>>,
     ownership: Arc<Ownership>,
     window_inactive: Cell<bool>,
+    /// A blocking window-modal dialog (the folder chooser) is open: the system
+    /// moves keyboard focus to it, which is not the user leaving the window, so
+    /// window activity is not re-read until it has closed (see
+    /// `with_modal_dialog`).
+    modal_dialog: Cell<bool>,
     pending_startup: RefCell<Option<std::sync::Weak<registration::Cancellation>>>,
     reference_console: Cell<Option<ConsoleId>>,
     #[cfg(target_os = "macos")]
@@ -444,6 +467,18 @@ mod toolkit_focus {
     pub(super) fn window_has_focus() -> bool {
         // FLTK reads and writes it only on the UI thread, which is this one.
         !unsafe { std::ptr::addr_of!(fl_xfocus).read() }.is_null()
+    }
+
+    /// Tests: the raw record, and a way to play the system moving keyboard focus
+    /// to a dialog (null) and back.
+    #[cfg(test)]
+    pub(super) fn raw() -> usize {
+        unsafe { std::ptr::addr_of!(fl_xfocus).read() as usize }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_raw(value: usize) {
+        unsafe { (std::ptr::addr_of!(fl_xfocus) as *mut *mut std::ffi::c_void).write(value as _) }
     }
 }
 
@@ -509,7 +544,55 @@ impl Focus {
         self.observe_window();
     }
 
+    /// Run a blocking dialog that takes the system's keyboard focus (the folder
+    /// chooser) without that counting as the window going inactive and back.
+    ///
+    /// Reading the window as inactive advances the ownership epoch, which
+    /// cancels a launch in flight and drops terminal input. Opening a chooser
+    /// must do neither, so the activity the window had before is kept while the
+    /// dialog is up. Afterwards the toolkit is given a short, bounded time to
+    /// report the window focused again (X11 and Wayland deliver that late); only
+    /// if it never does is the window genuinely inactive and read as such.
+    /// `restore_focus` then puts the keyboard back where it was.
+    ///
+    /// Call it from the event loop with no `RefCell` borrowed: the dialog runs
+    /// FLTK's event loop, which can dispatch any handler.
+    fn with_modal_dialog<R>(&self, dialog: impl FnOnce() -> R, restore_focus: impl FnOnce()) -> R {
+        let was_open = self.modal_dialog.replace(true);
+        let result = dialog();
+        for _ in 0..20 {
+            if self.window_focused_now().unwrap_or(true) {
+                break;
+            }
+            let _ = app::wait_for(0.01);
+        }
+        self.modal_dialog.set(was_open);
+        restore_focus();
+        result
+    }
+
+    /// The toolkit's current answer to "does the window have keyboard focus",
+    /// or `None` before a window is attached.
+    fn window_focused_now(&self) -> Option<bool> {
+        #[cfg(target_os = "macos")]
+        {
+            self.native_window
+                .borrow()
+                .as_ref()
+                .map(|window| window.isKeyWindow())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.toolkit_window
+                .get()
+                .then(toolkit_focus::window_has_focus)
+        }
+    }
+
     fn observe_window(&self) -> bool {
+        if self.modal_dialog.get() {
+            return !self.window_inactive.get();
+        }
         #[cfg(target_os = "macos")]
         if let Some(window) = self.native_window.borrow().as_ref() {
             self.set_window_active(window.isKeyWindow());
@@ -537,6 +620,10 @@ impl Focus {
     /// Whether references in this console's output may be marked and opened.
     fn links_enabled_for(&self, id: ConsoleId) -> bool {
         self.link_consoles.borrow().contains(&id)
+    }
+
+    fn is_plain_terminal(&self, id: ConsoleId) -> bool {
+        self.plain_terminals.borrow().contains(&id)
     }
 
     /// Whether the hover affordance (highlight and hand) may run over a pane.
@@ -979,12 +1066,30 @@ struct PaneProjectLabel {
     diagnostic: String,
 }
 
+/// What a console belongs to. The association is immutable for a pane's life.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PaneKind {
+    /// A console of a project (or, when `Pane::project` is `None`, of a project
+    /// whose folder could not be verified at restore).
+    #[default]
+    Project,
+    /// A plain terminal: the user's shell in the home folder, in no project. It
+    /// has no plant, resolves no ADR or SPEC reference, and is never written to
+    /// the project history. `Pane::project` is always `None` for it.
+    Terminal,
+}
+
+/// Shown when a reference is clicked in a plain terminal.
+const NO_PROJECT_REFERENCES: &str =
+    "This terminal is not in a project, so ADR/SPEC references cannot be resolved";
+
 struct Pane {
     frame: Frame,
     attention: Rc<Cell<terminal_attention::Attention>>,
     session: Option<Rc<RefCell<Session>>>,
     pointer: Rc<RefCell<Pointer>>,
     pointer_queue: Rc<PointerQueue>,
+    kind: PaneKind,
     project: Option<ProjectId>,
     project_label: Rc<RefCell<PaneProjectLabel>>,
     saved_project: Option<registration::SavedIdentity>,
@@ -1003,6 +1108,20 @@ impl Pane {
     }
 
     fn start_label(&self, enable_retry: bool) -> Option<&'static str> {
+        if self.kind == PaneKind::Terminal {
+            // A plain terminal restarts only from a placeholder or after the
+            // user stopped it and the stop is confirmed; an exited shell is
+            // replaced by opening a new terminal.
+            return match &self.session {
+                None => Some("Start console"),
+                Some(session) => {
+                    let session = session.borrow();
+                    (session.user_stop_requested
+                        && session.retirement() == TerminalRetirement::Confirmed)
+                        .then_some("Start console")
+                }
+            };
+        }
         if let Some(session) = self.session.as_ref().map(|session| session.borrow()) {
             if session.user_stop_requested {
                 return (session.retirement() == TerminalRetirement::Confirmed)
@@ -1024,6 +1143,9 @@ impl Pane {
         }
         match (&self.session, self.project) {
             (Some(session), _) => session.borrow().status_label(),
+            (None, _) if self.kind == PaneKind::Terminal => {
+                "Stopped · Start console to open a terminal".into()
+            }
             (None, Some(_)) => "Stopped · Start console to open a terminal".into(),
             (None, None) if self.checking_project => {
                 "Stopped · Checking original project folder…".into()
@@ -1052,6 +1174,8 @@ impl Pane {
                     .unwrap_or(path.as_os_str())
                     .to_string_lossy()
                     .replace(char::is_control, " ")
+            } else if self.kind == PaneKind::Terminal {
+                "Terminal".to_owned()
             } else {
                 self.project
                     .map_or("Project unavailable", ProjectId::label)
@@ -1364,7 +1488,8 @@ fn workspace_notice(explicit: Option<&str>, compact: bool, has_project: bool) ->
 fn new_pane(
     session: Session,
     id: ConsoleId,
-    project: ProjectId,
+    kind: PaneKind,
+    project: Option<ProjectId>,
     title: String,
     focus: Rc<Focus>,
     pane_actions: app::Sender<Action>,
@@ -1554,7 +1679,7 @@ fn new_pane(
             input,
             |term, position, explicit| {
                 reader_actions
-                    .filter(|_| focus.links_enabled_for(id))
+                    .filter(|_| focus.links_enabled_for(id) || focus.is_plain_terminal(id))
                     .and_then(|_| {
                         crate::hit_test::viewport_link_candidate_with(
                             term, viewport, position, explicit,
@@ -1589,6 +1714,10 @@ fn new_pane(
             }
             PointerAction::Redraw => {
                 frame.redraw();
+            }
+            PointerAction::Open(_) if focus.is_plain_terminal(id) => {
+                // No plant to resolve against: say so, and search nothing.
+                workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
             }
             PointerAction::Open(token) => {
                 if let Some(send) = reader_actions {
@@ -1744,7 +1873,9 @@ fn new_pane(
                     focus.request_terminal_find(id);
                     return true;
                 }
-                if matches!(project, ProjectId::Registered(_))
+                // The appearance chord belongs to every registered-mode console:
+                // a project's, and a plain terminal (which has no project).
+                if matches!(project, None | Some(ProjectId::Registered(_)))
                     && key == Key::F10
                     && state.contains(Shortcut::Ctrl | Shortcut::Shift)
                     && !state.intersects(Shortcut::Alt | Shortcut::Meta)
@@ -1779,6 +1910,10 @@ fn new_pane(
                 }
                 if review_enabled && review_shortcut(key, state) {
                     focus.request_review(id);
+                    return true;
+                }
+                if references_shortcut(key, state) && focus.is_plain_terminal(id) {
+                    workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
                     return true;
                 }
                 if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
@@ -1865,7 +2000,8 @@ fn new_pane(
         session: Some(session),
         pointer,
         pointer_queue,
-        project: Some(project),
+        kind,
+        project,
         project_label,
         saved_project: None,
         checking_project: false,
@@ -1983,6 +2119,7 @@ fn stopped_pane(
         session: None,
         pointer: Rc::new(RefCell::new(Pointer::default())),
         pointer_queue: Rc::new(PointerQueue::default()),
+        kind: PaneKind::Project,
         project,
         project_label,
         saved_project: None,
@@ -2009,6 +2146,53 @@ fn identify_stopped_project(
         }
         pane.redraw_stopped();
     }
+}
+
+/// The registered project folder a console belongs to, as (project, folder).
+/// `None` for a plain terminal, a console whose project was not verified, and a
+/// project that is no longer registered.
+fn selected_project_folder(pane: &Pane, registry: &registration::Registry) -> Option<(usize, PathBuf)> {
+    match (pane.kind, pane.project) {
+        (PaneKind::Project, Some(ProjectId::Registered(id))) => {
+            registry.get(id).map(|entry| (id, entry.path.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// The top bar's counter: how many plants the open consoles belong to, and how
+/// many consoles there are. A plain terminal is a console but is in no plant.
+fn console_counts<'a>(panes: impl Iterator<Item = &'a Pane>) -> (usize, usize) {
+    let mut plants: Vec<ProjectId> = Vec::new();
+    let mut consoles = 0;
+    for pane in panes {
+        consoles += 1;
+        if let Some(project) = pane.project.filter(|_| pane.kind == PaneKind::Project) {
+            if !plants.contains(&project) {
+                plants.push(project);
+            }
+        }
+    }
+    (plants.len(), consoles)
+}
+
+/// What a pane saves into the layout: a plain terminal as such, a project
+/// console with the project's identity (the stored one when the project is not
+/// registered in this session).
+fn saved_console(pane: Option<&Pane>, registry: &registration::Registry) -> registration::SavedConsole {
+    let Some(pane) = pane else {
+        return registration::SavedConsole::Project(None);
+    };
+    if pane.kind == PaneKind::Terminal {
+        return registration::SavedConsole::Terminal;
+    }
+    registration::SavedConsole::Project(match pane.project {
+        Some(ProjectId::Registered(index)) => registry
+            .get(index)
+            .and_then(|project| project.persistent_identity().ok())
+            .or(pane.saved_project),
+        _ => pane.saved_project,
+    })
 }
 
 fn clear_console_input(focus: &Focus, panes: &mut HashMap<ConsoleId, Pane>) {
@@ -3004,9 +3188,13 @@ pub(crate) fn run(
                 }
                 top_bar::Item::Theme => chrome::toggle_theme(&focus, send),
                 top_bar::Item::NewConsole => {
-                    // The same command the retired toolbar button and
-                    // Control+Shift+N queue, with the same gates.
+                    // The same command Control+Shift+N queues, with the same
+                    // gates: another console in the selected console's project.
                     PaneCommand::New.queue(&focus, send, false);
+                }
+                top_bar::Item::NewTerminal => {
+                    // The same command Control+Shift+T queues.
+                    PaneCommand::NewTerminal.queue(&focus, send, false);
                 }
                 top_bar::Item::More => {
                     send.send(Action::TopBarMenu(
@@ -3364,7 +3552,71 @@ pub(crate) fn run(
         registration::LayoutRevision,
         HashSet<registration::SavedIdentity>,
     )> = None;
+    // A line for the notice strip from something that owns no notice of its own
+    // (a refused click, a failed New console), kept for a few seconds.
+    let mut console_notice: Option<(String, Instant)> = None;
+    // Begin a console in a registered project: the one launch path, shared by the
+    // launcher's Open and the top bar's New console. It checks the same gates,
+    // starts the same job, and leaves `launcher_launch` set so the same result
+    // handling records the opening. Expands to `Result<(), String>`.
+    macro_rules! begin_project_console {
+        ($key:expr, $project:expr, $harness:expr, $placement:expr) => {
+            (|| -> Result<(), String> {
+                let key: &PathBuf = &$key;
+                let project: Option<usize> = $project;
+                let harness: registration::harness::HarnessKind = $harness;
+                let placement: launcher::Placement = $placement;
+                if pending_launch.is_some()
+                    || pending_retirement.is_some()
+                    || launcher_launch.is_some()
+                    || focus.launch.get().is_some()
+                {
+                    return Err("Another console is still starting.".to_owned());
+                }
+                let id = project
+                    .filter(|id| registry.get(*id).is_some())
+                    .ok_or("This folder is unavailable. Use … › Relocate.")?;
+                let resolved = registration::harness::resolve(
+                    harness,
+                    std::env::var_os("PATH").as_deref(),
+                )?;
+                let target = launcher::placement_target(placement, focus.selected.get());
+                registered_console_capacity(&layout, target)?;
+                let size = initial_console_size(
+                    &layout,
+                    target,
+                    launch_bounds(
+                        &window,
+                        inspector.as_ref(),
+                        sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                    ),
+                    text_size,
+                )
+                .ok_or_else(|| launcher::infeasible_split(placement))?;
+                let intent = RegisteredLaunchIntent {
+                    target,
+                    project: id,
+                    executable: resolved.executable,
+                    arguments: resolved.arguments,
+                    owner_epoch: focus.ownership.epoch(),
+                    size,
+                };
+                // The launch keeps terminal input gated while it starts, as
+                // every other launch does.
+                pending_launch = Some(intent.start(&registry, &focus, &admission)?);
+                focus.launch.set(Some(target));
+                launcher_launch = Some((key.clone(), harness));
+                Ok(())
+            })()
+        };
+    }
     while app.wait() {
+        if console_notice
+            .as_ref()
+            .is_some_and(|(_, shown)| shown.elapsed() > Duration::from_secs(10))
+        {
+            console_notice = None;
+        }
         let mut reproject = false;
         closing.retain(|cleanup| {
             if cleanup.is_unconfirmed() {
@@ -3524,7 +3776,9 @@ pub(crate) fn run(
                         layout = restored.layout;
                         for (id, identity) in restored.consoles {
                             number += 1;
+                            let terminal = restored.terminals.contains(&id);
                             let project = identity
+                                .filter(|_| !terminal)
                                 .and_then(|id| registry.find_persistent(id))
                                 .map(ProjectId::Registered);
                             let mut pane = stopped_pane(
@@ -3534,6 +3788,11 @@ pub(crate) fn run(
                                 focus.clone(),
                                 send,
                             );
+                            if terminal {
+                                // A plain terminal comes back as a stopped
+                                // placeholder with no project to look for.
+                                pane.kind = PaneKind::Terminal;
+                            }
                             pane.saved_project = identity;
                             pane.checking_project = project.is_none()
                                 && identity.is_some_and(|id| checking.contains(&id));
@@ -3740,7 +3999,11 @@ pub(crate) fn run(
                 }
                 keyboard_terminal_focus = from_terminal;
                 match command {
-                    PaneCommand::New => Action::New,
+                    // Without a launcher (a fixture) there is no project to
+                    // pick from, so New console is the registration form.
+                    PaneCommand::New if launcher.is_none() => Action::New,
+                    PaneCommand::New => Action::NewConsole,
+                    PaneCommand::NewTerminal => Action::NewTerminal,
                     PaneCommand::Projects => Action::OpenLauncher,
                     PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Sidebar => Action::SidebarKeyboard,
@@ -3904,6 +4167,10 @@ pub(crate) fn run(
                     // back to the console.
                     let mut close = false;
                     let mut form = false;
+                    // A folder to choose: where the chooser starts, and the saved
+                    // project it relocates (none for "Open project directory…").
+                    let mut pick: Option<(Option<PathBuf>, Option<PathBuf>)> = None;
+                    let mut picked_text: Option<String> = None;
                     match event {
                         Event::Dismiss => {
                             if launcher_launch.take().is_some() {
@@ -3964,15 +4231,11 @@ pub(crate) fn run(
                             panel.set_rows(launcher_rows(&registry, &launcher_records, &panes));
                         }
                         Event::Relocate { key } => {
-                            close = true;
-                            form = true;
-                            if let Some(form) = &mut registration {
-                                form.set_feedback(&format!(
-                                    "Relocate {}: enter its folder's new path and choose Register folder. The same folder at a new path updates the saved one.",
-                                    launcher::folder_name(&key)
-                                ));
-                            }
-                            launcher_relocating = Some(key);
+                            let usual = folder_picker::start_directory(
+                                &launcher_records,
+                                registration::harness::user_home().as_deref(),
+                            );
+                            pick = Some((folder_picker::relocate_start(&key, usual), Some(key)));
                         }
                         Event::OtherExecutable { project } => {
                             close = true;
@@ -3980,8 +4243,11 @@ pub(crate) fn run(
                             sidebar_new_project.set(project.map(ProjectId::Registered));
                         }
                         Event::OpenDirectory => {
-                            close = true;
-                            form = true;
+                            let usual = folder_picker::start_directory(
+                                &launcher_records,
+                                registration::harness::user_home().as_deref(),
+                            );
+                            pick = Some((usual, None));
                         }
                         Event::Open {
                             key,
@@ -3989,50 +4255,7 @@ pub(crate) fn run(
                             harness,
                             placement,
                         } => {
-                            let attempt = (|| -> Result<(), String> {
-                                if pending_launch.is_some()
-                                    || pending_retirement.is_some()
-                                    || launcher_launch.is_some()
-                                    || focus.launch.get().is_some()
-                                {
-                                    return Err("Another console is still starting.".to_owned());
-                                }
-                                let id = project
-                                    .filter(|id| registry.get(*id).is_some())
-                                    .ok_or("This folder is unavailable. Use … › Relocate.")?;
-                                let resolved = registration::harness::resolve(
-                                    harness,
-                                    std::env::var_os("PATH").as_deref(),
-                                )?;
-                                let target =
-                                    launcher::placement_target(placement, focus.selected.get());
-                                registered_console_capacity(&layout, target)?;
-                                let size = initial_console_size(
-                                    &layout,
-                                    target,
-                                    launch_bounds(
-                                        &window,
-                                        inspector.as_ref(),
-                                        sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
-                                    ),
-                                    text_size,
-                                )
-                                .ok_or_else(|| launcher::infeasible_split(placement))?;
-                                let intent = RegisteredLaunchIntent {
-                                    target,
-                                    project: id,
-                                    executable: resolved.executable,
-                                    arguments: resolved.arguments,
-                                    owner_epoch: focus.ownership.epoch(),
-                                    size,
-                                };
-                                // The launch keeps terminal input gated while it
-                                // starts, as every other launch does.
-                                pending_launch = Some(intent.start(&registry, &focus, &admission)?);
-                                focus.launch.set(Some(target));
-                                launcher_launch = Some((key.clone(), harness));
-                                Ok(())
-                            })();
+                            let attempt = begin_project_console!(key, project, harness, placement);
                             match attempt {
                                 Ok(()) => panel.set_banner(launcher::Banner::Busy(format!(
                                     "Starting {} in {}…",
@@ -4045,13 +4268,179 @@ pub(crate) fn run(
                             }
                         }
                     }
+                    if let Some((start, relocating)) = pick {
+                        // The system's chooser names a folder; the registration
+                        // flow below treats it as if it had been typed. It runs
+                        // here, from the event loop, with no state borrowed, and
+                        // keeps window ownership (`with_modal_dialog`).
+                        match folder_picker::pick(&focus, start, || panel.focus_search()) {
+                            // Cancelled: nothing changes and the launcher stays open.
+                            folder_picker::Outcome::Cancelled => {}
+                            folder_picker::Outcome::Unusable(message) => {
+                                panel.set_banner(launcher::Banner::Error(message.into()))
+                            }
+                            folder_picker::Outcome::Chosen(text) => {
+                                if let Some(form) = &mut registration {
+                                    form.set_feedback(&match &relocating {
+                                        Some(key) => format!(
+                                            "Relocate {}: registering the chosen folder…",
+                                            launcher::folder_name(key)
+                                        ),
+                                        None => "Registering the chosen folder…".to_owned(),
+                                    });
+                                }
+                                launcher_relocating = relocating;
+                                picked_text = Some(text);
+                                close = true;
+                                form = true;
+                            }
+                        }
+                    }
                     if close {
                         let _ = panel.close();
                         if form {
                             send.send(Action::New);
+                            if let Some(text) = picked_text.take() {
+                                send.send(Action::RegisterPicked(text));
+                            }
                         } else if let Some(id) = focus.selected.get() {
                             restore_console_focus = focus.gate_reader(id);
                         }
+                    }
+                    continue;
+                }
+                Action::RegisterPicked(text) => {
+                    // The form is open (the `New` queued before this opened it).
+                    if focus.launch.get().is_some() {
+                        if let Some(form) = &mut registration {
+                            form.set_path(&text);
+                            if let Some(request) = form.register_request(&focus) {
+                                send.send(Action::ProjectForm(request));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::ConsoleNotice(text) => {
+                    console_notice = Some((text, Instant::now()));
+                    continue;
+                }
+                Action::NewConsole => {
+                    // Another console in the project of the selected console,
+                    // started the way the launcher's Open starts one (same
+                    // validation, the project's stored harness, Automatic
+                    // placement). With no such project there is nothing to
+                    // continue from, so the Projects launcher opens instead.
+                    let selected_project = focus
+                        .selected
+                        .get()
+                        .and_then(|id| panes.get(&id))
+                        .and_then(|pane| selected_project_folder(pane, &registry));
+                    let launcher::NewConsole::Open {
+                        key,
+                        project,
+                        harness,
+                        placement,
+                    } = launcher::new_console(selected_project, &launcher_records)
+                    else {
+                        send.send(Action::OpenLauncher);
+                        continue;
+                    };
+                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+                        panel.close();
+                    }
+                    // No "starting" notice on success: a strip that appears and
+                    // goes again would re-lay out the work area under the new
+                    // console and take its keyboard focus with it.
+                    if let Err(message) = begin_project_console!(key, project, harness, placement) {
+                        console_notice = Some((message, Instant::now()));
+                    }
+                    continue;
+                }
+                Action::NewTerminal => {
+                    // The user's shell in the home folder, tied to no project:
+                    // nothing is registered, nothing is written to the project
+                    // history, no plant is read.
+                    let attempt = (|| -> Result<(ConsoleId, Session), String> {
+                        if !registered_mode || registration.is_none() {
+                            return Err("Plain terminals are not available here.".to_owned());
+                        }
+                        if pending_launch.is_some()
+                            || pending_retirement.is_some()
+                            || launcher_launch.is_some()
+                            || focus.launch.get().is_some()
+                        {
+                            return Err("Another console is still starting.".to_owned());
+                        }
+                        let home = registration::harness::user_home().ok_or(
+                            "Your home folder could not be found. Set HOME and try again.",
+                        )?;
+                        let shell = registration::harness::user_shell();
+                        let target = launcher::placement_target(
+                            launcher::Placement::Automatic,
+                            focus.selected.get(),
+                        );
+                        registered_console_capacity(&layout, target)?;
+                        let size = initial_console_size(
+                            &layout,
+                            target,
+                            launch_bounds(
+                                &window,
+                                inspector.as_ref(),
+                                sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                            ),
+                            text_size,
+                        )
+                        .ok_or_else(|| launcher::infeasible_split(launcher::Placement::Automatic))?;
+                        if panes.try_reserve(1).is_err() {
+                            return Err("Unable to allocate another console".to_owned());
+                        }
+                        let lease = admission.reserve().map_err(str::to_owned)?;
+                        let mut session = Session::open_plain_terminal(&shell, &home, size, lease)
+                            .map_err(|error| {
+                                format!("Could not start {}: {error}", shell.display())
+                            })?;
+                        let Some(id) = allocate_slot(&mut layout, target) else {
+                            let _ = session.abort_registered_startup();
+                            closing.extend(
+                                session.begin_shutdown(Instant::now() + SESSION_SHUTDOWN_TIMEOUT),
+                            );
+                            return Err("Unable to allocate another console".to_owned());
+                        };
+                        Ok((id, session))
+                    })();
+                    match attempt {
+                        Ok((id, session)) => {
+                            if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+                                panel.close();
+                            }
+                            if let Some(panel) =
+                                settings_panel.as_mut().filter(|panel| panel.is_open())
+                            {
+                                panel.close();
+                            }
+                            layout_changes.mark_topology_changed();
+                            number += 1;
+                            let pane = new_pane(
+                                session,
+                                id,
+                                PaneKind::Terminal,
+                                None,
+                                format!("Console {number}"),
+                                focus.clone(),
+                                send,
+                                reader_enabled.then_some(send),
+                                review_enabled,
+                                inspector_enabled.then_some(send),
+                                document_reader,
+                                send,
+                            );
+                            panes.insert(id, pane);
+                            focus.select(id);
+                            restore_console_focus = focus.gate_reader(id);
+                            reproject = true;
+                        }
+                        Err(message) => console_notice = Some((message, Instant::now())),
                     }
                     continue;
                 }
@@ -4550,6 +4939,7 @@ pub(crate) fn run(
                 Action::TopBarMenu(x, y) => {
                     if focus.observe_window() && focus.launch.get().is_none() {
                         let availability = top_bar::MoreAvailability {
+                            new_terminal: registered_mode,
                             next_console: panes.len() > 1,
                             attention: last_attention_count,
                             arrange: arrangement_enabled.then_some(panes.len() > 1),
@@ -4985,23 +5375,10 @@ pub(crate) fn run(
                                             let edit = layout_changes
                                                 .revision_for_edit(focus.selected.get())
                                                 .map(|expected_revision| {
-                                                    registration::SavedLayout::capture(
+                                                    registration::SavedLayout::capture_with(
                                                         &layout,
                                                         focus.selected.get(),
-                                                        |id| {
-                                                            let pane = panes.get(&id)?;
-                                                            pane.project
-                                                                .and_then(|project| match project {
-                                                                    ProjectId::Registered(
-                                                                        index,
-                                                                    ) => registry
-                                                                        .get(index)?
-                                                                        .persistent_identity()
-                                                                        .ok(),
-                                                                    _ => None,
-                                                                })
-                                                                .or(pane.saved_project)
-                                                        },
+                                                        |id| saved_console(panes.get(&id), &registry),
                                                     )
                                                     .map(|saved| registration::LayoutEdit {
                                                         expected_revision,
@@ -5030,6 +5407,29 @@ pub(crate) fn run(
                                         app::awake();
                                     }
                                     Err(error) => form.set_feedback(&error.to_string()),
+                                }
+                                None
+                            }
+                            registration::FormAction::Browse => {
+                                project_forget = None;
+                                form.disarm_forget();
+                                // The chooser names a folder; registering it is the
+                                // same request Register sends for a typed path.
+                                let start = folder_picker::start_directory(
+                                    &launcher_records,
+                                    registration::harness::user_home().as_deref(),
+                                );
+                                match folder_picker::pick(&focus, start, || form.focus_path()) {
+                                    folder_picker::Outcome::Cancelled => {}
+                                    folder_picker::Outcome::Unusable(message) => {
+                                        form.set_feedback(message)
+                                    }
+                                    folder_picker::Outcome::Chosen(text) => {
+                                        form.set_path(&text);
+                                        if let Some(request) = form.register_request(&focus) {
+                                            send.send(Action::ProjectForm(request));
+                                        }
+                                    }
                                 }
                                 None
                             }
@@ -5309,7 +5709,8 @@ pub(crate) fn run(
                     let pane = new_pane(
                         session,
                         id,
-                        project,
+                        PaneKind::Project,
+                        Some(project),
                         if matches!(project, ProjectId::Registered(_)) {
                             format!("{label} · Console {number}")
                         } else {
@@ -5340,6 +5741,10 @@ pub(crate) fn run(
                 // Both were handled above and never reach this point.
                 Action::OpenLauncher
                 | Action::Launcher(_)
+                | Action::NewConsole
+                | Action::NewTerminal
+                | Action::ConsoleNotice(_)
+                | Action::RegisterPicked(_)
                 | Action::OpenSettings
                 | Action::Settings(_) => {}
                 Action::CloseConsole(id) => {
@@ -5394,6 +5799,58 @@ pub(crate) fn run(
                     }) else {
                         continue;
                     };
+                    if pane.kind == PaneKind::Terminal {
+                        // A plain terminal restarts in place: a new shell in the
+                        // home folder. There is no project, so no form.
+                        let attempt = (|| -> Result<Session, String> {
+                            let home = registration::harness::user_home().ok_or(
+                                "Your home folder could not be found. Set HOME and try again.",
+                            )?;
+                            let shell = registration::harness::user_shell();
+                            let size = initial_console_size(
+                                &layout,
+                                LaunchTarget::Existing(id),
+                                launch_bounds(
+                                    &window,
+                                    inspector.as_ref(),
+                                    sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                                ),
+                                text_size,
+                            )
+                            .ok_or("Console layout changed before startup. Try again.")?;
+                            let lease = admission.reserve().map_err(str::to_owned)?;
+                            Session::open_plain_terminal(&shell, &home, size, lease)
+                                .map_err(|error| format!("Could not start {}: {error}", shell.display()))
+                        })();
+                        match attempt {
+                            Ok(session) => {
+                                focus.paste.discard_session(id);
+                                let previous = panes.remove(&id).expect("terminal pane");
+                                let title = previous.title.clone();
+                                previous.remove_frame();
+                                let pane = new_pane(
+                                    session,
+                                    id,
+                                    PaneKind::Terminal,
+                                    None,
+                                    title,
+                                    focus.clone(),
+                                    send,
+                                    reader_enabled.then_some(send),
+                                    review_enabled,
+                                    inspector_enabled.then_some(send),
+                                    document_reader,
+                                    send,
+                                );
+                                panes.insert(id, pane);
+                                focus.select(id);
+                                restore_console_focus = focus.gate_reader(id);
+                                reproject = true;
+                            }
+                            Err(message) => console_notice = Some((message, Instant::now())),
+                        }
+                        continue;
+                    }
                     let Some(ProjectId::Registered(project)) = pane.project else {
                         continue;
                     };
@@ -5739,7 +6196,8 @@ pub(crate) fn run(
                                 let pane = new_pane(
                                     session,
                                     id,
-                                    ProjectId::Registered(pending.project),
+                                    PaneKind::Project,
+                                    Some(ProjectId::Registered(pending.project)),
                                     title,
                                     focus.clone(),
                                     send,
@@ -5774,6 +6232,7 @@ pub(crate) fn run(
             if let Some((key, harness)) = launcher_launch.take() {
                 match result {
                     Ok(()) => {
+                        console_notice = None;
                         let record = launcher::update_record(&mut launcher_records, &key, |record| {
                             record.harness = Some(harness);
                             record.last_opened = Some(unix_now());
@@ -5791,14 +6250,23 @@ pub(crate) fn run(
                     }
                     Err(message) => {
                         focus.launch.set(None);
-                        if let Some(panel) = &mut launcher {
-                            panel.set_banner(launcher::Banner::Error(message));
+                        console_notice = None;
+                        // The panel is closed when the launch came from the top
+                        // bar's New console: the strip carries the reason then.
+                        match launcher.as_mut().filter(|panel| panel.is_open()) {
+                            Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
+                            None => console_notice = Some((message, Instant::now())),
                         }
                     }
                 }
             }
         }
 
+        *focus.plain_terminals.borrow_mut() = panes
+            .iter()
+            .filter(|(_, pane)| pane.kind == PaneKind::Terminal)
+            .map(|(id, _)| *id)
+            .collect();
         for pane in panes.values_mut() {
             let location = match pane.project {
                 Some(ProjectId::Registered(id)) => {
@@ -6134,6 +6602,11 @@ pub(crate) fn run(
                 (!choosing && !reviewing).then_some(context).flatten(),
             );
         }
+        let selected_is_terminal = focus
+            .selected
+            .get()
+            .and_then(|id| panes.get(&id))
+            .is_some_and(|pane| pane.kind == PaneKind::Terminal);
         if let Some(sidebar) = &mut sidebar {
             let window_width = window.w();
             let view = inspector
@@ -6154,6 +6627,7 @@ pub(crate) fn run(
                     state.browser_open = view.browser_open;
                 }
                 state.enabled = view.as_ref().is_some_and(|view| view.project.is_some()) && !reviewing;
+                state.no_project = selected_is_terminal;
             });
             let desired = sidebar.width();
             if sidebar.widget.w() != desired {
@@ -6495,6 +6969,9 @@ pub(crate) fn run(
             .get()
             .and_then(|id| panes.get(&id))
             .map(|pane| {
+                if pane.kind == PaneKind::Terminal {
+                    return ("Terminal".to_owned(), None);
+                }
                 let Some(project) = pane.project else {
                     return ("Original project folder unavailable".into(), None);
                 };
@@ -6537,6 +7014,7 @@ pub(crate) fn run(
                 .has_quarantined_slot()
                 .then_some(crate::terminal_admission::QUARANTINE_NOTICE)
                 .or(appearance_notice)
+                .or(console_notice.as_ref().map(|(text, _)| text.as_str()))
                 .or(notice)
                 .or(layout_notice)
                 .or(cleanup_notice),
@@ -6577,13 +7055,7 @@ pub(crate) fn run(
         {
             // Top bar and status bar follow the state computed above. They are
             // updated here, once per event-loop turn, and redraw only on change.
-            let mut plants: Vec<ProjectId> = Vec::new();
-            for project in panes.values().filter_map(|pane| pane.project) {
-                if !plants.contains(&project) {
-                    plants.push(project);
-                }
-            }
-            let consoles = panes.len();
+            let (plants, consoles) = console_counts(panes.values());
             let left_open = sidebar.as_ref().map_or(
                 inspector_placement != inspector::Placement::Hidden,
                 |sidebar| !sidebar.state.borrow().collapsed,
@@ -6615,7 +7087,7 @@ pub(crate) fn run(
             top_bar.set(|state| {
                 state.settings_open = settings_open;
                 state.settings_enabled = has_settings;
-                state.plants = plants.len();
+                state.plants = plants;
                 state.consoles = consoles;
                 state.projects_open = projects_open;
                 state.left_open = left_open;
@@ -6625,7 +7097,9 @@ pub(crate) fn run(
                 state.right_enabled = reader.is_some();
                 state.theme_enabled = registered_mode;
                 state.attention = last_attention_count;
+                state.terminal_enabled = registered_mode;
                 state.more_enabled = top_bar::MoreAvailability {
+                    new_terminal: registered_mode,
                     next_console: consoles > 1,
                     attention: last_attention_count,
                     arrange: arrangement_enabled.then_some(consoles > 1),
@@ -7063,7 +7537,9 @@ pub(crate) fn run(
         let start_label =
             starting_pane.and_then(|pane| pane.start_label(registered_mode || retry_fixture));
         let show_start = show_lifecycle && start_label.is_some();
-        let allow_start = show_start && starting_pane.is_some_and(|pane| pane.project.is_some());
+        let allow_start = show_start
+            && starting_pane
+                .is_some_and(|pane| pane.project.is_some() || pane.kind == PaneKind::Terminal);
         let show_review = review_enabled
             && show_lifecycle
             && focus
@@ -7158,17 +7634,8 @@ pub(crate) fn run(
         .then(|| layout_changes.revision_for_edit(focus.selected.get()))
         .flatten();
     let layout_edit = if let Some(expected_revision) = revision {
-        match registration::SavedLayout::capture(&layout, focus.selected.get(), |id| {
-            let pane = panes.get(&id)?;
-            if let Some(ProjectId::Registered(index)) = pane.project {
-                registry
-                    .get(index)?
-                    .persistent_identity()
-                    .ok()
-                    .or(pane.saved_project)
-            } else {
-                pane.saved_project
-            }
+        match registration::SavedLayout::capture_with(&layout, focus.selected.get(), |id| {
+            saved_console(panes.get(&id), &registry)
         }) {
             Ok(saved) => Some(registration::LayoutEdit {
                 expected_revision,
@@ -7357,6 +7824,239 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
 
+    // --- Plain terminals: the "no project" association -----------------------
+
+    fn two_console_ids() -> (ConsoleId, ConsoleId) {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        (first, second)
+    }
+
+    fn stopped(id: ConsoleId, project: Option<ProjectId>, kind: PaneKind) -> Pane {
+        let (send, _receive) = app::channel::<Action>();
+        let mut pane = stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send);
+        pane.kind = kind;
+        pane
+    }
+
+    #[test]
+    fn a_plain_terminal_has_no_project_and_says_so() {
+        let (id, _) = two_console_ids();
+        let mut terminal = stopped(id, None, PaneKind::Terminal);
+        assert_eq!(terminal.project, None);
+        // A placeholder restored from the layout reads as a terminal to start,
+        // not as a project whose folder went missing.
+        assert_eq!(terminal.status(), "Stopped · Start console to open a terminal");
+        assert_eq!(terminal.start_label(true), Some("Start console"));
+        terminal.sync_project_label(None);
+        assert_eq!(terminal.project_label.borrow().name, "Terminal");
+        // A console of a project whose folder could not be verified is another thing.
+        let mut lost = stopped(id, None, PaneKind::Project);
+        assert_eq!(lost.status(), "Stopped · Original project folder unavailable");
+        lost.sync_project_label(None);
+        assert_eq!(lost.project_label.borrow().name, "Project unavailable");
+    }
+
+    #[test]
+    fn the_counter_counts_a_plain_terminal_as_a_console_but_not_a_plant() {
+        let (first, second) = two_console_ids();
+        let mut layout = Layout::default();
+        let third = {
+            let id = layout.open_first().unwrap();
+            layout.split(id, Axis::Horizontal).unwrap().0
+        };
+        let terminal = stopped(first, None, PaneKind::Terminal);
+        let project = stopped(second, Some(ProjectId::Registered(0)), PaneKind::Project);
+        let same_project = stopped(third, Some(ProjectId::Registered(0)), PaneKind::Project);
+        assert_eq!(console_counts([&terminal].into_iter()), (0, 1));
+        assert_eq!(console_counts([&terminal, &project].into_iter()), (1, 2));
+        assert_eq!(
+            console_counts([&terminal, &project, &same_project].into_iter()),
+            (1, 3)
+        );
+        assert_eq!(console_counts(std::iter::empty()), (0, 0));
+        assert_eq!(top_bar::counter_text(0, 1), "0 plants · 1 console");
+    }
+
+    #[test]
+    fn a_plain_terminal_resolves_no_references_and_searches_no_plant() {
+        let (id, other) = two_console_ids();
+        let focus = Focus::default();
+        let mut panes = HashMap::new();
+        panes.insert(id, stopped(id, None, PaneKind::Terminal));
+        panes.insert(other, stopped(other, Some(ProjectId::Registered(0)), PaneKind::Project));
+        focus.select(id);
+        // The reader and the inspector are bound to a plant through this context;
+        // a plain terminal has none, so nothing is looked up for it.
+        assert!(focus.reader_context(&panes).is_none());
+        focus.select(other);
+        assert!(focus.reader_context(&panes).is_some());
+        // A click on a reference in it says why nothing opens.
+        *focus.plain_terminals.borrow_mut() = vec![id];
+        assert!(focus.is_plain_terminal(id) && !focus.is_plain_terminal(other));
+        assert_eq!(
+            NO_PROJECT_REFERENCES,
+            "This terminal is not in a project, so ADR/SPEC references cannot be resolved"
+        );
+        assert_eq!(sidebar::NO_PROJECT_CAPTION, "This terminal is not in a project");
+    }
+
+    #[test]
+    fn only_a_project_console_continues_a_project() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let mut registry = registration::Registry::default();
+        let (index, _) = registry
+            .register(scratch.working_directory(false).unwrap(), |_, _| Ok(()))
+            .unwrap();
+        let (first, second) = two_console_ids();
+        let project = stopped(first, Some(ProjectId::Registered(index)), PaneKind::Project);
+        let terminal = stopped(second, None, PaneKind::Terminal);
+        let folder = selected_project_folder(&project, &registry).expect("a registered project");
+        assert_eq!(folder.0, index);
+        assert_eq!(selected_project_folder(&terminal, &registry), None);
+        // A console of a project that is no longer registered has none either.
+        let gone = stopped(first, Some(ProjectId::Registered(index + 5)), PaneKind::Project);
+        assert_eq!(selected_project_folder(&gone, &registry), None);
+    }
+
+    #[test]
+    fn the_launcher_counts_do_not_include_a_plain_terminal() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let mut registry = registration::Registry::default();
+        let (index, _) = registry
+            .register(scratch.working_directory(false).unwrap(), |_, _| Ok(()))
+            .unwrap();
+        let (first, second) = two_console_ids();
+        let mut panes = HashMap::new();
+        panes.insert(first, stopped(first, Some(ProjectId::Registered(index)), PaneKind::Project));
+        panes.insert(second, stopped(second, None, PaneKind::Terminal));
+        let rows = launcher_rows(&registry, &[], &panes);
+        assert_eq!(rows.len(), 1, "a plain terminal adds no row");
+        // Stopped placeholders have no running program, so neither counts.
+        assert_eq!(rows[0].active, 0);
+    }
+
+    #[test]
+    fn a_plain_terminal_is_saved_as_a_terminal_and_a_project_console_as_before() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let mut registry = registration::Registry::default();
+        let (index, _) = registry
+            .register(scratch.working_directory(false).unwrap(), |_, _| Ok(()))
+            .unwrap();
+        let identity = registry.get(index).unwrap().persistent_identity().unwrap();
+        let (first, second) = two_console_ids();
+        let project = stopped(first, Some(ProjectId::Registered(index)), PaneKind::Project);
+        let mut unverified = stopped(second, None, PaneKind::Project);
+        unverified.saved_project = Some((1, 2, 3, 4));
+        let terminal = stopped(second, None, PaneKind::Terminal);
+        assert_eq!(
+            saved_console(Some(&project), &registry),
+            registration::SavedConsole::Project(Some(identity))
+        );
+        assert_eq!(
+            saved_console(Some(&unverified), &registry),
+            registration::SavedConsole::Project(Some((1, 2, 3, 4)))
+        );
+        assert_eq!(
+            saved_console(Some(&terminal), &registry),
+            registration::SavedConsole::Terminal
+        );
+        assert_eq!(
+            saved_console(None, &registry),
+            registration::SavedConsole::Project(None)
+        );
+        // Through the layout: a terminal restores as a terminal, with no identity.
+        let mut layout = Layout::default();
+        let root = layout.open_first().unwrap();
+        let (leaf, _) = layout.split(root, Axis::Vertical).unwrap();
+        let saved = registration::SavedLayout::capture_with(&layout, Some(leaf), |id| {
+            if id == leaf {
+                registration::SavedConsole::Terminal
+            } else {
+                registration::SavedConsole::Project(Some(identity))
+            }
+        })
+        .unwrap();
+        let restored = saved.restore().unwrap();
+        assert_eq!(restored.terminals.len(), 1);
+        assert_eq!(restored.selected, restored.terminals.first().copied());
+    }
+
+    // --- The folder chooser ---------------------------------------------------
+
+    #[test]
+    fn a_picked_folder_registers_like_a_typed_one_and_cancel_does_nothing() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let folder = scratch.working_directory(false).unwrap().to_path_buf();
+        let focus = Focus::default();
+        let mut registry = registration::Registry::default();
+
+        // Picked: the chooser's folder is handed on as the text the form takes.
+        fn picked(_: &Path) -> Option<PathBuf> {
+            PICKED.with(|picked| picked.borrow().clone())
+        }
+        thread_local! {
+            static PICKED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        }
+        folder_picker::set_chooser(Some(picked));
+        PICKED.with(|slot| *slot.borrow_mut() = Some(folder.clone()));
+        let mut restored = false;
+        let outcome = folder_picker::pick(&focus, Some(PathBuf::from("/")), || restored = true);
+        assert!(restored, "the keyboard is given back after the chooser closes");
+        let text = match outcome {
+            folder_picker::Outcome::Chosen(text) => text,
+            other => panic!("expected a chosen folder, got {other:?}"),
+        };
+        assert_eq!(text, folder.to_str().unwrap());
+        // The existing registration flow takes it from there.
+        let (index, outcome) = registry.register(Path::new(&text), |_, _| Ok(())).unwrap();
+        assert_eq!(outcome, registration::Registration::New);
+        assert!(registry.get(index).is_some());
+
+        // Cancelled: nothing is chosen, nothing is registered.
+        PICKED.with(|slot| *slot.borrow_mut() = None);
+        let mut restored = false;
+        let outcome = folder_picker::pick(&focus, None, || restored = true);
+        assert_eq!(outcome, folder_picker::Outcome::Cancelled);
+        assert!(restored);
+        assert_eq!(registry.iter().count(), 1);
+
+        // A folder that cannot be registered shows the existing error, unchanged.
+        PICKED.with(|slot| *slot.borrow_mut() = Some(folder.join("does-not-exist")));
+        let outcome = folder_picker::pick(&focus, None, || {});
+        let text = match outcome {
+            folder_picker::Outcome::Chosen(text) => text,
+            other => panic!("expected a chosen folder, got {other:?}"),
+        };
+        let typed = registry.register(Path::new(&text), |_, _| Ok(()));
+        let typed_error = typed.expect_err("a missing folder is refused").to_string();
+        let direct = registry
+            .register(&folder.join("does-not-exist"), |_, _| Ok(()))
+            .expect_err("the same path typed is refused")
+            .to_string();
+        assert_eq!(typed_error, direct);
+        assert_eq!(registry.iter().count(), 1);
+        folder_picker::set_chooser(None);
+    }
+
+    #[test]
+    fn a_picked_folder_becomes_the_same_form_request_as_a_typed_one() {
+        let (send, _receive) = app::channel::<Action>();
+        let focus = Rc::new(Focus::default());
+        let mut form = registration::Form::new(send, focus.clone());
+        form.set_path("/home/someone/project");
+        let request = form.register_request(&focus).expect("window is active");
+        assert!(matches!(
+            request.action,
+            registration::FormAction::Register(ref path) if path == "/home/someone/project"
+        ));
+        assert!(form.is_current(&request, &focus));
+        // A later edit makes an older request stale, as for typing.
+        form.set_path("/elsewhere");
+        assert!(!form.is_current(&request, &focus));
+    }
+
     /// The "hide the document inspector when a terminal is clicked" path only
     /// records that a click happened. Recording it must never move the
     /// selection, the ownership epoch (which is what cancels a launch in
@@ -7506,6 +8206,187 @@ mod tests {
         assert!(!focus.observe_window());
         assert_ne!(focus.ownership.epoch(), owner_epoch);
         window.hide();
+    }
+
+    /// The folder chooser is modal and takes the system's keyboard focus. Opening
+    /// it must not read as the window going inactive (which advances the
+    /// ownership epoch and cancels a launch in flight), and afterwards the
+    /// keyboard returns to the field it came from.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
+    fn the_folder_chooser_keeps_ownership_cancels_nothing_and_returns_the_keyboard() {
+        // FLTK is not safe to initialise from several display tests in one
+        // process, so the real work runs in a child copy of this executable.
+        const CHILD: &str = "CYPRESS_PICKER_FOCUS_CHILD";
+        const NAME: &str = "dynamic_panes::tests::the_folder_chooser_keeps_ownership_cancels_nothing_and_returns_the_keyboard";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--ignored", "--exact", NAME, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("run the picker focus child");
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "picker focus child failed:\n{log}");
+            assert!(log.contains("picker-focus-ok"), "child did not finish:\n{log}");
+            return;
+        }
+        thread_local! {
+            static CONTEXT: RefCell<Option<(Rc<Focus>, fltk::button::Button, u64)>> =
+                const { RefCell::new(None) };
+        }
+        // The chooser as the system runs it: keyboard focus leaves the window for
+        // the dialog, the application's loop keeps running, and the window gets
+        // the focus back a moment after the dialog closes.
+        fn system_chooser(_: &Path) -> Option<PathBuf> {
+            let returned = toolkit_focus::raw();
+            toolkit_focus::set_raw(0);
+            CONTEXT.with(|context| {
+                let (focus, dialog_button, epoch) = context.borrow().clone().expect("context");
+                let mut dialog_button = dialog_button;
+                // The dialog took the keyboard from the field.
+                let _ = dialog_button.take_focus();
+                for _ in 0..5 {
+                    let _ = app::wait_for(0.01);
+                    assert!(focus.observe_window(), "the dialog is not the user leaving");
+                    assert_eq!(focus.ownership.epoch(), epoch);
+                }
+            });
+            // FLTK learns of the return late, as X11 and Wayland deliver it.
+            app::add_timeout3(0.03, move |_| toolkit_focus::set_raw(returned));
+            Some(PathBuf::from("/chosen/folder"))
+        }
+        let _app = app::App::default();
+        let mut window = Window::new(0, 0, 320, 120, "Picker focus");
+        let mut field = fltk::input::Input::new(10, 10, 200, 24, None);
+        let dialog_button = fltk::button::Button::new(10, 60, 100, 24, "Dialog");
+        window.end();
+        window.show();
+        for _ in 0..10 {
+            let _ = app::wait_for(0.02);
+        }
+        field.take_focus().expect("the field takes focus");
+        let focus = Rc::new(Focus::default());
+        focus.attach_window(&window);
+        assert!(focus.observe_window());
+        let epoch = focus.ownership.epoch();
+        // A launch in flight, which a window-inactive reading would cancel.
+        let startup = Arc::new(registration::Cancellation::default());
+        focus.pending_startup.replace(Some(Arc::downgrade(&startup)));
+
+        // Control: without the wrapper the same focus movement does cancel it, so
+        // the test would notice a regression.
+        {
+            let control = Focus::default();
+            control.attach_window(&window);
+            control
+                .pending_startup
+                .replace(Some(Arc::downgrade(&startup)));
+            let real = toolkit_focus::raw();
+            toolkit_focus::set_raw(0);
+            assert!(!control.observe_window());
+            toolkit_focus::set_raw(real);
+            assert!(startup.check().is_err(), "the control must cancel");
+            let revived = Arc::new(registration::Cancellation::default());
+            focus.pending_startup.replace(Some(Arc::downgrade(&revived)));
+            CONTEXT.with(|context| {
+                *context.borrow_mut() = Some((focus.clone(), dialog_button.clone(), epoch));
+            });
+            folder_picker::set_chooser(Some(system_chooser));
+            let mut keyboard_returned = false;
+            let outcome = folder_picker::pick(&focus, Some(PathBuf::from("/")), || {
+                let _ = field.take_focus();
+                keyboard_returned = true;
+            });
+            folder_picker::set_chooser(None);
+            assert_eq!(
+                outcome,
+                folder_picker::Outcome::Chosen("/chosen/folder".into())
+            );
+            assert!(keyboard_returned);
+            assert!(focus.observe_window(), "the window is not left inactive");
+            assert!(!focus.window_inactive.get());
+            assert!(!focus.modal_dialog.get());
+            assert_eq!(focus.ownership.epoch(), epoch, "ownership did not move");
+            assert!(revived.check().is_ok(), "the launch in flight was not cancelled");
+            assert_eq!(
+                app::focus().map(|widget| widget.as_widget_ptr()),
+                Some(field.as_widget_ptr()),
+                "the keyboard is back in the field the picker came from"
+            );
+        }
+        window.hide();
+        eprintln!("picker-focus-ok");
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn a_plain_terminal_runs_a_shell_in_the_home_folder_and_is_not_a_project_console() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let home = scratch.working_directory(false).unwrap().canonicalize().unwrap();
+        let budget = crate::terminal_admission::Budget::new(4);
+        let mut session = Session::open_plain_terminal(
+            Path::new("/bin/sh"),
+            &home,
+            TerminalSize::new(120, 30),
+            budget.reserve().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(session.harness, "Shell");
+        session
+            .write(b"printf 'CYPRESS_PLAIN_CWD=%s\\n' \"$(pwd -P)\"\n")
+            .unwrap();
+        let expected = format!("CYPRESS_PLAIN_CWD={}", home.display());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session.rows().iter().any(|row| row.trim_end() == expected) {
+            assert!(Instant::now() < deadline, "the shell never reported its folder");
+            session.receive();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Alongside a live project console, it is not counted in the launcher.
+        let mut registry = registration::Registry::default();
+        let (index, _) = registry
+            .register(scratch.working_directory(true).unwrap(), |_, _| Ok(()))
+            .unwrap();
+        let (first, second) = two_console_ids();
+        let (send, _receive) = app::channel::<Action>();
+        let focus = Rc::new(Focus::default());
+        let project_session =
+            Session::open_project_shell(scratch.working_directory(true).unwrap()).unwrap();
+        let mut panes = HashMap::new();
+        for (id, session, kind, project) in [
+            (
+                first,
+                project_session,
+                PaneKind::Project,
+                Some(ProjectId::Registered(index)),
+            ),
+            (second, session, PaneKind::Terminal, None),
+        ] {
+            panes.insert(
+                id,
+                new_pane(
+                    session,
+                    id,
+                    kind,
+                    project,
+                    "Console 1".into(),
+                    focus.clone(),
+                    send,
+                    None,
+                    false,
+                    None,
+                    false,
+                    send,
+                ),
+            );
+        }
+        let rows = launcher_rows(&registry, &[], &panes);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].active, 1, "the project console counts, the terminal does not");
+        let (plants, consoles) = console_counts(panes.values());
+        assert_eq!((plants, consoles), (1, 2));
     }
 
     #[test]

@@ -330,6 +330,43 @@ pub(super) fn placement_target(placement: Placement, selected: Option<ConsoleId>
     }
 }
 
+/// What the top bar's New console does.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NewConsole {
+    /// Open another console in the selected console's project, the way the
+    /// launcher's Open does: the project's stored harness, Automatic placement.
+    Open {
+        key: PathBuf,
+        project: Option<usize>,
+        harness: HarnessKind,
+        placement: Placement,
+    },
+    /// No project to continue from: show the Projects launcher.
+    Projects,
+}
+
+/// Decide New console from the selected console's project (its registered id
+/// and folder, `None` for a plain terminal or no console) and the saved records.
+pub(super) fn new_console(
+    selected: Option<(usize, PathBuf)>,
+    records: &[LauncherRecord],
+) -> NewConsole {
+    let Some((project, key)) = selected else {
+        return NewConsole::Projects;
+    };
+    let harness = records
+        .iter()
+        .find(|record| record.path == key)
+        .and_then(|record| record.harness)
+        .unwrap_or(HarnessKind::Shell);
+    NewConsole::Open {
+        key,
+        project: Some(project),
+        harness,
+        placement: Placement::Automatic,
+    }
+}
+
 /// The wording when a requested split does not fit.
 pub(super) fn infeasible_split(placement: Placement) -> String {
     match placement {
@@ -1805,6 +1842,14 @@ impl Launcher {
         self.canvas.redraw();
     }
 
+    /// Give the keyboard back to the search field (after a modal dialog that was
+    /// opened from the panel closes and the panel stays open).
+    pub(super) fn focus_search(&mut self) {
+        if self.is_open() {
+            let _ = self.search.take_focus();
+        }
+    }
+
     /// Hide the panel. The caller gives the keyboard back to the console.
     pub(super) fn close(&mut self) {
         self.shared.state.borrow_mut().banner = Banner::None;
@@ -1825,6 +1870,36 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_console_continues_in_the_selected_project_with_its_stored_harness() {
+        let folder = PathBuf::from("/work/alpha");
+        let mut stored = record("/work/alpha");
+        stored.harness = Some(HarnessKind::ClaudeCode);
+        let other = record("/work/beta");
+        // The selected console's project and its stored harness; Automatic placement.
+        assert_eq!(
+            new_console(Some((3, folder.clone())), &[other.clone(), stored]),
+            NewConsole::Open {
+                key: folder.clone(),
+                project: Some(3),
+                harness: HarnessKind::ClaudeCode,
+                placement: Placement::Automatic,
+            }
+        );
+        // A project with no stored harness starts the shell, like a fresh row.
+        assert_eq!(
+            new_console(Some((3, folder.clone())), &[other]),
+            NewConsole::Open {
+                key: folder,
+                project: Some(3),
+                harness: HarnessKind::Shell,
+                placement: Placement::Automatic,
+            }
+        );
+        // No selected project (nothing selected, or a plain terminal): Projects.
+        assert_eq!(new_console(None, &[record("/work/alpha")]), NewConsole::Projects);
+    }
 
     fn record(path: &str) -> LauncherRecord {
         LauncherRecord::new(PathBuf::from(path))

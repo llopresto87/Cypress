@@ -35,7 +35,7 @@ pub(in crate::dynamic_panes) struct Cancellation {
 }
 
 impl Cancellation {
-    pub(super) fn check(&self) -> io::Result<()> {
+    pub(in crate::dynamic_panes) fn check(&self) -> io::Result<()> {
         if self.cancelled.load(Ordering::Acquire) {
             Err(cancelled())
         } else {

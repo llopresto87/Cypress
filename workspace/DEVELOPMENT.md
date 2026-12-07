@@ -62,6 +62,37 @@ and runs the one for the host. How each is made:
   of the three embedded seed files (see Cycle readiness and Python) changes after
   it was built.
 
+## New console, New terminal and the folder chooser
+
+The top bar has two creation buttons. New console (Ctrl+Shift+N) opens another
+console in the project of the selected console, the way the Projects launcher's
+Open does (the project's stored harness, Automatic placement); with no project
+selected it opens the Projects launcher. New terminal (Ctrl+Shift+T) opens the
+user's shell (`SHELL`, else the platform default) in the home folder and ties it
+to no project: nothing is registered, no plant is read, and the project history
+is untouched. Such a pane shows "No project" in the sidebar, counts as a console
+but not as a plant, and says so when a reference in it is clicked.
+
+A plain terminal is saved in the layout as `{"terminal": true}`. The preferences
+file moves to version 8 only once such a pane is saved; a file without one stays
+at version 7 and a version 7 file still loads. A build that predates version 8
+refuses a version 8 file rather than misreading the node.
+
+Wherever a project folder is asked for (the launcher's "Open project directory…"
+and Relocate…, and the registration form's Browse… button) the app opens
+FLTK's `NativeFileChooser` in folder mode: native on Windows and macOS; on Linux
+it loads GTK at run time when it can, then `zenity` or `kdialog`, and otherwise
+shows FLTK's own chooser. No dependency is added. The chosen folder is registered
+by the same code that registers a typed path. While the chooser is up the window
+is not read as inactive, so a launch in flight is not cancelled, and the keyboard
+goes back to where it came from. It starts at the parent of the project opened
+most recently, else the home folder.
+
+Debug builds (not release builds) read `CYPRESS_WORKSPACE_TEST_PICK_FOLDER`: when
+set, the chooser returns that folder without opening a window (an empty value is a
+cancel). It exists to drive the application on a display with no desktop portal.
+The native chooser itself has been exercised on no real desktop yet.
+
 ## Third-party notices for the committed binaries
 
 `workspace/scripts/notices.py` writes `bin/<os>-<cpu>/NOTICES.md` for each

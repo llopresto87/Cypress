@@ -516,6 +516,9 @@ pub(super) struct State {
     /// The project of the plant shown, for New console.
     pub(super) project: Option<ProjectId>,
     pub(super) plant: Option<Plant>,
+    /// The selected console is a plain terminal: it belongs to no project, so
+    /// the card says so and the destinations stay unavailable.
+    pub(super) no_project: bool,
     /// The destination of the inspected section.
     pub(super) active: Destination,
     /// The collection browser is open next to the sidebar.
@@ -546,6 +549,7 @@ impl Default for State {
             window_width: 1440,
             project: None,
             plant: None,
+            no_project: false,
             active: Destination::Overview,
             browser_open: false,
             enabled: false,
@@ -1114,7 +1118,11 @@ fn paint(widget: &Widget, state: &State) {
         spaced_label("ACTIVE PLANT", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
     }
     if let Some(card) = layout.card {
-        paint_card(x0, y0, card, &state.plant, layout.rail);
+        if state.no_project {
+            paint_no_project_card(x0, y0, card, layout.rail);
+        } else {
+            paint_card(x0, y0, card, &state.plant, layout.rail);
+        }
     }
     if let Some(label) = layout.group_label {
         spaced_label("ENGINEERING", x0 + label.x, y0 + label.y, label.h, colour(t.muted));
@@ -1248,6 +1256,43 @@ fn paint_settings(x0: i32, y0: i32, rect: Rect, state: &State, rail: bool) {
         );
     }
 }
+
+/// The card of a plain terminal: a neutral outline, "No project" and why.
+fn paint_no_project_card(x0: i32, y0: i32, card: Rect, rail: bool) {
+    let t = tokens();
+    let (x, y) = (x0 + card.x, y0 + card.y);
+    draw::set_draw_color(colour(t.border));
+    draw::draw_rounded_rect(x, y, card.w, card.h, 6);
+    if rail {
+        draw::set_draw_color(colour(t.faint));
+        draw::set_font(theme::fonts::chrome_bold_font(), 18);
+        draw::draw_text2("\u{2013}", x, y, card.w, card.h, Align::Center);
+        return;
+    }
+    draw::set_draw_color(colour(t.muted));
+    draw::set_font(theme::fonts::chrome_bold_font(), 16);
+    draw::draw_text2(
+        "No project",
+        x + 14,
+        y + 8,
+        card.w - 24,
+        22,
+        Align::Left | Align::Inside,
+    );
+    draw::set_font(theme::fonts::chrome_font(), 12);
+    draw::set_draw_color(colour(t.faint));
+    draw::draw_text2(
+        NO_PROJECT_CAPTION,
+        x + 14,
+        y + 34,
+        card.w - 20,
+        20,
+        Align::Left | Align::Inside | Align::Clip,
+    );
+}
+
+/// The card's caption for a plain terminal.
+pub(super) const NO_PROJECT_CAPTION: &str = "This terminal is not in a project";
 
 pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, rail: bool) {
     let t = tokens();

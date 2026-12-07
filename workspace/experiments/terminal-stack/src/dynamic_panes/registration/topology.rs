@@ -14,6 +14,18 @@ const RATIO_UNITS: f64 = 10_000.0;
 enum SavedNode {
     Split(Axis, u16),
     Console(Option<SavedIdentity>),
+    /// A plain terminal: a console that belongs to no project. It carries no
+    /// identity and no path; restoring it makes a stopped placeholder.
+    Terminal,
+}
+
+/// What a console contributes to the saved layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::dynamic_panes) enum SavedConsole {
+    /// A project console, with the project's identity when it is known.
+    Project(Option<SavedIdentity>),
+    /// A plain terminal (no project).
+    Terminal,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +37,8 @@ pub(in crate::dynamic_panes) struct SavedLayout {
 pub(in crate::dynamic_panes) struct RestoredLayout {
     pub layout: Layout,
     pub consoles: Vec<(ConsoleId, Option<SavedIdentity>)>,
+    /// The consoles that were plain terminals; their identity above is `None`.
+    pub terminals: Vec<ConsoleId>,
     pub selected: Option<ConsoleId>,
 }
 
@@ -125,6 +139,7 @@ impl LayoutRevision {
             .iter()
             .map(|node| match node {
                 SavedNode::Console(identity) => json!({ "project": identity }),
+                SavedNode::Terminal => json!({ "terminal": true }),
                 SavedNode::Split(axis, ratio) => json!({
                     "split": match axis {
                         Axis::Horizontal => "horizontal",
@@ -191,10 +206,24 @@ impl SavedLayout {
         self.nodes.contains(&SavedNode::Console(Some(identity)))
     }
 
+    /// Whether any saved console is a plain terminal. Only such a layout needs
+    /// a file version that an older build refuses to read.
+    pub(super) fn has_terminal(&self) -> bool {
+        self.nodes.contains(&SavedNode::Terminal)
+    }
+
     pub(in crate::dynamic_panes) fn capture(
         layout: &Layout,
         selected: Option<ConsoleId>,
         mut project: impl FnMut(ConsoleId) -> Option<SavedIdentity>,
+    ) -> io::Result<Self> {
+        Self::capture_with(layout, selected, |id| SavedConsole::Project(project(id)))
+    }
+
+    pub(in crate::dynamic_panes) fn capture_with(
+        layout: &Layout,
+        selected: Option<ConsoleId>,
+        mut console: impl FnMut(ConsoleId) -> SavedConsole,
     ) -> io::Result<Self> {
         let mut saved = Self::default();
         let mut leaf = 0;
@@ -209,7 +238,10 @@ impl SavedLayout {
                         saved.selected = Some(leaf);
                     }
                     leaf += 1;
-                    saved.nodes.push(SavedNode::Console(project(id)));
+                    saved.nodes.push(match console(id) {
+                        SavedConsole::Project(identity) => SavedNode::Console(identity),
+                        SavedConsole::Terminal => SavedNode::Terminal,
+                    });
                 }
                 NodeId::Split(id) => {
                     let branch = layout.branch(id).ok_or_else(invalid)?;
@@ -229,6 +261,7 @@ impl SavedLayout {
     pub(in crate::dynamic_panes) fn restore(&self) -> io::Result<RestoredLayout> {
         let mut layout = Layout::default();
         let mut consoles = Vec::new();
+        let mut terminals = Vec::new();
         let mut pending = Vec::new();
         if !self.nodes.is_empty() {
             pending.push(layout.open_first().ok_or_else(invalid)?);
@@ -237,6 +270,10 @@ impl SavedLayout {
             let id = pending.pop().ok_or_else(invalid)?;
             match *node {
                 SavedNode::Console(identity) => consoles.push((id, identity)),
+                SavedNode::Terminal => {
+                    consoles.push((id, None));
+                    terminals.push(id);
+                }
                 SavedNode::Split(axis, ratio) => {
                     let (second, divider) = layout.split(id, axis).ok_or_else(invalid)?;
                     if !layout.resize(divider, f64::from(ratio) / RATIO_UNITS) {
@@ -257,6 +294,7 @@ impl SavedLayout {
         Ok(RestoredLayout {
             layout,
             consoles,
+            terminals,
             selected,
         })
     }
@@ -264,6 +302,13 @@ impl SavedLayout {
 
 fn decode_node(value: &Value) -> io::Result<SavedNode> {
     let record = value.as_object().ok_or_else(invalid)?;
+    if let Some(terminal) = record.get("terminal").filter(|_| record.len() == 1) {
+        return if terminal == &Value::Bool(true) {
+            Ok(SavedNode::Terminal)
+        } else {
+            Err(invalid())
+        };
+    }
     if let Some(project) = record.get("project").filter(|_| record.len() == 1) {
         let identity = if project.is_null() {
             None
@@ -333,6 +378,77 @@ mod tests {
         })
         .unwrap();
         assert_eq!(captured, saved);
+    }
+
+    #[test]
+    fn a_plain_terminal_round_trips_as_a_console_without_identity() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let identity = (3, 42, 100, 11);
+        let saved = SavedLayout::capture_with(&layout, Some(second), |id| {
+            if id == second {
+                SavedConsole::Terminal
+            } else {
+                SavedConsole::Project(Some(identity))
+            }
+        })
+        .unwrap();
+        assert!(saved.has_terminal());
+        let encoded = LayoutRevision {
+            revision: 2,
+            saved: saved.clone(),
+        }
+        .encode();
+        assert_eq!(encoded["nodes"][2], json!({"terminal": true}));
+        let restored = LayoutRevision::decode(&encoded).unwrap().saved.restore().unwrap();
+        assert_eq!(restored.terminals, [restored.consoles[1].0]);
+        assert_eq!(restored.consoles[0].1, Some(identity));
+        assert_eq!(restored.consoles[1].1, None);
+        assert_eq!(restored.selected, Some(restored.consoles[1].0));
+    }
+
+    #[test]
+    fn plain_terminals_share_the_sixty_four_pane_limit() {
+        let mut many = Layout::default();
+        let mut last = many.open_first().unwrap();
+        for _ in 1..MAX_SAVED_CONSOLES {
+            last = many.split(last, Axis::Vertical).unwrap().0;
+        }
+        assert_eq!(many.consoles().len(), MAX_SAVED_CONSOLES);
+        assert!(SavedLayout::capture_with(&many, None, |_| SavedConsole::Terminal).is_ok());
+        many.split(last, Axis::Vertical).unwrap();
+        assert!(SavedLayout::capture_with(&many, None, |_| SavedConsole::Terminal).is_err());
+    }
+
+    #[test]
+    fn a_layout_written_by_the_previous_build_has_no_terminal() {
+        // The shape the previous build wrote: project nodes only.
+        let previous = json!({
+            "revision": 4,
+            "nodes": [
+                {"split": "vertical", "ratio": 5000},
+                {"project": [3, 42, 100, 11]},
+                {"project": null},
+            ],
+            "selected": 1,
+        });
+        let loaded = LayoutRevision::decode(&previous).unwrap();
+        assert!(!loaded.saved.has_terminal());
+        let restored = loaded.saved.restore().unwrap();
+        assert!(restored.terminals.is_empty());
+        assert_eq!(restored.consoles.len(), 2);
+        // A terminal node is exactly `{"terminal": true}`; anything else is damage.
+        for bad in [
+            json!({"terminal": false}),
+            json!({"terminal": 1}),
+            json!({"terminal": true, "x": 1}),
+        ] {
+            assert!(LayoutRevision::decode(&json!({
+                "revision": 0, "nodes": [bad], "selected": null
+            }))
+            .is_err());
+        }
     }
 
     #[test]

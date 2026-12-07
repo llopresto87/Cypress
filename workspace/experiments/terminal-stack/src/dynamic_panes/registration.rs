@@ -21,7 +21,7 @@ pub(super) use reader_prefs::ReaderPrefs;
 pub(crate) use registry::{exec_registered, EXEC_ARG};
 pub(super) use registry::{Registration, Registry, SavedIdentity};
 pub(super) use topology::{
-    LayoutChanges, LayoutEdit, LayoutRevision, SavedLayout, MAX_SAVED_CONSOLES,
+    LayoutChanges, LayoutEdit, LayoutRevision, SavedConsole, SavedLayout, MAX_SAVED_CONSOLES,
 };
 
 use super::{theme, Action, Focus};
@@ -48,7 +48,7 @@ use std::{
 pub(super) const HEIGHT: i32 = 196;
 const AX_BASE: u64 = 1 << 60;
 const AX_END: u64 = 1 << 61;
-const AX_SLOTS: u64 = 10;
+const AX_SLOTS: u64 = 11;
 
 thread_local! {
     static ARGUMENT_DROP_GUARD: RefCell<Option<(Input, ArgumentRejection)>> = const { RefCell::new(None) };
@@ -170,6 +170,9 @@ fn escape(widget: &mut impl WidgetBase, send: app::Sender<Action>, focus: &Rc<Fo
 #[derive(Clone)]
 pub(super) enum FormAction {
     Register(String),
+    /// "Browse…": choose the project folder in the system's chooser. The
+    /// folder it names is then registered exactly as if it had been typed.
+    Browse,
     ForgetUnavailable,
     ForgetSelected {
         project: usize,
@@ -185,6 +188,7 @@ pub(super) enum FormAction {
 pub(super) struct Form {
     pub(super) panel: Flex,
     path: Input,
+    browse: Button,
     add: Button,
     projects: Choice,
     executable: Input,
@@ -234,6 +238,9 @@ impl Form {
         let mut path = Input::default();
         palette.style_input(&mut path);
         path.set_tooltip("Absolute path to the project folder");
+        let mut browse = Button::default().with_label("Browse\u{2026}");
+        browse.set_tooltip("Choose the project folder in a folder chooser instead of typing its path");
+        registration.fixed(&browse, 90);
         let mut add = Button::default().with_label("Register folder");
         registration.fixed(&add, 126);
         registration.end();
@@ -297,7 +304,13 @@ impl Form {
         controls.fixed(&forget_project, 126);
         controls.end();
 
-        for button in [&mut add, &mut cancel, &mut forget, &mut forget_project] {
+        for button in [
+            &mut browse,
+            &mut add,
+            &mut cancel,
+            &mut forget,
+            &mut forget_project,
+        ] {
             palette.style_button(button);
         }
         palette.style_primary_button(&mut launch);
@@ -339,6 +352,7 @@ impl Form {
         panel.hide();
 
         escape(&mut add, send, &focus);
+        escape(&mut browse, send, &focus);
         escape(&mut projects, send, &focus);
         escape(&mut cwd, send, &focus);
         escape(&mut executable, send, &focus);
@@ -397,6 +411,17 @@ impl Form {
         };
         let register_by_key = register.clone();
         add.set_callback(move |_| register());
+        // Browse only asks: the chooser opens from the event loop, after this
+        // callback has returned, so no state is held while it is up.
+        let browse_generation = generation.clone();
+        let browse_focus = focus.clone();
+        browse.set_callback(move |_| {
+            if let Some(request) =
+                Request::new(browse_generation.get(), &browse_focus, FormAction::Browse)
+            {
+                send.send(Action::ProjectForm(request));
+            }
+        });
         let path_focus = focus.clone();
         path.handle(move |_, event| {
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
@@ -493,6 +518,7 @@ impl Form {
         Self {
             panel,
             path,
+            browse,
             add,
             projects,
             executable,
@@ -532,6 +558,7 @@ impl Form {
                 "Fixture project registered."
             }
             FormAction::Register(_) => "Enter an absolute project folder path.",
+            FormAction::Browse => "The folder chooser is not part of this fixture.",
             FormAction::Launch {
                 project,
                 executable,
@@ -695,6 +722,27 @@ impl Form {
         self.invalidate();
     }
 
+    /// Put a folder the chooser returned in the path field, as if it were typed.
+    pub(super) fn set_path(&mut self, path: &str) {
+        self.path.set_value(path);
+        self.invalidate();
+    }
+
+    /// The request that registers whatever is in the path field, as the
+    /// Register button and the Enter key send it.
+    pub(super) fn register_request(&self, focus: &Focus) -> Option<Request> {
+        Request::new(
+            self.generation.get(),
+            focus,
+            FormAction::Register(self.path.value()),
+        )
+    }
+
+    /// Give the keyboard back to the path field (after the chooser closes).
+    pub(super) fn focus_path(&mut self) {
+        let _ = self.path.take_focus();
+    }
+
     pub(super) fn selected_project(&self) -> Option<usize> {
         menu_selection(&self.menu_rows.borrow(), self.projects.value()).map(|(id, _)| *id)
     }
@@ -718,12 +766,14 @@ impl Form {
     fn set_edit_controls(&mut self) {
         if self.busy || self.pinned {
             self.path.deactivate();
+            self.browse.deactivate();
             self.add.deactivate();
             self.projects.deactivate();
             self.forget.deactivate();
             self.forget_project.deactivate();
         } else {
             self.path.activate();
+            self.browse.activate();
             self.add.activate();
             self.projects.activate();
             self.forget.activate();
@@ -828,6 +878,7 @@ impl Form {
         }
         for (index, button) in [
             (1, &self.add),
+            (10, &self.browse),
             (3, &self.launch),
             (4, &self.cancel),
             (9, &self.forget),
@@ -890,7 +941,7 @@ impl Form {
         };
         if !self.panel.visible_r()
             || self.busy && slot != 4
-            || self.pinned && matches!(slot, 0 | 1 | 7 | 9)
+            || self.pinned && matches!(slot, 0 | 1 | 7 | 9 | 10)
         {
             return true;
         }
@@ -901,6 +952,10 @@ impl Form {
             (1, AxAction::Focus) => {
                 let _ = self.add.take_focus();
             }
+            (10, AxAction::Focus) => {
+                let _ = self.browse.take_focus();
+            }
+            (10, AxAction::Click) => self.browse.do_callback(),
             (2, AxAction::Focus) => {
                 let _ = self.executable.take_focus();
             }

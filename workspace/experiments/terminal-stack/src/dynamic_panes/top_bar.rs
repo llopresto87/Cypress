@@ -41,8 +41,11 @@ pub(super) enum Item {
     LeftSidebar,
     RightInspector,
     Settings,
-    /// New console in the selected plant (the retired toolbar's primary button).
+    /// New console in the project of the selected console, or the Projects
+    /// launcher when there is none.
     NewConsole,
+    /// New plain terminal: the user's shell in the home folder, in no project.
+    NewTerminal,
     /// The overflow menu: Next console, Arrange panes, Terminal references.
     More,
 }
@@ -63,7 +66,10 @@ impl Item {
             }
             (Item::RightInspector, _) => c"Show or hide the document inspector",
             (Item::NewConsole, _) => {
-                c"New console in the selected plant \xc2\xb7 Control+Shift+N"
+                c"New console in this project (opens Projects when none is selected) \xc2\xb7 Control+Shift+N"
+            }
+            (Item::NewTerminal, _) => {
+                c"New terminal in your home folder, in no project \xc2\xb7 Control+Shift+T"
             }
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
         }
@@ -92,6 +98,8 @@ pub(super) struct State {
     pub(super) right_enabled: bool,
     pub(super) left_enabled: bool,
     pub(super) theme_enabled: bool,
+    /// Plain terminals can be opened (a registered-mode workspace).
+    pub(super) terminal_enabled: bool,
     /// The Settings panel is open.
     pub(super) settings_open: bool,
     pub(super) settings_enabled: bool,
@@ -220,9 +228,13 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
         Item::Theme,
         Item::Settings,
         Item::More,
+        Item::NewTerminal,
         Item::NewConsole,
     ];
-    // Reading order on screen: new console, more, settings, theme, left, right.
+    // Reading order on screen: new console, new terminal, more, settings,
+    // theme, left, right. The two creation buttons are icons only at every
+    // width and sit inside the right cluster, which the counter and the search
+    // field are placed around, so the pair can never overlap either.
     let mut placed = Vec::new();
     for item in buttons.iter_mut() {
         right -= BUTTON;
@@ -473,6 +485,7 @@ fn enabled(item: Item, state: &State) -> bool {
         Item::Theme => state.theme_enabled,
         Item::Settings => state.settings_enabled,
         Item::More => state.more_enabled,
+        Item::NewTerminal => state.terminal_enabled,
         _ => true,
     }
 }
@@ -635,6 +648,7 @@ fn paint(widget: &Widget, state: &State) {
             | Item::RightInspector
             | Item::Settings
             | Item::NewConsole
+            | Item::NewTerminal
             | Item::More => {
                 if active {
                     draw::set_draw_color(colour(t.accent_fill));
@@ -649,6 +663,7 @@ fn paint(widget: &Widget, state: &State) {
                     Item::Theme => Icon::Sun,
                     Item::Settings => Icon::Gear,
                     Item::NewConsole => Icon::Plus,
+                    Item::NewTerminal => Icon::Terminal,
                     Item::More => Icon::More,
                     Item::LeftSidebar => {
                         if state.left_open {
@@ -708,6 +723,9 @@ fn rgb_of(color: Color) -> theme::Rgb {
 /// its keyboard shortcut and its gates, because the menu queues the same commands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MoreAvailability {
+    /// "New terminal" can act (a registered-mode workspace). "New console" is
+    /// always listed and always enabled: with no project it opens Projects.
+    pub(super) new_terminal: bool,
     pub(super) next_console: bool,
     /// How many other consoles have output waiting for the user (the count the
     /// retired "Next · N" button showed).
@@ -719,17 +737,28 @@ pub(super) struct MoreAvailability {
 }
 
 impl MoreAvailability {
-    /// Whether any entry can act, for the button's enabled state.
+    /// Whether any entry can act, for the button's enabled state. New console
+    /// is always available, so the menu is.
     pub(super) fn any(self) -> bool {
-        self.next_console
+        self.new_console()
+            || self.new_terminal
+            || self.next_console
             || self.attention > 0
             || self.arrange == Some(true)
             || self.references == Some(true)
+    }
+
+    /// The "New console" entry is always enabled: it opens the Projects
+    /// launcher when no project is selected.
+    fn new_console(self) -> bool {
+        true
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MoreChoice {
+    NewConsole,
+    NewTerminal,
     NextConsole,
     /// Jump to the next console with output waiting (Control+Shift+F5).
     NextAttention,
@@ -766,6 +795,16 @@ pub(super) fn more_entries(
     availability: MoreAvailability,
 ) -> Vec<(MoreChoice, &'static str, bool)> {
     let mut entries = vec![
+        (
+            MoreChoice::NewConsole,
+            "New console  \u{b7}  Ctrl+Shift+N",
+            true,
+        ),
+        (
+            MoreChoice::NewTerminal,
+            "New terminal  \u{b7}  Ctrl+Shift+T",
+            availability.new_terminal,
+        ),
         (
             MoreChoice::NextConsole,
             "Next console  \u{b7}  Ctrl+Shift+Page Down",
@@ -821,6 +860,8 @@ pub(super) fn choose_more(
 /// Applies a chosen entry by queueing the command its shortcut queues.
 pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sender<Action>) {
     match choice {
+        MoreChoice::NewConsole => PaneCommand::New.queue(focus, send, false),
+        MoreChoice::NewTerminal => PaneCommand::NewTerminal.queue(focus, send, false),
         MoreChoice::NextConsole => {
             PaneCommand::SelectOrder(crate::pane_layout::Order::Later).queue(focus, send, false);
         }
@@ -1040,6 +1081,76 @@ mod tests {
         assert_eq!(focus.ownership.epoch(), owner_epoch);
         window.hide();
         eprintln!("top-bar-focus-ok");
+    }
+
+    #[test]
+    fn the_two_creation_buttons_sit_together_and_never_meet_the_counter_or_search() {
+        for width in (730..=3440).step_by(11) {
+            let l = lay(width, 3, 4);
+            let console = l.rect(Item::NewConsole).expect("New console at every width");
+            let terminal = l.rect(Item::NewTerminal).expect("New terminal at every width");
+            // Icon buttons of the same size, side by side in reading order:
+            // New console, then New terminal, then the overflow button.
+            assert_eq!((console.w, terminal.w), (BUTTON, BUTTON));
+            assert_eq!(console.y, terminal.y);
+            assert_eq!(console.x + console.w + GAP, terminal.x, "adjacent at {width}");
+            let more = l.rect(Item::More).unwrap();
+            assert_eq!(terminal.x + terminal.w + GAP, more.x);
+            for other in [l.counter, l.rect(Item::Search)].into_iter().flatten() {
+                for pair in [console, terminal] {
+                    assert!(
+                        other.x + other.w <= pair.x || pair.x + pair.w <= other.x,
+                        "a creation button overlaps at width {width}"
+                    );
+                }
+            }
+            no_overlap(&l, width);
+        }
+    }
+
+    #[test]
+    fn the_creation_buttons_have_tooltips_with_their_chords() {
+        let console = Item::NewConsole.tooltip(false).to_str().unwrap();
+        let terminal = Item::NewTerminal.tooltip(false).to_str().unwrap();
+        assert!(console.starts_with("New console") && console.contains("Control+Shift+N"));
+        assert!(terminal.starts_with("New terminal") && terminal.contains("Control+Shift+T"));
+        assert!(terminal.contains("no project"));
+    }
+
+    #[test]
+    fn a_click_on_each_creation_button_activates_exactly_that_item() {
+        let (state, links, calls) = recorded();
+        for item in [Item::NewConsole, Item::NewTerminal] {
+            state.borrow_mut().pressed = Some(item);
+            finish_click(&state, &links, Some(item));
+        }
+        // A terminal button that is not available (a fixture) never reports a hit.
+        state.borrow_mut().terminal_enabled = false;
+        assert!(!enabled(Item::NewTerminal, &state.borrow()));
+        assert!(enabled(Item::NewConsole, &state.borrow()));
+        state.borrow_mut().terminal_enabled = true;
+        assert!(enabled(Item::NewTerminal, &state.borrow()));
+        assert_eq!(*calls.borrow(), [Item::NewConsole, Item::NewTerminal]);
+    }
+
+    #[test]
+    fn the_overflow_menu_lists_both_creation_commands() {
+        let entries = more_entries(MoreAvailability::default());
+        let labels: Vec<&str> = entries.iter().map(|(_, label, _)| *label).collect();
+        assert!(labels[0].starts_with("New console") && labels[0].contains("Ctrl+Shift+N"));
+        assert!(labels[1].starts_with("New terminal") && labels[1].contains("Ctrl+Shift+T"));
+        assert_eq!(entries[0].0, MoreChoice::NewConsole);
+        assert_eq!(entries[1].0, MoreChoice::NewTerminal);
+        // New console always acts (it opens Projects when nothing is selected);
+        // New terminal follows the workspace mode.
+        assert!(entries[0].2);
+        assert!(!entries[1].2);
+        let with_terminal = more_entries(MoreAvailability {
+            new_terminal: true,
+            ..MoreAvailability::default()
+        });
+        assert!(with_terminal[1].2);
+        assert!(MoreAvailability::default().any());
     }
 
     #[test]
