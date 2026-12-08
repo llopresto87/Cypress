@@ -1782,7 +1782,8 @@ fn new_pane(
             input,
             |term, position, explicit| {
                 reader_actions
-                    .filter(|_| focus.links_enabled_for(id) || focus.is_plain_terminal(id))
+                    // A plain terminal has no plant: no detection runs for it at all.
+                    .filter(|_| focus.links_enabled_for(id))
                     .and_then(|_| {
                         crate::hit_test::viewport_link_candidate_with(
                             term, viewport, position, explicit,
@@ -8678,9 +8679,12 @@ mod tests {
         assert!(focus.reader_context(&panes).is_none());
         focus.select(other);
         assert!(focus.reader_context(&panes).is_some());
-        // A click on a reference in it says why nothing opens.
+        // A plain terminal runs no reference detection at all: links are only
+        // enabled for the consoles of a project.
         *focus.plain_terminals.borrow_mut() = vec![id];
         assert!(focus.is_plain_terminal(id) && !focus.is_plain_terminal(other));
+        *focus.link_consoles.borrow_mut() = vec![other];
+        assert!(!focus.links_enabled_for(id) && focus.links_enabled_for(other));
         assert_eq!(
             NO_PROJECT_REFERENCES,
             "This terminal is not in a project, so ADR/SPEC references cannot be resolved"
