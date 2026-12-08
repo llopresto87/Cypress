@@ -9,6 +9,9 @@
 
 use std::collections::HashMap;
 
+mod move_to;
+pub use move_to::{Edge, MoveError, MoveTarget};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ConsoleId(u64);
 
@@ -85,13 +88,13 @@ pub enum Close {
     Remaining { neighbor: ConsoleId },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Entry {
     parent: Option<SplitId>,
     branch: Option<Branch>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Layout {
     root: Option<NodeId>,
     zoomed: Option<ConsoleId>,
