@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import re
 import shutil
@@ -136,6 +137,8 @@ class RefusalTests(unittest.TestCase):
                           + "\n".join(lines) + "\n")
         self.mod.RUN_SH = run_sh
         self.mod.GATES = gates if gates is not None else {}
+        # the partial-run declarations follow the fixture roster too
+        self.mod.ALWAYS, self.mod.READS, self.mod.COST = frozenset(self.mod.GATES), {}, {}
         buf_out, buf_err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
             rc = self.mod.cmd_lint()
@@ -292,6 +295,168 @@ class RealTreeTests(unittest.TestCase):
         self.assertTrue(
             any(expected_fragment in p for p in problems),
             f"expected a {expected_fragment!r} finding, got {problems}")
+
+
+class PartialRunTests(unittest.TestCase):
+    """`tests/run.sh --changed` and `--shard` (tools/gate-registry.py, "partial
+    runs"). Neither may become a way to a green release gate: the selection has
+    to be derived from the same parser as the full run, refuse what it cannot
+    place, and leave the unflagged gate untouched."""
+
+    def setUp(self):
+        self.mod = load_tool()
+        self.tmp = Path(tempfile.mkdtemp(prefix="cypress-gatereg3-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.steps = [(k, p) for p, k in self._real_steps()]
+
+    def _real_steps(self):
+        """(script path, key) of every step run.sh adds, read the way the gate
+        reads them: from the add_step lines, spelled as a steps file spells them."""
+        out = []
+        raw = self.mod.RUN_SH.read_text(encoding="utf-8")
+        for line in raw.splitlines():
+            if line.startswith("add_step "):
+                found = self.mod.step_names_in(line)
+                out.extend(found)
+        return out
+
+    def test_every_real_step_is_in_always_or_has_reads(self):
+        self.assertEqual(self.mod.partial_problems(), [])
+
+    def test_the_declarations_name_only_real_steps_and_paths(self):
+        real = set(self.mod.run_sh_steps())
+        for k in set(self.mod.ALWAYS) | set(self.mod.READS) | set(self.mod.COST):
+            self.assertIn(k, real, k)
+
+    def test_shards_partition_the_steps_exactly(self):
+        keys = [k for k, _ in self.steps]
+        self.assertGreater(len(keys), 40)
+        for n in (1, 2, 3, 4, 7):
+            with self.subTest(shards=n):
+                parts = [self.mod.shard_of(keys, i, n) for i in range(1, n + 1)]
+                flat = [k for part in parts for k in part]
+                self.assertEqual(sorted(flat), sorted(keys), "a step lost or run twice")
+                self.assertTrue(all(parts), "an empty shard")
+
+    def test_shard_is_deterministic_and_order_independent(self):
+        keys = [k for k, _ in self.steps]
+        a = self.mod.shard_of(keys, 2, 3)
+        b = self.mod.shard_of(list(reversed(keys)), 2, 3)
+        self.assertEqual(sorted(a), sorted(b))
+
+    def test_shards_are_balanced_by_cost(self):
+        keys = [k for k, _ in self.steps]
+        loads = [sum(self.mod.COST.get(k, 1.0) for k in self.mod.shard_of(keys, i, 3))
+                 for i in (1, 2, 3)]
+        biggest = max(self.mod.COST.get(k, 1.0) for k in keys)
+        self.assertLessEqual(max(loads) - min(loads), biggest + 1e-9, loads)
+
+    def _selected(self, changed):
+        return {k for k, script in self.steps if self.mod.affected(k, script, changed)}
+
+    def test_a_workspace_change_selects_only_the_always_lints(self):
+        got = self._selected(["workspace/src/main.rs", "workspace/DEVELOPMENT.md", "CHANGELOG.md"])
+        self.assertEqual(got, set(self.mod.ALWAYS) & {k for k, _ in self.steps})
+
+    def test_a_change_to_a_step_script_selects_that_step(self):
+        got = self._selected(["tests/test-brief.sh"])
+        self.assertIn("test-brief.sh", got)
+        self.assertNotIn("test-full-install.sh", got)
+
+    def test_a_payload_change_selects_every_installing_suite(self):
+        got = self._selected(["protocols/grow.md"])
+        for k in ("test-full-install.sh", "test-install-placement.sh", "test-plant-state.sh",
+                  "test-install-kernel-modes.sh", "test-brief.sh"):
+            self.assertIn(k, got)
+        self.assertNotIn("test-resume-hook.sh", got)
+
+    def test_a_change_to_the_gate_itself_selects_everything(self):
+        for path in ("tests/run.sh", "tests/gate_pool.py", "tests/helpers/plant.sh",
+                     "tools/gate-registry.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self._selected([path]), {k for k, _ in self.steps})
+
+    def test_a_declared_read_selects_its_step(self):
+        for k, script in self.steps:
+            for pre in self.mod.READS.get(k, ()):
+                if pre.startswith(".git/"):
+                    continue
+                probe = pre if not pre.endswith("/") else pre + "x"
+                if any(probe == e or (e.endswith("/") and probe.startswith(e))
+                       for e in self.mod.EVERYTHING):
+                    continue
+                with self.subTest(step=k, read=pre):
+                    self.assertTrue(self.mod.affected(k, script, [probe]))
+
+    def test_the_script_names_no_tree_directory_its_reads_omit(self):
+        """The one part of the declaration a machine can hold: a `$ROOT/<dir>/` a
+        step's own script spells out is something that step reads, so the
+        declaration must cover it (or be a tests/ helper, which EVERYTHING and
+        tests/fixtures/ already carry)."""
+        tops = re.compile(r'(?:\$\{?ROOT\}?|\$\{?SEED(?:_ROOT)?\}?)/'
+                          r'((?:protocols|skills|agents|core|templates|tools|integrations|'
+                          r'library-corpus|skill-corpus|tool-corpus|legal-corpus|agent-corpus|'
+                          r'documentation|docs)/[A-Za-z0-9_.-]+)')
+        missing = []
+        for k, script in self.steps:
+            if k in self.mod.ALWAYS or not script.endswith(".sh"):
+                continue
+            text = (SEED / script).read_text(encoding="utf-8", errors="replace")
+            for ref in sorted(set(tops.findall(text))):
+                probe = ref if "." in ref.rsplit("/", 1)[-1] else ref + "/"
+                covered = any(self.mod._under(probe, p) or self.mod._under(probe + "x", p)
+                              or p.startswith(probe) for p in self.mod.step_inputs(k, script))
+                if not covered:
+                    missing.append(f"{k} names {ref} but READS omits it")
+        self.assertEqual(missing, [])
+
+    def _run_select(self, lines, *args):
+        steps_file = self.tmp / "steps"
+        steps_file.write_text("".join(l + "\n" for l in lines), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = self.mod.cmd_select(str(steps_file), *args)
+        return rc, steps_file.read_text(encoding="utf-8").splitlines(), buf.getvalue()
+
+    def test_select_reads_a_steps_file_as_run_sh_writes_it(self):
+        root = self.mod.ROOT.as_posix()
+        lines = [f"bash {root}/tests/test-brief.sh", f"bash {root}/tests/test-resume-hook.sh",
+                 f"python3 {root}/tools/prose-lint.py --file {root}/README.md"]
+        rc, kept, out = self._run_select(lines, None, False, "1/2")
+        rc2, kept2, _ = self._run_select(lines, None, False, "2/2")
+        self.assertEqual((rc, rc2), (0, 0))
+        self.assertEqual(sorted(kept + kept2), sorted(lines), "two shards must be the whole")
+        self.assertIn("PARTIAL GATE", out)
+
+    def test_select_refuses_a_line_that_names_no_gate(self):
+        rc, _, _ = self._run_select(["echo hello"], None, False, "1/2")
+        self.assertEqual(rc, 1)
+
+    def test_select_refuses_a_malformed_shard(self):
+        for bad in ("0/3", "4/3", "x", "1/0", "2"):
+            with self.subTest(shard=bad):
+                rc, _, _ = self._run_select(["bash %s/tests/test-brief.sh" % self.mod.ROOT.as_posix()],
+                                            None, False, bad)
+                self.assertEqual(rc, 2)
+
+
+class RunShPartialFlagTests(unittest.TestCase):
+    """The flags on the real runner, on the paths that stop before any step runs."""
+
+    def _dry(self, *args):
+        import subprocess
+        return subprocess.run(["bash", str(SEED / "tests" / "run.sh"), *args],
+                              capture_output=True, text=True, timeout=300)
+
+    def test_an_unknown_flag_is_a_usage_error_not_a_full_run(self):
+        r = self._dry("--bogus")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("usage:", r.stderr)
+
+    def test_a_bad_shard_fails_before_any_step_runs(self):
+        r = self._dry("--shard", "9/3")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("gate steps", r.stdout)
 
 
 if __name__ == "__main__":

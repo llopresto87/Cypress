@@ -11,6 +11,15 @@
 # destination symlinked outside the target — and symlink semantics are where
 # Linux and macOS differ. A green gate on one host says nothing about the
 # other, and the seed claims to install on both.
+#
+# Four shards per platform. The full gate is one process on one machine; on the
+# macOS runner (3 cores, a slow filesystem) it took over ten minutes, most of it
+# the installing suites queuing for CPU. `tests/run.sh --shard I/N` runs the I-th
+# of N disjoint slices (tools/gate-registry.py partitions the steps by measured
+# cost, every step in exactly one slice), so the legs run on separate runners and
+# their union is the whole gate. The unsharded `bash tests/run.sh` stays the
+# release gate; `gate-complete` below goes green only when every leg did, so a
+# leg that is skipped or dropped from the matrix is a red check, not a quiet gap.
 name: gate
 
 on:
@@ -29,6 +38,7 @@ jobs:
                                 # is the finding this matrix exists to surface
       matrix:
         os: [ubuntu-latest, macos-latest]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -57,8 +67,22 @@ jobs:
           bash --version | head -1
           uname -srm
 
-      - name: Strict gate
-        run: bash tests/run.sh
+      - name: Strict gate, shard ${{ matrix.shard }}
+        run: bash tests/run.sh --shard ${{ matrix.shard }}
+
+  # One check that means "the whole gate passed on both platforms": it needs
+  # every matrix leg, and a skipped or cancelled leg fails it.
+  gate-complete:
+    needs: gate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every leg of the gate matrix passed
+        env:
+          RESULT: ${{ needs.gate.result }}
+        run: |
+          echo "gate matrix result: $RESULT"
+          test "$RESULT" = "success"
 
   # The OpenCode plugin's fixture half (F1-F7) loads the plugin under bun, which
   # the gate job above lacks, so there that half prints SKIPPED-PART and the

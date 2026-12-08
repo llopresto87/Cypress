@@ -3,6 +3,29 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# `bash tests/run.sh` with no argument is the release gate: every step. Two
+# opt-in flags run fewer, and the run says so in its first line; the selection
+# is tools/gate-registry.py's (its "partial runs" block), never this script's,
+# so the step list has one parser:
+#   --changed [REF]   only the steps whose declared inputs changed since REF
+#                     (default: the merge base with origin/main), plus the
+#                     whole-tree lints, which always run
+#   --shard I/N       the I-th of N disjoint slices that together are every
+#                     step (also read from $GATE_SHARD), for parallel CI jobs
+SEL_CHANGED=""; SEL_REF=""; SEL_SHARD="${GATE_SHARD:-}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --changed) SEL_CHANGED=1
+                   if [[ $# -gt 1 && "$2" != -* ]]; then SEL_REF="$2"; shift; fi ;;
+        --changed=*) SEL_CHANGED=1; SEL_REF="${1#--changed=}" ;;
+        --shard) [[ $# -gt 1 ]] || { echo "run.sh: --shard wants I/N" >&2; exit 2; }
+                 SEL_SHARD="$2"; shift ;;
+        --shard=*) SEL_SHARD="${1#--shard=}" ;;
+        *) echo "usage: bash tests/run.sh [--changed [REF]] [--shard I/N]" >&2; exit 2 ;;
+    esac
+    shift
+done
+
 # One concurrency budget for the whole gate; tests/gate_pool.py owns it.
 # GATE_JOBS is clamped to [4, 64]; unset, the default is clamp(cpu*2, 8, 64).
 # The token pool under GATE_POOL_DIR caps the leaf subprocesses of every
@@ -166,6 +189,19 @@ add_step python3 "$ROOT/tests/test_gate_registry.py"
 add_step python3 "$ROOT/tools/gate-registry.py" --lint
 add_step python3 "$ROOT/tests/test_run_parallel.py"
 add_step python3 "$ROOT/tests/test_gate_pool.py"
+
+# A partial run narrows the steps file; the full gate skips this block entirely.
+if [[ -n "$SEL_CHANGED$SEL_SHARD" ]]; then
+    SEL_ARGS=()
+    if [[ -n "$SEL_CHANGED" ]]; then SEL_ARGS+=(--changed ${SEL_REF:+"$SEL_REF"}); fi
+    if [[ -n "$SEL_SHARD" ]]; then SEL_ARGS+=(--shard "$SEL_SHARD"); fi
+    python3 "$ROOT/tools/gate-registry.py" --select "$STEPS_FILE" ${SEL_ARGS[@]+"${SEL_ARGS[@]}"}
+    if [[ ! -s "$STEPS_FILE" ]]; then
+        echo "run.sh: PARTIAL GATE selects no step here; nothing to run (not the release gate)"
+        rm -f "$STEPS_FILE"
+        exit 0
+    fi
+fi
 
 # On any failure this returns non-zero and `set -e` fires the EXIT trap.
 python3 "$ROOT/tests/run-parallel.py" "$STEPS_FILE"

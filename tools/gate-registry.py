@@ -37,6 +37,8 @@ Usage:
     python3 tools/gate-registry.py --lint      # every run.sh step is classified
     python3 tools/gate-registry.py --table     # markdown, for documentation
     python3 tools/gate-registry.py --summary   # counts by class and scope
+    python3 tools/gate-registry.py --select STEPS [--changed [REF]] [--shard I/N]
+        # what tests/run.sh --changed / --shard call: narrow a steps file
 
 No third-party dependencies.
 """
@@ -502,63 +504,79 @@ def run_sh_invocations() -> list[tuple[int, str]]:
         if not line or line.startswith("#"):
             continue
         line = re.sub(r"\s+#.*$", "", line)
-        # `bash`/`python3` anywhere on the line (inside `( ... )`, after `&&`,
-        # after an `if ...; then`), with optional interpreter flags, and a path
-        # that may or may not be spelled through $ROOT.
-        # Three more spellings a reviewer found still invisible: direct
-        # execution relying on the executable bit with no interpreter word at
-        # all (`"$ROOT/tests/x.sh"`), an interpreter reached through a variable
-        # (`$PY "$ROOT/tools/x.py"`), and a versioned binary (`python3.12`).
-        # None appear in run.sh today, which is exactly why they are worth
-        # matching: the failure mode is a future line nobody classifies, and
-        # this tool reporting OK about it.
-        # `templates/` joined the path alternation when the seed started running
-        # templates/knowledge-graph/spec-lint.py over its own specs: a gate that
-        # lives where the SHIPPED linters live was invisible here, and the
-        # registry said OK about a step it could not see.
-        for m in re.finditer(
-                r'(?:\b(?:bash|sh|python3(?:\.\d+)?)\b|\$\{?[A-Z_]+\}?)?'
-                r'((?:\s+-[A-Za-z]+)*)\s*'
-                r'"?(?:\$\{?ROOT\}?/)?((?:' + "|".join(RUN_SH_STEP_DIRS) + r')'
-                r'/[A-Za-z0-9_./-]+\.(?:sh|py))"?([^;&|)]*)',
-                line):
-            path, rest = m.group(2), m.group(3)
-            if path.startswith("/dev/"):
-                continue
-            # tests/run-parallel.py is the RUNNER that dispatches the steps
-            # below — infrastructure, not a gate that asserts a property of the
-            # seed. It is accountable in NON_STEP_GUARDS (its false green is
-            # losing a sub-step's failure) and pinned by tests/test_run_parallel.py,
-            # so it is skipped here exactly like the analogous run.sh EXIT trap
-            # has no step line to parse. It must live under a scanned directory
-            # (runner_contract_problems refuses a runner reached from outside
-            # them), so it is named explicitly rather than hidden by shape.
-            if path == "tests/run-parallel.py":
-                continue
-            name = Path(path).name
-            # A tool with a reporting mode and a checking mode is two different
-            # steps; only the checking mode is a gate, and the registry must be
-            # able to tell them apart. `--gaps` joined --lint/--eval when
-            # roster-justification.py was wired in.
-            flag = re.search(r"--(lint|eval|gaps)\b", rest)
-            if flag:
-                name = f"{name} --{flag.group(1)}"
-            elif name == "prose-lint.py":
-                # Named by each `--file` argument's path from the repository
-                # root (SPEC-0004 PROSE_FLOOR_HELD_PER_FILE), so README.md and
-                # integrations/<host>/README.md can never share a step name
-                # the way a basename rule would make them. Every path argument
-                # is kept in the name with its own spelling (`--file=`,
-                # `--root`, `--glob`), so prose_step_problems() can refuse the
-                # forms that are not one `--file PATH`. A flag given no value
-                # (`--root` last on the line, or followed by another flag)
-                # keeps its bare name, so it is refused like the valued form.
-                args = re.findall(r'--(file|root|glob)\b(?:(=|\s+)(?!-)"?(?:\$\{?ROOT\}?/)?'
-                                  r'([^"\s]+)"?)?', rest)
-                name = " ".join([name] + [f"--{flag}" + (f"{'=' if sep == '=' else ' '}{value}"
-                                                         if value else "")
-                                          for flag, sep, value in args])
+        for path, name in step_names_in(line):
             found.append((n, name))
+    return found
+
+
+def step_names_in(line: str) -> list[tuple[str, str]]:
+    """The (script path, step name) pairs one logical line of tests/run.sh, or
+    one `$ROOT`-spelled step command, invokes. The one parser: `--lint` reads
+    run.sh through it and `--select` reads the steps file through it, so the
+    key a step is classified under is the key it is selected under."""
+    found = []
+    # `bash`/`python3` anywhere on the line (inside `( ... )`, after `&&`,
+    # after an `if ...; then`), with optional interpreter flags, and a path
+    # that may or may not be spelled through $ROOT.
+    # Three more spellings a reviewer found still invisible: direct
+    # execution relying on the executable bit with no interpreter word at
+    # all (`"$ROOT/tests/x.sh"`), an interpreter reached through a variable
+    # (`$PY "$ROOT/tools/x.py"`), and a versioned binary (`python3.12`).
+    # None appear in run.sh today, which is exactly why they are worth
+    # matching: the failure mode is a future line nobody classifies, and
+    # this tool reporting OK about it.
+    # `templates/` joined the path alternation when the seed started running
+    # templates/knowledge-graph/spec-lint.py over its own specs: a gate that
+    # lives where the SHIPPED linters live was invisible here, and the
+    # registry said OK about a step it could not see.
+    for m in re.finditer(
+            r'(?:\b(?:bash|sh|python3(?:\.\d+)?)\b|\$\{?[A-Z_]+\}?)?'
+            r'((?:\s+-[A-Za-z]+)*)\s*'
+            r'"?(?:\$\{?ROOT\}?/)?((?:' + "|".join(RUN_SH_STEP_DIRS) + r')'
+            r'/[A-Za-z0-9_./-]+\.(?:sh|py))"?([^;&|)]*)',
+            line):
+        path, rest = m.group(2), m.group(3)
+        if path.startswith("/dev/"):
+            continue
+        # tests/run-parallel.py is the RUNNER that dispatches the steps
+        # below — infrastructure, not a gate that asserts a property of the
+        # seed. It is accountable in NON_STEP_GUARDS (its false green is
+        # losing a sub-step's failure) and pinned by tests/test_run_parallel.py,
+        # so it is skipped here exactly like the analogous run.sh EXIT trap
+        # has no step line to parse. It must live under a scanned directory
+        # (runner_contract_problems refuses a runner reached from outside
+        # them), so it is named explicitly rather than hidden by shape.
+        if path == "tests/run-parallel.py":
+            continue
+        # run.sh names itself in its usage line, and calls this tool with
+        # `--select` to narrow a partial run: neither is a gate.
+        if path == "tests/run.sh" or (path == "tools/gate-registry.py"
+                                      and re.search(r"--select\b", rest)):
+            continue
+        name = Path(path).name
+        # A tool with a reporting mode and a checking mode is two different
+        # steps; only the checking mode is a gate, and the registry must be
+        # able to tell them apart. `--gaps` joined --lint/--eval when
+        # roster-justification.py was wired in.
+        flag = re.search(r"--(lint|eval|gaps)\b", rest)
+        if flag:
+            name = f"{name} --{flag.group(1)}"
+        elif name == "prose-lint.py":
+            # Named by each `--file` argument's path from the repository
+            # root (SPEC-0004 PROSE_FLOOR_HELD_PER_FILE), so README.md and
+            # integrations/<host>/README.md can never share a step name
+            # the way a basename rule would make them. Every path argument
+            # is kept in the name with its own spelling (`--file=`,
+            # `--root`, `--glob`), so prose_step_problems() can refuse the
+            # forms that are not one `--file PATH`. A flag given no value
+            # (`--root` last on the line, or followed by another flag)
+            # keeps its bare name, so it is refused like the valued form.
+            args = re.findall(r'--(file|root|glob)\b(?:(=|\s+)(?!-)"?(?:\$\{?ROOT\}?/)?'
+                              r'([^"\s]+)"?)?', rest)
+            name = " ".join([name] + [f"--{flag}" + (f"{'=' if sep == '=' else ' '}{value}"
+                                                     if value else "")
+                                      for flag, sep, value in args])
+        found.append((path, name))
     return found
 
 
@@ -649,7 +667,7 @@ def cmd_lint() -> int:
         print("gate-registry: FAIL — parsed zero steps out of tests/run.sh; the "
               "parser and the runner have diverged", file=sys.stderr)
         return 1
-    problems = runner_contract_problems() + prose_step_problems()
+    problems = runner_contract_problems() + prose_step_problems() + partial_problems()
     for s in steps:
         if s not in GATES:
             problems.append(
@@ -708,6 +726,275 @@ def cmd_summary() -> int:
     for k, v in sorted(by_class.items(), key=lambda kv: (-kv[1], kv[0])):
         print(f"    {k:<14} {v}")
     return 0
+
+
+# --- partial runs: which steps a change or a shard selects -------------------
+#
+# `bash tests/run.sh` with no argument is the release gate: every step, one
+# process. Two opt-in modes run FEWER steps, and neither is a release gate:
+#
+#   --changed [REF]   the steps whose declared inputs a change since REF touched,
+#                     plus the cheap whole-tree lints, which always run
+#   --shard I/N       one of N disjoint slices that together are the full gate,
+#                     for CI jobs that run in parallel
+#
+# A step's inputs are DECLARED here, beside its false-green class, not guessed at
+# run time: READS maps a step to the path prefixes it reads (its own script is
+# implied). The declaration can be narrower than what the step really opens, so
+# `--changed` is a fast first look, never a verdict: the false green it adds is
+# `coverage` ("a step whose input set is wider than its declaration is skipped
+# after a change it would have caught"). tests/test_gate_registry.py holds the
+# part a machine can hold: every step is placed in exactly one of ALWAYS or
+# READS, and every `$ROOT/<dir>/` a step's script names is inside its READS.
+
+# What an install copies out of the seed. Every suite that installs reads all of
+# it, so a change anywhere in it selects them.
+PAYLOAD = ("install.sh", "manifest.json", "core/", "protocols/", "skills/",
+           "agents/", "templates/", "tools/", "integrations/", "library-corpus/",
+           "skill-corpus/", "tool-corpus/", "legal-corpus/", "agent-corpus/",
+           "documentation/", "INSTALL.md", "INSTALL_PROMPT.md", "GRAFT_PROMPT.md",
+           "HARVEST_PROMPT.md")
+# What every suite stands on: a change here selects every step.
+EVERYTHING = ("tests/run.sh", "tests/run-parallel.py", "tests/gate_pool.py",
+              "tests/helpers/", "tools/gate-registry.py")
+
+# Steps that run on every `--changed`: the whole-tree lints and the registry's own
+# checks. Each reads the tree at large (or is the check on the gate itself) and
+# takes seconds, so skipping them would be the saving that costs the most.
+ALWAYS = frozenset({
+    "seed-lint.py", "legal-lint.py", "agnosticism-lint.py", "spec-lint.py",
+    "grill-lint.py", "ratchet-lint.py", "roster-justification.py --gaps",
+    "agent-lint.py --lint", "agent-lint.py --eval", "gate-registry.py --lint",
+    "test_gate_registry.py", "test_run_parallel.py", "test_gate_pool.py",
+    "test_frontmatter_contract.py", "test_router_reach.py",
+    "test_prepare_release.py", "test-session-metrics.sh",
+})
+
+# step key -> path prefixes it reads beyond its own script (a trailing / is a
+# directory). Anything not in ALWAYS needs a row.
+_INSTALLER = PAYLOAD + ("tests/fixtures/",)
+READS: dict[str, tuple[str, ...]] = {
+    "test-full-install.sh": _INSTALLER,
+    "test-install-placement.sh": _INSTALLER,
+    "test-plant-state.sh": _INSTALLER,
+    "test-install-kernel-modes.sh": _INSTALLER,
+    "test-install-adoption.sh": _INSTALLER,
+    "test-unified-graph-install.sh": _INSTALLER,
+    "test-nested-checkout.sh": ("agents/", "integrations/", "tests/test_agent_lint.py"),
+    "test-spec-lint.sh": ("templates/knowledge-graph/", "tests/fixtures/"),
+    "test-grill-lint.sh": ("templates/", "tests/fixtures/"),
+    "test-verify-ledger.sh": ("tools/verify-ledger.py", "tests/fixtures/"),
+    "test-legal-lint.sh": ("tests/legal-lint.py", "legal-corpus/",
+                           "tests/fixtures/"),
+    "test-agnosticism-lint.sh": ("tools/agnosticism-lint.py", "tests/fixtures/"),
+    "test-prose-lint.sh": ("tools/prose-lint.py", "templates/", "tests/fixtures/"),
+    "test-lint-audibility.sh": ("tools/", "templates/knowledge-graph/", "protocols/deliver.md",
+                                "tests/fixtures/"),
+    "test-ratchet-lint.sh": ("tools/ratchet-lint.py", "tests/seed-lint.py", "tests/fixtures/"),
+    "test-status-register.sh": ("tools/status-register.py", "tests/fixtures/"),
+    "test-status-migrate.sh": ("tools/status-migrate.py", "tools/status-register.py",
+                               "tests/fixtures/"),
+    "test-spec-convert.sh": ("tools/spec-convert.py", "tools/graft-audit.py",
+                             "templates/knowledge-graph/", "tests/fixtures/"),
+    "test-graft-tools.sh": _INSTALLER + ("docs/decisions/", "docs/plans/", "docs/specs/"),
+    "test-growth-audit.sh": _INSTALLER,
+    "test_graph_lint.py": ("templates/knowledge-graph/", "tests/fixtures/"),
+    "test-bound-hook.sh": ("integrations/",),
+    "test-resume-hook.sh": ("integrations/",),
+    "test-brief.sh": _INSTALLER,
+    "test-delivery-rules.sh": _INSTALLER,
+    "test-cycle.sh": _INSTALLER,
+    "test-cycle-export.sh": _INSTALLER,
+    "test-prompt-hooks.sh": PAYLOAD + ("tests/fixtures/", ".git/refs/tags/"),
+    "test-opencode-plugin.sh": ("integrations/", "templates/knowledge-graph/"),
+    "test-code-anchor.sh": ("tools/code-anchor.py",),
+    "test-source-index.sh": ("tools/", "templates/", "tests/fixtures/"),
+    "test-worth-check.sh": _INSTALLER,
+    "test-tool-help.sh": PAYLOAD + ("docs/specs/",),
+    "test-tool-corpus.sh": ("tool-corpus/", "library-corpus/", "tools/corpus-match.py"),
+    "test_corpus_match.py": ("tools/corpus-match.py", "tools/plant_walk.py", "library-corpus/",
+                             "tests/fixtures/"),
+    "test_agent_lint.py": ("agents/", "integrations/", "tools/"),
+    "test-seed-lint.sh": ("tests/seed-lint.py", "docs/", "README.md", "tools/"),
+    "prose-lint.py --file README.md": ("README.md", "tools/prose-lint.py"),
+    "prose-lint.py --file DOCUMENTATION.md": ("DOCUMENTATION.md", "tools/prose-lint.py"),
+    "prose-lint.py --file templates/knowledge-graph/_schema.md": (
+        "templates/knowledge-graph/_schema.md", "tools/prose-lint.py"),
+    "prose-lint.py --file templates/knowledge-graph/index.md": (
+        "templates/knowledge-graph/index.md", "tools/prose-lint.py"),
+}
+
+# Rough CPU-seconds each step costs (user+sys of one run on a 16-core Linux
+# host), the weights `--shard` balances by. A step missing here weighs 1, so a
+# new step is still sharded, only less evenly until someone measures it.
+COST: dict[str, float] = {
+    "test-full-install.sh": 81,
+    "test-tool-corpus.sh": 10,
+    "test-resume-hook.sh": 2,
+    "test-source-index.sh": 29,
+    "test-install-placement.sh": 103,
+    "test-cycle.sh": 19,
+    "test-brief.sh": 36,
+    "test-graft-tools.sh": 57,
+    "test-ratchet-lint.sh": 0,
+    "test-agnosticism-lint.sh": 1,
+    "test-verify-ledger.sh": 0,
+    "test-legal-lint.sh": 3,
+    "test-prose-lint.sh": 2,
+    "test-grill-lint.sh": 14,
+    "test-spec-lint.sh": 6,
+    "test-seed-lint.sh": 17,
+    "test-install-kernel-modes.sh": 11,
+    "test-install-adoption.sh": 43,
+    "test-unified-graph-install.sh": 15,
+    "test-bound-hook.sh": 10,
+    "test-prompt-hooks.sh": 9,
+    "test-lint-audibility.sh": 0,
+    "test-growth-audit.sh": 37,
+    "test-plant-state.sh": 24,
+    "test-delivery-rules.sh": 9,
+    "test-worth-check.sh": 6,
+    "test-cycle-export.sh": 3,
+    "test_graph_lint.py": 15,
+    "test_corpus_match.py": 2,
+    "test_agent_lint.py": 10,
+    "test_gate_pool.py": 0,
+    "test_run_parallel.py": 0,
+}
+
+
+def _norm_line(line: str, root: Path) -> str:
+    """A steps-file line (one `printf %q`-quoted command) as the `$ROOT`-spelled
+    text step_names_in reads: quoting undone, the absolute root put back as $ROOT."""
+    import shlex
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        words = line.split()
+    base = root.as_posix().rstrip("/") + "/"
+    return " ".join(w.replace(base, "$ROOT/") if w.startswith(base) else w for w in words)
+
+
+def step_key(line: str, root: Path = ROOT) -> tuple[str, str] | None:
+    """(script path, step key) of one steps-file line, None for a line that names
+    no gate."""
+    found = step_names_in(_norm_line(line, root))
+    return found[0] if found else None
+
+
+def _under(path: str, prefix: str) -> bool:
+    return path == prefix or (prefix.endswith("/") and path.startswith(prefix))
+
+
+def step_inputs(key: str, script: str) -> tuple[str, ...]:
+    return (script,) + READS.get(key, ())
+
+
+def affected(key: str, script: str, changed: list[str]) -> bool:
+    """Whether a change to any of `changed` (repo-relative posix paths) can alter
+    this step's verdict, by its declared inputs."""
+    if any(_under(c, e) for c in changed for e in EVERYTHING):
+        return True
+    if key in ALWAYS:
+        return True
+    return any(_under(c, i) for c in changed for i in step_inputs(key, script))
+
+
+def shard_of(keys: list[str], index: int, count: int) -> list[str]:
+    """The keys shard `index` of `count` (1-based) runs. Longest-processing-time
+    greedy over COST, ties broken by key: deterministic from the registry alone,
+    so N jobs that each call it agree, every key lands in exactly one shard, and
+    nothing is left to a job that happened not to start."""
+    load = [0.0] * count
+    homes: dict[str, int] = {}
+    for k in sorted(keys, key=lambda k: (-COST.get(k, 1.0), k)):
+        i = min(range(count), key=lambda j: (load[j], j))
+        load[i] += COST.get(k, 1.0)
+        homes[k] = i
+    return [k for k in keys if homes[k] == index - 1]
+
+
+def _vcs(*args: str) -> str:
+    import subprocess
+    r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"gate-registry: git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def changed_files(base: str | None) -> list[str]:
+    """Paths changed since `base` (committed, staged, unstaged) plus untracked
+    ones. `base` None is the merge base with origin/main, else HEAD."""
+    if base is None:
+        try:
+            base = _vcs("merge-base", "HEAD", "origin/main").strip() or "HEAD"
+        except SystemExit:
+            base = "HEAD"
+    out = _vcs("diff", "--name-only", "-z", base).split("\0")
+    out += _vcs("ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    return sorted({p for p in out if p})
+
+
+def cmd_select(steps_file: str, changed: str | None, use_changed: bool,
+               shard: str | None) -> int:
+    """Rewrite the steps file run.sh built down to the selected steps, and say so.
+    `--changed` filters first, then `--shard` slices what is left, so shards of a
+    changed run still partition it."""
+    lines = [ln for ln in Path(steps_file).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    parsed = []
+    for ln in lines:
+        k = step_key(ln)
+        if k is None:
+            print(f"gate-registry: FAIL - a step line names no classified gate: {ln}",
+                  file=sys.stderr)
+            return 1
+        parsed.append((ln, k[0], k[1]))
+    keep = parsed
+    note = []
+    if use_changed:
+        files = changed_files(changed)
+        keep = [t for t in keep if affected(t[2], t[1], files)]
+        note.append(f"--changed: {len(files)} changed path(s) select {len(keep)} of "
+                    f"{len(parsed)} step(s)")
+    if shard:
+        m = re.fullmatch(r"(\d+)/(\d+)", shard)
+        if not m or not (1 <= int(m.group(1)) <= int(m.group(2))):
+            print(f"gate-registry: --shard wants I/N with 1 <= I <= N, got {shard!r}",
+                  file=sys.stderr)
+            return 2
+        mine = set(shard_of([t[2] for t in keep], int(m.group(1)), int(m.group(2))))
+        keep = [t for t in keep if t[2] in mine]
+        note.append(f"--shard {shard}: {len(keep)} step(s)")
+    Path(steps_file).write_text("".join(t[0] + "\n" for t in keep), encoding="utf-8")
+    print("gate-registry: PARTIAL GATE, not the release gate (" + "; ".join(note) + ")")
+    return 0
+
+
+def partial_problems() -> list[str]:
+    """The declarations above agree with tests/run.sh: every step is in ALWAYS or
+    has READS, nothing names a step that does not run, and each READS prefix
+    matches a tracked file."""
+    if RUN_SH.resolve() != (ROOT / "tests" / "run.sh").resolve():
+        return []          # a fixture runner (the registry's own tests) has no declarations
+    steps = set(run_sh_steps())
+    out = []
+    for k in sorted(steps):
+        if k not in ALWAYS and k not in READS:
+            out.append(f"'{k}' is neither in ALWAYS nor in READS: say which inputs "
+                       f"select it under --changed")
+        if k in ALWAYS and k in READS:
+            out.append(f"'{k}' is in both ALWAYS and READS")
+    for k in sorted((set(ALWAYS) | set(READS) | set(COST)) - steps):
+        out.append(f"'{k}' is declared for partial runs but tests/run.sh no longer runs it")
+    try:
+        tracked = _vcs("ls-files").splitlines()
+    except SystemExit:
+        tracked = []
+    for k, prefixes in sorted(READS.items()):
+        for pre in prefixes:
+            if tracked and not pre.startswith(".git/") and not any(_under(t, pre) for t in tracked):
+                out.append(f"READS['{k}'] names '{pre}', which matches no tracked file")
+    return out
 
 
 # Guards that are NOT steps in tests/run.sh and are therefore invisible to the
@@ -794,6 +1081,14 @@ def main() -> int:
             print(f"    class   : {cls}")
             print(f"    residual: {residual}")
         return rc
+    if arg == "--select":
+        import argparse
+        ap = argparse.ArgumentParser(prog="gate-registry.py --select")
+        ap.add_argument("steps_file")
+        ap.add_argument("--changed", nargs="?", const="", default=None)
+        ap.add_argument("--shard")
+        a = ap.parse_args(sys.argv[2:])
+        return cmd_select(a.steps_file, a.changed or None, a.changed is not None, a.shard)
     if arg == "--summary":
         rc = cmd_summary()
         print(f"  non-step guards recorded: {len(NON_STEP_GUARDS)} "
