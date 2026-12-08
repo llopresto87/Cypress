@@ -17,7 +17,7 @@ import argparse, json, os, shutil, statistics, subprocess, sys, tempfile, time
 
 HZ = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 ALL = ["flood-ascii", "flood-sgr", "wide-text", "scroll", "alt-redraw", "links",
-       "resize", "many-panes", "idle", "mixed"]
+       "resize", "many-panes", "idle", "mixed", "stream"]
 TABLE = [("app_cpu_pct", "cpu%"), ("main_thread_cpu_pct", "ui%"), ("paints_per_s", "paint/s"),
          ("draw_p50_ms", "draw p50"), ("draw_p95_ms", "draw p95"), ("chunks_per_paint", "chunk/paint"),
          ("bytes_per_s", "B/s"), ("latency_p95_ms", "lat p95"), ("rss_peak_mb", "rss pk MB"),

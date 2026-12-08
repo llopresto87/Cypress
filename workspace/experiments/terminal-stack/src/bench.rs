@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-pub(crate) const SCENARIOS: [&str; 11] = [
+pub(crate) const SCENARIOS: [&str; 12] = [
     "flood-ascii",
     "flood-sgr",
     "wide-text",
@@ -27,6 +27,7 @@ pub(crate) const SCENARIOS: [&str; 11] = [
     "many-panes",
     "idle",
     "mixed",
+    "stream",
     "memory",
 ];
 pub(crate) const PANE_COUNTS: [usize; 6] = [1, 2, 4, 6, 8, 16];
@@ -484,7 +485,7 @@ impl Driver {
             "memory" => Some(Duration::from_millis(500)),
             "resize" => Some(Duration::from_millis(200)),
             "mixed" => Some(Duration::from_millis(250)),
-            "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text" => {
+            "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text" | "stream" => {
                 Some(Duration::from_millis(250))
             }
             _ => None,
@@ -581,7 +582,7 @@ impl Driver {
                     [self.resize_phase % 3];
                 Step::Resize(w, h)
             }
-            "mixed" | "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text"
+            "mixed" | "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text" | "stream"
                 if now.duration_since(self.last_probe) >= period =>
             {
                 self.last_probe = now;
@@ -880,6 +881,29 @@ pub(crate) fn child_main(kind: &str, seed: u64) -> i32 {
                     out.flush()?;
                     frame += 1;
                     let due = started + Duration::from_secs_f64(frame as f64 / 30.0);
+                    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                }
+            }
+            // Output at the pace of a program that prints as it works: eight
+            // lines every 16 ms, a few lines of scroll per paint.
+            "stream" => {
+                let started = Instant::now();
+                let mut tick = 0u64;
+                loop {
+                    for _ in 0..8 {
+                        n += 1;
+                        let mut line = format!("{n:08}");
+                        for _ in 0..(6 + rng.next() % 8) {
+                            line.push(' ');
+                            line.push_str(WORDS[(rng.next() % 16) as usize]);
+                        }
+                        writeln!(out, "{line}")?;
+                    }
+                    out.flush()?;
+                    tick += 1;
+                    let due = started + Duration::from_millis(16 * tick);
                     if let Some(wait) = due.checked_duration_since(Instant::now()) {
                         std::thread::sleep(wait);
                     }

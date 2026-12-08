@@ -63,6 +63,13 @@ struct Key {
 }
 
 impl Key {
+    /// The same key as if the viewport were at the bottom: a scroll of the
+    /// viewport through the history moves rows, not geometry or colours.
+    fn without_offset(mut self) -> Self {
+        self.display_offset = 0;
+        self
+    }
+
     fn of<T: EventListener>(term: &Term<T>, rect: GridRect, text: TextSize) -> Self {
         let colors = term.colors();
         let mut hash = Hash::new();
@@ -130,20 +137,42 @@ fn cursor_code(shape: CursorShape) -> u64 {
 /// colours, attributes, underline colour), the part of the selection on it and
 /// the cursor on it. Whatever else changes a row's pixels is in `Key`, is a
 /// link mark (`link_signatures`), or is the cursor blink.
+#[cfg(test)]
 fn row_signatures<T: EventListener>(term: &Term<T>) -> Vec<u64> {
+    let lines = term.screen_lines();
+    row_signatures_of(term, 0..lines).into_iter().map(|(signature, _)| signature).collect()
+}
+
+/// Whether a cell shows nothing but the default background.
+fn blank(cell: &alacritty_terminal::term::cell::Cell) -> bool {
+    cell.c == ' '
+        && cell.flags.is_empty()
+        && cell.bg == TerminalColor::Named(alacritty_terminal::vte::ansi::NamedColor::Background)
+        && cell.zerowidth().is_none()
+}
+
+/// The signatures of some viewport rows (`row_signatures`), each with the
+/// number of columns from the left that hold anything but the default
+/// background (a cursor and a selection count): the pixels to the right of
+/// them are the pane's background.
+fn row_signatures_of<T: EventListener>(term: &Term<T>, rows: impl Iterator<Item = usize>) -> Vec<(u64, u16)> {
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let selection = content.selection;
     let cursor = content.cursor;
     let columns = term.columns();
     let grid = term.grid();
-    (0..term.screen_lines() as i32)
+    rows
         .map(|row| {
-            let line = Line(row - offset);
+            let line = Line(row as i32 - offset);
             let cells = &grid[line];
             let mut hash = Hash::new();
+            let mut used = 0;
             for column in 0..columns {
                 let cell = &cells[Column(column)];
+                if !blank(cell) {
+                    used = column + 1;
+                }
                 hash.add(u64::from(cell.c) | u64::from(cell.flags.bits()) << 32);
                 hash.add(color_code(cell.fg) | color_code(cell.bg) << 32);
                 if let Some(marks) = cell.zerowidth() {
@@ -168,11 +197,13 @@ fn row_signatures<T: EventListener>(term: &Term<T>) -> Vec<u64> {
                 };
                 hash.add(1 << 42 | first as u64);
                 hash.add(last as u64 | u64::from(range.is_block) << 62);
+                used = columns;
             }
             if cursor.point.line == line {
                 hash.add(1 << 43 | cursor.point.column.0 as u64 | cursor_code(cursor.shape) << 32);
+                used = used.max(cursor.point.column.0 + 2).min(columns);
             }
-            hash.finish()
+            (hash.finish(), used as u16)
         })
         .collect()
 }
@@ -228,15 +259,79 @@ pub(crate) struct GridMemo {
     header: u64,
     /// Per viewport row: the signature painted, None when unknown.
     rows: Vec<Option<u64>>,
+    /// Per viewport row: the columns the painted row holds anything in
+    /// (`row_signatures_of`); `UNKNOWN_WIDTH` when it is not known.
+    used: Vec<u16>,
     links: Vec<u64>,
     /// Rows damaged and not yet painted.
     owed: Vec<bool>,
+    /// Painted rows to move on the surface before the owed rows are painted.
+    shift: Option<Shift>,
+}
+
+/// Rows already on the surface that moved: for each run of viewport rows
+/// `first..end`, the pixels of rows `first + by..end + by` are copied onto it
+/// (output scrolled the terminal, or the viewport moved through the history).
+/// The runs are in the order that never reads a row an earlier run wrote.
+struct Shift {
+    by: i32,
+    runs: Vec<(usize, usize)>,
+    /// Pixels from the left of the grid that hold anything on any row, before
+    /// or after: the copy and the damage stop there, the rest is background
+    /// on both sides.
+    width: i32,
+}
+
+const UNKNOWN_WIDTH: u16 = u16::MAX;
+
+/// The fewest rows a shift must save (and a quarter of the screen).
+const MIN_MOVED_ROWS: usize = 2;
+
+/// The shift of `new` rows against the rows `old` that are on the surface:
+/// the `by` for which the most rows `i` show what row `i + by` showed and not
+/// what row `i` showed (those are the rows a copy saves), with the runs of
+/// such rows. None when nothing is saved. A row with the same signature is the
+/// same pixels, so a copy of it is exact wherever it came from.
+fn find_shift(old: &[Option<u64>], new: &[u64]) -> Option<Shift> {
+    let lines = new.len().min(old.len());
+    if lines < 2 * MIN_MOVED_ROWS {
+        return None;
+    }
+    let same = |i: usize, j: usize| old[j].is_some_and(|signature| signature == new[i]);
+    let mut best: Option<(usize, i32)> = None;
+    for by in (1..lines as i32).flat_map(|d| [d, -d]) {
+        let mut saved = 0;
+        for i in 0..lines {
+            let j = i as i32 + by;
+            if j >= 0 && (j as usize) < lines && same(i, j as usize) && !same(i, i) {
+                saved += 1;
+            }
+        }
+        if saved >= MIN_MOVED_ROWS.max(lines / 4) && best.is_none_or(|(most, _)| saved > most) {
+            best = Some((saved, by));
+        }
+    }
+    let (_, by) = best?;
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for i in 0..lines {
+        let j = i as i32 + by;
+        if j >= 0 && (j as usize) < lines && same(i, j as usize) && !same(i, i) {
+            match runs.last_mut() {
+                Some(run) if run.1 == i => run.1 = i + 1,
+                _ => runs.push((i, i + 1)),
+            }
+        }
+    }
+    if by < 0 {
+        runs.reverse();
+    }
+    Some(Shift { by, runs, width: 0 })
 }
 
 /// What the draw callback is to paint.
 enum Plan {
     Full,
-    Rows(Vec<bool>),
+    Rows(Vec<bool>, Option<Shift>),
     /// A row damage arrived after something that needs a full repaint.
     Nothing,
 }
@@ -277,16 +372,94 @@ impl GridMemo {
     ) -> Repaint {
         let scrolled = matches!(term.damage(), TermDamage::Full);
         term.reset_damage();
-        if !enabled() || scrolled || status != self.status || self.key != Some(Key::of(term, rect, text)) {
+        let key = Key::of(term, rect, text);
+        let moved = self.key.is_some_and(|painted| painted.display_offset != key.display_offset);
+        if !enabled()
+            || status != self.status
+            || self.key.map(Key::without_offset) != Some(key.without_offset())
+        {
             return Repaint::Full;
         }
-        let signatures = row_signatures(term);
+        let lines = term.screen_lines();
+        // Output that scrolls the terminal is mostly a flood that replaces the
+        // whole screen between two paints: three rows (top, middle, bottom)
+        // show at once whether any row of the screen is still on the surface
+        // somewhere else, before every row is hashed.
+        if (scrolled || moved) && self.shift.is_none() && lines >= 2 * MIN_MOVED_ROWS {
+            let probes = [0, lines / 2, lines - 1];
+            let new = row_signatures_of(term, probes.into_iter());
+            if !new.iter().any(|(signature, _)| self.rows.contains(&Some(*signature))) {
+                return Repaint::Full;
+            }
+        }
+        let (signatures, extents): (Vec<u64>, Vec<u16>) =
+            row_signatures_of(term, 0..lines).into_iter().unzip();
+        let shifted = if scrolled || moved || self.shift.is_some() {
+            // Output scrolled the terminal, or the viewport moved through the
+            // history: the rows that moved are copied on the surface and only
+            // the others are painted.
+            find_shift(&self.rows, &signatures)
+        } else {
+            None
+        };
+        if moved && shifted.is_none() || self.shift.is_some() && shifted.is_none() {
+            return Repaint::Full;
+        }
+        if let Some(mut shift) = shifted {
+            let mut owed: Vec<bool> = signatures
+                .iter()
+                .enumerate()
+                .map(|(row, signature)| self.rows.get(row).copied().flatten() != Some(*signature))
+                .collect();
+            for &(first, end) in &shift.runs {
+                owed[first..end].fill(false);
+            }
+            // The cursor blinks without a signature of its own: its row is
+            // painted again whatever moved.
+            let cursor = term.renderable_content().cursor.point.line.0 + term.grid().display_offset() as i32;
+            if let Some(slot) = usize::try_from(cursor).ok().and_then(|row| owed.get_mut(row)) {
+                *slot = true;
+            }
+            spread_over_wrapped_lines(term, &mut owed);
+            // Nothing but background beyond the widest row, before or after.
+            let known = (0..lines).all(|row| {
+                self.rows.get(row).copied().flatten().is_some()
+                    && self.used.get(row).is_some_and(|used| *used != UNKNOWN_WIDTH)
+            });
+            let columns = if known {
+                let before = self.used.iter().copied().max().unwrap_or(0);
+                usize::from(before.max(extents.iter().copied().max().unwrap_or(0)))
+            } else {
+                usize::MAX
+            };
+            let (x, y, width, height) = rect;
+            shift.width = (columns.min(1 << 20) as i32)
+                .saturating_mul(text.cell_width())
+                .clamp(0, width);
+            let shift_width = shift.width;
+            self.shift = Some(shift);
+            self.key = Some(key);
+            self.owed.resize(lines, false);
+            for (mine, now) in self.owed.iter_mut().zip(&owed) {
+                *mine |= *now;
+            }
+            // Any row may be repainted by the draw (a link mark that moved),
+            // so the whole grid is damaged, as a copy of rows is.
+            let bottom = (y + lines as i32 * text.cell_height()).min(y + height);
+            return Repaint::Rows(vec![(x, y, shift_width, bottom - y)]);
+        }
         let mut owed: Vec<bool> = signatures
             .iter()
             .enumerate()
             .map(|(row, signature)| self.rows.get(row).copied().flatten() != Some(*signature))
             .collect();
         spread_over_wrapped_lines(term, &mut owed);
+        // A full damage that moved no rows (a program that clears the screen
+        // and draws it again) still leaves the rows whose signature held as
+        // they are, unless most rows changed, when the whole pane is simpler.
+        if scrolled && owed.iter().filter(|owed| **owed).count() * 4 >= owed.len() * 3 {
+            return Repaint::Full;
+        }
         self.owe(rect, text, &owed)
     }
 
@@ -345,15 +518,20 @@ impl GridMemo {
 
     fn plan(&mut self, damage: Damage, key: &Key, header: u64) -> (Plan, bool) {
         if damage != Damage::User1 {
+            self.shift = None;
             return (Plan::Full, false);
         }
         if self.key.as_ref() != Some(key) {
             // The geometry or colours moved after the damage was asked for:
             // the clip covers rows at old positions. Paint nothing now and
             // repaint the pane next turn.
+            self.shift = None;
             return (Plan::Nothing, true);
         }
-        (Plan::Rows(std::mem::take(&mut self.owed)), header != self.header)
+        (
+            Plan::Rows(std::mem::take(&mut self.owed), self.shift.take()),
+            header != self.header,
+        )
     }
 }
 
@@ -433,9 +611,9 @@ pub(crate) fn paint<T: EventListener>(
     let key = Key::of(term, rect, text);
     let mut memo = memo.borrow_mut();
     let (plan, mut follow_up) = memo.plan(damage, &key, header);
-    let rows = match &plan {
-        Plan::Full => None,
-        Plan::Rows(rows) => Some(rows.as_slice()),
+    let (mut owed, shift) = match plan {
+        Plan::Full => (None, None),
+        Plan::Rows(rows, shift) => (Some(rows), shift),
         Plan::Nothing => {
             memo.key = None;
             drop(memo);
@@ -443,19 +621,59 @@ pub(crate) fn paint<T: EventListener>(
             return;
         }
     };
-    if rows.is_none() {
+    if owed.is_none() {
         draw_header();
     }
     let _paint = crate::bench::PaintTimer::start();
     let clip = crate::render_fast::clip_rectangles(frame_rect);
     let (x, y, w, h) = rect;
-    crate::render::grid_rows(term, x, y, w, h, text, cursor_visible, links, fast, rows);
     let lines = term.screen_lines();
-    let signatures = row_signatures(term);
+    let cell_height = text.cell_height();
+    let (signatures, extents): (Vec<u64>, Vec<u16>) = row_signatures_of(term, 0..lines).into_iter().unzip();
     let marks = link_signatures(lines, term.grid().display_offset(), links);
     memo.rows.resize(lines, None);
+    memo.used.resize(lines, UNKNOWN_WIDTH);
     memo.links.resize(lines, 0);
-    let cell_height = text.cell_height();
+    // Rows are painted whole, but a pane that scrolled damages (and copies)
+    // only the columns that hold anything.
+    let painted_width = shift.as_ref().map_or(w, |shift| shift.width);
+    let band_of = |first: usize, end: usize| {
+        let top = y + first as i32 * cell_height;
+        (x, top, painted_width, (y + h).min(y + end as i32 * cell_height) - top)
+    };
+    if let (Some(owed), Some(shift)) = (owed.as_mut(), shift) {
+        // Rows that moved are copied on the surface first, with the painted
+        // state they bring along; a copy that did not reach the surface is
+        // painted instead.
+        let (rows, links_before, used_before) = (memo.rows.clone(), memo.links.clone(), memo.used.clone());
+        for (first, end) in shift.runs {
+            let band = band_of(first, end);
+            let from = band.1 + shift.by * cell_height;
+            let reached = clip.as_deref().is_some_and(|clip| covers(clip, band))
+                && crate::render_fast::copy_band(x, from, band.1, band.2, band.3);
+            for row in first..end {
+                if reached {
+                    let source = (row as i32 + shift.by) as usize;
+                    memo.rows[row] = rows[source];
+                    memo.links[row] = links_before[source];
+                    memo.used[row] = used_before[source];
+                } else {
+                    memo.rows[row] = None;
+                    owed[row] = true;
+                    follow_up = true;
+                }
+            }
+        }
+        // A link mark that moved on a row that stayed is painted now too.
+        for row in 0..lines {
+            if !owed[row] && memo.links[row] != marks[row] {
+                owed[row] = true;
+            }
+        }
+        spread_over_wrapped_lines(term, owed);
+    }
+    let rows = owed.as_deref();
+    crate::render::grid_rows(term, x, y, w, h, text, cursor_visible, links, fast, rows);
     for row in 0..lines {
         let painted = rows.is_none_or(|rows| rows.get(row).copied().unwrap_or(false));
         if !painted {
@@ -465,10 +683,10 @@ pub(crate) fn paint<T: EventListener>(
             }
             continue;
         }
-        let top = y + row as i32 * cell_height;
-        let band = (x, top, w, (y + h).min(top + cell_height) - top);
+        let band = band_of(row, row + 1);
         let reached = clip.as_deref().is_some_and(|clip| covers(clip, band));
         memo.rows[row] = reached.then_some(signatures[row]);
+        memo.used[row] = if reached { extents[row] } else { UNKNOWN_WIDTH };
         memo.links[row] = marks[row];
     }
     if rows.is_none() {
@@ -558,6 +776,9 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
         Blink,
         Resize(usize, usize),
         ScrollView(i32),
+        /// A full-screen program clears the screen and draws it again, one
+        /// line different.
+        Redraw,
     }
     struct Case {
         name: &'static str,
@@ -583,9 +804,21 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
         case("cursor blink", "\x1b[4;3H", Change::Blink, Expect::Partial),
         case("link hover on", "", Change::Hover(hover), Expect::Partial),
         case("change inside a wrapped reference", "", Change::Output("\x1b[6;10HX\x1b[14;17H"), Expect::Partial),
-        case("output scrolls", "", Change::Output("\r\na\r\nb\r\nc ADR-9"), Expect::Full),
+        case("output scrolls", "", Change::Output("\r\na\r\nb\r\nc ADR-9"), Expect::Partial),
+        case("output scrolls on a narrow screen", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Partial),
+        case("output scrolls a long first row away", "\x1b[2J\x1b[Ha much longer line than any other row of this screen is\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew\r\nnew"), Expect::Partial),
+        case("output scrolls a short row over a long one", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\na much longer line than any other row of this screen is\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Partial),
+        case("output scrolls with the cursor far right", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\n\x1b[40Cnew\x1b[A"), Expect::Partial),
+        case("redraw with one line different", "", Change::Redraw, Expect::Partial),
+        case("output scrolls by one line", "", Change::Output("\r\nz"), Expect::Partial),
+        case("output scrolls by five lines", "", Change::Output("\r\n\r\n\r\n\r\n\r\n"), Expect::Partial),
+        case("reverse scroll", "\x1b[1;1H", Change::Output("\x1bM\x1bM"), Expect::Partial),
+        case("scroll region with a fixed bottom line", "", Change::Output("\x1b[1;12r\x1b[12;1H\r\n\r\nq\x1b[r"), Expect::Partial),
+        case("scroll with the cursor on a moved row", "\x1b[8;4H", Change::Output("\x1b[14;1H\r\n\x1b[7;4H"), Expect::Partial),
+        case("screen cleared and drawn again", "", Change::Output("\x1b[2J\x1b[H\x1b[31mnew\x1b[0m\r\nscreen"), Expect::Full),
         case("resize", "", Change::Resize(50, 12), Expect::Full),
-        case("viewport scroll", "\r\n\r\n\r\n\r\n", Change::ScrollView(2), Expect::Full),
+        case("viewport scroll", "\r\n\r\n\r\n\r\n", Change::ScrollView(2), Expect::Partial),
+        case("viewport scroll through history", "\r\nh0\r\nh1\r\nh2\r\nh3\r\nh4\r\nh5\r\nh6\r\nh7\r\nh8\r\nh9\r\nh10\r\nh11\r\nh12\r\nh13\r\nh14\r\nh15\r\nh16\r\nh17\r\nh18\r\nh19\r\nh20\r\nh21\r\nh22\r\nh23\r\nh24\r\nh25\r\nh26\r\nh27\r\nh28\r\nh29\r\nh30\r\nh31\r\nh32\r\nh33\r\nh34\r\nh35\r\nh36\r\nh37\r\nh38\r\nh39", Change::ScrollView(7), Expect::Partial),
     ];
     cases.push(Case {
         hover,
@@ -668,6 +901,11 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
                 rect_now = (3, 2, *cols as i32 * cw, *rows as i32 * ch);
                 memo.borrow_mut().request(&mut term, rect_now, text, 0)
             }
+            Change::Redraw => {
+                let again = format!("\x1b[2J\x1b[H{}", base.replace("line 2 the", "line X the"));
+                crate::session_processor().advance(&mut term, again.as_bytes());
+                memo.borrow_mut().request(&mut term, rect_now, text, 0)
+            }
             Change::ScrollView(delta) => {
                 term.scroll_display(alacritty_terminal::grid::Scroll::Delta(*delta));
                 memo.borrow_mut().request(&mut term, rect_now, text, 0)
@@ -715,10 +953,13 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
             assert_eq!(again, Repaint::Rows(Vec::new()), "case {:?}: rows owed after the repaint", case.name);
         }
     }
+    use std::sync::atomic::Ordering::Relaxed;
     println!(
-        "Offscreen partial repaint identical to a full repaint: {} cases, {} rows repainted partially",
+        "Offscreen partial repaint identical to a full repaint: {} cases, {} rows repainted partially, {} bands moved in memory and {} by Cairo",
         cases.len(),
-        partial_rows
+        partial_rows,
+        crate::render_fast::MOVED_IN_MEMORY.load(Relaxed),
+        crate::render_fast::MOVED_BY_CAIRO.load(Relaxed)
     );
     Ok(())
 }
@@ -766,6 +1007,50 @@ mod tests {
         assert_eq!(after[0], selected[0]);
         assert_ne!(after[1], selected[1]);
         assert_eq!(after[3], selected[3]);
+    }
+
+    fn runs(old: &[u64], new: &[u64]) -> Option<(i32, Vec<(usize, usize)>)> {
+        let old: Vec<Option<u64>> = old.iter().map(|signature| Some(*signature)).collect();
+        find_shift(&old, new).map(|shift| (shift.by, shift.runs))
+    }
+
+    #[test]
+    fn a_shift_is_found_in_either_direction_and_ignores_rows_that_stayed() {
+        let old: Vec<u64> = (1..=12).collect();
+        // Scrolled up by three: rows 0..9 show old rows 3..12, three are new.
+        let mut up: Vec<u64> = (4..=12).collect();
+        up.extend([100, 101, 102]);
+        assert_eq!(runs(&old, &up), Some((3, vec![(0, 9)])));
+        // Scrolled down by two.
+        let mut down = vec![100, 101];
+        down.extend(1..=10);
+        assert_eq!(runs(&old, &down), Some((-2, vec![(2, 12)])));
+        // Nothing moved, or too little to be worth a copy.
+        assert_eq!(runs(&old, &old), None);
+        let mut few: Vec<u64> = (50..62).collect();
+        few[0] = 3;
+        assert_eq!(runs(&old, &few), None);
+        // A fixed bottom row stays where it is and is not copied.
+        let mut region: Vec<u64> = (2..=11).collect();
+        region.extend([100, 12]);
+        assert_eq!(runs(&old, &region), Some((1, vec![(0, 10)])));
+        // Rows unknown on the surface are never a source.
+        let unknown = vec![None; 12];
+        assert!(find_shift(&unknown, &up).is_none());
+    }
+
+    #[test]
+    fn a_row_reports_the_columns_that_hold_anything() {
+        let size = crate::TermSize::new(20, 4);
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &size,
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(&mut term, b"abc\r\n  \x1b[41m \x1b[0m\r\n\r\n\x1b[4;1H");
+        let extents: Vec<u16> = row_signatures_of(&term, 0..4).into_iter().map(|(_, used)| used).collect();
+        // Text, a coloured blank, nothing, and the cursor with room for a wide cell.
+        assert_eq!(extents, vec![3, 3, 0, 2]);
     }
 
     #[test]

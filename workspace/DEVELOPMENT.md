@@ -511,8 +511,10 @@ truecolor SGR on every line), `wide-text` (CJK, emoji, combining marks), `scroll
 (full-screen alternate-screen repaint at 30 fps with mouse tracking on), `links`
 (dense `ADR-`/`SPEC-` identifiers and paths), `resize` (window resizing during
 output), `many-panes` (every pane floods; use with `--panes 4|6|8|16`), `idle`
-(no output: the wake-up cost) and `mixed` (short commands, a burst, a progress
-bar). `--scrollback` takes one of the app's presets (0, 250, 500, 1000, 2000).
+(no output: the wake-up cost), `mixed` (short commands, a burst, a progress
+bar) and `stream` (eight lines every 16 ms per pane, the pace of a program that
+prints as it works: a few lines of scroll per paint). `--scrollback` takes one
+of the app's presets (0, 250, 500, 1000, 2000).
 The window is sized to the screen; a layout that cannot open within 60 s exits
 with code 3 and says so.
 
@@ -567,13 +569,19 @@ arm64 runner if wanted, since CI hardware varies too much for absolute budgets.
 
 `CYPRESS_DYNAMIC_FAST_PAINT_FIXTURE=1 cypress-workspace --dynamic-layout` runs
 the offscreen pixel-identity fixtures. The row-buffer painter's: 15 cases are
-painted by both painters and compared byte for byte. Row repaint's: 12 cases
+painted by both painters and compared byte for byte. Row repaint's: 24 cases
 (cursor move, single cell, progress bar step, cursor blink, link hover on and
-off, selection extend and shrink, a change inside a wrapped reference; and
-output that scrolls, a resize and a viewport scroll, which must repaint in
-full) paint a state in full, change it as the app does, repaint only the rows
-the pane asks for under a clip of exactly those rows, and compare the result
-with a fresh full paint byte for byte.
+off, selection extend and shrink, a change inside a wrapped reference;
+output that scrolls by one, three and five lines, a reverse scroll, a scroll
+region with a fixed bottom line, a scroll with the cursor on a moved row, on
+a narrow screen, a long row scrolled away or under a short one, and with the
+cursor far right, a viewport scroll and one through the history, which move
+the painted rows and repaint the rest; a full-screen program that clears the
+screen and draws it again with one line different, which repaints that row;
+and a screen drawn all new and a resize, which must repaint in full) paint a
+state in full, change it as the app does, repaint only the rows the pane asks
+for under a clip of exactly those rows, and compare the result with a fresh
+full paint byte for byte.
 
 How a pane paints (`render_fast.rs`, `grid_damage.rs`, `redraw_gate.rs`):
 rows are composed in `0x00RRGGBB` words and handed to the toolkit's own Cairo
@@ -582,8 +590,24 @@ image-sized buffers and converts every pixel per call). Each pane keeps a
 signature of every viewport row as last painted (cells, selection, cursor);
 output, a selection change, a blink or a hover damages only the rows that
 differ, with FLTK's region damage, and the draw repaints only those rows and
-not the header, so a Wayland commit copies and damages only them. A scroll,
-the alternate screen, a resize or a colour change repaints the pane. Output
+not the header, so a Wayland commit copies and damages only them. Output that
+scrolls the terminal (alacritty reports every scroll as full damage and not by
+how many lines) or a viewport that moves through the history is told from the
+row signatures: the shift that maps the most painted rows onto rows of the new
+state is found, those rows are moved on the surface (`render_fast::copy_band`:
+a `memmove` per pixel row when the toolkit's surface is in memory, as on
+Wayland, a Cairo copy of the surface onto itself otherwise, as on X11), and
+only the rows that are new, the cursor row and the rows whose link marks moved
+are painted. The copy and the damage stop at the widest row on the screen
+before or after, since everything to the right of it is background on both
+sides, and everything is repainted when no shift saves anything (a flood that
+replaces the whole screen between two paints is told by three probe rows
+before any row is hashed), when the rows are not known to be on the surface or
+when a copy did not reach it. A full-screen program that clears the screen and
+draws it again repaints only the rows that differ unless most do. The
+alternate screen, a resize or a colour change repaints the pane. Callers that
+move the viewport without asking `request_grid_repaint` (a pane's own
+`redraw()`) repaint the whole pane, as before. Output
 repaints of a pane are held to at least 16 ms apart, or one and a half times
 what its paints cost when that is longer (at most 100 ms), which keeps a slow
 full-screen program below the compositor's frame rate (on Wayland a frame drawn

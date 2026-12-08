@@ -482,6 +482,14 @@ mod cairo {
         pub(super) fn cairo_fill(cr: *mut c_void);
         pub(super) fn cairo_clip(cr: *mut c_void);
         pub(super) fn cairo_get_target(cr: *mut c_void) -> *mut c_void;
+        pub(super) fn cairo_identity_matrix(cr: *mut c_void);
+        pub(super) fn cairo_image_surface_get_data(surface: *mut c_void) -> *mut u8;
+        pub(super) fn cairo_image_surface_get_stride(surface: *mut c_void) -> c_int;
+        pub(super) fn cairo_image_surface_get_format(surface: *mut c_void) -> c_int;
+        pub(super) fn cairo_image_surface_get_width(surface: *mut c_void) -> c_int;
+        pub(super) fn cairo_image_surface_get_height(surface: *mut c_void) -> c_int;
+        pub(super) fn cairo_surface_get_device_offset(surface: *mut c_void, x: *mut f64, y: *mut f64);
+        pub(super) fn cairo_surface_mark_dirty(surface: *mut c_void);
         pub(super) fn cairo_surface_flush(surface: *mut c_void);
         pub(super) fn cairo_copy_clip_rectangle_list(cr: *mut c_void) -> *mut RectangleList;
         pub(super) fn cairo_rectangle_list_destroy(list: *mut RectangleList);
@@ -560,6 +568,85 @@ fn blit(buf: &mut [u32], width: i32, left: i32, right: i32, height: i32, x: i32,
     }
 }
 
+/// Copy the band of `width` x `height` pixels at (`x`, `from`) onto the one at
+/// (`x`, `to`) of the current surface, the bands overlapping or not: rows that
+/// are already painted move instead of being painted again. A surface in
+/// memory (the Wayland window's buffer, an offscreen) is moved with `memmove`
+/// row by row; any other (X11) by a Cairo copy of the surface onto itself. The
+/// pixels are not touched, so the result is the very bytes that were there.
+/// False when it cannot be done (the caller paints the rows).
+pub(crate) fn copy_band(x: i32, from: i32, to: i32, width: i32, height: i32) -> bool {
+    if width <= 0 || height <= 0 || from == to {
+        return width > 0 && height > 0;
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let Some(cr) = cairo::begin() else {
+            return false;
+        };
+        let mut matrix = cairo::Matrix { xx: 0.0, yx: 0.0, xy: 0.0, yy: 0.0, x0: 0.0, y0: 0.0 };
+        cairo::cairo_get_matrix(cr, &mut matrix);
+        let target = cairo::cairo_get_target(cr);
+        cairo::cairo_surface_flush(target);
+        let data = cairo::cairo_image_surface_get_data(target);
+        let (mut offset_x, mut offset_y) = (0.0, 0.0);
+        cairo::cairo_surface_get_device_offset(target, &mut offset_x, &mut offset_y);
+        let format = cairo::cairo_image_surface_get_format(target);
+        let done = if !data.is_null() && (format == 0 || format == cairo::FORMAT_RGB24) {
+            let stride = cairo::cairo_image_surface_get_stride(target) as isize;
+            let left = x + (matrix.x0 + offset_x).round() as i32;
+            let top = |y: i32| y + (matrix.y0 + offset_y).round() as i32;
+            let (surface_w, surface_h) = (
+                cairo::cairo_image_surface_get_width(target),
+                cairo::cairo_image_surface_get_height(target),
+            );
+            let inside = left >= 0
+                && left + width <= surface_w
+                && top(from.min(to)) >= 0
+                && top(from.max(to)) + height <= surface_h;
+            if inside {
+                let bytes = width as usize * 4;
+                let rows: Box<dyn Iterator<Item = i32>> = if to < from {
+                    Box::new(0..height)
+                } else {
+                    Box::new((0..height).rev())
+                };
+                for row in rows {
+                    let source = data.offset((top(from) + row) as isize * stride + left as isize * 4);
+                    let target_row = data.offset((top(to) + row) as isize * stride + left as isize * 4);
+                    std::ptr::copy(source, target_row, bytes);
+                }
+                cairo::cairo_surface_mark_dirty(target);
+                MOVED_IN_MEMORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            inside
+        } else {
+            // Device coordinates, whole pixels, the surface as its own source.
+            cairo::cairo_identity_matrix(cr);
+            cairo::cairo_set_source_surface(cr, target, 0.0, f64::from(to - from));
+            cairo::cairo_set_antialias(cr, cairo::ANTIALIAS_NONE);
+            cairo::cairo_rectangle(
+                cr,
+                f64::from(x) + matrix.x0,
+                f64::from(to) + matrix.y0,
+                f64::from(width),
+                f64::from(height),
+            );
+            cairo::cairo_fill(cr);
+            cairo::cairo_surface_flush(target);
+            MOVED_BY_CAIRO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            true
+        };
+        cairo::cairo_restore(cr);
+        done
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (x, from, to, width, height);
+        false
+    }
+}
+
 /// The current clip inside `bound`, as whole-pixel rectangles (x, y, w, h) in
 /// toolkit coordinates, exactly as Cairo holds it; None when it cannot say (no
 /// Cairo context, a scaled transform, or a clip that is not whole rectangles).
@@ -608,6 +695,10 @@ pub(crate) fn clip_rectangles(bound: (i32, i32, i32, i32)) -> Option<Vec<(i32, i
         None
     }
 }
+
+/// Bands `copy_band` moved with `memmove` and with a Cairo copy, for the fixtures' report.
+pub(crate) static MOVED_IN_MEMORY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static MOVED_BY_CAIRO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Rows painted through `blit` so far, for the fixtures' report.
 pub(crate) static BLITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
