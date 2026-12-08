@@ -8488,7 +8488,7 @@ mod tests {
 
     #[test]
     fn a_picked_folder_registers_like_a_typed_one_and_cancel_does_nothing() {
-        let scratch = SyntheticProjects::create().unwrap();
+        let scratch = SyntheticProjects::create_in(&std::env::temp_dir()).unwrap();
         let folder = scratch.working_directory(false).unwrap().to_path_buf();
         let focus = Focus::default();
         let mut registry = registration::Registry::default();
