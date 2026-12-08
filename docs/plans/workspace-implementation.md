@@ -123,6 +123,19 @@ read-only instruction in every prompt typed into an agent program; the owner's
 real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
+TODO (owner, 2026-12-08): do the same performance work on macOS and Windows as on
+   the Raspberry Pi 4: lowest CPU and wakeups, same fluidity. What exists: the
+   row-buffer painter, row signatures, scroll blit and the throttle are Linux-only
+   today (off elsewhere, and off when the display scale is not 1.0; the fallback is
+   draw_image and full repaints); the `--bench` CPU/RSS/temperature numbers come from
+   /proc and are zeros on other platforms. Needed: per-platform process metrics for
+   the bench (macOS task_info/proc_pid_rusage, Windows GetProcessTimes/GetThreadTimes
+   and wakeups via thread context switch counters), a wakeup inventory per platform
+   (FSEvents/ReadDirectoryChangesW watchers, ConPTY reader threads, FLTK timers),
+   measurements on a real Mac (arm64) and a real Windows machine (CI runners only
+   run unit tests), a painter path for Cocoa/GDI backends or a measured reason to
+   keep draw_image, scaled-display (Retina) behaviour without adding scaling logic,
+   and budgets per platform.
 Binaries: all five committed binaries (linux x86_64/aarch64, macos arm64/x86_64,
    windows x86_64) were refreshed from CI run 47992979028 (all six jobs green, head
    17b60bd) and their notices regenerated. The Linux directories now carry lib/
