@@ -9,11 +9,15 @@
 //! and a left edge pulled in so the menu stays inside the window.
 use fltk::{
     draw,
-    enums::Font,
     menu::{MenuFlag, MenuItem},
+    prelude::*,
 };
 
 use crate::{icons::Icon, theme};
+
+/// The menu text: the chrome sans at 13 px, named on every item so the popup
+/// does not depend on FLTK's global menu slots, and measured with the same face.
+const MENU_SIZE: i32 = 13;
 
 /// Space kept on each side of a label.
 const PAD: i32 = 10;
@@ -48,7 +52,7 @@ impl Entry {
 }
 
 fn text_width(text: &str) -> i32 {
-    draw::set_font(Font::Helvetica, fltk::app::font_size());
+    draw::set_font(theme::UI_FONT, MENU_SIZE);
     draw::width(text).ceil() as i32
 }
 
@@ -124,6 +128,8 @@ pub(super) fn popup(
         let Some(mut item) = menu.at(index as i32) else {
             continue;
         };
+        item.set_label_font(theme::UI_FONT);
+        item.set_label_size(MENU_SIZE);
         if !entry.enabled {
             item.deactivate();
         }

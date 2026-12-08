@@ -103,6 +103,8 @@ pub(crate) fn clear<T: EventListener>(term: &mut Term<T>) -> bool {
 
 pub(super) fn configure(menu: &mut MenuButton, current: Limit) {
     menu.clear();
+    menu.set_text_font(crate::theme::UI_FONT);
+    menu.set_text_size(13);
     for limit in Limit::PRESETS {
         let amount = if limit.lines() == 0 {
             "Off".to_owned()

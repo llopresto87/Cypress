@@ -96,6 +96,8 @@ pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
     // The popup list is a flat popover surface with the border token (the stock
     // menu draws the choice's own, empty, frame otherwise).
     choice.set_menu_frame(FrameType::UpBox);
+    choice.set_text_font(super::UI_FONT);
+    choice.set_text_size(13);
     choice.super_draw(false);
     choice.draw(|choice| {
         let t = tokens();
