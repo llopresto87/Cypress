@@ -189,12 +189,17 @@ mode 0700 and `CYPRESS_WORKSPACE_CONFIG_DIR` overrides it.
 
 Pending, in order:
 
-1. A CI job that refreshes the committed binaries when work lands on `main` (an
-   agent is building it; the dry run runs on every `gui_beta` push). Operating
-   rule once live: develop on `gui_beta`, fast-forward `main` (owner go), CI makes
-   one bot commit on `main` with `workspace/bin/BUILT-FROM.txt`, then
-   `git merge --ff-only origin/main` back into `gui_beta`; no more refreshes by
-   hand. Each refresh adds about 50 MB to the history.
+1. The CI job that refreshes the committed binaries is live on `main` from
+   2026-12-08 (`publish-binaries` in `.github/workflows/workspace-native.yml`; a dry
+   run, `publish-dry-run`, runs on every `gui_beta` push). It was switched on with a
+   `[skip ci]` push because the binaries had just been refreshed by hand, so the
+   first bot commit arrives with the next source change that reaches `main` (or a
+   manual `gh workflow run workspace-native.yml --ref main`). Operating rule:
+   develop on `gui_beta`, fast-forward `main` (owner go), CI makes one bot commit
+   with `workspace/bin/BUILT-FROM.txt`, then `git merge --ff-only origin/main` back
+   into `gui_beta`; no more refreshes by hand. Each refresh adds about 50 MB to the
+   history. Not yet proven: the real push by the bot (needs `main` to accept pushes
+   from `github-actions`).
 2. The same performance work on macOS and Windows (owner todo): the painter, row
    signatures, scroll blit, throttle and the Wayland frame-callback pacing are
    Linux-only today (the fallback is `draw_image` and full repaints), the `--bench`
