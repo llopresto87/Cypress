@@ -773,14 +773,22 @@ mod windows {
             let stop = Arc::new(AtomicBool::new(false));
             let index = self.directories.len();
             let address = handle.as_raw_handle() as usize;
+            let (issued, first_read) = std::sync::mpsc::channel();
             let thread = {
                 let stop = stop.clone();
                 let signal = self.signal.clone();
                 let serial = self.serial;
                 thread::Builder::new()
                     .name("selected-project-dir-watch".into())
-                    .spawn(move || read_changes(address as HANDLE, &stop, &signal, serial, index))?
+                    .spawn(move || {
+                        read_changes(address as HANDLE, &stop, &signal, serial, index, &issued)
+                    })?
             };
+            // Windows reports nothing that happens before the first
+            // ReadDirectoryChangesW call is in flight, so the subscription is
+            // not armed until the reader thread has issued it (bounded: a
+            // reader that cannot start reports its failure instead).
+            let _ = first_read.recv_timeout(Duration::from_secs(5));
             self.directories.push((relative.to_owned(), kind));
             self.readers.push(Reader {
                 handle: Some(handle),
@@ -945,7 +953,14 @@ mod windows {
         signal.changed.notify_all();
     }
 
-    fn read_changes(handle: HANDLE, stop: &AtomicBool, signal: &Signal, serial: u64, index: usize) {
+    fn read_changes(
+        handle: HANDLE,
+        stop: &AtomicBool,
+        signal: &Signal,
+        serial: u64,
+        index: usize,
+        issued: &std::sync::mpsc::Sender<()>,
+    ) {
         const FILTER: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
             | FILE_NOTIFY_CHANGE_DIR_NAME
             | FILE_NOTIFY_CHANGE_ATTRIBUTES
@@ -956,6 +971,7 @@ mod windows {
         let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if event.is_null() {
             post(signal, serial, Raw::Failed(index));
+            let _ = issued.send(());
             return;
         }
         let mut buffer = vec![0u32; BUFFER_WORDS];
@@ -978,6 +994,8 @@ mod windows {
                     None,
                 )
             };
+            // Armed (or failed): release the thread waiting in `Source::add`.
+            let _ = issued.send(());
             if started == 0 {
                 eprintln!(
                     "Project watcher: ReadDirectoryChangesW failed: {}",
@@ -1046,8 +1064,13 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// A slow shared runner (Windows CI) can take seconds to deliver a
+    /// notification; a passing run returns as soon as the outcome arrives, so
+    /// the bound only limits how long a real failure takes to report.
+    const DEADLINE: Duration = Duration::from_secs(60);
+
     fn wait_for(sync: &Sync, expected: impl Fn(&Changes) -> bool) -> Changes {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + DEADLINE;
         loop {
             if let Some(changes) = sync.poll() {
                 if expected(&changes) {
@@ -1285,7 +1308,7 @@ mod tests {
         let shared = sync.shared.clone();
         assert!(shared.alive.load(Ordering::Acquire));
         drop(sync);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + DEADLINE;
         while shared.alive.load(Ordering::Acquire) {
             assert!(Instant::now() < deadline, "the watcher thread did not stop");
             thread::sleep(Duration::from_millis(10));
