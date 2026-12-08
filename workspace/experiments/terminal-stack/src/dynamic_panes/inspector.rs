@@ -81,7 +81,7 @@ const RECORD_LIST_NODE: u64 = NAVIGATION_START + NAVIGATION.len() as u64;
 const PREVIOUS_PAGE_NODE: u64 = RECORD_LIST_NODE + 1;
 const NEXT_PAGE_NODE: u64 = PREVIOUS_PAGE_NODE + 1;
 const FIRST_RECORD_NODE: u64 = NEXT_PAGE_NODE + 1;
-const SEARCH_QUERY_NODE: u64 = FIRST_RECORD_NODE + catalog::PAGE_SIZE as u64;
+const SEARCH_QUERY_NODE: u64 = FIRST_RECORD_NODE + catalog::MAX_PAGE_SIZE as u64;
 const SEARCH_SUBMIT_NODE: u64 = SEARCH_QUERY_NODE + 1;
 const REFRESH_NODE: u64 = SEARCH_SUBMIT_NODE + 1;
 const REFRESH_TOOLTIP: &str = "Reload this list from the project folder";
@@ -1427,6 +1427,30 @@ impl Inspector {
         placement
     }
 
+    /// Fits the rows a page holds to the room the embedded list has (wrapped rows
+    /// take two lines each, so the estimate never overfills), keeping the first
+    /// row shown where it was.
+    fn fit_page_size(&mut self, available: i32) {
+        let rows = usize::try_from(available / 34).unwrap_or(0);
+        let Some(old) = catalog::set_page_size(rows) else {
+            return;
+        };
+        self.catalog.repage(old);
+        for view in [&mut self.graph_filter_base, &mut self.catalog_filter_base]
+            .into_iter()
+            .flatten()
+        {
+            view.repage(old);
+        }
+        for view in [&mut self.contract_overview, &mut self.graph_overview] {
+            if let Some((view, _)) = view {
+                view.repage(old);
+            }
+        }
+        self.state.revise();
+        self.render_catalog();
+    }
+
     pub(super) fn resize_navigation(&mut self) {
         self.fit_overview_details();
         let input_space = 34 * i32::from(self.search_controls.visible())
@@ -1452,6 +1476,7 @@ impl Inspector {
                     overview_space,
                     button_rows,
                 );
+                self.fit_page_size(available);
                 let record_height =
                     embedded_record_height(
                         self.catalog.visible().len(),
@@ -3657,7 +3682,7 @@ impl RowSpacers {
 /// the eight rows the beside-the-sidebar list was limited to. `extra` is what the
 /// wrapped rows of the page add.
 fn embedded_record_height(rows: usize, available: i32, scrollbar: i32, extra: i32) -> i32 {
-    let required = (rows.min(catalog::PAGE_SIZE) as i32 * 18).max(8) + extra + scrollbar;
+    let required = (rows.min(catalog::page_size()) as i32 * 18).max(8) + extra + scrollbar;
     available.clamp(8, required.max(8))
 }
 
@@ -5775,7 +5800,7 @@ mod tests {
     fn populated_search_and_query_accessibility_nodes_do_not_overlap() {
         let navigation_end = NAVIGATION_START + NAVIGATION.len() as u64;
         assert!(navigation_end <= RECORD_LIST_NODE);
-        assert!(FIRST_RECORD_NODE + catalog::PAGE_SIZE as u64 <= SEARCH_QUERY_NODE);
+        assert!(FIRST_RECORD_NODE + catalog::MAX_PAGE_SIZE as u64 <= SEARCH_QUERY_NODE);
         assert!(SEARCH_SUBMIT_NODE < NODES_PER_PRESENTATION);
     }
 

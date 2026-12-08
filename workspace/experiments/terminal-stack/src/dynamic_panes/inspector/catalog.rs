@@ -2,7 +2,27 @@
 
 use std::path::PathBuf;
 
+/// Rows a page holds when the list's height is not known, and the fewest it
+/// ever holds.
 pub(super) const PAGE_SIZE: usize = 8;
+/// The most rows a page holds: the accessibility node ids reserve this many.
+pub(super) const MAX_PAGE_SIZE: usize = 40;
+
+thread_local! {
+    static PAGE_NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(PAGE_SIZE) };
+}
+
+/// The rows a page holds now: the inspector fits it to the list's height.
+pub(super) fn page_size() -> usize {
+    PAGE_NOW.with(std::cell::Cell::get)
+}
+
+/// Sets the page size (clamped); returns the size it replaced when it changed.
+pub(super) fn set_page_size(rows: usize) -> Option<usize> {
+    let rows = rows.clamp(PAGE_SIZE, MAX_PAGE_SIZE);
+    let old = PAGE_NOW.with(|now| now.replace(rows));
+    (old != rows).then_some(old)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GraphField {
@@ -369,7 +389,7 @@ impl CatalogView {
     }
 
     pub(super) fn focus_graph(&self, selected: usize) -> Option<Self> {
-        if selected >= PAGE_SIZE {
+        if selected >= page_size() {
             return None;
         }
         let Self::Ready {
@@ -380,7 +400,7 @@ impl CatalogView {
         else {
             return None;
         };
-        let selected = page.checked_mul(PAGE_SIZE)?.checked_add(selected)?;
+        let selected = page.checked_mul(page_size())?.checked_add(selected)?;
         let node = paths
             .get(..=selected)?
             .iter()
@@ -738,8 +758,9 @@ impl CatalogView {
         let Self::Ready { paths, page, .. } = self else {
             return &[];
         };
-        let start = page * PAGE_SIZE;
-        &paths[start..paths.len().min(start + PAGE_SIZE)]
+        // A page index left from a smaller page size never points past the rows.
+        let start = (page * page_size()).min(paths.len());
+        &paths[start..paths.len().min(start + page_size())]
     }
 
     #[cfg(feature = "plant-link-check")]
@@ -769,7 +790,7 @@ impl CatalogView {
         let Self::Ready { paths, page, .. } = self else {
             return false;
         };
-        let start = *page * PAGE_SIZE;
+        let start = *page * page_size();
         for (row, label) in paths[start..start + records.len()].iter_mut().zip(labels) {
             row.record_metadata = Some(label);
         }
@@ -809,19 +830,28 @@ impl CatalogView {
                 && row.graph_label == selected.graph_label
                 && row.graph_origin_key() == selected.graph_origin_key()
         })?;
-        *page = index / PAGE_SIZE;
-        Some((index % PAGE_SIZE + 1) as i32)
+        *page = index / page_size();
+        Some((index % page_size() + 1) as i32)
+    }
+
+    /// Keeps the first row of the page on the page after the page size changed
+    /// from `old` rows.
+    pub(super) fn repage(&mut self, old: usize) {
+        if let Self::Ready { paths, page, .. } = self {
+            let first = *page * old;
+            *page = (first / page_size()).min(paths.len().saturating_sub(1) / page_size());
+        }
     }
 
     pub(super) fn turn(&mut self, amount: isize) {
         if let Self::Ready { paths, page, .. } = self {
             let next = page
                 .saturating_add_signed(amount)
-                .min(paths.len().saturating_sub(1) / PAGE_SIZE);
+                .min(paths.len().saturating_sub(1) / page_size());
             #[cfg(feature = "plant-link-check")]
             if next != *page {
-                let start = *page * PAGE_SIZE;
-                let end = paths.len().min(start + PAGE_SIZE);
+                let start = *page * page_size();
+                let end = paths.len().min(start + page_size());
                 for row in &mut paths[start..end] {
                     if row.version.is_some() {
                         row.record_metadata = None;
@@ -836,7 +866,7 @@ impl CatalogView {
     pub(super) fn page_position(&self) -> Option<(usize, usize)> {
         match self {
             Self::Ready { paths, page, .. } if !paths.is_empty() => {
-                Some((page + 1, paths.len().div_ceil(PAGE_SIZE)))
+                Some((page + 1, paths.len().div_ceil(page_size())))
             }
             _ => None,
         }
@@ -844,7 +874,7 @@ impl CatalogView {
 
     pub(super) fn paging(&self) -> (bool, bool) {
         match self {
-            Self::Ready { paths, page, .. } => (*page > 0, (page + 1) * PAGE_SIZE < paths.len()),
+            Self::Ready { paths, page, .. } => (*page > 0, (page + 1) * page_size() < paths.len()),
             _ => (false, false),
         }
     }
@@ -874,8 +904,8 @@ impl CatalogView {
                 let limit = if *incomplete { " · Incomplete" } else { "" };
                 format!(
                     "{name} · {}–{} of {}{limit}",
-                    page * PAGE_SIZE + 1,
-                    paths.len().min((page + 1) * PAGE_SIZE),
+                    page * page_size() + 1,
+                    paths.len().min((page + 1) * page_size()),
                     paths.len()
                 )
             }
@@ -1047,6 +1077,17 @@ mod tests {
         focused.turn(1);
         assert_eq!(focused.graph_root_label(), Some("Anchor · subsystem"));
         assert!(focused.visible().iter().all(|row| row.detail_only));
+    }
+
+    #[test]
+    fn the_page_size_is_clamped_between_the_default_and_the_node_id_ceiling() {
+        assert_eq!(page_size(), PAGE_SIZE);
+        // Below the default and above the ceiling the size is clamped.
+        assert_eq!(set_page_size(3), None);
+        assert_eq!(set_page_size(500), Some(PAGE_SIZE));
+        assert_eq!(page_size(), MAX_PAGE_SIZE);
+        assert_eq!(set_page_size(PAGE_SIZE), Some(MAX_PAGE_SIZE));
+        assert_eq!(page_size(), PAGE_SIZE);
     }
 
     #[cfg(feature = "plant-link-check")]

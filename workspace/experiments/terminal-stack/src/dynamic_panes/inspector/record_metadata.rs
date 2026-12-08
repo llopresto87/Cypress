@@ -1,7 +1,7 @@
 //! Present authored spec and decision metadata from one visible catalog page.
 
 use super::{
-    catalog::PAGE_SIZE,
+    catalog::MAX_PAGE_SIZE,
     knowledge_graph::{display_atom, field},
     Section,
 };
@@ -243,7 +243,7 @@ pub(super) fn read_page(
             ));
         }
     };
-    if records.len() > PAGE_SIZE {
+    if records.len() > MAX_PAGE_SIZE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Metadata page exceeds its row limit",
@@ -355,7 +355,7 @@ mod tests {
         assert!(read_page(
             &plant,
             Section::Decisions,
-            &vec![records[0].clone(); PAGE_SIZE + 1],
+            &vec![records[0].clone(); MAX_PAGE_SIZE + 1],
             &cancel
         )
         .is_err());
