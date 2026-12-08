@@ -83,7 +83,7 @@ impl HeaderButton {
     pub(super) fn tooltip(self) -> &'static std::ffi::CStr {
         match self {
             HeaderButton::More => c"More console actions",
-            HeaderButton::Split => c"Split this console",
+            HeaderButton::Split => c"Split or move this console",
             HeaderButton::Minimize => c"Minimize (Ctrl+Shift+D)",
             HeaderButton::Zoom => c"Zoom this console (Ctrl+Shift+Z)",
             HeaderButton::Close => c"Close this console (Ctrl+Shift+W)",
@@ -94,12 +94,58 @@ impl HeaderButton {
     pub(super) fn name(self) -> &'static str {
         match self {
             HeaderButton::More => "More console actions",
-            HeaderButton::Split => "Split this console",
+            HeaderButton::Split => "Split or move this console",
             HeaderButton::Minimize => "Minimize (Ctrl+Shift+D)",
             HeaderButton::Zoom => "Zoom this console (Ctrl+Shift+Z)",
             HeaderButton::Close => "Close this console (Ctrl+Shift+W)",
         }
     }
+}
+
+/// What lies under a point of the header bar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Spot {
+    Button,
+    /// The status dot's place.
+    Dot,
+    /// The title text itself: a press starts renaming.
+    Title,
+    Harness,
+    /// The empty bar (beside the title, over the status text, before the
+    /// buttons): a press may pick the pane up.
+    Handle,
+    Outside,
+}
+
+/// Room kept after the title's last letter before the bar is empty.
+const TITLE_PAD: i32 = 8;
+
+/// Pure: what a point (relative to the frame) of a header `width` wide is on.
+/// `ink` is the title's drawn width, 0 until it has been drawn (the whole text
+/// area then counts as the title).
+pub(super) fn spot(layout: &HeaderLayout, width: i32, ink: i32, x: i32, y: i32) -> Spot {
+    let bar = Rect {
+        x: CARD_INSET + 1,
+        y: CARD_INSET + 1,
+        w: width - 2 * (CARD_INSET + 1),
+        h: HEADER_BAR_HEIGHT,
+    };
+    if !bar.contains(x, y) {
+        return Spot::Outside;
+    }
+    if layout.button_at(x, y).is_some() {
+        return Spot::Button;
+    }
+    if layout.harness.is_some_and(|rect| rect.contains(x, y)) {
+        return Spot::Harness;
+    }
+    if x < TITLE_X {
+        return Spot::Dot;
+    }
+    if layout.text.contains(x, y) && (ink <= 0 || x < TITLE_X + ink + TITLE_PAD) {
+        return Spot::Title;
+    }
+    Spot::Handle
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -262,6 +308,9 @@ pub(super) struct HeaderView<'a> {
     /// The title is being edited: the header draws the generated parts around
     /// the editor's place and leaves the editable part to the editor widget.
     pub(super) editing: bool,
+    /// Where the width of the title as drawn is noted, so the header's pointer
+    /// handling can tell the title text from the empty bar around it.
+    pub(super) ink: Option<&'a std::cell::Cell<i32>>,
 }
 
 /// The console number out of a pane title: `Console 3` and `... · Console 3`.
@@ -460,6 +509,9 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
         t.text
     }));
     let visible = reader::fit_heading(&heading, title_width, |value| draw::measure(value, false).0);
+    if let Some(ink) = view.ink {
+        ink.set(draw::measure(&visible, false).0);
+    }
     draw::draw_text2(
         &visible,
         x + text.x,
@@ -588,6 +640,30 @@ mod tests {
     fn viewport_offsets_are_derived_from_the_header_constants() {
         assert_eq!(VIEWPORT_TOP, CARD_INSET + 1 + HEADER_BAR_HEIGHT + HEADER_GAP);
         assert_eq!(VIEWPORT_INSET_X, CARD_INSET + 1 + 12);
+    }
+
+    #[test]
+    fn the_empty_bar_is_the_handle_and_the_title_dot_label_and_buttons_are_not() {
+        let layout = layout(820, 80);
+        let spot_at = |ink, x, y| spot(&layout, 820, ink, x, y);
+        let middle = CARD_INSET + 1 + HEADER_BAR_HEIGHT / 2;
+        assert_eq!(spot_at(100, CARD_INSET + 10, middle), Spot::Dot);
+        assert_eq!(spot_at(100, TITLE_X + 40, middle), Spot::Title);
+        assert_eq!(spot_at(100, TITLE_X + 100 + TITLE_PAD - 1, middle), Spot::Title);
+        assert_eq!(spot_at(100, TITLE_X + 100 + TITLE_PAD, middle), Spot::Handle);
+        assert_eq!(spot_at(100, TITLE_X + 300, middle), Spot::Handle);
+        assert_eq!(spot_at(0, TITLE_X + 300, middle), Spot::Title, "undrawn: all text");
+        let label = layout.harness.unwrap();
+        assert_eq!(spot_at(100, label.x + 3, middle), Spot::Harness);
+        let (_, button) = layout.buttons[1];
+        assert_eq!(spot_at(100, button.x + 3, middle), Spot::Button);
+        // The gap between the label and the first button is empty bar.
+        let gap = layout.buttons[0].1.x - 3;
+        assert_eq!(spot_at(100, gap, middle), Spot::Handle);
+        // Below the bar (the terminal) and outside the card are never the header's.
+        assert_eq!(spot_at(100, TITLE_X + 300, CARD_INSET + 1 + HEADER_BAR_HEIGHT + 2), Spot::Outside);
+        assert_eq!(spot_at(100, 2, middle), Spot::Outside);
+        assert_eq!(spot_at(100, 818, middle), Spot::Outside);
     }
 
     #[test]

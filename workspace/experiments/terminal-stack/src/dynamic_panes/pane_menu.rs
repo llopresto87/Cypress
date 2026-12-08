@@ -9,13 +9,18 @@
 use super::pane_header::{self, HeaderButton};
 use super::*;
 use super::menu_popup;
-use crate::icons::Icon;
 
 /// What the pointer is doing to the header, shared with the pane's draw closure.
 #[derive(Clone)]
 pub(super) struct HeaderPointer {
     pub(super) hover: Rc<Cell<Option<HeaderButton>>>,
     pub(super) pressed: Rc<Cell<Option<HeaderButton>>>,
+    /// The drawn width of the title text (0 before the first draw), which
+    /// separates the title from the empty bar a pane is picked up by.
+    pub(super) ink: Rc<Cell<i32>>,
+    /// A press on the empty bar is held: its moves and release belong to the
+    /// pane drag until the button comes up.
+    pub(super) grab: Rc<Cell<bool>>,
 }
 
 /// A request to show the "more" menu for one console.
@@ -218,6 +223,8 @@ pub(super) fn header_event_at(
 ) -> Option<bool> {
     let layout = pane_header::layout(frame.w(), harness_width);
     let over = layout.button_at(ex, ey);
+    let spot = pane_header::spot(&layout, frame.w(), pointer.ink.get(), ex, ey);
+    let window_at = (frame.x() + ex, frame.y() + ey);
     let set_hover = |frame: &mut Frame, next: Option<HeaderButton>| {
         if pointer.hover.get() != next {
             pointer.hover.set(next);
@@ -241,13 +248,39 @@ pub(super) fn header_event_at(
         // A click on the title text starts renaming: it selects the pane as any
         // header click does, then asks for the editor through the same gates as
         // the other pane commands.
-        Event::Push
-            if left_button && over.is_none() && layout.text.contains(ex, ey) =>
-        {
+        Event::Push if left_button && spot == pane_header::Spot::Title => {
             if !focus_pane(frame, id, focus, true) {
                 return Some(false);
             }
             PaneCommand::Rename.queue(focus, pane_actions, false);
+            Some(true)
+        }
+        // A press on the empty bar may become a drag that carries the pane. It
+        // selects the pane and never reaches the terminal.
+        Event::Push if left_button && spot == pane_header::Spot::Handle => {
+            if !(focus.observe_window()
+                && focus.launch.get().is_none()
+                && !focus.confirming_dialog.get()
+                && !focus.review_blocks_input.get())
+                || !focus_pane(frame, id, focus, true)
+            {
+                return Some(false);
+            }
+            focus.pane_drag.press(id, window_at);
+            pointer.grab.set(true);
+            Some(true)
+        }
+        Event::Drag if pointer.grab.get() => {
+            if let pane_drag::Motion::Begin(console) = focus.pane_drag.motion(window_at) {
+                workspace_actions.send(Action::PaneDragBegin(console, window_at));
+            }
+            Some(true)
+        }
+        Event::Released if pointer.grab.get() => {
+            pointer.grab.set(false);
+            if let pane_drag::Release::Move(console, target) = focus.pane_drag.release() {
+                PaneCommand::MoveTo(console, target).queue(focus, pane_actions, false);
+            }
             Some(true)
         }
         Event::Push if left_button => {
@@ -284,6 +317,9 @@ pub(super) fn header_event_at(
             None
         }
         Event::Leave | Event::Hide | Event::Unfocus => {
+            if event == Event::Hide && pointer.grab.replace(false) {
+                focus.pane_drag.cancel();
+            }
             pointer.pressed.set(None);
             set_hover(frame, None);
             None
@@ -310,22 +346,17 @@ fn activate(
         HeaderButton::Zoom => PaneCommand::Zoom.queue(focus, pane_actions, false),
         HeaderButton::Minimize => PaneCommand::Minimize.queue(focus, pane_actions, false),
         HeaderButton::Close => PaneCommand::Close.queue(focus, pane_actions, false),
+        // The layout menu (split, move, swap) is built by the main loop, which
+        // knows the other panes' titles.
         HeaderButton::Split => {
-            let mut right = menu_popup::Entry::new("Split right", true);
-            right.icon = Some(Icon::SplitRight);
-            let mut below = menu_popup::Entry::new("Split below", true);
-            below.icon = Some(Icon::SplitBelow);
-            let limit = app::first_window().map(|window| window.w());
-            let Some(picked) = menu_popup::popup(&[right, below], anchor.0, anchor.1, 150, limit)
-            else {
-                return;
-            };
-            let axis = if picked == 0 {
-                Axis::Vertical
-            } else {
-                Axis::Horizontal
-            };
-            PaneCommand::Split(axis).queue(focus, pane_actions, false);
+            if focus.observe_window() && focus.launch.get().is_none() {
+                workspace_actions.send(Action::LayoutMenu(MenuRequest {
+                    console: id,
+                    x: anchor.0,
+                    y: anchor.1,
+                    zoom_in_menu: false,
+                }));
+            }
         }
         HeaderButton::More => {
             if focus.observe_window() && focus.launch.get().is_none() {
@@ -504,6 +535,8 @@ mod tests {
         let pointer = HeaderPointer {
             hover: Rc::new(Cell::new(None)),
             pressed: Rc::new(Cell::new(None)),
+            ink: Rc::new(Cell::new(0)),
+            grab: Rc::default(),
         };
         let (send, receive) = app::channel::<Action>();
         field.take_focus().expect("the field takes focus");
@@ -563,7 +596,7 @@ mod tests {
         let _ = send_event(&mut frame, Event::Released, zoom);
         assert!(receive.recv().is_none(), "a drag off the button cancels the click");
         // A press on the header outside any button is not the header's event.
-        assert_eq!(send_event(&mut frame, Event::Push, (60, 10)), None);
+        assert_eq!(send_event(&mut frame, Event::Push, (60, 100)), None);
         // Narrow: Zoom has no button and the menu carries it.
         frame.resize(0, 0, 200, 280);
         assert!(pane_header::layout(200, 0).rect_of(HeaderButton::Zoom).is_none());

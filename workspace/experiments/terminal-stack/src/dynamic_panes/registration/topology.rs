@@ -776,6 +776,84 @@ mod tests {
         assert!(LayoutRevision { revision: 1, saved }.encode().get("minimized").is_none());
     }
 
+    /// The layout as nested text: leaves by their label, so two layouts with
+    /// different ids but the same arrangement compare equal.
+    fn arrangement(layout: &Layout, node: NodeId, label: &dyn Fn(ConsoleId) -> String) -> String {
+        match node {
+            NodeId::Console(id) => label(id),
+            NodeId::Split(id) => {
+                let branch = layout.branch(id).unwrap();
+                format!(
+                    "({:?} {:.4} {} {})",
+                    branch.axis,
+                    branch.ratio,
+                    arrangement(layout, branch.first, label),
+                    arrangement(layout, branch.second, label)
+                )
+            }
+        }
+    }
+
+    #[test]
+    fn a_moved_layout_saves_and_restores_with_titles_selection_and_dock_state_on_their_panes() {
+        use crate::pane_layout::{Edge, MoveTarget};
+        let mut layout = Layout::default();
+        let a = layout.open_first().unwrap();
+        let (b, outer) = layout.split(a, Axis::Vertical).unwrap();
+        let (c, _) = layout.split(b, Axis::Horizontal).unwrap();
+        let (d, _) = layout.split(a, Axis::Horizontal).unwrap();
+        assert!(layout.resize(outer, 0.35));
+        let name = |id: ConsoleId| {
+            ["a", "b", "c", "d"][[a, b, c, d].iter().position(|x| *x == id).unwrap()].to_owned()
+        };
+        let title_of = |id: ConsoleId| (id != b).then(|| format!("title {}", name(id)));
+        assert!(layout.minimize(d));
+        // Moving changes the order panes are saved in: every title, the
+        // selection and the minimized one must follow its own pane.
+        for target in [
+            MoveTarget::Beside(a, Edge::Below),
+            MoveTarget::Workspace(Edge::Left),
+            MoveTarget::Swap(b),
+        ] {
+            for moved in [c, d, a] {
+                let mut layout = layout.clone();
+                layout.move_console(moved, target).unwrap();
+                let before = arrangement(&layout, layout.root().unwrap(), &name);
+                let saved = SavedLayout::capture_titled(
+                    &layout,
+                    Some(c),
+                    |_| SavedConsole::Terminal,
+                    title_of,
+                )
+                .unwrap();
+                let encoded = LayoutRevision { revision: 5, saved }.encode();
+                let restored =
+                    LayoutRevision::decode(&encoded).unwrap().saved.restore().unwrap();
+                // Restored ids are new; map them back through the saved leaf order.
+                let order = layout.consoles();
+                let back = |id: ConsoleId| {
+                    let at = restored.consoles.iter().position(|(x, _)| *x == id).unwrap();
+                    name(order[at])
+                };
+                assert_eq!(
+                    arrangement(&restored.layout, restored.layout.root().unwrap(), &back),
+                    before,
+                    "{target:?} of {}",
+                    name(moved)
+                );
+                for (id, title) in &restored.titles {
+                    assert_eq!(*title, format!("title {}", back(*id)));
+                }
+                assert_eq!(restored.titles.len(), 3, "every title but b's");
+                assert_eq!(restored.selected.map(back), Some("c".into()));
+                assert_eq!(
+                    restored.layout.minimized().iter().map(|id| back(*id)).collect::<Vec<_>>(),
+                    ["d"]
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_saved_selection_that_is_minimized_moves_to_a_shown_console() {
         let (mut layout, [first, second, third]) = three_consoles();

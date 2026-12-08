@@ -1689,9 +1689,13 @@ fn new_pane(
     let header_pressed = Rc::new(Cell::new(None::<HeaderButton>));
     let draw_header_hover = header_hover.clone();
     let draw_header_pressed = header_pressed.clone();
+    let header_ink = Rc::new(Cell::new(0));
+    let draw_header_ink = header_ink.clone();
     let header_pointer = pane_menu::HeaderPointer {
         hover: header_hover,
         pressed: header_pressed,
+        ink: header_ink,
+        grab: Rc::default(),
     };
     // Link affordance (see terminal_links.rs): the draw closure styles the
     // references the click path would open; the pointer owns the hover state.
@@ -1729,6 +1733,7 @@ fn new_pane(
             buttons: true,
             hover: draw_header_hover.get(),
             pressed: draw_header_pressed.get(),
+            ink: Some(&draw_header_ink),
         };
         let header_key = crate::grid_damage::header_key(
             &[
@@ -2329,9 +2334,13 @@ fn stopped_pane(
     let header_pressed = Rc::new(Cell::new(None::<HeaderButton>));
     let draw_header_hover = header_hover.clone();
     let draw_header_pressed = header_pressed.clone();
+    let header_ink = Rc::new(Cell::new(0));
+    let draw_header_ink = header_ink.clone();
     let header_pointer = pane_menu::HeaderPointer {
         hover: header_hover,
         pressed: header_pressed,
+        ink: header_ink,
+        grab: Rc::default(),
     };
     // The "Start console" action drawn under the status text, so a stopped pane
     // offers its way back without opening the "more" menu.
@@ -2357,6 +2366,7 @@ fn stopped_pane(
                 buttons: true,
                 hover: draw_header_hover.get(),
                 pressed: draw_header_pressed.get(),
+                ink: Some(&draw_header_ink),
             },
         );
         drop(label);
