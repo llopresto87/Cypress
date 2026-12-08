@@ -4,60 +4,250 @@ The workspace has an independent `0.1.0-alpha.1` version. Run
 `cypress-workspace --version` to display it. This alpha designation does not
 indicate that the initial-release acceptance checks are complete.
 
-`cypress-workspace` is the optional, OS-agnostic native application. Most
-verification recorded below was made on Apple Silicon macOS; see
-[Platform support](../../DEVELOPMENT.md#platform-support) for what is checked elsewhere.
-The no-argument entrypoint opens the registered workspace. The terminal trial
-and self-check modes below require explicit flags.
+`cypress-workspace` is the optional, OS-agnostic native application: one window
+holding any number of real terminals, each tied to a project folder or to none,
+with the project's own documents beside them. Most verification recorded below
+was made on Apple Silicon macOS and on Linux; see
+[Platform support](../../DEVELOPMENT.md#platform-support) for what is checked
+elsewhere. Windows interactive use has been exercised only in part, and the
+checks still owed are listed in DEVELOPMENT.md.
 
-Use **Theme: Dark / Light** and **A− / A+** in the registered workspace footer
-to switch palettes and set terminal text from 12 to 20 points. From a focused
-console, **Ctrl+Shift+F10** moves focus to the theme button. Press Space to
-switch themes or Tab to reach the size controls. Changes apply in place.
-Running consoles keep their processes and update their PTY geometry. Reader
-and inspector text sizes stay fixed.
-
-Use **Scrollback** in the footer to retain 0, 250, 500, 1,000 (default), or
-2,000 lines per console. Lower choices warn that they discard older history
-and require confirmation.
-The change applies to open consoles after the workspace saves the preference.
-A console currently showing an alternate screen keeps that screen intact.
-Only the limit is saved. Terminal contents stay in memory.
-
-A console showing history displays how many rows it sits above live output.
-Choose **Return selected terminal to live output** in the Scrollback menu
-to jump to the bottom without sending a key to the terminal.
-
-The Scrollback menu can also retry a selected terminal resize after the
-automatic attempts have failed. The pane reports both the requested and
-still-applied sizes. Retrying preserves the terminal process and its output.
-
-The workspace saves appearance changes with its private preferences. Set
-`CYPRESS_WORKSPACE_THEME=light` (or `dark`, `high-contrast`) to choose the initial palette when there is no
-saved preference or when launching a fixture. `CYPRESS_WORKSPACE_RESET_COLORS=1`
-ignores and clears saved colour overrides at start (see `workspace/DEVELOPMENT.md`). The workspace also updates the
-appearance of its own native window on macOS; Linux and Windows keep the
-system's window decorations, which FLTK cannot color.
-
-The no-argument launch opens the registered workspace. It restores saved
-registrations and stopped panes without starting shells. The explicitly selected
-fixed terminal fixture opens four interactive `/bin/sh` processes in a temporary
-directory and displays synthetic identities and documents.
-
-A registered workspace can save up to 64 panes. Its launch limit also counts
-terminals starting or still closing. If capacity is reached, wait for cleanup
-or stop a running terminal before launching another. If the workspace can no
-longer confirm that an owned child has stopped, its slot stays reserved for
-the current workspace run. Detached jobs may still outlive their terminal.
-
-From the repository root, with the project-local Rust and CMake paths provisioned:
+The no-argument entrypoint opens the registered workspace. The other launch
+modes take exactly one flag: `--help`, `--version`, `--self-check` (terminal
+engine self-check), `--terminal-fixture` (a fixed comparison window with four
+`/bin/sh` shells in a temporary directory and synthetic identities and
+documents), `--dynamic-layout` and `--dynamic-layout-self-check` (the
+synthetic trial and its check) and `--dynamic-layout-accessibility`. They are
+described under [Trial modes and fixtures](#trial-modes-and-fixtures). From the
+repository root, with the project-local Rust and CMake paths provisioned:
 
 ```sh
 workspace/scripts/dev.sh --use-local run -- --self-check
 ```
 
-Use `-- --terminal-fixture` to open the fixed comparison window. The terminal handles basic
-text, common control keys, application cursor and keypad modes, and terminal
+On Linux the window uses Wayland and falls back to X11 (set `FLTK_BACKEND=x11`
+to force X11). Drawing is done by the CPU through Cairo and Pango; there is no
+GPU path. The Windows executable is a GUI-subsystem program and opens no console
+window; command-line modes print to the console that started them.
+
+## The window
+
+The window follows the owner's visual reference: a dark, light or high contrast
+interface of rounded cards. It needs at least 730 × 400 logical points of window
+content, plus the system title bar and borders, and opens at 1440 × 900 (clamped
+to the screen) until a size is saved. The interface follows the scale the
+operating system gives it; the workspace has no scaling setting of its own. On a
+smaller work area the workspace anchors the title bar within the display and some
+content can extend past the edge.
+
+**Top bar.** The **Workspace**, **Projects** and **Bookmarks** pills, a search
+field (it opens **Search project** for the selected console's plant), a counter
+of registered plants and consoles, **+** (New console), **New terminal**, a
+**...** overflow menu, **Settings**, the sun button that cycles the interface
+theme, and the buttons that show or hide the sidebar and the document inspector.
+Each button's tooltip names its shortcut. As the bar narrows the Bookmarks pill,
+the search hint and the counter text go first; the overflow menu keeps New
+console, New terminal, Bookmarks, **Next console**, **Next console needing
+attention**, **Arrange panes** and **Terminal references**, and shows a badge
+when other consoles have output waiting. **Workspace** returns from a panel to
+the consoles.
+
+**Panes.** Each console is a rounded card. Its header shows a status dot, the
+title, the harness label (Claude Code, OpenCode or Shell; dropped in a narrow
+pane) and five buttons: the pane menu (**...**), the Split and move menu,
+**Minimize**, **Zoom** and **Close**. In a narrow header Minimize and Zoom move
+into the pane menu. A console is one of two kinds:
+
+- A **project console** is tied to a registered project folder, runs that
+  project's harness in it, is numbered, and shows `01  <text> <project>` as its
+  title, where `<text>` is the optional title text described below.
+- A **plain terminal** is the user's own shell (`SHELL`, else the platform
+  default) in the home folder, tied to no project: nothing is registered, no plant
+  is read, the project history is untouched, the title has no number (`Terminal`,
+  or the title text alone), and printed references are not detected. The sidebar
+  shows a "No project" card for it. A plain terminal opened from a bookmark starts
+  in that folder.
+
+Click the title (or press **F2** or **Ctrl+Shift+R**, or choose **Rename**) to
+edit the title text in place: Enter keeps it, Escape discards it, and 40
+characters are kept. A new pane takes the kind of the pane it is split from, so
+**Split** next to a plain terminal opens another plain terminal.
+
+The **pane menu** lists **Start console** or **Retry console** (when offered),
+**Stop terminal**, **Review terminal screen** (macOS with accessibility only),
+**Clear history...**, **Retry terminal resize**, **Return to live output**,
+**Rename**, **Bookmark this folder** (plain terminals), **Zoom console** (narrow
+headers), **Minimize** and **Close console**. The **Split and move menu** lists
+**Split right**, **Split below**, **Move below...**, **Move above...**,
+**Move left of...**, **Move right of...** (each then asks which pane),
+**Move to bottom edge**, **Move to top edge**, **Move to left edge**,
+**Move to right edge** and **Swap with...**. Closing and stopping ask for
+confirmation in a card whose default button keeps the console.
+
+**Minimize** sends a console to the dock in the status bar and its session keeps
+running: press **Ctrl+Shift+D**, use the header button, or choose the menu entry.
+
+**Status bar and dock.** The status bar shows the recorded branch of the selected
+plant, the product name, one chip per minimized console, and the selected
+console's project, number and state. A chip shows the console's title, its state
+(Running, Stopped or Exited) and a dot when output arrived since it was minimized.
+Click a chip, or press Enter or Space on it, to restore the console to its own
+place; right-click it (or press the Menu key or Shift+F10) for its menu. When the
+chips do not fit, the rest collapse into a `+N` chip whose menu restores any of
+them or **Restore all**.
+
+**Sidebar.** The left sidebar has the **Active plant** card, the engineering
+navigation (Overview, Development, Specifications, Decisions, Design,
+Verification, Knowledge graph, Architecture & API, Runbooks, Sessions and All
+documents) and the plant root. Choosing an entry opens a page whose rows show
+file names only; the page changes only when you choose **Back** and persists
+through a collapse. The sidebar collapses to a rail, its right edge is draggable
+(double-click it for the starting width), and its width and collapsed state are
+saved. **Ctrl+Shift+E** moves the keyboard into it. The sidebar and the status bar
+keep the last project when a plain terminal is selected.
+
+**Document inspector.** The right bar reads one document at a time (see
+[Inspector and reader](#inspector-and-reader)). It never appears or disappears on
+its own, because that would resize the terminals suddenly: only its button, Escape
+and **Back to console** change it, and **Hide the document inspector when a
+terminal is clicked** in Settings (off by default) lets a terminal click collapse
+it. Selecting a console of another project shows that project's own last
+document, or a blank page.
+
+**Bookmarks** (Ctrl+Shift+B, the Bookmarks pill, the overflow menu, or the empty
+workspace's button) lists folders without a plant from which a plain terminal can
+be reopened. A row shows the folder's name, its path with the home folder written
+`~`, when it was last opened, **Open**, a pin and a **...** menu (**Rename**,
+**Open in Split right**, **Open in Split below**, **Remove bookmark**). A missing
+folder shows "Unavailable" with Remove only. **Add folder...** in the footer
+chooses a folder; **Bookmark this folder** in a plain terminal's pane menu
+bookmarks that terminal's current folder (Linux and macOS read it from the shell
+process; on Windows use Add folder). When a plain terminal closes, its last known
+folder is added as an unpinned recent entry. A project folder is listed under
+Projects, not here. At most 64 bookmarks are kept; the least recently opened
+unpinned one makes room and a pinned one is never dropped.
+
+**Projects** (Ctrl+Shift+P) is the launcher for project consoles: a search field,
+pinned and recent projects, a placement choice (**Automatic**, **Split right**,
+**Split below**), and per row the harness to start (Claude Code, OpenCode, Shell,
+or **Other executable...**), **Open**, a pin and a **...** menu (**Remove from
+history**, **Relocate...**). **Open project directory...** registers another
+folder. Only one of Projects, Bookmarks and Settings is open at a time, and each
+closes with Escape.
+
+Wherever a folder is asked for (**Open project directory...**, **Relocate...**,
+**Browse...**, **Add folder...**) the workspace opens the system's folder chooser:
+native on Windows and macOS; on Linux GTK, `zenity` or `kdialog` when present,
+otherwise FLTK's own.
+
+## Keyboard shortcuts
+
+Shortcuts are chords of **Ctrl+Shift** and a key. The whole chord is needed: plain
+keys, Ctrl alone and Ctrl+Shift+Alt reach the terminal program. The chords work
+from a focused console and from the pane controls; panels have their own keys.
+The tooltips on macOS name Cmd+Shift for Bookmarks, Search and Settings.
+
+| Chord | Action |
+| --- | --- |
+| Ctrl+Shift+N | New console in the selected console's project (Projects when none) |
+| Ctrl+Shift+T | New terminal (plain, in the home folder) |
+| Ctrl+Shift+P | Projects |
+| Ctrl+Shift+B | Bookmarks |
+| Ctrl+Shift+S | Settings |
+| Ctrl+Shift+K | Search project (plain Ctrl+K stays with the terminal) |
+| Ctrl+Shift+M | Open the selected pane's menu |
+| Ctrl+Shift+R, F2 | Rename the selected console (F2 only when no program takes the key) |
+| Ctrl+Shift+E | Move the keyboard into the sidebar |
+| Ctrl+Shift+H / V | Split below / right |
+| Ctrl+Shift+Z | Zoom / restore |
+| Ctrl+Shift+D | Minimize to the dock |
+| Ctrl+Shift+W | Close the selected console, with confirmation |
+| Ctrl+Shift+Arrow keys | Select the pane in that direction |
+| Ctrl+Shift+Page Up / Page Down | Previous / next console |
+| Ctrl+Shift+F5 | Jump to the next console with a bell or an exit mark |
+| Ctrl+Shift+F6 | Open / close the Arrange bar |
+| Ctrl+Shift+[ / ] | Move earlier / later while arranging |
+| Ctrl+Shift+F7 | Review terminal screen (macOS with accessibility) |
+| Ctrl+Shift+F8 | Terminal references |
+| Ctrl+Shift+F9 | Show / hide the sidebar |
+| Ctrl+Shift+F10 | Open Settings |
+| Ctrl+Shift+F11 | Find terminal output (from a focused console) |
+
+In the terminal, Shift+Page Up and Shift+Page Down page through history; paste is
+Shift+Insert (Command+V on macOS) and copy is Ctrl+Shift+C (Command+C), so plain
+Ctrl+V and Ctrl+C reach the program. Dragging selects text, and Shift+drag selects
+locally while a program has mouse tracking on. Escape closes the open panel, find
+bar, menu or card and does not close the window; the window manager's close button
+does.
+
+**Dragging a pane.** Press on a pane's header and move more than a few pixels to
+pick it up; Escape drops nothing. Over another pane, a side strip docks beside it
+and its centre swaps places; the narrow strips along the work area's edges move
+the pane to that edge. Sessions, projects and output stay with their panes.
+
+**Arrange bar** (Ctrl+Shift+F6 or **Arrange panes**). It shows the selected pane's
+position and offers **Previous console**, **Move earlier**, **Move later** and
+**Done arranging** (Escape or Ctrl+Shift+F6). Move earlier and later exchange the
+pane with its neighbour in reading order, across nested splits if needed.
+
+## Appearance
+
+Open **Settings** (the top bar button, Ctrl+Shift+S or Ctrl+Shift+F10). It has
+five sections and Escape closes it. Changes apply in place; running consoles keep
+their processes and update their PTY geometry.
+
+- **Interface theme.** Dark, Light or High contrast (black surfaces, white text, a
+  bright cyan accent, green links). The sun button on the top bar cycles the same
+  three and its tooltip names the next one. Below the cards, the colours of four
+  roles (surface, text, accent, link) can be set to any value.
+- **Terminal palette.** Separate from the interface theme: **Match interface
+  theme** (High contrast gives a white-on-black terminal), **Dark**, **Light** or
+  **Cypress default** (the reference palette); the terminal's background, text,
+  cursor, selection and link colours; and the sixteen ANSI colours under
+  **Advanced colours**.
+- **Terminal text.** 12, 14 (default), 16, 18 or 20 points, with the smaller and
+  larger buttons. Reader and inspector text sizes stay fixed.
+- **Scrollback.** **History per console**: Off, 250, 500, 1,000 (default) or 2,000
+  lines. A lower choice discards older history in open consoles and asks to
+  confirm first. The change applies to open consoles after the workspace saves
+  it; a console showing an alternate screen keeps that screen intact. Only the
+  limit is saved; terminal contents stay in memory.
+- **Behaviour.** **Hide the document inspector when a terminal is clicked** (off
+  by default).
+
+Colour choices are not limited: a typed value is `#rrggbb` or `#rgb` (the `#` is
+optional) and is applied whatever its contrast. Contrast is advisory only, shown
+as a quiet line such as "Low contrast 2.1:1 for text on its worst surface
+(applied)". A per-role button restores that colour's preset; **Reset interface
+colours**, **Reset terminal colours** and **Reset all colours** restore a group,
+drawn in a fixed black-on-white pair that no colour setting can change. If an
+unreadable choice locks the window up, start the application with
+`CYPRESS_WORKSPACE_RESET_COLORS=1`: it ignores and clears the saved colour
+overrides at start (the chosen theme and palette mode stay).
+
+The scrollback menu actions live in the pane menu. **Clear history...** drops the
+saved history of the selected console (the current screen stays). **Retry terminal
+resize** retries after the automatic attempts failed; the pane reports the
+requested and still-applied sizes and keeps the process and its output. **Return
+to live output** jumps to the bottom without sending a key. A console showing
+history displays how many rows it sits above live output.
+
+`CYPRESS_WORKSPACE_THEME=light` (or `dark`, `high-contrast`, in any case) chooses
+the initial theme when there is no saved choice or when launching a fixture, and
+`CYPRESS_WORKSPACE_TERMINAL_PALETTE` (`match`, `dark`, `light`, `reference`) does
+the same for the terminal palette. The workspace also updates the appearance of
+its own native window on macOS; Linux and Windows keep the system's window
+decorations, which FLTK cannot color.
+
+## Terminal behaviour
+
+A registered workspace can save up to 64 panes. Its launch limit also counts
+terminals starting or still closing. If capacity is reached, wait for cleanup or
+stop a running terminal before launching another. If the workspace can no longer
+confirm that an owned child has stopped, its slot stays reserved for the current
+workspace run. Detached jobs may still outlive their terminal.
+
+The terminal handles basic text, common control keys, application cursor and keypad modes, and terminal
 mouse reports. On the primary screen, **Shift+Page Up** and **Shift+Page Down**
 page through local history. Shift-wheel scrolls primary-screen history even
 when a program requests mouse reports. Typing returns the viewport to the
@@ -125,48 +315,230 @@ ordinary output and synchronized replay. Total memory and processing work
 across grids, panes, and other engine features are not bounded by these two
 limits.
 
-### Registered workspace
+### Consoles, search and shutdown
 
-Remove `-- --self-check` to open the workspace. On macOS, the native
-accessibility adapter is enabled. When a restored stopped pane is selected,
-the workspace may read its project metadata to provide the inspector context.
-This read-only inspection never executes project scripts. Explicit dynamic
-trial modes honor the fixture environment selectors documented below. Choose **New console**, enter an absolute folder path, then choose
-**Register folder**. Registration reads directory metadata; it creates no
-project files and starts no process. Selecting an alias reuses the registered
-project. To recover a moved project, register its new path. If it is the same
+The layout model sets no fixed console count. Its growth depends on available
+memory and identities, and each live shell uses a PTY and worker threads. A
+failed split allocation or shell launch leaves the existing layout and shells
+alive. FLTK needs space for each pane's minimum width and height in the tiled
+view, so a small window displays the selected console. Native behavior at
+extreme nesting depths remains unmeasured. Choose **Close console** (Ctrl+Shift+W) and confirm
+to end that pane's terminal session. The remaining consoles keep running.
+
+From a focused console, **Ctrl+Shift+F11** opens **Find terminal output**.
+Enter a case-sensitive literal and press Enter. The workspace searches the
+retained screen and scrollback, including soft wraps and visible combining
+characters, and outlines the selected match. Search preserves the exact
+Unicode sequence. Use **Previous**, **Next**, or Shift+Enter to
+navigate. The finder keeps up to the latest 128 matches and skips concealed
+cells. Press Enter to rescan after new output changes results. **Done** or
+Escape returns to the console. Search results stay in memory while the
+finder is open.
+
+The native workspace sends XTerm focus-in and focus-out reports when the
+terminal application requests mode 1004. Reports follow changes in terminal
+keyboard input ownership and join the same input queue as keys and paste.
+Selecting a pane without giving it keyboard input does not send focus-in.
+Returning to a window reports focus-in only when its terminal pane actually
+regains keyboard focus. Reports use the mode in the latest processed terminal
+output. Closed sessions and disabled reporting modes discard pending reports.
+A full control queue is reported in the pane status.
+
+A background console marks its header when it rings the terminal bell or its
+process exits. The overflow menu's **Next console needing attention** entry shows how many other consoles
+need attention. **Ctrl+Shift+F5** jumps to the next marked console in pane
+order. Selecting and viewing a console clears its mark. Bells produce no
+sound or system notification.
+
+To end a running terminal and keep its tile, choose **Stop terminal** in the pane
+menu and confirm. Stop is also available if I/O has failed and the
+workspace still owns the child. The last captured screen stays in the pane. If some
+terminal output may have been discarded during cleanup, the pane shows a
+warning. Once cleanup is confirmed, **Start console** offers an explicit
+new process in the original project. An unconfirmed cleanup keeps Start
+disabled. Close the pane to recover. The stopped screen is kept in memory
+for this workspace session. Restoring the layout restores the tile only.
+
+For a failed or exited registered console, choose **Retry console** and
+confirm **Launch console** for its original project. The terminal must be
+confirmed closed before another process starts in that pane. The existing
+screen remains visible after a canceled or failed retry. A warning marks
+any unread output discarded during retirement. If cleanup is unconfirmed,
+close the pane and open a new console to continue.
+
+Nonblocking I/O workers are signaled on close and cleanup runs in the
+background. Closing either trial window starts cleanup across its consoles
+before waiting on a shared two-second deadline. Shutdown verifies that each
+direct signal target is still a waitable child. Close keeps the PTY attached
+during the shell's brief hangup grace so it can forward HUP to jobs it manages.
+Interactive Bash forwarding to a background job was verified on macOS.
+Foreground or background jobs the shell does not signal, jobs that ignore
+hangup, and detached or disowned processes can outlive the terminal.
+Forced application termination can interrupt cleanup. The trial requires the
+default SIGCHLD disposition and reports unconfirmed direct-child or I/O cleanup.
+The self-check verifies exit code 7 after a large output burst, a child that
+closes its PTY before exiting, output backpressure during close, and
+unsubmitted-command safety. The delayed-exit fixture replaces its shell with a
+short-lived process and verifies that the process was reaped.
+
+## Registered workspace
+
+Remove the flag to open the workspace. Selecting a restored stopped pane may read
+its project metadata to provide the inspector context; this read-only inspection
+never executes project scripts. A project is registered by choosing **Open project
+directory...** in Projects (or **Browse...** and **Register folder** in the launch
+card). Registration reads directory metadata; it creates no project files and
+starts no process. Selecting an alias reuses the registered project. To recover a
+moved project, **Relocate...** it or register its new path; if it is the same
 directory, the existing registration follows it.
 
-Check **Project cwd** and enter the absolute **Executable** path, which
-defaults to `/bin/sh`. Leave **Arguments (JSON)** blank or type an array of
-strings such as `["--flag", "two words"]`. Each string becomes one literal
-argument. Strings may be empty or contain spaces and Unicode. The form
-accepts up to 32 arguments and 4,096 argument bytes total. The field accepts
-typed input only. If a drag passes over it, edit the JSON before launching,
-even if the drag is canceled or finishes elsewhere.
+**Open** in Projects, **New console** (Ctrl+Shift+N) and **New terminal**
+(Ctrl+Shift+T) start a new PTY with your inherited HOME, environment and
+permissions. A project console starts in the project's physical working directory
+with the project's stored harness; a project that has never been opened starts
+with the shell. A harness is a kind, never a saved path: `claude` and `opencode`
+are looked up on `PATH` at launch (absolute entries only), and the shell is bash
+on Linux and macOS (`/bin/sh` only as a last resort) and PowerShell on Windows
+(`pwsh`, else the Windows PowerShell that ships with the system, else `cmd.exe`).
+A plain terminal runs `SHELL` when it names an absolute executable file.
+The executable may run its normal startup scripts. Consoles sharing a working
+directory can overwrite each other's files.
 
-Choose **Launch console** to start a new PTY in the selected project's
-physical working directory with your inherited HOME, environment and
-permissions. The executable may run its normal startup scripts. Consoles
-sharing a working directory can overwrite each other's files. The workspace
-saves neither the executable nor its arguments. It restores registered
-folders, the last window size, and up to 64 panes with their split directions,
-divider positions, and selected pane. Restored panes are stopped. Choose **Start console**, then
-choose an executable and confirm **Launch console** to start a terminal in
-the same pane. A missing or replaced folder leaves its pane stopped, with
-Start disabled. Register the original directory again to make the pane
-available if the directory has moved.
+**Other executable...** in a project's harness choice opens the launch card.
+Choose the project, then **Harness** (the shell, **Claude Code**, **OpenCode** or
+**Other executable...**; the default is the shell). For another executable, enter
+its absolute path; **Arguments** is blank or a JSON array of strings such as
+`["--flag", "two words"]`, where each string becomes one literal argument. Strings
+may be empty or contain spaces and Unicode. The form accepts up to 32 arguments
+and 4,096 argument bytes total. The field accepts typed input only; if a drag
+passes over it, edit the JSON before launching, even if the drag is canceled or
+finishes elsewhere. Choose **Launch console**. The workspace saves neither the
+executable nor its arguments.
 
-Preferences default to the private directory `$HOME/.cypress-workspace`.
-Set `CYPRESS_WORKSPACE_CONFIG_DIR` to an absolute, isolated directory with no
-symbolic path components to run the workspace with separate preferences.
-Each restored folder must match its canonical path, filesystem identity,
-and directory creation time. Filesystems without a durable directory identity
-require manual registration for each run. **Forget unavailable** removes
-project registrations reported missing or replaced after a fresh check.
-It leaves any stopped panes visible for removal. Executables, shell
-environments, terminal transcripts, focus, and temporary zoom stay out of
-preferences. Opening a workspace starts no process.
+The launcher verifies both endpoints of a private startup channel and waits
+for the helper to verify and enter the registered directory before allowing
+exec. It reports known startup failures and treats an immediately observed
+unsuccessful exit as ambiguous startup. A command that exits unsuccessfully
+right away can get this result even if the kernel did run it. After
+authorization, a close-on-exec channel closing can also result from abrupt
+helper death. The socket wait is
+bounded. A single background job handles launch preflight and process creation.
+The form stays responsive while the job runs. **Cancel** withdraws startup
+authorization if exec has not been committed. A cancellation after
+authorization closes any started child and discards its console. The launcher
+accepts one job at a time even if a filesystem operation is slow to return.
+
+The workspace restores registered folders, the last window size, and up to 64
+panes with their split directions, divider positions, titles, minimized state and
+selected pane. Restored panes are stopped. Choose **Start console** (the stopped
+pane's button or the pane menu) to start a shell in place: a project pane starts
+in the project folder with the project's stored harness, a plain terminal in its
+saved folder when that still exists and otherwise the home folder. A missing or
+replaced project folder leaves its pane stopped, with Start disabled; register
+the original directory again to make the pane available if the directory has
+moved. Executables, shell environments, terminal transcripts, focus and temporary
+zoom stay out of preferences. Opening a workspace starts no process.
+
+Each restored folder must match its canonical path, filesystem identity, and
+directory creation time. Filesystems without a durable directory identity require
+manual registration for each run. **Forget unavailable** in the launch card removes
+project registrations reported missing or replaced after a fresh check. It leaves
+any stopped panes visible for removal.
+
+For an existing pane, **Split right** and **Split below** (the Split and move
+menu, Ctrl+Shift+V and Ctrl+Shift+H) open another console of the same kind: a
+project console opens the launch form for a console below or to the right, and a
+plain terminal opens another plain terminal. **Cancel** or Escape leaves the
+existing panes in place. **New console** also splits when a console is selected.
+
+Drag a shared border to resize. **Zoom** (Ctrl+Shift+Z) fills the terminal area
+with the selected pane, and **Restore** brings the layout back. When the complete
+layout cannot fit, **Next console** cycles through the live shells. Click inside
+the shown pane to direct keystrokes to it after using a layout control. A launch
+form or panel blocks terminal input while it is open. Hidden shells (zoomed away
+or minimized) continue to drain output into their existing terminal state and
+retain their last PTY dimensions until shown again.
+
+Use **Forget selected** in the launch card's project list, then **Confirm
+forget**, to remove a registered folder from the workspace. Its files remain in
+place. Close any live or stopped consoles for that folder in this window and its
+saved layout first. Other running windows keep their unsaved consoles. If
+another window changes the saved registration or layout during confirmation,
+review the selected folder and confirm again.
+
+## Files and settings
+
+Preferences live in one JSON file, `workspace.json`, in a private folder:
+`$HOME/.cypress-workspace` on Linux and macOS, `%LOCALAPPDATA%\cypress-workspace`
+on Windows (`%USERPROFILE%` when that is unset). Set `CYPRESS_WORKSPACE_CONFIG_DIR`
+to an absolute, isolated directory with no symbolic path components to run the
+workspace with separate preferences. The workspace creates the folder if it is
+missing and refuses one that is not private (mode 0700 and owned by the user on
+Unix; Windows has no mode bits, so the folder inherits its parent's access
+control and is not checked).
+
+`workspace.json` holds the registered projects and the Projects launcher's pinned
+and recent records (name, harness kind, pin, last opened); the window size; the
+pane layout (the split tree, divider positions, selected pane, each plain
+terminal, the titles, the minimized panes and a plain terminal's start folder);
+the Bookmarks list; and the appearance: interface theme, colour overrides,
+terminal palette mode and colours, terminal text size, scrollback limit, the
+sidebar's collapsed state and width, the document inspector's collapsed state and
+width, and **Hide the document inspector when a terminal is clicked**. It holds
+no executables, arguments, environment, transcripts or documents. A file written
+by an older version loads; a file with a newer version than the build knows is
+refused rather than misread, and a damaged saved layout displays a warning while
+registered projects and window geometry remain available (change the layout to
+replace the damaged record).
+
+Preference writes queue in the background. Window geometry and changed pane
+layouts save on clean close. A newer layout saved by another window takes
+precedence over a stale edit. Closing before a stalled preferences operation
+returns may leave the last queued change unsaved.
+
+| Variable | Effect |
+| --- | --- |
+| `CYPRESS_WORKSPACE_CONFIG_DIR` | Absolute folder to use instead of the default preferences folder |
+| `CYPRESS_WORKSPACE_THEME` | `dark`, `light` or `high-contrast`: initial theme when none is saved |
+| `CYPRESS_WORKSPACE_TERMINAL_PALETTE` | `match`, `dark`, `light` or `reference`: initial terminal palette mode |
+| `CYPRESS_WORKSPACE_RESET_COLORS=1` | Ignore and clear the saved colour overrides at start |
+| `CYPRESS_TERMINAL_OSC_BYTES`, `CYPRESS_TERMINAL_CELL_ZERO_WIDTH_CHARS` | Tighten the output limits (1 to 65,536 and 1 to 64) |
+| `FLTK_BACKEND=x11` | Linux: use X11 even when Wayland is available |
+| `SHELL` | The shell a plain terminal runs (an absolute executable file) |
+
+## Inspector and reader
+
+The sidebar lists a plant's collections and the right-hand **document inspector**
+shows one document at a time as **Rendered**, **Source** or **Outline**, with
+**Tables** for authored tables and a find field. The inspector tracks one document
+per project, so selecting a console of another project switches to that project's
+own last document (or a blank page), and **Resume Reader** returns to it. Escape or
+**Back to console** closes the inspector and returns the keyboard to the terminal.
+In a narrow window the sidebar or the inspector can fill the work area instead of
+sitting beside the terminals.
+
+### Clicking a reference in a terminal
+
+A printed reference opens in the inspector on a plain click, in every project
+console: an ADR or specification identifier (`ADR-0024`, `SPEC-0012`), a qualified
+contract (`SPEC-0007/DOC_SCOPE`), a graph node identifier, an owner-record path
+such as `plans/grill.md`, and the path of a plain project file. A path is a link
+only when it names an existing regular file inside the console's project folder,
+alone or as `file:line`, written relative, absolute or with `~/`, even when the
+program wraps it across rows. Paths with `..`, outside the project, through a
+symbolic link, to a directory or device, in an excluded directory (`.git`,
+`node_modules`, `target`), with a space, or over 256 bytes are never links.
+Markdown opens rendered like any plant document; another text file opens as paged
+Source at its line; a binary file or one over 8 MiB says so. A plain terminal
+detects no references at all and says so if the shortcut is used.
+
+A plain click opens the reference and still reaches the program, as its normal
+mouse report when it has mouse tracking on, so a click may act in both;
+**Shift+click** opens the reference alone and sends nothing to the program. Drags,
+clicks off a reference, the wheel and the right and middle buttons belong to the
+program. The status bar says so while the pointer is over a reference under mouse
+tracking. **Terminal references** (Ctrl+Shift+F8, or the overflow menu) lists up
+to 32 distinct references visible in the selected console.
 
 The **Inspector** follows the selected console. For a registered CYPRESS
 project, it offers read-only collections and Markdown search, and
@@ -177,13 +549,6 @@ inspector metadata checks each use at most two background workers. If both
 slots are occupied, later folders wait for a slot. Re-register a folder to
 retry an unavailable inspection. An operating-system filesystem read that
 has stalled cannot be interrupted.
-
-Preference writes queue in the background. Window geometry and changed pane
-layouts save on clean close. A newer layout saved by another window takes
-precedence over a stale edit. A damaged saved layout displays a warning
-while registered projects and window geometry remain available. Change the
-layout to replace the damaged record. Closing before a stalled preferences
-operation returns may leave the last queued change unsaved.
 
 For a selected CYPRESS project, **Overview** shows the recorded seed version
 and the branch or detached object named by the checkout's local Git HEAD.
@@ -259,7 +624,7 @@ the source document, including content outside the projection. Readiness,
 acceptance, and scheduling remain unavailable here.
 
 In the registered workspace Reader, click a local PNG image label in
-**Formatted** view, or select it with **Next local link** and **Open local
+**Rendered** view, or select it with **Next local link** and **Open local
 link**. The image preview shows the authored alt text, filename, and pixel
 dimensions. Use **Back to document** or Escape to return to the same Markdown
 snapshot. **Source** retains the original image syntax.
@@ -309,90 +674,7 @@ heading opens the destination's first chunk and discloses that the heading
 was unavailable. Project search still reports incomplete scans when it
 reaches its bounded per-document or Project budget.
 
-The launcher verifies both endpoints of a private startup channel and waits
-for the helper to verify and enter the registered directory before allowing
-exec. It reports known startup failures and treats an immediately observed
-unsuccessful exit as ambiguous startup. A command that exits unsuccessfully
-right away can get this result even if the kernel did run it. After
-authorization, a close-on-exec channel closing can also result from abrupt
-helper death. The socket wait is
-bounded. A single background job handles launch preflight and process creation.
-The form stays responsive while the job runs. **Cancel** withdraws startup
-authorization if exec has not been committed. A cancellation after
-authorization closes any started child and discards its console. The launcher
-accepts one job at a time even if a filesystem operation is slow to return.
-
-For an existing pane, **Split horizontal** opens the form for a console below
-it and **Split vertical** opens the form for a console to the right.
-**New console** also opens a vertical split when a console is selected.
-**Cancel** or Escape leaves the existing panes in place.
-
-The native workspace requires 730 × 400 logical points of window content, plus
-the system title bar and borders. Display scaling affects the available logical
-area. On a smaller work area, the workspace anchors the title bar within the
-display and some content can extend past the edge.
-
-Drag a shared border to resize. **Zoom** fills the terminal area with the
-selected pane, and **Restore** brings the layout back. When the complete layout
-cannot fit, **Next console** cycles through the live shells. Click inside
-the shown pane to direct keystrokes to it after using a layout control. The
-chooser blocks terminal input while it is open. Hidden shells continue to
-drain output into their existing terminal state and retain their last PTY
-dimensions until shown again.
-
-Open **Arrange** to see the selected pane’s position. **Move earlier** and
-**Move later** exchange it with the neighboring pane in reading order, across
-nested splits if needed. The sessions, projects and output stay with their panes.
-
-| Control + Shift + key | Workspace action |
-| --- | --- |
-| N | New console |
-| H / V | Split below / right |
-| Arrow keys | Select a pane in that direction |
-| Page Up / Page Down | Previous / next console |
-| Z | Zoom / restore |
-| W | Close selected console, with confirmation |
-| F6 | Open / close Arrange |
-| [ / ] | Move earlier / later while arranging |
-| F9 | Open / close Inspector |
-
-Pane shortcuts work from the active console or pane controls. The launcher,
-Reader and terminal review have their own focus and input handling.
-
-Use **Forget selected** in the project chooser, then **Confirm forget**, to
-remove a registered folder from the workspace. Its files remain in place.
-Close any live or stopped consoles for that folder in this window and its
-saved layout first. Other running windows keep their unsaved consoles. If
-another window changes the saved registration or layout during confirmation,
-review the selected folder and confirm again.
-
-Set `CYPRESS_DYNAMIC_REGISTRATION_FIXTURE=1` and launch with `--dynamic-layout`
-to exercise the form without read or process access to the entered path. The fixture accepts any absolute
-folder path, shows a sample registered directory, and simulates a failure for
-executables other than `/bin/sh`. Reader and inspector opt-in runs continue to
-use the disposable **Synthetic Alpha** and **Synthetic Beta** chooser. Those
-private temporary directories act as both cwd and HOME for their synthetic
-shells. The launcher removes its empty directories on exit and retains any
-trial files you create. Run `-- --dynamic-layout-self-check` to verify the two
-physical synthetic working directories and the parent environment.
-
-#### Synthetic project inspector
-
-Set `CYPRESS_DYNAMIC_INSPECTOR_FIXTURE=1` and launch `--dynamic-layout`.
-The inspector follows the selected synthetic console's project. Overview,
-engineering records, evidence and handoff, architecture and operations, and
-knowledge and discovery show fixture navigation. The Sessions fixture spans
-two pages, API is empty, Data is unavailable, and Evaluations is incomplete. Alpha and Beta remember
-their own selected section within the trial.
-
-Use **Inspector** or **Control+Shift+F9** to show or hide it. At 1,100 logical
-pixels and above it sits beside the terminals. Below that width it covers the
-work area on demand. Up and Down move through sections, and Escape closes the
-inspector and restores the terminal or covered reader. The fixture can run
-alongside the synthetic reader. It does not open plants or infer readiness or
-acceptance.
-
-#### Read-only project collections
+### Read-only project collections
 
 In the registered workspace, the inspector follows the selected console's
 CYPRESS project. To use the same lists in the read-only trial, set
@@ -537,7 +819,7 @@ CYPRESS project. To use the same lists in the read-only trial, set
 
 Lists show up to eight records per page and report incomplete enumeration.
 In engineering collections such as **Specifications**, **Decisions** and
-**Sessions**, enter part of a relative path and choose **Filter path** or
+**Sessions**, enter part of a relative path and choose **Filter by path** or
 press Enter. The filter is case-insensitive and covers all rows in the
 loaded collection across pages. It matches paths. Use **Search project**
 to find document text. Submit an empty filter to return to the original
@@ -576,12 +858,12 @@ Specifications, Decisions, Development plans, or Sessions. Enter a literal
 case-sensitive query and press **Enter**. Changing scope clears the old
 results and keeps the query for resubmission. Results show the file and
 its source byte offset. Open a result
-to start in Source at the verified match. **Formatted** switches to the
+to start in Source at the verified match. **Rendered** switches to the
 readable document view. Editing the query or switching consoles cancels the
 previous search. An incomplete result means the bounded search could not
 inspect everything.
 
-In the formatted reader, click a project-relative Markdown link or a heading
+In the rendered reader, click a project-relative Markdown link or a heading
 anchor to follow it within the current plant. When local links are available,
 **Next local link** selects one and **Open local link** follows it. Both
 controls are reachable by keyboard. External links and the raw Source view
@@ -611,7 +893,58 @@ The whole-source search reads the open file version in the background,
 scans up to 32 MiB and retains up to 64 matches. It reports when the scan
 is limited and rechecks the match before opening its Source chunk.
 
-#### Synthetic console reader
+### Rendered Markdown
+
+Rendered Markdown uses `pulldown-cmark` 0.13.6 (MIT) without its default
+features. Click a link label to jump to a heading or open a relative Markdown
+document within the active plant. Links can target explicit heading IDs or IDs
+generated from heading text. The reader opens documents read-only with
+no-symlink path checks, and leaves the current document open if a link is
+unavailable. The reader displays a snapshot. Reopen a document to check for
+changes.
+
+The Source view, printed destination text, whitespace, external URLs, and
+image references are inert. Native text selection and copy remain available.
+Clear any selection before clicking a link. Links currently require a mouse
+click and are not exposed as link controls to screen readers. A pane click
+returns keyboard input to that terminal.
+
+Search and source buffers are bounded. Links to files larger than 4 MiB open
+an excerpt, which may omit the requested heading. Full accessibility remains
+unverified.
+
+## Trial modes and fixtures
+
+These modes need explicit flags or environment variables and use synthetic
+projects or an explicitly named plant. They exist to exercise the interface and
+the read-only reader; the no-argument workspace uses none of them.
+
+Set `CYPRESS_DYNAMIC_REGISTRATION_FIXTURE=1` and launch with `--dynamic-layout`
+to exercise the form without read or process access to the entered path. The fixture accepts any absolute
+folder path, shows a sample registered directory, and simulates a failure for
+executables other than `/bin/sh`. Reader and inspector opt-in runs continue to
+use the disposable **Synthetic Alpha** and **Synthetic Beta** chooser. Those
+private temporary directories act as both cwd and HOME for their synthetic
+shells. The launcher removes its empty directories on exit and retains any
+trial files you create. Run `-- --dynamic-layout-self-check` to verify the two
+physical synthetic working directories and the parent environment.
+
+### Synthetic project inspector
+
+Set `CYPRESS_DYNAMIC_INSPECTOR_FIXTURE=1` and launch `--dynamic-layout`.
+The inspector follows the selected synthetic console's project. Overview,
+engineering records, evidence and handoff, architecture and operations, and
+knowledge and discovery show fixture navigation. The Sessions fixture spans
+two pages, API is empty, Data is unavailable, and Evaluations is incomplete. Alpha and Beta remember
+their own selected section within the trial.
+
+Use the sidebar button or **Control+Shift+F9** to show or hide the sidebar. In a
+narrow window it covers the work area on demand. Up and Down move through
+sections, and Escape closes it and restores the terminal or covered reader. The fixture can run
+alongside the synthetic reader. It does not open plants or infer readiness or
+acceptance.
+
+### Synthetic console reader
 
 Set `CYPRESS_DYNAMIC_READER_FIXTURE=1` and launch `--dynamic-layout`.
 Start either synthetic console and print `ADR-034`, `SPEC-0007`,
@@ -629,7 +962,7 @@ two-second loading state to verify that the previous console's result stays
 closed. This fixture uses synthetic records and does not read or register
 real plants.
 
-#### Read-only plant records in the dynamic layout
+### Read-only plant records in the dynamic layout
 
 Build with `--plant-links`, set `CYPRESS_DYNAMIC_READONLY_READER=1`, and
 provide both `CYPRESS_READONLY_PLANT_CASA` and `CYPRESS_READONLY_PLANT_QUICK`
@@ -662,6 +995,46 @@ candidates and Enter to open one. Incomplete searches are labeled.
 Changing consoles or closing the reader discards obsolete results.
 This mode reads plant metadata and document source and disables fixture
 capture.
+
+### Optional plant-link check
+
+The optional `plant-link-check` feature enables a main-thread experiment that
+reads the explicitly supplied `CYPRESS_READONLY_PLANT_CASA` and
+`CYPRESS_READONLY_PLANT_QUICK` directories. With both variables set to the
+desired plant paths, invoke:
+
+```sh
+workspace/scripts/dev.sh --use-local --component terminal --plant-links \
+  --cmake-dir "$PWD/workspace/.build/extract/cmake-4.1.3-macos-universal/CMake.app/Contents/bin" \
+  run -- --plant-link-check
+```
+
+It opens disposable shells in the system temporary
+directory, extracts a token from actual PTY output and looks it up in each
+plant without writing or executing plant files. The same optional feature also
+offers `--interactive-plant-link-check`: its temporary-directory shells are
+explicitly associated with the two supplied plants for read-only lookup. A
+clicked token searches its associated plant and opens an unambiguous
+identifier-matching record in a scrollable formatted reader with a Source
+toggle. ADR and specification lookups first inspect their respective owner
+collections. Incomplete or ambiguous ownership is identified rather than
+silently resolved, and an explicitly chosen occurrence opens the full bounded
+document. This
+is an experiment, not production project registration or a complete reader.
+
+Without that interactive mode, printing `ADR-034` in a disposable shell
+allows a click on that token to show a simulated decision for its fixture
+project.
+
+### Diagnostic captures
+
+In synthetic modes, optional visual diagnostics require
+`CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR` to name an existing, absolute directory
+with no symlink components. F12 writes a new owner-only capture there.
+Captures can contain terminal and document text. Both read-only plant reader
+modes disable fixture capture.
+
+## Accessibility
 
 The registered workspace on macOS attaches the experimental AccessKit adapter
 by default. Use `-- --dynamic-layout-accessibility` to attach it in a dynamic trial. The terminal binary links `fltk-accesskit`
@@ -696,127 +1069,8 @@ review is open, keyboard input stays out of the terminal. **Escape** or
 text announcements. Spoken VoiceOver use remains unverified.
 
 The accessibility mode exposes the reader's full heading, status, static
-text, and named **Source**, **Formatted**, and **Back to console** controls.
+text, and named **Source**, **Rendered**, and **Back to console** controls.
 Long records expose up to 4,096 UTF-8 bytes at a time. **Previous text
 section** and **Next text section** move the reader to the corresponding
 part of its current snapshot. VoiceOver speech and other platforms remain
 unverified.
-
-The layout model sets no fixed console count. Its growth depends on available
-memory and identities, and each live shell uses a PTY and worker threads. A
-failed split allocation or shell launch leaves the existing layout and shells
-alive. FLTK needs space for each pane's minimum width and height in the tiled
-view, so a small window displays the selected console. Native behavior at
-extreme nesting depths remains unmeasured. Select **Close console** and confirm
-to end that pane's terminal session. The remaining consoles keep running.
-
-From a focused console, **Ctrl+Shift+F11** opens **Find terminal output**.
-Enter a case-sensitive literal and press Enter. The workspace searches the
-retained screen and scrollback, including soft wraps and visible combining
-characters, and outlines the selected match. Search preserves the exact
-Unicode sequence. Use **Previous**, **Next**, or Shift+Enter to
-navigate. The finder keeps up to the latest 128 matches and skips concealed
-cells. Press Enter to rescan after new output changes results. **Done** or
-Escape returns to the console. Search results stay in memory while the
-finder is open.
-
-The native workspace sends XTerm focus-in and focus-out reports when the
-terminal application requests mode 1004. Reports follow changes in terminal
-keyboard input ownership and join the same input queue as keys and paste.
-Selecting a pane without giving it keyboard input does not send focus-in.
-Returning to a window reports focus-in only when its terminal pane actually
-regains keyboard focus. Reports use the mode in the latest processed terminal
-output. Closed sessions and disabled reporting modes discard pending reports.
-A full control queue is reported in the pane status.
-
-A background console marks its header when it rings the terminal bell or its
-process exits. The **Next console** control shows how many other consoles
-need attention. **Ctrl+Shift+F5** jumps to the next marked console in pane
-order. Selecting and viewing a console clears its mark. Bells produce no
-sound or system notification.
-
-To end a running terminal and keep its tile, choose **Stop terminal** and
-confirm in the footer. Stop is also available if I/O has failed and the
-workspace still owns the child. The last captured screen stays in the pane. If some
-terminal output may have been discarded during cleanup, the pane shows a
-warning. Once cleanup is confirmed, **Start console** offers an explicit
-new process in the original project. An unconfirmed cleanup keeps Start
-disabled. Close the pane to recover. The stopped screen is kept in memory
-for this workspace session. Restoring the layout restores the tile only.
-
-For a failed or exited registered console, choose **Retry console** and
-confirm **Launch console** for its original project. The terminal must be
-confirmed closed before another process starts in that pane. The existing
-screen remains visible after a canceled or failed retry. A warning marks
-any unread output discarded during retirement. If cleanup is unconfirmed,
-close the pane and open a new console to continue.
-
-Nonblocking I/O workers are signaled on close and cleanup runs in the
-background. Closing either trial window starts cleanup across its consoles
-before waiting on a shared two-second deadline. Shutdown verifies that each
-direct signal target is still a waitable child. Close keeps the PTY attached
-during the shell's brief hangup grace so it can forward HUP to jobs it manages.
-Interactive Bash forwarding to a background job was verified on macOS.
-Foreground or background jobs the shell does not signal, jobs that ignore
-hangup, and detached or disowned processes can outlive the terminal.
-Forced application termination can interrupt cleanup. The trial requires the
-default SIGCHLD disposition and reports unconfirmed direct-child or I/O cleanup.
-The self-check verifies exit code 7 after a large output burst, a child that
-closes its PTY before exiting, output backpressure during close, and
-unsubmitted-command safety. The delayed-exit fixture replaces its shell with a
-short-lived process and verifies that the process was reaped.
-
-The optional `plant-link-check` feature enables a main-thread experiment that
-reads the explicitly supplied `CYPRESS_READONLY_PLANT_CASA` and
-`CYPRESS_READONLY_PLANT_QUICK` directories. With both variables set to the
-desired plant paths, invoke:
-
-```sh
-workspace/scripts/dev.sh --use-local --component terminal --plant-links \
-  --cmake-dir "$PWD/workspace/.build/extract/cmake-4.1.3-macos-universal/CMake.app/Contents/bin" \
-  run -- --plant-link-check
-```
-
-It opens disposable shells in the system temporary
-directory, extracts a token from actual PTY output and looks it up in each
-plant without writing or executing plant files. The same optional feature also
-offers `--interactive-plant-link-check`: its temporary-directory shells are
-explicitly associated with the two supplied plants for read-only lookup. A
-clicked token searches its associated plant and opens an unambiguous
-identifier-matching record in a scrollable formatted reader with a Source
-toggle. ADR and specification lookups first inspect their respective owner
-collections. Incomplete or ambiguous ownership is identified rather than
-silently resolved, and an explicitly chosen occurrence opens the full bounded
-document. This
-is an experiment, not production project registration or a complete reader.
-
-Without that interactive mode, printing `ADR-034` in a disposable shell
-allows a click on that token to show a simulated decision for its fixture
-project. With terminal mouse mode enabled, the application receives pointer
-reports and identifier clicks are disabled. Drag to select terminal text.
-Use **Shift+drag** to select text locally when an application has mouse tracking
-enabled.
-
-Formatted Markdown uses `pulldown-cmark` 0.13.6 (MIT) without its default
-features. Click a link label to jump to a heading or open a relative Markdown
-document within the active plant. Links can target explicit heading IDs or IDs
-generated from heading text. The reader opens documents read-only with
-no-symlink path checks, and leaves the current document open if a link is
-unavailable. The reader displays a snapshot. Reopen a document to check for
-changes.
-
-The Source view, printed destination text, whitespace, external URLs, and
-image references are inert. Native text selection and copy remain available.
-Clear any selection before clicking a link. Links currently require a mouse
-click and are not exposed as link controls to screen readers. A pane click
-returns keyboard input to that terminal.
-
-Search and source buffers are bounded. Links to files larger than 4 MiB open
-an excerpt, which may omit the requested heading. Full accessibility, light
-theme, cross-platform behavior, and performance remain unverified.
-
-In synthetic modes, optional visual diagnostics require
-`CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR` to name an existing, absolute directory
-with no symlink components. F12 writes a new owner-only capture there.
-Captures can contain terminal and document text. Both read-only plant reader
-modes disable fixture capture.

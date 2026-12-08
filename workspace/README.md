@@ -1,11 +1,13 @@
 # CYPRESS Workspace
 
 The optional native application, `cypress-workspace`, is an experimental,
-OS-agnostic build. The pinned, sandboxed build and package flow is checked on
-Apple Silicon macOS; other hosts build with their system toolchain through the
-same `dev.sh` entry point (Linux checked), and the Windows binary is cross-built
-in a container. Platform parity gaps are
-listed in [DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
+OS-agnostic build: one window of real terminals, each tied to a project folder or
+to none, with the project's documents in a sidebar and a document inspector beside
+them. The pinned, sandboxed build and package flow is checked on Apple Silicon
+macOS; other hosts build with their system toolchain through the same `dev.sh`
+entry point (Linux checked), and the Windows binary is cross-built in a
+container. Platform parity gaps are listed in
+[DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
 
 ## Run it (no installation)
 
@@ -21,12 +23,24 @@ SHA-256, and runs it; it says so when a platform's binary is missing. Committed
 today: Linux x86_64 and aarch64 (Raspberry Pi 4 class), macOS Apple Silicon and
 Intel, and Windows x86_64. The Linux binaries need Debian 12 or Ubuntu 24.04 or
 newer with the desktop's own pango, cairo, wayland-client, xkbcommon and X11
-libraries; they use Wayland and fall back to X11. The Windows binary is a
-MinGW-w64 build that links only Windows system DLLs. The committed binaries were
-built before the latest source changes and are refreshed from CI builds. No
-window has yet been launched from a committed binary, and the Windows build has
-not been used interactively. The binaries are unsigned and not notarized. Build
-from source with the contributor path below.
+libraries; they use Wayland first and fall back to X11, and they draw on the CPU
+(there is no GPU path). They also link libXinerama, libXcursor and libXfixes,
+which a minimal Wayland desktop may lack, so copies sit under
+`bin/linux-<cpu>/lib` and the launcher uses them only when the host cannot
+resolve a library. The Windows binary is a MinGW-w64 build that links only
+Windows system DLLs and is a GUI-subsystem program, so it opens no console
+window: double-click `bin\windows-x86_64\cypress-workspace.exe` (the `.cmd`
+with no arguments starts it detached, after a brief console flash).
+
+The binaries are not refreshed by hand. CI rebuilds them from `main` and commits
+them in one bot commit per refresh, and `workspace/bin/BUILT-FROM.txt` records the
+source commit, the workflow run and the SHA-256 of each; a binary is older than
+the source whenever the source has changed since that commit (see
+[Committed binaries](DEVELOPMENT.md#committed-binaries)). They are unsigned and
+not notarized, and the SHA-256 beside each detects corruption, not a hostile
+commit. Windows and macOS interactive use has been exercised only in part (the
+checks still owed are listed in the implementation record). Build from source
+with the contributor path below.
 
 ### Third-party notices
 
@@ -44,10 +58,13 @@ with `python3 -I workspace/scripts/notices.py` whenever a binary is replaced.
 From the repository root, use `workspace/scripts/dev.sh` with the local
 toolchain and CMake paths described in [DEVELOPMENT.md](DEVELOPMENT.md).
 Choose the `run` action with no application arguments to open the registered
-workspace (native accessibility is attached on macOS only). Saved consoles return as stopped panes
-and require an explicit start. The footer switches the theme and adjusts terminal
-text size. See the [native workspace guide](experiments/terminal-stack/README.md)
-for registration, console use, and trial modes.
+workspace (native accessibility is attached on macOS only). Saved consoles return
+as stopped panes and require an explicit start. Settings (the top bar, or
+Ctrl+Shift+S) holds the interface theme (Dark, Light, High contrast), the
+terminal palette and every colour, terminal text size and scrollback. See the
+[native workspace guide](experiments/terminal-stack/README.md) for the interface,
+the keyboard shortcuts, the files and settings the workspace saves, registration,
+console use and trial modes.
 
 ## Iced interface fixture
 
