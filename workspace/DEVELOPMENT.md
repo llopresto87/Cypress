@@ -126,7 +126,7 @@ case, when no theme is saved.
 
 Under High contrast the terminal palette's Match mode resolves to a
 high-contrast terminal (white on black, bright ANSI colours that each read at
-7:1 or better). The explicit Dark, Light and Cypress reference terminal palettes
+7:1 or better). The explicit Dark, Light and Cypress default terminal palettes
 stay selectable on their own. The terminal's black is exactly `#000000`: every colour the terminal renderer
 paints goes through `theme::color`, which maps pure black to FLTK's own black
 (`Color::from_rgb(0, 0, 0)` alone would be colour 0, the application foreground,

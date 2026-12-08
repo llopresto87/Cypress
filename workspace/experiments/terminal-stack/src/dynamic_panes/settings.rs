@@ -1186,7 +1186,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             paint_choice_label(
                 theme.title(),
                 match theme {
-                    Theme::Dark => "The reference palette.",
+                    Theme::Dark => "The Cypress default palette.",
                     Theme::Light => "A light interface.",
                     Theme::HighContrast => "Black surfaces, white text.",
                 },
@@ -1210,7 +1210,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
                     PaletteMode::MatchInterface => "Follows the interface theme.",
                     PaletteMode::Dark => "Dark terminal.",
                     PaletteMode::Light => "Light terminal.",
-                    PaletteMode::Reference => "Colours from the visual reference.",
+                    PaletteMode::Reference => "The Cypress default terminal colours.",
                 },
                 rect,
                 ox,

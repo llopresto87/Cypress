@@ -210,7 +210,7 @@ impl Mode {
             Self::MatchInterface => "Match interface theme",
             Self::Dark => "Dark",
             Self::Light => "Light",
-            Self::Reference => "Cypress reference",
+            Self::Reference => "Cypress default",
         }
     }
 
