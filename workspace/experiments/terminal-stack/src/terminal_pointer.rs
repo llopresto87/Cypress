@@ -1020,6 +1020,82 @@ mod tests {
         );
     }
 
+    /// `route` for a console whose links are the printed project paths (here:
+    /// anything under `src/`), accepted the way the pane accepts them: the whole
+    /// token, position suffix included.
+    fn route_paths<T: EventListener>(pointer: &mut Pointer, term: &mut Term<T>, input: Input) -> Action {
+        let viewport = Viewport::new(100, 200, 720, 408, 9, 17);
+        let paths = |text: &str| text.starts_with("src/");
+        pointer.route(term, viewport, input, |term, position, explicit| {
+            let (line, column) = (position.point.line.0, position.point.column.0);
+            if explicit {
+                hit_test::candidate_at(term, line, column, 80)
+            } else {
+                hit_test::link_candidate_at(term, line, column, 80)
+            }
+            .and_then(|candidate| candidate.accepted_at(column, paths))
+            .map(|candidate| candidate.text)
+        })
+    }
+
+    #[test]
+    fn a_printed_path_opens_like_a_reference_under_mouse_tracking() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b" src/lib.rs:12, \r\n$ \x1b[?1000h\x1b[?1006h");
+        let mut pointer = Pointer::default();
+        // A plain click: the program gets the press and the release, and the
+        // path opens at its line (the `,` is not part of it).
+        assert!(matches!(
+            route_paths(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202)),
+            Action::Report(_)
+        ));
+        match route_paths(&mut pointer, &mut term, pointer_event(Event::Released, 109, 202)) {
+            Action::ReleaseOpen(bytes, token) => {
+                assert!(!bytes.is_empty());
+                assert_eq!(token, "src/lib.rs:12");
+            }
+            other => panic!("expected release and open, got {other:?}"),
+        }
+        // Shift+click opens alone: nothing reaches the program.
+        let push = route_paths(
+            &mut pointer,
+            &mut term,
+            with_modifiers(pointer_event(Event::Push, 109, 202), true),
+        );
+        assert!(!matches!(push, Action::Report(_)), "{push:?}");
+        assert_eq!(
+            route_paths(
+                &mut pointer,
+                &mut term,
+                with_modifiers(pointer_event(Event::Released, 109, 202), true)
+            ),
+            Action::Open("src/lib.rs:12".into())
+        );
+        // A click on the prose beside the path is the program's alone.
+        assert!(matches!(
+            route_paths(&mut pointer, &mut term, pointer_event(Event::Push, 109 + 9 * 14, 202)),
+            Action::Report(_)
+        ));
+        assert!(matches!(
+            route_paths(&mut pointer, &mut term, pointer_event(Event::Released, 109 + 9 * 14, 202)),
+            Action::Release(_)
+        ));
+    }
+
+    #[test]
+    fn a_printed_path_opens_on_a_plain_click_without_tracking() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b" src/lib.rs \r\n$ ");
+        let mut pointer = Pointer::default();
+        route_paths(&mut pointer, &mut term, pointer_event(Event::Push, 118, 202));
+        assert_eq!(
+            route_paths(&mut pointer, &mut term, pointer_event(Event::Released, 118, 202)),
+            Action::Open("src/lib.rs".into())
+        );
+    }
+
     #[test]
     fn a_drag_that_starts_on_a_reference_reports_but_does_not_open() {
         let (mut term, mut pointer) = tracking_screen();

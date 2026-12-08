@@ -1,5 +1,7 @@
 //! Explicitly invoked, read-only pointer-to-source comparison experiment.
 pub(crate) mod scoped_reference;
+#[cfg(test)]
+mod project_files_tests;
 
 use crate::{document_links::DocumentLink, identifier, markdown, plant};
 use std::{
@@ -53,6 +55,9 @@ enum Completed {
     },
     SourceRecord(LoadedSource),
     Linked(DocumentTransition, Result<LoadedSource, String>),
+    /// A clicked project file that is shown as a plain message (binary, too
+    /// large): its plant-relative path, the status headline, the message.
+    Notice(PathBuf, String, String),
     Resumed(Result<(LoadedSource, bool, bool), String>),
     Refreshed(Result<LoadedSource, String>),
     SourcePage(Result<LoadedSource, String>),
@@ -709,6 +714,90 @@ fn find_whole_source(
     Ok((matches, opened))
 }
 
+/// Lines shown above the line a printed `path:line` names.
+const LINE_CONTEXT: u32 = 3;
+
+/// Open a file of the project that a terminal printed a path to. The plant
+/// decides what the file is through its confined handles (`admit_project_file`):
+/// Markdown opens as any plant document, a text file as paged Source (at its
+/// line, with a few lines above), and a binary or too large file as a message
+/// with no content.
+fn open_project_file(
+    plant: &plant::Plant,
+    path: PathBuf,
+    line: Option<u32>,
+    native_columns: Option<usize>,
+    paging: bool,
+    cancel: &AtomicBool,
+) -> Result<Completed, String> {
+    let shown = |text: String, headline: &str| {
+        Ok(Completed::Notice(path.clone(), headline.to_owned(), text))
+    };
+    match plant
+        .admit_project_file(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+    {
+        plant::ProjectFile::Markdown => {
+            load_opened_document(plant, &path, None, native_columns, paging, cancel).map(|source| {
+                Completed::Selected {
+                    source,
+                    incomplete: false,
+                }
+            })
+        }
+        plant::ProjectFile::Binary => shown("Binary file".into(), "Binary file"),
+        plant::ProjectFile::TooLarge(size) => shown(
+            format!("File too large to preview: {} KB", size.div_ceil(1024)),
+            "File too large",
+        ),
+        plant::ProjectFile::Text { size } => {
+            let start_line = line.map(|line| u64::from(line.saturating_sub(LINE_CONTEXT).max(1)));
+            let (start, target) = match (line, start_line) {
+                (Some(line), Some(first)) => {
+                    let target = plant
+                        .project_line_offset(&path, u64::from(line))
+                        .map_err(|error| error.to_string())?;
+                    // A line past the end names nothing: show the file's start.
+                    if target >= size {
+                        (0, None)
+                    } else {
+                        let start = plant
+                            .project_line_offset(&path, first)
+                            .map_err(|error| error.to_string())?;
+                        (start.min(target), Some(target))
+                    }
+                }
+                _ => (0, None),
+            };
+            if cancel.load(Ordering::Acquire) {
+                return Err("Source load cancelled".into());
+            }
+            let preview = plant
+                .read_segment(&path, start, None, None)
+                .map_err(|error| error.to_string())?;
+            let base = preview.start;
+            let mut source = paged_source(preview, None, cancel)?;
+            source.focus_byte = Some(
+                target
+                    .map_or(0, |target| target.saturating_sub(base))
+                    .min(source.text.len() as u64) as i32,
+            );
+            Ok(Completed::SourceRecord(source))
+        }
+    }
+}
+
+/// A saved or history visit to a project text file is read again only after the
+/// plant admits the path once more (the admission lives in memory only).
+fn readmit_project_file(plant: &plant::Plant, path: &Path) {
+    let markdown = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+    if !markdown && !plant::is_evidence_path(path) && !plant::is_batch_record_path(path) {
+        let _ = plant.admit_project_file(path);
+    }
+}
+
 fn reopen_history_visit(
     plant: &plant::Plant,
     visit: DocumentVisit,
@@ -716,6 +805,7 @@ fn reopen_history_visit(
     paging: bool,
     cancel: &AtomicBool,
 ) -> Result<LoadedSource, String> {
+    readmit_project_file(plant, &visit.path);
     let mut source = if let Some(window) = visit.window {
         if cancel.load(Ordering::Acquire) {
             return Err("Source load cancelled".into());
@@ -760,7 +850,11 @@ fn load_opened_document(
     paging: bool,
     cancel: &AtomicBool,
 ) -> Result<LoadedSource, String> {
-    let raw_source = plant::is_batch_record_path(path);
+    // A batch record or a project text file (not Markdown) is raw paged Source.
+    let raw_source = plant::is_batch_record_path(path)
+        || path
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("md")) && !plant::is_evidence_path(path);
     let evidence = plant::is_evidence_path(path);
     if paging || evidence || raw_source {
         if cancel.load(Ordering::Acquire) {
@@ -835,6 +929,8 @@ enum RequestAction {
     ),
     SearchMatch(crate::document_search::DocumentHit, String),
     SourcePosition(crate::document_search::DocumentHit),
+    /// A file of the project named by a printed path, at a line when it had one.
+    ProjectFile(PathBuf, Option<u32>),
     Tables(PathBuf, plant::FileVersion),
     WholeSource {
         path: PathBuf,
@@ -884,6 +980,8 @@ pub struct LinkDemo {
     selected: usize,
     project: usize,
     source: Option<LoadedSource>,
+    /// The project file a message (binary, too large) stands for.
+    notice: Option<PathBuf>,
     document_history: DocumentHistory,
     whole_source_find: Option<Result<WholeSourceMatches, String>>,
     whole_source_find_active: bool,
@@ -944,6 +1042,7 @@ impl LinkDemo {
             selected: 0,
             project: 0,
             source: None,
+            notice: None,
             document_history: DocumentHistory::default(),
             whole_source_find: None,
             whole_source_find_active: false,
@@ -1165,12 +1264,19 @@ impl LinkDemo {
         self.cancel_navigation();
         self.results = None;
         self.source = None;
+        self.notice = None;
         self.document_history = DocumentHistory::default();
         self.whole_source_find = None;
     }
 
     pub(crate) fn current_path(&self) -> Option<&Path> {
         self.source.as_ref().map(|source| source.path.as_path())
+    }
+
+    /// The path the inspector names: the open document's, or the file a
+    /// message stands for.
+    pub(crate) fn shown_path(&self) -> Option<&Path> {
+        self.current_path().or(self.notice.as_deref())
     }
 
     pub(crate) fn document_visit(&self, position: Option<i32>) -> Option<DocumentVisit> {
@@ -1350,6 +1456,21 @@ impl LinkDemo {
         }
     }
 
+    /// Open the project file `path` (relative to the plant root) that a
+    /// terminal printed, at `line` when the print had one.
+    pub(crate) fn begin_project_file(&mut self, project: usize, path: PathBuf, line: Option<u32>) {
+        self.clear();
+        self.project = project;
+        self.pending = Some(Request {
+            generation: self.generation,
+            project,
+            action: RequestAction::ProjectFile(path, line),
+        });
+        if self.active.is_none() {
+            self.start_pending();
+        }
+    }
+
     pub(crate) fn begin_source_position(
         &mut self,
         project: usize,
@@ -1440,6 +1561,9 @@ impl LinkDemo {
                         .map_err(|error| error.to_string())
                         .and_then(|preview| paged_source(preview, None, &cancel))
                         .map(Completed::SourceRecord),
+                    RequestAction::ProjectFile(path, line) => {
+                        open_project_file(&plant, path, line, native_columns, paging, &cancel)
+                    }
                     RequestAction::WholeSource {
                         path,
                         version,
@@ -1502,14 +1626,17 @@ impl LinkDemo {
                             &cancel,
                         )))
                     }
-                    RequestAction::Refresh(path) => Ok(Completed::Refreshed(load_opened_document(
+                    RequestAction::Refresh(path) => {
+                        readmit_project_file(&plant, &path);
+                        Ok(Completed::Refreshed(load_opened_document(
                         &plant,
                         &path,
                         None,
                         native_columns,
                         paging,
                         &cancel,
-                    ))),
+                        )))
+                    }
                     RequestAction::SourcePage {
                         path,
                         expected,
@@ -1659,6 +1786,22 @@ impl LinkDemo {
                     self.source_incomplete = false;
                     self.source_mode = true;
                     self.source_update()
+                }
+                Ok(Completed::Notice(path, headline, text)) => {
+                    self.source = None;
+                    self.notice = Some(path);
+                    self.source_incomplete = false;
+                    self.source_mode = false;
+                    Some(ReaderUpdate {
+                        text,
+                        focus_byte: None,
+                        status: headline,
+                        status_tooltip: None,
+                        styles: None,
+                        source_available: false,
+                        source_mode: false,
+                        preserve_view: false,
+                    })
                 }
                 Ok(Completed::Resumed(Ok((source, source_mode, incomplete)))) => {
                     self.source_mode = source_mode || source.raw_pages_only();
@@ -3103,6 +3246,7 @@ mod tests {
             selected: 0,
             project: 0,
             source: None,
+            notice: None,
             source_incomplete: false,
             source_mode: false,
             table_columns: 0,

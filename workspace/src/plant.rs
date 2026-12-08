@@ -458,7 +458,7 @@ mod sys {
     }
 }
 
-fn excluded_directory(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn excluded_directory(name: &std::ffi::OsStr) -> bool {
     // Alternate ASCII case can identify the same directory on the plant volume.
     let text = name.to_string_lossy().to_ascii_lowercase();
     if text.starts_with(".venv-")
@@ -496,6 +496,10 @@ pub struct Plant {
     graph_handle: Arc<fs::File>,
     #[cfg(any(unix, windows))]
     seed_version: FileVersion,
+    /// Non-Markdown project files the user opened by clicking their path; the
+    /// document reader reads exactly these, besides the Markdown it always may.
+    #[cfg(any(unix, windows))]
+    admitted: Arc<std::sync::Mutex<Vec<PathBuf>>>,
     pub name: String,
     pub version: String,
 }
@@ -841,6 +845,26 @@ pub struct Preview {
     pub(crate) evidence_starts_on_line: bool,
 }
 
+/// How a clicked project file is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectFile {
+    /// Rendered and Source, as the plant's own documents.
+    Markdown,
+    /// Paged Source (admitted for reading).
+    Text { size: u64 },
+    /// NUL bytes or invalid UTF-8 in the first `SNIFF_BYTES`.
+    Binary,
+    /// Over `MAX_PROJECT_TEXT_BYTES`.
+    TooLarge(u64),
+}
+
+/// The largest non-Markdown file shown, and the most scanned for a line.
+pub(crate) const MAX_PROJECT_TEXT_BYTES: u64 = 8 * 1024 * 1024;
+const SNIFF_BYTES: usize = 8 * 1024;
+/// Admitted files kept per plant; the oldest goes first.
+#[cfg(any(unix, windows))]
+const MAX_ADMITTED: usize = 128;
+
 pub(crate) fn is_evidence_path(path: &Path) -> bool {
     is_unit_record_path(path, "evidence.jsonl")
 }
@@ -956,6 +980,7 @@ impl Plant {
             root_handle: Arc::new(root_handle),
             graph_handle: Arc::new(graph_handle),
             seed_version,
+            admitted: Arc::new(std::sync::Mutex::new(Vec::new())),
             name,
             version,
         })
@@ -1316,6 +1341,100 @@ impl Plant {
     }
 
     #[cfg(any(unix, windows))]
+    fn is_admitted(&self, relative: &Path) -> bool {
+        self.admitted
+            .lock()
+            .is_ok_and(|admitted| admitted.iter().any(|path| path == relative))
+    }
+
+    /// Look at the project file `relative` (a path inside the plant, as the
+    /// terminal printed it) through the plant's confined handles and say how it
+    /// can be shown. A text file is admitted to the reader by this call, and
+    /// only by it: nothing but a click on its path reaches here. Refused, with
+    /// an error: a path with a `..`, root or prefix component, one through an
+    /// excluded directory or a nested plant, a symbolic link on the way or as the
+    /// file, and anything that is not a regular file (a FIFO or a device is
+    /// never read: the open does not block and the type is checked first).
+    #[cfg(any(unix, windows))]
+    pub(crate) fn admit_project_file(&self, relative: &Path) -> io::Result<ProjectFile> {
+        self.validate_identity()?;
+        if !relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(name) if !excluded_directory(name)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "File is outside the project's readable scope",
+            ));
+        }
+        let mut file = self.open_owned_document(relative)?;
+        let metadata = file_meta(&file)?;
+        let size = metadata.len();
+        let markdown = relative
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if markdown {
+            return Ok(ProjectFile::Markdown);
+        }
+        if size > MAX_PROJECT_TEXT_BYTES {
+            return Ok(ProjectFile::TooLarge(size));
+        }
+        let mut head = Vec::with_capacity(SNIFF_BYTES);
+        (&mut file).take(SNIFF_BYTES as u64).read_to_end(&mut head)?;
+        let binary = head.contains(&0)
+            || std::str::from_utf8(&head).is_err_and(|error| error.error_len().is_some());
+        if binary {
+            return Ok(ProjectFile::Binary);
+        }
+        if let Ok(mut admitted) = self.admitted.lock() {
+            if !admitted.iter().any(|path| path == relative) {
+                if admitted.len() >= MAX_ADMITTED {
+                    admitted.remove(0);
+                }
+                admitted.push(relative.to_path_buf());
+            }
+        }
+        Ok(ProjectFile::Text { size })
+    }
+
+    /// The byte offset where `line` (1-based) of the admitted project text file
+    /// starts, counted by reading at most `MAX_PROJECT_TEXT_BYTES`; a line past
+    /// the end gives the start of the last line.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn project_line_offset(&self, relative: &Path, line: u64) -> io::Result<u64> {
+        if !self.is_admitted(relative) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "File was not opened from a path",
+            ));
+        }
+        let file = self.open_owned_document(relative)?;
+        let mut file = file.take(MAX_PROJECT_TEXT_BYTES);
+        let mut buffer = [0u8; 16 * 1024];
+        let (mut position, mut current, mut last_start) = (0u64, 1u64, 0u64);
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                return Ok(last_start);
+            }
+            for (index, byte) in buffer[..read].iter().enumerate() {
+                if *byte == b'\n' {
+                    let next = position + index as u64 + 1;
+                    if current >= line {
+                        return Ok(last_start);
+                    }
+                    current += 1;
+                    last_start = next;
+                    if current == line {
+                        return Ok(last_start);
+                    }
+                }
+            }
+            position += read as u64;
+        }
+    }
+
+    #[cfg(any(unix, windows))]
     fn open_owned_document(&self, relative: &Path) -> io::Result<fs::File> {
         let file = if let Ok(within) = relative.strip_prefix(Path::new("docs/graph")) {
             open_scoped_regular(&self.graph_handle, within, true)
@@ -1533,6 +1652,7 @@ impl Plant {
                 && relative
                     .extension()
                     .is_none_or(|ext| !ext.eq_ignore_ascii_case("md"))
+                && !self.is_admitted(relative)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,

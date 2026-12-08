@@ -86,6 +86,10 @@ pub(super) enum Event {
     ),
     #[cfg(feature = "plant-link-check")]
     OpenSourceRecord(crate::document_search::DocumentHit, Option<String>),
+    /// A click on a printed path of a project file (relative to the plant root)
+    /// and the line it named.
+    #[cfg(feature = "plant-link-check")]
+    OpenProjectFile(std::path::PathBuf, Option<u32>),
     #[cfg(feature = "plant-link-check")]
     DocumentHistory(crate::link_demo::DocumentMovement, u64),
     #[cfg(feature = "plant-link-check")]
@@ -3216,6 +3220,11 @@ impl Reader {
                 self.reveal();
             }
             #[cfg(feature = "plant-link-check")]
+            Event::OpenProjectFile(..) => {
+                self.origin = binding::Origin::Terminal;
+                self.reveal();
+            }
+            #[cfg(feature = "plant-link-check")]
             Event::OpenCatalogRecord(..) | Event::OpenSourceRecord(..) => {
                 self.origin = binding::Origin::Sidebar;
                 self.reveal();
@@ -3250,6 +3259,7 @@ impl Reader {
                 Event::Open(_)
                 | Event::FindReferences
                 | Event::OpenCatalogRecord(..)
+                | Event::OpenProjectFile(..)
                 | Event::OpenSourceRecord(..) => self.restore_table_document(),
                 Event::ToggleTables(_)
                 | Event::MoveTable(..)
@@ -3277,6 +3287,7 @@ impl Reader {
                 | Event::Open(_)
                 | Event::FindReferences
                 | Event::OpenCatalogRecord(..)
+                | Event::OpenProjectFile(..)
                 | Event::OpenSourceRecord(..) => self.close_image(),
                 _ => return FocusChange::Keep,
             }
@@ -3293,6 +3304,7 @@ impl Reader {
                 Event::FindReferences
                 | Event::Open(_)
                 | Event::OpenCatalogRecord(..)
+                | Event::OpenProjectFile(..)
                 | Event::OpenSourceRecord(..)
                     if self.refresh_allowed =>
                 {
@@ -3320,7 +3332,7 @@ impl Reader {
         #[cfg(feature = "plant-link-check")]
         if matches!(
             event,
-            Event::OpenCatalogRecord(..) | Event::OpenSourceRecord(..)
+            Event::OpenCatalogRecord(..) | Event::OpenSourceRecord(..) | Event::OpenProjectFile(..)
         ) {
             self.doc_summary = (None, None);
             self.remember_document();
@@ -3438,6 +3450,38 @@ impl Reader {
                         );
                         self.set_heading(filename);
                         self.status.set_label("Loading read-only source…");
+                        self.status.set_tooltip("");
+                        self.source.deactivate();
+                        self.source.set_label("Source");
+                        self.set_text("");
+                        self.panel.show();
+                        let _ = self.surface.display.take_focus();
+                        return FocusChange::Reader;
+                    }
+                }
+            }
+            #[cfg(feature = "plant-link-check")]
+            #[cfg(feature = "plant-link-check")]
+            Event::OpenProjectFile(path, line) => {
+                if let Some(ticket) = self.state.open() {
+                    self.clear_picker();
+                    self.search_offset = None;
+                    self.token = String::new();
+                    if let Backend::ReadOnly(demo) = &mut self.backend {
+                        self.active_read = Some(ticket);
+                        self.shown.set(Some(ticket));
+                        let filename = path
+                            .file_name()
+                            .unwrap_or(path.as_os_str())
+                            .to_string_lossy()
+                            .replace(char::is_control, " ");
+                        demo.begin_project_file(
+                            ticket.context.project.reader_index(),
+                            path,
+                            line,
+                        );
+                        self.set_heading(filename);
+                        self.status.set_label("Opening project file…");
                         self.status.set_tooltip("");
                         self.source.deactivate();
                         self.source.set_label("Source");
@@ -3808,11 +3852,11 @@ impl Reader {
                     )
                 })
         } else {
-            demo.current_path()
+            demo.shown_path()
                 .and_then(|path| path.file_name())
                 .map(|name| name.to_string_lossy().replace(char::is_control, " "))
         };
-        let location = if let Some(path) = demo.current_path() {
+        let location = if let Some(path) = demo.shown_path() {
             format!(
                 "{} · {headline} · {}",
                 demo.name(ticket.context.project.reader_index()),
@@ -3838,7 +3882,7 @@ impl Reader {
         let find_available = demo.current_path().is_some() && self.outline.is_none();
         let (back, forward) = demo.document_history_available();
         let document_path = demo
-            .current_path()
+            .shown_path()
             .map(|path| path.display().to_string().replace(char::is_control, " "));
         let doc_summary = demo
             .document_summary()

@@ -460,6 +460,11 @@ struct Focus {
     /// The consoles that are plain terminals (no project): a click on a
     /// reference in one says so instead of doing nothing.
     plain_terminals: RefCell<Vec<ConsoleId>>,
+    /// Per console with a project folder: the look-up that tells which printed
+    /// paths are files of that project (kept while the folder is the same, so
+    /// its short memory of answers survives a rescan).
+    #[cfg(feature = "plant-link-check")]
+    path_probes: RefCell<HashMap<ConsoleId, Rc<crate::project_paths::Probe>>>,
     ownership: Arc<Ownership>,
     window_inactive: Cell<bool>,
     /// A blocking window-modal dialog (the folder chooser) is open: the system
@@ -657,6 +662,28 @@ impl Focus {
 
     fn is_plain_terminal(&self, id: ConsoleId) -> bool {
         self.plain_terminals.borrow().contains(&id)
+    }
+
+    /// What this console accepts as a link: references, and (with a project
+    /// folder) the files of the project that a printed path names.
+    fn pane_links(&self, id: ConsoleId, read_only: bool) -> PaneLinks {
+        #[cfg(feature = "plant-link-check")]
+        {
+            let probe = if read_only {
+                self.path_probes.borrow().get(&id).cloned()
+            } else {
+                None
+            };
+            if let Some(probe) = &probe {
+                probe.begin_scan();
+            }
+            PaneLinks { read_only, probe }
+        }
+        #[cfg(not(feature = "plant-link-check"))]
+        {
+            let _ = id;
+            PaneLinks { read_only }
+        }
     }
 
     /// Whether the hover affordance (highlight and hand) may run over a pane.
@@ -1325,6 +1352,100 @@ impl Pane {
     }
 }
 
+/// The event that opens `token` when it is a printed path of a project file
+/// (and not a record reference): the file's path in the project and its line.
+#[cfg(feature = "plant-link-check")]
+fn project_file_event(links: &PaneLinks, token: &str) -> Option<reader::Event> {
+    if !links.read_only || reader::plant_reference(token) {
+        return None;
+    }
+    let target = links.probe.as_ref()?.resolve(token)?;
+    Some(reader::Event::OpenProjectFile(target.relative, target.line))
+}
+
+#[cfg(not(feature = "plant-link-check"))]
+fn project_file_event(_links: &PaneLinks, _token: &str) -> Option<reader::Event> {
+    None
+}
+
+/// The acceptance the marking, the hover and the click of one console share.
+struct PaneLinks {
+    read_only: bool,
+    #[cfg(feature = "plant-link-check")]
+    probe: Option<Rc<crate::project_paths::Probe>>,
+}
+
+impl crate::hit_test::Include for PaneLinks {
+    fn whole(&self, text: &str) -> bool {
+        if !self.read_only {
+            return reader::fixture_reference(text);
+        }
+        if reader::plant_reference(text) {
+            return true;
+        }
+        #[cfg(feature = "plant-link-check")]
+        if let Some(probe) = &self.probe {
+            return probe.accepts(text);
+        }
+        false
+    }
+
+    fn piece(&self, text: &str) -> bool {
+        if self.read_only {
+            reader::plant_reference(text)
+        } else {
+            reader::fixture_reference(text)
+        }
+    }
+}
+
+#[cfg(all(test, feature = "plant-link-check"))]
+mod pane_links_tests {
+    use super::*;
+    use crate::hit_test::Include;
+
+    #[test]
+    fn a_console_without_a_project_folder_accepts_no_path() {
+        // A plain terminal, or a console whose folder cannot be resolved, has
+        // no probe: no file-system look-up runs for it at all.
+        let none = PaneLinks {
+            read_only: true,
+            probe: None,
+        };
+        assert!(!none.whole("src/lib.rs"));
+        assert!(!none.whole("./docs/a.md"));
+        assert!(none.whole("ADR-0024"));
+        // The fixture backend never reads files.
+        let fixture = PaneLinks {
+            read_only: false,
+            probe: None,
+        };
+        assert!(!fixture.whole("src/lib.rs"));
+    }
+
+    #[test]
+    fn a_path_is_a_link_only_as_a_whole_token() {
+        let root = std::env::temp_dir().join(format!("cypress-pane-links-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/b/c.md"), "x").unwrap();
+        std::fs::write(root.join("c.md"), "x").unwrap();
+        let links = PaneLinks {
+            read_only: true,
+            probe: crate::project_paths::Probe::new(&root).map(Rc::new),
+        };
+        assert!(links.whole("a/b/c.md"));
+        assert!(!links.piece("c.md"));
+        assert!(!links.whole("a/x/c.md"));
+        let event = project_file_event(&links, "a/b/c.md:7").unwrap();
+        assert!(matches!(
+            event,
+            reader::Event::OpenProjectFile(path, Some(7)) if path == Path::new("a/b/c.md")
+        ));
+        assert!(project_file_event(&links, "ADR-0024").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
 fn pane_references(pane: &Pane, read_only: bool) -> crate::hit_test::VisibleReferences {
     let include = if read_only {
         reader::plant_reference
@@ -1765,13 +1886,8 @@ fn new_pane(
         let links_active = links_enabled && draw_focus.links_enabled_for(id);
         let mut cache = link_cache.borrow_mut();
         let spans: &[crate::hit_test::LinkSpan] = if links_active {
-            cache.spans(&session.term, session.terminal_revision, |token| {
-                if read_only_reader {
-                    reader::plant_reference(token)
-                } else {
-                    reader::fixture_reference(token)
-                }
-            })
+            let links = draw_focus.pane_links(id, read_only_reader);
+            cache.spans_with(&session.term, session.terminal_revision, &links)
         } else {
             &[]
         };
@@ -1862,18 +1978,13 @@ fn new_pane(
             {
                 let viewport = console_viewport(frame, session.geometry.actual.text);
                 let before = (pointer.link_hover(), pointer.link_pointed());
+                let links = focus.pane_links(id, read_only_reader);
                 pointer.hover_only(&session.term, viewport, input, |term, position, explicit| {
                     crate::hit_test::viewport_link_candidate_with(
                         term, viewport, position, explicit,
                     )
                     .and_then(|candidate| {
-                        candidate.accepted_at(position.point.column.0, |text| {
-                            if read_only_reader {
-                                reader::plant_reference(text)
-                            } else {
-                                reader::fixture_reference(text)
-                            }
-                        })
+                        candidate.accepted_with(position.point.column.0, &links)
                     })
                     .map(|candidate| candidate.text)
                 });
@@ -1893,6 +2004,7 @@ fn new_pane(
             input
         };
         let hover_before = (pointer.link_hover(), pointer.link_pointed());
+        let links = focus.pane_links(id, read_only_reader);
         let action = pointer.route(
             &mut session.term,
             viewport,
@@ -1906,13 +2018,7 @@ fn new_pane(
                             term, viewport, position, explicit,
                         )
                         .and_then(|candidate| {
-                            candidate.accepted_at(position.point.column.0, |text| {
-                                if read_only_reader {
-                                    reader::plant_reference(text)
-                                } else {
-                                    reader::fixture_reference(text)
-                                }
-                            })
+                            candidate.accepted_with(position.point.column.0, &links)
                         })
                         .map(|candidate| candidate.text)
                     })
@@ -1956,12 +2062,9 @@ fn new_pane(
                 if let Some(send) = reader_actions {
                     if let Some(stamp) = focus.gate_reader(id) {
                         focus.paste.cancel_later_terminal_keys(id);
-                        send.send(Action::Reader(
-                            stamp,
-                            None,
-                            None,
-                            reader::Event::Open(token),
-                        ));
+                        let event = project_file_event(&links, &token)
+                            .unwrap_or(reader::Event::Open(token));
+                        send.send(Action::Reader(stamp, None, None, event));
                     }
                 }
             }
@@ -7667,6 +7770,38 @@ pub(crate) fn run(
                 })
                 .map(|(id, _)| *id)
                 .collect();
+            #[cfg(feature = "plant-link-check")]
+            {
+                // One look-up per console with a registered project folder; the
+                // same folder keeps its probe, and its memory of answers.
+                let mut probes = focus.path_probes.borrow_mut();
+                probes.retain(|id, _| focus.link_consoles.borrow().contains(id));
+                for id in focus.link_consoles.borrow().iter() {
+                    let root = panes.get(id).and_then(|pane| match pane.project {
+                        Some(ProjectId::Registered(project)) => {
+                            registry.get(project).map(|project| project.path.as_path())
+                        }
+                        _ => None,
+                    });
+                    match root {
+                        Some(root) => {
+                            if probes.get(id).is_none_or(|probe| probe.root() != root) {
+                                match crate::project_paths::Probe::new(root) {
+                                    Some(probe) => {
+                                        probes.insert(*id, Rc::new(probe));
+                                    }
+                                    None => {
+                                        probes.remove(id);
+                                    }
+                                }
+                            }
+                        }
+                        None => {
+                            probes.remove(id);
+                        }
+                    }
+                }
+            }
             references_ready = available.is_some();
         }
         let inspector_placement = if reviewing {

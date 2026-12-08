@@ -31,24 +31,69 @@ pub struct Candidate {
     pub(crate) row_base: usize,
 }
 
+/// What a token must be to be accepted. A plain closure accepts the same
+/// things for the whole token and for a slash-separated piece of it; a
+/// `ReferencesOrPaths` also accepts the whole token when it names an existing
+/// project file, and never a piece (`report.md` out of `a/b/report.md` is not
+/// the root's `report.md`).
+pub trait Include {
+    /// The whole token (a position suffix still on it).
+    fn whole(&self, text: &str) -> bool;
+    /// A piece of a token: the path before a position suffix, or one
+    /// slash-separated part.
+    fn piece(&self, text: &str) -> bool {
+        self.whole(text)
+    }
+}
+
+impl<F: Fn(&str) -> bool> Include for F {
+    fn whole(&self, text: &str) -> bool {
+        self(text)
+    }
+}
+
+/// Records and the like by `references`; the whole token also when `paths`
+/// accepts it (an existing file of the project).
+pub struct ReferencesOrPaths<R, P> {
+    pub references: R,
+    pub paths: P,
+}
+
+impl<R: Fn(&str) -> bool, P: Fn(&str) -> bool> Include for ReferencesOrPaths<R, P> {
+    fn whole(&self, text: &str) -> bool {
+        (self.references)(text) || (self.paths)(text)
+    }
+    fn piece(&self, text: &str) -> bool {
+        (self.references)(text)
+    }
+}
+
 impl Candidate {
     /// What `include` accepts at `column`: the whole token if it is accepted,
     /// else the slash-separated piece under the column that is. The one rule
     /// the marking, the hover and the click all share.
     pub fn accepted_at(&self, column: usize, include: impl Fn(&str) -> bool) -> Option<Candidate> {
+        self.accepted_with(column, &include)
+    }
+
+    /// `accepted_at` for an `Include` that tells the whole token from a piece.
+    pub fn accepted_with(&self, column: usize, include: &impl Include) -> Option<Candidate> {
         let column = self.row_base + column;
-        if include(&self.text) {
+        if include.whole(&self.text) {
             return Some(Candidate {
                 parts: Vec::new(),
                 ..self.clone()
             });
         }
-        if let Some(path) = self.without_position().filter(|path| include(&path.text)) {
+        if let Some(path) = self
+            .without_position()
+            .filter(|path| include.piece(&path.text))
+        {
             return (path.start <= column && column < path.end).then_some(path);
         }
         self.parts
             .iter()
-            .find(|part| part.start <= column && column < part.end && include(&part.text))
+            .find(|part| part.start <= column && column < part.end && include.piece(&part.text))
             .cloned()
     }
 
@@ -106,15 +151,18 @@ impl Candidate {
 
     /// Every piece `include` accepts: the whole token, or else each accepted
     /// slash-separated piece.
-    fn accepted_pieces(&self, include: &impl Fn(&str) -> bool) -> Vec<(usize, usize)> {
-        if include(&self.text) {
+    fn accepted_pieces(&self, include: &impl Include) -> Vec<(usize, usize)> {
+        if include.whole(&self.text) {
             vec![(self.start, self.end)]
-        } else if let Some(path) = self.without_position().filter(|path| include(&path.text)) {
+        } else if let Some(path) = self
+            .without_position()
+            .filter(|path| include.piece(&path.text))
+        {
             vec![(path.start, path.end)]
         } else {
             self.parts
                 .iter()
-                .filter(|part| include(&part.text))
+                .filter(|part| include.piece(&part.text))
                 .map(|part| (part.start, part.end))
                 .collect()
         }
@@ -206,6 +254,11 @@ struct Chunk {
     hard_end: bool,
 }
 
+/// The longest token with a slash that is read (a path); any other token stops
+/// at 128 bytes. A wrapped path of this length spans a handful of rows, well
+/// inside `MAX_JOIN_CELLS`.
+pub const MAX_PATH_TOKEN: usize = 256;
+
 fn row_candidates<'a>(
     glyphs: &'a [Glyph<'a>],
     chunk: Chunk,
@@ -243,7 +296,10 @@ fn row_candidates<'a>(
                 matches!(glyph.cell.c, '.' | ':' | '!' | '?' | '_')
                     || glyph.cell.flags.contains(Flags::WIDE_CHAR)
             };
-            while run.len() > 1 && trim(&run[0]) {
+            // A path may start with dots that are part of it (`./a`, `../a`,
+            // `.cypress/seed.json`); sentence dots in front of a word are not.
+            let dotted_path = dotted_path_start(run);
+            while run.len() > 1 && trim(&run[0]) && !(dotted_path && run[0].cell.c == '.') {
                 run = &run[1..];
             }
             while run.len() > 1 && trim(&run[run.len() - 1]) {
@@ -269,6 +325,13 @@ fn row_candidates<'a>(
                 }
                 piece.0 = next;
             };
+            // 128 bytes for an identifier, up to `MAX_PATH_TOKEN` for a token
+            // with a slash (a path).
+            let cap = if run.iter().any(|glyph| glyph.cell.c == '/') {
+                MAX_PATH_TOKEN
+            } else {
+                128
+            };
             for glyph in run {
                 if glyph.cell.c == '/' {
                     close(&mut piece, glyph.start, glyph.end);
@@ -276,7 +339,7 @@ fn row_candidates<'a>(
                 for character in std::iter::once(glyph.cell.c)
                     .chain(glyph.cell.zerowidth().into_iter().flatten().copied())
                 {
-                    if text.len() + character.len_utf8() > 128 {
+                    if text.len() + character.len_utf8() > cap {
                         return None;
                     }
                     text.push(character);
@@ -299,6 +362,23 @@ fn row_candidates<'a>(
                 row_base: 0,
             })
         })
+}
+
+/// The run starts with dots that belong to a path: `./`, `../`, or one dot
+/// then a name in a run that has a slash (`.cypress/seed.json`).
+fn dotted_path_start(run: &[Glyph<'_>]) -> bool {
+    let dots = run.iter().take_while(|glyph| glyph.cell.c == '.').count();
+    let Some(next) = run.get(dots).map(|glyph| glyph.cell.c) else {
+        return false;
+    };
+    match dots {
+        1 | 2 if next == '/' => true,
+        1 => {
+            (next.is_ascii_alphanumeric() || next == '_')
+                && run.iter().any(|glyph| glyph.cell.c == '/')
+        }
+        _ => false,
+    }
 }
 
 fn hard_edges<T: EventListener>(term: &Term<T>, row: Line) -> (bool, bool) {
@@ -530,9 +610,17 @@ pub fn reference_spans<T: EventListener>(
     term: &Term<T>,
     include: impl Fn(&str) -> bool,
 ) -> Vec<LinkSpan> {
+    reference_spans_with(term, &include)
+}
+
+/// `reference_spans` for an `Include`.
+pub fn reference_spans_with<T: EventListener>(
+    term: &Term<T>,
+    include: &impl Include,
+) -> Vec<LinkSpan> {
     let mut spans = Vec::new();
     visit_candidates(term, |candidate| {
-        for (start, end) in candidate.accepted_pieces(&include) {
+        for (start, end) in candidate.accepted_pieces(include) {
             let pieces = row_segments(candidate.line, candidate.columns, start, end);
             if spans.len() + pieces.len() > MAX_LINK_SPANS {
                 return true;

@@ -10,7 +10,7 @@
 //! Styling is a render-time overlay: it never touches the grid, the selection,
 //! the copied text, scrollback, search highlights or colour-query replies.
 
-use crate::hit_test::{continues, reference_spans, LinkSpan};
+use crate::hit_test::{continues, reference_spans_with, Include, LinkSpan};
 use alacritty_terminal::{event::EventListener, grid::Dimensions, term::Term};
 
 /// What identifies one scan: any change to these invalidates the cached spans.
@@ -45,6 +45,16 @@ impl LinkCache {
         revision: u64,
         include: impl Fn(&str) -> bool,
     ) -> &[LinkSpan] {
+        self.spans_with(term, revision, &include)
+    }
+
+    /// `spans` for an `Include` (references, and the files of the project).
+    pub fn spans_with<T: EventListener>(
+        &mut self,
+        term: &Term<T>,
+        revision: u64,
+        include: &impl Include,
+    ) -> &[LinkSpan] {
         let palette = crate::terminal_palette::current();
         let key = Key {
             revision,
@@ -58,7 +68,7 @@ impl LinkCache {
             colors: (palette.foreground, palette.background),
         };
         if self.key != Some(key) {
-            self.spans = reference_spans(term, include);
+            self.spans = reference_spans_with(term, include);
             self.key = Some(key);
             self.scans += 1;
         }

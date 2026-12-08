@@ -29,6 +29,10 @@ mod markdown;
 mod markdown_tables;
 mod pane_layout;
 #[cfg(feature = "plant-link-check")]
+mod project_paths;
+#[cfg(all(test, feature = "plant-link-check"))]
+mod terminal_path_links_tests;
+#[cfg(feature = "plant-link-check")]
 #[path = "../../../src/plant.rs"]
 mod plant;
 #[cfg(feature = "plant-link-check")]
