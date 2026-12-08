@@ -85,20 +85,17 @@ State at `8dc670d` (also the head of `main`: on 2026-12-08, by the owner's go, `
 was fast-forwarded to `gui_beta`; every finished agent worktree was audited first and
 none held work that was not already in `gui_beta`, and 52 of them were removed):
 
-Test counts and CI below were last read at `0c1a034`: `cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
-gives 840 passed, 52 ignored (the ignored tests need a display, a PTY outside the
+`cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
+gives 881 passed, 54 ignored at `8dc670d`, where CI was green on all six jobs (Windows included) (the ignored tests need a display, a PTY outside the
 macOS sandbox, or real plants; run display tests only on a private Xvfb with
 `WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked `SPEC-0006`
 draft, which is not this work's; the seed gate also gained `--changed` and
 `--shard` modes and three macOS fixes (`4feecbb`, `6a6c511`, `3cc72e7`). The
-five committed binaries under `workspace/bin/` come from CI run 47992979028
-(head `17b60bd`, all six jobs green, checksums verified, notices regenerated) and
-are stale against the head: they lack minimize and the dock, pane moving, pane
-renaming, the High contrast theme with free colours, plain project file paths,
-the Windows no-console fix and everything after. CI for the later heads was
-still in the runner queue (macOS is slow). Rebuild them from one green run of
-the final head, rerun `scripts/notices.py` and `scripts/test_notices.py`, commit,
-and say which run they came from.
+five committed binaries under `workspace/bin/` come from CI run 48126063988
+(head `8dc670d`, all six jobs green, checksums verified, notices regenerated); this
+is the last refresh made by hand: a CI job that refreshes them on `main` is being
+set up (see the pending list). A binary is stale whenever the source changes after
+it was built.
 
 What exists now, by area (details are in the dated entries and in
 `workspace/DEVELOPMENT.md`):
@@ -192,32 +189,44 @@ mode 0700 and `CYPRESS_WORKSPACE_CONFIG_DIR` overrides it.
 
 Pending, in order:
 
-1. The deep CPU-and-wakeup pass on the Raspberry Pi 4 (running). It must keep the
-   interface exactly as fluid (echo latency, drag and resize rates, blink); its
-   inventory and budgets go into `DEVELOPMENT.md`.
-2. After it lands: confirm CI is green on the final head, rebuild the five
-   committed binaries from that run (Linux directories with `lib/`), rerun the
-   notices, push, then publish a final screenshot gallery for the owner.
-3. The same performance work on macOS and Windows (owner todo): the painter,
-   row signatures, scroll blit and throttle are Linux-only today (the fallback is
-   `draw_image` and full repaints), the `--bench` process metrics read `/proc`,
-   and the wakeup inventory, a Cocoa/GDI painter decision, Retina behaviour
-   without scaling logic and per-platform budgets need a real Mac and a real
-   Windows machine.
+1. A CI job that refreshes the committed binaries when work lands on `main` (an
+   agent is building it; the dry run runs on every `gui_beta` push). Operating
+   rule once live: develop on `gui_beta`, fast-forward `main` (owner go), CI makes
+   one bot commit on `main` with `workspace/bin/BUILT-FROM.txt`, then
+   `git merge --ff-only origin/main` back into `gui_beta`; no more refreshes by
+   hand. Each refresh adds about 50 MB to the history.
+2. The same performance work on macOS and Windows (owner todo): the painter, row
+   signatures, scroll blit, throttle and the Wayland frame-callback pacing are
+   Linux-only today (the fallback is `draw_image` and full repaints), the `--bench`
+   process metrics read `/proc`, and the wakeup inventory, a Cocoa/GDI painter
+   decision, Retina behaviour without scaling logic and per-platform budgets need
+   a real Mac and a real Windows machine.
+3. X11 is the costlier path on the Pi (FLTK has no MIT-SHM there: about 72 paints
+   per second at four streaming panes against about 207 on Wayland); no X11-specific
+   optimisation was tried (candidates: `XShmPutImage`, fewer row uploads, frame
+   pacing). The Pi has 66 packages installed for it (`openbox xvfb xdotool
+   x11-utils x11-apps` plus dependencies; remove with `apt-get remove` of those five
+   and `autoremove`). A test once connected to the Pi's own compositor and the app
+   crashed with "creating a buffer file for -96 B failed": a negative shared-memory
+   size on a compositor without a monitor is worth a look as a startup robustness
+   bug.
 4. The owner confirms on real hardware what could not be checked here: no console
-   window when double-clicking the Windows exe and `.cmd`; the drag, minimize and
-   rename interactions on native Wayland, macOS and Windows; real Claude Code,
-   OpenCode and Codex clicking plain file paths; the codex resize overflow (one
-   real size mismatch was fixed, the report could not be reproduced).
+   window when double-clicking the Windows exe and `.cmd`; drag, minimize, rename,
+   Bookmarks and the PowerShell default on native Wayland, macOS and Windows; real
+   Claude Code, OpenCode and Codex clicking plain file paths; the codex resize
+   overflow (one real size mismatch was fixed, the report could not be reproduced).
 5. Small leftovers: the old stop-confirmation strip, the confirmation card's
    shadow on dark, garbage pixels once seen above the stopped-console removal
-   dialog under High contrast, menu text font, Tables in the Rendered view for
-   very wide tables (flat fallback), the code block surface in High contrast.
+   dialog under High contrast, the folder chooser title still saying "project",
+   focus not returning to the terminal after the pane menu's Bookmark entry, flat
+   fallback for very wide tables, no code block surface in High contrast.
 6. Owner go needed: the accessibility phase; the seed release pass
    (`docs/skills/seed-release.md`; manifest 9.2.1, proposed 9.3.0; needs the
    gitignored forbid list this checkout lacks, and the owner's go before any tag
-   or push of a tag); rewriting history to remove two real file names that
-   landed in the public repository in commits `f6518a0` and `b607ed6`.
+   or push of a tag); rewriting history to remove two real file names that landed
+   in the public repository in commits `f6518a0` and `b607ed6`; re-pointing the
+   release tags `v7.29.0` to `v8.0.0`, which sit on pre-rewrite commits and are not
+   ancestors of `main` (contents are identical; our rule is never to move a tag).
 7. Seed work: write the corpus-imported-whole rule into the ingest path
    (`skills/research-and-ingest` or `protocols/ingest-library.md`; it is a doctrine
    change, so it goes through the release pass); make the graft-tools gate cases
