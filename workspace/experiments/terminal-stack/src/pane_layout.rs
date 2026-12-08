@@ -95,6 +95,10 @@ struct Entry {
 pub struct Layout {
     root: Option<NodeId>,
     zoomed: Option<ConsoleId>,
+    /// Consoles minimized to the dock, in minimize order. They keep their place
+    /// in the tree (so a restore returns each to its slot) and are left out of
+    /// the projection, which is built from [`Layout::visible`].
+    minimized: Vec<ConsoleId>,
     // Child links store IDs so lookup and destruction do not recurse on deep trees.
     nodes: HashMap<NodeId, Entry>,
     last_id: u64,
@@ -113,6 +117,116 @@ impl Layout {
         self.zoomed
     }
 
+    /// The minimized consoles, in the order they were minimized.
+    pub fn minimized(&self) -> &[ConsoleId] {
+        &self.minimized
+    }
+
+    pub fn is_minimized(&self, console: ConsoleId) -> bool {
+        self.minimized.contains(&console)
+    }
+
+    /// Every console in tree order except the minimized ones.
+    pub fn visible_consoles(&self) -> Vec<ConsoleId> {
+        let mut consoles = self.consoles();
+        consoles.retain(|id| !self.is_minimized(*id));
+        consoles
+    }
+
+    /// Takes a console out of the tiling without closing it. A zoomed console
+    /// is un-zoomed first. Returns whether anything changed.
+    pub fn minimize(&mut self, console: ConsoleId) -> bool {
+        if !self.nodes.contains_key(&NodeId::Console(console)) || self.is_minimized(console) {
+            return false;
+        }
+        if self.zoomed == Some(console) {
+            self.restore();
+        }
+        self.minimized.push(console);
+        true
+    }
+
+    /// Returns a minimized console to its own slot.
+    pub fn unminimize(&mut self, console: ConsoleId) -> bool {
+        let before = self.minimized.len();
+        self.minimized.retain(|id| *id != console);
+        self.minimized.len() != before
+    }
+
+    pub fn unminimize_all(&mut self) -> bool {
+        !std::mem::take(&mut self.minimized).is_empty()
+    }
+
+    /// The console that should take the selection when `console` leaves the
+    /// tiling: the next visible one in tree order, else the previous.
+    pub fn visible_neighbor(&self, console: ConsoleId) -> Option<ConsoleId> {
+        let all = self.consoles();
+        let at = all.iter().position(|id| *id == console)?;
+        all[at + 1..]
+            .iter()
+            .chain(all[..at].iter().rev())
+            .copied()
+            .find(|id| !self.is_minimized(*id))
+    }
+
+    /// The tree as it is tiled: a copy without the minimized consoles, where a
+    /// split that lost one side is replaced by the other. Console and split ids
+    /// are unchanged, so a divider drag in the copy names the real split.
+    pub fn visible(&self) -> Layout {
+        let mut view = Layout {
+            root: None,
+            zoomed: self.zoomed,
+            minimized: Vec::new(),
+            nodes: HashMap::new(),
+            last_id: self.last_id,
+        };
+        let Some(root) = self.root else { return view };
+        // Post-order without recursion: `kept[node]` is the node standing in
+        // for it in the view, or `None` when everything under it is minimized.
+        let mut kept: HashMap<NodeId, Option<NodeId>> = HashMap::new();
+        let mut pending = vec![(root, false)];
+        while let Some((node, ready)) = pending.pop() {
+            match node {
+                NodeId::Console(id) => {
+                    let keep = (!self.is_minimized(id)).then_some(node);
+                    if keep.is_some() {
+                        view.nodes.insert(node, Entry { parent: None, branch: None });
+                    }
+                    kept.insert(node, keep);
+                }
+                NodeId::Split(id) => {
+                    let branch = self.branch(id).expect("existing split");
+                    if !ready {
+                        pending.push((node, true));
+                        pending.push((branch.second, false));
+                        pending.push((branch.first, false));
+                        continue;
+                    }
+                    let (first, second) = (kept[&branch.first], kept[&branch.second]);
+                    let keep = match (first, second) {
+                        (Some(first), Some(second)) => {
+                            for child in [first, second] {
+                                view.nodes.get_mut(&child).expect("kept child").parent = Some(id);
+                            }
+                            view.nodes.insert(
+                                node,
+                                Entry {
+                                    parent: None,
+                                    branch: Some(Branch { first, second, ..*branch }),
+                                },
+                            );
+                            Some(node)
+                        }
+                        (one, other) => one.or(other),
+                    };
+                    kept.insert(node, keep);
+                }
+            }
+        }
+        view.root = kept[&root];
+        view
+    }
+
     pub fn consoles(&self) -> Vec<ConsoleId> {
         let mut pending = self.root.into_iter().collect::<Vec<_>>();
         let mut consoles = Vec::new();
@@ -129,8 +243,10 @@ impl Layout {
         consoles
     }
 
+    /// Swaps a console with its neighbour in tree order. Minimized consoles
+    /// are skipped: the move is between two that are shown.
     pub fn move_relative(&mut self, console: ConsoleId, order: Order) -> bool {
-        let consoles = self.consoles();
+        let consoles = self.visible_consoles();
         let Some(index) = consoles.iter().position(|&id| id == console) else {
             return false;
         };
@@ -285,6 +401,9 @@ impl Layout {
         if !self.nodes.contains_key(&NodeId::Console(target)) {
             return false;
         }
+        if self.is_minimized(target) {
+            return false;
+        }
         self.zoomed = Some(target);
         true
     }
@@ -296,6 +415,7 @@ impl Layout {
     pub fn close(&mut self, target: ConsoleId) -> Option<Close> {
         let console = NodeId::Console(target);
         let entry = self.nodes.remove(&console)?;
+        self.minimized.retain(|id| *id != target);
         if self.zoomed == Some(target) {
             self.restore();
         }
@@ -485,5 +605,104 @@ mod tests {
             Some(Close::Remaining { neighbor: second })
         );
         assert_eq!(layout.nodes.len(), 20_001);
+    }
+
+    fn tree() -> (Layout, [ConsoleId; 4]) {
+        let mut layout = Layout::default();
+        let a = layout.open_first().unwrap();
+        let (b, _) = layout.split(a, Axis::Vertical).unwrap();
+        let (c, _) = layout.split(b, Axis::Horizontal).unwrap();
+        let (d, _) = layout.split(a, Axis::Horizontal).unwrap();
+        (layout, [a, d, b, c])
+    }
+
+    #[test]
+    fn minimizing_keeps_every_console_and_restoring_returns_each_to_its_slot() {
+        let (mut layout, [a, d, b, c]) = tree();
+        assert_eq!(layout.consoles(), [a, d, b, c]);
+        let before: Vec<_> = layout.consoles();
+        assert!(layout.minimize(d));
+        assert!(!layout.minimize(d), "already minimized");
+        assert!(layout.minimize(b));
+        assert_eq!(layout.consoles(), before, "the tree keeps every console in place");
+        assert_eq!(layout.visible_consoles(), [a, c]);
+        assert_eq!(layout.minimized(), [d, b], "minimize order");
+        assert!(layout.unminimize(d));
+        assert_eq!(layout.visible_consoles(), [a, d, c]);
+        assert!(layout.unminimize(b));
+        assert!(!layout.unminimize(b));
+        assert_eq!(layout.visible_consoles(), before);
+    }
+
+    #[test]
+    fn the_shown_tree_collapses_a_split_that_lost_a_side_and_keeps_ids_and_ratios() {
+        let mut layout = Layout::default();
+        let left = layout.open_first().unwrap();
+        let (right_top, outer) = layout.split(left, Axis::Vertical).unwrap();
+        let (right_bottom, inner) = layout.split(right_top, Axis::Horizontal).unwrap();
+        assert!(layout.resize(outer, 0.3));
+        assert!(layout.resize(inner, 0.7));
+        layout.minimize(right_top);
+        let view = layout.visible();
+        // The inner split lost a side: the bottom pane sits directly in the outer one.
+        assert_eq!(view.branch(inner), None);
+        assert_eq!(
+            view.branch(outer),
+            Some(&Branch {
+                axis: Axis::Vertical,
+                ratio: 0.3,
+                first: NodeId::Console(left),
+                second: NodeId::Console(right_bottom),
+            })
+        );
+        assert_eq!(view.consoles(), [left, right_bottom]);
+        // Only one side left: it fills the work area as the root.
+        layout.minimize(left);
+        let view = layout.visible();
+        assert_eq!(view.root(), Some(NodeId::Console(right_bottom)));
+        // Everything minimized: nothing is shown, the real tree is untouched.
+        layout.minimize(right_bottom);
+        assert_eq!(layout.visible().root(), None);
+        assert_eq!(layout.consoles().len(), 3);
+        assert_eq!(layout.root(), Some(NodeId::Split(outer)));
+        assert_eq!(layout.branch(inner).unwrap().ratio, 0.7);
+    }
+
+    #[test]
+    fn minimizing_a_zoomed_console_unzooms_and_a_minimized_one_cannot_zoom() {
+        let (mut layout, [a, _, b, _]) = tree();
+        assert!(layout.zoom(b));
+        assert!(layout.minimize(b));
+        assert_eq!(layout.zoomed(), None);
+        assert!(!layout.zoom(b));
+        assert!(layout.zoom(a));
+        assert_eq!(layout.visible().zoomed(), Some(a));
+    }
+
+    #[test]
+    fn the_selection_moves_to_the_next_shown_console_then_the_previous() {
+        let (mut layout, [a, d, b, c]) = tree();
+        assert_eq!(layout.visible_neighbor(d), Some(b));
+        layout.minimize(b);
+        assert_eq!(layout.visible_neighbor(d), Some(c));
+        layout.minimize(c);
+        assert_eq!(layout.visible_neighbor(d), Some(a), "wraps back to the previous");
+        layout.minimize(a);
+        assert_eq!(layout.visible_neighbor(d), None, "the last shown one");
+    }
+
+    #[test]
+    fn closing_a_minimized_console_removes_it_from_the_dock_and_ordering_skips_it() {
+        let (mut layout, [a, d, b, c]) = tree();
+        layout.minimize(d);
+        layout.minimize(b);
+        // Moving a pane swaps with the next shown one, never a hidden one.
+        assert!(layout.move_relative(a, Order::Later));
+        assert_eq!(layout.visible_consoles(), [c, a]);
+        assert!(layout.close(d).is_some());
+        assert_eq!(layout.minimized(), [b]);
+        assert!(layout.close(b).is_some());
+        assert!(layout.minimized().is_empty());
+        assert_eq!(layout.consoles().len(), 2);
     }
 }

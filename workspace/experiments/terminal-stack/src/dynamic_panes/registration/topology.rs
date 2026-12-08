@@ -37,6 +37,10 @@ pub(in crate::dynamic_panes) struct SavedLayout {
     /// (`"titles"`), not in them, so a build that does not know the key reads the
     /// layout exactly as before and ignores it.
     titles: Vec<(usize, String)>,
+    /// The minimized consoles as console indexes in saved order, in the order
+    /// they were minimized. Stored beside the nodes (`"minimized"`), omitted
+    /// when none, so a build that does not know the key shows every pane.
+    minimized: Vec<usize>,
 }
 
 /// The longest custom pane title, in characters.
@@ -166,6 +170,7 @@ impl LayoutRevision {
             nodes,
             selected,
             titles: decode_titles(&value["titles"], consoles),
+            minimized: decode_minimized(&value["minimized"], consoles),
         };
         // Validate tree shape and selected leaf before exposing preferences.
         saved.restore()?;
@@ -201,6 +206,9 @@ impl LayoutRevision {
                 .iter()
                 .map(|(index, title)| json!([index, title]))
                 .collect();
+        }
+        if !self.saved.minimized.is_empty() {
+            layout["minimized"] = json!(self.saved.minimized);
         }
         layout
     }
@@ -287,6 +295,7 @@ impl SavedLayout {
     ) -> io::Result<Self> {
         let mut saved = Self::default();
         let mut leaf = 0;
+        let mut leaves = std::collections::HashMap::new();
         let mut pending = layout.root().into_iter().collect::<Vec<_>>();
         while let Some(node) = pending.pop() {
             if saved.nodes.len() >= MAX_NODES {
@@ -297,6 +306,7 @@ impl SavedLayout {
                     if selected == Some(id) {
                         saved.selected = Some(leaf);
                     }
+                    leaves.insert(id, leaf);
                     if let Some(title) = title(id)
                         .map(|title| sanitize_title(&title))
                         .filter(|title| !title.is_empty())
@@ -321,6 +331,11 @@ impl SavedLayout {
                 }
             }
         }
+        saved.minimized = layout
+            .minimized()
+            .iter()
+            .filter_map(|id| leaves.get(id).copied())
+            .collect();
         Ok(saved)
     }
 
@@ -353,10 +368,21 @@ impl SavedLayout {
         if !pending.is_empty() {
             return Err(invalid());
         }
-        let selected = self
+        let mut selected = self
             .selected
             .map(|index| consoles.get(index).map(|(id, _)| *id).ok_or_else(invalid))
             .transpose()?;
+        // The minimized consoles come back minimized, in minimize order.
+        for index in &self.minimized {
+            if let Some((id, _)) = consoles.get(*index) {
+                layout.minimize(*id);
+            }
+        }
+        // A selected console is always on screen: if the saved selection was
+        // minimized, the next visible one takes it (none when all are hidden).
+        if let Some(id) = selected.filter(|id| layout.is_minimized(*id)) {
+            selected = layout.visible_neighbor(id);
+        }
         let titles = self
             .titles
             .iter()
@@ -394,6 +420,22 @@ fn decode_titles(value: &Value, consoles: usize) -> Vec<(usize, String)> {
     }
     titles.sort_by_key(|(index, _)| *index);
     titles
+}
+
+/// The saved minimized list, tolerantly: anything that is not an array of
+/// console indexes is dropped, and so is any entry that is damaged (wrong type,
+/// past the last console, repeated). Never the layout.
+fn decode_minimized(value: &Value, consoles: usize) -> Vec<usize> {
+    let mut minimized: Vec<usize> = Vec::new();
+    for entry in value.as_array().into_iter().flatten().take(MAX_SAVED_CONSOLES) {
+        let Some(index) = entry.as_u64().and_then(|index| usize::try_from(index).ok()) else {
+            continue;
+        };
+        if index < consoles && !minimized.contains(&index) {
+            minimized.push(index);
+        }
+    }
+    minimized
 }
 
 fn decode_node(value: &Value) -> io::Result<SavedNode> {
@@ -705,5 +747,100 @@ mod tests {
             }))
             .is_err());
         }
+    }
+
+    fn three_consoles() -> (Layout, [ConsoleId; 3]) {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let (third, _) = layout.split(second, Axis::Horizontal).unwrap();
+        (layout, [first, second, third])
+    }
+
+    #[test]
+    fn minimized_consoles_round_trip_in_order_and_leave_no_key_when_none() {
+        let (mut layout, [first, second, third]) = three_consoles();
+        assert!(layout.minimize(third));
+        assert!(layout.minimize(first));
+        let saved = SavedLayout::capture_with(&layout, Some(second), |_| SavedConsole::Terminal).unwrap();
+        let encoded = LayoutRevision { revision: 3, saved }.encode();
+        // Leaf order is first, second, third: the list is in minimize order.
+        assert_eq!(encoded["minimized"], json!([2, 0]));
+        let restored = LayoutRevision::decode(&encoded).unwrap().saved.restore().unwrap();
+        let ids: Vec<_> = restored.consoles.iter().map(|(id, _)| *id).collect();
+        assert_eq!(restored.layout.minimized(), [ids[2], ids[0]]);
+        assert_eq!(restored.selected, Some(ids[1]));
+        // Nothing minimized: no key, the file is what the previous build wrote.
+        let (plain, _) = three_consoles();
+        let saved = SavedLayout::capture_with(&plain, None, |_| SavedConsole::Terminal).unwrap();
+        assert!(LayoutRevision { revision: 1, saved }.encode().get("minimized").is_none());
+    }
+
+    #[test]
+    fn a_saved_selection_that_is_minimized_moves_to_a_shown_console() {
+        let (mut layout, [first, second, third]) = three_consoles();
+        layout.minimize(second);
+        let saved =
+            SavedLayout::capture_with(&layout, Some(second), |_| SavedConsole::Terminal).unwrap();
+        let restored = saved.restore().unwrap();
+        let ids: Vec<_> = restored.consoles.iter().map(|(id, _)| *id).collect();
+        assert_eq!(restored.selected, Some(ids[2]), "the next shown console");
+        // Everything minimized: nothing is selected.
+        layout.minimize(first);
+        layout.minimize(third);
+        let saved =
+            SavedLayout::capture_with(&layout, Some(second), |_| SavedConsole::Terminal).unwrap();
+        let restored = saved.restore().unwrap();
+        assert_eq!(restored.selected, None);
+        assert_eq!(restored.layout.minimized().len(), 3);
+    }
+
+    #[test]
+    fn a_damaged_minimized_value_drops_the_value_never_the_layout() {
+        let base = |minimized: Value| {
+            json!({
+                "revision": 1,
+                "nodes": [{"split": "vertical", "ratio": 5000}, {"terminal": true}, {"terminal": true}],
+                "selected": 0,
+                "minimized": minimized,
+            })
+        };
+        for damaged in [
+            json!("1"),
+            json!(7),
+            json!({"a": 1}),
+            json!(null),
+            json!([-1]),
+            json!([2]),
+            json!(["x", 1.5, null]),
+        ] {
+            let loaded = LayoutRevision::decode(&base(damaged.clone())).unwrap();
+            assert!(loaded.saved.restore().unwrap().layout.minimized().is_empty(), "{damaged}");
+        }
+        let loaded = LayoutRevision::decode(&base(json!([1, 1, 9, "x", 0]))).unwrap();
+        assert_eq!(loaded.saved.minimized, [1, 0], "repeats and strays are dropped");
+        // A build that ignores the key reads the same nodes.
+        let mut without = base(json!([1]));
+        without.as_object_mut().unwrap().remove("minimized");
+        assert_eq!(
+            LayoutRevision::decode(&without).unwrap().saved.nodes,
+            LayoutRevision::decode(&base(json!([1]))).unwrap().saved.nodes
+        );
+    }
+
+    #[test]
+    fn sixty_four_minimized_consoles_stay_inside_the_limits() {
+        let mut layout = Layout::default();
+        let mut last = layout.open_first().unwrap();
+        for _ in 1..MAX_SAVED_CONSOLES {
+            last = layout.split(last, Axis::Vertical).unwrap().0;
+        }
+        for id in layout.consoles() {
+            layout.minimize(id);
+        }
+        let saved = SavedLayout::capture_with(&layout, None, |_| SavedConsole::Terminal).unwrap();
+        assert_eq!(saved.minimized.len(), MAX_SAVED_CONSOLES);
+        let text = serde_json::to_string(&LayoutRevision { revision: 1, saved }.encode()).unwrap();
+        assert!(text.len() < 16 * 1024, "{} bytes", text.len());
     }
 }
