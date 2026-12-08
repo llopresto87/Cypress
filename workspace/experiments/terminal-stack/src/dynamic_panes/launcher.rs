@@ -33,6 +33,9 @@ const ROW_H: i32 = 84;
 const GROUP_H: i32 = 28;
 const FOOTER_AREA: i32 = 92;
 const BANNER_H: i32 = 34;
+/// What an empty list (its message) takes, and the shortest panel.
+const EMPTY_LIST_H: i32 = 96;
+const MIN_PANEL_H: i32 = 340;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Placement {
@@ -442,7 +445,7 @@ struct Frame_ {
 
 /// Panel-local geometry for a panel of `w` by `h`.
 fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
-    let mut x = 104;
+    let mut x = 116;
     let segments = Placement::ALL.map(|placement| {
         let rect = R {
             x,
@@ -581,6 +584,16 @@ struct State {
 }
 
 impl State {
+    /// The panel height its content wants: the list's rows (all of them, so
+    /// typing in the search does not resize the panel), the banner and the
+    /// footer, never above `PANEL_H`.
+    fn wanted_height(&self) -> i32 {
+        let everything: Vec<usize> = (0..self.rows.len()).collect();
+        let content = content_height(&items(&self.rows, &everything)).max(EMPTY_LIST_H);
+        let banner = if self.banner != Banner::None { BANNER_H } else { 0 };
+        (LIST_TOP + content + 8 + FOOTER_AREA + banner).clamp(MIN_PANEL_H, PANEL_H)
+    }
+
     fn new() -> Self {
         Self {
             rows: Vec::new(),
@@ -909,20 +922,12 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
     let _ = search_has_text;
 
     // Placement.
-    text(
+    super::sidebar::spaced_label(
         "PLACEMENT",
-        R {
-            x: PAD + 2,
-            y: PLACEMENT_Y,
-            w: 84,
-            h: SEGMENT_H,
-        },
-        ox,
-        oy,
-        11,
-        true,
-        t.muted,
-        Align::Left | Align::Inside,
+        ox + PAD + 2,
+        oy + PLACEMENT_Y,
+        SEGMENT_H,
+        colour(t.muted),
     );
     for (placement, rect) in Placement::ALL.into_iter().zip(frame.segments) {
         let selected = state.placement == placement;
@@ -935,7 +940,7 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         } else if hovered {
             (t.row_selected, Some(t.border), t.text)
         } else {
-            (t.popover, Some(t.border), t.muted)
+            (t.input, Some(t.border), t.muted)
         };
         fill_round(rect, ox, oy, 6, fill, line);
         icons::draw_in(
@@ -984,21 +989,11 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         let bottom = top + item.height();
         if bottom > frame.list.y && top < frame.list.y + frame.list.h {
             match item {
-                Item::Header(label) => text(
-                    label,
-                    R {
-                        x: 24,
-                        y: top + 6,
-                        w: 200,
-                        h: 18,
-                    },
-                    ox,
-                    oy,
-                    11,
-                    true,
-                    t.muted,
-                    Align::Left | Align::Inside,
-                ),
+                Item::Header(label) => {
+                    draw::push_clip(ox + 24, oy + top + 6, 200, 18);
+                    super::sidebar::spaced_label(label, ox + 24, oy + top + 6, 18, colour(t.muted));
+                    draw::pop_clip();
+                }
                 Item::Row(index) => paint_row(
                     ox,
                     oy,
@@ -1271,36 +1266,29 @@ fn paint_row(
         ox,
         oy,
         6,
-        t.input,
+        if chip_hover { t.row_selected } else { t.input },
         Some(if chip_hover {
             t.accent_border
         } else {
             t.border_input
         }),
     );
-    icons::draw_in(
-        Icon::Terminal,
-        ox + parts.harness.x + 8,
-        oy + parts.harness.y,
-        20,
-        parts.harness.h,
-        15,
-        t.muted,
-    );
-    let label = ellipsise_end(row.harness.label(), 13, false, parts.harness.w - 62);
+    // The harness is named by its label; the same terminal glyph on every
+    // chip said nothing.
+    let label = ellipsise_end(row.harness.label(), 13, false, parts.harness.w - 40);
     text(
         &label,
         R {
-            x: parts.harness.x + 32,
+            x: parts.harness.x + 12,
             y: parts.harness.y,
-            w: parts.harness.w - 58,
+            w: parts.harness.w - 38,
             h: parts.harness.h,
         },
         ox,
         oy,
         13,
         false,
-        t.text,
+        if chip_hover { t.text_strong } else { t.text },
         Align::Left | Align::Inside,
     );
     icons::draw_in(
@@ -1363,8 +1351,10 @@ fn paint_row(
         (Hit::Pin(index), parts.pin, Icon::Pin, row.pinned),
         (Hit::More(index), parts.more, Icon::More, false),
     ] {
-        if hover == Some(hit) {
-            fill_round(rect, ox, oy, 6, t.accent_fill, None);
+        // A pinned row's pin sits on a filled chip: the state does not rest on
+        // the icon's colour alone, and there is no second mark beside it.
+        if hover == Some(hit) || active {
+            fill_round(rect, ox, oy, 6, t.accent_fill, if active { Some(t.accent_border) } else { None });
         }
         icons::draw_in(
             icon,
@@ -1374,19 +1364,6 @@ fn paint_row(
             rect.h,
             16,
             if active { t.accent_bright } else { t.muted },
-        );
-    }
-    // A pinned row also shows a small filled mark, so the pin state does not
-    // depend on the icon's colour.
-    if row.pinned {
-        draw::set_draw_color(colour(t.accent_bright));
-        draw::draw_pie(
-            ox + parts.pin.x + 20,
-            oy + parts.pin.y + 6,
-            6,
-            6,
-            0.0,
-            360.0,
         );
     }
 }
@@ -1789,10 +1766,10 @@ impl Launcher {
     }
 
     /// Window-coordinate bounds of the panel and of the area it covers.
-    fn bounds(window: (i32, i32), top: i32, anchor_x: i32) -> (Bounds, Bounds) {
+    fn bounds(window: (i32, i32), top: i32, anchor_x: i32, want_h: i32) -> (Bounds, Bounds) {
         // The panel ends above the status bar, which it must not cover.
         let above_status = (window.0, window.1 - super::status_bar::STATUS_BAR_HEIGHT);
-        let panel = place_panel(above_status, anchor_x, top + 4, (PANEL_W, PANEL_H), MARGIN);
+        let panel = place_panel(above_status, anchor_x, top + 4, (PANEL_W, want_h), MARGIN);
         let area = Bounds {
             x: 0,
             y: top,
@@ -1831,7 +1808,8 @@ impl Launcher {
         self.search.set_value("");
         self.placeholder.show();
         self.window.set(window);
-        let (area, panel) = Self::bounds(window, top, anchor_x);
+        let want_h = self.shared.state.borrow().wanted_height();
+        let (area, panel) = Self::bounds(window, top, anchor_x, want_h);
         self.overlay.show(area, panel);
         self.layout_children(panel);
         let (w, h) = (panel.w, panel.h);
@@ -1847,7 +1825,8 @@ impl Launcher {
             return;
         }
         self.window.set(window);
-        let (area, panel) = Self::bounds(window, top, anchor_x);
+        let want_h = self.shared.state.borrow().wanted_height();
+        let (area, panel) = Self::bounds(window, top, anchor_x, want_h);
         self.overlay.place(area, panel);
         self.layout_children(panel);
         let (w, h) = (panel.w, panel.h);
@@ -1877,10 +1856,28 @@ impl Launcher {
                     state.selected = position;
                 }
             }
+        }
+        self.refit();
+        {
             let bounds = self.overlay.bounds();
-            state.settle(bounds.w, bounds.h);
+            self.shared.state.borrow_mut().settle(bounds.w, bounds.h);
         }
         self.canvas.redraw();
+    }
+
+    /// Fits the open panel's height to its content again (rows or banner
+    /// changed), keeping its top left where it is.
+    fn refit(&mut self) {
+        if !self.is_open() {
+            return;
+        }
+        let current = self.overlay.bounds();
+        let want_h = self.shared.state.borrow().wanted_height();
+        let (area, panel) = Self::bounds(self.window.get(), current.y - 4, current.x, want_h);
+        if panel.h != current.h {
+            self.overlay.place(area, panel);
+            self.layout_children(panel);
+        }
     }
 
     pub(super) fn set_banner(&mut self, banner: Banner) {
@@ -1888,6 +1885,7 @@ impl Launcher {
             return;
         }
         self.shared.state.borrow_mut().banner = banner;
+        self.refit();
         let bounds = self.overlay.bounds();
         self.layout_children(bounds);
         self.shared.state.borrow_mut().settle(bounds.w, bounds.h);

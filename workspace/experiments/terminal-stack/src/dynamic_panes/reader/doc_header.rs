@@ -694,6 +694,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_missing_reference_has_a_browse_button_left_of_the_copy_slot() {
+        let lay = layout(445, true, false);
+        assert!(lay.browse.x + lay.browse.w <= lay.copy.x);
+        assert_eq!(lay.browse.y, lay.copy.y);
+        assert_eq!(lay.hit(lay.browse.x + 1, lay.browse.y + 1), Some(Hit::Browse));
+        // The copy slot is Refresh when the reference is missing (resolved by the
+        // event handler from the state), and both draw at their own rectangles.
+        assert_eq!(lay.rect(Hit::Refresh), Some(lay.copy));
+        assert_eq!(lay.rect(Hit::Browse), Some(lay.browse));
+    }
+
+    #[test]
     fn the_buttons_sit_inside_the_title_row_and_do_not_overlap() {
         for width in [320, 445, 900] {
             let lay = layout(width, false, false);

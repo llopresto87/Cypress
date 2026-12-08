@@ -94,7 +94,7 @@ impl Field {
             Field::Term(Token::Cursor) => "Cursor".to_owned(),
             Field::Term(Token::SelectionBackground) => "Selection".to_owned(),
             Field::Term(Token::Ansi(index)) => {
-                format!("{index:>2} · {}", ANSI_NAMES[usize::from(index) % 16])
+                format!("{index:02} · {}", ANSI_NAMES[usize::from(index) % 16])
             }
         }
     }
@@ -942,7 +942,16 @@ fn editor_rect(state: &State, w: i32, field: Field) -> Option<R> {
         .rows()
         .into_iter()
         .find(|row| row.item == Item::Colour(field))
-        .map(|row| colour_geometry(row_rect(row, w, state.scroll)).hex)
+        .map(|row| {
+            let hex = colour_geometry(row_rect(row, w, state.scroll)).hex;
+            // Inside the field's frame, where its text sits when not editing.
+            R {
+                x: hex.x + 8,
+                y: hex.y + 3,
+                w: (hex.w - 12).max(1),
+                h: (hex.h - 6).max(1),
+            }
+        })
 }
 
 fn paint(widget: &Widget, state: &State) {
@@ -1105,7 +1114,8 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
         Item::ThemeRow(theme) => {
             let selected = Theme::current() == theme;
             let hover = state.hover == Some(Hit::Theme(theme));
-            paint_choice_frame(rect, ox, oy, selected, hover);
+            let pressed = hover && state.pressed == Some(Hit::Theme(theme));
+            paint_choice_frame(rect, ox, oy, selected, hover, pressed);
             paint_theme_preview(theme, rect, ox, oy);
             paint_choice_label(
                 theme.title(),
@@ -1123,7 +1133,8 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
         Item::ModeRow(mode) => {
             let selected = terminal_palette::mode() == mode;
             let hover = state.hover == Some(Hit::Mode(mode));
-            paint_choice_frame(rect, ox, oy, selected, hover);
+            let pressed = hover && state.pressed == Some(Hit::Mode(mode));
+            paint_choice_frame(rect, ox, oy, selected, hover, pressed);
             paint_mode_preview(mode, rect, ox, oy);
             paint_choice_label(
                 mode.title(),
@@ -1239,7 +1250,7 @@ fn spaced_label(label: &str, x: i32, y: i32, h: i32, ink: Rgb) {
 /// A selectable row's frame. The selected state is a fill, an outline AND a left
 /// bar AND the check and word in `paint_choice_label`, so it never relies on
 /// colour alone.
-fn paint_choice_frame(rect: R, ox: i32, oy: i32, selected: bool, hover: bool) {
+fn paint_choice_frame(rect: R, ox: i32, oy: i32, selected: bool, hover: bool, pressed: bool) {
     let t = tokens();
     let frame = R {
         x: rect.x,
@@ -1248,7 +1259,7 @@ fn paint_choice_frame(rect: R, ox: i32, oy: i32, selected: bool, hover: bool) {
         h: rect.h - 8,
     };
     if selected {
-        fill_round(frame, ox, oy, 8, t.row_selected, Some(t.accent_border));
+        fill_round(frame, ox, oy, 6, t.row_selected, Some(t.accent_border));
         fill_round(
             R {
                 x: frame.x,
@@ -1262,11 +1273,12 @@ fn paint_choice_frame(rect: R, ox: i32, oy: i32, selected: bool, hover: bool) {
             t.accent_bright,
             None,
         );
+    } else if pressed {
+        fill_round(frame, ox, oy, 6, t.border, None);
     } else if hover {
-        fill_round(frame, ox, oy, 8, t.pane_header, Some(t.border));
-    } else {
-        fill_round(frame, ox, oy, 8, t.input, Some(t.border));
+        fill_round(frame, ox, oy, 6, t.pane_header, None);
     }
+    // An unselected row is flat: no box of its own.
 }
 
 fn paint_choice_label(
@@ -1427,20 +1439,25 @@ fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
     fill_round(geo.swatch, ox, oy, 6, value, Some(t.border_input));
     let editing = state.editing == Some(field);
     let hex_hover = state.hover == Some(Hit::Hex(field));
-    // While editing, the real input sits over the field and paints itself.
-    if !editing {
+    // While editing, the real input sits inside the field's frame and paints its
+    // own text.
+    {
         fill_round(
             geo.hex,
             ox,
             oy,
-            6,
+            5,
             t.input,
-            Some(if hex_hover {
+            Some(if editing {
+                t.accent_bright
+            } else if hex_hover {
                 t.accent_border
             } else {
-                t.border_input
+                t.border
             }),
         );
+    }
+    if !editing {
         text(
             &format_hex(value),
             R {
@@ -1523,12 +1540,14 @@ fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
     }
 }
 
-fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bool, strong: bool) {
+fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bool, pressed: bool, strong: bool) {
     let t = tokens();
     // A segment that can be clicked answers the pointer whether or not it is the
     // chosen one.
-    if hover {
-        fill_round(rect, ox, oy, 7, if active { t.accent_fill } else { t.row_selected }, None);
+    if pressed {
+        fill_round(rect, ox, oy, 5, t.accent_border, None);
+    } else if hover {
+        fill_round(rect, ox, oy, 5, if active { t.accent_fill } else { t.row_selected }, None);
     }
     text(
         label,
@@ -1572,7 +1591,7 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
         w: larger.x + larger.w - smaller.x,
         h: smaller.h,
     };
-    fill_round(whole, ox, oy, 8, t.input, Some(t.border_input));
+    fill_round(whole, ox, oy, 5, t.input, Some(t.border));
     for edge in [points.x, larger.x] {
         draw::set_draw_color(colour(t.border));
         draw::draw_line(
@@ -1590,6 +1609,7 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
         "A−",
         values.can_smaller,
         state.hover == Some(Hit::TextSmaller),
+        state.pressed == Some(Hit::TextSmaller) && state.hover == Some(Hit::TextSmaller),
         true,
     );
     text(
@@ -1609,6 +1629,7 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
         "A+",
         values.can_larger,
         state.hover == Some(Hit::TextLarger),
+        state.pressed == Some(Hit::TextLarger) && state.hover == Some(Hit::TextLarger),
         true,
     );
 }
@@ -1637,7 +1658,7 @@ fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
         w: on.x + on.w - off.x,
         h: off.h,
     };
-    fill_round(whole, ox, oy, 8, t.input, Some(t.border_input));
+    fill_round(whole, ox, oy, 5, t.input, Some(t.border));
     let chosen = if state.values.hide_inspector { on } else { off };
     fill_round(
         R {
@@ -1662,6 +1683,8 @@ fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
             label,
             state.values.hide_inspector == value,
             state.hover == Some(Hit::HideInspector(value)),
+            state.pressed == Some(Hit::HideInspector(value))
+                && state.hover == Some(Hit::HideInspector(value)),
             true,
         );
     }
@@ -1691,22 +1714,23 @@ fn paint_scrollback(rect: R, ox: i32, oy: i32, state: &State) {
         drop,
         ox,
         oy,
-        7,
+        5,
         if hover { t.pane_header } else { t.input },
         Some(if hover {
             t.accent_border
         } else {
-            t.border_input
+            t.border
         }),
     );
+    // The history icon: scrollback is what the terminal remembers.
     icons::draw_in(
-        Icon::Terminal,
+        Icon::Sessions,
         ox + drop.x + 8,
         oy + drop.y,
         22,
         drop.h,
         14,
-        if busy { t.muted } else { t.muted },
+        if busy { t.faint } else { t.muted },
     );
     let label = if busy {
         "Saving…".to_owned()

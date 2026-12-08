@@ -202,8 +202,20 @@ pub(super) fn header_event_at(
     let set_hover = |frame: &mut Frame, next: Option<HeaderButton>| {
         if pointer.hover.get() != next {
             pointer.hover.set(next);
-            frame.set_tooltip(next.map_or("", HeaderButton::name));
             frame.redraw();
+            // One tooltip area per button, so moving between neighbours shows
+            // the new button's text at once and never the previous one's.
+            match next.and_then(|button| layout.rect_of(button).map(|rect| (button, rect))) {
+                Some((button, rect)) => fltk::misc::Tooltip::enter_area(
+                    frame,
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    button.tooltip(),
+                ),
+                None => fltk::misc::Tooltip::enter_area(frame, 0, 0, 1, 1, c""),
+            }
         }
     };
     match event {

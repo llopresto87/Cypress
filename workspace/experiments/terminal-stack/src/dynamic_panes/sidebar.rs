@@ -1019,6 +1019,9 @@ fn handle_event(
             }
             if let (Some(pressed), Some(released)) = (pressed, released) {
                 if pressed == released {
+                    // A tooltip queued for the view being left (the plant root's
+                    // on a collapse) is dismissed with it.
+                    fltk::misc::Tooltip::enter_area(widget, 0, 0, 1, 1, c"");
                     finish_click(state, links, pressed);
                 }
             }

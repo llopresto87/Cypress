@@ -45,10 +45,12 @@ pub(super) fn reader_width(
     }
 }
 
-/// Space FLTK's `Flex` leaves between two shown children. The window is a
-/// column (top bar, work row, status bar) and the work row is a row (sidebar,
-/// console host), so the host sits at `(sidebar + 5, top bar + 5)` and ends 5 px
-/// above the status bar. Measured on a running window; see the test below.
+/// Space FLTK's `Flex` leaves between two shown children of the window's
+/// column (top bar, work row, status bar): the work row sits 5 px below the top
+/// bar and ends 5 px above the status bar. The work row itself (sidebar, console
+/// host, inspector) has no gap, so the host starts at the sidebar's edge and the
+/// inspector's edge line is flush with its panel. Measured on a running window;
+/// see the test below.
 pub(super) const WORK_GAP: i32 = 5;
 
 /// The console host's size for a window of the given size, with the sidebar
@@ -56,7 +58,7 @@ pub(super) const WORK_GAP: i32 = 5;
 /// once the launch form closes, so a new PTY opens at the size it will have.
 pub(super) fn host_size(window: (i32, i32), sidebar_width: i32) -> (i32, i32) {
     (
-        window.0 - sidebar_width - WORK_GAP,
+        window.0 - sidebar_width,
         window.1 - top_bar::TOP_BAR_HEIGHT - status_bar::STATUS_BAR_HEIGHT - 2 * WORK_GAP,
     )
 }
@@ -92,9 +94,10 @@ mod tests {
         // A 1337 x 811 window with the 246 px sidebar had its console host at
         // 1086 x 719 (x 251, y 57, ending 35 px above the window's bottom edge);
         // a 1440 x 900 window had 1189 x 808. The 34 px status bar (it was 30)
-        // takes 4 px of that height.
-        assert_eq!(host_size((1337, 811), 246), (1086, 715));
-        assert_eq!(host_size((1440, 900), 246), (1189, 804));
+        // takes 4 px of that height, the 58 px top bar (it was 52) another 6,
+        // and the work row's own gap is gone, which gives its 5 px to the width.
+        assert_eq!(host_size((1337, 811), 246), (1091, 709));
+        assert_eq!(host_size((1440, 900), 246), (1194, 798));
     }
 
     #[test]
@@ -138,6 +141,7 @@ mod tests {
             let mut top = Frame::default();
             outer.fixed(&top, top_bar::TOP_BAR_HEIGHT);
             let mut work = Flex::default().row();
+            work.set_pad(0);
             let mut side = Frame::default();
             work.fixed(&side, sidebar);
             let host = Frame::default();
@@ -152,7 +156,7 @@ mod tests {
             let (w, h) = host_size((width, height), sidebar);
             assert_eq!(
                 (host.x(), host.y(), host.w(), host.h()),
-                (sidebar + WORK_GAP, top_bar::TOP_BAR_HEIGHT + WORK_GAP, w, h),
+                (sidebar, top_bar::TOP_BAR_HEIGHT + WORK_GAP, w, h),
                 "window {width}x{height}, sidebar {sidebar}"
             );
             // The grid the host gives a console fits its viewport, so the

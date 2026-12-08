@@ -2169,10 +2169,9 @@ fn stopped_pane(
             (button_y - (bounds.y + VIEWPORT_TOP) - 6).max(0),
             Align::Inside | Align::Center | Align::Bottom | Align::Wrap | Align::Clip,
         );
-        if status.contains("unavailable") {
-            // The folder is gone: starting is not offered (Relocate is in Projects).
-            return;
-        }
+        // A folder that is gone cannot be started; the button leads to Projects,
+        // where Relocate is, instead.
+        let gone = status.contains("unavailable");
         let t = theme::tokens();
         let hot = draw_start_hover.get();
         draw::set_draw_color(theme::color(if hot { t.pane_header_active } else { t.pane_header }));
@@ -2181,7 +2180,14 @@ fn stopped_pane(
         draw::draw_rounded_rect(button_x, button_y, button_w, button_h, 6);
         draw::set_font(theme::UI_FONT, 13);
         draw::set_draw_color(theme::color(if hot { t.text_strong } else { t.text }));
-        draw::draw_text2("Start console", button_x, button_y, button_w, button_h, Align::Center);
+        draw::draw_text2(
+            if gone { "Locate folder" } else { "Start console" },
+            button_x,
+            button_y,
+            button_w,
+            button_h,
+            Align::Center,
+        );
     });
     frame.handle(move |frame, event| {
         if let Some(handled) = pane_menu::header_event(
@@ -2199,8 +2205,8 @@ fn stopped_pane(
         if matches!(event, Event::Enter | Event::Move | Event::Leave | Event::Push) {
             let (bx, by, bw, bh) = stopped_start_button(&Bounds::of(frame));
             let (px, py) = (app::event_x(), app::event_y());
+            let gone = frame.label().contains("unavailable");
             let inside = event != Event::Leave
-                && !frame.label().contains("unavailable")
                 && px >= bx
                 && px < bx + bw
                 && py >= by
@@ -2210,7 +2216,9 @@ fn stopped_pane(
             }
             if inside && event == Event::Push {
                 let _ = focus_pane(frame, id, &focus, false);
-                if focus.observe_window() {
+                if gone {
+                    pane_actions.send(Action::OpenLauncher);
+                } else if focus.observe_window() {
                     pane_actions.send(Action::StartExisting(FocusStamp {
                         console: id,
                         ownership_epoch: focus.ownership.epoch(),
@@ -3540,6 +3548,10 @@ pub(crate) fn run(
         });
     }
     let sidebar_persist = Rc::new(Cell::new(false));
+    // Set by a click on the sidebar or its drill page, read by the next inspector
+    // action: the keyboard goes into the inspector's filter only when the
+    // keyboard asked for the page, never because the pointer chose a section.
+    let pointer_nav = Rc::new(Cell::new(false));
     let sidebar_new_project: Rc<Cell<Option<ProjectId>>> = Rc::new(Cell::new(None));
     if let Some(sidebar) = &sidebar {
         // Sidebar clicks forward to the existing inspector events and their
@@ -3548,6 +3560,7 @@ pub(crate) fn run(
         let focus = focus.clone();
         let state = sidebar.state.clone();
         let persist = sidebar_persist.clone();
+        let pointer_nav = pointer_nav.clone();
         let mut row = work.clone();
         let widget = sidebar.widget.clone();
         sidebar.links.borrow_mut().activate = Box::new(move |click| {
@@ -3568,6 +3581,7 @@ pub(crate) fn run(
                     } else {
                         inspector::Event::Open(destination.primary())
                     };
+                    pointer_nav.set(true);
                     send.send(Action::Inspector(stamp, None, event));
                 }
                 sidebar::Click::Settings => send.send(Action::OpenSettings),
@@ -3643,6 +3657,7 @@ pub(crate) fn run(
         // Back and the section rows forward to the existing inspector events
         // and their gates, like the sidebar's own clicks.
         let focus = focus.clone();
+        let pointer_nav = pointer_nav.clone();
         drill.links.borrow_mut().activate = Box::new(move |click| {
             let stamp = focus.selected.get().and_then(|id| focus.gate_reader(id));
             if stamp.is_none() {
@@ -3653,6 +3668,7 @@ pub(crate) fn run(
                 drill::Click::Section(section) => inspector::Event::Select(section),
                 drill::Click::Resume(serial) => inspector::Event::ResumeReader(serial),
             };
+            pointer_nav.set(true);
             send.send(Action::Inspector(stamp, None, event));
         });
     }
@@ -5337,6 +5353,7 @@ pub(crate) fn run(
                     continue;
                 }
                 Action::Inspector(stamp, ax_revision, event) => {
+                    let by_pointer = pointer_nav.replace(false);
                     if let Some(inspector) = &mut inspector {
                         let current = focus.reader_context(&panes);
                         inspector.set_context(current);
@@ -5375,7 +5392,9 @@ pub(crate) fn run(
                                 }
                                 inspector::Event::Open(section) => {
                                     inspector.open_section(width, section);
-                                    focus_inspector = Some(stamp);
+                                    if !by_pointer {
+                                        focus_inspector = Some(stamp);
+                                    }
                                     restore_console_focus = None;
                                     restore_reader_focus = None;
                                 }
@@ -5400,7 +5419,9 @@ pub(crate) fn run(
                                     if placement != inspector::Placement::Hidden =>
                                 {
                                     inspector.select(section);
-                                    focus_inspector = Some(stamp);
+                                    if !by_pointer {
+                                        focus_inspector = Some(stamp);
+                                    }
                                     restore_console_focus = None;
                                     restore_reader_focus = None;
                                 }
@@ -7159,6 +7180,10 @@ pub(crate) fn run(
                     drill.widget.resize(x, y, width, height);
                 }
                 if !drill.widget.visible() {
+                    drill.clear_pointer();
+                    // A tooltip the sidebar had queued (the plant root's) goes
+                    // with the view it described.
+                    fltk::misc::Tooltip::enter_area(&sidebar.widget, 0, 0, 1, 1, c"");
                     drill.widget.show();
                 }
                 let top = drill.content_top();
@@ -7204,6 +7229,7 @@ pub(crate) fn run(
                     }
                 }
                 if drill.widget.visible() {
+                    fltk::misc::Tooltip::enter_area(&sidebar.widget, 0, 0, 1, 1, c"");
                     drill.widget.hide();
                 }
                 if inspector.panel.visible() {

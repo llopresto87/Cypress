@@ -15,12 +15,12 @@ use crate::theme::tokens::tokens;
 use fltk::{enums::Color, widget::Widget};
 
 /// Height of the bar at 1x logical pixels. The mockups use 58 at 1920 wide.
-pub(super) const TOP_BAR_HEIGHT: i32 = 52;
+pub(super) const TOP_BAR_HEIGHT: i32 = 58;
 
 const PAD: i32 = 12;
 const GAP: i32 = 6;
 const BUTTON: i32 = 34;
-const TAB_HEIGHT: i32 = 32;
+const TAB_HEIGHT: i32 = 36;
 const ICON: i32 = 18;
 const SEARCH_MAX: i32 = 433;
 const SEARCH_HEIGHT: i32 = 32;
@@ -183,7 +183,7 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
     });
     x += MARK_WIDTH + 10;
     if !compact {
-        let word = (measure.text)("CYPRESS", 17, true) + 6 * 3;
+        let word = (measure.text)("CYPRESS", 19, true) + 6 * 3;
         out.wordmark = Some(Rect {
             x,
             y: 0,
@@ -196,7 +196,7 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
     x += 1 + 12;
     // Tabs.
     let tab_y = (height - TAB_HEIGHT) / 2;
-    let workspace_w = (measure.text)("Workspace", 13, true) + 28;
+    let workspace_w = (measure.text)("Workspace", 15, true) + 28;
     out.items.push((
         Item::Workspace,
         Rect {
@@ -207,7 +207,7 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
         },
     ));
     x += workspace_w + GAP;
-    let projects_w = 14 + ICON + 6 + (measure.text)("Projects", 13, false) + 8 + 12 + 12;
+    let projects_w = 14 + ICON + 6 + (measure.text)("Projects", 15, false) + 8 + 12 + 12;
     out.items.push((
         Item::Projects,
         Rect {
@@ -516,7 +516,7 @@ fn paint(widget: &Widget, state: &State) {
     }
     if let Some(word) = layout.wordmark {
         draw::set_draw_color(colour(t.text_strong));
-        draw::set_font(theme::fonts::chrome_bold_font(), 17);
+        draw::set_font(theme::fonts::chrome_bold_font(), 19);
         let mut cx = x0 + word.x;
         for glyph in "CYPRESS".chars() {
             let s = glyph.to_string();
@@ -610,7 +610,7 @@ fn paint(widget: &Widget, state: &State) {
                     } else {
                         theme::fonts::chrome_font()
                     },
-                    13,
+                    15,
                 );
                 if matches!(item, Item::Workspace) {
                     draw::draw_text2("Workspace", rx, ry, rw, rh, Align::Center);

@@ -73,6 +73,16 @@ impl HeaderButton {
         }
     }
 
+    /// The tooltip text, in the form `Tooltip::enter_area` takes.
+    pub(super) fn tooltip(self) -> &'static std::ffi::CStr {
+        match self {
+            HeaderButton::More => c"More console actions",
+            HeaderButton::Split => c"Split this console",
+            HeaderButton::Zoom => c"Zoom this console (Ctrl+Shift+Z)",
+            HeaderButton::Close => c"Close this console (Ctrl+Shift+W)",
+        }
+    }
+
     /// The accessible-style name, also the tooltip.
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -242,6 +252,8 @@ fn heading(title: &str, project: &str) -> String {
         .and_then(|rest| rest.trim().parse::<u32>().ok());
     match (number, project.is_empty()) {
         (Some(number), false) => format!("{number:02}  {project}"),
+        // A title that already names the project is not followed by it again.
+        (None, false) if title == project || title.contains(project) => title.to_owned(),
         (None, false) => format!("{title} · {project}"),
         (_, true) => title.to_owned(),
     }

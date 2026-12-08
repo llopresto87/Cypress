@@ -183,6 +183,15 @@ impl Drill {
         }
     }
 
+    /// Forgets the pointer: the page was hidden and shown again, so a hover or a
+    /// press from before is stale (no Leave arrives for a hidden widget).
+    pub(super) fn clear_pointer(&mut self) {
+        self.set(|state| {
+            state.hover = None;
+            state.pressed = None;
+        });
+    }
+
     pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
         let before = self.state.borrow().clone();
         update(&mut self.state.borrow_mut());
