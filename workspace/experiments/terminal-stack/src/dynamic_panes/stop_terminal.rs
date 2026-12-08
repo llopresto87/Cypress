@@ -1,5 +1,5 @@
-use crate::theme::{self, Role};
-use fltk::{button::Button, enums::Align, frame::Frame, group::Flex, prelude::*};
+use crate::theme::{self, tokens::tokens, Role};
+use fltk::{button::Button, draw, enums::Align, frame::Frame, group::Flex, prelude::*};
 
 const STOP_QUESTION: &str = "Stop this terminal and keep the console pane?";
 const STOP_LABEL: &str = "Stop terminal";
@@ -414,21 +414,45 @@ impl Confirmation {
     }
 
     pub(super) fn with_labels(question_text: &str, cancel: &str, confirm: &str) -> Self {
-        let palette = theme::selected();
         let mut panel = Flex::default().row();
-        panel.set_frame(fltk::enums::FrameType::FlatBox);
-        panel.set_color(Role::Header.color());
-        panel.set_margin(4);
-        panel.set_pad(4);
+        panel.set_frame(fltk::enums::FrameType::NoBox);
+        panel.set_margin(5);
+        panel.set_pad(8);
+        // The strip is a rounded popover-coloured surface with a 1 px border,
+        // like the confirmation card; the stock group drawing is replaced and the
+        // children are drawn on top of it.
+        panel.super_draw(false);
+        panel.draw(|panel| {
+            let t = tokens();
+            let (x, y, w, h) = (panel.x(), panel.y(), panel.w(), panel.h());
+            draw::push_clip(x, y, w, h);
+            draw::set_draw_color(theme::color(t.window));
+            draw::draw_rectf(x, y, w, h);
+            draw::set_draw_color(theme::color(t.popover));
+            draw::draw_rounded_rectf(x + 1, y + 1, w - 2, h - 2, theme::outlined::RADIUS);
+            draw::set_draw_color(theme::color(t.popover_border));
+            draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, theme::outlined::RADIUS);
+            panel.draw_children();
+            draw::pop_clip();
+        });
         let mut question = Frame::default().with_label(question_text);
-        palette.style_frame(&mut question, Role::Header, 12);
+        question.set_frame(fltk::enums::FrameType::NoBox);
+        question.set_label_color(Role::Text.color());
+        question.set_label_font(theme::UI_FONT);
+        question.set_label_size(13);
         question.set_align(Align::Left | Align::Inside | Align::Wrap);
         let mut keep = Button::default().with_label(cancel);
-        palette.style_primary_button(&mut keep);
+        theme::outlined::style(&mut keep, theme::outlined::Face::Label);
         panel.fixed(&keep, 112);
         let mut stop = Button::default().with_label(confirm);
-        palette.style_button(&mut stop);
+        theme::outlined::style(&mut stop, theme::outlined::Face::Danger);
         panel.fixed(&stop, 112);
+        for button in [&mut keep, &mut stop] {
+            button.handle(|button, event| {
+                theme::outlined::hover(button, event);
+                false
+            });
+        }
         panel.end();
         panel.hide();
         Self {

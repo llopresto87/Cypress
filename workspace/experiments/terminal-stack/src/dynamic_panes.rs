@@ -3505,7 +3505,8 @@ pub(crate) fn run(
         });
         let target = confirmation_target.clone();
         let confirmation_focus = focus.clone();
-        button.handle(move |_, event| {
+        button.handle(move |button, event| {
+            theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
@@ -3548,7 +3549,8 @@ pub(crate) fn run(
         });
         let target = paste_confirmation_target.clone();
         let confirmation_focus = focus.clone();
-        button.handle(move |_, event| {
+        button.handle(move |button, event| {
+            theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
