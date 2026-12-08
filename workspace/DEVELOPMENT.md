@@ -258,7 +258,16 @@ case, when no theme is saved.
 Under High contrast the terminal palette's Match mode resolves to a
 high-contrast terminal (white on black, bright ANSI colours that each read at
 7:1 or better). The explicit Dark, Light and Cypress default terminal palettes
-stay selectable on their own. The terminal's black is exactly `#000000`: every colour the terminal renderer
+stay selectable on their own.
+
+The interface theme and the terminal palette are separate settings: only the
+Match mode reads the interface theme, by name, and nothing else about a console
+does. The pane body, the stopped, exited and failed placeholder (its text, its
+Start console, Retry or Locate folder button, fill, 1 px outline and hover),
+the scrollback review, selection, links and cursor all come from the resolved
+terminal palette. The placeholder derives from the palette's own background and
+foreground (the foreground when it reads at 7:1, black or white otherwise), so
+its text keeps 4.5:1 and its button outline 3:1 on any background. The terminal's black is exactly `#000000`: every colour the terminal renderer
 paints goes through `theme::color`, which maps pure black to FLTK's own black
 (`Color::from_rgb(0, 0, 0)` alone would be colour 0, the application foreground,
 white here, and would paint any true-black cell white in every theme).
@@ -267,7 +276,11 @@ Colour choices are not limited. Any value is accepted for any role: the
 interface's surface, text, accent and link colours, and the terminal's
 foreground, background, cursor, selection and link colours and the sixteen ANSI
 colours, in every theme. A typed value is `#rrggbb` or `#rgb`, with or without
-the `#`; that syntax is the only check. Contrast is advisory: after a colour is
+the `#`, and so are a grey of one or two digits (`0`, `00`, `f`) or one digit
+repeated (`0000`): pure black is accepted in every spelling. Four or five other
+digits are ambiguous, so Settings says what it takes ("use 6 or 3 hex digits,
+for example #000000") instead of guessing. That syntax is the only check; no
+setting has to be switched off to use a colour. Contrast is advisory: after a colour is
 applied, Settings may show a quiet line such as "Low contrast 2.1:1 for text on
 its worst surface (applied)". Every preset chip is shown in every theme.
 Settings has "Reset interface colours", "Reset terminal colours" and "Reset all

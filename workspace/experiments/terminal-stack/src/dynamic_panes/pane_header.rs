@@ -422,12 +422,8 @@ pub(super) fn measure_harness(harness: &str) -> i32 {
 /// colour: the two are separate settings, so a light interface can carry a dark
 /// terminal. Default-background cells are not repainted by the grid, so the
 /// body fill is what the console shows behind its text.
-fn card_body(view: &HeaderView) -> theme::Rgb {
-    if view.placeholder && crate::theme::Theme::current() == crate::theme::Theme::HighContrast {
-        crate::terminal_palette::HC_BLACK
-    } else {
-        crate::terminal_palette::current().background
-    }
+fn card_body(_view: &HeaderView) -> theme::Rgb {
+    crate::terminal_palette::current().background
 }
 
 /// The part of the card that shows nothing but the body colour: below the

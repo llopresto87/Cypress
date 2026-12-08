@@ -2485,20 +2485,28 @@ struct StoppedColours {
 
 fn stopped_colours(palette: &crate::terminal_palette::TerminalPalette) -> StoppedColours {
     use crate::terminal_palette::contrast;
-    // High contrast: the interface's own tokens, black fill and white outline.
-    if theme::Theme::current() == theme::Theme::HighContrast {
-        let t = theme::tokens();
-        return StoppedColours {
-            text: t.text,
-            muted: t.muted,
-            button: crate::terminal_palette::HC_BLACK,
-            button_hover: t.hover_fill,
-            button_line: t.text,
-        };
-    }
-    let (fg, bg) = (palette.foreground, palette.background);
-    // `amount` of the way from `from` to `to`, in sixteenths.
-    let mix = |from: theme::Rgb, to: theme::Rgb, amount: u16| -> theme::Rgb {
+    let bg = palette.background;
+    // The ink is the terminal's own foreground while it reads on the background
+    // (7:1); a custom foreground that does not falls back to black or white,
+    // whichever reads better. Nothing here comes from the interface theme.
+    let ink = {
+        let best = [palette.foreground, (0, 0, 0), (255, 255, 255)]
+            .into_iter()
+            .fold(palette.foreground, |best, candidate| {
+                if contrast(candidate, bg) > contrast(best, bg) {
+                    candidate
+                } else {
+                    best
+                }
+            });
+        if contrast(palette.foreground, bg) >= 7.0 {
+            palette.foreground
+        } else {
+            best
+        }
+    };
+    // `amount` of the way from one colour to another, in sixteenths.
+    let toward = |from: theme::Rgb, to: theme::Rgb, amount: u16| -> theme::Rgb {
         let channel =
             |a: u8, b: u8| ((u16::from(a) * (16 - amount) + u16::from(b) * amount + 8) / 16) as u8;
         (
@@ -2508,17 +2516,32 @@ fn stopped_colours(palette: &crate::terminal_palette::TerminalPalette) -> Stoppe
         )
     };
     // Muted text: as far toward the background as still reads at 4.5:1.
-    let muted = [6, 5, 4, 3, 2, 1]
-        .into_iter()
-        .map(|amount| mix(fg, bg, amount))
+    let muted = (1..=6)
+        .rev()
+        .map(|amount| toward(ink, bg, amount))
         .find(|colour| contrast(*colour, bg) >= 4.5)
-        .unwrap_or(fg);
+        .unwrap_or(ink);
+    // A button fill that keeps the label (the ink) at 4.5:1 or better: the
+    // wanted step toward the ink, reduced as far as it takes (to the background
+    // itself, where the outline alone carries the button).
+    let fill = |wanted: u16| {
+        (0..=wanted)
+            .rev()
+            .map(|amount| toward(bg, ink, amount))
+            .find(|colour| contrast(ink, *colour) >= 4.5)
+            .unwrap_or(bg)
+    };
+    // The outline is a non-text mark: at least 3:1 against the body.
+    let line = (1..=16)
+        .map(|amount| toward(bg, ink, amount))
+        .find(|colour| contrast(*colour, bg) >= 3.0)
+        .unwrap_or(ink);
     StoppedColours {
-        text: fg,
+        text: ink,
         muted,
-        button: mix(bg, fg, 2),
-        button_hover: mix(bg, fg, 3),
-        button_line: mix(bg, fg, 5),
+        button: fill(2),
+        button_hover: fill(3),
+        button_line: line,
     }
 }
 
@@ -2562,7 +2585,7 @@ fn stopped_label_lines(status: &str, width: i32, measure: impl Fn(&str) -> i32) 
 /// Where a stopped pane's "Start console" button sits, centred in the lower part
 /// of the card: (x, y, width, height) in window coordinates.
 fn stopped_start_button(bounds: &Bounds) -> (i32, i32, i32, i32) {
-    let (w, h) = (150.min(bounds.w - 24).max(0), 34);
+    let (w, h) = (150.min(bounds.w - 8).max(0), 34);
     let y = bounds.y + VIEWPORT_TOP + (bounds.h - VIEWPORT_TOP) / 2 + 12;
     (bounds.x + (bounds.w - w) / 2, y, w, h)
 }
@@ -9962,12 +9985,34 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_pane_reads_on_either_terminal_background() {
-        for palette in [crate::terminal_palette::DARK, crate::terminal_palette::LIGHT] {
+    fn a_stopped_pane_reads_on_any_terminal_background() {
+        use crate::terminal_palette::{contrast, TerminalPalette, DARK, LIGHT};
+        let mut grid = vec![DARK, LIGHT, crate::terminal_palette::REFERENCE];
+        for background in [
+            (0x0b, 0x12, 0x20),
+            (0, 0, 0),
+            (255, 255, 255),
+            (0x80, 0x80, 0x80),
+            (0x77, 0x77, 0x77),
+            (0xff, 0x00, 0x00),
+            (0x00, 0xff, 0x00),
+            (0x10, 0x17, 0x1b),
+        ] {
+            // The preset's own foregrounds and a hostile one (the body itself).
+            for foreground in [DARK.foreground, LIGHT.foreground, background] {
+                grid.push(TerminalPalette { background, foreground, ..DARK });
+            }
+        }
+        for palette in grid {
             let colours = super::stopped_colours(&palette);
-            assert!(crate::terminal_palette::contrast(colours.muted, palette.background) >= 4.5);
-            assert!(crate::terminal_palette::contrast(colours.text, palette.background) >= 7.0);
-            assert_ne!(colours.button, palette.background);
+            let bg = palette.background;
+            let why = format!("{palette:?}");
+            assert!(contrast(colours.text, bg) >= 4.5, "text {why}");
+            assert!(contrast(colours.muted, bg) >= 4.5, "muted {why}");
+            assert!(contrast(colours.button_line, bg) >= 3.0, "outline {why}");
+            for fill in [colours.button, colours.button_hover] {
+                assert!(contrast(colours.text, fill) >= 4.5, "label on fill {why}");
+            }
         }
     }
 
