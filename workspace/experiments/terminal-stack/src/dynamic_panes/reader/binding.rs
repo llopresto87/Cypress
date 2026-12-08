@@ -24,6 +24,42 @@ pub(super) fn survives_selection_change(page: PageKind) -> bool {
     matches!(page, PageKind::Loading | PageKind::Ready)
 }
 
+/// What the inspector does when the selected console's project changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ProjectSwitch<T> {
+    /// Leave the page as it is.
+    Keep,
+    /// Show the project's own last remembered document.
+    SwitchTo(T),
+    /// Show the project's empty state: nothing was open for it.
+    SwitchEmpty,
+}
+
+/// Decide how the inspector follows the selection across projects.
+///
+/// `shown` is the project of the document on screen (`None` when nothing is
+/// open), `selected` the project of the new context (`None` for a plain
+/// terminal or no selection: nothing changes). `saved` looks up a project's
+/// remembered document. The same project keeps its page; another project never
+/// leaves the previous project's document on screen.
+pub(super) fn project_switch<ProjectKey: Copy + PartialEq, T>(
+    shown: Option<ProjectKey>,
+    selected: Option<ProjectKey>,
+    saved: impl Fn(ProjectKey) -> Option<T>,
+) -> ProjectSwitch<T> {
+    let Some(selected) = selected else {
+        return ProjectSwitch::Keep;
+    };
+    if shown == Some(selected) {
+        return ProjectSwitch::Keep;
+    }
+    match saved(selected) {
+        Some(document) => ProjectSwitch::SwitchTo(document),
+        None if shown.is_some() => ProjectSwitch::SwitchEmpty,
+        None => ProjectSwitch::Keep,
+    }
+}
+
 /// How the open document reached the inspector.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Origin {
@@ -195,6 +231,32 @@ pub(super) fn clamp_width(width: i32, window_width: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_switch_follows_the_selected_project() {
+        let saved = |project: u8| (project == 2).then_some("doc-b");
+        // Same project, plain terminal or nothing selected: unchanged.
+        assert_eq!(project_switch(Some(1), Some(1), saved), ProjectSwitch::Keep);
+        assert_eq!(project_switch(Some(1), None, saved), ProjectSwitch::Keep);
+        assert_eq!(project_switch(None, None, saved), ProjectSwitch::Keep);
+        // Another project with a remembered document: that document.
+        assert_eq!(
+            project_switch(Some(1), Some(2), saved),
+            ProjectSwitch::SwitchTo("doc-b")
+        );
+        // A closed page returns to the project's remembered document too.
+        assert_eq!(
+            project_switch(None, Some(2), saved),
+            ProjectSwitch::SwitchTo("doc-b")
+        );
+        // Another project with nothing remembered: empty, never project 1's.
+        assert_eq!(
+            project_switch(Some(2), Some(3), saved),
+            ProjectSwitch::SwitchEmpty
+        );
+        // Nothing shown and nothing saved: nothing to do.
+        assert_eq!(project_switch(None, Some(3), saved), ProjectSwitch::Keep);
+    }
 
     #[test]
     fn engine_banners_become_plain_words() {

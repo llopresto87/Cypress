@@ -53,6 +53,41 @@ impl<T> SavedReaders<T> {
     }
 }
 
+/// The last document each project had open when the inspector moved on to
+/// another project. One per project, oldest evicted at the bound.
+pub(super) struct ProjectDocuments<T> {
+    entries: VecDeque<(ProjectId, T)>,
+}
+
+impl<T> Default for ProjectDocuments<T> {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> ProjectDocuments<T> {
+    pub(super) fn save(&mut self, project: ProjectId, value: T) {
+        self.forget(project);
+        if self.entries.len() >= LIMIT {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((project, value));
+    }
+
+    pub(super) fn get(&self, project: ProjectId) -> Option<&T> {
+        self.entries
+            .iter()
+            .find(|(key, _)| *key == project)
+            .map(|(_, value)| value)
+    }
+
+    pub(super) fn forget(&mut self, project: ProjectId) {
+        self.entries.retain(|(key, _)| *key != project);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +129,22 @@ mod tests {
         assert_eq!(saved.get(same_project).unwrap().visit, 20);
         saved.clear_project(ProjectId::Alpha);
         assert!(saved.get(same_project).is_none());
+    }
+
+    #[test]
+    fn project_documents_keep_one_per_project_within_the_bound() {
+        let mut docs = ProjectDocuments::default();
+        docs.save(ProjectId::Alpha, 1);
+        docs.save(ProjectId::Alpha, 2);
+        docs.save(ProjectId::Beta, 3);
+        assert_eq!(docs.get(ProjectId::Alpha), Some(&2));
+        docs.forget(ProjectId::Alpha);
+        assert!(docs.get(ProjectId::Alpha).is_none());
+        for index in 0..=LIMIT {
+            docs.save(ProjectId::Registered(index), index);
+        }
+        assert_eq!(docs.entries.len(), LIMIT);
+        assert!(docs.get(ProjectId::Beta).is_none());
     }
 
     #[test]

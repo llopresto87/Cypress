@@ -455,6 +455,10 @@ pub(super) struct Reader {
     active_read: Option<Ticket>,
     #[cfg(feature = "plant-link-check")]
     saved_readers: super::reader_resume::SavedReaders<crate::link_demo::DocumentVisit>,
+    /// Each project's last open document, kept while the inspector shows
+    /// another project's (see `binding::project_switch`).
+    project_documents:
+        super::reader_resume::ProjectDocuments<(crate::link_demo::DocumentVisit, String)>,
     #[cfg(feature = "plant-link-check")]
     stale: bool,
     #[cfg(feature = "plant-link-check")]
@@ -1278,6 +1282,7 @@ impl Reader {
             active_read: None,
             #[cfg(feature = "plant-link-check")]
             saved_readers: super::reader_resume::SavedReaders::default(),
+            project_documents: super::reader_resume::ProjectDocuments::default(),
             #[cfg(feature = "plant-link-check")]
             stale: false,
             #[cfg(feature = "plant-link-check")]
@@ -1352,6 +1357,7 @@ impl Reader {
     #[cfg(feature = "plant-link-check")]
     pub(super) fn remove_plant(&mut self, project: ProjectId) {
         self.saved_readers.clear_project(project);
+        self.project_documents.forget(project);
         if let Backend::ReadOnly(demo) = &mut self.backend {
             demo.remove_plant(project.reader_index());
         }
@@ -1367,6 +1373,10 @@ impl Reader {
 
     pub(super) fn select(&mut self, context: Option<Context>) {
         let context = context.filter(|context| self.supports_project(context.project));
+        #[cfg(feature = "plant-link-check")]
+        if self.state.context != context && self.follow_project(context) {
+            return;
+        }
         // An open document stays bound to its source console, so it is only
         // remembered (for the resume offer) when this change will close it.
         #[cfg(feature = "plant-link-check")]
@@ -1382,6 +1392,41 @@ impl Reader {
         }
     }
 
+    /// The inspector follows the selected console's project: another project's
+    /// console shows that project's last document (or its empty state), and
+    /// the document left behind is remembered under its own project. A plain
+    /// terminal, the same project or no project changes nothing. The
+    /// inspector's collapsed state, width and focus are never touched.
+    /// Returns whether it handled the change.
+    #[cfg(feature = "plant-link-check")]
+    fn follow_project(&mut self, context: Option<Context>) -> bool {
+        let shown = binding::survives_selection_change(self.state.page_kind())
+            .then(|| self.state.document_context().map(|shown| shown.project))
+            .flatten();
+        let selected = context.map(|context| context.project);
+        let switch = binding::project_switch(shown, selected, |project| {
+            self.project_documents.get(project).cloned()
+        });
+        if matches!(switch, binding::ProjectSwitch::Keep) {
+            return false;
+        }
+        if let Some((project, visit, caption)) = self.current_visit() {
+            self.project_documents.save(project, (visit, caption));
+        }
+        self.state.close();
+        self.state.context = context;
+        self.clear_read();
+        self.clear_picker();
+        if let (binding::ProjectSwitch::SwitchTo((visit, _)), Some(context)) = (switch, context) {
+            self.project_documents.forget(context.project);
+            if self.reopen_visit(context, visit, false) {
+                return true;
+            }
+        }
+        self.render();
+        true
+    }
+
     #[cfg(feature = "plant-link-check")]
     fn remember_document(&mut self) {
         let Some(ticket) = self
@@ -1390,8 +1435,22 @@ impl Reader {
         else {
             return;
         };
+        if let Some((_, visit, caption)) = self.current_visit() {
+            self.saved_readers.save(ticket.context, visit, caption);
+        }
+    }
+
+    /// The open document's project and its revisit (scroll, tab and position
+    /// included), when one is ready.
+    #[cfg(feature = "plant-link-check")]
+    fn current_visit(
+        &self,
+    ) -> Option<(ProjectId, crate::link_demo::DocumentVisit, String)> {
+        let ticket = self
+            .active_read
+            .filter(|ticket| self.state.is_current(*ticket))?;
         let Backend::ReadOnly(demo) = &self.backend else {
-            return;
+            return None;
         };
         let position = if self.tables_visible.get() {
             Some(self.tables_return_position)
@@ -1399,10 +1458,9 @@ impl Reader {
             (self.outline.is_none() && !self.image.panel.visible())
                 .then(|| self.surface.display.insert_position())
         };
-        if let Some(visit) = demo.document_visit(position) {
-            let caption = format!("Reopen the saved version of {}", visit.label());
-            self.saved_readers.save(ticket.context, visit, caption);
-        }
+        let visit = demo.document_visit(position)?;
+        let caption = format!("Reopen the saved version of {}", visit.label());
+        Some((ticket.context.project, visit, caption))
     }
 
     #[cfg(feature = "plant-link-check")]
@@ -1435,6 +1493,18 @@ impl Reader {
             return false;
         };
         self.clear_read();
+        self.reopen_visit(context, visit, true)
+    }
+
+    /// Open a remembered document for `context`. `focus` moves the keyboard to
+    /// the document (an explicit resume does; following a selection must not).
+    #[cfg(feature = "plant-link-check")]
+    fn reopen_visit(
+        &mut self,
+        context: Context,
+        visit: crate::link_demo::DocumentVisit,
+        focus: bool,
+    ) -> bool {
         let Some(ticket) = self.state.open() else {
             return false;
         };
@@ -1457,7 +1527,9 @@ impl Reader {
         self.set_text("");
         self.show_document_history(false, false, false);
         self.panel.show();
-        let _ = self.surface.display.take_focus();
+        if focus {
+            let _ = self.surface.display.take_focus();
+        }
         true
     }
 
@@ -3155,6 +3227,14 @@ impl Reader {
             _ => {}
         }
         let closing = matches!(event, Event::Close);
+        #[cfg(feature = "plant-link-check")]
+        if closing {
+            // Closing a document on purpose: it is not offered again when the
+            // selection returns to its project.
+            if let Some(shown) = self.state.document_context() {
+                self.project_documents.forget(shown.project);
+            }
+        }
         let result = self.handle_document(event);
         if closing && !self.is_open() && std::mem::take(&mut self.auto_revealed) {
             // The document was only revealed by a click, so it goes away again.
