@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-pub(crate) const SCENARIOS: [&str; 12] = [
+pub(crate) const SCENARIOS: [&str; 19] = [
     "flood-ascii",
     "flood-sgr",
     "wide-text",
@@ -29,6 +29,13 @@ pub(crate) const SCENARIOS: [&str; 12] = [
     "mixed",
     "stream",
     "memory",
+    "typing",
+    "trickle",
+    "blink",
+    "unfocused",
+    "minimized",
+    "minimized-stream",
+    "inspector",
 ];
 pub(crate) const PANE_COUNTS: [usize; 6] = [1, 2, 4, 6, 8, 16];
 const PROBE_MARK: &[u8] = b"\x1b]777;cypress-bench-probe\x07";
@@ -76,12 +83,14 @@ pub(crate) fn scrollback_override() -> Option<u64> {
 pub(crate) fn child_command() -> Option<portable_pty::CommandBuilder> {
     let kind = OPTIONS.with(|options| {
         options.borrow().as_ref().map(|o| {
-            if o.scenario == "many-panes" {
-                "flood-sgr".to_owned()
-            } else if o.scenario == "resize" {
-                "flood-sgr".to_owned()
-            } else {
-                o.scenario.clone()
+            match o.scenario.as_str() {
+                "many-panes" | "resize" => "flood-sgr".to_owned(),
+                // Typing: a program at rest that echoes each probe key.
+                "typing" | "inspector" => "idle".to_owned(),
+                // A program at rest that asked for a blinking cursor.
+                "unfocused" | "minimized" => "blink".to_owned(),
+                "minimized-stream" => "stream".to_owned(),
+                _ => o.scenario.clone(),
             }
         })
     })?;
@@ -262,7 +271,8 @@ pub(crate) fn redraw_requested() {
 #[derive(Clone, Default)]
 struct Snap {
     at: Option<Instant>,
-    threads: Vec<(u64, String, u64)>,
+    /// (tid, name, CPU ticks, context switches: voluntary + involuntary).
+    threads: Vec<(u64, String, u64, u64)>,
     ctx: u64,
     rss_kb: u64,
     hwm_kb: u64,
@@ -288,7 +298,18 @@ fn snap() -> Snap {
             let fields: Vec<&str> = stat[close + 1..].split_whitespace().collect();
             let ticks = fields.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
                 + fields.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-            s.threads.push((tid, stat[open + 1..close].to_owned(), ticks));
+            // Every context switch of a thread is a wake-up (voluntary: it
+            // blocked and was woken; involuntary: it was preempted).
+            let switches = std::fs::read_to_string(entry.path().join("status"))
+                .map(|status| {
+                    status
+                        .lines()
+                        .filter(|line| line.contains("ctxt_switches:"))
+                        .filter_map(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+                        .sum()
+                })
+                .unwrap_or(0);
+            s.threads.push((tid, stat[open + 1..close].to_owned(), ticks, switches));
         }
     }
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
@@ -395,6 +416,12 @@ pub(crate) enum Step {
     Resize(i32, i32),
     Probe,
     ClearHistory,
+    /// The window loses keyboard focus as when the system moves it elsewhere.
+    Unfocus,
+    /// Every pane goes to the dock.
+    MinimizeAll,
+    /// The first pane's console opens a document in the reader.
+    OpenDocument,
     Finish,
 }
 
@@ -417,10 +444,7 @@ pub(crate) struct Driver {
     failed: bool,
     memory_marks: Vec<(&'static str, f64)>,
     cleared: bool,
-}
-
-fn wake() {
-    fltk::app::awake();
+    set_up: bool,
 }
 
 thread_local! {
@@ -432,9 +456,19 @@ thread_local! {
 /// armed. `step` runs on every pass of the event loop; arming a timeout on each
 /// pass made every wake-up arm another, so pending timeouts piled up and FLTK's
 /// sorted insert and expiry walk took most of a core on their own.
+///
+/// The timeout only bounds FLTK's poll, which returns at it and runs the loop;
+/// the callback runs at the start of the next wait and only forgets the armed
+/// time (an `app::awake` there would buy a second, empty pass of the loop and
+/// count as the app's wake-up). A time already past counts as unarmed, since
+/// its callback no longer bounds a poll.
 fn wake_after(delay: Duration) {
-    let at = Instant::now() + delay;
-    if NEXT_WAKE.with(|next| next.get()).is_some_and(|next| next <= at) {
+    let now = Instant::now();
+    let at = now + delay;
+    if NEXT_WAKE
+        .with(|next| next.get())
+        .is_some_and(|next| next > now && next <= at)
+    {
         return;
     }
     NEXT_WAKE.with(|next| next.set(Some(at)));
@@ -444,7 +478,6 @@ fn wake_after(delay: Duration) {
                 next.set(None);
             }
         });
-        wake();
     });
 }
 
@@ -471,6 +504,7 @@ impl Driver {
             failed: false,
             memory_marks: Vec::new(),
             cleared: false,
+            set_up: false,
         }
     }
 
@@ -488,6 +522,8 @@ impl Driver {
             "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text" | "stream" => {
                 Some(Duration::from_millis(250))
             }
+            // Ten keys a second.
+            "typing" => Some(Duration::from_millis(100)),
             _ => None,
         }
     }
@@ -519,7 +555,28 @@ impl Driver {
             wake_after(Duration::from_millis(50));
             return Step::Wait;
         }
-        let ready = *self.ready_at.get_or_insert_with(|| now + WARMUP);
+        if !self.set_up {
+            // One action that puts the window in the scenario's state, before
+            // the warm-up so what it costs once is not measured.
+            self.set_up = true;
+            let step = match self.options.scenario.as_str() {
+                "unfocused" => Some(Step::Unfocus),
+                "minimized" | "minimized-stream" => Some(Step::MinimizeAll),
+                "inspector" => Some(Step::OpenDocument),
+                _ => None,
+            };
+            if let Some(step) = step {
+                wake_after(Duration::from_millis(50));
+                return step;
+            }
+        }
+        // The reader's fixture answers a reference after two seconds.
+        let settle = if self.options.scenario == "inspector" {
+            Duration::from_millis(2500)
+        } else {
+            Duration::ZERO
+        };
+        let ready = *self.ready_at.get_or_insert_with(|| now + WARMUP + settle);
         if now < ready {
             wake_after(ready.duration_since(now) + Duration::from_millis(10));
             return Step::Wait;
@@ -529,7 +586,7 @@ impl Driver {
             self.first = Some(snap());
             self.end_at = Some(now + Duration::from_secs_f64(self.options.seconds));
             // The idle scenario arms only this one timer.
-            fltk::app::add_timeout3(self.options.seconds, |_| wake());
+            fltk::app::add_timeout3(self.options.seconds, |_| {});
         }
         if now >= self.end_at.unwrap_or(now) {
             self.finished = true;
@@ -583,6 +640,7 @@ impl Driver {
                 Step::Resize(w, h)
             }
             "mixed" | "flood-ascii" | "flood-sgr" | "alt-redraw" | "links" | "wide-text" | "stream"
+            | "typing"
                 if now.duration_since(self.last_probe) >= period =>
             {
                 self.last_probe = now;
@@ -610,6 +668,7 @@ impl Driver {
             return;
         }
         let end = snap();
+        close_decoy();
         note_repaint_check(repaint_check());
         let first = self.first.clone().unwrap_or_default();
         let wall = end
@@ -621,14 +680,25 @@ impl Driver {
         let mut total_ticks = 0u64;
         let mut main_ticks = 0u64;
         let mut others = serde_json::Map::new();
-        for (tid, name, ticks) in &end.threads {
-            let before = first
-                .threads
-                .iter()
-                .find(|t| t.0 == *tid)
-                .map_or(0, |t| t.2);
+        let mut wakeups = serde_json::Map::new();
+        let mut total_switches = 0u64;
+        let mut main_switches = 0u64;
+        for (tid, name, ticks, switches) in &end.threads {
+            let earlier = first.threads.iter().find(|t| t.0 == *tid);
+            let before = earlier.map_or(0, |t| t.2);
             let delta = ticks.saturating_sub(before);
             total_ticks += delta;
+            let switched = switches.saturating_sub(earlier.map_or(0, |t| t.3));
+            total_switches += switched;
+            if *tid == u64::from(std::process::id()) {
+                main_switches = switched;
+            }
+            if switched as f64 / wall >= 0.05 {
+                wakeups.insert(
+                    format!("{name}/{tid}"),
+                    serde_json::json!(round(switched as f64 / wall)),
+                );
+            }
             if *tid == u64::from(std::process::id()) {
                 main_ticks = delta;
             } else if delta as f64 / hz / wall * 100.0 >= 0.5 {
@@ -692,6 +762,10 @@ impl Driver {
             "pss_mb": round(end.pss_kb as f64 / 1024.0),
             "rss_per_pane_mb": round(rss_mb / panes),
             "ctx_switches_per_s": round(end.ctx.saturating_sub(first.ctx) as f64 / wall),
+            "wakeups_per_s": round(total_switches as f64 / wall),
+            "main_thread_wakeups_per_s": round(main_switches as f64 / wall),
+            "thread_wakeups_per_s": wakeups,
+            "threads": end.threads.len(),
             "repaint_mismatch_px": Some(REPAINT_MISMATCH.load(Ordering::Relaxed)).filter(|p| *p >= 0),
             "temp_c": read_number("/sys/class/thermal/thermal_zone0/temp").map(|t| round(t / 1000.0)),
             "cpu_mhz": read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
@@ -819,6 +893,46 @@ fn raw_input_probe_thread() {
 #[cfg(not(unix))]
 fn raw_input_probe_thread() {}
 
+thread_local! {
+    /// The window of another process that took the keyboard (`unfocused`).
+    static DECOY: RefCell<Option<std::process::Child>> = const { RefCell::new(None) };
+}
+
+/// Start `--bench-decoy`, a separate process whose window takes the keyboard
+/// focus from the app's, as when the user switches to another application.
+/// A compositor that focuses new windows (labwc does) moves the focus; a bare
+/// X server without a window manager does not, so `unfocused` is meaningful
+/// only under a compositor or window manager.
+pub(crate) fn open_decoy() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Ok(child) = std::process::Command::new(exe)
+        .arg("--bench-decoy")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+    {
+        DECOY.with(|decoy| *decoy.borrow_mut() = Some(child));
+    }
+}
+
+fn close_decoy() {
+    if let Some(mut child) = DECOY.with(|decoy| decoy.borrow_mut().take()) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Entry for `--bench-decoy`: one small window that stays open until killed.
+pub(crate) fn decoy_main() -> i32 {
+    use fltk::prelude::*;
+    let app = fltk::app::App::default();
+    let mut window = fltk::window::Window::new(0, 0, 200, 100, "bench decoy");
+    window.end();
+    window.show();
+    let _ = app.run();
+    0
+}
+
 /// Entry for `--bench-child <kind> <seed>`: write until the PTY closes.
 pub(crate) fn child_main(kind: &str, seed: u64) -> i32 {
     raw_input_probe_thread();
@@ -856,6 +970,21 @@ pub(crate) fn child_main(kind: &str, seed: u64) -> i32 {
             }
             "idle" => loop {
                 std::thread::sleep(Duration::from_secs(3600));
+            },
+            // At rest with a blinking block cursor (DECSCUSR 1).
+            "blink" => {
+                out.write_all(b"$ \x1b[1 q")?;
+                out.flush()?;
+                loop {
+                    std::thread::sleep(Duration::from_secs(3600));
+                }
+            }
+            // One line a second: a log being followed.
+            "trickle" => loop {
+                n += 1;
+                writeln!(out, "{n:08} {}", WORDS[(rng.next() % 16) as usize])?;
+                out.flush()?;
+                std::thread::sleep(Duration::from_secs(1));
             },
             "alt-redraw" => {
                 out.write_all(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l")?;

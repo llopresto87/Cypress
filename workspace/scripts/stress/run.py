@@ -17,13 +17,16 @@ import argparse, json, os, shutil, statistics, subprocess, sys, tempfile, time
 
 HZ = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 ALL = ["flood-ascii", "flood-sgr", "wide-text", "scroll", "alt-redraw", "links",
-       "resize", "many-panes", "idle", "mixed", "stream"]
+       "resize", "many-panes", "idle", "mixed", "stream", "typing", "trickle", "blink",
+       "unfocused", "minimized", "minimized-stream", "inspector"]
 TABLE = [("app_cpu_pct", "cpu%"), ("main_thread_cpu_pct", "ui%"), ("paints_per_s", "paint/s"),
          ("draw_p50_ms", "draw p50"), ("draw_p95_ms", "draw p95"), ("chunks_per_paint", "chunk/paint"),
-         ("bytes_per_s", "B/s"), ("latency_p95_ms", "lat p95"), ("rss_peak_mb", "rss pk MB"),
-         ("rss_per_pane_mb", "MB/pane"), ("ctx_switches_per_s", "ctx/s"),
+         ("bytes_per_s", "B/s"), ("latency_p50_ms", "lat p50"), ("latency_p95_ms", "lat p95"), ("rss_peak_mb", "rss pk MB"),
+         ("rss_per_pane_mb", "MB/pane"), ("wakeups_per_s", "wake/s"),
+         ("main_thread_wakeups_per_s", "ui wake/s"),
          ("minflt_per_s", "flt/s")]
-COMPARE = ["app_cpu_pct", "draw_p95_ms", "latency_p95_ms", "rss_peak_mb", "chunks_per_paint"]
+COMPARE = ["app_cpu_pct", "draw_p95_ms", "latency_p95_ms", "rss_peak_mb", "chunks_per_paint",
+           "wakeups_per_s"]
 
 
 def read(path):

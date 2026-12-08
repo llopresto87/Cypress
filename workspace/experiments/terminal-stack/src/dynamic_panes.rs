@@ -3481,6 +3481,27 @@ fn bench_step(
                 }
             }
         }
+        Step::Unfocus => {
+            // Another application's window takes the keyboard: the
+            // compositor's own focus change, not a synthetic event.
+            crate::bench::open_decoy();
+        }
+        Step::MinimizeAll => {
+            for &id in slots.iter() {
+                send.send(Action::FocusPane(id));
+                send.send(Action::Minimize);
+            }
+        }
+        Step::OpenDocument => {
+            if let Some(stamp) = slots.first().and_then(|&id| focus.gate_reader(id)) {
+                send.send(Action::Reader(
+                    stamp,
+                    None,
+                    None,
+                    reader::Event::Open("ADR-001".into()),
+                ));
+            }
+        }
         Step::Finish => {
             let size = (window.w(), window.h());
             driver.report(size, || repaint_check(panes, window));

@@ -4957,6 +4957,9 @@ fn run_main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(1);
         std::process::exit(bench::child_main(&kind, seed));
     }
+    if first.as_deref() == Some(std::ffi::OsStr::new("--bench-decoy")) {
+        std::process::exit(bench::decoy_main());
+    }
     let bench_requested = first.as_deref() == Some(std::ffi::OsStr::new("--bench"));
     let first = if bench_requested {
         let options = bench::parse(arguments.by_ref()).map_err(io::Error::other)?;
