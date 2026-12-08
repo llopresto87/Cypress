@@ -59,7 +59,11 @@ impl Item {
             (Item::Projects, _) => c"Projects: open a project in a new console",
             (Item::Search, false) => c"Search in active plant (Ctrl+Shift+K)",
             (Item::Search, true) => c"Search in active plant (Cmd+Shift+K)",
-            (Item::Theme, _) => c"Switch between the dark and light interface",
+            (Item::Theme, _) => match theme::Theme::current().next() {
+                theme::Theme::Dark => c"Switch to the Dark interface",
+                theme::Theme::Light => c"Switch to the Light interface",
+                theme::Theme::HighContrast => c"Switch to the High contrast interface",
+            },
             (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback (Ctrl+Shift+S)",
             (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback (Cmd+Shift+S)",
             (Item::LeftSidebar, _) => {
@@ -599,7 +603,7 @@ fn paint(widget: &Widget, state: &State) {
                     draw::set_draw_color(colour(t.accent_fill));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 } else if hovered || pressed {
-                    draw::set_draw_color(colour(if pressed { t.border } else { t.pane_header }));
+                    draw::set_draw_color(colour(if pressed { t.pressed_fill } else { t.hover_fill }));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 }
                 let ink = colour(if active { t.link } else { t.text });
@@ -657,7 +661,7 @@ fn paint(widget: &Widget, state: &State) {
                     draw::set_draw_color(colour(t.accent_border));
                     draw::draw_rounded_rect(rx, ry, rw, rh, 5);
                 } else if hovered || pressed {
-                    draw::set_draw_color(colour(if pressed { t.border } else { t.pane_header }));
+                    draw::set_draw_color(colour(if pressed { t.pressed_fill } else { t.hover_fill }));
                     draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
                 }
                 let icon = match item {

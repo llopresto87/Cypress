@@ -57,7 +57,7 @@ pub(crate) fn colours(t: &Tokens, look: Look) -> Colours {
             ink: t.text_strong,
         },
         Look::Pressed => Colours {
-            fill: t.border,
+            fill: t.pressed_fill,
             line: t.border_input,
             ink: t.text_strong,
         },
@@ -84,7 +84,7 @@ pub(crate) fn primary_colours(t: &Tokens, look: Look) -> Colours {
             ink: t.text_strong,
         },
         Look::Pressed => Colours {
-            fill: t.accent_border,
+            fill: t.accent_press,
             line: t.accent_bright,
             ink: t.text_strong,
         },

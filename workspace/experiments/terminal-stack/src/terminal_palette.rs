@@ -131,6 +131,37 @@ pub(crate) const REFERENCE: TerminalPalette = TerminalPalette {
     ],
 };
 
+/// The terminal under the High contrast interface: pure black, white text, and
+/// bright ANSI colours that each read at 7:1 or better on black (colour 0 is
+/// black itself, by definition). The cursor is cyan, the selection is white on a
+/// saturated blue, and links are the interface's bright green.
+pub(crate) const HIGH_CONTRAST: TerminalPalette = TerminalPalette {
+    foreground: (255, 255, 255),
+    background: (0, 0, 0),
+    cursor: (26, 235, 255),
+    selection_background: (0, 40, 208),
+    selection_text: (255, 255, 255),
+    link: (63, 242, 63),
+    ansi: [
+        (0, 0, 0),
+        (255, 102, 102),
+        (63, 242, 63),
+        (255, 255, 0),
+        (120, 160, 255),
+        (255, 119, 255),
+        (26, 235, 255),
+        (230, 230, 230),
+        (154, 154, 154),
+        (255, 140, 140),
+        (130, 255, 130),
+        (255, 255, 120),
+        (150, 185, 255),
+        (255, 160, 255),
+        (120, 245, 255),
+        (255, 255, 255),
+    ],
+};
+
 /// Which preset the terminal draws with before overrides.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mode {
@@ -185,6 +216,7 @@ impl Mode {
                 // The dark interface's terminal is the reference's own colours.
                 crate::theme::Theme::Dark => &REFERENCE,
                 crate::theme::Theme::Light => &LIGHT,
+                crate::theme::Theme::HighContrast => &HIGH_CONTRAST,
             },
             Self::Dark => &DARK,
             Self::Light => &LIGHT,
@@ -200,6 +232,8 @@ pub(crate) enum Token {
     Background,
     Cursor,
     SelectionBackground,
+    /// The colour of a recognised reference in terminal output.
+    Link,
     /// ANSI colour 0 to 15.
     Ansi(u8),
 }
@@ -211,6 +245,7 @@ pub(crate) struct Overrides {
     pub(crate) background: Option<Rgb>,
     pub(crate) cursor: Option<Rgb>,
     pub(crate) selection_background: Option<Rgb>,
+    pub(crate) link: Option<Rgb>,
     pub(crate) ansi: [Option<Rgb>; 16],
 }
 
@@ -220,6 +255,7 @@ impl Overrides {
         background: None,
         cursor: None,
         selection_background: None,
+        link: None,
         ansi: [None; 16],
     };
 
@@ -233,6 +269,7 @@ impl Overrides {
             Token::Background => self.background,
             Token::Cursor => self.cursor,
             Token::SelectionBackground => self.selection_background,
+            Token::Link => self.link,
             Token::Ansi(index) => self.ansi.get(usize::from(index)).copied().flatten(),
         }
     }
@@ -244,6 +281,7 @@ impl Overrides {
             Token::Background => self.background = value,
             Token::Cursor => self.cursor = value,
             Token::SelectionBackground => self.selection_background = value,
+            Token::Link => self.link = value,
             Token::Ansi(index) => {
                 if let Some(slot) = self.ansi.get_mut(usize::from(index)) {
                     *slot = value;
@@ -349,9 +387,12 @@ pub(crate) fn resolve(
             ],
         );
     }
-    // A link is a reference on the terminal background: keep the preset's
-    // colour while it reads, otherwise use whatever reads best.
-    if contrast(palette.link, palette.background) < 4.5 {
+    // A link is a reference on the terminal background: a colour the user chose
+    // stands as it is; a preset's keeps while it reads, otherwise use whatever
+    // reads best.
+    if let Some(value) = overrides.link {
+        palette.link = value;
+    } else if contrast(palette.link, palette.background) < 4.5 {
         palette.link = most_legible(
             palette.background,
             &[
@@ -367,18 +408,16 @@ pub(crate) fn resolve(
 }
 
 /// A problem found while checking a proposed override.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Finding {
-    /// Accepted, but weaker than the recommended contrast.
-    Warning(&'static str),
-    /// Not accepted: the terminal would be unreadable.
+    /// Applied, with an advisory about how it reads.
+    Warning(String),
+    /// Not accepted: only an ANSI index outside 0 to 15, which no control sends.
     Rejected(&'static str),
 }
 
-/// Check what `value` would do to `token`. Rejected when default text would
-/// fall below 3:1 against the background; warned when text falls below 4.5:1,
-/// when the cursor or a coloured ANSI entry falls below 3:1 on the background,
-/// or when selected text falls below 4.5:1 on the selection.
+/// Check what `value` would do to `token`. Every colour is accepted: the
+/// findings are advisories ("Low contrast 2.1:1 (applied)") and never block.
 pub(crate) fn check_override(
     mode: Mode,
     interface: crate::theme::Theme,
@@ -393,33 +432,29 @@ pub(crate) fn check_override(
     proposed.set(token, Some(value));
     let palette = resolve(mode, interface, &proposed);
     let mut findings = Vec::new();
+    let low = |what: &str, ratio: f64| Finding::Warning(format!("Low contrast {ratio:.1}:1 for {what} (applied)"));
     let text = contrast(palette.foreground, palette.background);
-    if text < 3.0 {
-        findings.push(Finding::Rejected(
-            "Text and background would be below 3:1 contrast",
-        ));
-        return findings;
-    }
     if text < 4.5 {
-        findings.push(Finding::Warning(
-            "Text and background are below 4.5:1 contrast",
-        ));
+        findings.push(low("text on the background", text));
     }
-    if contrast(palette.cursor, palette.background) < 3.0 {
-        findings.push(Finding::Warning(
-            "The cursor is hard to see on the background",
-        ));
+    let cursor = contrast(palette.cursor, palette.background);
+    if cursor < 3.0 {
+        findings.push(low("the cursor", cursor));
     }
-    if contrast(palette.selection_text, palette.selection_background) < 4.5 {
-        findings.push(Finding::Warning("Selected text is below 4.5:1 contrast"));
+    let selected = contrast(palette.selection_text, palette.selection_background);
+    if selected < 4.5 {
+        findings.push(low("selected text", selected));
+    }
+    let link = contrast(palette.link, palette.background);
+    if token == Token::Link && link < 4.5 {
+        findings.push(low("links", link));
     }
     if let Token::Ansi(index) = token {
         // Entry 0 and 8 are the dark end and may sit close to the background.
         let floor = if matches!(index, 0 | 8) { 1.5 } else { 3.0 };
-        if contrast(palette.ansi[usize::from(index)], palette.background) < floor {
-            findings.push(Finding::Warning(
-                "This colour is hard to see on the terminal background",
-            ));
+        let ratio = contrast(palette.ansi[usize::from(index)], palette.background);
+        if ratio < floor {
+            findings.push(low("this colour on the background", ratio));
         }
     }
     findings
@@ -521,34 +556,17 @@ pub(crate) fn set_override(token: Token, value: Option<Rgb>) -> Result<Vec<Findi
         .iter()
         .find(|finding| matches!(finding, Finding::Rejected(_)))
     {
-        return Err(*rejected);
+        return Err(rejected.clone());
     }
     with_state(|state| state.overrides.set(token, value));
     apply_slots();
     Ok(findings)
 }
 
-/// `overrides` when default text stays at 3:1 or better against the background
-/// under `mode`, otherwise none. Pure, so the rule is tested.
-pub(crate) fn readable_overrides(
-    mode: Mode,
-    interface: crate::theme::Theme,
-    overrides: Overrides,
-) -> Overrides {
-    let palette = resolve(mode, interface, &overrides);
-    if contrast(palette.foreground, palette.background) >= 3.0 {
-        overrides
-    } else {
-        Overrides::NONE
-    }
-}
-
-/// Restore a saved mode and overrides (startup). Overrides that would leave
-/// default text unreadable (below 3:1) are dropped as a whole, so a bad file can
-/// never make the terminal unusable.
+/// Restore a saved mode and overrides (startup, and after a theme change). Every
+/// saved colour is kept as chosen: nothing is dropped for being unreadable.
 pub(crate) fn restore(mode: Option<Mode>, overrides: Overrides) {
     let mode = mode.unwrap_or(Mode::MatchInterface);
-    let overrides = readable_overrides(mode, crate::theme::Theme::current(), overrides);
     with_state(|state| {
         state.mode = mode;
         state.overrides = overrides;
@@ -633,7 +651,11 @@ mod tests {
         let none = Overrides::NONE;
         assert_eq!(resolve(Mode::MatchInterface, Theme::Dark, &none), REFERENCE);
         assert_eq!(resolve(Mode::MatchInterface, Theme::Light, &none), LIGHT);
-        for interface in [Theme::Dark, Theme::Light] {
+        assert_eq!(
+            resolve(Mode::MatchInterface, Theme::HighContrast, &none),
+            HIGH_CONTRAST
+        );
+        for interface in Theme::ALL {
             assert_eq!(resolve(Mode::Dark, interface, &none), DARK);
             assert_eq!(resolve(Mode::Light, interface, &none), LIGHT);
             assert_eq!(resolve(Mode::Reference, interface, &none), REFERENCE);
@@ -731,27 +753,22 @@ mod tests {
     }
 
     #[test]
-    fn checking_an_override_rejects_unreadable_text_and_warns_on_weak_contrast() {
+    fn checking_an_override_never_refuses_and_only_advises() {
         let none = Overrides::NONE;
         let check = |token, value| check_override(Mode::Dark, Theme::Dark, &none, token, value);
-        // Text and background nearly equal: rejected.
-        assert!(matches!(
-            check(Token::Background, DARK.foreground).as_slice(),
-            [Finding::Rejected(_)]
-        ));
+        // Text and background nearly equal: applied, with a quiet advisory.
+        let findings = check(Token::Background, DARK.foreground);
+        assert!(
+            matches!(findings.as_slice(), [Finding::Warning(text), ..]
+                if text.starts_with("Low contrast 1.0:1") && text.ends_with("(applied)")),
+            "{findings:?}"
+        );
+        assert!(set_override_for_test(Token::Background, DARK.foreground));
+        // Only an index no control sends is refused.
         assert!(matches!(
             check(Token::Ansi(16), (1, 2, 3)).as_slice(),
             [Finding::Rejected(_)]
         ));
-        // A moderate background: accepted with a text warning.
-        let findings = check(Token::Background, (120, 130, 125));
-        assert!(
-            findings
-                .iter()
-                .all(|finding| !matches!(finding, Finding::Rejected(_))),
-            "{findings:?}"
-        );
-        assert!(!findings.is_empty());
         // A normal edit: accepted without findings.
         assert_eq!(check(Token::Ansi(2), (100, 200, 120)), Vec::new());
         // A cursor lost against the background warns, never rejects.
@@ -759,20 +776,68 @@ mod tests {
             check(Token::Cursor, DARK.background).as_slice(),
             [Finding::Warning(_), ..]
         ));
+        // A link chosen by the user is used as chosen, even when it is unreadable.
+        let mut chosen = Overrides::NONE;
+        chosen.set(Token::Link, Some(DARK.background));
+        assert_eq!(resolve(Mode::Dark, Theme::Dark, &chosen).link, DARK.background);
+        // ... while a preset's own link is still brought to a readable colour.
+        let mut light_bg = Overrides::NONE;
+        light_bg.set(Token::Background, Some((250, 250, 250)));
+        assert_ne!(resolve(Mode::Dark, Theme::Dark, &light_bg).link, DARK.link);
+    }
+
+    fn set_override_for_test(token: Token, value: Rgb) -> bool {
+        with_test_state(Mode::Dark, Overrides::NONE, || {
+            check_override(mode(), Theme::Dark, &overrides(), token, value)
+                .iter()
+                .all(|finding| matches!(finding, Finding::Warning(_)))
+        })
+    }
+
+    #[test]
+    fn high_contrast_terminal_colours_all_read_at_seven_to_one_on_black() {
+        assert_eq!(HIGH_CONTRAST.background, (0, 0, 0));
+        assert_eq!(HIGH_CONTRAST.foreground, (255, 255, 255));
+        assert_eq!(HIGH_CONTRAST.link, crate::theme::HIGH_CONTRAST_TOKENS.link);
+        let on_black = |colour| contrast(colour, HIGH_CONTRAST.background);
+        assert!(on_black(HIGH_CONTRAST.foreground) >= 21.0 - 0.01);
+        assert!(on_black(HIGH_CONTRAST.cursor) >= 7.0);
+        assert!(on_black(HIGH_CONTRAST.link) >= 7.0);
+        // Colour 0 is black itself; every other ANSI colour reads.
+        for (index, colour) in HIGH_CONTRAST.ansi.iter().enumerate().skip(1) {
+            assert!(on_black(*colour) >= 7.0, "ansi {index}: {:.2}", on_black(*colour));
+        }
+        assert!(
+            contrast(HIGH_CONTRAST.selection_text, HIGH_CONTRAST.selection_background) >= 7.0
+        );
+        // The explicit modes stay what they were under this theme.
+        let none = Overrides::NONE;
+        assert_eq!(resolve(Mode::Dark, Theme::HighContrast, &none), DARK);
+        assert_eq!(resolve(Mode::Light, Theme::HighContrast, &none), LIGHT);
+        assert_eq!(resolve(Mode::Reference, Theme::HighContrast, &none), REFERENCE);
+    }
+
+    #[test]
+    fn unreadable_saved_colours_resolve_as_chosen() {
+        // The old "unreadable overrides are dropped" rule is gone: the way back is
+        // the Reset buttons and CYPRESS_WORKSPACE_RESET_COLORS=1. (Pure: `restore`
+        // itself only stores what it is given, and is not run here because the
+        // state it writes is process-wide.)
+        let mut unreadable = Overrides::NONE;
+        unreadable.set(Token::Background, Some(DARK.foreground));
+        let palette = resolve(Mode::Dark, Theme::Dark, &unreadable);
+        assert_eq!(palette.background, DARK.foreground);
+        assert_eq!(palette.foreground, DARK.foreground);
     }
 
     /// Every interface theme against every terminal palette: the terminal and
     /// its chrome stay readable in all combinations.
     #[test]
     fn every_interface_and_terminal_pairing_stays_readable() {
-        for interface in [Theme::Dark, Theme::Light] {
+        for interface in Theme::ALL {
             for mode in Mode::ALL {
                 let palette = resolve(mode, interface, &Overrides::NONE);
                 let name = format!("{interface:?} interface, {} terminal", mode.name());
-                let chrome = match interface {
-                    Theme::Dark => &crate::theme::DARK,
-                    Theme::Light => &crate::theme::LIGHT,
-                };
                 assert!(
                     contrast(palette.foreground, palette.background) >= 4.5,
                     "{name}: default text"
@@ -799,7 +864,6 @@ mod tests {
                     ) >= 3.0,
                     "{name}: focus ring"
                 );
-                let _ = chrome;
                 // Block-cursor text is chosen by the renderer from the cursor,
                 // the cell text and its background: it must stay legible.
                 let text = crate::render::block_cursor_text_rgb(
@@ -853,33 +917,5 @@ mod tests {
         assert_eq!(mode(), before);
     }
 
-    #[test]
-    fn saved_overrides_that_would_make_text_unreadable_are_dropped_as_a_whole() {
-        use crate::theme::Theme;
-        let mut unreadable = Overrides::NONE;
-        // Background the same colour as the Dark preset's text.
-        unreadable.set(Token::Background, Some(DARK.foreground));
-        unreadable.set(Token::Cursor, Some((1, 2, 3)));
-        assert_eq!(
-            readable_overrides(Mode::Dark, Theme::Dark, unreadable),
-            Overrides::NONE
-        );
-        let mut fine = Overrides::NONE;
-        fine.set(Token::Cursor, Some((1, 2, 3)));
-        fine.set(Token::Ansi(2), Some((9, 9, 9)));
-        assert_eq!(readable_overrides(Mode::Dark, Theme::Dark, fine), fine);
-        // The same overrides are judged against the chosen mode, not the
-        // interface: a background tuned for Light is unreadable under Dark text.
-        let mut light_background = Overrides::NONE;
-        light_background.set(Token::Background, Some((250, 250, 250)));
-        assert_eq!(
-            readable_overrides(Mode::Light, Theme::Dark, light_background),
-            light_background
-        );
-        assert_eq!(
-            readable_overrides(Mode::Dark, Theme::Light, light_background),
-            Overrides::NONE
-        );
-    }
 
 }

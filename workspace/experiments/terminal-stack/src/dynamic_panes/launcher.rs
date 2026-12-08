@@ -945,11 +945,11 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         let hovered = state.hover == Some(Hit::Placement(placement));
         let pressed = hovered && state.pressed == Some(Hit::Placement(placement));
         let (fill, line, ink) = if pressed {
-            (t.accent_border, Some(t.accent_border), t.link)
+            (t.accent_press, Some(t.accent_border), t.link)
         } else if selected {
             (t.accent_fill, Some(t.accent_border), t.link)
         } else if hovered {
-            (t.row_selected, Some(t.border), t.text)
+            (t.highlight_fill, Some(t.border), t.text)
         } else {
             (t.input, Some(t.border), t.muted)
         };
@@ -1091,11 +1091,11 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         oy,
         8,
         if footer_hover && state.pressed == Some(Hit::Footer) {
-            t.accent_border
+            t.accent_press
         } else if footer_hover {
-            t.accent_fill
+            t.accent_hover
         } else {
-            t.row_selected
+            t.highlight_fill
         },
         Some(t.accent_border),
     );
@@ -1170,11 +1170,11 @@ fn paint_row(
     );
     if selected {
         // Selection is a fill and an accent bar, not colour alone.
-        fill_round(body, ox, oy, 8, t.row_selected, None);
+        fill_round(body, ox, oy, 8, t.highlight_fill, None);
         draw::set_draw_color(colour(t.accent_bright));
         draw::draw_rounded_rectf(ox + body.x, oy + body.y + 10, 3, body.h - 20, 1);
     } else if hovered_row {
-        fill_round(body, ox, oy, 8, t.pane_header, None);
+        fill_round(body, ox, oy, 8, t.hover_fill, None);
     }
     draw::set_draw_color(colour(t.border));
     draw::draw_line(
@@ -1277,7 +1277,7 @@ fn paint_row(
         ox,
         oy,
         6,
-        if chip_hover { t.row_selected } else { t.input },
+        if chip_hover { t.highlight_fill } else { t.input },
         Some(if chip_hover {
             t.accent_border
         } else {
@@ -1323,9 +1323,9 @@ fn paint_row(
         if !enabled {
             t.input
         } else if open_hover && pressed == Some(Hit::Open(index)) {
-            t.border
+            t.pressed_fill
         } else if open_hover {
-            t.accent_border
+            t.accent_press
         } else {
             t.accent_fill
         },

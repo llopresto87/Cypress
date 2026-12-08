@@ -459,7 +459,7 @@ fn paint(widget: &Widget, state: &State) {
         // Both are plain icon buttons; the × is always outlined so that the way
         // to dismiss the inspector is visible without hovering.
         if hovered || pressed {
-            draw::set_draw_color(colour(t.pane_header));
+            draw::set_draw_color(colour(t.hover_fill));
             draw::draw_rounded_rectf(rx, ry, rect.w, rect.h, 5);
             draw::set_draw_color(colour(if hovered { t.border_input } else { t.border }));
             draw::draw_rounded_rect(rx, ry, rect.w, rect.h, 5);
@@ -587,7 +587,7 @@ fn paint(widget: &Widget, state: &State) {
             );
             let hovered = state.hover == Some(Hit::CloseDocument);
             if hovered || state.pressed == Some(Hit::CloseDocument) {
-                draw::set_draw_color(colour(t.pane_header));
+                draw::set_draw_color(colour(t.hover_fill));
                 draw::draw_rounded_rectf(
                     x0 + close.x + 2,
                     y0 + close.y + 4,

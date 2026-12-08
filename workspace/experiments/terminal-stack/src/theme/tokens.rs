@@ -58,6 +58,21 @@ pub(crate) struct Tokens {
     pub(crate) accent_border: Rgb,
     pub(crate) pane_header_active: Rgb,
     pub(crate) row_selected: Rgb,
+    /// Fill of a hovered control or row (the existing hover mechanism).
+    pub(crate) hover_fill: Rgb,
+    /// Fill of a pressed control (the existing pressed mechanism).
+    pub(crate) pressed_fill: Rgb,
+    /// A quiet highlight: where a control or row is hovered or marked without
+    /// being the selection (the tinted row fill in Dark and Light).
+    pub(crate) highlight_fill: Rgb,
+    /// Hover over a control that already sits on the accent fill.
+    pub(crate) accent_hover: Rgb,
+    /// Pressed state of an accent control.
+    pub(crate) accent_press: Rgb,
+    /// The ink for text and icons on `row_selected` when the preset's usual ink
+    /// would not read on it (High contrast: a solid cyan fill takes black).
+    /// `None` keeps whatever ink the surface normally uses.
+    pub(crate) selected_ink: Option<Rgb>,
     // Status colours (fixed).
     pub(crate) warning: Rgb,
     pub(crate) info: Rgb,
@@ -90,6 +105,12 @@ pub(crate) const DARK_TOKENS: Tokens = Tokens {
     accent_border: (0x42, 0x60, 0x4f),
     pane_header_active: (0x2a, 0x42, 0x37),
     row_selected: (0x26, 0x38, 0x31),
+    hover_fill: (0x20, 0x2d, 0x32),
+    pressed_fill: (0x2d, 0x3b, 0x40),
+    highlight_fill: (0x26, 0x38, 0x31),
+    accent_hover: (0x2a, 0x40, 0x36),
+    accent_press: (0x42, 0x60, 0x4f),
+    selected_ink: None,
     warning: (0xdb, 0xb5, 0x84),
     info: (0x90, 0xbd, 0xcf),
     danger: (0xec, 0x94, 0x90),
@@ -121,9 +142,57 @@ pub(crate) const LIGHT_TOKENS: Tokens = Tokens {
     accent_border: (0x8d, 0xba, 0x9f),
     pane_header_active: (0xcf, 0xe4, 0xd8),
     row_selected: (0xd9, 0xea, 0xdf),
+    hover_fill: (0xdd, 0xe6, 0xe5),
+    pressed_fill: (0xb7, 0xc7, 0xc4),
+    highlight_fill: (0xd9, 0xea, 0xdf),
+    accent_hover: (0xcd, 0xe5, 0xd6),
+    accent_press: (0x8d, 0xba, 0x9f),
+    selected_ink: None,
     warning: (0x7a, 0x4f, 0x0e),
     info: (0x1f, 0x5a, 0x78),
     danger: (0x95, 0x28, 0x2f),
+};
+
+
+/// High contrast: absolute black surfaces, white text and lines at full
+/// strength, a bright cyan accent (the selected row's fill, which takes black
+/// ink) and bright green for links. Every colour that carries text reaches
+/// WCAG AAA (7:1) on black. Hover and pressed keep the existing fills, as dark
+/// greys that stay clear of the surfaces.
+pub(crate) const HIGH_CONTRAST_TOKENS: Tokens = Tokens {
+    window: (0, 0, 0),
+    header: (0, 0, 0),
+    sidebar: (0, 0, 0),
+    pane_header: (0, 0, 0),
+    status_bar: (0, 0, 0),
+    input: (0, 0, 0),
+    popover: (0, 0, 0),
+    popover_shadow: (0, 0, 0),
+    terminal_surface: (0, 0, 0),
+    icon_tile: (0, 0, 0),
+    border: (0xff, 0xff, 0xff),
+    border_input: (0xff, 0xff, 0xff),
+    popover_border: (0xff, 0xff, 0xff),
+    scrollbar: (0xff, 0xff, 0xff),
+    text_strong: (0xff, 0xff, 0xff),
+    text: (0xff, 0xff, 0xff),
+    muted: (0xc8, 0xc8, 0xc8),
+    faint: (0x9a, 0x9a, 0x9a),
+    accent_bright: (0x1a, 0xeb, 0xff),
+    link: (0x3f, 0xf2, 0x3f),
+    accent_fill: (0, 0, 0),
+    accent_border: (0x1a, 0xeb, 0xff),
+    pane_header_active: (0x1a, 0x1a, 0x1a),
+    row_selected: (0x1a, 0xeb, 0xff),
+    hover_fill: (0x1a, 0x1a, 0x1a),
+    pressed_fill: (0x2e, 0x2e, 0x2e),
+    highlight_fill: (0x1a, 0x1a, 0x1a),
+    accent_hover: (0x1a, 0x1a, 0x1a),
+    accent_press: (0x2e, 0x2e, 0x2e),
+    selected_ink: Some((0, 0, 0)),
+    warning: (0xff, 0xff, 0x00),
+    info: (0x7f, 0xd4, 0xff),
+    danger: (0xff, 0x80, 0x80),
 };
 
 impl Theme {
@@ -132,6 +201,7 @@ impl Theme {
         match self {
             Self::Dark => &DARK_TOKENS,
             Self::Light => &LIGHT_TOKENS,
+            Self::HighContrast => &HIGH_CONTRAST_TOKENS,
         }
     }
 }
@@ -155,12 +225,15 @@ pub(crate) fn format_hex((red, green, blue): Rgb) -> String {
 
 // ------------------------------------------------------------------ overrides
 
-/// The three user-editable colours. `None` keeps the preset's value.
+/// The four user-editable colours. `None` keeps the preset's value. Any colour
+/// is accepted for any role; contrast is advisory only (`check_overrides`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UiOverrides {
     pub(crate) surface: Option<Rgb>,
     pub(crate) text: Option<Rgb>,
     pub(crate) accent: Option<Rgb>,
+    /// The link and identifier colour.
+    pub(crate) link: Option<Rgb>,
 }
 
 impl UiOverrides {
@@ -239,6 +312,9 @@ impl Tokens {
         if overrides.is_default() {
             return preset;
         }
+        if theme == Theme::HighContrast {
+            return Self::resolve_high_contrast(overrides);
+        }
         let surface = overrides.surface.unwrap_or(preset.window);
         let text = overrides.text.unwrap_or(preset.text);
         let accent = overrides.accent.unwrap_or(preset.accent_bright);
@@ -257,6 +333,8 @@ impl Tokens {
         out.border_input = step(preset.border_input);
         out.popover_border = step(preset.popover_border);
         out.scrollbar = step(preset.scrollbar);
+        out.hover_fill = step(preset.hover_fill);
+        out.pressed_fill = step(preset.pressed_fill);
         // Text group: muted and faint keep their place between surface and text.
         out.text = text;
         out.text_strong = offset(preset.text_strong, preset.text, text);
@@ -311,7 +389,75 @@ impl Tokens {
             preset.accent_bright,
             preset.row_selected,
         );
+        // The link colour is its own role: a chosen one replaces the derived one.
+        if let Some(link) = overrides.link {
+            out.link = link;
+        }
+        // These three are the tinted fills under other names, so they follow them.
+        out.highlight_fill = out.row_selected;
+        out.accent_hover = out.accent_fill;
+        out.accent_press = out.accent_border;
         out
+    }
+
+    /// High contrast with colour edits. The surfaces stay one flat colour (the
+    /// chosen one, black by default), the lines follow the text colour, and the
+    /// accent is the selected row's solid fill with whichever of black and white
+    /// reads on it. Any colour is accepted; `check_overrides` only advises.
+    fn resolve_high_contrast(overrides: UiOverrides) -> Tokens {
+        let mut out = HIGH_CONTRAST_TOKENS;
+        if let Some(surface) = overrides.surface {
+            for slot in [
+                &mut out.window,
+                &mut out.header,
+                &mut out.sidebar,
+                &mut out.pane_header,
+                &mut out.status_bar,
+                &mut out.input,
+                &mut out.popover,
+                &mut out.popover_shadow,
+                &mut out.terminal_surface,
+                &mut out.icon_tile,
+                &mut out.accent_fill,
+            ] {
+                *slot = surface;
+            }
+        }
+        if let Some(text) = overrides.text {
+            for slot in [
+                &mut out.text,
+                &mut out.text_strong,
+                &mut out.muted,
+                &mut out.border,
+                &mut out.border_input,
+                &mut out.popover_border,
+                &mut out.scrollbar,
+            ] {
+                *slot = text;
+            }
+        }
+        if let Some(accent) = overrides.accent {
+            out.accent_bright = accent;
+            out.accent_border = accent;
+            out.row_selected = accent;
+            out.selected_ink = Some(
+                if contrast_ratio((0, 0, 0), accent) >= contrast_ratio((255, 255, 255), accent) {
+                    (0, 0, 0)
+                } else {
+                    (255, 255, 255)
+                },
+            );
+        }
+        if let Some(link) = overrides.link {
+            out.link = link;
+        }
+        out
+    }
+
+    /// The ink for text drawn on `row_selected`: the preset's own ink where it
+    /// reads there (`normal`), the theme's chosen ink otherwise.
+    pub(crate) fn on_selected(&self, normal: Rgb) -> Rgb {
+        self.selected_ink.unwrap_or(normal)
     }
 
     /// Every surface a label can sit on, for contrast checks.
@@ -352,53 +498,42 @@ pub(crate) fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Text below this against any surface is refused outright.
-pub(crate) const REJECT_BELOW: f64 = 3.0;
-/// Text below this is accepted with a warning.
+/// Text below this against its worst surface is flagged (never refused).
 pub(crate) const WARN_BELOW: f64 = 4.5;
-/// Non-text accent marks (focus ring, active bar) below this draw a warning.
+/// Non-text accent marks (focus ring, active bar) below this are flagged.
 pub(crate) const ACCENT_WARN_BELOW: f64 = 3.0;
 
+/// An advisory about a chosen colour. Every colour is applied; these only say
+/// how it reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Warning {
-    /// Text against its worst surface is between 3:1 and 4.5:1.
+    /// Text against its worst surface is below 4.5:1.
     TextBelowRecommended(f64),
     /// The accent is below 3:1 against the window, so marks drawn in it fade.
     AccentOnWindow(f64),
-    /// Links in the accent family are below 4.5:1 against the sidebar.
+    /// Links are below 4.5:1 against the sidebar.
     LinkOnSidebar(f64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Rejection {
-    /// Text against its worst surface is below 3:1.
-    TextOnSurface(f64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OverrideReport {
-    pub(crate) rejected: Option<Rejection>,
     pub(crate) warnings: Vec<Warning>,
 }
 
-/// Judges overrides against the contrast rules without applying them.
+/// Judges overrides against the contrast rules without applying or refusing them.
 pub(crate) fn check_overrides(theme: Theme, overrides: UiOverrides) -> OverrideReport {
     let tokens = Tokens::resolve(theme, overrides);
     let worst = |text: Rgb| {
         tokens
             .surfaces()
             .into_iter()
+            // The selected fill carries its own ink, judged separately below.
+            .filter(|surface| *surface != tokens.row_selected || tokens.selected_ink.is_none())
             .map(|surface| contrast_ratio(text, surface))
             .fold(f64::INFINITY, f64::min)
     };
     let mut warnings = Vec::new();
     let text_worst = worst(tokens.text);
-    if text_worst < REJECT_BELOW {
-        return OverrideReport {
-            rejected: Some(Rejection::TextOnSurface(text_worst)),
-            warnings,
-        };
-    }
     if text_worst < WARN_BELOW {
         warnings.push(Warning::TextBelowRecommended(text_worst));
     }
@@ -410,20 +545,24 @@ pub(crate) fn check_overrides(theme: Theme, overrides: UiOverrides) -> OverrideR
     if link < WARN_BELOW {
         warnings.push(Warning::LinkOnSidebar(link));
     }
-    OverrideReport {
-        rejected: None,
-        warnings,
-    }
+    OverrideReport { warnings }
 }
 
-/// The overrides that may actually be applied: all three, or none when the
-/// combination is rejected (so a bad saved value can never make text unreadable).
-pub(crate) fn effective_overrides(theme: Theme, overrides: UiOverrides) -> UiOverrides {
-    if check_overrides(theme, overrides).rejected.is_some() {
-        UiOverrides::default()
-    } else {
-        overrides
-    }
+/// The overrides that may be applied: all of them. Nothing is refused (the owner
+/// chose to leave colours unlimited); the environment switch
+/// `CYPRESS_WORKSPACE_RESET_COLORS=1` is the way back from an unreadable choice.
+pub(crate) fn effective_overrides(_theme: Theme, overrides: UiOverrides) -> UiOverrides {
+    overrides
+}
+
+/// Whether the environment asks the app to ignore and clear saved colours.
+pub(crate) fn reset_colours_requested() -> bool {
+    reset_requested(std::env::var_os("CYPRESS_WORKSPACE_RESET_COLORS").as_deref())
+}
+
+/// The switch is exactly `1`: anything else (unset, empty, `0`, `true`) is off.
+pub(crate) fn reset_requested(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
 }
 
 // ---------------------------------------------------------------- live tokens
@@ -432,6 +571,7 @@ static OVERRIDES: Mutex<UiOverrides> = Mutex::new(UiOverrides {
     surface: None,
     text: None,
     accent: None,
+    link: None,
 });
 static CACHE: Mutex<Option<(Theme, UiOverrides, Tokens)>> = Mutex::new(None);
 
@@ -542,6 +682,7 @@ mod tests {
                     surface: Some(preset.window),
                     text: Some(preset.text),
                     accent: Some(preset.accent_bright),
+                    link: Some(preset.link),
                 },
             ];
             for overrides in each {
@@ -665,8 +806,33 @@ mod tests {
     }
 
     #[test]
-    fn text_that_cannot_be_read_is_rejected() {
-        // Near-surface text.
+    fn unreadable_colours_are_applied_and_only_advised() {
+        // Near-surface text, a surface that swallows the preset text, a dim accent:
+        // every one resolves as chosen; the report carries advisories.
+        for theme in Theme::ALL {
+            let window = theme.preset_tokens().window;
+            let cases = [
+                // Text the colour of the surface.
+                UiOverrides {
+                    text: Some(window),
+                    ..UiOverrides::default()
+                },
+                // A dim accent and a link the colour of the sidebar.
+                UiOverrides {
+                    accent: Some(window),
+                    ..UiOverrides::default()
+                },
+                UiOverrides {
+                    link: Some(window),
+                    ..UiOverrides::default()
+                },
+            ];
+            for overrides in cases {
+                let report = check_overrides(theme, overrides);
+                assert!(!report.warnings.is_empty(), "{theme:?} {overrides:?}");
+                assert_eq!(effective_overrides(theme, overrides), overrides);
+            }
+        }
         let report = check_overrides(
             Theme::Dark,
             UiOverrides {
@@ -674,72 +840,241 @@ mod tests {
                 ..UiOverrides::default()
             },
         );
-        assert!(matches!(report.rejected, Some(Rejection::TextOnSurface(r)) if r < 3.0));
-        // A surface that swallows the preset text is rejected too.
-        let report = check_overrides(
-            Theme::Dark,
-            UiOverrides {
-                surface: Some((0xd0, 0xd8, 0xd8)),
-                ..UiOverrides::default()
-            },
-        );
-        assert!(report.rejected.is_some());
-        // And a rejected set is never applied.
-        assert_eq!(
-            effective_overrides(
-                Theme::Dark,
+        assert!(matches!(report.warnings[0], Warning::TextBelowRecommended(r) if r < 3.0));
+        // Black text on black is accepted in every theme.
+        for theme in Theme::ALL {
+            let resolved = Tokens::resolve(
+                theme,
                 UiOverrides {
-                    text: Some((0x20, 0x28, 0x2c)),
+                    surface: Some((0, 0, 0)),
+                    text: Some((0, 0, 0)),
                     ..UiOverrides::default()
-                }
-            ),
-            UiOverrides::default()
-        );
+                },
+            );
+            assert_eq!(resolved.text, (0, 0, 0), "{theme:?}");
+            assert_eq!(resolved.window, (0, 0, 0), "{theme:?}");
+        }
     }
 
     #[test]
-    fn middling_contrast_is_accepted_with_a_warning() {
-        // About 3.5:1 against the dark surfaces.
+    fn middling_contrast_is_advised_and_good_overrides_and_presets_are_quiet() {
         let overrides = UiOverrides {
             text: Some((0x7c, 0x8a, 0x8e)),
             ..UiOverrides::default()
         };
         let report = check_overrides(Theme::Dark, overrides);
-        assert_eq!(report.rejected, None);
         assert!(report
             .warnings
             .iter()
             .any(|warning| matches!(warning, Warning::TextBelowRecommended(_))));
         assert_eq!(effective_overrides(Theme::Dark, overrides), overrides);
-    }
-
-    #[test]
-    fn presets_and_a_good_override_produce_no_warnings() {
-        for theme in [Theme::Dark, Theme::Light] {
+        for theme in Theme::ALL {
             let report = check_overrides(theme, UiOverrides::default());
-            assert_eq!(report.rejected, None);
-            assert!(
-                report.warnings.is_empty(),
-                "{theme:?}: {:?}",
-                report.warnings
-            );
+            assert!(report.warnings.is_empty(), "{theme:?}: {:?}", report.warnings);
         }
     }
 
     #[test]
-    fn a_dim_accent_warns_and_an_invisible_one_still_resolves() {
-        let report = check_overrides(
-            Theme::Dark,
+    fn a_link_override_sets_the_link_colour_alone() {
+        let green = (0x3f, 0xf2, 0x3f);
+        for theme in Theme::ALL {
+            let preset = *theme.preset_tokens();
+            let tokens = Tokens::resolve(
+                theme,
+                UiOverrides {
+                    link: Some(green),
+                    ..UiOverrides::default()
+                },
+            );
+            assert_eq!(tokens.link, green, "{theme:?}");
+            assert_eq!(tokens.accent_bright, preset.accent_bright, "{theme:?}");
+            assert_eq!(tokens.window, preset.window, "{theme:?}");
+            assert_eq!(tokens.text, preset.text, "{theme:?}");
+        }
+    }
+
+    /// Every token pair the app draws, as (name, ink, surface).
+    fn pairs(tokens: &Tokens) -> Vec<(&'static str, Rgb, Rgb)> {
+        let mut out = Vec::new();
+        for surface in [
+            tokens.window,
+            tokens.header,
+            tokens.sidebar,
+            tokens.pane_header,
+            tokens.pane_header_active,
+            tokens.status_bar,
+            tokens.input,
+            tokens.popover,
+            tokens.accent_fill,
+            tokens.terminal_surface,
+            tokens.icon_tile,
+            tokens.hover_fill,
+            tokens.accent_hover,
+            tokens.highlight_fill,
+        ] {
+            for (name, ink) in [
+                ("text_strong", tokens.text_strong),
+                ("text", tokens.text),
+                ("muted", tokens.muted),
+                ("link", tokens.link),
+                ("accent_bright", tokens.accent_bright),
+                ("warning", tokens.warning),
+                ("info", tokens.info),
+                ("danger", tokens.danger),
+            ] {
+                out.push((name, ink, surface));
+            }
+        }
+        // The pressed fills carry body text and links (a danger glyph is never
+        // drawn pressed).
+        for surface in [tokens.pressed_fill, tokens.accent_press] {
+            for (name, ink) in [
+                ("text_strong", tokens.text_strong),
+                ("text", tokens.text),
+                ("muted", tokens.muted),
+                ("link", tokens.link),
+            ] {
+                out.push((name, ink, surface));
+            }
+        }
+        // The selected row carries its own ink.
+        let selected_ink = tokens.selected_ink.expect("a solid selected fill has an ink");
+        out.push(("selected ink", selected_ink, tokens.row_selected));
+        out
+    }
+
+    #[test]
+    fn high_contrast_surfaces_are_exactly_black_and_lines_exactly_white() {
+        let t = HIGH_CONTRAST_TOKENS;
+        for (name, surface) in [
+            ("window", t.window),
+            ("header", t.header),
+            ("sidebar", t.sidebar),
+            ("pane_header", t.pane_header),
+            ("status_bar", t.status_bar),
+            ("input", t.input),
+            ("popover", t.popover),
+            ("popover_shadow", t.popover_shadow),
+            ("terminal_surface", t.terminal_surface),
+            ("icon_tile", t.icon_tile),
+        ] {
+            assert_eq!(format_hex(surface), "#000000", "{name}");
+        }
+        for (name, line) in [
+            ("border", t.border),
+            ("border_input", t.border_input),
+            ("popover_border", t.popover_border),
+            ("scrollbar", t.scrollbar),
+            ("text", t.text),
+            ("text_strong", t.text_strong),
+        ] {
+            assert_eq!(format_hex(line), "#ffffff", "{name}");
+        }
+        assert_eq!(format_hex(t.accent_bright), "#1aebff");
+        assert_eq!(format_hex(t.row_selected), "#1aebff");
+        assert_eq!(format_hex(t.link), "#3ff23f");
+        assert_eq!(t.selected_ink, Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn every_high_contrast_pair_reaches_seven_to_one() {
+        let t = HIGH_CONTRAST_TOKENS;
+        for (name, ink, surface) in pairs(&t) {
+            // Muted text is held to 7:1 as well; only the decorative faint hint is
+            // exempt (and still measured below).
+            let ratio = contrast_ratio(ink, surface);
+            assert!(ratio >= 7.0, "{name} {ink:?} on {surface:?}: {ratio:.2}");
+        }
+        assert!(contrast_ratio(t.text, t.window) >= 21.0 - 0.01);
+        assert!(contrast_ratio(t.border, t.window) >= 21.0 - 0.01);
+        assert!(contrast_ratio(t.faint, t.window) >= 7.0);
+        // The focus ring, the pane frame and the scrollbar thumb stand out.
+        assert!(contrast_ratio(t.accent_bright, t.window) >= 7.0);
+        assert!(contrast_ratio(t.scrollbar, t.window) >= 7.0);
+    }
+
+    #[test]
+    fn the_dark_and_light_pairs_still_hold_their_own_floor() {
+        for (name, tokens) in [("dark", DARK_TOKENS), ("light", LIGHT_TOKENS)] {
+            for surface in [tokens.hover_fill, tokens.pressed_fill, tokens.highlight_fill] {
+                for ink in [tokens.text, tokens.text_strong] {
+                    let ratio = contrast_ratio(ink, surface);
+                    assert!(ratio >= 4.5, "{name} {ink:?} on {surface:?}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn high_contrast_overrides_keep_the_surfaces_flat_and_the_ink_readable_on_the_accent() {
+        let accent = (0xff, 0xc8, 0x00);
+        let tokens = Tokens::resolve(
+            Theme::HighContrast,
             UiOverrides {
-                accent: Some((0x2a, 0x34, 0x38)),
+                accent: Some(accent),
                 ..UiOverrides::default()
             },
         );
-        assert_eq!(report.rejected, None);
-        assert!(report
-            .warnings
-            .iter()
-            .any(|warning| matches!(warning, Warning::AccentOnWindow(_))));
+        assert_eq!(tokens.row_selected, accent);
+        assert_eq!(tokens.window, (0, 0, 0));
+        // Black reads on a bright accent, white on a dark one.
+        assert_eq!(tokens.selected_ink, Some((0, 0, 0)));
+        let dark_accent = Tokens::resolve(
+            Theme::HighContrast,
+            UiOverrides {
+                accent: Some((0x10, 0x20, 0x90)),
+                ..UiOverrides::default()
+            },
+        );
+        assert_eq!(dark_accent.selected_ink, Some((255, 255, 255)));
+        // A text override moves the lines with it.
+        let text = (0xee, 0xee, 0xcc);
+        let tokens = Tokens::resolve(
+            Theme::HighContrast,
+            UiOverrides {
+                text: Some(text),
+                ..UiOverrides::default()
+            },
+        );
+        assert_eq!((tokens.text, tokens.border, tokens.scrollbar), (text, text, text));
+    }
+
+    #[test]
+    fn the_environment_names_a_theme_in_any_case_and_the_reset_switch_is_exactly_one() {
+        assert_eq!(Theme::from_env_value("high-contrast"), Some(Theme::HighContrast));
+        assert_eq!(Theme::from_env_value("HIGH-CONTRAST"), Some(Theme::HighContrast));
+        assert_eq!(Theme::from_env_value("Light"), Some(Theme::Light));
+        assert_eq!(Theme::from_env_value("nonsense"), None);
+        use std::ffi::OsStr;
+        assert!(reset_requested(Some(OsStr::new("1"))));
+        for off in ["", "0", "true", "yes", "11", " 1"] {
+            assert!(!reset_requested(Some(OsStr::new(off))), "{off:?}");
+        }
+        assert!(!reset_requested(None));
+    }
+
+    #[test]
+    fn the_theme_cycle_is_dark_light_high_contrast_and_back() {
+        assert_eq!(Theme::Dark.next(), Theme::Light);
+        assert_eq!(Theme::Light.next(), Theme::HighContrast);
+        assert_eq!(Theme::HighContrast.next(), Theme::Dark);
+        let mut theme = Theme::Dark;
+        for _ in 0..Theme::ALL.len() {
+            theme = theme.next();
+        }
+        assert_eq!(theme, Theme::Dark);
+    }
+
+    #[test]
+    fn theme_names_round_trip_and_unknown_names_are_not_themes() {
+        for theme in Theme::ALL {
+            assert_eq!(Theme::parse(theme.name()), Some(theme));
+        }
+        assert_eq!(Theme::HighContrast.name(), "high-contrast");
+        assert_eq!(Theme::HighContrast.title(), "High contrast");
+        for unknown in ["", "High Contrast", "high_contrast", "hc", "contrast", "sepia"] {
+            assert_eq!(Theme::parse(unknown), None, "{unknown:?}");
+        }
     }
 
     #[test]
@@ -754,12 +1089,12 @@ mod tests {
             ..UiOverrides::default()
         });
         assert_eq!(tokens().accent_bright, accent);
-        // A rejected set falls back to the preset, not to the previous value.
+        // An unreadable choice is still applied, as chosen.
         set_ui_overrides(UiOverrides {
             text: Some((0x20, 0x28, 0x2c)),
             ..UiOverrides::default()
         });
-        assert_eq!(tokens(), *Theme::current().preset_tokens());
+        assert_eq!(tokens().text, (0x20, 0x28, 0x2c));
         set_ui_overrides(UiOverrides::default());
         assert_eq!(tokens(), base);
     }

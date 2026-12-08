@@ -793,6 +793,7 @@ fn decode_ui_colors(value: &Value) -> UiOverrides {
         surface: colour("surface"),
         text: colour("text"),
         accent: colour("accent"),
+        link: colour("link"),
     }
 }
 
@@ -805,6 +806,7 @@ fn encode_ui_colors(colors: UiOverrides) -> Value {
         "surface": colors.surface.map(format_hex),
         "text": colors.text.map(format_hex),
         "accent": colors.accent.map(format_hex),
+        "link": colors.link.map(format_hex),
     })
 }
 
@@ -818,6 +820,7 @@ fn decode_terminal(value: &Value) -> TerminalPrefs {
     overrides.set(PaletteToken::Background, colour(&colors["background"]));
     overrides.set(PaletteToken::Cursor, colour(&colors["cursor"]));
     overrides.set(PaletteToken::SelectionBackground, colour(&colors["selection"]));
+    overrides.set(PaletteToken::Link, colour(&colors["link"]));
     if let Some(items) = colors["ansi"].as_array() {
         for (index, item) in items.iter().take(16).enumerate() {
             overrides.set(PaletteToken::Ansi(index as u8), colour(item));
@@ -846,6 +849,7 @@ fn encode_terminal(terminal: TerminalPrefs) -> Value {
             "background": hex(PaletteToken::Background),
             "cursor": hex(PaletteToken::Cursor),
             "selection": hex(PaletteToken::SelectionBackground),
+            "link": hex(PaletteToken::Link),
             "ansi": ansi,
         })
     };
@@ -1591,6 +1595,7 @@ mod tests {
             surface: Some((0x10, 0x20, 0x30)),
             text: None,
             accent: Some((0x7a, 0xa8, 0xe0)),
+            link: Some((0x3f, 0xf2, 0x3f)),
         };
         store.save_appearance(AppearanceEdit::UiColors(colors))?;
         let after = store.load()?;
@@ -1616,6 +1621,7 @@ mod tests {
             surface: Some((0x00, 0x00, 0x00)),
             text: Some((0xff, 0xff, 0xff)),
             accent: Some((0x01, 0x02, 0x03)),
+            link: Some((0x04, 0x05, 0x06)),
         };
         store.save_appearance(AppearanceEdit::UiColors(colors))?;
         assert_eq!(store.load()?.appearance.ui_colors, colors);
@@ -1786,6 +1792,7 @@ mod tests {
             surface: Some((255, 255, 255)),
             text: Some((255, 255, 255)),
             accent: Some((255, 255, 255)),
+            link: Some((255, 255, 255)),
         }))?;
         let written = fs::metadata(directory.join(NAME))?.len() as usize;
         assert!(written < 2048, "{written} bytes for an empty workspace with colours");
@@ -2421,6 +2428,91 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn the_high_contrast_theme_round_trips_without_a_version_bump() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("theme-high-contrast")?;
+        let store = Preferences::open_at(&directory)?;
+        let before = store.load()?.schema_version;
+        store.save_appearance(AppearanceEdit::Theme(Theme::HighContrast))?;
+        let after = store.load()?;
+        assert_eq!(after.appearance.theme, Some(Theme::HighContrast));
+        // The same version a Light choice writes: an older build reads the file.
+        assert_eq!(after.schema_version, APPEARANCE_VERSION.max(before));
+        let on_disk: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert_eq!(on_disk["appearance"]["theme"], "high-contrast");
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        assert_eq!(store.load()?.appearance.theme, Some(Theme::Light));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_theme_name_loads_as_no_choice_instead_of_failing_the_file() -> io::Result<()> {
+        // This is what an older build does with "high-contrast": its parser does
+        // not know the name, so the theme falls back to the default and the rest of
+        // the file (colours, layout) still loads.
+        let (_scratch, directory) = scratch_store("theme-unknown")?;
+        let store = Preferences::open_at(&directory)?;
+        for name in ["high-contrast-2", "sepia", "", "HIGH-CONTRAST"] {
+            write_raw(
+                &directory,
+                &json!({
+                    "version": UI_COLORS_VERSION, "projects": [],
+                    "appearance": {"theme": name, "ui_colors": {"accent": "#112233"}},
+                }),
+            )?;
+            let loaded = store.load()?;
+            assert_eq!(loaded.appearance.theme, None, "{name:?}");
+            assert_eq!(loaded.appearance.ui_colors.accent, Some((0x11, 0x22, 0x33)));
+        }
+        write_raw(
+            &directory,
+            &json!({"version": UI_COLORS_VERSION, "projects": [], "appearance": {"theme": 7}}),
+        )?;
+        assert_eq!(store.load()?.appearance.theme, None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_link_colours_persist_and_a_damaged_one_falls_back_alone() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("link-colours")?;
+        let store = Preferences::open_at(&directory)?;
+        let mut terminal = PaletteOverrides::NONE;
+        terminal.set(PaletteToken::Link, Some((0x3f, 0xf2, 0x3f)));
+        store.save_appearance(AppearanceEdit::UiColors(UiOverrides {
+            link: Some((0x3f, 0xf2, 0x3f)),
+            ..UiOverrides::default()
+        }))?;
+        store.save_appearance(AppearanceEdit::Terminal(TerminalPrefs {
+            mode: None,
+            overrides: terminal,
+        }))?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.appearance.ui_colors.link, Some((0x3f, 0xf2, 0x3f)));
+        assert_eq!(
+            loaded.appearance.terminal.overrides.get(PaletteToken::Link),
+            Some((0x3f, 0xf2, 0x3f))
+        );
+        write_raw(
+            &directory,
+            &json!({
+                "version": UI_COLORS_VERSION, "projects": [],
+                "appearance": {
+                    "ui_colors": {"link": "green", "text": "#ffffff"},
+                    "terminal": {"colors": {"link": 5, "foreground": "#eeeeee"}},
+                },
+            }),
+        )?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.appearance.ui_colors.link, None);
+        assert_eq!(loaded.appearance.ui_colors.text, Some((255, 255, 255)));
+        assert_eq!(loaded.appearance.terminal.overrides.get(PaletteToken::Link), None);
+        assert_eq!(
+            loaded.appearance.terminal.overrides.get(PaletteToken::Foreground),
+            Some((0xee, 0xee, 0xee))
+        );
+        Ok(())
+    }
+
     #[test]
     fn refuses_public_or_linked_preference_paths() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(

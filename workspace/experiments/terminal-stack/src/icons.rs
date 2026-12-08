@@ -36,6 +36,8 @@ pub(crate) enum Icon {
     ChevronRight,
     Search,
     Sun,
+    /// A circle with its right half filled: the High contrast theme.
+    Contrast,
     /// Left panel with a chevron pointing out: collapse the left sidebar.
     SidebarLeftCollapse,
     /// Left panel with a chevron pointing in: expand the left sidebar.
@@ -77,7 +79,7 @@ pub(crate) enum Icon {
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 42] = [
+    pub(crate) const ALL: [Icon; 43] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -93,6 +95,7 @@ impl Icon {
         Icon::ChevronRight,
         Icon::Search,
         Icon::Sun,
+        Icon::Contrast,
         Icon::SidebarLeftCollapse,
         Icon::SidebarLeftExpand,
         Icon::SidebarRight,
@@ -140,6 +143,7 @@ impl Icon {
             Icon::ChevronRight => "Open",
             Icon::Search => "Search",
             Icon::Sun => "Theme",
+            Icon::Contrast => "High contrast",
             Icon::SidebarLeftCollapse => "Collapse navigation",
             Icon::SidebarLeftExpand => "Expand navigation",
             Icon::SidebarRight => "Toggle inspector",
@@ -188,6 +192,7 @@ impl Icon {
             Icon::ChevronDown => "M6 9l6 6 6-6",
             Icon::ChevronRight => "M9 5l7 7-7 7",
             Icon::Search => "M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12 M15 15l5 5",
+            Icon::Contrast => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 3v18",
             Icon::Sun => "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2",
             Icon::SidebarLeftCollapse => "M5 4h14v16H5z M10 4v16 M16 9l-3 3 3 3",
             Icon::SidebarLeftExpand => "M5 4h14v16H5z M10 4v16 M13 9l3 3-3 3",
@@ -235,10 +240,18 @@ pub(crate) fn svg_source(icon: Icon, size: i32, (red, green, blue): Rgb) -> Stri
     } else {
         "none".to_owned()
     };
+    // The contrast icon's right half is filled in the stroke colour.
+    let half = if icon == Icon::Contrast {
+        format!(
+            "<path d=\"M12 3a9 9 0 0 1 0 18z\" fill=\"#{red:02x}{green:02x}{blue:02x}\"/>"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"{size}\" height=\"{size}\">\
          <g fill=\"{fill}\" stroke=\"#{red:02x}{green:02x}{blue:02x}\" stroke-width=\"{STROKE}\" \
-         stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{}\"/></g></svg>",
+         stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{}\"/>{half}</g></svg>",
         icon.paths()
     )
 }
@@ -312,7 +325,15 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 42);
+        assert_eq!(Icon::ALL.len(), 43);
+    }
+
+    #[test]
+    fn the_contrast_icon_fills_its_right_half_in_the_ink_colour() {
+        let svg = svg_source(Icon::Contrast, 20, (0x12, 0x34, 0x56));
+        assert!(svg.contains("M12 3a9 9 0 0 1 0 18z\" fill=\"#123456\""), "{svg}");
+        // Every other icon is stroke only.
+        assert!(!svg_source(Icon::Sun, 20, (1, 2, 3)).contains("0 0 1 0 18z"));
     }
 
     #[test]

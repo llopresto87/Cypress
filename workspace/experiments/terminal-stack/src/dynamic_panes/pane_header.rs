@@ -545,9 +545,9 @@ fn draw_buttons(x: i32, y: i32, layout: &HeaderLayout, view: &HeaderView) {
             let pressed = view.pressed == Some(*button) && hovered;
             if pressed || hovered {
                 draw::set_draw_color(colour(match (pressed, view.selected) {
-                    (true, _) => t.accent_border,
-                    (false, true) => t.accent_fill,
-                    (false, false) => t.row_selected,
+                    (true, _) => t.accent_press,
+                    (false, true) => t.accent_hover,
+                    (false, false) => t.highlight_fill,
                 }));
                 draw::draw_rounded_rectf(x + rect.x, y + rect.y, rect.w, rect.h, 5);
             }

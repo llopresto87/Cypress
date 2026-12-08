@@ -19,9 +19,9 @@ pub(crate) mod tokens;
 pub(crate) use fonts::{chrome_bold_font, chrome_font, SANS_FAMILIES};
 #[allow(unused_imports)]
 pub(crate) use tokens::{
-    check_overrides, contrast_ratio, effective_overrides, format_hex, parse_hex, set_ui_overrides,
-    tokens, ui_overrides, OverrideReport, Rejection, Tokens, UiOverrides, Warning, DARK_TOKENS,
-    LIGHT_TOKENS,
+    check_overrides, contrast_ratio, effective_overrides, format_hex, parse_hex,
+    reset_colours_requested, set_ui_overrides, tokens, ui_overrides, OverrideReport, Tokens,
+    UiOverrides, Warning, DARK_TOKENS, HIGH_CONTRAST_TOKENS, LIGHT_TOKENS,
 };
 
 pub(crate) type Rgb = (u8, u8, u8);
@@ -34,6 +34,7 @@ pub(crate) fn color((red, green, blue): Rgb) -> Color {
 pub(crate) enum Theme {
     Dark,
     Light,
+    HighContrast,
 }
 
 static ACTIVE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -43,19 +44,26 @@ impl Theme {
         match ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
             1 => Self::Dark,
             2 => Self::Light,
+            3 => Self::HighContrast,
             _ => *INITIAL.get_or_init(|| {
                 std::env::var("CYPRESS_WORKSPACE_THEME")
                     .ok()
-                    .and_then(|value| Self::parse(&value.to_ascii_lowercase()))
+                    .and_then(|value| Self::from_env_value(&value))
                     .unwrap_or(Self::Dark)
             }),
         }
+    }
+
+    /// The theme `CYPRESS_WORKSPACE_THEME` names (any case); none for an unknown name.
+    pub(crate) fn from_env_value(value: &str) -> Option<Self> {
+        Self::parse(&value.to_ascii_lowercase())
     }
 
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "dark" => Some(Self::Dark),
             "light" => Some(Self::Light),
+            "high-contrast" => Some(Self::HighContrast),
             _ => None,
         }
     }
@@ -64,20 +72,26 @@ impl Theme {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::HighContrast => "high-contrast",
         }
     }
+
+    pub(crate) const ALL: [Theme; 3] = [Theme::Dark, Theme::Light, Theme::HighContrast];
 
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
             Self::Light => "Light",
+            Self::HighContrast => "High contrast",
         }
     }
 
-    pub(crate) fn toggle(self) -> Self {
+    /// The next theme in the top bar's cycle: Dark, Light, High contrast, Dark.
+    pub(crate) fn next(self) -> Self {
         match self {
             Self::Dark => Self::Light,
-            Self::Light => Self::Dark,
+            Self::Light => Self::HighContrast,
+            Self::HighContrast => Self::Dark,
         }
     }
 
@@ -85,6 +99,7 @@ impl Theme {
         match self {
             Self::Dark => &DARK,
             Self::Light => &LIGHT,
+            Self::HighContrast => &HIGH_CONTRAST,
         }
     }
 
@@ -94,6 +109,7 @@ impl Theme {
             match self {
                 Self::Dark => 1,
                 Self::Light => 2,
+                Self::HighContrast => 3,
             },
             std::sync::atomic::Ordering::Relaxed,
         );
@@ -117,7 +133,7 @@ impl Theme {
                     return;
                 };
                 let name = match self {
-                    Self::Dark => NSAppearanceNameDarkAqua,
+                    Self::Dark | Self::HighContrast => NSAppearanceNameDarkAqua,
                     Self::Light => NSAppearanceNameAqua,
                 };
                 if let Some(appearance) = NSAppearance::appearanceNamed(name) {
@@ -135,7 +151,7 @@ impl Theme {
             };
             let handle = window.raw_handle() as HWND;
             if !handle.is_null() {
-                let dark: i32 = i32::from(matches!(self, Self::Dark));
+                let dark: i32 = i32::from(matches!(self, Self::Dark | Self::HighContrast));
                 // The GUI thread owns this handle. A failure (an older Windows
                 // build without the attribute) leaves the title bar unchanged.
                 unsafe {
@@ -262,6 +278,23 @@ pub(crate) const LIGHT: Palette = Palette {
     popover: LIGHT_TOKENS.popover,
 };
 
+pub(crate) const HIGH_CONTRAST: Palette = Palette {
+    window: HIGH_CONTRAST_TOKENS.window,
+    header: HIGH_CONTRAST_TOKENS.header,
+    sidebar: HIGH_CONTRAST_TOKENS.sidebar,
+    reader: HIGH_CONTRAST_TOKENS.sidebar,
+    text: HIGH_CONTRAST_TOKENS.text,
+    muted: HIGH_CONTRAST_TOKENS.muted,
+    link: HIGH_CONTRAST_TOKENS.link,
+    border: HIGH_CONTRAST_TOKENS.border,
+    focus: HIGH_CONTRAST_TOKENS.accent_bright,
+    button: HIGH_CONTRAST_TOKENS.pane_header,
+    button_pressed: HIGH_CONTRAST_TOKENS.pressed_fill,
+    accent: HIGH_CONTRAST_TOKENS.accent_fill,
+    accent_pressed: HIGH_CONTRAST_TOKENS.accent_border,
+    popover: HIGH_CONTRAST_TOKENS.popover,
+};
+
 impl Palette {
     /// The palette for `theme` built from `tokens` (the preset's tokens with any
     /// colour overrides applied). With no overrides this equals the static
@@ -272,7 +305,7 @@ impl Palette {
             header: tokens.header,
             sidebar: tokens.sidebar,
             reader: match theme {
-                Theme::Dark => tokens.sidebar,
+                Theme::Dark | Theme::HighContrast => tokens.sidebar,
                 Theme::Light => tokens.input,
             },
             text: tokens.text,
@@ -281,7 +314,7 @@ impl Palette {
             border: tokens.border,
             focus: tokens.accent_bright,
             button: tokens.pane_header,
-            button_pressed: tokens.border,
+            button_pressed: tokens.pressed_fill,
             accent: tokens.accent_fill,
             accent_pressed: tokens.accent_border,
             popover: tokens.popover,

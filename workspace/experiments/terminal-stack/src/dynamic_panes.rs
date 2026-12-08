@@ -278,6 +278,8 @@ enum AppearanceAction {
     TerminalMode(terminal_palette::Mode),
     /// Set or clear one terminal colour.
     TerminalColor(terminal_palette::Token, Option<theme::Rgb>),
+    /// Put the interface colours, the terminal colours, or both back to the presets.
+    ResetColours(settings::ResetKind),
     StepText(i8),
     Scrollback(scrollback::Limit),
 }
@@ -4298,7 +4300,48 @@ pub(crate) fn run(
                             }
                         }
                         // Interface colour edits and the terminal palette are saved
-                        // separately from the theme preset.
+                        // separately from the theme preset. The environment switch
+                        // CYPRESS_WORKSPACE_RESET_COLORS=1 ignores the saved colours
+                        // and clears them from the file, the way back from a choice
+                        // nobody can read.
+                        let mut appearance = appearance;
+                        if theme::reset_colours_requested() {
+                            let had_ui = !appearance.ui_colors.is_default();
+                            let had_terminal = !appearance.terminal.overrides.is_empty();
+                            appearance.ui_colors = theme::UiOverrides::default();
+                            appearance.terminal.overrides = terminal_palette::Overrides::NONE;
+                            for (field, edit, had) in [
+                                (
+                                    5,
+                                    registration::AppearanceEdit::UiColors(
+                                        theme::UiOverrides::default(),
+                                    ),
+                                    had_ui,
+                                ),
+                                (
+                                    6,
+                                    registration::AppearanceEdit::Terminal(appearance.terminal),
+                                    had_terminal,
+                                ),
+                            ] {
+                                if !had || appearance_requests[field].is_some() {
+                                    continue;
+                                }
+                                appearance_request = appearance_request.wrapping_add(1);
+                                appearance_requests[field] = Some(appearance_request);
+                                if preferences
+                                    .submit(registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        edit,
+                                    ))
+                                    .is_ok()
+                                {
+                                    appearance_pending[field] = true;
+                                } else {
+                                    appearance_errors[field] = true;
+                                }
+                            }
+                        }
                         if appearance_requests[5].is_none() {
                             let theme = theme::Theme::current();
                             theme::set_ui_overrides(theme::effective_overrides(
@@ -4813,6 +4856,7 @@ pub(crate) fn run(
                         }
                         Event::Theme(theme) => AppearanceAction::SetTheme(theme),
                         Event::UiColors(colors) => AppearanceAction::UiColors(colors),
+                        Event::ResetColours(kind) => AppearanceAction::ResetColours(kind),
                         Event::TerminalMode(mode) => AppearanceAction::TerminalMode(mode),
                         Event::TerminalColor(token, value) => {
                             AppearanceAction::TerminalColor(token, value)
@@ -5382,6 +5426,7 @@ pub(crate) fn run(
                             // The note goes under the control that was used.
                             let scope = match action {
                                 AppearanceAction::TerminalMode(_)
+                                | AppearanceAction::ResetColours(settings::ResetKind::Terminal)
                                 | AppearanceAction::TerminalColor(..) => settings::Scope::Terminal,
                                 AppearanceAction::StepText(_) => settings::Scope::Text,
                                 AppearanceAction::Scrollback(_) => settings::Scope::Scrollback,
@@ -5411,7 +5456,7 @@ pub(crate) fn run(
                         AppearanceAction::ToggleTheme | AppearanceAction::SetTheme(_) => {
                             let theme = match action {
                                 AppearanceAction::SetTheme(theme) => theme,
-                                _ => theme::Theme::current().toggle(),
+                                _ => theme::Theme::current().next(),
                             };
                             if theme == theme::Theme::current() {
                                 continue;
@@ -5424,29 +5469,6 @@ pub(crate) fn run(
                                 Some(terminal_palette::mode()),
                                 terminal_palette::overrides(),
                             );
-                            // Colour edits tuned for the other preset can be
-                            // unreadable on this one: drop them and say so.
-                            let colors = theme::ui_overrides();
-                            if !colors.is_default()
-                                && theme::check_overrides(theme, colors).rejected.is_some()
-                            {
-                                theme::set_ui_overrides(theme::UiOverrides::default());
-                                theme.apply();
-                                send.send(Action::Appearance(
-                                    AppearanceAction::UiColors(theme::UiOverrides::default()),
-                                    focus.ownership.begin_navigation_action(),
-                                ));
-                                if let Some(panel) = &mut settings_panel {
-                                    panel.set_message(Some(settings::Message {
-                                        scope: settings::Scope::Interface,
-                                        applied: true,
-                                        text: format!(
-                                            "Your colour edits were reset: they were unreadable on the {} theme.",
-                                            theme.title()
-                                        ),
-                                    }));
-                                }
-                            }
                             (0, registration::AppearanceEdit::Theme(theme))
                         }
                         AppearanceAction::UiColors(colors) => {
@@ -5455,6 +5477,41 @@ pub(crate) fn run(
                             theme::set_ui_overrides(colors);
                             theme.apply();
                             (5, registration::AppearanceEdit::UiColors(colors))
+                        }
+                        AppearanceAction::ResetColours(kind) => {
+                            use settings::ResetKind;
+                            let theme = theme::Theme::current();
+                            if kind == ResetKind::All {
+                                // The terminal half goes through its own save; the
+                                // interface half below is this arm's own edit.
+                                terminal_palette::reset_overrides();
+                                appearance_request = appearance_request.wrapping_add(1);
+                                appearance_requests[6] = Some(appearance_request);
+                                if preferences
+                                    .submit(registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::Terminal(terminal_prefs()),
+                                    ))
+                                    .is_ok()
+                                {
+                                    appearance_pending[6] = true;
+                                } else {
+                                    appearance_errors[6] = true;
+                                }
+                            }
+                            if kind == ResetKind::Terminal {
+                                terminal_palette::reset_overrides();
+                                (6, registration::AppearanceEdit::Terminal(terminal_prefs()))
+                            } else {
+                                theme::set_ui_overrides(theme::UiOverrides::default());
+                                theme.apply();
+                                (
+                                    5,
+                                    registration::AppearanceEdit::UiColors(
+                                        theme::UiOverrides::default(),
+                                    ),
+                                )
+                            }
                         }
                         AppearanceAction::TerminalMode(mode) => {
                             terminal_palette::restore(Some(mode), terminal_palette::overrides());

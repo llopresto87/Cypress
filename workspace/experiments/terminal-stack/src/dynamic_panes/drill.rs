@@ -305,7 +305,7 @@ fn paint(widget: &Widget, state: &State) {
     // Back row: a chevron and the destination in small caps.
     let back = layout.back;
     if state.hover == Some(Hit::Back) || state.pressed == Some(Hit::Back) {
-        draw::set_draw_color(colour(t.pane_header));
+        draw::set_draw_color(colour(t.hover_fill));
         draw::draw_rounded_rectf(x0 + back.x, y0 + back.y, back.w, back.h, 5);
     }
     let cx = x0 + back.x + 14;
@@ -328,7 +328,7 @@ fn paint(widget: &Widget, state: &State) {
     if let Some(rect) = layout.resume {
         let hot = state.hover == Some(Hit::Resume) || state.pressed == Some(Hit::Resume);
         let (x, y) = (x0 + rect.x, y0 + rect.y);
-        draw::set_draw_color(colour(if hot { t.pane_header } else { t.sidebar }));
+        draw::set_draw_color(colour(if hot { t.hover_fill } else { t.sidebar }));
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 6);
         draw::set_draw_color(colour(if hot { t.border_input } else { t.border }));
         draw::draw_rounded_rect(x, y, rect.w, rect.h, 6);
@@ -362,16 +362,16 @@ fn paint_section_row(
         draw::set_draw_color(colour(t.row_selected));
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
         // A bar as well as a fill: the active row is not shown by colour alone.
-        draw::set_draw_color(colour(t.accent_bright));
+        draw::set_draw_color(colour(t.on_selected(t.accent_bright)));
         draw::draw_rounded_rectf(x, y, 3, rect.h, 1);
     } else if hot {
-        draw::set_draw_color(colour(t.pane_header));
+        draw::set_draw_color(colour(t.hover_fill));
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
     }
     if active {
-        icons::draw_in(Icon::Check, x + 8, y, 26, rect.h, 16, t.link);
+        icons::draw_in(Icon::Check, x + 8, y, 26, rect.h, 16, t.on_selected(t.link));
     }
-    draw::set_draw_color(colour(if active { t.text_strong } else { t.text }));
+    draw::set_draw_color(colour(if active { t.on_selected(t.text_strong) } else { t.text }));
     draw::set_font(
         if active {
             theme::fonts::chrome_bold_font()

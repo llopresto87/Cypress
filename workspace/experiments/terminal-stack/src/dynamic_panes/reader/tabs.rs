@@ -389,7 +389,7 @@ fn paint(widget: &Widget, state: &State) {
         let hovered = enabled && state.hover == Some(hit);
         let (rx, ry) = (x0 + rect.x, y0 + rect.y);
         if hovered || (enabled && state.pressed == Some(hit)) || active {
-            draw::set_draw_color(colour(t.pane_header));
+            draw::set_draw_color(colour(t.hover_fill));
             draw::draw_rounded_rectf(rx, ry, rect.w, rect.h, 5);
         }
         icons::draw_in(

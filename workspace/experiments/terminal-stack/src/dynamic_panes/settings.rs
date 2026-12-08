@@ -25,7 +25,7 @@ use crate::icons::{self, Icon};
 use crate::terminal_palette::{self, Finding, Mode as PaletteMode, Overrides, Token};
 use crate::theme::tokens::{self as theme_tokens, tokens};
 use crate::theme::{
-    check_overrides, format_hex, parse_hex, Rejection, Rgb, Theme, UiOverrides, Warning,
+    check_overrides, format_hex, parse_hex, Rgb, Theme, UiOverrides, Warning,
 };
 use fltk::{enums::Color, input::Input, widget::Widget};
 
@@ -43,6 +43,8 @@ const MESSAGE_H: i32 = 34;
 const ADVANCED_H: i32 = 42;
 const CONTROL_H: i32 = 58;
 const GAP_H: i32 = 10;
+const RESET_H: i32 = 46;
+const RESET_ALL_H: i32 = 96;
 
 /// An interface colour the user can edit. The rest of the chrome is derived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,16 +52,18 @@ pub(super) enum Slot {
     Surface,
     Text,
     Accent,
+    Link,
 }
 
 impl Slot {
-    const ALL: [Slot; 3] = [Slot::Surface, Slot::Text, Slot::Accent];
+    const ALL: [Slot; 4] = [Slot::Surface, Slot::Text, Slot::Accent, Slot::Link];
 
     fn label(self) -> &'static str {
         match self {
             Slot::Surface => "Surface",
             Slot::Text => "Text",
             Slot::Accent => "Accent",
+            Slot::Link => "Link",
         }
     }
 }
@@ -96,6 +100,7 @@ impl Field {
             Field::Term(Token::Foreground) => "Text".to_owned(),
             Field::Term(Token::Background) => "Background".to_owned(),
             Field::Term(Token::Cursor) => "Cursor".to_owned(),
+            Field::Term(Token::Link) => "Link".to_owned(),
             Field::Term(Token::SelectionBackground) => "Selection".to_owned(),
             Field::Term(Token::Ansi(index)) => {
                 format!("{index:02} · {}", ANSI_NAMES[usize::from(index) % 16])
@@ -103,29 +108,20 @@ impl Field {
         }
     }
 
-    /// Preset chips: six common choices. The sixteen ANSI colours have none.
+    /// Preset chips: the same seven for every theme (three from the dark
+    /// presets, three from the light ones, one high-contrast), so none is hidden
+    /// by the active theme. The sixteen ANSI colours have none.
     fn chips(self) -> &'static [&'static str] {
         match self {
-            // The interface chips follow the active preset, so none of them is a
-            // choice the preset would refuse.
-            Field::Ui(Slot::Surface) if Theme::current() == Theme::Light => &CHIPS_SURFACE_LIGHT,
-            Field::Ui(Slot::Text) if Theme::current() == Theme::Light => &CHIPS_TEXT_LIGHT,
-            Field::Ui(Slot::Accent) if Theme::current() == Theme::Light => &CHIPS_ACCENT_LIGHT,
             Field::Ui(Slot::Surface) => &CHIPS_SURFACE,
             Field::Ui(Slot::Text) => &CHIPS_TEXT,
             Field::Ui(Slot::Accent) => &CHIPS_ACCENT,
-            // The terminal chips follow the terminal's own surface (its mode),
-            // not the interface's: a dark terminal offers dark-terminal choices.
-            Field::Term(Token::Foreground) if terminal_is_light() => &CHIPS_FOREGROUND_LIGHT,
-            Field::Term(Token::Background) if terminal_is_light() => &CHIPS_BACKGROUND_LIGHT,
-            Field::Term(Token::Cursor) if terminal_is_light() => &CHIPS_CURSOR_LIGHT,
-            Field::Term(Token::SelectionBackground) if terminal_is_light() => {
-                &CHIPS_SELECTION_LIGHT
-            }
+            Field::Ui(Slot::Link) => &CHIPS_LINK,
             Field::Term(Token::Foreground) => &CHIPS_FOREGROUND,
             Field::Term(Token::Background) => &CHIPS_BACKGROUND,
             Field::Term(Token::Cursor) => &CHIPS_CURSOR,
             Field::Term(Token::SelectionBackground) => &CHIPS_SELECTION,
+            Field::Term(Token::Link) => &CHIPS_TERMINAL_LINK,
             Field::Term(Token::Ansi(_)) => &[],
         }
     }
@@ -162,54 +158,33 @@ const ANSI_NAMES: [&str; 16] = [
     "Bright white",
 ];
 
-const CHIPS_SURFACE: [&str; 6] = [
-    "#10171b", "#161a22", "#1a1614", "#0b1220", "#0e1519", "#141a1d",
+const CHIPS_SURFACE: [&str; 7] = [
+    "#10171b", "#161a22", "#1a1614", "#eef3f2", "#f5f1e8", "#fafafa", "#000000",
 ];
-const CHIPS_TEXT: [&str; 6] = [
-    "#d7e3e1", "#e8e8e8", "#c9d1d9", "#f2f2f2", "#e1e7e3", "#cfd8dc",
+const CHIPS_TEXT: [&str; 7] = [
+    "#d7e3e1", "#e8e8e8", "#f2f2f2", "#1f2b28", "#111111", "#24292f", "#ffffff",
 ];
-const CHIPS_ACCENT: [&str; 6] = [
-    "#85be9d", "#7aa7e6", "#e0b36a", "#c79ae6", "#e08a9a", "#6bc7c0",
+const CHIPS_ACCENT: [&str; 7] = [
+    "#85be9d", "#7aa7e6", "#e0b36a", "#256543", "#2f5fa8", "#a03a4a", "#1aebff",
 ];
-const CHIPS_SURFACE_LIGHT: [&str; 6] = [
-    "#eef3f2", "#f5f1e8", "#f7f9f7", "#edf0f2", "#f1efe9", "#fafafa",
+const CHIPS_LINK: [&str; 7] = [
+    "#a1cdb1", "#8ab4f8", "#e0b36a", "#1d623e", "#1a5fb4", "#7a3f99", "#3ff23f",
 ];
-const CHIPS_TEXT_LIGHT: [&str; 6] = [
-    "#1f2b28", "#111111", "#202a25", "#24292f", "#2b2b2b", "#1b2a33",
+const CHIPS_FOREGROUND: [&str; 7] = [
+    "#e1e7e3", "#d7e3e1", "#f2f2f2", "#202a25", "#111111", "#24292f", "#ffffff",
 ];
-const CHIPS_ACCENT_LIGHT: [&str; 6] = [
-    "#256543", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
+const CHIPS_BACKGROUND: [&str; 7] = [
+    "#181c1b", "#0e1519", "#1e1e2e", "#f7f9f7", "#fdf6e3", "#ffffff", "#000000",
 ];
-const CHIPS_FOREGROUND: [&str; 6] = [
-    "#e1e7e3", "#d7e3e1", "#c9d1d9", "#f2f2f2", "#cfd8dc", "#e8e8e8",
+const CHIPS_CURSOR: [&str; 7] = [
+    "#86bd9b", "#ffcc66", "#7aa7e6", "#386a4a", "#8a5a12", "#000000", "#1aebff",
 ];
-const CHIPS_BACKGROUND: [&str; 6] = [
-    "#181c1b", "#0e1519", "#101418", "#1e1e2e", "#0b1220", "#141a1d",
+const CHIPS_SELECTION: [&str; 7] = [
+    "#3a5146", "#264c63", "#5a4a2a", "#2c5e40", "#2f5fa8", "#c8d8ff", "#0028d0",
 ];
-const CHIPS_CURSOR: [&str; 6] = [
-    "#86bd9b", "#a1cdb1", "#ffcc66", "#7aa7e6", "#e0b36a", "#c79ae6",
+const CHIPS_TERMINAL_LINK: [&str; 7] = [
+    "#97d3ac", "#7aa7e6", "#e0b36a", "#29603e", "#2f5fa8", "#7a3f99", "#3ff23f",
 ];
-const CHIPS_SELECTION: [&str; 6] = [
-    "#3a5146", "#264c63", "#5a4a2a", "#4a3a5e", "#9ac3a6", "#c8d8ff",
-];
-const CHIPS_FOREGROUND_LIGHT: [&str; 6] = [
-    "#202a25", "#111111", "#1f2b28", "#24292f", "#2b2b2b", "#1b2a33",
-];
-const CHIPS_BACKGROUND_LIGHT: [&str; 6] = [
-    "#f7f9f7", "#fdf6e3", "#ffffff", "#f5f1e8", "#eef3f2", "#fafafa",
-];
-const CHIPS_CURSOR_LIGHT: [&str; 6] = [
-    "#386a4a", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#000000",
-];
-const CHIPS_SELECTION_LIGHT: [&str; 6] = [
-    "#2c5e40", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
-];
-
-/// Whether the terminal's effective background is light (the preset's, or the
-/// user's own override), which picks the terminal chips.
-fn terminal_is_light() -> bool {
-    crate::terminal_palette::luminance(crate::terminal_palette::current().background) > 0.4
-}
 
 /// What the panel asks `run()` to do. Validation already happened here, so each
 /// event is something `run()` may apply.
@@ -218,8 +193,10 @@ pub(super) enum Event {
     Dismiss,
     /// Choose the interface preset.
     Theme(Theme),
-    /// Replace all three interface colour overrides at once.
+    /// Replace all interface colour overrides at once.
     UiColors(UiOverrides),
+    /// Put the interface colours, the terminal colours, or both back to the presets.
+    ResetColours(ResetKind),
     /// Choose the terminal palette preset.
     TerminalMode(PaletteMode),
     /// Set or clear one terminal colour.
@@ -302,7 +279,27 @@ enum Item {
     TextSize,
     Scrollback,
     HideInspector,
+    /// A "Reset colours" button (and, for `All`, the note about the startup switch).
+    ResetRow(ResetKind),
     Gap,
+}
+
+/// Which colours a reset puts back to the presets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResetKind {
+    Interface,
+    Terminal,
+    All,
+}
+
+impl ResetKind {
+    fn label(self) -> &'static str {
+        match self {
+            ResetKind::Interface => "Reset interface colours",
+            ResetKind::Terminal => "Reset terminal colours",
+            ResetKind::All => "Reset all colours",
+        }
+    }
 }
 
 impl Item {
@@ -314,6 +311,8 @@ impl Item {
             Item::Colour(_) => COLOUR_H,
             Item::Message(_) => MESSAGE_H,
             Item::Advanced => ADVANCED_H,
+            Item::ResetRow(ResetKind::All) => RESET_ALL_H,
+            Item::ResetRow(_) => RESET_H,
             Item::TextSize | Item::Scrollback | Item::HideInspector => CONTROL_H,
             Item::Gap => GAP_H,
         }
@@ -344,6 +343,7 @@ enum Hit {
     Hex(Field),
     Chip(Field, usize),
     Reset(Field),
+    ResetColours(ResetKind),
     Advanced,
     TextSmaller,
     TextLarger,
@@ -364,6 +364,7 @@ enum Stop {
     Hex(Field),
     /// A colour's Reset link, present only while the colour is overridden.
     Reset(Field),
+    ResetColours(ResetKind),
     Advanced,
     TextSize,
     Scrollback,
@@ -384,6 +385,7 @@ fn stops(state: &State) -> Vec<Stop> {
                 }
             }
             Item::Advanced => out.push(Stop::Advanced),
+            Item::ResetRow(kind) => out.push(Stop::ResetColours(kind)),
             Item::TextSize => out.push(Stop::TextSize),
             Item::Scrollback => out.push(Stop::Scrollback),
             Item::HideInspector => out.push(Stop::HideInspector),
@@ -422,6 +424,9 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
             Some(colour_geometry(rect).reset)
         }
         (Item::Advanced, Stop::Advanced) => Some(rect),
+        (Item::ResetRow(kind), Stop::ResetColours(wanted)) if kind == wanted => {
+            Some(reset_button_geometry(kind, rect))
+        }
         (Item::TextSize, Stop::TextSize) => Some(rect),
         (Item::HideInspector, Stop::HideInspector) => {
             let (off, on) = toggle_geometry(rect);
@@ -470,15 +475,15 @@ impl State {
 fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     let mut items: Vec<Item> = vec![
         Item::Section(Section::Interface),
-        Item::ThemeRow(Theme::Dark),
-        Item::ThemeRow(Theme::Light),
     ];
+    items.extend(Theme::ALL.map(Item::ThemeRow));
     for slot in Slot::ALL {
         items.push(Item::Colour(Field::Ui(slot)));
     }
     if message == Some(Scope::Interface) {
         items.push(Item::Message(Scope::Interface));
     }
+    items.push(Item::ResetRow(ResetKind::Interface));
     items.push(Item::Gap);
     items.push(Item::Section(Section::Terminal));
     for mode in PaletteMode::ALL {
@@ -489,12 +494,14 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
         Token::Background,
         Token::Cursor,
         Token::SelectionBackground,
+        Token::Link,
     ] {
         items.push(Item::Colour(Field::Term(token)));
     }
     if message == Some(Scope::Terminal) {
         items.push(Item::Message(Scope::Terminal));
     }
+    items.push(Item::ResetRow(ResetKind::Terminal));
     items.push(Item::Advanced);
     if advanced {
         for index in 0..16u8 {
@@ -516,6 +523,8 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::Gap);
     items.push(Item::Section(Section::Behaviour));
     items.push(Item::HideInspector);
+    items.push(Item::Gap);
+    items.push(Item::ResetRow(ResetKind::All));
     // Room under the last row, so a scroll to the end (or a re-scroll after a
     // menu pick) never leaves it against the panel's edge.
     for _ in 0..3 {
@@ -554,7 +563,7 @@ struct ColourGeometry {
     label: R,
     swatch: R,
     hex: R,
-    chips: [R; 6],
+    chips: [R; 7],
     reset: R,
 }
 
@@ -575,7 +584,7 @@ impl R {
 const CHIP: i32 = 20;
 const CHIP_GAP: i32 = 5;
 
-/// The six preset chips need this much row width; a narrower panel (never
+/// The seven preset chips need this much row width; a narrower panel (never
 /// reached at the 730 px window minimum) drops them rather than overlapping the
 /// Reset control.
 fn chips_fit(row_width: i32) -> bool {
@@ -657,6 +666,16 @@ fn toggle_geometry(row: R) -> (R, R) {
     (off, on)
 }
 
+/// The reset button of a reset row: left aligned; the `All` row keeps its note
+/// below it.
+fn reset_button_geometry(kind: ResetKind, row: R) -> R {
+    let y = match kind {
+        ResetKind::All => row.y + 6,
+        _ => row.y + (row.h - 32) / 2,
+    };
+    R { x: row.x + 8, y, w: 200, h: 32 }
+}
+
 fn dropdown_geometry(row: R) -> R {
     let h = 34;
     R {
@@ -723,6 +742,9 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                 }
             }
             Item::Advanced => Some(Hit::Advanced),
+            Item::ResetRow(kind) => reset_button_geometry(kind, rect)
+                .contains(x, y)
+                .then_some(Hit::ResetColours(kind)),
             Item::TextSize => {
                 let (smaller, _, larger) = text_size_geometry(rect);
                 if smaller.contains(x, y) && state.values.can_smaller {
@@ -764,10 +786,12 @@ fn field_value(field: Field) -> Rgb {
         Field::Ui(Slot::Surface) => tokens().window,
         Field::Ui(Slot::Text) => tokens().text,
         Field::Ui(Slot::Accent) => tokens().accent_bright,
+        Field::Ui(Slot::Link) => tokens().link,
         Field::Term(Token::Foreground) => terminal_palette::current().foreground,
         Field::Term(Token::Background) => terminal_palette::current().background,
         Field::Term(Token::Cursor) => terminal_palette::current().cursor,
         Field::Term(Token::SelectionBackground) => terminal_palette::current().selection_background,
+        Field::Term(Token::Link) => terminal_palette::current().link,
         Field::Term(Token::Ansi(index)) => {
             terminal_palette::current().ansi[usize::from(index) % 16]
         }
@@ -782,22 +806,29 @@ fn field_overridden(field: Field) -> bool {
                 Slot::Surface => overrides.surface.is_some(),
                 Slot::Text => overrides.text.is_some(),
                 Slot::Accent => overrides.accent.is_some(),
+                Slot::Link => overrides.link.is_some(),
             }
         }
         Field::Term(token) => terminal_palette::overrides().get(token).is_some(),
     }
 }
 
-/// `text` as a colour: `#rrggbb`, or the six digits alone.
+/// `text` as a colour: `#rrggbb` or `#rgb`, with or without the `#`. This is
+/// the only check a typed colour gets.
 pub(super) fn parse_typed_hex(text: &str) -> Option<Rgb> {
     let text = text.trim();
-    if let Some(rgb) = parse_hex(text) {
-        return Some(rgb);
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
     }
-    if text.len() == 6 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return parse_hex(&format!("#{text}"));
+    match digits.len() {
+        6 => parse_hex(&format!("#{digits}")),
+        3 => {
+            let doubled: String = digits.chars().flat_map(|c| [c, c]).collect();
+            parse_hex(&format!("#{doubled}"))
+        }
+        _ => None,
     }
-    None
 }
 
 pub(super) fn ui_with(mut overrides: UiOverrides, slot: Slot, value: Option<Rgb>) -> UiOverrides {
@@ -805,36 +836,31 @@ pub(super) fn ui_with(mut overrides: UiOverrides, slot: Slot, value: Option<Rgb>
         Slot::Surface => overrides.surface = value,
         Slot::Text => overrides.text = value,
         Slot::Accent => overrides.accent = value,
+        Slot::Link => overrides.link = value,
     }
     overrides
 }
 
-fn describe_rejection(rejection: Rejection) -> String {
-    match rejection {
-        Rejection::TextOnSurface(ratio) => format!(
-            "Not applied: text would be {ratio:.1}:1 against its worst surface (3:1 is the minimum)."
-        ),
-    }
-}
-
+/// The quiet advisory under a colour that was applied. Never a refusal.
 fn describe_warning(warning: Warning) -> String {
     match warning {
-        Warning::TextBelowRecommended(ratio) => format!(
-            "Applied, but text is {ratio:.1}:1 against its worst surface (4.5:1 is recommended)."
-        ),
-        Warning::AccentOnWindow(ratio) => format!(
-            "Applied, but the accent is {ratio:.1}:1 on the window, so marks drawn in it may fade."
-        ),
+        Warning::TextBelowRecommended(ratio) => {
+            format!("Low contrast {ratio:.1}:1 for text on its worst surface (applied).")
+        }
+        Warning::AccentOnWindow(ratio) => {
+            format!("Low contrast {ratio:.1}:1 for the accent on the window (applied).")
+        }
         Warning::LinkOnSidebar(ratio) => {
-            format!("Applied, but links are {ratio:.1}:1 on the sidebar (4.5:1 is recommended).")
+            format!("Low contrast {ratio:.1}:1 for links on the sidebar (applied).")
         }
     }
 }
 
-/// What a proposed change to an interface colour does.
-pub(super) enum UiVerdict {
-    Apply(UiOverrides, Option<Message>),
-    Reject(Message),
+/// What a proposed change to an interface colour does: it is always applied,
+/// with an advisory when it reads poorly.
+pub(super) struct UiVerdict {
+    pub(super) overrides: UiOverrides,
+    pub(super) note: Option<Message>,
 }
 
 pub(super) fn judge_ui(
@@ -846,22 +872,17 @@ pub(super) fn judge_ui(
     let proposed = ui_with(current, slot, value);
     if value.is_none() {
         // A reset is always applied.
-        return UiVerdict::Apply(proposed, None);
+        return UiVerdict { overrides: proposed, note: None };
     }
-    let report = check_overrides(theme, proposed);
-    if let Some(rejection) = report.rejected {
-        return UiVerdict::Reject(Message {
+    let note = check_overrides(theme, proposed)
+        .warnings
+        .first()
+        .map(|warning| Message {
             scope: Scope::Interface,
-            applied: false,
-            text: describe_rejection(rejection),
+            applied: true,
+            text: describe_warning(*warning),
         });
-    }
-    let note = report.warnings.first().map(|warning| Message {
-        scope: Scope::Interface,
-        applied: true,
-        text: describe_warning(*warning),
-    });
-    UiVerdict::Apply(proposed, note)
+    UiVerdict { overrides: proposed, note }
 }
 
 /// What a proposed change to a terminal colour does.
@@ -892,13 +913,13 @@ pub(super) fn judge_terminal(
         });
     }
     let warning = findings.iter().find_map(|finding| match finding {
-        Finding::Warning(reason) => Some(*reason),
+        Finding::Warning(reason) => Some(reason.clone()),
         Finding::Rejected(_) => None,
     });
-    TerminalVerdict::Apply(warning.map(|reason| Message {
+    TerminalVerdict::Apply(warning.map(|text| Message {
         scope: Scope::Terminal,
         applied: true,
-        text: format!("Applied, but: {reason}."),
+        text: format!("{text}."),
     }))
 }
 
@@ -906,7 +927,7 @@ fn invalid_hex_message(scope: Scope) -> Message {
     Message {
         scope,
         applied: false,
-        text: "Not applied: use a colour like #1a2b3c.".to_owned(),
+        text: "Not applied: use a colour like #1a2b3c or #1ac (the # is optional).".to_owned(),
     }
 }
 
@@ -1072,7 +1093,9 @@ fn paint_all(ox: i32, oy: i32, w: i32, h: i32, state: &State) {
         }
         paint_row(row.item, rect, ox, oy, state);
         if let Some(ring) = state.focus.and_then(|stop| stop_rect(row.item, rect, stop)) {
-            paint_focus_ring(ring, ox, oy);
+            if !matches!(row.item, Item::ResetRow(_)) {
+                paint_focus_ring(ring, ox, oy);
+            }
         }
     }
     draw::pop_clip();
@@ -1165,12 +1188,14 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
                 match theme {
                     Theme::Dark => "The reference palette.",
                     Theme::Light => "A light interface.",
+                    Theme::HighContrast => "Black surfaces, white text.",
                 },
                 rect,
                 ox,
                 oy,
                 selected,
                 134,
+                (theme == Theme::HighContrast).then_some(Icon::Contrast),
             );
         }
         Item::ModeRow(mode) => {
@@ -1192,9 +1217,11 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
                 oy,
                 selected,
                 158,
+                None,
             );
         }
         Item::Colour(field) => paint_colour_row(field, rect, ox, oy, state),
+        Item::ResetRow(kind) => paint_reset_row(kind, rect, ox, oy, state),
         Item::Message(scope) => {
             if let Some(message) = state.message.as_ref().filter(|m| m.scope == scope) {
                 let colour_of = if message.applied { t.warning } else { t.danger };
@@ -1237,7 +1264,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
                     ox,
                     oy,
                     7,
-                    t.row_selected,
+                    t.highlight_fill,
                     None,
                 );
             }
@@ -1317,9 +1344,9 @@ fn paint_choice_frame(rect: R, ox: i32, oy: i32, selected: bool, hover: bool, pr
             None,
         );
     } else if pressed {
-        fill_round(frame, ox, oy, 6, t.border, None);
+        fill_round(frame, ox, oy, 6, t.pressed_fill, None);
     } else if hover {
-        fill_round(frame, ox, oy, 6, t.pane_header, None);
+        fill_round(frame, ox, oy, 6, t.hover_fill, None);
     }
     // An unselected row is flat: no box of its own.
 }
@@ -1332,9 +1359,16 @@ fn paint_choice_label(
     oy: i32,
     selected: bool,
     preview_w: i32,
+    icon: Option<Icon>,
 ) {
     let t = tokens();
-    let left = rect.x + 14 + preview_w + 14;
+    let mut left = rect.x + 14 + preview_w + 14;
+    // On a solid selected fill (High contrast) the ink is the theme's own.
+    let on = |normal: Rgb| if selected { t.on_selected(normal) } else { normal };
+    if let Some(icon) = icon {
+        icons::draw_in(icon, ox + left, oy + rect.y + 12, 18, 20, 16, on(t.text_strong));
+        left += 24;
+    }
     let room = rect.w - (left - rect.x) - 110;
     text(
         title,
@@ -1348,7 +1382,7 @@ fn paint_choice_label(
         oy,
         14,
         true,
-        t.text_strong,
+        on(t.text_strong),
         Align::Left | Align::Inside,
     );
     text(
@@ -1364,7 +1398,7 @@ fn paint_choice_label(
         12,
         false,
         // The chosen row's fill is the accent: muted text drops under 4.5:1 there.
-        if selected { t.text } else { t.muted },
+        if selected { on(t.text) } else { t.muted },
         Align::Left | Align::Inside,
     );
     if selected {
@@ -1375,7 +1409,7 @@ fn paint_choice_label(
             20,
             rect.h - 8,
             16,
-            t.accent_bright,
+            on(t.accent_bright),
         );
         text(
             "Selected",
@@ -1389,7 +1423,7 @@ fn paint_choice_label(
             oy,
             12,
             true,
-            t.accent_bright,
+            on(t.accent_bright),
             Align::Left | Align::Inside,
         );
     }
@@ -1583,6 +1617,49 @@ fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
     }
 }
 
+/// The colour reset buttons. They are drawn in a fixed black-on-white pair, not
+/// from any colour role, so they stay legible whatever colours were chosen.
+const RESET_INK: Rgb = (0, 0, 0);
+const RESET_FILL: Rgb = (255, 255, 255);
+const RESET_FILL_HOT: Rgb = (255, 238, 140);
+
+fn paint_reset_row(kind: ResetKind, rect: R, ox: i32, oy: i32, state: &State) {
+    let button = reset_button_geometry(kind, rect);
+    let hot = state.hover == Some(Hit::ResetColours(kind));
+    fill_round(button, ox, oy, 6, if hot { RESET_FILL_HOT } else { RESET_FILL }, Some(RESET_INK));
+    text(
+        kind.label(),
+        button,
+        ox,
+        oy,
+        13,
+        true,
+        RESET_INK,
+        Align::Center | Align::Inside,
+    );
+    if state.focus == Some(Stop::ResetColours(kind)) {
+        // The ring is fixed as well: a heavy black inset line inside the button.
+        draw::set_draw_color(colour(RESET_INK));
+        draw::set_line_style(draw::LineStyle::Solid, 3);
+        draw::draw_rounded_rect(ox + button.x + 2, oy + button.y + 2, button.w - 4, button.h - 4, 4);
+        draw::set_line_style(draw::LineStyle::Solid, 0);
+    }
+    if kind == ResetKind::All {
+        let note = R { x: rect.x + 8, y: rect.y + 44, w: rect.w - 16, h: 46 };
+        fill_round(note, ox, oy, 6, RESET_FILL, Some(RESET_INK));
+        text(
+            "Unreadable colours? Reset all colours, or start the app with the environment variable CYPRESS_WORKSPACE_RESET_COLORS=1 to ignore and clear the saved ones.",
+            R { x: note.x + 10, y: note.y + 2, w: note.w - 20, h: note.h - 4 },
+            ox,
+            oy,
+            11,
+            false,
+            RESET_INK,
+            Align::Left | Align::Inside | Align::Wrap,
+        );
+    }
+}
+
 fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bool, pressed: bool, strong: bool) {
     paint_segment_face(rect, ox, oy, Face::Label(label), active, hover, pressed, strong);
 }
@@ -1598,9 +1675,9 @@ fn paint_segment_face(rect: R, ox: i32, oy: i32, face: Face, active: bool, hover
     // A segment that can be clicked answers the pointer whether or not it is the
     // chosen one.
     if pressed {
-        fill_round(rect, ox, oy, 5, t.accent_border, None);
+        fill_round(rect, ox, oy, 5, t.accent_press, None);
     } else if hover {
-        fill_round(rect, ox, oy, 5, if active { t.accent_fill } else { t.row_selected }, None);
+        fill_round(rect, ox, oy, 5, if active { t.accent_hover } else { t.highlight_fill }, None);
     }
     let ink = if active {
         t.text_strong
@@ -1727,7 +1804,7 @@ fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
         ox,
         oy,
         6,
-        t.row_selected,
+        t.highlight_fill,
         None,
     );
     draw::set_draw_color(colour(t.border));
@@ -1772,7 +1849,7 @@ fn paint_scrollback(rect: R, ox: i32, oy: i32, state: &State) {
         ox,
         oy,
         5,
-        if hover { t.pane_header } else { t.input },
+        if hover { t.hover_fill } else { t.input },
         Some(if hover {
             t.accent_border
         } else {
@@ -1842,13 +1919,9 @@ impl Shared {
         match field {
             Field::Ui(slot) => {
                 let theme = Theme::current();
-                match judge_ui(theme, theme_tokens::ui_overrides(), slot, value) {
-                    UiVerdict::Apply(overrides, note) => {
-                        self.set_message(note);
-                        self.emit(Event::UiColors(overrides));
-                    }
-                    UiVerdict::Reject(message) => self.set_message(Some(message)),
-                }
+                let verdict = judge_ui(theme, theme_tokens::ui_overrides(), slot, value);
+                self.set_message(verdict.note);
+                self.emit(Event::UiColors(verdict.overrides));
             }
             Field::Term(token) => {
                 match judge_terminal(
@@ -1947,6 +2020,10 @@ impl Shared {
             Hit::Reset(field) => {
                 self.set_message(None);
                 self.apply_colour(field, None);
+            }
+            Hit::ResetColours(kind) => {
+                self.set_message(None);
+                self.emit(Event::ResetColours(kind));
             }
             Hit::Advanced => {
                 let mut state = self.state.borrow_mut();
@@ -2063,6 +2140,7 @@ impl Shared {
             Stop::Mode(mode) => Hit::Mode(mode),
             Stop::Hex(field) => Hit::Hex(field),
             Stop::Reset(field) => Hit::Reset(field),
+            Stop::ResetColours(kind) => Hit::ResetColours(kind),
             Stop::Advanced => Hit::Advanced,
             Stop::Scrollback => Hit::Scrollback,
             Stop::HideInspector => {
@@ -2104,7 +2182,8 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
     match hit {
         Hit::Close => Some(c"Close · Escape"),
         Hit::Reset(_) => Some(c"Back to the preset colour"),
-        Hit::Hex(_) => Some(c"Type a colour like #1a2b3c, then press Enter"),
+        Hit::ResetColours(_) => Some(c"Put the colours back to the preset"),
+        Hit::Hex(_) => Some(c"Type a colour like #1a2b3c or #1ac, then press Enter"),
         Hit::Chip(..) => Some(c"Use this colour"),
         Hit::TextSmaller => Some(c"Smaller terminal text"),
         Hit::TextLarger => Some(c"Larger terminal text"),
@@ -2537,7 +2616,7 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_chips_follow_the_terminal_mode_and_the_default_accent_is_a_chip() {
+    fn the_chips_are_the_same_for_every_theme_and_the_defaults_are_chips() {
         use crate::terminal_palette::{with_test_state, Mode, Overrides};
         let dark = with_test_state(Mode::Dark, Overrides::NONE, || {
             Field::Term(Token::Background).chips()
@@ -2545,13 +2624,16 @@ mod tests {
         let light = with_test_state(Mode::Light, Overrides::NONE, || {
             Field::Term(Token::Background).chips()
         });
-        assert_ne!(dark, light);
-        assert_eq!(parse_hex(dark[0]), Some(crate::terminal_palette::DARK.background));
-        assert_eq!(parse_hex(light[0]), Some(crate::terminal_palette::LIGHT.background));
-        assert_eq!(
-            parse_hex(CHIPS_ACCENT_LIGHT[0]),
-            Some(crate::theme::tokens::LIGHT_TOKENS.accent_bright)
-        );
+        assert_eq!(dark, light, "no chip is hidden by the terminal mode");
+        // The presets' own colours are among the chips.
+        let has = |chips: &[&str], rgb| chips.iter().any(|chip| parse_hex(chip) == Some(rgb));
+        assert!(has(&CHIPS_BACKGROUND, crate::terminal_palette::LIGHT.background));
+        assert!(has(&CHIPS_BACKGROUND, crate::terminal_palette::HIGH_CONTRAST.background));
+        assert!(has(&CHIPS_ACCENT, crate::theme::tokens::LIGHT_TOKENS.accent_bright));
+        assert!(has(&CHIPS_ACCENT, crate::theme::tokens::DARK_TOKENS.accent_bright));
+        assert!(has(&CHIPS_ACCENT, crate::theme::tokens::HIGH_CONTRAST_TOKENS.accent_bright));
+        assert!(has(&CHIPS_LINK, crate::theme::tokens::HIGH_CONTRAST_TOKENS.link));
+        assert!(has(&CHIPS_SURFACE, (0, 0, 0)));
     }
 
     #[test]
@@ -2593,6 +2675,7 @@ mod tests {
         let items: Vec<Item> = rows(false, None).iter().map(|row| row.item).collect();
         assert!(items.contains(&Item::ThemeRow(Theme::Dark)));
         assert!(items.contains(&Item::ThemeRow(Theme::Light)));
+        assert!(items.contains(&Item::ThemeRow(Theme::HighContrast)));
         assert!(items.contains(&Item::TextSize));
         assert!(items.contains(&Item::Scrollback));
         for mode in PaletteMode::ALL {
@@ -2688,7 +2771,7 @@ mod tests {
         let (x, y) = centre(find(Item::ThemeRow(Theme::Light)));
         assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::Theme(Theme::Light)));
         let row = find(Item::ModeRow(PaletteMode::Reference));
-        if visible(row, h) {
+        if visible(row, h) && centre(row).1 < h {
             let (x, y) = centre(row);
             assert_eq!(
                 hit_test(&state, w, h, x, y),
@@ -2709,6 +2792,82 @@ mod tests {
     }
 
     #[test]
+    fn the_third_theme_card_and_the_reset_buttons_are_hit_and_keyboard_reachable() {
+        let mut state = State::new();
+        state.scroll = 0;
+        let (w, h) = (PANEL_W, 4000);
+        let find = |item: Item| {
+            state
+                .rows()
+                .into_iter()
+                .find(|row| row.item == item)
+                .map(|row| row_rect(row, w, 0))
+                .unwrap()
+        };
+        let centre = |r: R| (r.x + r.w / 2, r.y + r.h / 2);
+        let (x, y) = centre(find(Item::ThemeRow(Theme::HighContrast)));
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::Theme(Theme::HighContrast)));
+        // The three theme cards are in cycle order, one under another.
+        let tops: Vec<i32> = Theme::ALL
+            .iter()
+            .map(|theme| find(Item::ThemeRow(*theme)).y)
+            .collect();
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+        for kind in [ResetKind::Interface, ResetKind::Terminal, ResetKind::All] {
+            let button = reset_button_geometry(kind, find(Item::ResetRow(kind)));
+            let (x, y) = centre(button);
+            assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::ResetColours(kind)));
+            // Beside the button is not the button.
+            assert_eq!(hit_test(&state, w, h, button.x + button.w + 20, y), None);
+            assert!(stops(&state).contains(&Stop::ResetColours(kind)), "{kind:?}");
+        }
+        // Tab order: interface reset follows the interface colours, terminal reset
+        // follows the terminal colours, and "all" comes last.
+        let list = stops(&state);
+        let at = |stop| list.iter().position(|s| *s == stop).unwrap();
+        assert!(at(Stop::Hex(Field::Ui(Slot::Link))) < at(Stop::ResetColours(ResetKind::Interface)));
+        assert!(at(Stop::ResetColours(ResetKind::Interface)) < at(Stop::Mode(PaletteMode::Dark)));
+        assert!(at(Stop::Hex(Field::Term(Token::Link))) < at(Stop::ResetColours(ResetKind::Terminal)));
+        assert_eq!(list.last(), Some(&Stop::ResetColours(ResetKind::All)));
+        assert_eq!(
+            step_stop(&list, list.last().copied(), 1),
+            list.first().copied(),
+            "Tab wraps"
+        );
+    }
+
+    #[test]
+    fn the_reset_buttons_use_a_fixed_black_on_white_pair_not_the_edited_roles() {
+        assert_eq!(RESET_INK, (0, 0, 0));
+        assert_eq!(RESET_FILL, (255, 255, 255));
+        assert!(theme_tokens::contrast_ratio(RESET_INK, RESET_FILL) >= 21.0 - 0.01);
+        assert!(theme_tokens::contrast_ratio(RESET_INK, RESET_FILL_HOT) >= 12.0);
+    }
+
+    #[test]
+    fn every_colour_role_has_a_row_in_both_groups() {
+        let rows = rows(false, None);
+        for slot in Slot::ALL {
+            assert!(rows.iter().any(|row| row.item == Item::Colour(Field::Ui(slot))));
+        }
+        for token in [
+            Token::Foreground,
+            Token::Background,
+            Token::Cursor,
+            Token::SelectionBackground,
+            Token::Link,
+        ] {
+            assert!(rows.iter().any(|row| row.item == Item::Colour(Field::Term(token))));
+        }
+        let expanded = super::rows(true, None);
+        for index in 0..16u8 {
+            assert!(expanded
+                .iter()
+                .any(|row| row.item == Item::Colour(Field::Term(Token::Ansi(index)))));
+        }
+    }
+
+    #[test]
     fn scrolling_stays_inside_the_content() {
         let content = content_height(&rows(true, Some(Scope::Interface)));
         let viewport = viewport_height(PANEL_H);
@@ -2718,11 +2877,15 @@ mod tests {
     }
 
     #[test]
-    fn typed_colours_accept_a_hash_or_bare_digits_only() {
+    fn typed_colours_accept_three_or_six_digits_with_or_without_a_hash() {
         assert_eq!(parse_typed_hex("#1a2b3c"), Some((0x1a, 0x2b, 0x3c)));
         assert_eq!(parse_typed_hex("  1A2B3C "), Some((0x1a, 0x2b, 0x3c)));
+        assert_eq!(parse_typed_hex("#1ac"), Some((0x11, 0xaa, 0xcc)));
+        assert_eq!(parse_typed_hex("FfF"), Some((255, 255, 255)));
+        assert_eq!(parse_typed_hex("#000"), Some((0, 0, 0)));
         for bad in [
-            "", "#12345", "#1234567", "red", "#gggggg", "12345g", "#12 456", "0x1a2b3c",
+            "", "#", "#12345", "#1234567", "red", "#gggggg", "12345g", "#12 456", "0x1a2b3c", "##123",
+            "#12", "#1234", "rgb(1,2,3)",
         ] {
             assert_eq!(parse_typed_hex(bad), None, "{bad:?}");
         }
@@ -2734,13 +2897,15 @@ mod tests {
             Field::Ui(Slot::Surface),
             Field::Ui(Slot::Text),
             Field::Ui(Slot::Accent),
+            Field::Ui(Slot::Link),
             Field::Term(Token::Foreground),
             Field::Term(Token::Background),
             Field::Term(Token::Cursor),
             Field::Term(Token::SelectionBackground),
+            Field::Term(Token::Link),
         ] {
             let chips = field.chips();
-            assert_eq!(chips.len(), 6, "{field:?}");
+            assert_eq!(chips.len(), 7, "{field:?}");
             let parsed: Vec<Rgb> = chips.iter().map(|chip| parse_hex(chip).unwrap()).collect();
             for (i, a) in parsed.iter().enumerate() {
                 assert!(!parsed[i + 1..].contains(a), "{field:?} repeats {a:?}");
@@ -2750,68 +2915,57 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_interface_text_colour_is_refused_with_a_reason() {
-        // Text the same colour as the surface can never be accepted.
-        let surface = Theme::Dark.preset_tokens().window;
-        match judge_ui(
-            Theme::Dark,
-            UiOverrides::default(),
-            Slot::Text,
-            Some(surface),
-        ) {
-            UiVerdict::Reject(message) => {
-                assert!(!message.applied && message.scope == Scope::Interface);
-                assert!(message.text.starts_with("Not applied:"), "{}", message.text);
-            }
-            UiVerdict::Apply(..) => panic!("an unreadable text colour was accepted"),
+    fn an_unreadable_interface_text_colour_is_applied_with_an_advisory() {
+        // Text the same colour as the surface is applied all the same; the panel
+        // only says how it reads.
+        for theme in Theme::ALL {
+            let surface = theme.preset_tokens().window;
+            let verdict = judge_ui(theme, UiOverrides::default(), Slot::Text, Some(surface));
+            assert_eq!(verdict.overrides.text, Some(surface), "{theme:?}");
+            let note = verdict.note.expect("an advisory");
+            assert!(note.applied && note.scope == Scope::Interface);
+            assert!(note.text.starts_with("Low contrast 1.0:1"), "{}", note.text);
+            assert!(note.text.ends_with("(applied)."), "{}", note.text);
         }
-        // A good colour applies, and a reset always applies.
+        // A good colour applies without a note, and a reset always applies.
         let good = (0xf0, 0xf5, 0xf2);
-        match judge_ui(Theme::Dark, UiOverrides::default(), Slot::Text, Some(good)) {
-            UiVerdict::Apply(overrides, _) => assert_eq!(overrides.text, Some(good)),
-            UiVerdict::Reject(message) => panic!("{}", message.text),
-        }
+        let verdict = judge_ui(Theme::Dark, UiOverrides::default(), Slot::Text, Some(good));
+        assert_eq!(verdict.overrides.text, Some(good));
+        assert!(verdict.note.is_none());
         let bad = UiOverrides {
-            text: Some(surface),
+            text: Some(Theme::Dark.preset_tokens().window),
             ..UiOverrides::default()
         };
-        match judge_ui(Theme::Dark, bad, Slot::Text, None) {
-            UiVerdict::Apply(overrides, note) => {
-                assert!(overrides.is_default() && note.is_none());
+        let verdict = judge_ui(Theme::Dark, bad, Slot::Text, None);
+        assert!(verdict.overrides.is_default() && verdict.note.is_none());
+    }
+
+    #[test]
+    fn black_text_on_black_and_every_role_are_accepted_in_every_theme() {
+        let black = (0, 0, 0);
+        for theme in Theme::ALL {
+            for slot in Slot::ALL {
+                let verdict = judge_ui(theme, UiOverrides::default(), slot, Some(black));
+                let ui = ui_with(UiOverrides::default(), slot, Some(black));
+                assert_eq!(verdict.overrides, ui, "{theme:?} {slot:?}");
             }
-            UiVerdict::Reject(_) => panic!("a reset was refused"),
         }
     }
 
     #[test]
-    fn a_middling_interface_text_colour_applies_with_a_warning() {
-        // Contrast between 3:1 and 4.5:1 is accepted, with a note. Walk the grays
-        // from dark to light: the first accepted one must carry the warning.
-        let mut seen = None;
-        for level in (60..=230u8).step_by(2) {
-            let gray = (level, level, level);
-            if let UiVerdict::Apply(overrides, note) =
-                judge_ui(Theme::Dark, UiOverrides::default(), Slot::Text, Some(gray))
-            {
-                assert_eq!(overrides.text, Some(gray));
-                seen = Some(note);
-                break;
-            }
-        }
-        let note = seen
-            .expect("some gray is accepted")
-            .expect("the first accepted gray warns");
-        assert!(
-            note.applied && note.text.starts_with("Applied, but"),
-            "{}",
-            note.text
-        );
+    fn a_middling_interface_text_colour_applies_with_an_advisory() {
+        // About 3.5:1 against the dark surfaces: applied, with the quiet line.
+        let gray = (0x7c, 0x8a, 0x8e);
+        let verdict = judge_ui(Theme::Dark, UiOverrides::default(), Slot::Text, Some(gray));
+        assert_eq!(verdict.overrides.text, Some(gray));
+        let note = verdict.note.expect("a warning");
+        assert!(note.applied && note.text.starts_with("Low contrast "), "{}", note.text);
     }
 
     #[test]
-    fn terminal_colours_are_judged_through_the_palette_rules() {
+    fn terminal_colours_are_applied_with_advisories_never_refused() {
         let none = Overrides::NONE;
-        // Default text on a background of its own colour: rejected.
+        // Default text on a background of its own colour: applied, with a note.
         let fg = terminal_palette::resolve(PaletteMode::Dark, Theme::Dark, &none).foreground;
         match judge_terminal(
             PaletteMode::Dark,
@@ -2820,13 +2974,13 @@ mod tests {
             Token::Background,
             Some(fg),
         ) {
-            TerminalVerdict::Reject(message) => {
-                assert!(!message.applied && message.scope == Scope::Terminal);
-                assert!(message.text.starts_with("Not applied:"), "{}", message.text);
+            TerminalVerdict::Apply(Some(message)) => {
+                assert!(message.applied && message.scope == Scope::Terminal);
+                assert!(message.text.starts_with("Low contrast 1.0:1"), "{}", message.text);
             }
-            TerminalVerdict::Apply(_) => panic!("unreadable terminal text was accepted"),
+            _ => panic!("an unreadable terminal text colour must apply with an advisory"),
         }
-        // A reset is always applied, and a good colour applies.
+        // A reset is always applied, and a good colour applies without a note.
         assert!(matches!(
             judge_terminal(PaletteMode::Dark, Theme::Dark, &none, Token::Cursor, None),
             TerminalVerdict::Apply(None)
@@ -2866,18 +3020,20 @@ mod tests {
             surface: Some((1, 2, 3)),
             text: None,
             accent: Some((9, 9, 9)),
+            link: Some((7, 7, 7)),
         };
         let next = ui_with(start, Slot::Text, Some((4, 5, 6)));
         assert_eq!(next.surface, Some((1, 2, 3)));
         assert_eq!(next.text, Some((4, 5, 6)));
         assert_eq!(next.accent, Some((9, 9, 9)));
+        assert_eq!(next.link, Some((7, 7, 7)));
         assert!(ui_with(next, Slot::Surface, None).surface.is_none());
     }
 
     #[test]
     fn the_invalid_colour_note_names_the_expected_form() {
         let note = invalid_hex_message(Scope::Terminal);
-        assert!(!note.applied && note.text.contains("#1a2b3c"));
+        assert!(!note.applied && note.text.contains("#1a2b3c") && note.text.contains("#1ac"));
     }
 
     #[test]
@@ -2914,7 +3070,7 @@ mod tests {
     fn every_pointer_control_has_a_keyboard_stop() {
         let mut state = State::new();
         let shown = stops(&state);
-        for theme in [Theme::Dark, Theme::Light] {
+        for theme in Theme::ALL {
             assert!(shown.contains(&Stop::Theme(theme)), "{theme:?}");
         }
         for mode in [
@@ -3253,7 +3409,7 @@ mod tests {
         }
         let (mut window, mut settings, _terminal, _presses, _receive) = fixture();
         theme::set_ui_overrides(UiOverrides::default());
-        for theme in [Theme::Dark, Theme::Light] {
+        for theme in Theme::ALL {
             theme.apply();
             settings.open((1800, 1000), 52, Values::default());
             settings.sync_theme();
@@ -3274,7 +3430,7 @@ mod tests {
                 row_rect(row, panel.w, 0)
             };
             let selected = row_at(Item::ThemeRow(theme));
-            let other = row_at(Item::ThemeRow(theme.toggle()));
+            let other = row_at(Item::ThemeRow(theme.next()));
             assert_eq!(
                 pixel(
                     &shot,

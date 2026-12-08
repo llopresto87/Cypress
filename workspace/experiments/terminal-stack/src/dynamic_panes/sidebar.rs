@@ -1297,7 +1297,7 @@ fn paint(widget: &Widget, state: &State) {
     if let Some(toggle) = layout.toggle {
         let hovered = state.hover == Some(Hit::Toggle);
         if hovered || state.pressed == Some(Hit::Toggle) {
-            draw::set_draw_color(colour(t.pane_header));
+            draw::set_draw_color(colour(t.hover_fill));
             draw::draw_rounded_rectf(x0 + toggle.x, y0 + toggle.y, toggle.w, toggle.h, 5);
         }
         let icon = if state.collapsed {
@@ -1379,7 +1379,7 @@ fn paint(widget: &Widget, state: &State) {
         let live = state.enabled;
         let hovered = live && state.hover == Some(Hit::Search);
         if hovered {
-            draw::set_draw_color(colour(t.pane_header));
+            draw::set_draw_color(colour(t.hover_fill));
             draw::draw_rounded_rectf(x0 + search.x, y0 + search.y, search.w, search.h, 6);
         }
         icons::draw_in(
@@ -1436,7 +1436,7 @@ fn paint_settings(x0: i32, y0: i32, rect: Rect, state: &State, rail: bool) {
         draw::set_draw_color(colour(t.accent_border));
         draw::draw_rounded_rect(x, y, rect.w, rect.h, 6);
     } else if hovered {
-        draw::set_draw_color(colour(t.pane_header));
+        draw::set_draw_color(colour(t.hover_fill));
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 6);
     }
     let ink = if active { t.link } else { t.muted };
@@ -1600,21 +1600,21 @@ fn paint_row(
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
         if !rail {
             // A bar as well as a fill: the active row is not shown by colour alone.
-            draw::set_draw_color(colour(t.accent_bright));
+            draw::set_draw_color(colour(t.on_selected(t.accent_bright)));
             draw::draw_rounded_rectf(x, y, 3, rect.h, 1);
         } else {
             draw::set_draw_color(colour(t.accent_border));
             draw::draw_rounded_rect(x, y, rect.w, rect.h, 5);
         }
     } else if hot {
-        draw::set_draw_color(colour(t.pane_header));
+        draw::set_draw_color(colour(t.hover_fill));
         draw::draw_rounded_rectf(x, y, rect.w, rect.h, 5);
     }
     let live = state.enabled;
     let icon_ink = if !live {
         t.faint
     } else if active {
-        t.link
+        if rail { t.link } else { t.on_selected(t.link) }
     } else {
         t.muted
     };
@@ -1626,7 +1626,7 @@ fn paint_row(
     let ink = if !live {
         t.faint
     } else if active {
-        t.text_strong
+        t.on_selected(t.text_strong)
     } else {
         t.text
     };
