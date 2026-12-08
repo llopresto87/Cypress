@@ -17,7 +17,7 @@ From then on the method in those files asks each session to:
 - back each change with evidence that would show it wrong (a failing test first only where a test is owed);
 - hand steps that need a clean context to separate [agents](DOCUMENTATION.md#term-agent); the glossary's [skill](DOCUMENTATION.md#term-skill) entry says how an agent differs from a skill.
 
-Most of this is asked of the model, and only part of it is checked by a tool: [What it does not do](#what-it-does-not-do) says which part is which.
+Most of this is a request to the model, and only part of it is checked by a tool: [What it does not do](#what-it-does-not-do) says which part is which.
 
 ## Who it is for and not for
 
@@ -62,7 +62,7 @@ git clone https://github.com/llopresto87/Cypress
 ./Cypress/install.sh claude-code --project-dir /path/to/your/project
 ```
 
-You need bash and Python 3.14 or newer; with no Python at that version on `PATH`, the installer stops before it writes anything. The clone takes whatever the default branch holds when you run it, not a tagged release. In the second command, put your repository's path in place of the placeholder. That command only places files; its last line says the files are placed and the project's graph is not built yet. Then open a session rooted at your project and paste [`INSTALL_PROMPT.md`](INSTALL_PROMPT.md) into it. That starts the one-time [growth](DOCUMENTATION.md#term-growth) pass, which reads your repository and builds its graph. None of these steps asks you to learn the project's vocabulary first.
+You need bash and Python 3.14 or newer (check with `python3 --version`); with no Python at that version on `PATH`, the installer stops before it writes anything. The clone takes whatever the default branch holds when you run it, not a tagged release. In the second command, put your repository's path in place of the placeholder. That command only places files; its last line says the files are placed and the project's graph is not built yet. Then open a session rooted at your project and paste [`INSTALL_PROMPT.md`](INSTALL_PROMPT.md) into it. That starts the one-time [growth](DOCUMENTATION.md#term-growth) pass, which reads your repository and builds its graph. The session ends with a delivery message in the chat that lists what it grew, and your project then has `.cypress/coverage.json`. None of these steps asks you to learn the project's vocabulary first.
 
 On a first install, a harness may need a fresh session before it can start the agents that were just placed; the [delegation notes](core/method/delegation-bounds.md) record when, under `delegation.harness-registration`.
 
@@ -70,7 +70,9 @@ On a first install, a harness may need a fresh session before it can start the a
 
 ## See it in the Workspace
 
-The optional [CYPRESS Workspace](workspace/README.md) is a desktop window for working in a plant: your agent sessions and plain terminals in panes, with the project's specifications, decisions and runbooks beside them. Click a printed `SPEC-0012` or a file path in a terminal and it opens rendered in the inspector. The repository carries a built binary for Linux, macOS and Windows, so there is nothing to install; run `workspace/cypress-workspace` after cloning. It is alpha software, and its [README](workspace/README.md) says what is checked on which platform.
+The optional [CYPRESS Workspace](workspace/README.md) is a desktop window for working in a plant (CYPRESS's word for a project that has the method installed). Your agent sessions and plain terminals sit in panes, with the project's specifications, decisions and runbooks beside them. Click a printed `SPEC-0012` or a file path in a project console and it opens rendered in the inspector.
+
+The repository carries a built binary for Linux, macOS and Windows, so there is nothing to build. After cloning, run `workspace/cypress-workspace` (`workspace\cypress-workspace.cmd` on Windows); Linux needs the desktop libraries listed in the Workspace README. It is alpha software, and that README says what is checked on which platform.
 
 ![The CYPRESS Workspace: a sidebar listing a project's specifications, a project console and a terminal side by side, and the document inspector showing a rendered specification.](docs/assets/workspace/hero-dark.png)
 
@@ -82,7 +84,7 @@ CYPRESS is a written [workflow](DOCUMENTATION.md#term-workflow), not a program. 
 
 The steps are written down as [protocols](DOCUMENTATION.md#term-protocol), procedures a session follows in order, and the [protocols reference](documentation/protocols-reference.md) lists them. The method asks each task to be sorted into a risk [tier](DOCUMENTATION.md#term-tier) first, from a question (T0) to a change to architecture or contracts (T3), and the tier decides how much process the task gets. A T3 change gets a specification, evidence for each change with a failing test before the code where one is owed ([test-first development](DOCUMENTATION.md#term-test-first)), and review by separate workers.
 
-Routine work is meant to stay routine. A small change no specification covers takes a lighter path, authorized by the evidence that tells success from failure and a one-line record of why. The session makes deterministic steps and a one-file mechanical edit itself instead of starting a worker for them, and a separate reviewer still reads that edit. The close-out at the end of a task starts a librarian only when its checks find something to file. [What's new in 9.0](documentation/whats-new-9.md) lists these paths.
+A small change no specification covers takes a lighter path, authorized by the evidence that tells success from failure and a one-line record of why. The session makes deterministic steps and a one-file mechanical edit itself instead of starting a worker for them, and a separate reviewer still reads that edit. The close-out at the end of a task starts a librarian only when its checks find something to file. [What's new in 9.0](documentation/whats-new-9.md) lists these paths.
 
 Those workers are [specialists](DOCUMENTATION.md#term-specialist): roles such as `architect`, `tester` and `reviewer`, each defined in one file that names its tools and its model class. The [agents reference](documentation/agents-reference.md) lists all of them.
 
