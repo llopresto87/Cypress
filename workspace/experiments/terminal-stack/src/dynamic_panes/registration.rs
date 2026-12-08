@@ -385,7 +385,8 @@ impl Form {
                 button.set_label_font(theme::UI_BOLD_FONT);
             }
         }
-        projects.set_frame(fltk::enums::FrameType::DownBox);
+        projects.set_text_size(13);
+        theme::outlined::style_choice(&mut projects);
         cwd.set_frame(fltk::enums::FrameType::DownBox);
 
         escape(&mut add, send, &focus);
