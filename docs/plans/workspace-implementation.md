@@ -124,8 +124,8 @@ real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
 Binaries: all five committed binaries (linux x86_64/aarch64, macos arm64/x86_64,
-   windows x86_64) were refreshed from CI run 47952224903 (all six jobs green, head
-   dba6acd) and their notices regenerated. They are stale again after any later
+   windows x86_64) were refreshed from CI run 47958217398 (all six jobs green, head
+   e0ee8e9) and their notices regenerated. They are stale again after any later
    source change. The macOS arm64 binary is the one inside the verified package
    of that run. Not yet done: bundling libXinerama/libXcursor/libXfixes beside the
    Linux binaries for minimal Wayland desktops.
