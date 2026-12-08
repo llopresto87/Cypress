@@ -69,6 +69,10 @@ impl Slot {
 pub(super) enum Scope {
     Interface,
     Terminal,
+    /// The text-size control.
+    Text,
+    /// The scrollback control.
+    Scrollback,
 }
 
 /// A colour row: an interface slot or a terminal token.
@@ -110,6 +114,14 @@ impl Field {
             Field::Ui(Slot::Surface) => &CHIPS_SURFACE,
             Field::Ui(Slot::Text) => &CHIPS_TEXT,
             Field::Ui(Slot::Accent) => &CHIPS_ACCENT,
+            // The terminal chips follow the terminal's own surface (its mode),
+            // not the interface's: a dark terminal offers dark-terminal choices.
+            Field::Term(Token::Foreground) if terminal_is_light() => &CHIPS_FOREGROUND_LIGHT,
+            Field::Term(Token::Background) if terminal_is_light() => &CHIPS_BACKGROUND_LIGHT,
+            Field::Term(Token::Cursor) if terminal_is_light() => &CHIPS_CURSOR_LIGHT,
+            Field::Term(Token::SelectionBackground) if terminal_is_light() => {
+                &CHIPS_SELECTION_LIGHT
+            }
             Field::Term(Token::Foreground) => &CHIPS_FOREGROUND,
             Field::Term(Token::Background) => &CHIPS_BACKGROUND,
             Field::Term(Token::Cursor) => &CHIPS_CURSOR,
@@ -166,20 +178,38 @@ const CHIPS_TEXT_LIGHT: [&str; 6] = [
     "#1f2b28", "#111111", "#202a25", "#24292f", "#2b2b2b", "#1b2a33",
 ];
 const CHIPS_ACCENT_LIGHT: [&str; 6] = [
-    "#2c5e40", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
+    "#256543", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
 ];
 const CHIPS_FOREGROUND: [&str; 6] = [
-    "#e1e7e3", "#d7e3e1", "#c9d1d9", "#f2f2f2", "#202a25", "#111111",
+    "#e1e7e3", "#d7e3e1", "#c9d1d9", "#f2f2f2", "#cfd8dc", "#e8e8e8",
 ];
 const CHIPS_BACKGROUND: [&str; 6] = [
-    "#181c1b", "#0e1519", "#101418", "#1e1e2e", "#f7f9f7", "#fdf6e3",
+    "#181c1b", "#0e1519", "#101418", "#1e1e2e", "#0b1220", "#141a1d",
 ];
 const CHIPS_CURSOR: [&str; 6] = [
-    "#86bd9b", "#a1cdb1", "#ffcc66", "#7aa7e6", "#386a4a", "#000000",
+    "#86bd9b", "#a1cdb1", "#ffcc66", "#7aa7e6", "#e0b36a", "#c79ae6",
 ];
 const CHIPS_SELECTION: [&str; 6] = [
     "#3a5146", "#264c63", "#5a4a2a", "#4a3a5e", "#9ac3a6", "#c8d8ff",
 ];
+const CHIPS_FOREGROUND_LIGHT: [&str; 6] = [
+    "#202a25", "#111111", "#1f2b28", "#24292f", "#2b2b2b", "#1b2a33",
+];
+const CHIPS_BACKGROUND_LIGHT: [&str; 6] = [
+    "#f7f9f7", "#fdf6e3", "#ffffff", "#f5f1e8", "#eef3f2", "#fafafa",
+];
+const CHIPS_CURSOR_LIGHT: [&str; 6] = [
+    "#386a4a", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#000000",
+];
+const CHIPS_SELECTION_LIGHT: [&str; 6] = [
+    "#2c5e40", "#2f5fa8", "#8a5a12", "#7a3f99", "#a03a4a", "#1f6f6a",
+];
+
+/// Whether the terminal's effective background is light (the preset's, or the
+/// user's own override), which picks the terminal chips.
+fn terminal_is_light() -> bool {
+    crate::terminal_palette::luminance(crate::terminal_palette::current().background) > 0.4
+}
 
 /// What the panel asks `run()` to do. Validation already happened here, so each
 /// event is something `run()` may apply.
@@ -474,13 +504,23 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::Gap);
     items.push(Item::Section(Section::Text));
     items.push(Item::TextSize);
+    if message == Some(Scope::Text) {
+        items.push(Item::Message(Scope::Text));
+    }
     items.push(Item::Gap);
     items.push(Item::Section(Section::Scrollback));
     items.push(Item::Scrollback);
+    if message == Some(Scope::Scrollback) {
+        items.push(Item::Message(Scope::Scrollback));
+    }
     items.push(Item::Gap);
     items.push(Item::Section(Section::Behaviour));
     items.push(Item::HideInspector);
-    items.push(Item::Gap);
+    // Room under the last row, so a scroll to the end (or a re-scroll after a
+    // menu pick) never leaves it against the panel's edge.
+    for _ in 0..3 {
+        items.push(Item::Gap);
+    }
     let mut top = 0;
     items
         .into_iter()
@@ -2479,6 +2519,39 @@ mod tests {
             text: "x".into(),
         });
         state
+    }
+
+    #[test]
+    fn a_note_sits_under_the_control_that_was_used() {
+        for (scope, control) in [
+            (Scope::Text, Item::TextSize),
+            (Scope::Scrollback, Item::Scrollback),
+        ] {
+            let list = rows(false, Some(scope));
+            let at = list.iter().position(|row| row.item == control).unwrap();
+            assert_eq!(list[at + 1].item, Item::Message(scope));
+        }
+        assert!(!rows(false, Some(Scope::Text))
+            .iter()
+            .any(|row| row.item == Item::Message(Scope::Interface)));
+    }
+
+    #[test]
+    fn the_terminal_chips_follow_the_terminal_mode_and_the_default_accent_is_a_chip() {
+        use crate::terminal_palette::{with_test_state, Mode, Overrides};
+        let dark = with_test_state(Mode::Dark, Overrides::NONE, || {
+            Field::Term(Token::Background).chips()
+        });
+        let light = with_test_state(Mode::Light, Overrides::NONE, || {
+            Field::Term(Token::Background).chips()
+        });
+        assert_ne!(dark, light);
+        assert_eq!(parse_hex(dark[0]), Some(crate::terminal_palette::DARK.background));
+        assert_eq!(parse_hex(light[0]), Some(crate::terminal_palette::LIGHT.background));
+        assert_eq!(
+            parse_hex(CHIPS_ACCENT_LIGHT[0]),
+            Some(crate::theme::tokens::LIGHT_TOKENS.accent_bright)
+        );
     }
 
     #[test]

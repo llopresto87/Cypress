@@ -1114,9 +1114,12 @@ impl Pane {
     /// Whether a program runs in the pane (a stopped or restored placeholder, or
     /// a console whose program has exited, does not).
     fn is_running(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.borrow().exit_status.is_none())
+        self.session.as_ref().is_some_and(|session| {
+            let session = session.borrow();
+            !session.user_stop_requested
+                && !session.connection_closed
+                && session.exit_status.is_none()
+        })
     }
 
     fn retries_session(&self) -> bool {
@@ -1611,7 +1614,9 @@ fn new_pane(
             status: &status,
             harness: &session.harness,
             selected: draw_focus.selected.get() == Some(id),
-            running: true,
+            running: !session.user_stop_requested
+                && !session.connection_closed
+                && session.exit_status.is_none(),
             input,
             buttons: true,
             hover: draw_header_hover.get(),
@@ -1627,6 +1632,7 @@ fn new_pane(
             ],
             &[
                 header.selected,
+                header.running,
                 header.input,
                 // The find outline is drawn over the grid: when it comes or
                 // goes, a row repaint would not reach all of it.
@@ -5146,9 +5152,12 @@ pub(crate) fn run(
                     };
                     if let (Some(reason), true) = (refusal, focus.ownership.epoch() == epoch) {
                         if let Some(panel) = &mut settings_panel {
+                            // The note goes under the control that was used.
                             let scope = match action {
                                 AppearanceAction::TerminalMode(_)
                                 | AppearanceAction::TerminalColor(..) => settings::Scope::Terminal,
+                                AppearanceAction::StepText(_) => settings::Scope::Text,
+                                AppearanceAction::Scrollback(_) => settings::Scope::Scrollback,
                                 _ => settings::Scope::Interface,
                             };
                             panel.set_message(Some(settings::Message {
