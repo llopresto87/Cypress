@@ -70,7 +70,9 @@ jobs:
         run: workspace/scripts/windows-build.sh --online --publish
 
       - name: Collect the executables and the checksum in one directory
-        run: cp workspace/bin/windows-x86_64/cypress-workspace.exe.sha256 workspace/.build/windows-dist/
+        run: |
+          cp workspace/bin/windows-x86_64/cypress-workspace.exe.sha256 workspace/.build/windows-dist/
+          cp workspace/cypress-workspace.cmd workspace/.build/windows-dist/
 
       - name: Hand the executables to the Windows job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -100,14 +102,29 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Get-ChildItem -Recurse dist -Filter cypress-workspace.exe | Select-Object -First 1).FullName
-          & $exe --help
+          # The executable is a GUI-subsystem program: PowerShell only waits for
+          # it and captures its output when the output goes through a pipe.
+          $text = (& $exe --help | Out-String)
           if ($LASTEXITCODE -ne 0) { throw "--help exited $LASTEXITCODE" }
+          Write-Host $text
+          if ($text -notmatch '--self-check') { throw "usage text missing from captured output" }
+
+      - name: The .cmd launcher runs a command-line mode synchronously
+        shell: cmd
+        run: |
+          mkdir launcher\bin\windows-x86_64
+          copy dist\cypress-workspace.cmd launcher\ >nul
+          for /r dist %%F in (cypress-workspace.exe cypress-workspace.exe.sha256) do copy "%%F" launcher\bin\windows-x86_64\ >nul
+          call launcher\cypress-workspace.cmd --help > launcher-help.txt
+          if errorlevel 1 exit /b 1
+          findstr /c:"--self-check" launcher-help.txt
 
       - name: Disposable ConPTY self-check
         shell: pwsh
         run: |
           $exe = (Get-ChildItem -Recurse dist -Filter cypress-workspace.exe | Select-Object -First 1).FullName
-          & $exe --self-check
+          # Piped, so PowerShell waits for the GUI-subsystem executable.
+          & $exe --self-check | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "--self-check exited $LASTEXITCODE" }
 
       - name: Unit tests on Windows

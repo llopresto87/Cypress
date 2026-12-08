@@ -151,7 +151,14 @@ impl Tree {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // The GUI-subsystem app has no console to share: without this the
+            // Python child would flash a console window.
+            command.creation_flags(crate::winsys::CREATE_NO_WINDOW);
+        }
+        #[cfg(not(any(unix, windows)))]
         let _ = command;
     }
 

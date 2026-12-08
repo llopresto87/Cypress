@@ -219,8 +219,33 @@ Still open:
   assignment is not covered.
 - No ACL check on the preferences folder, and the gap between resolving a parent
   and opening a child is not closed (see below).
-- CI runs the `.exe` directly; `cypress-workspace.cmd` has never been run on
-  Windows.
+- CI runs `cypress-workspace.cmd` only through its synchronous path
+  (`--help`); the detached no-argument start has not been run on a desktop.
+
+No console window (GUI subsystem):
+
+- The release executable is linked for the Windows GUI subsystem
+  (`windows_subsystem = "windows"`, PE Subsystem 2), so a double-click or a
+  shortcut opens the app with no black console behind it. Unit-test executables
+  (`cfg(test)`) and debug builds stay console programs, so test output is
+  captured and `cargo run` prints. `windows-build.sh` checks the PE header
+  (`scripts/check-pe-subsystem.py`): the shipped binary must be GUI, the test
+  executable console.
+- Command-line modes (`--help`, `--self-check`, any start with an argument)
+  call `AttachConsole(ATTACH_PARENT_PROCESS)` first and point stdout and stderr
+  at the parent console only when those handles are not already valid, so a
+  pipe or file from the parent (CI, a redirect) is left alone. A start with no
+  argument attaches and prints nothing; its startup failures (for example an
+  unusable preferences folder) and panics show in a message box instead. In
+  PowerShell, pipe a GUI-subsystem program's output (`| Out-String`) to make
+  the shell wait for it.
+- Children started by the app (the readiness Python export) use
+  `CREATE_NO_WINDOW`; console shells run in a ConPTY and have no window.
+- `cypress-workspace.cmd` with no argument checks the hash, then starts the
+  executable detached (`start`) and exits at once; with arguments it runs it
+  synchronously and returns its exit code. A `.cmd` always shows a console for
+  a moment when double-clicked; to avoid even that, double-click
+  `bin\windows-x86_64\cypress-workspace.exe` itself.
 
 `workspace/scripts/windows-build.sh` cross-builds `cypress-workspace.exe` and a
 unit-test executable for `x86_64-pc-windows-gnu` inside Debian 12 with
@@ -739,7 +764,7 @@ workflow is on the default branch). Its jobs:
 | --- | --- | --- |
 | `linux` (x86_64 and aarch64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `linux-build.sh --online --publish` in the Debian 12 image (enforces the glibc 2.36 floor, records the SHA-256), then the unit tests in that image on the same architecture |
 | `windows-build` | `ubuntu-24.04` | `windows-build.sh --online --publish`: the MinGW-w64 cross-build of the executable and the unit-test executable |
-| `windows-run` | `windows-2025` | downloads both, runs `--help`, the ConPTY `--self-check` and the unit tests |
+| `windows-run` | `windows-2025` | downloads both, runs `--help` (captured, usage asserted), the `.cmd` launcher with `--help`, the ConPTY `--self-check` and the unit tests |
 | `macos-x86_64` | `macos-15-intel` | Rust 1.100.1 and the runner's CMake, `cargo test`, a stripped release build |
 | `macos-arm64` | `macos-15` | `scripts/ci-native.sh --online`: the pinned, sandboxed package flow |
 

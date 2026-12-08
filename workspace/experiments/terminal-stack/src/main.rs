@@ -1,4 +1,8 @@
 //! Optional native CYPRESS Workspace and its explicit terminal fixtures.
+// Windows release builds use the GUI subsystem so no console window opens
+// behind the app. Unit-test executables (`cfg(test)`) and debug builds stay
+// console programs so their output is captured and `cargo run` prints.
+#![cfg_attr(all(windows, not(test), not(debug_assertions)), windows_subsystem = "windows")]
 mod authored_outline;
 mod bench;
 mod capture;
@@ -4878,7 +4882,37 @@ impl StartupMode {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    // A command-line mode prints where it was run; a plain start has no
+    // console, so a startup failure goes to a message box instead.
+    #[cfg(windows)]
+    let gui_start = std::env::args_os().len() <= 1;
+    #[cfg(windows)]
+    if gui_start {
+        std::panic::set_hook(Box::new(|info| {
+            winsys::message_box(
+                "CYPRESS Workspace stopped",
+                &format!("The workspace hit an internal error and must close.\n\n{info}"),
+            );
+        }));
+    } else {
+        winsys::attach_parent_console();
+    }
+    if let Err(error) = run_main() {
+        #[cfg(windows)]
+        if gui_start {
+            winsys::message_box(
+                "CYPRESS Workspace could not start",
+                &error.to_string(),
+            );
+            std::process::exit(1);
+        }
+        eprintln!("Error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let first = arguments.next();
     #[cfg(unix)]

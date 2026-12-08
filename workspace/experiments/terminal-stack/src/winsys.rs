@@ -139,6 +139,68 @@ pub(crate) fn link_count(file: &fs::File) -> io::Result<u32> {
     Ok(information(file)?.nNumberOfLinks)
 }
 
+/// `CREATE_NO_WINDOW`: a child of the GUI-subsystem executable must not get a
+/// console window of its own.
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The release executable is built for the GUI subsystem, so it has no console.
+/// When a command-line mode was asked for, attach to the parent's console and
+/// point the standard output and error handles at it, but only for a handle
+/// that is not already valid: a pipe or file handed over by the parent (CI, a
+/// redirect) is left untouched. Failure to attach is harmless (an Explorer
+/// start has no parent console; a console-subsystem build already has one).
+pub(crate) fn attach_parent_console() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Console::{
+            AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+            STD_OUTPUT_HANDLE,
+        },
+    };
+    let missing = |which| {
+        // SAFETY: GetStdHandle only reads the process's standard handle slot.
+        let handle = unsafe { GetStdHandle(which) };
+        handle.is_null() || handle == INVALID_HANDLE_VALUE
+    };
+    let (need_out, need_err) = (missing(STD_OUTPUT_HANDLE), missing(STD_ERROR_HANDLE));
+    if !need_out && !need_err {
+        return;
+    }
+    // SAFETY: no pointers; fails harmlessly when there is no parent console
+    // or this process already has one.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    for (needed, which) in [(need_out, STD_OUTPUT_HANDLE), (need_err, STD_ERROR_HANDLE)] {
+        if !needed {
+            continue;
+        }
+        if let Ok(console) = fs::OpenOptions::new().write(true).open("CONOUT$") {
+            // The handle stays open for the life of the process on purpose.
+            let raw = console.into_raw_handle() as HANDLE;
+            // SAFETY: `raw` is a valid, open console output handle.
+            unsafe { SetStdHandle(which, raw) };
+        }
+    }
+}
+
+/// Show a startup failure where a GUI start has no console to print it to.
+/// The text is cut to a bounded length; callers pass no secrets.
+pub(crate) fn message_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let wide = |s: &str, max: usize| -> Vec<u16> {
+        s.chars()
+            .take(max)
+            .collect::<String>()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let (title, text) = (wide(title, 120), wide(text, 1200));
+    // SAFETY: both buffers are NUL-terminated and outlive the call; a null
+    // owner window is allowed.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

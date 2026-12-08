@@ -30,6 +30,9 @@ binary="$out/x86_64-pc-windows-gnu/release/cypress-workspace.exe"
 tests=$(run cargo test --release --no-run --locked $net --target x86_64-pc-windows-gnu \
     --manifest-path "$manifest" --message-format=json \
     | sed -n 's/.*"executable":"\([^"]*cypress_workspace[^"]*\.exe\)".*/\1/p' | tail -1)
+# The shipped executable must be a GUI-subsystem program (no console window);
+# the test executable must stay a console program so its output is captured.
+python3 "$workspace_dir/scripts/check-pe-subsystem.py" "$binary" gui
 mkdir -p "$workspace_dir/.build/windows-dist"
 cp "$binary" "$workspace_dir/.build/windows-dist/cypress-workspace.exe"
 if [ -n "$tests" ]; then
@@ -38,6 +41,7 @@ else
     echo "The unit-test executable was not built (the test build failed above)." >&2
     exit 1
 fi
+python3 "$workspace_dir/scripts/check-pe-subsystem.py" "$workspace_dir/.build/windows-dist/cypress-workspace-tests.exe" console
 echo "Built: $workspace_dir/.build/windows-dist"
 if [ "$publish" = true ]; then
     dest="$workspace_dir/bin/windows-x86_64"
