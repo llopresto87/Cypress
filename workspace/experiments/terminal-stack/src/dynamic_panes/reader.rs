@@ -426,6 +426,9 @@ pub(super) struct Reader {
     tables_return_position: i32,
     outline: Option<outline::View>,
     outline_active: Rc<Cell<bool>>,
+    /// Start offset of the selected outline row's line (-1 when none): the
+    /// display's draw hook paints the accent bar there.
+    outline_mark: Rc<Cell<i32>>,
     close: Button,
     footer: Flex,
     section_footer: Flex,
@@ -752,6 +755,27 @@ impl Reader {
         };
 
         let mut surface = reader_surface();
+        let outline_mark = Rc::new(Cell::new(-1_i32));
+        {
+            // The selected outline row is the display's own selection (a full-width
+            // band in the list's selected fill); the 3 px accent bar of the
+            // sidebar list's selection is painted over it once the display is drawn.
+            let mark = outline_mark.clone();
+            surface.display.super_draw_first(true);
+            surface.display.draw(move |display| {
+                let position = mark.get();
+                if position < 0 {
+                    return;
+                }
+                let (_, top) = display.position_to_xy(position);
+                fltk::draw::set_font(theme::fonts::chrome_font(), crate::READER_LINE_PITCH_SIZE);
+                let height = fltk::draw::height();
+                fltk::draw::push_clip(display.x(), display.y(), display.w(), display.h());
+                fltk::draw::set_draw_color(theme::color(theme::tokens::tokens().accent_bright));
+                fltk::draw::draw_rectf(display.x(), top, 3, height);
+                fltk::draw::pop_clip();
+            });
+        }
         #[cfg(feature = "plant-link-check")]
         let mut backend = backend;
         #[cfg(feature = "plant-link-check")]
@@ -1226,6 +1250,7 @@ impl Reader {
             tables_return_position: 0,
             outline: None,
             outline_active,
+            outline_mark,
             close,
             footer,
             section_footer,
@@ -1713,6 +1738,7 @@ impl Reader {
             .display
             .set_selection_color(theme::Role::SelectionBackground.color());
         self.outline_active.set(false);
+        self.outline_mark.set(-1);
         self.set_outline_filter_visible(false);
         self.outline_scope.hide();
         self.outline_filter.set_value("");
@@ -1997,12 +2023,15 @@ impl Reader {
         } else {
             &text
         });
+        self.outline_mark.set(-1);
         if let Some((start, end)) = span.filter(|_| count > 0) {
             // The selected row takes the list's selected-row fill.
             self.surface
                 .display
                 .set_selection_color(theme::color(crate::theme::tokens::tokens().row_selected));
-            self.surface.text.select(start as i32, end as i32);
+            // Through the newline, so the fill runs to the right edge.
+            self.surface.text.select(start as i32, end as i32 + 1);
+            self.outline_mark.set(start as i32);
         }
         self.outline_button.set_label("Document");
         self.source.set_label("Open source");
