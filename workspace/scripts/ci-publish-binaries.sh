@@ -136,7 +136,8 @@ for cpu in x86_64 aarch64; do
     put "$d/cypress-workspace" "$dest"
     put "$d/cypress-workspace.sha256" "$dest"
     for f in "$d"/lib/*; do put "$f" "$dest/lib"; done
-    chmod 0644 "$dest"/lib/* "$dest/cypress-workspace.sha256"
+    chmod 0644 "$dest"/lib/PACKAGES.txt "$dest"/lib/copyright.* "$dest/cypress-workspace.sha256"
+    chmod 0755 "$dest"/lib/*.so.*  # shared libraries keep the executable bit they are committed with
     chmod 0755 "$dest/cypress-workspace"
 done
 dest=$bin/macos-x86_64

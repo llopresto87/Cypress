@@ -120,7 +120,8 @@ class PublishTests(unittest.TestCase):
                      "macos-aarch64/cypress-workspace", "macos-x86_64/cypress-workspace",
                      "windows-x86_64/cypress-workspace.exe"):
             self.assertTrue(os.access(b / name, os.X_OK), name)
-        self.assertFalse(os.access(b / "linux-x86_64/lib/libXfixes.so.3", os.X_OK))
+        self.assertTrue(os.access(b / "linux-x86_64/lib/libXfixes.so.3", os.X_OK))
+        self.assertFalse(os.access(b / "linux-x86_64/lib/PACKAGES.txt", os.X_OK))
         self.assertTrue((b / "linux-aarch64/lib/PACKAGES.txt").is_file())
         self.assertTrue((b / "linux-x86_64/lib/copyright.libxfixes3").is_file())
         self.assertFalse((b / "windows-x86_64/cypress-workspace-tests.exe").exists())
