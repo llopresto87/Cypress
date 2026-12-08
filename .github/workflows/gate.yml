@@ -26,13 +26,49 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # The full two-platform gate runs at night (01:17 UTC) and on demand; a push
+  # or pull request gets the quick job below. The macOS runners are scarce and
+  # slow, and a push that waits an hour for one is a push nobody waits for.
+  schedule:
+    - cron: "17 1 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # What every push and pull request runs: the steps whose declared inputs
+  # changed since the push's base (`tests/run.sh --changed`: the cheap lint steps
+  # always, the rest only when their inputs moved), on Linux only. It is
+  # not the release gate; it says "the basic checks pass for this change", and
+  # `gate` below, nightly, says the same for the whole tree on both platforms.
+  gate-quick:
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Quick gate, the steps this change touches
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          base="origin/main"
+          if [ -n "${BASE_REF:-}" ]; then base="origin/${BASE_REF}"; 
+          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"; fi
+          echo "quick gate against $base"
+          bash tests/run.sh --changed "$base"
+
   gate:
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false          # report BOTH platforms; a macOS-only failure
                                 # is the finding this matrix exists to surface
@@ -74,7 +110,7 @@ jobs:
   # every matrix leg, and a skipped or cancelled leg fails it.
   gate-complete:
     needs: gate
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       - name: Every leg of the gate matrix passed
