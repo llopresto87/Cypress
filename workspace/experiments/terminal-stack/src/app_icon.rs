@@ -63,6 +63,75 @@ pub(crate) fn rgba(size: usize) -> Vec<u8> {
     out
 }
 
+fn crc32(bytes: impl Iterator<Item = u8>, mut crc: u32) -> u32 {
+    for byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    crc
+}
+
+/// A PNG of the icon, `size` x `size` (stored, uncompressed deflate blocks: no
+/// dependency, and the macOS Dock takes it as image data).
+pub(crate) fn png(size: usize) -> Vec<u8> {
+    let pixels = rgba(size);
+    let mut raw = Vec::with_capacity(size * (size * 4 + 1));
+    for row in pixels.chunks(size * 4) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (index, block) in blocks.iter().enumerate() {
+        z.push(u8::from(index + 1 == blocks.len()));
+        z.extend((block.len() as u16).to_le_bytes());
+        z.extend((!(block.len() as u16)).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        out.extend((data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = !crc32(data.iter().copied(), crc32(kind.iter().copied(), 0xFFFF_FFFF));
+        out.extend(crc.to_be_bytes());
+    };
+    let mut header = Vec::new();
+    header.extend((size as u32).to_be_bytes());
+    header.extend((size as u32).to_be_bytes());
+    header.extend([8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &header);
+    chunk(b"IDAT", &z);
+    chunk(b"IEND", &[]);
+    out
+}
+
+/// The macOS Dock and application-switcher icon (no bundle icon exists for a
+/// bare binary, and FLTK's Cocoa window takes no icon).
+#[cfg(target_os = "macos")]
+pub(crate) fn set_dock_icon() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(&png(256));
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    let image: Retained<NSImage> = image;
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+}
+
 /// The same drawing as an SVG (the Linux desktop icon).
 #[cfg(test)]
 pub(crate) fn svg() -> String {
@@ -104,6 +173,18 @@ mod tests {
     fn write_the_svg() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/linux/cypress-workspace.svg");
         std::fs::write(path, svg()).unwrap();
+    }
+
+    #[test]
+    fn the_png_decodes_to_the_same_pixels() {
+        let size = 48;
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png(size)));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut reader = decoder.read_info().expect("a valid png");
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buffer).expect("its pixels");
+        assert_eq!((info.width, info.height), (size as u32, size as u32));
+        assert_eq!(&buffer[..info.buffer_size()], rgba(size).as_slice());
     }
 
     #[test]

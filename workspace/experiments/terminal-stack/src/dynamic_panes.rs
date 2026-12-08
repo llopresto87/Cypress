@@ -3824,6 +3824,8 @@ pub(crate) fn run(
     if let Ok(icon) = fltk::image::RgbImage::new(&crate::app_icon::rgba(64), 64, 64, fltk::enums::ColorDepth::Rgba8) {
         window.set_icon(Some(icon));
     }
+    #[cfg(target_os = "macos")]
+    crate::app_icon::set_dock_icon();
     // `root` pins the status bar to the bottom whatever `outer` shows: while the
     // launch form is open the console row is hidden and nothing in `outer` is
     // flexible, which would otherwise lift the bar to sit under the form.

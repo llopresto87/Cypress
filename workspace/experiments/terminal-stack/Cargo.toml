@@ -31,7 +31,8 @@ fltk = { version = "=1.5.23", features = ["use-wayland"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos = "=0.22.2"
 objc2 = "=0.5.3"
-objc2-app-kit = { version = "=0.2.2", features = ["NSAppearance", "NSPasteboard", "NSWindow"] }
+objc2-app-kit = { version = "=0.2.2", features = ["NSAppearance", "NSApplication", "NSImage", "NSPasteboard", "NSWindow"] }
+objc2-foundation = { version = "=0.2.2", features = ["NSData", "NSThread"] }
 
 [features]
 default = ["plant-link-check"]
