@@ -1851,6 +1851,7 @@ fn new_pane(
             running: !session.user_stop_requested
                 && !session.connection_closed
                 && session.exit_status.is_none(),
+            placeholder: false,
             input,
             buttons: true,
             hover: draw_header_hover.get(),
@@ -2383,6 +2384,17 @@ struct StoppedColours {
 
 fn stopped_colours(palette: &crate::terminal_palette::TerminalPalette) -> StoppedColours {
     use crate::terminal_palette::contrast;
+    // High contrast: the interface's own tokens, black fill and white outline.
+    if theme::Theme::current() == theme::Theme::HighContrast {
+        let t = theme::tokens();
+        return StoppedColours {
+            text: t.text,
+            muted: t.muted,
+            button: crate::terminal_palette::HC_BLACK,
+            button_hover: t.hover_fill,
+            button_line: t.text,
+        };
+    }
     let (fg, bg) = (palette.foreground, palette.background);
     // `amount` of the way from `from` to `to`, in sixteenths.
     let mix = |from: theme::Rgb, to: theme::Rgb, amount: u16| -> theme::Rgb {
@@ -2409,6 +2421,43 @@ fn stopped_colours(palette: &crate::terminal_palette::TerminalPalette) -> Stoppe
     }
 }
 
+/// Horizontal padding between a stopped pane's edge and its status text.
+const STOPPED_TEXT_PAD: i32 = 16;
+/// Below this inner width the long "Stopped · Start console to ..." hint is cut
+/// to "Stopped": the button already says how to start.
+const STOPPED_SHORT_BELOW: i32 = 200;
+const STOPPED_HINT: &str = "Stopped · Start console to open a terminal";
+
+/// The status text of a stopped pane as the lines to draw: every line measures at
+/// most `width`. A narrow pane shows only "Stopped" for the long hint, words wrap
+/// at spaces, and a single word wider than the width is cut with an ellipsis.
+fn stopped_label_lines(status: &str, width: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    let status = if status == STOPPED_HINT && width + 2 * STOPPED_TEXT_PAD < STOPPED_SHORT_BELOW {
+        "Stopped"
+    } else {
+        status
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for word in status.split_whitespace() {
+        let mut word = word.to_owned();
+        if measure(&word) > width {
+            while word.chars().count() > 1 && measure(&format!("{word}…")) > width {
+                word.pop();
+            }
+            word.push('…');
+        }
+        match lines.last_mut() {
+            Some(last) if measure(&format!("{last} {word}")) <= width => {
+                last.push(' ');
+                last.push_str(&word);
+            }
+            _ => lines.push(word),
+        }
+    }
+    lines.truncate(4);
+    lines
+}
+
 /// Where a stopped pane's "Start console" button sits, centred in the lower part
 /// of the card: (x, y, width, height) in window coordinates.
 fn stopped_start_button(bounds: &Bounds) -> (i32, i32, i32, i32) {
@@ -2427,6 +2476,9 @@ fn stopped_pane(
     let palette = theme::selected();
     let mut frame = Frame::default();
     palette.style_frame(&mut frame, theme::Role::TerminalBackground, 14);
+    // The label only stores the status text the draw callback reads; FLTK must
+    // never paint it itself.
+    frame.set_label_type(fltk::enums::LabelType::None);
     let draw_focus = focus.clone();
     let draw_title = title.clone();
     let project_label = Rc::new(RefCell::new(PaneProjectLabel::default()));
@@ -2467,6 +2519,7 @@ fn stopped_pane(
                 harness: "",
                 selected,
                 running: false,
+                placeholder: true,
                 input: false,
                 buttons: true,
                 hover: draw_header_hover.get(),
@@ -2486,14 +2539,25 @@ fn stopped_pane(
         draw::set_draw_color(theme::color(colours.muted));
         draw::set_font(theme::UI_FONT, 13);
         let (button_x, button_y, button_w, button_h) = stopped_start_button(&bounds);
-        draw::draw_text2(
-            status,
-            bounds.x + inset,
-            bounds.y + VIEWPORT_TOP - 2,
-            (bounds.w - 2 * inset).max(0),
-            (button_y - (bounds.y + VIEWPORT_TOP) - 6).max(0),
-            Align::Inside | Align::Center | Align::Bottom | Align::Wrap | Align::Clip,
-        );
+        let text_w = (bounds.w - 2 * STOPPED_TEXT_PAD).max(0);
+        let lines = stopped_label_lines(status, text_w, |text| draw::measure(text, false).0);
+        let line_h = draw::height().max(14);
+        let bottom = button_y - 6;
+        let top = bounds.y + VIEWPORT_TOP;
+        // Clipped to the frame, so no text can land in a neighbour's gutter.
+        draw::push_clip(bounds.x, top, bounds.w, (bottom - top).max(0));
+        for (index, line) in lines.iter().rev().enumerate() {
+            let y = bottom - (index as i32 + 1) * line_h;
+            draw::draw_text2(
+                line,
+                bounds.x + STOPPED_TEXT_PAD,
+                y,
+                text_w,
+                line_h,
+                Align::Center | Align::Clip,
+            );
+        }
+        draw::pop_clip();
         // A folder that is gone cannot be started; the button leads to Projects,
         // where Relocate is, instead.
         let gone = status.contains("unavailable");
@@ -9332,6 +9396,38 @@ mod tests {
             assert!(crate::terminal_palette::contrast(colours.text, palette.background) >= 7.0);
             assert_ne!(colours.button, palette.background);
         }
+    }
+
+    #[test]
+    fn a_stopped_label_always_fits_its_width() {
+        let measure = |text: &str| text.chars().count() as i32 * 7;
+        let hint = "Stopped · Start console to open a terminal";
+        for pane_w in [60, 100, 140, 170, 200, 240, 330, 700] {
+            let width = pane_w - 2 * super::STOPPED_TEXT_PAD;
+            let lines = super::stopped_label_lines(hint, width.max(0), measure);
+            assert!(!lines.is_empty() && lines.len() <= 4);
+            for line in &lines {
+                assert!(
+                    width < 14 || measure(line) <= width,
+                    "{line:?} is wider than {width} in a {pane_w} px pane"
+                );
+            }
+        }
+        // A narrow pane says only "Stopped"; a wide one keeps the whole hint on
+        // one line; a middling one wraps at spaces.
+        assert_eq!(super::stopped_label_lines(hint, 138, measure), ["Stopped"]);
+        assert_eq!(super::stopped_label_lines(hint, 330, measure), [hint]);
+        assert_eq!(
+            super::stopped_label_lines(hint, 200, measure),
+            ["Stopped · Start console to", "open a terminal"]
+        );
+        // Other statuses are not shortened, only wrapped; an over-long word is cut.
+        assert_eq!(
+            super::stopped_label_lines("Stopped · Original project folder unavailable", 140, measure)
+                .len(),
+            3
+        );
+        assert_eq!(super::stopped_label_lines("Supercalifragilistic", 70, measure), ["Supercali…"]);
     }
 
     #[test]

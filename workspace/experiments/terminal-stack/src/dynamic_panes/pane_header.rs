@@ -296,6 +296,8 @@ pub(super) struct HeaderView<'a> {
     /// A program runs in the pane; the dot of an unselected pane is filled when it
     /// does and hollow when it is stopped.
     pub(super) running: bool,
+    /// A stopped pane's placeholder: its body is black under High contrast.
+    pub(super) placeholder: bool,
     pub(super) input: bool,
     /// Buttons are drawn only on live console panes, not on placeholders.
     pub(super) buttons: bool,
@@ -428,7 +430,12 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     // colour: the two are separate settings, so a light interface can carry a dark
     // terminal. Default-background cells are not repainted by the grid, so this
     // fill is what the console shows behind its text.
-    draw::set_draw_color(colour(crate::terminal_palette::current().background));
+    let body = if view.placeholder && crate::theme::Theme::current() == crate::theme::Theme::HighContrast {
+        crate::terminal_palette::HC_BLACK
+    } else {
+        crate::terminal_palette::current().background
+    };
+    draw::set_draw_color(colour(body));
     draw::draw_rounded_rectf(cx, cy, cw, ch, CARD_RADIUS);
     draw::set_draw_color(colour(if view.selected {
         t.pane_header_active
