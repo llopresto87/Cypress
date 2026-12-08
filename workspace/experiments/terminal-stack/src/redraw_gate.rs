@@ -11,6 +11,16 @@
 //! Parsing is not delayed: the terminal state is always current, only the
 //! number of paints changes. Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
+//!
+//! On Wayland output repaints also wait while the window's last frame is
+//! still with the compositor (`frame_pending`): FLTK commits a frame and asks
+//! for a frame callback, and a window drawn before the callback arrives is not
+//! shown any sooner, but committed whole when it does (a copy of the entire
+//! window and full damage for the compositor) instead of the damaged
+//! rectangles. Held repaints are released on the pass that the callback wakes,
+//! so every pane with new output is painted in one flush and one commit, at
+//! the compositor's pace (library-corpus/platform/fltk-wayland-driver.md,
+//! "Throttling"; crates/fltk.md).
 
 use crate::pane_layout::ConsoleId;
 use std::{
@@ -55,12 +65,19 @@ pub(crate) enum Verdict {
     Now,
     /// Held; a repaint is owed in this long.
     Later(Duration),
+    /// Held until the window's last frame is done (the frame callback wakes
+    /// the loop; no timer is needed).
+    Frame,
 }
 
 pub(crate) struct RedrawGate {
     interval: Duration,
     last: HashMap<ConsoleId, Instant>,
     pending: HashMap<ConsoleId, ()>,
+    /// Since when output has waited for the window's frame.
+    frame_since: Option<Instant>,
+    /// Output waits for the frame on this pass.
+    frame_hold: bool,
 }
 
 impl RedrawGate {
@@ -77,7 +94,37 @@ impl RedrawGate {
             interval,
             last: HashMap::new(),
             pending: HashMap::new(),
+            frame_since: None,
+            frame_hold: false,
         }
+    }
+
+    /// Whether the window's last frame is still with the compositor, read on
+    /// each pass of the loop before `due`. Output waits for the frame, but
+    /// never longer than `LONGEST_INTERVAL` at a time: a compositor that stops
+    /// answering (as one may for a hidden window), or a frame kept pending by
+    /// other drawing, gets one pass of the drawing FLTK would have done without
+    /// the wait, and the wait starts again.
+    pub(crate) fn set_frame_pending(&mut self, pending: bool, now: Instant) {
+        self.frame_hold = match self.frame_since {
+            _ if !pending => {
+                self.frame_since = None;
+                false
+            }
+            Some(since) if now.saturating_duration_since(since) >= LONGEST_INTERVAL => {
+                self.frame_since = Some(now);
+                false
+            }
+            Some(_) => true,
+            None => {
+                self.frame_since = Some(now);
+                true
+            }
+        };
+    }
+
+    fn frame_holds(&self, _now: Instant) -> bool {
+        self.frame_hold
     }
 
     /// The interval for `id`: the configured one, or one and a half times what
@@ -88,6 +135,10 @@ impl RedrawGate {
 
     /// An output-driven change to `id`'s pane at `now`.
     pub(crate) fn request(&mut self, id: ConsoleId, now: Instant) -> Verdict {
+        if self.frame_holds(now) {
+            self.pending.insert(id, ());
+            return Verdict::Frame;
+        }
         let interval = self.interval_for(id);
         match self.last.get(&id) {
             Some(&last) if now.saturating_duration_since(last) < interval => {
@@ -111,6 +162,9 @@ impl RedrawGate {
     /// Panes whose held repaint is due at `now`, and how long until the next
     /// one still held (None when nothing is owed).
     pub(crate) fn due(&mut self, now: Instant) -> (Vec<ConsoleId>, Option<Duration>) {
+        if self.frame_holds(now) {
+            return (Vec::new(), None);
+        }
         let mut due = Vec::new();
         let mut wait: Option<Duration> = None;
         for &id in self.pending.keys() {
@@ -138,10 +192,83 @@ impl RedrawGate {
     }
 }
 
+/// Whether `window`'s last frame is still with the compositor: on Wayland,
+/// FLTK's `wld_window::frame_cb` is set from a commit until the compositor's
+/// frame callback. Always false elsewhere, and false whenever the record
+/// does not look like the one in the pinned FLTK (its first field is the
+/// window itself), so a changed layout turns the wait off instead of
+/// misreading it.
+pub(crate) fn frame_pending(window: &impl fltk::prelude::WindowExt) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use fltk::prelude::{WidgetExt, WindowExt};
+        use std::ffi::c_void;
+        extern "C" {
+            fn Fl_using_wayland() -> std::os::raw::c_int;
+            fn Fl_Window_raw_handle(window: *const c_void) -> *mut c_void;
+        }
+        /// The head of FLTK 1.4's `struct wld_window` (Fl_Wayland_Window_Driver.H).
+        #[repr(C)]
+        struct WldWindowHead {
+            fl_win: *const c_void,
+            outputs: [*const c_void; 2],
+            wl_surface: *const c_void,
+            frame_cb: *const c_void,
+        }
+        if !window.shown() || unsafe { Fl_using_wayland() } == 0 {
+            return false;
+        }
+        let widget = window.as_widget_ptr() as *const c_void;
+        // SAFETY: FLTK's own fl_xid() of a shown window: on Wayland its
+        // `wld_window`, owned by FLTK for as long as the window is shown, and
+        // read here on the UI thread only.
+        let head = unsafe { Fl_Window_raw_handle(widget) } as *const WldWindowHead;
+        if head.is_null() {
+            return false;
+        }
+        let head = unsafe { &*head };
+        head.fl_win == widget && !head.frame_cb.is_null()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pane_layout::Layout;
+
+    #[test]
+    fn output_waits_for_the_frame_but_not_forever() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        let t0 = Instant::now();
+        // A quiet pane with no frame pending paints at once.
+        gate.set_frame_pending(false, t0);
+        assert_eq!(gate.request(id, t0), Verdict::Now);
+        // The frame is with the compositor: later output waits for it, and
+        // nothing comes due on a timer meanwhile.
+        gate.set_frame_pending(true, t0 + Duration::from_millis(20));
+        assert_eq!(gate.request(id, t0 + Duration::from_millis(21)), Verdict::Frame);
+        assert_eq!(gate.due(t0 + Duration::from_millis(30)), (Vec::new(), None));
+        // The frame callback's pass releases it.
+        gate.set_frame_pending(false, t0 + Duration::from_millis(33));
+        assert_eq!(gate.due(t0 + Duration::from_millis(33)).0, vec![id]);
+        // A frame that never completes holds output at most LONGEST_INTERVAL
+        // at a time: one pass paints, then the wait starts again.
+        gate.set_frame_pending(true, t0 + Duration::from_millis(40));
+        assert_eq!(gate.request(id, t0 + Duration::from_millis(60)), Verdict::Frame);
+        gate.set_frame_pending(true, t0 + Duration::from_millis(139));
+        assert_eq!(gate.due(t0 + Duration::from_millis(139)), (Vec::new(), None));
+        gate.set_frame_pending(true, t0 + Duration::from_millis(140));
+        assert_eq!(gate.due(t0 + Duration::from_millis(140)).0, vec![id]);
+        gate.set_frame_pending(true, t0 + Duration::from_millis(160));
+        assert_eq!(gate.request(id, t0 + Duration::from_millis(160)), Verdict::Frame);
+    }
 
     #[test]
     fn first_change_paints_at_once_then_holds_to_the_interval() {

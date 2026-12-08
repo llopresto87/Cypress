@@ -4593,7 +4593,9 @@ pub(crate) fn run(
             console_notice = None;
         }
         let mut reproject = false;
-        let (owed, wait) = redraw_gate.due(Instant::now());
+        let now = Instant::now();
+        redraw_gate.set_frame_pending(crate::redraw_gate::frame_pending(&window), now);
+        let (owed, wait) = redraw_gate.due(now);
         for id in owed {
             if let Some(pane) = panes.get_mut(&id).filter(|pane| pane.frame.visible_r()) {
                 crate::bench::redraw_requested();
@@ -9442,6 +9444,8 @@ pub(crate) fn run(
                         crate::redraw_gate::Verdict::Later(wait) => {
                             arm_redraw_timer(&redraw_timer, wait);
                         }
+                        // The frame callback wakes the loop.
+                        crate::redraw_gate::Verdict::Frame => {}
                     }
                 }
             }
