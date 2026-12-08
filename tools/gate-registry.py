@@ -1031,6 +1031,20 @@ NON_STEP_GUARDS = {
         "step passed for the right reason (each gate's own row owns that), and "
         "it takes no seed snapshot of its own — the whole-run _seed_digest EXIT "
         "trap remains the single integrity guard, unchanged."),
+    "run.sh --changed / --shard (partial runs)": (
+        "a slice of the gate runs: --changed the steps whose DECLARED reads a "
+        "change touched plus the whole-tree lints, --shard one of N disjoint "
+        "slices whose union is every step",
+        "coverage",
+        "NOT a gate, and never the release gate: both print PARTIAL GATE and the "
+        "unflagged `bash tests/run.sh` is untouched. --changed is blind to a "
+        "read the declaration omits (READS in this file is hand-kept; "
+        "tests/test_gate_registry.py holds only that every step is placed and "
+        "that the directories a step's script names are inside its READS), and to "
+        "a step whose verdict moves with something no file records (the date, "
+        "the network, a tag). --shard is blind to nothing by itself, but a CI "
+        "matrix that drops a leg runs less than the gate: the gate workflow's "
+        "gate-complete job needs every leg for that reason."),
     "_seed_digest (tests/run.sh EXIT trap)": (
         "the gate did not modify the seed it was testing — type, mode, path, "
         "bytes (sha256) and link target, over the tree and over .git",
