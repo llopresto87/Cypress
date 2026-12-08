@@ -79,9 +79,15 @@ x507() {  # label allowed-idle-minutes... (the rest refused); extra env in XENV
     for m in 4 30 90; do
         want=2; for a in "$@"; do [[ "$a" == "$m" ]] && want=0; done
         got=0
-        printf '%s' "$(env ai$m 'Implement increment 12')" | command env -u CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL \
-            -u FORCE_PROMPT_CACHING_5M -u ENABLE_PROMPT_CACHING_1H -u CLAUDE_CODE_PROMPT_CACHE_TTL \
-            HOME="$H" CLAUDE_PROJECT_DIR="$P" ${XENV:-} "$PY" "$HOOK" >/dev/null 2>"$W/err" || got=$?
+        # A subshell with exported variables and stdin from a file, the shape
+        # `run` uses: `command env ... | python` returned 1 for the hook's exit 2
+        # on the macOS runner (bash 3.2, BSD env), so no env(1) and no pipe here.
+        printf '%s' "$(env ai$m 'Implement increment 12')" > "$W/in"
+        (   unset CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL FORCE_PROMPT_CACHING_5M \
+                  ENABLE_PROMPT_CACHING_1H CLAUDE_CODE_PROMPT_CACHE_TTL
+            export HOME="$H" CLAUDE_PROJECT_DIR="$P"
+            [[ -z "${XENV:-}" ]] || export $XENV
+            exec "$PY" "$HOOK" ) <"$W/in" >/dev/null 2>"$W/err" || got=$?
         if [[ "$got" != "$want" ]]; then
             echo "  X507 RESUME_GUARD_FOLLOWS_THE_CONFIGURED_CACHE_LIFETIME $label, idle $m min — FAIL (exit $got, want $want): $(cat "$W/err")"; fail=1; x=1
         fi
