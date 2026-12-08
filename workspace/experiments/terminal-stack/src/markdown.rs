@@ -10,8 +10,26 @@ use std::{
     collections::HashMap,
     ops::Range,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, RwLock,
+    },
 };
+
+pub(crate) use table::Metrics as TableMetrics;
+
+/// The table faces the interface thread measured; rendering reads them from any thread.
+static TABLE_METRICS: RwLock<Option<Arc<TableMetrics>>> = RwLock::new(None);
+
+pub(crate) fn install_table_metrics(metrics: Option<TableMetrics>) {
+    if let Ok(mut slot) = TABLE_METRICS.write() {
+        *slot = metrics.map(Arc::new);
+    }
+}
+
+fn installed_table_metrics() -> Option<Arc<TableMetrics>> {
+    TABLE_METRICS.read().ok()?.clone()
+}
 
 const MAX_RENDER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LINKS: usize = 4096;
@@ -192,7 +210,7 @@ pub fn render(
     target: Option<usize>,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, None, None, false, cancel)
+    render_with_path(source, target, None, None, None, false, cancel)
 }
 
 pub fn render_document(
@@ -201,7 +219,7 @@ pub fn render_document(
     current: &Path,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, Some(current), None, false, cancel)
+    render_with_path(source, target, Some(current), None, None, false, cancel)
 }
 
 /// Compute the native table budget from the minimum text widget width. FLTK's
@@ -225,7 +243,7 @@ pub(crate) fn render_native(
     columns: usize,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, current, Some(columns), false, cancel)
+    render_native_with(source, target, current, columns, installed_table_metrics(), false, cancel)
 }
 
 /// `render_native` for the document inspector, whose header already shows the
@@ -238,7 +256,19 @@ pub(crate) fn render_native_untitled(
     columns: usize,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
-    render_with_path(source, target, current, Some(columns), true, cancel)
+    render_native_with(source, target, current, columns, installed_table_metrics(), true, cancel)
+}
+
+fn render_native_with(
+    source: &str,
+    target: Option<usize>,
+    current: Option<&Path>,
+    columns: usize,
+    metrics: Option<Arc<TableMetrics>>,
+    skip_title: bool,
+    cancel: &AtomicBool,
+) -> Result<Rendered, &'static str> {
+    render_with_path(source, target, current, Some(columns), metrics, skip_title, cancel)
 }
 
 fn render_with_path(
@@ -246,6 +276,7 @@ fn render_with_path(
     target: Option<usize>,
     current: Option<&Path>,
     native_columns: Option<usize>,
+    metrics: Option<Arc<TableMetrics>>,
     skip_title: bool,
     cancel: &AtomicBool,
 ) -> Result<Rendered, &'static str> {
@@ -580,7 +611,7 @@ fn render_with_path(
                 }
                 TagEnd::Table => {
                     if let Some(table) = table.take() {
-                        table.align(&mut out, native_columns, cancel)?;
+                        table.align(&mut out, native_columns, metrics.as_deref(), cancel)?;
                     }
                     newline(&mut out, 2);
                 }
@@ -951,6 +982,59 @@ mod tests {
     }
 
     #[test]
+    fn measured_tables_align_in_pixels_without_ascii_rules_and_keep_offsets() {
+        let metrics = Arc::new(TableMetrics::new([[7.0; 95], [8.0; 95], [7.0; 95]], 8.0).unwrap());
+        let source = "# Top\n\n| Field | Value |\n| :-- | --: |\n| a | [one](x.md) |\n| longer name | 7 |\n\n# After";
+        let target = source.find("one").unwrap();
+        let path = Path::new("index.md");
+        let rendered = render_native_with(
+            source,
+            Some(target),
+            Some(path),
+            80,
+            Some(metrics.clone()),
+            false,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(!rendered.text.contains("--+--") && !rendered.text.contains("---"));
+        assert!(!rendered.text.contains('|'));
+        assert_eq!(rendered.text.len(), rendered.styles.len());
+        let lines: Vec<_> = rendered.text.lines().collect();
+        let first = rendered.text.find("Field").unwrap();
+        assert_eq!(&rendered.styles[first..first + 5], "QQQQQ");
+        let body = rendered.text.find("a  ").unwrap();
+        assert!(rendered.styles[body..].starts_with('R'));
+        // Columns start at the same pixel in every row: equal width faces make
+        // the value column's start the same character offset.
+        let value = |line: &str, needle: &str| line.find(needle).unwrap();
+        let header = lines.iter().find(|line| line.starts_with("Field")).unwrap();
+        let wide = lines.iter().find(|line| line.starts_with("longer name")).unwrap();
+        assert_eq!(
+            value(header, "Value") + "Value".len(),
+            wide.len(),
+            "right-aligned values end together"
+        );
+        assert_eq!(&rendered.text[rendered.links[0].range.clone()], "one");
+        assert_eq!(&rendered.styles[rendered.links[0].range.clone()], "GGG");
+        assert!(rendered.text[rendered.focus.unwrap() as usize..].starts_with("one"));
+        let anchor = rendered.anchor("after").unwrap();
+        assert!(rendered.text[anchor.formatted_byte as usize..].starts_with("After"));
+        // Too wide for the budget: the flat fallback, no table styles.
+        let narrow = render_native_with(
+            source,
+            None,
+            Some(path),
+            10,
+            Some(metrics),
+            false,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(!narrow.styles.contains('Q') && narrow.text.contains("Field  |  Value"));
+    }
+
+    #[test]
     fn native_table_budget_falls_back_before_rules_or_rows_would_wrap() {
         let standard = reader_table_columns(420, 16, 8.4);
         let compact = reader_table_columns(320, 16, 8.4);
@@ -968,7 +1052,8 @@ mod tests {
         let path = Path::new("index.md");
         for (columns, aligned) in [(0, false), (compact, false), (standard, true)] {
             let rendered =
-                render_native(&source, Some(target), Some(path), columns, &cancel).unwrap();
+                render_native_with(&source, Some(target), Some(path), columns, None, false, &cancel)
+                    .unwrap();
             let rule = rendered.text.lines().find(|line| line.contains("--+--"));
             assert_eq!(rule.is_some(), aligned);
             if let Some(rule) = rule {
@@ -986,11 +1071,13 @@ mod tests {
             assert!(rendered.text[anchor.formatted_byte as usize..].starts_with("Later"));
         }
 
-        let rendered = render_native(
+        let rendered = render_native_with(
             "| wide | cell |\n| --- | --- |\n| 界 | text |",
             None,
             Some(path),
             standard,
+            None,
+            false,
             &cancel,
         )
         .unwrap();

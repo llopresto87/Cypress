@@ -3926,6 +3926,7 @@ struct ReaderSurface {
 }
 const READER_MONO_SIZE: i32 = 13;
 const READER_BODY_SIZE: i32 = 15;
+const READER_TABLE_HEAD_SIZE: i32 = 13;
 /// The unused style that sets the reader's line pitch (about 25 px).
 const READER_LINE_PITCH_SIZE: i32 = 20;
 
@@ -3941,6 +3942,22 @@ fn configure_reader_table_width(
         draw::set_font(font, READER_MONO_SIZE);
         draw::width("M")
     });
+    // The table look sets its columns in the body faces: measure them here, on
+    // the interface thread, for the renderer that runs elsewhere.
+    let faces = [
+        (theme::fonts::chrome_font(), READER_BODY_SIZE),
+        (theme::fonts::chrome_bold_font(), READER_BODY_SIZE),
+        (theme::fonts::chrome_bold_font(), READER_TABLE_HEAD_SIZE),
+    ]
+    .map(|(font, size)| {
+        draw::set_font(font, size);
+        let mut widths = [0.0_f32; 95];
+        for (width, ch) in widths.iter_mut().zip(' '..='~') {
+            *width = draw::width(&ch.to_string()) as f32;
+        }
+        widths
+    });
+    markdown::install_table_metrics(markdown::TableMetrics::new(faces, glyph_widths[0] as f32));
     if previous.1 > 0 {
         draw::set_font(previous.0, previous.1);
     }
@@ -3977,7 +3994,7 @@ fn reader_surface() -> ReaderSurface {
     // reference's 25 px; headings differ by weight and colour and stay under it.
     // The style letters are the ones `markdown.rs` writes: A body, B section
     // heading, C code, D muted, E bold, F italic, G link, H..K code variants,
-    // L title, M sub-heading, N field label, P code block.
+    // L title, M sub-heading, N field label, P code block, Q table header row, R table body row.
     let sans = theme::fonts::chrome_font();
     let sans_bold = theme::fonts::chrome_bold_font();
     let entry = |color: fltk::enums::Color, font: Font, size: i32| StyleTableEntryExt {
@@ -4015,6 +4032,9 @@ fn reader_surface() -> ReaderSurface {
             entry(theme::Role::Text.color(), sans, READER_LINE_PITCH_SIZE),
             // P: the text of a fenced code block.
             code_block,
+            // Q: a table's header row, bold and muted; R: a table's body row.
+            entry(theme::Role::Muted.color(), sans_bold, READER_TABLE_HEAD_SIZE),
+            entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
         ],
     );
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);

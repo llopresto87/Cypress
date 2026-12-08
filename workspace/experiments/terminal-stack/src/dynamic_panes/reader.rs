@@ -764,6 +764,7 @@ impl Reader {
             let mark = outline_mark.clone();
             surface.display.super_draw_first(true);
             surface.display.draw(move |display| {
+                draw_table_rules(display);
                 let position = mark.get();
                 if position < 0 {
                     return;
@@ -4880,6 +4881,44 @@ const FOOTER_BUTTON: i32 = 120;
 const FOOTER_ICON_BUTTON: i32 = 40;
 
 /// A reader footer button in the outlined look, with its hover repaint.
+/// The thin separators of the table look: one border-token line under every
+/// visible line the renderer styled as a table row (`Q` header, `R` body).
+fn draw_table_rules(display: &fltk::text::TextDisplay) {
+    let (Some(text), Some(styles)) = (display.buffer(), display.style_buffer()) else {
+        return;
+    };
+    let length = text.length();
+    if length == 0 || styles.length() != length {
+        return;
+    }
+    fltk::draw::set_font(theme::fonts::chrome_font(), crate::READER_LINE_PITCH_SIZE);
+    let pitch = fltk::draw::height();
+    let top = display.xy_to_position(
+        display.x() + 4,
+        display.y() + 1,
+        fltk::text::PositionType::Cursor,
+    );
+    let mut position = text.line_start(top.clamp(0, length));
+    fltk::draw::push_clip(display.x(), display.y(), display.w(), display.h());
+    fltk::draw::set_draw_color(theme::color(theme::tokens::tokens().border));
+    // A page holds a few dozen lines; the cap guards a pathological buffer.
+    for _ in 0..512 {
+        if position >= length {
+            break;
+        }
+        let (_, y) = display.position_to_xy(position);
+        if y > display.y() + display.h() {
+            break;
+        }
+        if matches!(styles.byte_at(position), b'Q' | b'R') {
+            let left = display.x() + 3;
+            fltk::draw::draw_line(left, y + pitch - 1, display.x() + display.w() - 3, y + pitch - 1);
+        }
+        position = text.line_end(position) + 1;
+    }
+    fltk::draw::pop_clip();
+}
+
 /// A footer button drawn as one chevron or icon. Its label stays the accessible
 /// name and the tooltip says the same words.
 fn footer_icon_button(button: &mut Button, icon: Icon) {
