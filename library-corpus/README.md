@@ -112,7 +112,9 @@ library-corpus/<key>/<library>.md
   - `npm`, `nuget`, `pypi`, `maven`: the package registries of those names.
   - `pub`: Dart and Flutter packages from the pub registry.
   - `crates`: Rust crates from crates.io; the canonical id is the crate name
-    as crates.io publishes it, underscores kept (`alacritty_terminal`).
+    as crates.io publishes it, underscores kept (`alacritty_terminal`). The
+    matcher compares a `Cargo.toml` or `Cargo.lock` name the way cargo does,
+    lowercased with `-` and `_` read as one, so `portable_pty` finds `portable-pty`.
   - `galaxy`: Ansible collections from the Galaxy registry. Ansible itself is
     the `pypi/ansible-core` page, the package that ships it.
   - `container`: container-runtime tooling (engine, compose, and images serving

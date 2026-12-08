@@ -281,6 +281,55 @@ def pyproject(path: Path):
                 yield "pypi", pep503(name), name
 
 
+def crate_id(name: str) -> str:
+    """A crate name the way cargo compares it: lowercased, `-` and `_` one."""
+    return name.lower().replace("-", "_")
+
+
+def cargo_toml(path: Path):
+    """Cargo.toml: each crate its dependency tables name, the `package = "..."`
+    rename read through, in `[dependencies]`, `[dev-dependencies]`,
+    `[build-dependencies]`, `[workspace.dependencies]` and the same tables under
+    `[target.<cfg>]`."""
+    try:
+        data = tomllib.loads(read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        raise Unreadable(f"not valid TOML ({exc})") from None
+    yield "language", "rust", "(present)"
+    tables = [data, data.get("workspace") or {}]
+    tables.extend(t for t in (data.get("target") or {}).values() if isinstance(t, dict))
+    for table in tables:
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            deps = table.get(section)
+            if not isinstance(deps, dict):
+                continue
+            for name, spec in deps.items():
+                real = spec.get("package") if isinstance(spec, dict) else None
+                real = real if isinstance(real, str) and real else name
+                yield "crates", crate_id(real), real
+
+
+def cargo_lock(path: Path):
+    """Cargo.lock: the direct dependencies of the workspace's own packages (the
+    entries with no `source`); every other package is a transitive entry and is
+    not read."""
+    try:
+        data = tomllib.loads(read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        raise Unreadable(f"not valid TOML ({exc})") from None
+    packages = data.get("package")
+    if not isinstance(packages, list):
+        raise Unreadable("no [[package]] entries")
+    yield "language", "rust", "(present)"
+    for pkg in packages:
+        if not isinstance(pkg, dict) or "source" in pkg:
+            continue
+        for dep in pkg.get("dependencies") or []:
+            name = str(dep).split(" ", 1)[0]
+            if name:
+                yield "crates", crate_id(name), name
+
+
 def csproj(path: Path):
     try:
         root = ET.fromstring(read_text(path))
@@ -502,6 +551,10 @@ def reader_for(name: str, rel_base: Path = Path(".")):
         return dotnet_tools
     if name == "pubspec.yaml":
         return pubspec
+    if name == "Cargo.toml":
+        return cargo_toml
+    if name == "Cargo.lock":
+        return cargo_lock
     if COMPOSE.match(name):
         return compose
     if name in ("requirements.yml", "requirements.yaml"):
@@ -589,6 +642,8 @@ def normalized(key: str, name: str) -> tuple:
         return key, name.lower().lstrip("@").replace("/", "-")
     if key == "pypi":
         return key, pep503(name)
+    if key == "crates":
+        return key, crate_id(name)
     if key == "container":
         return key, name.split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0].lower()
     if key == "maven" and ":" in name:
@@ -637,7 +692,8 @@ def propose(project: Path, seed: Path):
     by_candidate, by_own = {}, {}
     for cid, page in library.items():
         _, key, name = cid.split("/", 2)
-        by_candidate.setdefault((key, name.lower()), set()).add(cid)
+        by_candidate.setdefault(
+            (key, crate_id(name) if key == "crates" else name.lower()), set()).add(cid)
         for pair in own_packages(page, key):
             by_own.setdefault(pair, set()).add(cid)
         if key == "maven":

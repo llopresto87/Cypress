@@ -641,7 +641,7 @@ It writes nothing (SPEC-0001 EXPERTISE_PROPOSAL_WRITES_NOTHING). It reads the
 project's own manifests through `<seed>/tools/corpus-match.py`, the matcher
 that stays in the seed: the Maven POM's dependencies and plugins,
 `package.json`, Python requirements and `pyproject.toml`, `.csproj` package
-references, `pubspec.yaml`, every `image:` of a compose file and every stage's
+references, `pubspec.yaml`, `Cargo.toml` and `Cargo.lock`, every `image:` of a compose file and every stage's
 `FROM` in a `Dockerfile` or `Containerfile`, `dotnet-tools.json`,
 `azure-pipelines*.yml` and Ansible's `requirements.yml`. It skips dependency
 stores, build output, virtual environments, version control, `docs/graph/`,

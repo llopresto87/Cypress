@@ -1782,6 +1782,9 @@ in the evidence or propose what the plant has since dropped.
 | `pubspec.yaml` (`dependencies`, `dev_dependencies`) | `pub` | the package name as published |
 | `pubspec.yaml` with an `sdk: flutter` dependency | `language` | `flutter` |
 | `pubspec.yaml` whose `environment:` carries an `sdk:` constraint | `language` | `dart` |
+| `Cargo.toml` (`dependencies`, `dev-dependencies`, `build-dependencies` at the top, under `[workspace]` and under each `[target.<cfg>]`; a `package = "..."` rename read through to the real crate) | `crates` | the crate name as cargo compares it: lowercased, `-` and `_` one |
+| `Cargo.lock`, the direct `dependencies` of each package that has no `source` (the workspace's own members; every other package is a transitive entry) | `crates` | the same |
+| `Cargo.toml`, `Cargo.lock`, present | `language` | `rust` |
 | compose files (`image:`), `Dockerfile` and `Containerfile` (every stage's `FROM`), `bitbucket-pipelines.yml` (each `image:` given as a string, at file level or on a step) | `container` | the image's last path segment, tag and digest dropped; nothing for a `FROM` that names an earlier stage, `scratch`, or an image whose last segment is a variable |
 | the same images | `language`, `cli` | `nodejs` for a `node` image, `python` for a `python` image, `dotnet` for an image under a `dotnet/` path; `cli/maven` for a `maven` image, `cli/trivy` for a `trivy` image, `cli/gitleaks` for a `gitleaks` image |
 | a compose file, present | `container` | `docker-compose` |
@@ -1806,7 +1809,7 @@ its id.
 **Language pages** (LANGUAGE_DECLARATION_PROPOSES_ITS_PAGE). A `language`
 page is proposed by the manifest fact that says the project is written in
 that language. When a manifest belongs to one language, its presence is that
-fact: `package.json`, a Python requirement file, a `*.csproj`. When a
+fact: `package.json`, a Python requirement file, a `*.csproj`, a `Cargo.toml`. When a
 manifest serves several languages, the fact is the declaration the language
 page names as the language's own. A Maven or Gradle build also compiles
 Kotlin, Scala or Groovy, and an aggregator `pom.xml` compiles nothing, so
@@ -3213,3 +3216,9 @@ only version surface it has, and it moves with each entry here.
   `Check:` line in this legacy spec turned every unlabelled contract into kind
   `test` for the plan lint, so the covered contracts live where that form is
   native. The entries above that added them stay as written.
+- 2026-12-08 — §6 gained the `crates` key and the Rust language page: a
+  `Cargo.toml`'s dependency tables and a `Cargo.lock`'s direct dependencies of
+  the workspace's own packages propose the `library-corpus/crates/` page of each
+  crate (cargo's `-`/`_` equivalence), and either file proposes
+  `language/rust`. No existing contract changed; the cases are in
+  `tests/test_corpus_match.py` (`test_cargo_manifests_propose_their_crates`).

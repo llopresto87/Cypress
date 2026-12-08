@@ -397,6 +397,51 @@ FROM registry.example.test/base/runtime-base:17-jre-alpine@sha256:0000
             for cid in ("npm/rxjs", "npm/postcss", "npm/bootstrap", "npm/ng2-pdf-viewer"):
                 self.assertNotIn(f"library-corpus/{cid}", got, got)
 
+    def test_cargo_manifests_propose_their_crates(self):
+        """EXPERTISE_PROPOSAL_WRITES_NOTHING, the Cargo rows of §6, against the
+        seed's own `library-corpus/crates/` pages: `Cargo.toml` proposes the
+        crate each dependency table names (build, dev, workspace and target
+        tables too; a `package =` rename reads through to the real crate; `-`
+        and `_` are one name, as cargo reads them) and `language/rust`;
+        `Cargo.lock` proposes the direct dependencies of the workspace's own
+        packages only, a transitive entry proposes nothing; an unparseable file
+        is named and skipped."""
+        got = self.proposed_from_seed({"Cargo.toml": """[package]
+name = "demo"
+[dependencies]
+fltk = { version = "1", features = ["x"] }
+[dev-dependencies]
+portable_pty = "0.9"
+[target.'cfg(unix)'.dependencies]
+term = { package = "alacritty-terminal", version = "0.2" }
+"""})
+        self.assertEqual({k: v for k, v in got.items() if "/crates/" in k or "/rust" in k}, {
+            "library-corpus/crates/alacritty_terminal": "Cargo.toml: alacritty-terminal",
+            "library-corpus/crates/fltk": "Cargo.toml: fltk",
+            "library-corpus/crates/portable-pty": "Cargo.toml: portable_pty",
+            "library-corpus/language/rust": "Cargo.toml: (present)",
+        })
+        got = self.proposed_from_seed({
+            "app/Cargo.lock": """version = 3
+[[package]]
+name = "demo"
+version = "0.1.0"
+dependencies = ["fltk", "serde 1.0.0 (registry+https://x)"]
+[[package]]
+name = "fltk"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = ["portable-pty"]
+"""})
+        self.assertEqual({k: v for k, v in got.items() if "/crates/" in k}, {
+            "library-corpus/crates/fltk": "app/Cargo.lock: fltk"})
+        self.assertIn("library-corpus/language/rust", got)
+        project = self.tmp / "bad-cargo"
+        self.write("Cargo.toml", "[dependencies\n", root=project)
+        r = run(project, SEED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("skipped Cargo.toml: not valid TOML", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
