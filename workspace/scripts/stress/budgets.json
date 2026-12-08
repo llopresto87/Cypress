@@ -655,9 +655,9 @@
    "rss_peak_mb_max": 49.6
   },
   "flood-sgr@4": {
-   "bytes_per_s_min": 2754157,
-   "draw_p95_ms_max": 11.0,
-   "latency_p95_ms_max": 326.9,
+   "bytes_per_s_min": 3225310,
+   "draw_p95_ms_max": 7.1,
+   "latency_p95_ms_max": 298.6,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 51.4
   },
@@ -718,16 +718,16 @@
    "wakeups_per_s_max": 251.3
   },
   "scroll@1": {
-   "bytes_per_s_min": 1603048,
-   "draw_p95_ms_max": 50.1,
-   "paints_per_s_min": 21.4,
+   "bytes_per_s_min": 2288994,
+   "draw_p95_ms_max": 17.4,
+   "paints_per_s_min": 42.1,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 71.0
+   "rss_peak_mb_max": 50.8
   },
   "scroll@4": {
-   "bytes_per_s_min": 1863472,
-   "draw_p95_ms_max": 10.2,
-   "paints_per_s_min": 73.5,
+   "bytes_per_s_min": 2363555,
+   "draw_p95_ms_max": 6.6,
+   "paints_per_s_min": 97.1,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 55.8
   },

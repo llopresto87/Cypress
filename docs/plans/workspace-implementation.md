@@ -233,25 +233,22 @@ Pending, in order:
    `workspace/experiments/terminal-stack/README.md`) predate the redesign; an agent is
    bringing them up to date (themes, panes, dock, Bookmarks, shortcuts, shells, binaries
    and CI refresh). Check its commit landed before relying on them.
-1b. Resume after the host reboot of 2026-12-08: the Raspberry Pi benchmark of
-   head `719e8a0` (the owner's repaint/header commit `81bb936` plus the Start console
-   fix). Done: the Wayland pass of the whole 40-configuration matrix (3 runs of 10 s):
-   no budget violated, `repaint_mismatch_px` 0 in all 120 runs, and the three
-   byte-for-byte fixture families (15 fast-paint, 24 partial-repaint, 45 header
-   cases) identical on Wayland and X11; nothing over 10 % worse than the 2bb0ebe
-   tables (stream@1 CPU 41.6 %, stream@4 79.4 %, mixed@1 5.0 %, typing echo p95
-   2.43 ms, idle 0.1 wake-ups/s) except `mixed@4` draw p95 +12 % (noise on a 3 ms
-   row, to be settled by the baseline A/B). Not done: the X11 pass (running
-   detached on the Pi), the baseline A/B against the 8dc670d binary on the core rows
-   (queued detached on the Pi), and the write-up in `workspace/DEVELOPMENT.md`'s Pi
-   tables. The agent that ran it died with the reboot; the results and the exact
-   remaining steps are on the Pi under `/tmp/cw/p5` (`RESUME.txt`; the Pi's `/tmp`
-   is memory-backed, copy what matters to the host before the Pi reboots), with a
-   copy of the small result files in `~/cypress-session-backup-2026-12-08/pi-results/`.
-   Its worktree `.claude/worktrees/agent-a51bbc79b97e54d29` is locked by a dead
-   process: `git worktree unlock` it (and the other 11 locked agent worktrees, all
-   verified to hold nothing unpushed) or `git worktree remove --force` them.
-   Private access to the Pi is in the owner's private notes, not in this repository.
+1b. Done on 2026-12-08: the Raspberry Pi benchmark of head `719e8a0` (the owner's
+   repaint/header commit `81bb936` plus the Start console fix). Wayland and X11, the
+   whole 40-configuration matrix (3 runs of 10 s each) and the baseline `8dc670d`
+   against head on `typing`, `stream`, `mixed` and `alt-redraw` at 1 and 4 panes are
+   recorded in `workspace/DEVELOPMENT.md`'s Pi tables: `repaint_mismatch_px` 0 in all
+   240 matrix runs, the three fixture families identical on both backends, no
+   regression on Wayland beyond run-to-run noise (`mixed@4` draw p95 +12 % is the
+   same on both builds), and under X11 only the `blink` wake-up goal (6.1 to 6.5 a
+   second against 6, as before this build) and one `typing@8` run at 2.61 ms against
+   2.6. Open from it: X11 `stream@4` saturates a core now (CPU 90.5 to 102 %) for
+   about 50 % more paints a second, and X11 `stream@1` draw p95 may be 0.3 ms
+   worse (3 runs cannot settle it); the X11 budget file holds no rows for the 6 and
+   16 pane counts, `links`, `resize`, `trickle` and `mixed@6/8/16`. The 12 locked
+   agent worktrees of the reboot are to be unlocked or removed
+   (`git worktree unlock`, or `git worktree remove --force` once nothing unpushed is
+   verified).
 2. The same performance work on macOS and Windows (owner todo): the painter, row
    signatures, scroll blit, throttle and the Wayland frame-callback pacing are
    Linux-only today (the fallback is `draw_image` and full repaints), the `--bench`
