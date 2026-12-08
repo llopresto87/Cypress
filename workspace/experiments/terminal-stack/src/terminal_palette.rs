@@ -677,6 +677,30 @@ mod tests {
     }
 
     #[test]
+    fn explicit_modes_and_overrides_never_depend_on_the_interface_theme() {
+        let mut custom = Overrides::NONE;
+        custom.set(Token::Background, Some((0, 0, 0)));
+        custom.set(Token::Foreground, Some((0, 0, 0)));
+        custom.set(Token::Ansi(3), Some((0, 0, 0)));
+        for mode in [Mode::Dark, Mode::Light, Mode::Reference] {
+            let first = resolve(mode, Theme::Dark, &custom);
+            assert_eq!(first.background, (0, 0, 0), "pure black stays black");
+            for interface in Theme::ALL {
+                assert_eq!(resolve(mode, interface, &custom), first, "{mode:?}");
+                assert_eq!(
+                    resolve(mode, interface, &Overrides::NONE),
+                    *mode.preset(Theme::Dark)
+                );
+            }
+        }
+        // Match is the one link, by name.
+        assert_ne!(
+            resolve(Mode::MatchInterface, Theme::Dark, &Overrides::NONE),
+            resolve(Mode::MatchInterface, Theme::Light, &Overrides::NONE)
+        );
+    }
+
+    #[test]
     fn hex_validation_accepts_only_rrggbb() {
         assert_eq!(parse_hex("#0e1519"), Some((14, 21, 25)));
         assert_eq!(parse_hex("#ABCDEF"), Some((171, 205, 239)));

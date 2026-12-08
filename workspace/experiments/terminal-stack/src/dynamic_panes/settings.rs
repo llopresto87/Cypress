@@ -813,22 +813,30 @@ fn field_overridden(field: Field) -> bool {
     }
 }
 
-/// `text` as a colour: `#rrggbb` or `#rgb`, with or without the `#`. This is
-/// the only check a typed colour gets.
+/// `text` as a colour, with or without the `#`: six digits (`#rrggbb`), three
+/// (`#rgb`, each digit doubled), or one or two (a grey: `0` and `00` are black,
+/// `f` and `ff` white). One digit repeated four or five times (`0000`) is that
+/// grey too. Case and surrounding space do not matter. Other four and five digit
+/// forms are ambiguous (an alpha form?), so they are explained, not guessed.
 pub(super) fn parse_typed_hex(text: &str) -> Option<Rgb> {
     let text = text.trim();
     let digits = text.strip_prefix('#').unwrap_or(text);
     if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    match digits.len() {
-        6 => parse_hex(&format!("#{digits}")),
-        3 => {
-            let doubled: String = digits.chars().flat_map(|c| [c, c]).collect();
-            parse_hex(&format!("#{doubled}"))
-        }
-        _ => None,
+    let first = digits.as_bytes().first().copied();
+    if matches!(digits.len(), 4 | 5) && digits.bytes().all(|byte| Some(byte) == first) {
+        return parse_typed_hex(&digits[..1]);
     }
+    let doubled = |digits: &str| -> String { digits.chars().flat_map(|c| [c, c]).collect() };
+    let six = match digits.len() {
+        6 => digits.to_owned(),
+        3 => doubled(digits),
+        2 => digits.repeat(3),
+        1 => doubled(digits).repeat(3),
+        _ => return None,
+    };
+    parse_hex(&format!("#{six}"))
 }
 
 pub(super) fn ui_with(mut overrides: UiOverrides, slot: Slot, value: Option<Rgb>) -> UiOverrides {
@@ -927,7 +935,7 @@ fn invalid_hex_message(scope: Scope) -> Message {
     Message {
         scope,
         applied: false,
-        text: "Not applied: use a colour like #1a2b3c or #1ac (the # is optional).".to_owned(),
+        text: "Not applied: use 6 or 3 hex digits, for example #000000 or #0c0 (the # is optional).".to_owned(),
     }
 }
 
@@ -2183,7 +2191,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         Hit::Close => Some(c"Close · Escape"),
         Hit::Reset(_) => Some(c"Back to the preset colour"),
         Hit::ResetColours(_) => Some(c"Put the colours back to the preset"),
-        Hit::Hex(_) => Some(c"Type a colour like #1a2b3c or #1ac, then press Enter"),
+        Hit::Hex(_) => Some(c"Type a colour like #1a2b3c or #1ac (3 or 6 digits), then press Enter"),
         Hit::Chip(..) => Some(c"Use this colour"),
         Hit::TextSmaller => Some(c"Smaller terminal text"),
         Hit::TextLarger => Some(c"Larger terminal text"),
@@ -2877,18 +2885,29 @@ mod tests {
     }
 
     #[test]
-    fn typed_colours_accept_three_or_six_digits_with_or_without_a_hash() {
+    fn typed_colours_accept_one_to_three_or_six_digits_with_or_without_a_hash() {
         assert_eq!(parse_typed_hex("#1a2b3c"), Some((0x1a, 0x2b, 0x3c)));
         assert_eq!(parse_typed_hex("  1A2B3C "), Some((0x1a, 0x2b, 0x3c)));
         assert_eq!(parse_typed_hex("#1ac"), Some((0x11, 0xaa, 0xcc)));
         assert_eq!(parse_typed_hex("FfF"), Some((255, 255, 255)));
-        assert_eq!(parse_typed_hex("#000"), Some((0, 0, 0)));
+        // Pure black in every spelling a person would type, a newline included.
+        for black in [
+            "#000000", "000000", "#000", "000", "0", "00", "#0", "#00", " 000000 ", "\t#000\n", "0000", "#0000", "00000",
+            "000000\n", "#000000\r\n",
+        ] {
+            assert_eq!(parse_typed_hex(black), Some((0, 0, 0)), "{black:?}");
+        }
+        assert_eq!(parse_typed_hex("f"), Some((255, 255, 255)));
+        assert_eq!(parse_typed_hex("80"), Some((128, 128, 128)));
+        // Four and five digits are ambiguous: refused with the explanation.
         for bad in [
-            "", "#", "#12345", "#1234567", "red", "#gggggg", "12345g", "#12 456", "0x1a2b3c", "##123",
-            "#12", "#1234", "rgb(1,2,3)",
+            "", "#", "0001", "#1234", "0000f", "#12345", "#1234567", "red", "#gggggg", "12345g",
+            "#12 456", "0 0 0", "0x1a2b3c", "##123", "#1234", "rgb(1,2,3)",
         ] {
             assert_eq!(parse_typed_hex(bad), None, "{bad:?}");
         }
+        let note = invalid_hex_message(Scope::Interface).text;
+        assert!(note.contains("#000000") && note.contains("6 or 3"), "{note}");
     }
 
     #[test]
@@ -3033,7 +3052,7 @@ mod tests {
     #[test]
     fn the_invalid_colour_note_names_the_expected_form() {
         let note = invalid_hex_message(Scope::Terminal);
-        assert!(!note.applied && note.text.contains("#1a2b3c") && note.text.contains("#1ac"));
+        assert!(!note.applied && note.text.contains("#000000") && note.text.contains("#0c0"));
     }
 
     #[test]
@@ -3359,21 +3378,24 @@ mod tests {
             .clone()
             .expect("a note");
         assert!(
-            !note.applied && note.text.contains("#1a2b3c"),
+            !note.applied && note.text.contains("#000000"),
             "{}",
             note.text
         );
 
-        // Six bare digits are accepted, an unreadable text colour is refused.
+        // Six bare digits are accepted; a text colour that reads poorly is still
+        // applied, with an advisory.
         settings
             .shared
             .start_editing(&canvas, Field::Ui(Slot::Text));
         editor.clone().set_value("10171b");
         settings.shared.stop_editing(&canvas, true);
-        assert!(
-            receive.recv().is_none(),
-            "text on its own surface is refused"
-        );
+        match receive.recv() {
+            Some(Action::Settings(Event::UiColors(colors))) => {
+                assert_eq!(colors.text, Some((0x10, 0x17, 0x1b)));
+            }
+            other => panic!("expected an override, got {}", other.is_some()),
+        }
         let note = settings
             .shared
             .state
@@ -3381,7 +3403,7 @@ mod tests {
             .message
             .clone()
             .expect("a note");
-        assert!(note.text.starts_with("Not applied:"), "{}", note.text);
+        assert!(note.applied && note.text.contains("Low contrast"), "{}", note.text);
         eprintln!("settings-editor-ok");
     }
 
