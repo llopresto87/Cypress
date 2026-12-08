@@ -5629,6 +5629,9 @@ pub(crate) fn run(
                                 reader::Event::RefreshProject | reader::Event::BrowseRecords => {
                                     // The header of a missing reference reaches the
                                     // inspector through its own events.
+                                    if matches!(event, reader::Event::RefreshProject) {
+                                        reader.request_retry();
+                                    }
                                     let forwarded = if matches!(event, reader::Event::RefreshProject) {
                                         #[cfg(feature = "plant-link-check")]
                                         {
@@ -6949,6 +6952,7 @@ pub(crate) fn run(
             reader.set_refresh_allowed(project_ready);
             reader.select(context);
             reader.complete_due();
+            reader.retry_missing_reference(project_ready);
             let available = context.filter(|context| {
                 project_ready
                     && reader.supports_project(context.project)

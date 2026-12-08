@@ -386,6 +386,9 @@ pub(super) struct Reader {
     document_path: Option<String>,
     /// The open reference found no record (the header shows a warning chip).
     reference_missing: bool,
+    /// A missing reference's Refresh was chosen: look the token up again once the
+    /// project's records have reloaded.
+    retry_token: Option<String>,
     #[cfg(feature = "plant-link-check")]
     document_header: Flex,
     #[cfg(feature = "plant-link-check")]
@@ -1183,6 +1186,7 @@ impl Reader {
             hide_on_terminal_click: true,
             document_path: None,
             reference_missing: false,
+            retry_token: None,
             #[cfg(feature = "plant-link-check")]
             document_header: header,
             #[cfg(feature = "plant-link-check")]
@@ -1289,6 +1293,30 @@ impl Reader {
         if let Backend::ReadOnly(demo) = &mut self.backend {
             demo.register_plant(project.reader_index(), plant);
         }
+    }
+
+    /// A missing reference's Refresh: remember the token so that the lookup runs
+    /// again when the reloaded records arrive (`retry_missing_reference`).
+    pub(super) fn request_retry(&mut self) {
+        if self.reference_missing && !self.token.is_empty() {
+            self.retry_token = Some(self.token.clone());
+        }
+    }
+
+    /// Look the remembered token up again once the records are ready. Returns
+    /// whether a lookup started.
+    pub(super) fn retry_missing_reference(&mut self, records_ready: bool) -> bool {
+        if !records_ready || self.retry_token.is_none() {
+            return false;
+        }
+        let Some(token) = self.retry_token.take() else {
+            return false;
+        };
+        if !self.reference_missing || self.token != token {
+            return false;
+        }
+        self.handle(Event::Open(token));
+        true
     }
 
     #[cfg(feature = "plant-link-check")]

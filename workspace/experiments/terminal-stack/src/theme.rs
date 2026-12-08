@@ -616,7 +616,8 @@ fn draw_list_box(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
 /// the surface colour, and FLTK's hit-testing stays, so dragging, the wheel and
 /// paging work unchanged.
 pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role) {
-    bar.set_type(fltk::valuator::ScrollbarType::VerticalNice);
+    // Plain, not the "nice" type: that one adds a bordered track and a grip.
+    bar.set_type(fltk::valuator::ScrollbarType::Vertical);
     bar.set_frame(FrameType::FlatBox);
     bar.set_slider_frame(THUMB_FRAME);
     bar.set_color(surface.color());
@@ -630,6 +631,11 @@ pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role
 const THUMB_FRAME: FrameType = FrameType::RFlatBox;
 
 fn draw_thumb(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
+    // The arrow cells at both ends are square and use the same frame; they stay
+    // blank, the bar's own flat surface shows.
+    if w == h {
+        return;
+    }
     draw::set_draw_color(color(tokens::tokens().scrollbar));
     if w >= h {
         draw::draw_rounded_rectf(x, y + (h - 3) / 2, w, 3, 1);
