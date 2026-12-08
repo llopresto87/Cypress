@@ -168,8 +168,11 @@ impl RedrawGate {
         let mut due = Vec::new();
         let mut wait: Option<Duration> = None;
         for &id in self.pending.keys() {
-            let last = self.last.get(&id).copied().unwrap_or(now);
-            let elapsed = now.saturating_duration_since(last);
+            // A pane held before it ever painted is due at once.
+            let elapsed = self
+                .last
+                .get(&id)
+                .map_or(Duration::MAX, |last| now.saturating_duration_since(*last));
             let interval = self.interval_for(id);
             if elapsed >= interval {
                 due.push(id);
@@ -268,6 +271,19 @@ mod tests {
         assert_eq!(gate.due(t0 + Duration::from_millis(140)).0, vec![id]);
         gate.set_frame_pending(true, t0 + Duration::from_millis(160));
         assert_eq!(gate.request(id, t0 + Duration::from_millis(160)), Verdict::Frame);
+    }
+
+    #[test]
+    fn output_held_for_a_frame_before_any_paint_is_released_by_the_next_pass() {
+        let mut layout = Layout::default();
+        let id = layout.open_first().unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        let t0 = Instant::now();
+        gate.set_frame_pending(true, t0);
+        assert_eq!(gate.request(id, t0), Verdict::Frame);
+        gate.set_frame_pending(false, t0 + Duration::from_millis(5));
+        assert_eq!(gate.due(t0 + Duration::from_millis(5)), (vec![id], None));
+        assert_eq!(gate.due(t0 + Duration::from_millis(40)), (Vec::new(), None));
     }
 
     #[test]
