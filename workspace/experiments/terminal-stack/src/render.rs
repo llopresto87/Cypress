@@ -186,6 +186,9 @@ pub(crate) struct CursorBlink {
 
 struct BlinkPhase {
     shape: CursorShape,
+    /// Where the cursor was; a move restarts the blink with the cursor shown,
+    /// so a cursor being moved (held arrow keys) is never caught in its off phase.
+    point: alacritty_terminal::index::Point,
     deadline: std::time::Instant,
     visible: bool,
 }
@@ -214,7 +217,7 @@ impl CursorBlink {
             self.phase = None;
         } else {
             match &mut self.phase {
-                Some(phase) if phase.shape == cursor.shape => {
+                Some(phase) if phase.shape == cursor.shape && phase.point == cursor.point => {
                     if now >= phase.deadline {
                         phase.visible = !phase.visible;
                         phase.deadline = now + CURSOR_BLINK_PHASE;
@@ -223,6 +226,7 @@ impl CursorBlink {
                 _ => {
                     self.phase = Some(BlinkPhase {
                         shape: cursor.shape,
+                        point: cursor.point,
                         deadline: now + CURSOR_BLINK_PHASE,
                         visible: true,
                     });
@@ -2435,6 +2439,27 @@ mod tests {
         term::{test::TermSize, Config},
         vte::ansi::{Processor, Rgb},
     };
+
+    #[test]
+    fn a_moving_cursor_is_never_caught_in_the_blink_off_phase() {
+        use std::time::{Duration, Instant};
+        let text = crate::terminal_geometry::TextSize::DEFAULT;
+        let view = (80 * text.cell_width(), 24 * text.cell_height());
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"hello\x1b[1 q");
+        let mut blink = CursorBlink::default();
+        let start = Instant::now();
+        blink.update(start, &term, true, view, text);
+        let off = start + CURSOR_BLINK_PHASE;
+        blink.update(off, &term, true, view, text);
+        assert!(!blink.visible(), "the blink reaches its off phase");
+        parser.advance(&mut term, b"\x1b[D");
+        assert!(blink.update(off, &term, true, view, text), "a move shows the cursor again");
+        assert!(blink.visible());
+        assert_eq!(blink.deadline(), Some(off + CURSOR_BLINK_PHASE));
+        assert!(Duration::ZERO < CURSOR_BLINK_PHASE);
+    }
 
     #[test]
     fn cursor_shapes_cover_wide_cells_except_the_beam() {
