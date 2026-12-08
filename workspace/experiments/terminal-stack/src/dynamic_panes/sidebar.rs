@@ -332,6 +332,8 @@ const ROOT_BLOCK: i32 = 62;
 const VIEWPORT_MIN: i32 = 48;
 /// Where the rows start once the plant card and group label are dropped.
 const COMPACT_TOP_ROWS: i32 = 46;
+/// The compact rail's rows start under its small avatar tile.
+const COMPACT_RAIL_TOP_ROWS: i32 = 90;
 
 /// The full layout when every row fits; otherwise the compact one, which drops
 /// the plant card and group label (the avatar tile on the rail) so the rows keep
@@ -417,8 +419,10 @@ fn expanded_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
 
 fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
     let count = Destination::ALL.len() as i32;
+    // The short rail keeps a smaller avatar tile under the toggle; the rows
+    // start lower and compress or scroll as the height requires.
     let top_rows = if compact {
-        COMPACT_TOP_ROWS
+        COMPACT_RAIL_TOP_ROWS
     } else {
         RAIL_TOP_ROWS
     };
@@ -452,7 +456,11 @@ fn rail_layout(w: i32, h: i32, scroll: i32, compact: bool) -> Layout {
         rail: true,
         toggle: Some(Rect::new(x, 11, tile, tile)),
         header_label: None,
-        card: (!compact).then(|| Rect::new(x - 1, 71, tile + 2, tile + 2)),
+        card: Some(if compact {
+            Rect::new(x + 2, 50, tile - 4, tile - 4)
+        } else {
+            Rect::new(x - 1, 71, tile + 2, tile + 2)
+        }),
         group_label: None,
         viewport: Rect::new(0, top_rows, w, viewport_h.max(0)),
         rows,
@@ -906,9 +914,13 @@ fn handle_event(
                 let layout = current_layout(widget, &state);
                 let next = hit_at(widget, &state);
                 let (x, y) = at(widget);
+                // The plant root names itself on hover wherever it is shown: the
+                // path line, the expanded card, and the rail's avatar tile.
                 let root_hover = layout
                     .root_path
-                    .filter(|rect| rect.contains(x, y))
+                    .into_iter()
+                    .chain(layout.card)
+                    .find(|rect| rect.contains(x, y))
                     .zip(state.plant.as_ref())
                     .map(|(rect, plant)| (rect, root_tip(&plant.root)));
                 let rect = next.and_then(|hit| layout.rect_of(hit));
@@ -1499,7 +1511,7 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
             draw::set_draw_color(colour(t.accent_border));
             draw::draw_rounded_rect(x, y, card.w, card.h, 6);
             draw::set_draw_color(colour(t.link));
-            draw::set_font(theme::fonts::chrome_bold_font(), 18);
+            draw::set_font(theme::fonts::chrome_bold_font(), if card.h < 36 { 15 } else { 18 });
             draw::draw_text2(&plant.initial(), x, y, card.w, card.h, Align::Center);
         }
         (None, true) => {
@@ -2025,11 +2037,12 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_drops_its_avatar_rather_than_scroll_when_that_makes_every_icon_fit() {
-        // 630 px high leaves too little under the avatar tile for eleven icons,
-        // but enough once the tile is gone.
+    fn the_rail_shrinks_its_avatar_rather_than_scroll_when_that_makes_every_icon_fit() {
+        // 630 px high leaves too little under the full avatar tile for eleven
+        // icons, but enough under the small one.
         let rail = layout(64, 630, true, 0);
-        assert!(rail.card.is_none(), "the avatar goes first");
+        let small = rail.card.expect("the rail always shows the plant tile");
+        assert!(small.h < RAIL_TILE, "the avatar shrinks first");
         assert!(rail.content_height <= rail.viewport.h, "every icon is visible");
         // With room for everything the avatar stays.
         assert!(layout(64, 987, true, 0).card.is_some());
