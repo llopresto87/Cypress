@@ -4321,6 +4321,16 @@ pub(crate) fn run(
         &arrange.done,
     ]
     .map(WidgetExt::as_base_widget);
+    // FLTK closes a window when an Escape shortcut reaches it unhandled (focus on
+    // the sidebar, a panel or a chip), which ended every session of the
+    // workspace at a stray key press. Escape is ignored here; a real close (the
+    // window manager's close button) still hides the window.
+    window.set_callback(|window| {
+        if app::event() == Event::Shortcut && app::event_key() == Key::Escape {
+            return;
+        }
+        window.hide();
+    });
     window.handle(move |_, event| {
         if pane_drag::swallow_key(&shortcut_focus.pane_drag, event) {
             return true;
