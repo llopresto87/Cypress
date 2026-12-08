@@ -1,8 +1,12 @@
-# CYPRESS
+<div align="center">
 
 <img src="docs/assets/logo/cypress.svg" alt="The CYPRESS logo: a light green A-shaped tree mark on a dark rounded square." width="96" height="96">
 
+# CYPRESS
+
 **A written way of working for the AI coding tool you already use, installed into your repository as plain files.**
+
+</div>
 
 ## What CYPRESS is
 
@@ -74,7 +78,7 @@ The optional [CYPRESS Workspace](workspace/README.md) is a desktop window for wo
 
 The repository carries a built binary for Linux, macOS and Windows, so there is nothing to build. After cloning, run `workspace/cypress-workspace` (`workspace\cypress-workspace.cmd` on Windows); Linux needs the desktop libraries listed in the Workspace README. It is alpha software, and that README says what is checked on which platform.
 
-![The CYPRESS Workspace: a sidebar listing a project's specifications, a project console and a terminal side by side, and the document inspector showing a rendered specification.](docs/assets/workspace/hero-dark.png)
+![The CYPRESS Workspace: a sidebar listing a project's specifications, a project console and a terminal side by side, and the document inspector showing a rendered specification.](docs/assets/workspace/hero-dark.webp)
 
 The screenshot shows a synthetic demo project. The [Workspace README](workspace/README.md) has the other themes, the Projects panel and the pane grid.
 

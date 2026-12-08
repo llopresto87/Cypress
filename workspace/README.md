@@ -1,12 +1,16 @@
-# CYPRESS Workspace
+<div align="center">
 
 <img src="../docs/assets/logo/cypress.svg" alt="The CYPRESS logo: a light green A-shaped tree mark on a dark rounded square." width="96" height="96">
 
+# CYPRESS Workspace
+
 **Terminals and a project's own documents in one native window.**
+
+</div>
 
 Each terminal in the window knows which project it belongs to. Run your coding agent or a plain shell in as many panes as you like. A sidebar and a document inspector show the project's specifications, decisions and runbooks beside them.
 
-![The CYPRESS Workspace in the Dark theme: a sidebar listing a project's specifications, a project console and a plain terminal side by side, and the document inspector showing a rendered specification with its table.](../docs/assets/workspace/hero-dark.png)
+![The CYPRESS Workspace in the Dark theme: a sidebar listing a project's specifications, a project console and a plain terminal side by side, and the document inspector showing a rendered specification with its table.](../docs/assets/workspace/hero-dark.webp)
 
 > **Status: alpha (`0.1.0-alpha.1`).** Most of the verification recorded so far is on Linux and Apple Silicon macOS. No interactive Windows desktop run is recorded yet, and the `.cmd` launcher has not been run on Windows. What is still owed is listed in the [implementation record](../docs/plans/workspace-implementation.md). The binaries are not signed or notarized.
 
@@ -31,7 +35,7 @@ A first run:
 2. Type a command. The pane header shows a status dot, a title you can rename with **F2**, and buttons to split, minimize, zoom and close.
 3. Press **Ctrl+Shift+P**, choose **Open project directory...** and pick a folder, then press **Open** on its row. A project console starts in that folder. If the folder holds a CYPRESS install, the sidebar lists its specifications, decisions and runbooks. A printed `ADR-0024`, or a file path, opens in the inspector when you click it in the console.
 
-![The Projects panel open over the workspace, listing three registered projects, one pinned and two recent, with a shell selector and an Open button each.](../docs/assets/workspace/projects-dark.png)
+![The Projects panel open over the workspace, listing three registered projects, one pinned and two recent, with a shell selector and an Open button each.](../docs/assets/workspace/projects-dark.webp)
 
 A folder without a CYPRESS install still opens as a project console, and its sidebar stays empty until the install and growth pass from the [main README](../README.md) have run.
 
@@ -47,9 +51,9 @@ If the window does not open on Linux, check [What it needs](#what-it-needs).
 | Work in several projects | Every project console has its own folder and its own program (Claude Code, OpenCode or a shell). The inspector follows the selected console, so each project keeps its own last document. |
 | Change the look | **Settings** (**Ctrl+Shift+S**): Dark, Light or High contrast, a separate terminal palette, any colour you type, text size 12 to 20 points, scrollback from off to 2,000 lines. The sun button on the top bar cycles the theme. |
 
-The same layout is available in a [Light](../docs/assets/workspace/light.png) and a [High contrast](../docs/assets/workspace/high-contrast.png) theme; open the links for screenshots.
+The same layout is available in a [Light](../docs/assets/workspace/light.webp) and a [High contrast](../docs/assets/workspace/high-contrast.webp) theme; open the links for screenshots.
 
-![Four panes arranged in a grid with the sidebar collapsed: two project consoles and two plain terminals.](../docs/assets/workspace/panes-dark.png)
+![Four panes arranged in a grid with the sidebar collapsed: two project consoles and two plain terminals.](../docs/assets/workspace/panes-dark.webp)
 
 The screenshots show a synthetic demo project, captured from a build of the current source on a private display. [The guide](experiments/terminal-stack/README.md) covers the full interface, every shortcut and every setting.
 
