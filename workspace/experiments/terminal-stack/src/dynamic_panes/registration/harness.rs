@@ -121,10 +121,30 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
-/// The shell a plain console starts, as the registration form already defaults.
+/// The shell a console starts when the user names none: bash. A desktop launcher
+/// often gives the app no `SHELL`, and the plain POSIX `sh` is a poor default for
+/// someone sitting at a prompt, so bash wins when it exists: first on `PATH`, then
+/// in the usual places (Homebrew included). `/bin/sh` is only the last resort.
 #[cfg(unix)]
 pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
-    PathBuf::from("/bin/sh")
+    unix_default_shell(std::env::var_os("PATH").as_deref())
+}
+
+#[cfg(unix)]
+fn unix_default_shell(path_var: Option<&OsStr>) -> PathBuf {
+    find_on_path("bash", path_var)
+        .or_else(|| {
+            [
+                "/bin/bash",
+                "/usr/bin/bash",
+                "/usr/local/bin/bash",
+                "/opt/homebrew/bin/bash",
+            ]
+            .iter()
+            .map(PathBuf::from)
+            .find(|candidate| is_executable(candidate))
+        })
+        .unwrap_or_else(|| PathBuf::from("/bin/sh"))
 }
 
 #[cfg(windows)]
@@ -191,6 +211,25 @@ mod tests {
         assert_eq!(choose_shell(Some(plain.as_os_str())), default_shell());
         assert_eq!(choose_shell(Some(OsStr::new("zsh"))), default_shell());
         assert_eq!(choose_shell(None), default_shell());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_default_shell_is_bash_when_there_is_one() {
+        // A bash on PATH wins over every fixed location.
+        let directory = scratch("bash-path");
+        let bash = write_program(&directory, "bash", true);
+        assert_eq!(unix_default_shell(Some(directory.as_os_str())), bash);
+        // Without one on PATH the usual places are tried; only when none exists
+        // does the default fall back to the plain POSIX shell.
+        let empty = scratch("no-bash");
+        let chosen = unix_default_shell(Some(empty.as_os_str()));
+        let usual = ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]
+            .iter()
+            .map(PathBuf::from)
+            .find(|candidate| is_executable(candidate));
+        assert_eq!(chosen, usual.unwrap_or_else(|| PathBuf::from("/bin/sh")));
+        assert_eq!(unix_default_shell(None), chosen);
     }
 
     #[test]
