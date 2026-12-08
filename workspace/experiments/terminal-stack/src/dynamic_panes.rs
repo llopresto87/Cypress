@@ -3957,6 +3957,10 @@ pub(crate) fn run(
     // Where the next plain terminal opens: set by a pane's Split on a plain
     // terminal, consumed by the New terminal handling that follows it.
     let mut next_terminal_placement: Option<launcher::Placement> = None;
+    // The last project the bars showed. Selecting a plain terminal (or nothing)
+    // keeps the sidebar and the inspector on it, so the layout does not jump;
+    // selecting a console of another project replaces it.
+    let mut sticky_context: Option<reader::Context> = None;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
     let mut drill_seen_sidebar: Option<sidebar::State> = None;
@@ -7079,7 +7083,23 @@ pub(crate) fn run(
             }
             outer.layout();
         }
-        let context = focus.reader_context(&panes);
+        let own_context = focus.reader_context(&panes);
+        let selected_without_project = focus
+            .selected
+            .get()
+            .map_or(true, |id| panes.get(&id).map_or(true, |pane| pane.kind == PaneKind::Terminal));
+        if let Some(own) = own_context {
+            sticky_context = Some(own);
+        } else if !selected_without_project {
+            // A project console whose project is not known yet: show nothing
+            // rather than a stale project.
+            sticky_context = None;
+        }
+        let context = own_context.or_else(|| {
+            sticky_context.filter(|sticky| {
+                selected_without_project && panes.contains_key(&sticky.console)
+            })
+        });
         #[cfg(feature = "plant-link-check")]
         if registered_mode {
             use registration::plant_loader::Update;
@@ -7281,7 +7301,7 @@ pub(crate) fn run(
                     state.browser_open = view.browser_open;
                 }
                 state.enabled = view.as_ref().is_some_and(|view| view.project.is_some()) && !reviewing;
-                state.no_project = selected_is_terminal;
+                state.no_project = selected_is_terminal && context.is_none();
             });
             let desired = sidebar.width();
             if sidebar.widget.w() != desired {

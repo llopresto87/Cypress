@@ -1212,7 +1212,7 @@ impl Reader {
             auto_revealed: false,
             width: binding::DEFAULT_WIDTH,
             layout_dirty: false,
-            hide_on_terminal_click: true,
+            hide_on_terminal_click: false,
             document_path: None,
             reference_missing: false,
             retry_token: None,

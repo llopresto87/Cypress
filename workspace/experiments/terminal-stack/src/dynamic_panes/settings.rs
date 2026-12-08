@@ -253,7 +253,7 @@ impl Default for Values {
             can_larger: true,
             scrollback: Limit::DEFAULT,
             scrollback_busy: false,
-            hide_inspector: true,
+            hide_inspector: false,
         }
     }
 }
@@ -2666,7 +2666,7 @@ mod tests {
         let (x, y) = mid(off);
         assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::HideInspector(false)));
         assert!(stops(&state).contains(&Stop::HideInspector));
-        assert!(Values::default().hide_inspector, "the default is On");
+        assert!(!Values::default().hide_inspector, "the default is Off");
     }
 
     #[test]

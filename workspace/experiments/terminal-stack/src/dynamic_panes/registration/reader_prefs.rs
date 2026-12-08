@@ -19,7 +19,7 @@ pub(in crate::dynamic_panes) struct ReaderPrefs {
 impl ReaderPrefs {
     /// The effective value of the hide-on-click preference.
     pub(in crate::dynamic_panes) fn hides_on_terminal_click(self) -> bool {
-        self.hide_on_terminal_click.unwrap_or(true)
+        self.hide_on_terminal_click.unwrap_or(false)
     }
 
     /// The widths a saved file may name. The reader clamps live drags to its
@@ -100,17 +100,17 @@ mod tests {
     }
 
     #[test]
-    fn hiding_on_a_terminal_click_defaults_to_on_and_a_damaged_value_is_ignored() {
-        assert!(ReaderPrefs::default().hides_on_terminal_click());
+    fn hiding_on_a_terminal_click_defaults_to_off_and_a_damaged_value_is_ignored() {
+        assert!(!ReaderPrefs::default().hides_on_terminal_click());
         let off = decode(&json!({"hide_on_terminal_click": false}));
         assert_eq!(off.hide_on_terminal_click, Some(false));
         assert!(!off.hides_on_terminal_click());
         let on = decode(&json!({"hide_on_terminal_click": true}));
         assert!(on.hides_on_terminal_click());
-        // A value of the wrong type falls back to the default (on).
+        // A value of the wrong type falls back to the default (off).
         let damaged = decode(&json!({"collapsed": true, "hide_on_terminal_click": "no"}));
         assert_eq!(damaged.hide_on_terminal_click, None);
-        assert!(damaged.hides_on_terminal_click());
+        assert!(!damaged.hides_on_terminal_click());
         // Only that preference saved: the record is small and is not "default".
         let only = ReaderPrefs { hide_on_terminal_click: Some(false), ..Default::default() };
         assert!(!only.is_default());
