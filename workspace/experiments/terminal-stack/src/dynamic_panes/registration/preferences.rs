@@ -2445,7 +2445,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_high_contrast_theme_round_trips_without_a_version_bump() -> io::Result<()> {
         let (_scratch, directory) = scratch_store("theme-high-contrast")?;
@@ -2531,6 +2530,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_public_or_linked_preference_paths() -> io::Result<()> {
         let scratch = crate::dynamic_panes::SyntheticProjects::create_in(
@@ -2564,7 +2564,7 @@ mod tests {
         store.save_window((1180, 800), None)?;
         let before = store.load()?;
         assert!(before.bookmarks.is_empty());
-        let raw = |store: &Preferences| -> io::Result<Value> {
+        let raw = |_store: &Preferences| -> io::Result<Value> {
             let bytes = std::fs::read(directory.join("workspace.json"))?;
             serde_json::from_slice(&bytes).map_err(io::Error::other)
         };

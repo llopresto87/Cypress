@@ -27,9 +27,11 @@ manifest=/src/workspace/experiments/terminal-stack/Cargo.toml
 run cargo build --release --locked $net --target x86_64-pc-windows-gnu --manifest-path "$manifest"
 binary="$out/x86_64-pc-windows-gnu/release/cypress-workspace.exe"
 # The unit tests, as one executable to run on a real Windows host.
+# json-render-diagnostics keeps the executable records on stdout and renders the
+# compiler's errors on stderr, so a failing step shows its messages in the log.
 tests=$(run cargo test --release --no-run --locked $net --target x86_64-pc-windows-gnu \
-    --manifest-path "$manifest" --message-format=json \
-    | sed -n 's/.*"executable":"\([^"]*cypress_workspace[^"]*\.exe\)".*/\1/p' | tail -1)
+    --manifest-path "$manifest" --message-format=json-render-diagnostics \
+    | sed -n 's/.*"executable":"\([^"]*cypress_workspace[^"]*\.exe\)".*/\1/p' | tail -1) || true
 # The shipped executable must be a GUI-subsystem program (no console window);
 # the test executable must stay a console program so its output is captured.
 python3 "$workspace_dir/scripts/check-pe-subsystem.py" "$binary" gui
