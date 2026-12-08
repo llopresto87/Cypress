@@ -380,19 +380,24 @@ PY
 # `selftest.sh`) with no row here fails the step: the gap this step closes must
 # not reopen with the next page.
 mkdir -p "$TMP/fakebin"
-cat > "$TMP/fakebin/docker" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >> "$TMP/fakebin/docker-called"
-echo "fake docker: an offline self-test reached the container engine" >&2
-exit 97
-EOF
-chmod +x "$TMP/fakebin/docker"
 python3 - "$ROOT" "$TMP/selftests" "$TMP/fakebin" <<'PY'
 import os, re, shutil, subprocess, sys, pathlib
 
 root, work, fakebin = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
 work.mkdir()
-env = dict(os.environ, PATH=fakebin + os.pathsep + os.environ.get("PATH", ""))
+env = dict(os.environ)
+# HTTPServer.server_bind asks socket.getfqdn(host), a reverse DNS lookup for
+# 127.0.0.1. On a macOS runner that lookup takes tens of seconds, longer than the
+# 10 s the live-contract-check-harness selftest waits for its service to print a
+# port, so every service start came back empty (BASE=http://127.0.0.1:, HTTP 000)
+# and 22 checks failed. The lookup says nothing about the harnesses under test, so
+# the self-tests run with it answered locally by a sitecustomize on PYTHONPATH;
+# the page text and the extracted blocks stay byte-for-byte what the page ships.
+shim = work.parent / "pyshim"
+shim.mkdir(parents=True, exist_ok=True)
+(shim / "sitecustomize.py").write_text(
+    "import socket\nsocket.getfqdn = lambda name='': name or 'localhost'\n")
+env["PYTHONPATH"] = str(shim) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
 
 # page -> files to extract (name, the marker that picks its block), the
 # command the page's "How to run the tests" line names, the pass line it
@@ -494,11 +499,20 @@ for page in sorted((root / "tool-corpus").rglob("*.md")):
              f"row here runs it: the page's PASS is a recorded claim, not a gate")
 
 def run(d, cmd):
-    marker = pathlib.Path(fakebin) / "docker-called"
-    if marker.exists():
-        marker.unlink()
+    # A fake `docker` first on PATH, one directory per run so the rows can run
+    # side by side and each reports only its own call.
+    fb = pathlib.Path(fakebin) / d.name
+    fb.mkdir(parents=True, exist_ok=True)
+    stub = fb / "docker"
+    stub.write_text("#!/usr/bin/env bash\n"
+                    f'echo "$*" >> "{fb}/docker-called"\n'
+                    'echo "fake docker: an offline self-test reached the container engine" >&2\n'
+                    "exit 97\n")
+    stub.chmod(0o755)
+    marker = fb / "docker-called"
+    renv = dict(env, PATH=str(fb) + os.pathsep + env.get("PATH", ""))
     try:
-        p = subprocess.run(cmd, cwd=d, env=env, capture_output=True, text=True, timeout=300)
+        p = subprocess.run(cmd, cwd=d, env=renv, capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired as exc:
         return 124, f"timed out after 300s: {exc}", False
     return p.returncode, p.stdout + p.stderr, marker.exists()
@@ -539,15 +553,26 @@ def row(page, files, cmd, passline, mfile, old, new, prop):
     if rc == 0 or re.search(passline, out, re.M):
         return note(f"{name}: with '{prop}' mutated out of {mfile}, the self-test still "
              f"passed (exit {rc}); it does not check what its page says it checks", out)
-    print(f"  {name}: extracted self-test passes; fails with '{prop}' mutated out — OK")
+    return ("ok", f"  {name}: extracted self-test passes; fails with '{prop}' mutated out — OK")
 
-# Every row runs, so one red row does not hide the state of the others.
+# Every row runs, so one red row does not hide the state of the others. The rows
+# are independent (each has its own directory and its own docker stub) and spend
+# their time waiting on a service they start, so they run side by side; the
+# report keeps the table's order.
 failures = []
 def note(msg, out=""):
-    failures.append(msg + (f"\n--- output ---\n{out[-2000:]}" if out else ""))
+    return ("red", msg + (f"\n--- output ---\n{out[-2000:]}" if out else ""))
 
-for page, files, cmd, passline, (mfile, old, new), prop in ROWS:
-    row(page, files, cmd, passline, mfile, old, new, prop)
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(max_workers=min(len(ROWS), 8)) as pool:
+    futures = [pool.submit(row, page, files, cmd, passline, mfile, old, new, prop)
+               for page, files, cmd, passline, (mfile, old, new), prop in ROWS]
+    for fut in futures:
+        kind, text = fut.result()
+        if kind == "ok":
+            print(text)
+        else:
+            failures.append(text)
 if failures:
     sys.exit("self-test step: %d of %d row(s) RED\n" % (len(failures), len(ROWS))
              + "\n".join("  " + f for f in failures))

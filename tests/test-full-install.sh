@@ -728,7 +728,8 @@ case_prime_hook_scripts_placed() {
     cmp -s "$ROOT/integrations/claude-code/$h" "$hooks/$h" \
       || arm_fail "(a) .prime/agent/hooks/$h is missing or differs from integrations/claude-code/$h"
   done
-  bash -c 'source <(sed -n "/^adapter_dirs() {/,/^}/p" "$1"); adapter_dirs prime-agent' _ "$ROOT/install.sh" \
+  # eval of the function text, not `source <(...)`: bash 3.2 (macOS) cannot source a process substitution
+  bash -c 'eval "$(sed -n "/^adapter_dirs() {/,/^}/p" "$1")"; adapter_dirs prime-agent' _ "$ROOT/install.sh" \
     | grep -qx '.prime/agent/hooks' || arm_fail "(b) adapter_dirs prime-agent does not name .prime/agent/hooks"
   [[ ! -e "$T/.claude" ]] || arm_fail "(d) a prime-agent run alone created .claude/"
   if [[ -f "$hooks/route-hook.py" && ! -L "$hooks/route-hook.py" ]]; then
