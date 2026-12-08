@@ -3954,6 +3954,9 @@ pub(crate) fn run(
     // The appearance gate reads it; the notice strip's own visibility says
     // nothing about it, because that strip hides whenever there is no notice.
     let mut shell_showing = true;
+    // Where the next plain terminal opens: set by a pane's Split on a plain
+    // terminal, consumed by the New terminal handling that follows it.
+    let mut next_terminal_placement: Option<launcher::Placement> = None;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
     let mut drill_seen_sidebar: Option<sidebar::State> = None;
@@ -4850,6 +4853,46 @@ pub(crate) fn run(
                     }
                     continue;
                 }
+                // A pane's Split follows what the console is: a plain terminal
+                // splits into another plain terminal, a project console into
+                // another console of the same project (its stored harness). Any
+                // other console keeps the launch form.
+                Action::Split(axis)
+                    if focus.selected.get().is_some_and(|id| {
+                        focus.is_plain_terminal(id)
+                            || panes
+                                .get(&id)
+                                .and_then(|pane| selected_project_folder(pane, &registry))
+                                .is_some()
+                    }) =>
+                {
+                    let placement = launcher::Placement::from_axis(axis);
+                    let selected_id = focus.selected.get().expect("guarded above");
+                    if focus.is_plain_terminal(selected_id) {
+                        next_terminal_placement = Some(placement);
+                        send.send(Action::NewTerminal);
+                        continue;
+                    }
+                    let selected_project = panes
+                        .get(&selected_id)
+                        .and_then(|pane| selected_project_folder(pane, &registry));
+                    let launcher::NewConsole::Open {
+                        key,
+                        project,
+                        harness,
+                        ..
+                    } = launcher::new_console(selected_project, &launcher_records)
+                    else {
+                        continue;
+                    };
+                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+                        panel.close();
+                    }
+                    if let Err(message) = begin_project_console!(key, project, harness, placement) {
+                        console_notice = Some((message, Instant::now()));
+                    }
+                    continue;
+                }
                 Action::NewTerminal => {
                     // The user's shell in the home folder, tied to no project:
                     // nothing is registered, nothing is written to the project
@@ -4869,10 +4912,10 @@ pub(crate) fn run(
                             "Your home folder could not be found. Set HOME and try again.",
                         )?;
                         let shell = registration::harness::user_shell();
-                        let target = launcher::placement_target(
-                            launcher::Placement::Automatic,
-                            focus.selected.get(),
-                        );
+                        let placement = next_terminal_placement
+                            .take()
+                            .unwrap_or(launcher::Placement::Automatic);
+                        let target = launcher::placement_target(placement, focus.selected.get());
                         registered_console_capacity(&layout, target)?;
                         let size = initial_console_size(
                             &layout,
@@ -4884,7 +4927,7 @@ pub(crate) fn run(
                             ),
                             text_size,
                         )
-                        .ok_or_else(|| launcher::infeasible_split(launcher::Placement::Automatic))?;
+                        .ok_or_else(|| launcher::infeasible_split(placement))?;
                         if panes.try_reserve(1).is_err() {
                             return Err("Unable to allocate another console".to_owned());
                         }

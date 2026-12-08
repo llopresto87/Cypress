@@ -347,6 +347,17 @@ pub(super) fn placement_target(placement: Placement, selected: Option<ConsoleId>
     }
 }
 
+impl Placement {
+    /// The placement a pane's Split button asks for: a vertical divider puts
+    /// the new console to the right, a horizontal one below.
+    pub(super) fn from_axis(axis: Axis) -> Self {
+        match axis {
+            Axis::Vertical => Self::Right,
+            Axis::Horizontal => Self::Below,
+        }
+    }
+}
+
 /// What the top bar's New console does.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum NewConsole {
@@ -1982,6 +1993,21 @@ mod tests {
         );
         // No selected project (nothing selected, or a plain terminal): Projects.
         assert_eq!(new_console(None, &[record("/work/alpha")]), NewConsole::Projects);
+    }
+
+    #[test]
+    fn a_panes_split_axis_maps_to_the_matching_placement() {
+        assert_eq!(Placement::from_axis(Axis::Vertical), Placement::Right);
+        assert_eq!(Placement::from_axis(Axis::Horizontal), Placement::Below);
+        // The placement turns back into the same axis for a selected console.
+        let mut layout = crate::pane_layout::Layout::default();
+        let console = layout.open_first().expect("a first console");
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            assert!(matches!(
+                placement_target(Placement::from_axis(axis), Some(console)),
+                LaunchTarget::Split { axis: got, .. } if got == axis
+            ));
+        }
     }
 
     fn record(path: &str) -> LauncherRecord {
