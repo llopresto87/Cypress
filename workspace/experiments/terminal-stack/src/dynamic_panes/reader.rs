@@ -624,6 +624,9 @@ impl Reader {
             button.set_label_type(fltk::enums::LabelType::None);
             button.set_frame(FrameType::NoBox);
             button.set_down_frame(FrameType::NoBox);
+            // The outlined look paints a rounded outline even one pixel wide,
+            // which showed as a stray thumb beside the status row.
+            button.draw(|_| {});
             let revision = tables_revision.clone();
             let toggle = send.clone();
             button.set_callback(move |_| toggle(Event::ToggleTables(revision.get())));
