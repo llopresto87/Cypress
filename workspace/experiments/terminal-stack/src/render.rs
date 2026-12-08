@@ -59,7 +59,7 @@ fn color(
     palette: &crate::terminal_palette::TerminalPalette,
 ) -> Color {
     let rgb = palette_rgb(input, colors, palette);
-    Color::from_rgb(rgb.r, rgb.g, rgb.b)
+    crate::theme::color((rgb.r, rgb.g, rgb.b))
 }
 
 pub(crate) fn queried_color(
@@ -97,7 +97,7 @@ pub(crate) fn foreground(
     };
     let fg = palette_rgb(input, colors, palette);
     if !cell.flags.contains(Flags::DIM) {
-        return Color::from_rgb(fg.r, fg.g, fg.b);
+        return crate::theme::color((fg.r, fg.g, fg.b));
     }
 
     // Bring the visible foreground one third toward its background. This
@@ -105,7 +105,7 @@ pub(crate) fn foreground(
     // difference distinct for the shared visibility checks.
     let background = background(cell, false, colors, palette).to_rgb();
     let (r, g, b) = crate::terminal_palette::faint((fg.r, fg.g, fg.b), background);
-    Color::from_rgb(r, g, b)
+    crate::theme::color((r, g, b))
 }
 
 pub(crate) fn background(
@@ -547,7 +547,7 @@ pub(crate) fn grid_rows<T: EventListener>(
             let left = x + hover.start as i32 * cell_width;
             let top = y + row * cell_height;
             let fill = crate::terminal_links::highlight_fill(palette.background, palette.link);
-            draw::set_draw_color(Color::from_rgb(fill.0, fill.1, fill.2));
+            draw::set_draw_color(crate::theme::color(fill));
             draw::draw_rounded_rectf(
                 left,
                 top + 1,
@@ -564,7 +564,7 @@ pub(crate) fn grid_rows<T: EventListener>(
             draw::draw_rectf(px, py, cursor_width, cell_height);
         }
     }
-    let link_color = Color::from_rgb(palette.link.0, palette.link.1, palette.link.2);
+    let link_color = crate::theme::color(palette.link);
     let full_screen_program = term.mode().intersects(
         alacritty_terminal::term::TermMode::MOUSE_MODE
             | alacritty_terminal::term::TermMode::ALT_SCREEN,

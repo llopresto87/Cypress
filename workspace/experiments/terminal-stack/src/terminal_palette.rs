@@ -131,13 +131,10 @@ pub(crate) const REFERENCE: TerminalPalette = TerminalPalette {
     ],
 };
 
-/// The black of the terminal palette: #000001, one blue step off pure
-/// black (`resolve` applies it to every black a palette ends up with). The renderer builds its colours with `Color::from_rgb`, which turns
-/// exactly (0, 0, 0) into FLTK colour 0 (the application foreground, white here),
-/// so a pure-black terminal would paint white. The interface's own surfaces are
-/// exactly #000000 (`theme::color` maps them to FLTK's black); only this
-/// renderer-bound colour keeps the step until `render.rs` does the same.
-pub(crate) const HC_BLACK: Rgb = (0, 0, 1);
+/// The black of the High contrast terminal palette: exactly #000000. The renderer
+/// converts every colour through `theme::color`, which maps pure black to FLTK's
+/// own black (`Color::from_rgb(0, 0, 0)` would be colour 0, the foreground).
+pub(crate) const HC_BLACK: Rgb = (0, 0, 0);
 
 /// The terminal under the High contrast interface: black, white text, and
 /// bright ANSI colours that each read at 7:1 or better on it (colour 0 is the
@@ -412,8 +409,8 @@ pub(crate) fn resolve(
             ],
         );
     }
-    // A chosen pure black is kept one blue step off (see `HC_BLACK`).
-    let safe = |rgb: Rgb| if rgb == (0, 0, 0) { HC_BLACK } else { rgb };
+    // A chosen pure black stays pure black: the renderer maps it to FLTK's black.
+    let safe = |rgb: Rgb| rgb;
     palette.foreground = safe(palette.foreground);
     palette.background = safe(palette.background);
     palette.cursor = safe(palette.cursor);
@@ -813,17 +810,15 @@ mod tests {
 
     #[test]
     fn high_contrast_terminal_colours_all_read_at_seven_to_one_on_black() {
-        // Black to within one blue step (see `HC_BLACK`), never FLTK's colour 0.
+        // Exactly black, painted through `theme::color` (never FLTK's colour 0).
+        assert_eq!(HIGH_CONTRAST.background, (0, 0, 0));
         assert_eq!(HIGH_CONTRAST.background, HC_BLACK);
-        assert!(HIGH_CONTRAST.background.0 == 0 && HIGH_CONTRAST.background.1 == 0);
-        assert!(HIGH_CONTRAST.background.2 <= 1);
-        assert_ne!(HIGH_CONTRAST.background, (0, 0, 0));
-        // A black the user chooses is kept off colour 0 as well.
+        // A black the user chooses stays exactly black as well.
         let mut chosen = Overrides::NONE;
         chosen.set(Token::Background, Some((0, 0, 0)));
         chosen.set(Token::Ansi(4), Some((0, 0, 0)));
         let palette = resolve(Mode::Dark, Theme::Dark, &chosen);
-        assert_eq!((palette.background, palette.ansi[4]), (HC_BLACK, HC_BLACK));
+        assert_eq!((palette.background, palette.ansi[4]), ((0, 0, 0), (0, 0, 0)));
         assert_eq!(HIGH_CONTRAST.foreground, (255, 255, 255));
         assert_eq!(HIGH_CONTRAST.link, crate::theme::HIGH_CONTRAST_TOKENS.link);
         let on_black = |colour| contrast(colour, HIGH_CONTRAST.background);

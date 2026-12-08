@@ -127,11 +127,10 @@ case, when no theme is saved.
 Under High contrast the terminal palette's Match mode resolves to a
 high-contrast terminal (white on black, bright ANSI colours that each read at
 7:1 or better). The explicit Dark, Light and Cypress reference terminal palettes
-stay selectable on their own. The terminal's black is `#000001`, one blue step
-off pure black, because the terminal renderer builds colours with
-`Color::from_rgb`, which turns exactly `(0, 0, 0)` into FLTK colour 0 (the
-application foreground, white here); the interface's own surfaces are exactly
-`#000000`.
+stay selectable on their own. The terminal's black is exactly `#000000`: every colour the terminal renderer
+paints goes through `theme::color`, which maps pure black to FLTK's own black
+(`Color::from_rgb(0, 0, 0)` alone would be colour 0, the application foreground,
+white here, and would paint any true-black cell white in every theme).
 
 Colour choices are not limited. Any value is accepted for any role: the
 interface's surface, text, accent and link colours, and the terminal's
