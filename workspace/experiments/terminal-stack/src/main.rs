@@ -1750,6 +1750,9 @@ struct Session {
     reader_errors: Receiver<io::Error>,
     output_backpressured: Arc<AtomicBool>,
     output_ready: Arc<AtomicBool>,
+    /// The pane is not on screen: the reader holds further wake-ups (see
+    /// `HIDDEN_OUTPUT_WAKE`).
+    output_hidden: Arc<AtomicBool>,
     reader_eof: Arc<AtomicBool>,
     pending_input: VecDeque<Vec<u8>>,
     input_notice: Option<String>,
@@ -1795,16 +1798,37 @@ fn pty_endpoints(
     Ok((reader, writer))
 }
 
+/// Whether the PTY has output (Some(true)), the reader is told to stop
+/// (Some(false)) or `timeout` passed first (None; never without a timeout).
 #[cfg(unix)]
-fn reader_is_ready(reader: &File, stop: &UnixStream) -> io::Result<bool> {
-    wait_ready(reader, stop, rustix::event::PollFlags::IN)
+fn reader_is_ready(
+    reader: &File,
+    stop: &UnixStream,
+    timeout: Option<Duration>,
+) -> io::Result<Option<bool>> {
+    wait_ready_within(reader, stop, rustix::event::PollFlags::IN, timeout)
 }
 
 #[cfg(windows)]
-fn reader_is_ready(_reader: &(dyn Read + Send), _stop: &UnixStream) -> io::Result<bool> {
-    // The read itself blocks; closing the master ends it.
-    Ok(true)
+fn reader_is_ready(
+    _reader: &(dyn Read + Send),
+    _stop: &UnixStream,
+    _timeout: Option<Duration>,
+) -> io::Result<Option<bool>> {
+    // The read itself blocks; closing the master ends it. No wake-up is ever
+    // held here (see `HIDDEN_OUTPUT_WAKE`), so no timeout is asked for.
+    Ok(Some(true))
 }
+
+/// The longest a pane that is not on screen (minimized, behind a zoomed pane)
+/// keeps further output from waking the UI. The first output after a quiet
+/// moment wakes it at once, so a reply the program waits for, a bell and the
+/// dock's activity mark are not delayed; a stream is parsed in batches of
+/// what arrived in this time, instead of one pass of the loop per read, and
+/// none of it is painted. A full queue always wakes the UI, and a pane that
+/// comes back on screen takes everything that is queued before it is painted.
+#[cfg(unix)]
+const HIDDEN_OUTPUT_WAKE: Duration = Duration::from_millis(250);
 
 #[cfg(unix)]
 fn is_pty_hangup(error: &io::Error) -> bool {
@@ -1841,15 +1865,37 @@ fn wait_ready(
     shutdown: &UnixStream,
     interest: rustix::event::PollFlags,
 ) -> io::Result<bool> {
+    wait_ready_within(file, shutdown, interest, None).map(|ready| ready.unwrap_or(false))
+}
+
+/// `wait_ready` that gives up after `timeout` (None: waits as long as it takes).
+#[cfg(unix)]
+fn wait_ready_within(
+    file: &File,
+    shutdown: &UnixStream,
+    interest: rustix::event::PollFlags,
+    timeout: Option<Duration>,
+) -> io::Result<Option<bool>> {
     use rustix::event::{poll, PollFd, PollFlags};
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
     loop {
         let mut fds = [
             PollFd::new(file, interest),
             PollFd::new(shutdown, PollFlags::IN),
         ];
-        match poll(&mut fds, None) {
-            Ok(_) if !fds[1].revents().is_empty() => return Ok(false),
-            Ok(_) if !fds[0].revents().is_empty() => return Ok(true),
+        let remaining = deadline.map(|deadline| {
+            let left = deadline.saturating_duration_since(Instant::now());
+            rustix::event::Timespec {
+                tv_sec: left.as_secs() as _,
+                tv_nsec: left.subsec_nanos() as _,
+            }
+        });
+        match poll(&mut fds, remaining.as_ref()) {
+            Ok(_) if !fds[1].revents().is_empty() => return Ok(Some(false)),
+            Ok(_) if !fds[0].revents().is_empty() => return Ok(Some(true)),
+            Ok(0) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
+                return Ok(None)
+            }
             Ok(_) => continue,
             Err(rustix::io::Errno::INTR) => continue,
             Err(error) => return Err(error.into()),
@@ -2208,6 +2254,45 @@ mod terminal_limit_tests {
         assert!(!bad.receive());
         assert_eq!(bad.status_label(), label);
         assert!(bad.write(b"a").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn a_hidden_pane_holds_further_output_wakes_and_shows_everything_when_back() {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args([
+            "-c",
+            "printf A; sleep 0.4; i=0; while [ \"$i\" -lt 4 ]; do printf B; sleep 0.02; i=$((i + 1)); done; sleep 5",
+        ]);
+        let mut session = Session::open_command(command).unwrap();
+        session.receive();
+        assert!(!session.show_output(false), "hiding is not a reveal");
+        let row = |session: &Session| -> String {
+            (0..6).map(|column| session.term.grid()[Line(0)][Column(column)].c).collect()
+        };
+        let wait_ready = |session: &Session| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !session.output_ready.load(Ordering::Acquire) {
+                assert!(Instant::now() < deadline, "output never woke the UI");
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+        // The first output after a quiet moment wakes the UI at once, hidden
+        // or not.
+        wait_ready(&session);
+        session.receive();
+        assert!(row(&session).starts_with('A'));
+        wait_ready(&session);
+        session.receive();
+        assert!(row(&session).starts_with("AB"));
+        // The rest arrives within 80 ms and is held (250 ms from that wake).
+        thread::sleep(Duration::from_millis(120));
+        assert!(!session.output_ready.load(Ordering::Acquire), "a held wake woke the UI");
+        // Back on screen: the caller takes the queue before painting.
+        assert!(session.show_output(true));
+        assert!(!session.show_output(true), "only the first call is a reveal");
+        session.receive();
+        assert_eq!(row(&session), "ABBBB ");
     }
 }
 
@@ -2782,6 +2867,9 @@ impl Session {
         let (reader_error_tx, reader_errors) = mpsc::sync_channel(1);
         let (reader_done, reader_finished) = mpsc::sync_channel(1);
         let reader_ready = output_ready.clone();
+        let output_hidden = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        let reader_hidden = output_hidden.clone();
         let reader_eof = Arc::new(AtomicBool::new(false));
         let completed_eof = reader_eof.clone();
         let reader_input_stop = input_stop.clone();
@@ -2789,10 +2877,21 @@ impl Session {
         thread::Builder::new().spawn(move || {
             let mut buf = [0u8; 8192];
             let mut discarding = false;
+            // When the UI was last woken for output, and when a wake-up held
+            // for a pane that is not on screen is due.
+            let mut woken: Option<Instant> = None;
+            let mut held: Option<Instant> = None;
             loop {
-                match reader_is_ready(&reader, &reader_stop) {
-                    Ok(true) => {}
-                    Ok(false) => break,
+                let timeout = held.map(|due| due.saturating_duration_since(Instant::now()));
+                match reader_is_ready(&reader, &reader_stop, timeout) {
+                    Ok(Some(true)) => {}
+                    Ok(Some(false)) => break,
+                    Ok(None) => {
+                        held = None;
+                        woken = Some(Instant::now());
+                        wake_terminal_output(&reader_ready);
+                        continue;
+                    }
                     Err(error) => {
                         let _ = reader_error_tx.try_send(error);
                         break;
@@ -2833,6 +2932,10 @@ impl Session {
                             Ok(()) => {}
                             Err(TrySendError::Full(bytes)) => {
                                 reader_backpressured.store(true, Ordering::Release);
+                                // The UI must drain the queue, held or not.
+                                held = None;
+                                woken = Some(Instant::now());
+                                wake_terminal_output(&reader_ready);
                                 if sender.send(bytes).is_err() {
                                     if cfg!(windows) {
                                         discarding = true;
@@ -2849,6 +2952,18 @@ impl Session {
                                 break;
                             }
                         }
+                        let now = Instant::now();
+                        #[cfg(unix)]
+                        if reader_hidden.load(Ordering::Acquire) {
+                            if let Some(last) =
+                                woken.filter(|last| now.duration_since(*last) < HIDDEN_OUTPUT_WAKE)
+                            {
+                                held.get_or_insert(last + HIDDEN_OUTPUT_WAKE);
+                                continue;
+                            }
+                        }
+                        held = None;
+                        woken = Some(now);
                         wake_terminal_output(&reader_ready);
                     }
                 }
@@ -2909,6 +3024,7 @@ impl Session {
             reader_errors,
             output_backpressured,
             output_ready,
+            output_hidden,
             reader_eof,
             pending_input: VecDeque::new(),
             input_notice: None,
@@ -3006,6 +3122,13 @@ impl Session {
             self.terminal_revision = self.terminal_revision.wrapping_add(1);
         }
         changed || focus_overflow
+    }
+
+    /// Tell the reader whether the pane is on screen. True when it has just
+    /// come back: the caller takes the queued output before painting it, so
+    /// it shows the current state at once.
+    fn show_output(&self, shown: bool) -> bool {
+        self.output_hidden.swap(!shown, Ordering::AcqRel) && shown
     }
 
     fn output_turn_ready(&self, now: Instant) -> bool {

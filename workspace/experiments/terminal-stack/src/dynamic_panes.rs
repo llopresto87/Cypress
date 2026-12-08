@@ -9372,7 +9372,11 @@ pub(crate) fn run(
                     ));
                 // Every turn can service chrome and input. Only one ready
                 // terminal gets the existing bounded PTY receive allowance.
-                let output_changed = output_console == Some(id) && session.receive();
+                // A pane back on screen takes what its reader queued while it
+                // was hidden (see `HIDDEN_OUTPUT_WAKE`) before it is painted.
+                let revealed = session.show_output(visible);
+                let output_changed =
+                    (output_console == Some(id) || revealed) && session.receive();
                 if output_changed && !visible && layout.is_minimized(id) {
                     pane.dock_activity = true;
                 }
