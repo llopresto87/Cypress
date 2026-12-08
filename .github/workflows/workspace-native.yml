@@ -2,14 +2,21 @@ name: CYPRESS Workspace build
 
 on:
   push:
-    branches: [gui_beta]
-    paths: ['workspace/**', '.github/workflows/workspace-native.yml']
+    branches: [gui_beta, main]
+    # One list, so GitHub evaluates the negation after the positives: a push
+    # that changes only workspace/bin/** (the bot's own refresh commit, or a
+    # hand edit) builds nothing. The three seed files are the ones the binary
+    # embeds with include_str! (see DEVELOPMENT.md, Cycle readiness and Python).
+    paths:
+      - 'workspace/**'
+      - '!workspace/bin/**'
+      - '.github/workflows/workspace-native.yml'
+      - 'tools/cycle-export.py'
+      - 'tools/cycle.py'
+      - 'templates/knowledge-graph/grill-lint.py'
+  # By hand: on main this is also the publish button (builds, then refreshes the
+  # committed binaries); on any other branch it builds and dry-runs the publish.
   workflow_dispatch:
-    inputs:
-      retain_artifact:
-        description: Keep an experimental Actions artifact (private repositories only)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -44,14 +51,13 @@ jobs:
       - name: Start the launcher on a host without libXinerama, libXcursor and libXfixes
         run: workspace/scripts/test-minimal-wayland.sh
 
-      - name: Keep the binary and its checksum for committing
-        if: ${{ inputs.retain_artifact || github.event_name == 'push' }}
+      - name: Keep the binary and its checksum for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cypress-workspace-linux-${{ matrix.arch }}
           path: workspace/bin/linux-${{ matrix.arch }}
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
   windows-build:
@@ -74,13 +80,13 @@ jobs:
           cp workspace/bin/windows-x86_64/cypress-workspace.exe.sha256 workspace/.build/windows-dist/
           cp workspace/cypress-workspace.cmd workspace/.build/windows-dist/
 
-      - name: Hand the executables to the Windows job
+      - name: Hand the executables to the Windows job and the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-dist
           path: workspace/.build/windows-dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
   windows-run:
@@ -177,14 +183,13 @@ jobs:
           file workspace/bin/macos-x86_64/cypress-workspace
           workspace/bin/macos-x86_64/cypress-workspace --help | head -3
 
-      - name: Keep the binary and its checksum for committing
-        if: ${{ inputs.retain_artifact || github.event_name == 'push' }}
+      - name: Keep the binary and its checksum for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cypress-workspace-macos-x86_64
           path: workspace/bin/macos-x86_64
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
   macos-arm64:
@@ -208,8 +213,7 @@ jobs:
         id: package
         run: workspace/scripts/ci-native.sh --online
 
-      - name: Keep the verified experimental archive for this run
-        if: ${{ inputs.retain_artifact || github.event_name == 'push' }}
+      - name: Keep the verified package for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cypress-workspace-aarch64-apple-darwin
@@ -218,5 +222,116 @@ jobs:
             ${{ steps.package.outputs.checksum }}
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
+
+  publish-dry-run:
+    # Every build that is not on main (gui_beta pushes, manual runs elsewhere)
+    # runs the publish script with --no-commit, so the script is exercised on
+    # every push and nothing is ever written or pushed from here.
+    if: ${{ github.ref != 'refs/heads/main' }}
+    needs: [linux, windows-build, windows-run, macos-arm64, macos-x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download every build artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Fetch the locked crates (notices.py reads the registry offline)
+        run: cargo fetch --locked --manifest-path workspace/experiments/terminal-stack/Cargo.toml
+
+      - name: Dry run of the publish script
+        run: workspace/scripts/ci-publish-binaries.sh --no-commit "$RUNNER_TEMP/artifacts" 2>&1 | tee "$RUNNER_TEMP/dry-run.txt"
+
+      - name: Summarize
+        if: ${{ always() }}
+        run: |
+          {
+            echo '### Publish dry run (nothing committed)'
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/dry-run.txt" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-binaries:
+    # Refreshes workspace/bin/ on main with one bot commit, only when every
+    # build job above succeeded (plain `needs`, no always()). Never on a pull
+    # request (the workflow has no such trigger), never on a fork, never on any
+    # branch but main. This is the only job that can write to the repository.
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+    needs: [linux, windows-build, windows-run, macos-arm64, macos-x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-binaries
+      cancel-in-progress: false
+    steps:
+      - name: Check out main with credentials that can push
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Skip when main has moved on since this run's source commit
+        id: tip
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main is at $(git rev-parse --short HEAD), not $(git rev-parse --short "$GITHUB_SHA"); the newer push has its own run, so nothing is published from this one."
+            echo "Skipped: main moved past $GITHUB_SHA; the newer push has its own run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Download every build artifact
+        if: ${{ steps.tip.outputs.current == 'true' }}
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Fetch the locked crates (notices.py reads the registry offline)
+        if: ${{ steps.tip.outputs.current == 'true' }}
+        run: cargo fetch --locked --manifest-path workspace/experiments/terminal-stack/Cargo.toml
+
+      - name: Install, verify, regenerate the notices and commit as the bot
+        if: ${{ steps.tip.outputs.current == 'true' }}
+        run: workspace/scripts/ci-publish-binaries.sh "$RUNNER_TEMP/artifacts"
+
+      - name: Push the one commit, touching only workspace/bin
+        if: ${{ steps.tip.outputs.current == 'true' }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
+            echo "The committed binaries are already current; nothing to push." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          check() {
+            git fetch -q origin main
+            [ "$(git rev-list --count origin/main..HEAD)" = 1 ] || { echo "::error::expected exactly one commit to push"; exit 1; }
+            bad=$(git diff --name-only HEAD~1 HEAD | grep -v '^workspace/bin/' || true)
+            [ -z "$bad" ] || { echo "::error::the commit would change paths outside workspace/bin/: $bad"; exit 1; }
+          }
+          {
+            echo '### Committed binaries refreshed'
+            echo '```'
+            git diff --stat "$GITHUB_SHA" HEAD
+            echo '```'
+            cat workspace/bin/BUILT-FROM.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          check
+          if ! git push origin HEAD:main; then
+            # A push raced in: replay the one bot commit on top of it, once.
+            git pull --rebase origin main
+            check
+            git push origin HEAD:main
+          fi

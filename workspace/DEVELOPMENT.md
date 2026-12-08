@@ -112,14 +112,58 @@ and runs the one for the host. How each is made:
   `scripts/test-minimal-wayland.sh` (also a step of the Linux CI job, run on the
   fresh build) starts the launcher in a Debian 12 container with the desktop
   libraries but no libXinerama, libXcursor or libXfixes, and first checks that
-  the bare binary fails there. The committed binaries gain `lib/` at the next
-  refresh from a green run; until then they still need those three installed.
+  the bare binary fails there.
 - macOS Apple Silicon: the pinned package flow through `scripts/ci-native.sh`.
   macOS Intel: a native build on an Intel runner with the runner's CMake and Rust
   1.100.1, so its toolchain is not attested.
 - Windows: `scripts/windows-build.sh` (see Windows below).
-- CI never pushes. Binaries are downloaded from a green run's artifacts and
-  committed by hand, and their notices are regenerated at the same time.
+- CI refreshes them on `main`, and nowhere else. A push to `main` that touches
+  the build inputs (`workspace/**` except `workspace/bin/**`, the workflow, and
+  the three embedded seed files) builds every target; when all five build jobs
+  pass, the `publish-binaries` job runs `scripts/ci-publish-binaries.sh` on the
+  run's artifacts, which verifies each SHA-256 against the checksum CI published,
+  installs the binaries (Apple Silicon from the verified package tarball),
+  regenerates and checks `NOTICES.md`, runs `test_notices.py`, starts the Linux
+  x86_64 binary through the launcher, writes `bin/BUILT-FROM.txt` (source commit,
+  run id and URL, date, SHA-256 of each binary), and makes one commit by
+  `github-actions[bot]` that touches only `workspace/bin/**`; the job pushes it
+  to `main`. The bot identity is deliberate: the commit is a CI product, not
+  something a person or an assistant wrote. `BUILT-FROM.txt` replaces the
+  hand-written plan entries; CI does not edit the plan record.
+  - Guards: the workflow has no pull-request trigger and the job is skipped on
+    forks and on every branch but `main`; it needs all five build jobs to
+    succeed (no `always()`); it checks out `main` and stops with a notice when
+    `main` has moved past the run's commit (the newer push has its own run); the
+    script refuses to start on a dirty tree, refuses any change outside
+    `workspace/bin/**`, and the job checks the commit's paths again before the
+    push; the job's `permissions: contents: write` is the only write grant in the
+    workflow and its concurrency group (`publish-binaries`, no cancelling)
+    serializes publishes. The bot's commit does not rebuild anything: the paths
+    filter excludes `workspace/bin/**`, and a push made with `GITHUB_TOKEN` does
+    not trigger workflows anyway. The job summary carries `git diff --stat` and
+    `BUILT-FROM.txt`.
+  - On `gui_beta` (and any other branch) the `publish-dry-run` job runs the same
+    script with `--no-commit`, so it is tested on every push and writes nothing.
+  - Operating rule. Develop on `gui_beta`. Merge into `main` (fast-forward). CI
+    refreshes the binaries on `main` with one bot commit. Then
+    `git fetch && git merge --ff-only origin/main` back into `gui_beta`. Never
+    refresh binaries by hand on `gui_beta`: a hand commit there makes `main` and
+    `gui_beta` diverge from the bot's commit and breaks the fast-forward.
+  - Bootstrap and refresh by hand: once the workflow is on `main`, run
+    `gh workflow run workspace-native.yml --ref main` (or **Run workflow** on
+    `main`). It builds the tip of `main` and publishes it. The same button
+    re-publishes after a failed publish job.
+  - If `main` becomes protected, the default `GITHUB_TOKEN` cannot push to it.
+    Use a deploy key with write access, or a GitHub App token that is allowed to
+    bypass the protection, and give it to the checkout step of
+    `publish-binaries` in place of the default credentials.
+  - Cost. Every refresh adds about 50 MB of binaries to history (the committed
+    set is about 52 MB, and a binary rarely delta-compresses against its
+    predecessor). The paths filter, the concurrency group and one commit per run
+    limit that; they do not remove it. If it becomes a problem: refresh only on
+    version tags through the release workflow, or move the binaries to release
+    assets and keep a small downloader, which gives up the clone-and-run
+    requirement.
 - They are not signed or notarized, and the SHA-256 beside each detects
   corruption, not a hostile commit. A binary is stale whenever the source or one
   of the three embedded seed files (see Cycle readiness and Python) changes after
@@ -1108,10 +1152,10 @@ The `pi4-1080p-x11` budget rows come from these medians the same way.
 ## Native workspace CI
 
 `.github/workflows/workspace-native.yml` builds and tests the workspace for every
-target. It runs on a push to `gui_beta` that touches `workspace/**` or the
-workflow, and by hand (**CYPRESS Workspace build** in GitHub Actions, with a
-branch choice and a **Keep an experimental Actions artifact** option once the
-workflow is on the default branch). Its jobs:
+target. It runs on a push to `gui_beta` or `main` that touches `workspace/**` (but not
+`workspace/bin/**`), the workflow, or one of the three embedded seed files, and
+by hand (**CYPRESS Workspace build** in GitHub Actions, with a branch choice once
+the workflow is on the default branch). Its jobs:
 
 | Job | Runner | What it does |
 | --- | --- | --- |
@@ -1120,13 +1164,15 @@ workflow is on the default branch). Its jobs:
 | `windows-run` | `windows-2025` | downloads both, runs `--help` (captured, usage asserted), the `.cmd` launcher with `--help`, the ConPTY `--self-check` and the unit tests |
 | `macos-x86_64` | `macos-15-intel` | Rust 1.100.1 and the runner's CMake, `cargo test`, a stripped release build |
 | `macos-arm64` | `macos-15` | `scripts/ci-native.sh --online`: the pinned, sandboxed package flow |
+| `publish-dry-run` | `ubuntu-24.04` | not on `main`: `scripts/ci-publish-binaries.sh --no-commit` on the other jobs' artifacts, once all five passed |
+| `publish-binaries` | `ubuntu-24.04` | `main` only: the same script with a commit, pushed as `github-actions[bot]` (see Committed binaries) |
 
 Each build job uploads its binary and checksum (`cypress-workspace-linux-<arch>`,
 `windows-dist`, `cypress-workspace-macos-x86_64`,
-`cypress-workspace-aarch64-apple-darwin`) as an Actions artifact for seven days
-on a push or when the keep option is chosen. The workflow has no tag, release or
-deployment trigger and cannot commit; the seed gates and release workflow are
-independent. The runners record their own toolchain versions, which can differ
+`cypress-workspace-aarch64-apple-darwin`) as an Actions artifact for three days
+on every run; the publish jobs consume them. The workflow has no tag, release,
+pull-request or deployment trigger; only `publish-binaries` on `main` can commit;
+the seed gates and release workflow are independent. The runners record their own toolchain versions, which can differ
 from a local machine.
 
 The macOS Apple Silicon job passes the same checks as a local build and runs the
