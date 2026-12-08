@@ -6178,6 +6178,28 @@ pub(crate) fn run(
                             if theme == theme::Theme::current() {
                                 continue;
                             }
+                            // Choosing a theme card shows that theme's own colours, so the
+                            // changed interface colours are cleared and saved. The sun
+                            // button (a quick cycle) keeps them.
+                            if matches!(action, AppearanceAction::SetTheme(_))
+                                && theme::clear_ui_overrides()
+                            {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                appearance_requests[5] = Some(appearance_request);
+                                if preferences
+                                    .submit(registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::UiColors(
+                                            theme::UiOverrides::default(),
+                                        ),
+                                    ))
+                                    .is_ok()
+                                {
+                                    appearance_pending[5] = true;
+                                } else {
+                                    appearance_errors[5] = true;
+                                }
+                            }
                             theme.apply();
                             theme.style_native_chrome(&window);
                             // The terminal palette is its own setting; keep it

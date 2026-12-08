@@ -200,8 +200,14 @@ their processes and update their PTY geometry.
 
 - **Interface theme.** Dark, Light or High contrast (black surfaces, white text, a
   bright cyan accent, green links). The sun button on the top bar cycles the same
-  three and its tooltip names the next one. Below the cards, the colours of four
-  roles (surface, text, accent, link) can be set to any value.
+  three and its tooltip names the next one. Below the cards, six colours can be set
+  to any value, each with a note under its name saying what it changes:
+  **Background** (the window, bars, sidebar and panels), **Title bars** (the pane
+  headers; the selected pane's bar still leans toward the accent), **Outlines**
+  (the contour of panes that are not selected, the lines between bars and panels,
+  input borders), **Text**, **Accent** (selection, highlights and the ring around the
+  selected pane) and **Link**. Choosing a theme card shows that theme's own colours
+  and clears the six; the sun button keeps them.
 - **Terminal palette.** Separate from the interface theme: **Match interface
   theme** (High contrast gives a white-on-black terminal), **Dark**, **Light** or
   **Cypress default** (the reference palette); the terminal's background, text,

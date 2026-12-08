@@ -19,7 +19,7 @@ pub(crate) mod tokens;
 pub(crate) use fonts::{chrome_bold_font, chrome_font, SANS_FAMILIES};
 #[allow(unused_imports)]
 pub(crate) use tokens::{
-    check_overrides, contrast_ratio, effective_overrides, format_hex, parse_hex,
+    check_overrides, clear_ui_overrides, contrast_ratio, effective_overrides, format_hex, parse_hex,
     reset_colours_requested, set_ui_overrides, tokens, ui_overrides, OverrideReport, Tokens,
     UiOverrides, Warning, DARK_TOKENS, HIGH_CONTRAST_TOKENS, LIGHT_TOKENS,
 };

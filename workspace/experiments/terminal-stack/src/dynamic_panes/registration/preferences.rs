@@ -812,6 +812,8 @@ fn decode_ui_colors(value: &Value) -> UiOverrides {
         text: colour("text"),
         accent: colour("accent"),
         link: colour("link"),
+        title: colour("title"),
+        outline: colour("outline"),
     }
 }
 
@@ -825,6 +827,8 @@ fn encode_ui_colors(colors: UiOverrides) -> Value {
         "text": colors.text.map(format_hex),
         "accent": colors.accent.map(format_hex),
         "link": colors.link.map(format_hex),
+        "title": colors.title.map(format_hex),
+        "outline": colors.outline.map(format_hex),
     })
 }
 
@@ -1614,6 +1618,8 @@ mod tests {
             text: None,
             accent: Some((0x7a, 0xa8, 0xe0)),
             link: Some((0x3f, 0xf2, 0x3f)),
+            title: Some((0x11, 0x22, 0x33)),
+            outline: None,
         };
         store.save_appearance(AppearanceEdit::UiColors(colors))?;
         let after = store.load()?;
@@ -1640,6 +1646,8 @@ mod tests {
             text: Some((0xff, 0xff, 0xff)),
             accent: Some((0x01, 0x02, 0x03)),
             link: Some((0x04, 0x05, 0x06)),
+            title: Some((0x07, 0x08, 0x09)),
+            outline: Some((0x0a, 0x0b, 0x0c)),
         };
         store.save_appearance(AppearanceEdit::UiColors(colors))?;
         assert_eq!(store.load()?.appearance.ui_colors, colors);
@@ -1811,6 +1819,8 @@ mod tests {
             text: Some((255, 255, 255)),
             accent: Some((255, 255, 255)),
             link: Some((255, 255, 255)),
+            title: Some((255, 255, 255)),
+            outline: Some((255, 255, 255)),
         }))?;
         let written = fs::metadata(directory.join(NAME))?.len() as usize;
         assert!(written < 2048, "{written} bytes for an empty workspace with colours");

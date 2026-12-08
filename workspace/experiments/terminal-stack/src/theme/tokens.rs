@@ -239,6 +239,11 @@ pub(crate) struct UiOverrides {
     pub(crate) accent: Option<Rgb>,
     /// The link and identifier colour.
     pub(crate) link: Option<Rgb>,
+    /// The pane title bars (the selected pane's bar still leans toward the accent).
+    pub(crate) title: Option<Rgb>,
+    /// The outlines: the contour of panes that are not selected, the lines between
+    /// bars and panels, input borders.
+    pub(crate) outline: Option<Rgb>,
 }
 
 impl UiOverrides {
@@ -340,6 +345,16 @@ impl Tokens {
         out.scrollbar = step(preset.scrollbar);
         out.hover_fill = step(preset.hover_fill);
         out.pressed_fill = step(preset.pressed_fill);
+        // Title bars and outlines are their own roles: a chosen colour replaces the
+        // one derived from the surface.
+        if let Some(title) = overrides.title {
+            out.pane_header = title;
+        }
+        if let Some(outline) = overrides.outline {
+            out.border = outline;
+            out.border_input = outline;
+            out.popover_border = outline;
+        }
         // Text group: muted and faint keep their place between surface and text.
         out.text = text;
         out.text_strong = offset(preset.text_strong, preset.text, text);
@@ -442,6 +457,15 @@ impl Tokens {
             ] {
                 *slot = text;
             }
+        }
+        if let Some(title) = overrides.title {
+            out.pane_header = title;
+            out.pane_header_active = title;
+        }
+        if let Some(outline) = overrides.outline {
+            out.border = outline;
+            out.border_input = outline;
+            out.popover_border = outline;
         }
         if let Some(accent) = overrides.accent {
             out.accent_bright = accent;
@@ -579,6 +603,8 @@ static OVERRIDES: Mutex<UiOverrides> = Mutex::new(UiOverrides {
     text: None,
     accent: None,
     link: None,
+    title: None,
+    outline: None,
 });
 static CACHE: Mutex<Option<(Theme, UiOverrides, Tokens)>> = Mutex::new(None);
 
@@ -588,6 +614,14 @@ pub(crate) fn set_ui_overrides(overrides: UiOverrides) {
     *OVERRIDES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = overrides;
+}
+
+/// Clears the active overrides (the caller persists that). True when there was
+/// anything to clear.
+pub(crate) fn clear_ui_overrides() -> bool {
+    let had = !ui_overrides().is_default();
+    set_ui_overrides(UiOverrides::default());
+    had
 }
 
 pub(crate) fn ui_overrides() -> UiOverrides {
@@ -690,6 +724,8 @@ mod tests {
                     text: Some(preset.text),
                     accent: Some(preset.accent_bright),
                     link: Some(preset.link),
+                    title: Some(preset.pane_header),
+                    outline: None,
                 },
             ];
             for overrides in each {
@@ -1107,5 +1143,25 @@ mod tests {
         assert_eq!(tokens().text, (0x20, 0x28, 0x2c));
         set_ui_overrides(UiOverrides::default());
         assert_eq!(tokens(), base);
+    }
+
+    #[test]
+    fn title_bars_and_outlines_are_their_own_roles() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let base = Tokens::resolve(theme, UiOverrides::default());
+            let title = (0x40, 0x20, 0x60);
+            let outline = (0xaa, 0x55, 0x00);
+            let only_title =
+                Tokens::resolve(theme, UiOverrides { title: Some(title), ..UiOverrides::default() });
+            assert_eq!(only_title.pane_header, title, "{theme:?}");
+            assert_eq!(only_title.border, base.border, "{theme:?}: outlines unchanged");
+            assert_eq!(only_title.window, base.window, "{theme:?}: background unchanged");
+            let only_outline = Tokens::resolve(
+                theme,
+                UiOverrides { outline: Some(outline), ..UiOverrides::default() },
+            );
+            assert_eq!(only_outline.border, outline, "{theme:?}");
+            assert_eq!(only_outline.pane_header, base.pane_header, "{theme:?}: title unchanged");
+        }
     }
 }

@@ -273,7 +273,7 @@ paints goes through `theme::color`, which maps pure black to FLTK's own black
 white here, and would paint any true-black cell white in every theme).
 
 Colour choices are not limited. Any value is accepted for any role: the
-interface's surface, text, accent and link colours, and the terminal's
+interface's background, title bar, outline, text, accent and link colours, and the terminal's
 foreground, background, cursor, selection and link colours and the sixteen ANSI
 colours, in every theme. A typed value is `#rrggbb` or `#rgb`, with or without
 the `#`, and so are a grey of one or two digits (`0`, `00`, `f`) or one digit

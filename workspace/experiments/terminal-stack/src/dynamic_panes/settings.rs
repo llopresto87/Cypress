@@ -46,24 +46,52 @@ const GAP_H: i32 = 10;
 const RESET_H: i32 = 46;
 const RESET_ALL_H: i32 = 96;
 
+fn sentence_case(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 /// An interface colour the user can edit. The rest of the chrome is derived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {
     Surface,
+    Title,
+    Outline,
     Text,
     Accent,
     Link,
 }
 
 impl Slot {
-    const ALL: [Slot; 4] = [Slot::Surface, Slot::Text, Slot::Accent, Slot::Link];
+    const ALL: [Slot; 6] = [
+        Slot::Surface,
+        Slot::Title,
+        Slot::Outline,
+        Slot::Text,
+        Slot::Accent,
+        Slot::Link,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Slot::Surface => "Surface",
+            Slot::Surface => "Background",
+            Slot::Title => "Title bars",
+            Slot::Outline => "Outlines",
             Slot::Text => "Text",
             Slot::Accent => "Accent",
             Slot::Link => "Link",
+        }
+    }
+
+    /// What the colour changes, in a few words under its name.
+    fn hint(self) -> &'static str {
+        match self {
+            Slot::Surface => "window, bars, panels",
+            Slot::Title => "pane headers",
+            Slot::Outline => "pane and panel borders",
+            Slot::Text => "labels and text",
+            Slot::Accent => "selection, highlights",
+            Slot::Link => "links in documents",
         }
     }
 }
@@ -114,6 +142,8 @@ impl Field {
     fn chips(self) -> &'static [&'static str] {
         match self {
             Field::Ui(Slot::Surface) => &CHIPS_SURFACE,
+            Field::Ui(Slot::Title) => &CHIPS_TITLE,
+            Field::Ui(Slot::Outline) => &CHIPS_OUTLINE,
             Field::Ui(Slot::Text) => &CHIPS_TEXT,
             Field::Ui(Slot::Accent) => &CHIPS_ACCENT,
             Field::Ui(Slot::Link) => &CHIPS_LINK,
@@ -160,6 +190,12 @@ const ANSI_NAMES: [&str; 16] = [
 
 const CHIPS_SURFACE: [&str; 7] = [
     "#10171b", "#161a22", "#1a1614", "#eef3f2", "#f5f1e8", "#fafafa", "#000000",
+];
+const CHIPS_TITLE: [&str; 7] = [
+    "#1b2623", "#1c2430", "#2a2420", "#dfe9e5", "#ebe6da", "#f2f2f2", "#000000",
+];
+const CHIPS_OUTLINE: [&str; 7] = [
+    "#2a3a34", "#3a4658", "#4a4a4a", "#9bb3a8", "#c5cfcb", "#e0b36a", "#ffffff",
 ];
 const CHIPS_TEXT: [&str; 7] = [
     "#d7e3e1", "#e8e8e8", "#f2f2f2", "#1f2b28", "#111111", "#24292f", "#ffffff",
@@ -784,6 +820,8 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
 fn field_value(field: Field) -> Rgb {
     match field {
         Field::Ui(Slot::Surface) => tokens().window,
+        Field::Ui(Slot::Title) => tokens().pane_header,
+        Field::Ui(Slot::Outline) => tokens().border,
         Field::Ui(Slot::Text) => tokens().text,
         Field::Ui(Slot::Accent) => tokens().accent_bright,
         Field::Ui(Slot::Link) => tokens().link,
@@ -804,6 +842,8 @@ fn field_overridden(field: Field) -> bool {
             let overrides = theme_tokens::ui_overrides();
             match slot {
                 Slot::Surface => overrides.surface.is_some(),
+                Slot::Title => overrides.title.is_some(),
+                Slot::Outline => overrides.outline.is_some(),
                 Slot::Text => overrides.text.is_some(),
                 Slot::Accent => overrides.accent.is_some(),
                 Slot::Link => overrides.link.is_some(),
@@ -842,6 +882,8 @@ pub(super) fn parse_typed_hex(text: &str) -> Option<Rgb> {
 pub(super) fn ui_with(mut overrides: UiOverrides, slot: Slot, value: Option<Rgb>) -> UiOverrides {
     match slot {
         Slot::Surface => overrides.surface = value,
+        Slot::Title => overrides.title = value,
+        Slot::Outline => overrides.outline = value,
         Slot::Text => overrides.text = value,
         Slot::Accent => overrides.accent = value,
         Slot::Link => overrides.link = value,
@@ -1510,16 +1552,23 @@ fn paint_mode_preview(mode: PaletteMode, rect: R, ox: i32, oy: i32) {
 fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
     let t = tokens();
     let geo = colour_geometry(rect);
-    text(
-        &field.label(),
-        geo.label,
-        ox,
-        oy,
-        13,
-        false,
-        t.text,
-        Align::Left | Align::Inside,
-    );
+    if let Field::Ui(slot) = field {
+        let name = R { x: geo.label.x, y: geo.label.y + 6, w: geo.label.w, h: 18 };
+        let hint = R { x: geo.label.x, y: geo.label.y + 24, w: geo.label.w, h: 14 };
+        text(slot.label(), name, ox, oy, 13, false, t.text, Align::Left | Align::Inside);
+        text(slot.hint(), hint, ox, oy, 10, false, t.muted, Align::Left | Align::Inside);
+    } else {
+        text(
+            &field.label(),
+            geo.label,
+            ox,
+            oy,
+            13,
+            false,
+            t.text,
+            Align::Left | Align::Inside,
+        );
+    }
     let value = field_value(field);
     fill_round(geo.swatch, ox, oy, 6, value, Some(t.border_input));
     let editing = state.editing == Some(field);
@@ -2009,7 +2058,14 @@ impl Shared {
             Hit::Close => self.emit(Event::Dismiss),
             Hit::Theme(theme) => {
                 if Theme::current() != theme {
-                    self.set_message(None);
+                    // Choosing a theme shows that theme's own colours: the four
+                    // interface colours that were changed are cleared.
+                    let edited = !theme_tokens::ui_overrides().is_default();
+                    self.set_message(edited.then(|| Message {
+                        scope: Scope::Interface,
+                        applied: true,
+                        text: format!("Interface colours reset to the {} preset.", sentence_case(theme.name())),
+                    }));
                     self.emit(Event::Theme(theme));
                 }
             }
@@ -3044,6 +3100,8 @@ mod tests {
             text: None,
             accent: Some((9, 9, 9)),
             link: Some((7, 7, 7)),
+            title: None,
+            outline: None,
         };
         let next = ui_with(start, Slot::Text, Some((4, 5, 6)));
         assert_eq!(next.surface, Some((1, 2, 3)));
