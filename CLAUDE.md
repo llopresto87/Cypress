@@ -18,6 +18,16 @@ same classification keeps the gate honest about the steps that read only
 `tests/fixtures/`: they prove a linter works and say nothing about the tree the
 seed ships, and `--summary` prints how many there currently are.
 
+Two partial modes exist for speed, and neither is the release gate:
+`bash tests/run.sh --changed [REF]` runs the cheap lints and the steps whose
+declared inputs changed since REF (`tools/gate-registry.py` holds each step's
+`READS`), and `--shard I/N` runs the I-th of N disjoint slices split by measured
+cost. A partial run prints `PARTIAL GATE, not the release gate`. In CI
+(`.github/workflows/gate.yml`) every push and pull request runs the quick job
+(`--changed`, Linux); the full gate, sharded four ways on Linux and macOS with a
+`gate-complete` check, runs nightly and on demand. The unflagged
+`bash tests/run.sh` stays the gate a release owes.
+
 `tests/seed-lint.py` is one-home-per-fact for the seed's own meta-facts:
 roster/frontmatter/manifest/README consistency, the delegator invariant,
 numeric claims, the kernel size budget (`KERNEL_BUDGET`), stable §3.1–§3.8

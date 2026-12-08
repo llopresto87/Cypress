@@ -81,21 +81,20 @@ and this is not a completed canonize or release.
 
 ### Session baton — state at 2026-12-08 (read this first)
 
-State at `8dc670d` (also the head of `main`: on 2026-12-08, by the owner's go, `main`
-was fast-forwarded to `gui_beta`; every finished agent worktree was audited first and
-none held work that was not already in `gui_beta`, and 52 of them were removed):
-
-`cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
-gives 881 passed, 54 ignored at `8dc670d`, where CI was green on all six jobs (Windows included) (the ignored tests need a display, a PTY outside the
-macOS sandbox, or real plants; run display tests only on a private Xvfb with
-`WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked `SPEC-0006`
-draft, which is not this work's; the seed gate also gained `--changed` and
-`--shard` modes and three macOS fixes (`4feecbb`, `6a6c511`, `3cc72e7`). The
-five committed binaries under `workspace/bin/` come from CI run 48126063988
-(head `8dc670d`, all six jobs green, checksums verified, notices regenerated); this
-is the last refresh made by hand: a CI job that refreshes them on `main` is being
-set up (see the pending list). A binary is stale whenever the source changes after
-it was built.
+State at 2026-12-08 (after the host reboot; `main` and `gui_beta` carry the same work,
+`main` possibly one bot commit ahead, then `git merge --ff-only origin/main` on
+`gui_beta`): `cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
+gives 884 passed, 54 ignored (the ignored tests need a display, a PTY outside the macOS
+sandbox, or real plants; run display tests only on a private Xvfb with `WAYLAND_DISPLAY`
+unset); CI was green on all six workspace jobs. The five committed binaries under
+`workspace/bin/` are refreshed by CI on `main`, one bot commit per refresh, and
+`workspace/bin/BUILT-FROM.txt` is the single home of which source commit and which run
+they came from (a run id written here would go stale). The seed gate fails locally only
+on the untracked `SPEC-0006` draft, which is not this work's; in CI a push runs the
+quick gate (`tests/run.sh --changed`, Linux) and the full sharded gate on Linux and
+macOS runs nightly and on demand (`gate.yml`), because GitHub often has no macOS runner
+to give. On 2026-12-08 `main` was fast-forwarded to `gui_beta` by the owner's go; every
+finished agent worktree was audited first and none held unpushed work.
 
 What exists now, by area (details are in the dated entries and in
 `workspace/DEVELOPMENT.md`):
@@ -142,6 +141,20 @@ What exists now, by area (details are in the dated entries and in
   (`language/rust`, `crates/*`, `platform/*`); `tools/corpus-match.py` now reads
   `Cargo.toml` and `Cargo.lock`.
 
+- Shells and starting: consoles default to bash (PATH, then the usual places; `sh` only
+  as a last resort) on Linux and macOS and to PowerShell (`pwsh`, then Windows PowerShell,
+  then `cmd`) on Windows; a plain terminal still honours `SHELL`. Start console on a
+  restored stopped project pane starts the shell directly in the project's folder (no
+  launch card); a restored plain terminal restarts in its saved folder or home.
+- Bookmarks (Ctrl+Shift+B): reopen plain terminals in folders that have no plant; added
+  with a chooser, from a terminal's current folder, or recorded when one closes
+  (`bookmarks` in `workspace.json`, `layout.cwds` for restored terminals).
+- The owner's own commit `81bb936` brought row repaint to macOS and Windows (measured on an
+  Apple M2) and a cheaper pane-header drawing path; its Linux fixtures and the Pi run are
+  recorded below. A stray Escape no longer closes the window.
+- Binaries and CI: the refresh job (`publish-binaries` in `workspace-native.yml`) is live;
+  its first run made commit `1986b1c`. A `publish-dry-run` runs on every `gui_beta` push.
+
 Owner rules and decisions (in the owner's words where quoted), consolidated:
 
 - Follow the visual reference and adapt the UI to it, but keep the mechanisms
@@ -173,6 +186,14 @@ Owner rules and decisions (in the owner's words where quoted), consolidated:
   reading agent, never a filter on what lands on disk (a seed-level rule that is
   not yet written into a seed node: see the pending list).
 
+- Defaults chosen by the owner on 2026-12-08: bash on Linux and macOS, PowerShell on Windows;
+  plain terminals show no number; Cypress default is the name of the reference palette; the
+  full two-platform gate runs at night, pushes get the quick gate ("right now I care that the
+  bugfixes are upstream and that it passes the basic test"). Installing packages on the Pi
+  for X11 testing was allowed once (`sudo -n` only; the list is in `DEVELOPMENT.md`).
+- Binary refresh commits are made by `github-actions[bot]`, deliberately, so history shows
+  they are automatic; no AI attribution in any commit.
+
 Working agreements for agents (also in `workspace/DEVELOPMENT.md`): fresh agents
 for narrow tasks (a fork inherits the whole conversation and one ran out of
 room); one writer per file, each brief lists the files the agent owns and must
@@ -189,17 +210,26 @@ mode 0700 and `CYPRESS_WORKSPACE_CONFIG_DIR` overrides it.
 
 Pending, in order:
 
-1. The CI job that refreshes the committed binaries is live on `main` from
-   2026-12-08 (`publish-binaries` in `.github/workflows/workspace-native.yml`; a dry
-   run, `publish-dry-run`, runs on every `gui_beta` push). It was switched on with a
-   `[skip ci]` push because the binaries had just been refreshed by hand, so the
-   first bot commit arrives with the next source change that reaches `main` (or a
-   manual `gh workflow run workspace-native.yml --ref main`). Operating rule:
-   develop on `gui_beta`, fast-forward `main` (owner go), CI makes one bot commit
-   with `workspace/bin/BUILT-FROM.txt`, then `git merge --ff-only origin/main` back
-   into `gui_beta`; no more refreshes by hand. Each refresh adds about 50 MB to the
-   history. Not yet proven: the real push by the bot (needs `main` to accept pushes
-   from `github-actions`).
+1. The CI job that refreshes the committed binaries is live and proven: its first run
+   on `main` made the bot commit `1986b1c` (source `719e8a0`, provenance in
+   `workspace/bin/BUILT-FROM.txt`). Operating rule: develop on `gui_beta`, fast-forward
+   `main` (owner go), CI makes one bot commit, then `git merge --ff-only origin/main` back
+   into `gui_beta`; no more refreshes by hand; `gh workflow run workspace-native.yml
+   --ref main` forces one. Each refresh adds about 50 MB to the history, and the macOS
+   jobs depend on GitHub having a macOS runner (a missing runner delays the refresh
+   until the jobs are re-run).
+1a. Open bug, reported by the owner on 2026-12-08 against the committed Linux x86_64
+   binary on one of their own projects (private, not named here): clicking the left
+   sidebar's items always lands on Overview. Not reproduced on synthetic plants (the
+   pages open and persist, also after a plain terminal is selected); the owner allowed
+   that project as a read-only test plant and offered to show the bug live. Investigate
+   with the project's real records (sidebar `view.active`, the inspector's context and
+   readiness gates, `selection_epoch` resets) and fix; the committed binary then needs
+   the next refresh.
+1c. The two workspace guides (`workspace/README.md` and the native guide
+   `workspace/experiments/terminal-stack/README.md`) predate the redesign; an agent is
+   bringing them up to date (themes, panes, dock, Bookmarks, shortcuts, shells, binaries
+   and CI refresh). Check its commit landed before relying on them.
 1b. Resume after the host reboot of 2026-12-08: the Raspberry Pi benchmark of
    head `719e8a0` (the owner's repaint/header commit `81bb936` plus the Start console
    fix). Done: the Wayland pass of the whole 40-configuration matrix (3 runs of 10 s):
