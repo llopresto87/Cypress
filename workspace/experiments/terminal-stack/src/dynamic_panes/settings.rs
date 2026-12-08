@@ -1020,8 +1020,11 @@ fn paint_all(ox: i32, oy: i32, w: i32, h: i32, state: &State) {
         t.muted,
     );
 
-    // The scrolling body, clipped below the header.
-    draw::push_clip(ox + 1, oy + HEADER_H, w - 2, h - HEADER_H - 1);
+    // The scrolling body, clipped below the header and two rows above the panel's
+    // last painted row: the rounded surface fill does not reliably repaint that
+    // row, so text drawn there during a scroll stayed behind as a strip of glyph
+    // tops once the content moved on.
+    draw::push_clip(ox + 1, oy + HEADER_H, w - 2, h - HEADER_H - 2);
     for row in state.rows() {
         let rect = row_rect(row, w, state.scroll);
         if !visible(rect, h) {

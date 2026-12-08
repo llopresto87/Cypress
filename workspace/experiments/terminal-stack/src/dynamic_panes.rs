@@ -2216,6 +2216,10 @@ fn stopped_pane(
             }
             if inside && event == Event::Push {
                 let _ = focus_pane(frame, id, &focus, false);
+                // The button opens another surface over the pane, which would
+                // swallow the Leave: drop the hover now.
+                start_hover.set(false);
+                frame.redraw();
                 if gone {
                     pane_actions.send(Action::OpenLauncher);
                 } else if focus.observe_window() {
