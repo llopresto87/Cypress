@@ -81,7 +81,11 @@ and this is not a completed canonize or release.
 
 ### Session baton — state at 2026-12-08 (read this first)
 
-State at `0c1a034`: `cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
+State at `8dc670d` (also the head of `main`: on 2026-12-08, by the owner's go, `main`
+was fast-forwarded to `gui_beta`; every finished agent worktree was audited first and
+none held work that was not already in `gui_beta`, and 52 of them were removed):
+
+Test counts and CI below were last read at `0c1a034`: `cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
 gives 840 passed, 52 ignored (the ignored tests need a display, a PTY outside the
 macOS sandbox, or real plants; run display tests only on a private Xvfb with
 `WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked `SPEC-0006`
@@ -209,8 +213,7 @@ Pending, in order:
    shadow on dark, garbage pixels once seen above the stopped-console removal
    dialog under High contrast, menu text font, Tables in the Rendered view for
    very wide tables (flat fallback), the code block surface in High contrast.
-6. Owner go needed: the accessibility phase; merging `gui_beta` into `main` (it
-   is 160+ commits ahead and contains `main`); the seed release pass
+6. Owner go needed: the accessibility phase; the seed release pass
    (`docs/skills/seed-release.md`; manifest 9.2.1, proposed 9.3.0; needs the
    gitignored forbid list this checkout lacks, and the owner's go before any tag
    or push of a tag); rewriting history to remove two real file names that
