@@ -57,20 +57,20 @@ impl Item {
         match (self, mac) {
             (Item::Workspace, _) => c"Workspace: return to the consoles",
             (Item::Projects, _) => c"Projects: open a project in a new console",
-            (Item::Search, false) => c"Search in active plant \xc2\xb7 Ctrl+Shift+K",
-            (Item::Search, true) => c"Search in active plant \xc2\xb7 Cmd+Shift+K",
+            (Item::Search, false) => c"Search in active plant (Ctrl+Shift+K)",
+            (Item::Search, true) => c"Search in active plant (Cmd+Shift+K)",
             (Item::Theme, _) => c"Switch between the dark and light interface",
-            (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Ctrl+Shift+S",
-            (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback \xc2\xb7 Cmd+Shift+S",
+            (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback (Ctrl+Shift+S)",
+            (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback (Cmd+Shift+S)",
             (Item::LeftSidebar, _) => {
-                c"Show or hide the plant navigation \xc2\xb7 Ctrl+Shift+F9"
+                c"Show or hide the plant navigation (Ctrl+Shift+F9)"
             }
             (Item::RightInspector, _) => c"Show or hide the document inspector",
             (Item::NewConsole, _) => {
-                c"New console in this project (opens Projects when none is selected) \xc2\xb7 Ctrl+Shift+N"
+                c"New console in this project, or Projects when none is selected (Ctrl+Shift+N)"
             }
             (Item::NewTerminal, _) => {
-                c"New terminal in your home folder, in no project \xc2\xb7 Ctrl+Shift+T"
+                c"New terminal in your home folder, in no project (Ctrl+Shift+T)"
             }
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
         }

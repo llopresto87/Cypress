@@ -629,7 +629,9 @@ fn paint(widget: &Widget, state: &State) {
             }
             let ty = ty + (lines.len() as i32 - 1) * (m.title_line - 8);
             if let Some(line) = &state.status_line {
-                draw::set_draw_color(colour(t.link));
+                // The accent green in both themes (the link token is a pale tint
+                // in the dark one and reads as grey there).
+                draw::set_draw_color(colour(t.accent_bright));
                 draw::set_font(theme::fonts::chrome_font(), STATUS_FONT);
                 let line = super::fit_heading(line, w - PAD * 2 - 4, |text| {
                     draw::measure(text, false).0

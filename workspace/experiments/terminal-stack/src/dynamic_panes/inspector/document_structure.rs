@@ -87,15 +87,33 @@ fn project<'a>(text: &'a str, cancel: &AtomicBool) -> io::Result<(Vec<Entry<'a>>
 /// What an outline row says: a heading is its text indented by its level; any
 /// other entry names its kind first. Where the entry sits in the file is the row's
 /// tooltip, not part of the line.
-fn outline_caption(kind: &str, shown: &str) -> String {
+fn outline_caption(kind: &str, shown: &str, section_level: usize) -> String {
     if kind != "Heading" {
-        return format!("{kind} · {shown}");
+        // A row under a heading sits one step in from it. A list marker is
+        // dropped: the kind already says it is an item.
+        let shown = if kind == "List item" { without_list_marker(shown) } else { shown };
+        return format!("{}{kind} · {shown}", "  ".repeat(section_level.min(6)));
     }
     let marks = shown.chars().take_while(|ch| *ch == '#').count();
     let text = shown[marks..].trim();
     let text = if text.is_empty() { shown } else { text };
     // Two spaces per level below the first keep the nesting visible.
     format!("{}{}", "  ".repeat(marks.saturating_sub(1).min(5)), text)
+}
+
+/// `- item`, `* item`, `+ item` and `3. item` without the marker.
+fn without_list_marker(line: &str) -> &str {
+    let trimmed = line.trim_start();
+    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|marker| trimmed.strip_prefix(marker)) {
+        return rest.trim_start();
+    }
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 {
+        if let Some(rest) = trimmed[digits..].strip_prefix(". ").or_else(|| trimmed[digits..].strip_prefix(") ")) {
+            return rest.trim_start();
+        }
+    }
+    line
 }
 
 fn preview(line: &str) -> String {
@@ -137,11 +155,15 @@ pub(super) fn load(
         "Open document source".into(),
         Some(*version),
     )];
+    let mut section_level = 0;
     for entry in entries {
         source_prefix::active(cancel)?;
         let line = entry.raw.split(['\r', '\n']).next().unwrap_or_default();
         let shown = preview(line);
-        let caption = outline_caption(entry.kind, &shown);
+        if entry.kind == "Heading" {
+            section_level = shown.chars().take_while(|ch| *ch == '#').count();
+        }
+        let caption = outline_caption(entry.kind, &shown, section_level);
         let mut row = Row::graph(path.clone(), caption, Some(*version));
         row.offset = Some(entry.offset as u64);
         row.record_metadata = Some(if entry.raw[line.len()..].trim().is_empty() {
@@ -191,16 +213,23 @@ mod tests {
 
     #[test]
     fn outline_rows_show_the_heading_text_indented_by_level() {
-        assert_eq!(outline_caption("Heading", "# Data contract"), "Data contract");
-        assert_eq!(outline_caption("Heading", "## Fields"), "  Fields");
-        assert_eq!(outline_caption("Heading", "#### Deep"), "      Deep");
-        assert_eq!(outline_caption("Heading", "Setext title"), "Setext title");
+        assert_eq!(outline_caption("Heading", "# Data contract", 0), "Data contract");
+        assert_eq!(outline_caption("Heading", "## Fields", 0), "  Fields");
+        assert_eq!(outline_caption("Heading", "#### Deep", 0), "      Deep");
+        assert_eq!(outline_caption("Heading", "Setext title", 0), "Setext title");
+        // A list item drops its marker and sits under its section.
         assert_eq!(
-            outline_caption("Table row", "| a | b |"),
+            outline_caption("List item", "- item one", 2),
+            "    List item · item one"
+        );
+        assert_eq!(without_list_marker("3. third"), "third");
+        assert_eq!(without_list_marker("plain"), "plain");
+        assert_eq!(
+            outline_caption("Table row", "| a | b |", 0),
             "Table row · | a | b |"
         );
         // The byte offset is not in the line.
-        assert!(!outline_caption("Heading", "## Fields").contains("Byte"));
+        assert!(!outline_caption("Heading", "## Fields", 0).contains("Byte"));
     }
 
     #[test]

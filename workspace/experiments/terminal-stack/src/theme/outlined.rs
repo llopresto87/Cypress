@@ -29,6 +29,9 @@ pub(crate) enum Face {
     Label,
     /// One icon, centred (the button carries a tooltip).
     Icon(Icon),
+    /// The widget's label, centred, in the danger colour: the confirming button
+    /// of an action that discards something.
+    Danger,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +151,11 @@ fn paint(button: &Button, face: Face) {
     } else {
         Look::Normal
     };
-    let paint = colours(&t, look);
+    let mut paint = colours(&t, look);
+    if face == Face::Danger && look != Look::Disabled {
+        paint.line = t.danger;
+        paint.ink = t.danger;
+    }
     draw::push_clip(x, y, w, h);
     draw::set_draw_color(color(t.sidebar));
     draw::draw_rectf(x, y, w, h);
@@ -163,7 +170,7 @@ fn paint(button: &Button, face: Face) {
     }
     match face {
         Face::Icon(icon) => icons::draw_in(icon, x, y, w, h, ICON_SIZE, paint.ink),
-        Face::Label => {
+        Face::Label | Face::Danger => {
             draw::set_font(button.label_font(), button.label_size());
             draw::set_draw_color(color(paint.ink));
             draw::draw_text2(

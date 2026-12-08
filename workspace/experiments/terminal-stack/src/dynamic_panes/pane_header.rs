@@ -234,6 +234,9 @@ pub(super) struct HeaderView<'a> {
     pub(super) status: &'a str,
     pub(super) harness: &'a str,
     pub(super) selected: bool,
+    /// A program runs in the pane; the dot of an unselected pane is filled when it
+    /// does and hollow when it is stopped.
+    pub(super) running: bool,
     pub(super) input: bool,
     /// Buttons are drawn only on live console panes, not on placeholders.
     pub(super) buttons: bool,
@@ -318,11 +321,15 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     let layout = layout(w, harness_width);
     let middle = cy + 1 + HEADER_BAR_HEIGHT / 2;
 
-    // Status dot: filled when the pane is the active one, a ring otherwise, so
-    // the active pane is never told apart by colour alone.
+    // Status dot: filled accent on the active pane, filled grey on another pane
+    // whose program runs, a ring on a stopped one, so the state never rests on
+    // colour alone.
     let dot = cx + 14;
     if view.selected {
         draw::set_draw_color(colour(t.accent_bright));
+        draw::draw_pie(dot - 4, middle - 4, 9, 9, 0.0, 360.0);
+    } else if view.running {
+        draw::set_draw_color(colour(t.muted));
         draw::draw_pie(dot - 4, middle - 4, 9, 9, 0.0, 360.0);
     } else {
         draw::set_draw_color(colour(t.muted));

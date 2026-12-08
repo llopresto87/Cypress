@@ -3705,6 +3705,11 @@ impl Reader {
                 Some(binding::Failure::Missing { .. })
             );
         self.actionable(ticket, &mut update);
+        if binding::is_failure_headline(update.status.lines().next().unwrap_or_default())
+            && update.text.starts_with("READ-ONLY LINK EXPERIMENT")
+        {
+            update.text = binding::without_banner(&update.text);
+        }
         self.choosing.set(demo.can_choose());
         if demo.authored_outline().is_some() {
             self.outline_button.show();
@@ -3713,7 +3718,7 @@ impl Reader {
         }
         let source_window = demo.source_window();
         let evidence = demo.is_evidence();
-        let headline = update.status.lines().next().unwrap_or_default();
+        let headline = binding::plain_headline(update.status.lines().next().unwrap_or_default());
         let heading = if evidence {
             demo.current_path()
                 .and_then(|path| path.parent())

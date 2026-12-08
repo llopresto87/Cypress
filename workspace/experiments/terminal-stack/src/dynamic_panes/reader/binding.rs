@@ -107,6 +107,38 @@ pub(super) fn classify(status_headline: &str, text: &str) -> Option<Failure> {
     }
 }
 
+/// The status headline the engine reports, in plain sentence case for the
+/// status row. The engine's own words stay what `classify` reads.
+pub(super) fn plain_headline(headline: &str) -> &str {
+    match headline {
+        "READ-ONLY INSPECTOR" => "No matching record",
+        "INSPECTION FAILED" => "Could not read the records",
+        "SOURCE UNAVAILABLE" => "Source unavailable",
+        "CHOOSE SOURCE" => "Choose a source",
+        other => other,
+    }
+}
+
+/// Whether the headline names a failed or empty lookup whose body is plain text
+/// carrying the engine's banner (no styles or offsets to keep in place).
+pub(super) fn is_failure_headline(headline: &str) -> bool {
+    matches!(
+        headline,
+        "READ-ONLY INSPECTOR" | "INSPECTION FAILED"
+    )
+}
+
+/// A failure body without the engine's banner and project line (the plant is
+/// named in the header).
+pub(super) fn without_banner(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("READ-ONLY LINK EXPERIMENT") && !line.starts_with("Project: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
 /// The inspector's text for a failed reference: what was looked for, where,
 /// why it failed and what the reader can do. It never suggests another plant.
 pub(super) fn failure_text(failure: Failure, token: &str, plant: &str, detail: &str) -> String {
@@ -163,6 +195,17 @@ pub(super) fn clamp_width(width: i32, window_width: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_banners_become_plain_words() {
+        assert_eq!(plain_headline("READ-ONLY INSPECTOR"), "No matching record");
+        assert_eq!(plain_headline("INSPECTION FAILED"), "Could not read the records");
+        assert_eq!(plain_headline("Snapshot"), "Snapshot");
+        assert_eq!(
+            without_banner("READ-ONLY LINK EXPERIMENT\n\nProject: A\n\n\nNo source occurrence found."),
+            "No source occurrence found."
+        );
+    }
 
     #[test]
     fn a_focus_change_never_closes_a_document_but_does_drop_the_chooser() {

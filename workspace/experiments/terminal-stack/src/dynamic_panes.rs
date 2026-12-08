@@ -1111,6 +1111,14 @@ struct Pane {
 }
 
 impl Pane {
+    /// Whether a program runs in the pane (a stopped or restored placeholder, or
+    /// a console whose program has exited, does not).
+    fn is_running(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.borrow().exit_status.is_none())
+    }
+
     fn retries_session(&self) -> bool {
         self.fixture_retry.is_some()
             || self
@@ -1603,6 +1611,7 @@ fn new_pane(
             status: &status,
             harness: &session.harness,
             selected: draw_focus.selected.get() == Some(id),
+            running: true,
             input,
             buttons: true,
             hover: draw_header_hover.get(),
@@ -2111,6 +2120,24 @@ fn new_pane(
     }
 }
 
+/// An operating-system error in words a reader of the sidebar can act on: no
+/// error number, and the common causes named.
+fn plain_records_error(error: &str) -> String {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("no such file") || lower.contains("not found") {
+        return "its records folder was not found".to_owned();
+    }
+    if lower.contains("permission denied") {
+        return "CYPRESS may not read it".to_owned();
+    }
+    let cut = error.find(" (os error").map_or(error, |at| &error[..at]);
+    let cut = cut.trim().trim_end_matches('.');
+    let mut chars = cut.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().collect::<String>() + chars.as_str()
+    })
+}
+
 /// The colours of a stopped pane's status text and button: from the terminal
 /// palette, because the pane's surface is the terminal background, which can be
 /// dark under a light interface theme (or the reverse).
@@ -2199,6 +2226,7 @@ fn stopped_pane(
                 status: "",
                 harness: "",
                 selected,
+                running: false,
                 input: false,
                 buttons: true,
                 hover: draw_header_hover.get(),
@@ -2370,14 +2398,23 @@ fn selected_project_folder(pane: &Pane, registry: &registration::Registry) -> Op
     }
 }
 
-/// The top bar's counter: how many plants the open consoles belong to, and how
-/// many consoles there are. A plain terminal is a console but is in no plant.
+/// The top bar's counter: how many plants the running consoles belong to, and
+/// how many consoles run. A stopped pane is not a console yet (it is a place to
+/// start one), and a plain terminal is a console but is in no plant.
 fn console_counts<'a>(panes: impl Iterator<Item = &'a Pane>) -> (usize, usize) {
+    count_consoles(
+        panes
+            .filter(|pane| pane.is_running())
+            .map(|pane| (pane.kind, pane.project)),
+    )
+}
+
+fn count_consoles(panes: impl Iterator<Item = (PaneKind, Option<ProjectId>)>) -> (usize, usize) {
     let mut plants: Vec<ProjectId> = Vec::new();
     let mut consoles = 0;
-    for pane in panes {
+    for (kind, project) in panes {
         consoles += 1;
-        if let Some(project) = pane.project.filter(|_| pane.kind == PaneKind::Project) {
+        if let Some(project) = project.filter(|_| kind == PaneKind::Project) {
             if !plants.contains(&project) {
                 plants.push(project);
             }
@@ -7001,7 +7038,8 @@ pub(crate) fn run(
                     Update::Ready(id, Err(error)) => (
                         id,
                         format!(
-                            "CYPRESS records unavailable for this folder. {error}. Choose Refresh to retry."
+                            "CYPRESS records unavailable for this folder: {}. Choose Refresh to retry.",
+                            plain_records_error(&error.to_string())
                         ),
                         None,
                     ),
@@ -8410,6 +8448,22 @@ pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_records_error_reads_as_a_sentence_without_an_os_error_number() {
+        assert_eq!(
+            super::plain_records_error("No such file or directory (os error 2)"),
+            "its records folder was not found"
+        );
+        assert_eq!(
+            super::plain_records_error("Permission denied (os error 13)"),
+            "CYPRESS may not read it"
+        );
+        assert_eq!(
+            super::plain_records_error("Broken pipe (os error 32)"),
+            "broken pipe"
+        );
+    }
+
+    #[test]
     fn a_stopped_pane_reads_on_either_terminal_background() {
         for palette in [crate::terminal_palette::DARK, crate::terminal_palette::LIGHT] {
             let colours = super::stopped_colours(&palette);
@@ -8490,21 +8544,22 @@ mod tests {
     )]
     fn the_counter_counts_a_plain_terminal_as_a_console_but_not_a_plant() {
         let (first, second) = two_console_ids();
-        let mut layout = Layout::default();
-        let third = {
-            let id = layout.open_first().unwrap();
-            layout.split(id, Axis::Horizontal).unwrap().0
-        };
+        // A stopped pane is not a running console.
         let terminal = stopped(first, None, PaneKind::Terminal);
         let project = stopped(second, Some(ProjectId::Registered(0)), PaneKind::Project);
-        let same_project = stopped(third, Some(ProjectId::Registered(0)), PaneKind::Project);
-        assert_eq!(console_counts([&terminal].into_iter()), (0, 1));
-        assert_eq!(console_counts([&terminal, &project].into_iter()), (1, 2));
+        assert_eq!(console_counts([&terminal, &project].into_iter()), (0, 0));
+        let running_terminal = (PaneKind::Terminal, None);
+        let running_project = (PaneKind::Project, Some(ProjectId::Registered(0)));
+        assert_eq!(count_consoles([running_terminal].into_iter()), (0, 1));
         assert_eq!(
-            console_counts([&terminal, &project, &same_project].into_iter()),
+            count_consoles([running_terminal, running_project].into_iter()),
+            (1, 2)
+        );
+        assert_eq!(
+            count_consoles([running_terminal, running_project, running_project].into_iter()),
             (1, 3)
         );
-        assert_eq!(console_counts(std::iter::empty()), (0, 0));
+        assert_eq!(count_consoles(std::iter::empty()), (0, 0));
         assert_eq!(top_bar::counter_text(0, 1), "0 plants · 1 console");
     }
 

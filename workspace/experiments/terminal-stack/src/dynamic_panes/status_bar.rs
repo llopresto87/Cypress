@@ -14,7 +14,7 @@ use fltk::widget::Widget;
 pub(super) const STATUS_BAR_HEIGHT: i32 = 34;
 
 const CENTRE_NOTE: &str = "Local workspace · Read-only inspection";
-const CHOOSE_NOTE: &str = "Choose New console";
+const CHOOSE_NOTE: &str = "Open a project from Projects or start a New terminal";
 const PRODUCT: &str = "CYPRESS Workspace";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub(super) struct State {
     /// `<plant> / <NN> · <state>` for the selected console, if one is selected.
     pub(super) console: Option<String>,
     /// No console is open: the centre note asks for one (the retired toolbar's
-    /// "Choose New console" hint, same wording).
+    /// hint to open a project or start a terminal).
     pub(super) choose_console: bool,
     /// The pointer is on a reference in a program that owns the mouse: the
     /// centre says how to open it.

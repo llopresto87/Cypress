@@ -1768,7 +1768,7 @@ impl LinkDemo {
                 }
                 Err(error) => Some(ReaderUpdate {
                     text: format!(
-                        "READ-ONLY LINK EXPERIMENT\n\nUnable to inspect source records: {error}"
+                        "Could not read the project's records: {error}"
                     ),
                     focus_byte: None,
                     status: "INSPECTION FAILED".into(),
@@ -1834,11 +1834,9 @@ impl LinkDemo {
             "INCOMPLETE"
         } else if source.candidate {
             "CANDIDATE"
-        } else if self.source_mode {
-            "SOURCE SNAPSHOT"
         } else {
             // The plain case needs no caption: the tab strip already says what
-            // is open.
+            // is open, source view included.
             ""
         };
         let chars: Vec<char> = source.filename.chars().collect();

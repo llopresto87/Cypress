@@ -372,14 +372,14 @@ fn render_with_path(
                 Tag::CodeBlock(kind) => {
                     newline(&mut out, 2);
                     indent_list(&mut out, list_text_indent(&lists));
-                    let caption = match kind {
-                        pulldown_cmark::CodeBlockKind::Fenced(info) if !info.is_empty() => {
-                            format!("[{info} source]\n")
+                    // The block's own surface says it is code; only a language the
+                    // fence names is kept, as a quiet line above it.
+                    if let pulldown_cmark::CodeBlockKind::Fenced(info) = kind {
+                        if !info.is_empty() {
+                            append(&mut out, &format!("{info}\n"), 'D');
                         }
-                        _ => "[Code block]\n".to_owned(),
-                    };
-                    append(&mut out, &caption, 'D');
-                    stack.push('C');
+                    }
+                    stack.push('P');
                 }
                 Tag::BlockQuote(_) => {
                     newline(&mut out, 2);
@@ -623,7 +623,7 @@ fn render_with_path(
                 }
                 // Inline code and identifiers read as the reference's green
                 // monospace; a code block keeps the plain text colour.
-                append(&mut out, &text, if stack.len() > 1 && style == 'C' { 'C' } else { 'J' });
+                append(&mut out, &text, if stack.len() > 1 && style == 'P' { 'P' } else { 'J' });
             }
             Event::InlineMath(text) => {
                 if let Some(heading) = &mut heading {
@@ -766,7 +766,7 @@ mod tests {
             "code",
             "• first",
             "key  |  value",
-            "[mermaid source]",
+            "mermaid\ngraph A-->B",
             "graph A-->B",
             "../decision.md",
             "image not rendered",
@@ -1006,7 +1006,7 @@ mod tests {
             "10. first\n    wrapped hard break",
             "\n\n    loose paragraph",
             "    • [x] nested task\n          nested continuation",
-            "[Code block]\n\tindent\n\n    two spaces stay\n",
+            "\tindent\n\n    two spaces stay\n",
         ] {
             assert!(
                 rendered.text.contains(expected),

@@ -71,7 +71,7 @@ use fltk::{
     frame::Frame,
     group::{Flex, Tile},
     prelude::*,
-    text::{StyleTableEntry, TextBuffer, TextDisplay, WrapMode},
+    text::{StyleTableEntryExt, TextAttr, TextBuffer, TextDisplay, WrapMode},
     window::Window,
 };
 #[cfg(unix)]
@@ -3977,11 +3977,24 @@ fn reader_surface() -> ReaderSurface {
     // reference's 25 px; headings differ by weight and colour and stay under it.
     // The style letters are the ones `markdown.rs` writes: A body, B section
     // heading, C code, D muted, E bold, F italic, G link, H..K code variants,
-    // L title, M sub-heading, N field label.
+    // L title, M sub-heading, N field label, P code block.
     let sans = theme::fonts::chrome_font();
     let sans_bold = theme::fonts::chrome_bold_font();
-    let entry = |color: fltk::enums::Color, font: Font, size: i32| StyleTableEntry { color, font, size };
-    reader_display.set_highlight_data(
+    let entry = |color: fltk::enums::Color, font: Font, size: i32| StyleTableEntryExt {
+        color,
+        font,
+        size,
+        attr: TextAttr::None,
+        bgcolor: theme::Role::Reader.color(),
+    };
+    // A fenced code block is a block surface: monospace on the window fill, the
+    // fill running to the end of each line.
+    let code_block = StyleTableEntryExt {
+        attr: TextAttr::BgColorExt,
+        bgcolor: theme::Role::Window.color(),
+        ..entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE)
+    };
+    reader_display.set_highlight_data_ext(
         style_buffer.clone(),
         vec![
             entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
@@ -4000,6 +4013,8 @@ fn reader_surface() -> ReaderSurface {
             entry(theme::Role::Muted.color(), sans_bold, 13),
             // Unused: its height is the line pitch of the whole display.
             entry(theme::Role::Text.color(), sans, READER_LINE_PITCH_SIZE),
+            // P: the text of a fenced code block.
+            code_block,
         ],
     );
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);

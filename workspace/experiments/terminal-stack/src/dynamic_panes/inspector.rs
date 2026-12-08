@@ -2731,7 +2731,7 @@ impl Inspector {
             self.project.set_label("No console selected");
             self.navigation.deactivate();
             self.details
-                .set_label("Choose New console to inspect its project.");
+                .set_label("Open a project from Projects or start a New terminal.");
         }
         self.render_catalog();
     }
@@ -5003,7 +5003,7 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
         .map(|row| {
             if !is_plain_path(row) {
                 #[cfg(feature = "plant-link-check")]
-                if row.offset.is_some() {
+                if row.offset.is_some() && row.graph_label.is_none() {
                     let nth = matches_so_far.entry(row.path.as_path()).or_default();
                     *nth += 1;
                     if *nth > 1 {
