@@ -8,6 +8,7 @@ mod menu_popup;
 mod overlay;
 mod settings;
 mod pane_controls;
+mod pane_drag;
 pub(crate) mod pane_header;
 mod pane_menu;
 mod pane_rename;

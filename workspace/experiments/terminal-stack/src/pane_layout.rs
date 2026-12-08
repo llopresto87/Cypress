@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 mod move_to;
-pub use move_to::{Edge, MoveError, MoveTarget};
+pub use move_to::{Edge, MoveError, MoveTarget, DOCK_SHARE};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ConsoleId(u64);
