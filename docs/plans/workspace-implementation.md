@@ -200,6 +200,25 @@ Pending, in order:
    into `gui_beta`; no more refreshes by hand. Each refresh adds about 50 MB to the
    history. Not yet proven: the real push by the bot (needs `main` to accept pushes
    from `github-actions`).
+1b. Resume after the host reboot of 2026-12-08: the Raspberry Pi benchmark of
+   head `719e8a0` (the owner's repaint/header commit `81bb936` plus the Start console
+   fix). Done: the Wayland pass of the whole 40-configuration matrix (3 runs of 10 s):
+   no budget violated, `repaint_mismatch_px` 0 in all 120 runs, and the three
+   byte-for-byte fixture families (15 fast-paint, 24 partial-repaint, 45 header
+   cases) identical on Wayland and X11; nothing over 10 % worse than the 2bb0ebe
+   tables (stream@1 CPU 41.6 %, stream@4 79.4 %, mixed@1 5.0 %, typing echo p95
+   2.43 ms, idle 0.1 wake-ups/s) except `mixed@4` draw p95 +12 % (noise on a 3 ms
+   row, to be settled by the baseline A/B). Not done: the X11 pass (running
+   detached on the Pi), the baseline A/B against the 8dc670d binary on the core rows
+   (queued detached on the Pi), and the write-up in `workspace/DEVELOPMENT.md`'s Pi
+   tables. The agent that ran it died with the reboot; the results and the exact
+   remaining steps are on the Pi under `/tmp/cw/p5` (`RESUME.txt`; the Pi's `/tmp`
+   is memory-backed, copy what matters to the host before the Pi reboots), with a
+   copy of the small result files in `~/cypress-session-backup-2026-12-08/pi-results/`.
+   Its worktree `.claude/worktrees/agent-a51bbc79b97e54d29` is locked by a dead
+   process: `git worktree unlock` it (and the other 11 locked agent worktrees, all
+   verified to hold nothing unpushed) or `git worktree remove --force` them.
+   Private access to the Pi is in the owner's private notes, not in this repository.
 2. The same performance work on macOS and Windows (owner todo): the painter, row
    signatures, scroll blit, throttle and the Wayland frame-callback pacing are
    Linux-only today (the fallback is `draw_image` and full repaints), the `--bench`
