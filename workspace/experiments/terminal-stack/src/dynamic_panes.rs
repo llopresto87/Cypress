@@ -3844,6 +3844,10 @@ pub(crate) fn run(
     let mut work_layout = None;
     // Height of the notice strip above the status bar: 0 until there is a notice.
     let mut notice_height = 0;
+    // Whether the workspace shell (not a form, dialog or review) is showing.
+    // The appearance gate reads it; the notice strip's own visibility says
+    // nothing about it, because that strip hides whenever there is no notice.
+    let mut shell_showing = true;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
     let mut drill_seen_sidebar: Option<sidebar::State> = None;
@@ -5025,8 +5029,8 @@ pub(crate) fn run(
                     // so in the Settings panel: the change was not applied.
                     let refusal = if !registered_mode {
                         Some("appearance changes are saved only in a registered workspace")
-                    } else if !lifecycle.visible_r() {
-                        Some("the window is hidden")
+                    } else if !shell_showing {
+                        Some("a form, find bar or dialog is open")
                     } else if !focus.observe_window() {
                         Some("the window is not active; click it and try again")
                     } else if focus.launch.get().is_some() {
@@ -6840,6 +6844,7 @@ pub(crate) fn run(
             && !confirming_paste
             && !confirmation_current
             && (registered_mode || scrollback_fixture || focus.selected.get().is_some());
+        shell_showing = show_lifecycle;
         // The notice strip shows only while there is a notice to read.
         let show_notice_strip = show_lifecycle && notice_height != 0;
         if lifecycle.visible() != show_notice_strip {
