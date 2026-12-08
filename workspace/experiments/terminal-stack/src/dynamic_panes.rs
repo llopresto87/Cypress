@@ -8824,7 +8824,7 @@ pub(crate) fn run(
                 && focus.launch.get().is_none()
             {
                 let others: Vec<(ConsoleId, String)> = layout
-                    .consoles()
+                    .visible_consoles()
                     .into_iter()
                     .filter(|&console| console != request.console)
                     .filter_map(|console| Some((console, panes.get(&console)?.display_title())))
