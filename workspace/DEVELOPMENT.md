@@ -156,6 +156,49 @@ set, the chooser returns that folder without opening a window (an empty value is
 cancel). It exists to drive the application on a display with no desktop portal.
 The native chooser itself has been exercised on no real desktop yet.
 
+## Bookmarks
+
+Bookmarks is the Projects launcher's sibling for plain terminals: a list of
+folders without a plant from which a new plain terminal can be reopened. It opens
+from the top bar's Bookmarks pill (right of Projects), Ctrl+Shift+B, the top bar's
+"..." menu and the empty workspace's Bookmarks button. The panel is built from the
+launcher's own pieces (the overlay, the geometry, the placement segments, the
+search field "Find a folder by name or path...", Esc, Up, Down, Enter and Tab) and
+only one of Projects, Bookmarks and Settings is open at a time. A row shows the
+folder's name, its path with the home folder written `~`, when it was last opened,
+Open, a pin and a "..." menu (Rename, Open in Split right, Open in Split below,
+Remove bookmark). Rename edits the name in the search field; an empty name brings
+the folder's own name back. A folder that is gone shows "Unavailable" with Remove
+only and is never opened in the home folder instead. A folder that is a registered
+project is not listed (it belongs to Projects); this is decided when the list is
+shown, so the saved record stays.
+
+Open starts a new plain terminal through the same path as New terminal (same
+gates, placement and capacity checks), with the shell's working directory set to
+the folder and the pane's own title text set to the bookmark's name, which the user
+can edit or clear. Folders get into the list three ways: "Add folder..." in the
+footer (the folder chooser; canonical path, deduplicated, refuses a registered
+project and anything that is not a folder), "Bookmark this folder" in a plain
+terminal's pane menu (the folder is read from the shell process at that moment),
+and automatically: when a plain terminal is closed, its shell has ended or the
+window closes, its last known folder becomes an unpinned recent bookmark (never the
+home folder or a project's). The last known folder is read only on those events
+and when the user selects another pane: nothing polls, and a shell that exits on
+its own can only be recorded as of the last read.
+
+The list is at most 64: the least recently opened unpinned entry makes room, a
+pinned one is never dropped, and a list that is all pins refuses a new folder.
+It is saved as an optional `bookmarks` list in `workspace.json`
+(`path`, `name`, `pinned`, `last_opened`), omitted when empty, with no schema
+version change; a damaged entry is dropped on its own. A plain terminal started
+from a bookmark also keeps its start folder in `layout.cwds` (omitted when none),
+so a restored, stopped terminal starts again in that folder when it still exists
+and in the home folder otherwise.
+
+Reading a shell's folder works on Linux (`/proc/<pid>/cwd`) and macOS
+(`proc_pidinfo`); on Windows, and elsewhere, "Bookmark this folder" says it is not
+available and "Add folder..." is the way in.
+
 ## Interface themes and colours
 
 The interface has three themes: Dark, Light and High contrast (pure black

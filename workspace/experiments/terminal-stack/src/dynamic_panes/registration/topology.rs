@@ -41,7 +41,16 @@ pub(in crate::dynamic_panes) struct SavedLayout {
     /// they were minimized. Stored beside the nodes (`"minimized"`), omitted
     /// when none, so a build that does not know the key shows every pane.
     minimized: Vec<usize>,
+    /// The folder each plain terminal was started in, as (console index in saved
+    /// order, absolute path), ascending, at most one per console and only for
+    /// plain terminals. Stored beside the nodes (`"cwds"`) and omitted when
+    /// there is none, so a build that does not know the key reads the layout as
+    /// before. Restoring uses it only when the folder still exists.
+    cwds: Vec<(usize, String)>,
 }
+
+/// The longest folder path a saved layout keeps for one terminal, in bytes.
+const MAX_CWD_BYTES: usize = 1024;
 
 /// The longest custom pane title, in characters.
 pub(in crate::dynamic_panes) const MAX_TITLE_CHARS: usize = 40;
@@ -75,6 +84,8 @@ pub(in crate::dynamic_panes) struct RestoredLayout {
     pub titles: Vec<(ConsoleId, String)>,
     /// The consoles that were plain terminals; their identity above is `None`.
     pub terminals: Vec<ConsoleId>,
+    /// The start folder of the plain terminals that had one saved.
+    pub cwds: Vec<(ConsoleId, std::path::PathBuf)>,
     pub selected: Option<ConsoleId>,
 }
 
@@ -166,11 +177,17 @@ impl LayoutRevision {
             .iter()
             .filter(|node| !matches!(node, SavedNode::Split(..)))
             .count();
+        let terminal_leaves: Vec<bool> = nodes
+            .iter()
+            .filter(|node| !matches!(node, SavedNode::Split(..)))
+            .map(|node| matches!(node, SavedNode::Terminal))
+            .collect();
         let saved = SavedLayout {
             nodes,
             selected,
             titles: decode_titles(&value["titles"], consoles),
             minimized: decode_minimized(&value["minimized"], consoles),
+            cwds: decode_cwds(&value["cwds"], &terminal_leaves),
         };
         // Validate tree shape and selected leaf before exposing preferences.
         saved.restore()?;
@@ -209,6 +226,14 @@ impl LayoutRevision {
         }
         if !self.saved.minimized.is_empty() {
             layout["minimized"] = json!(self.saved.minimized);
+        }
+        if !self.saved.cwds.is_empty() {
+            layout["cwds"] = self
+                .saved
+                .cwds
+                .iter()
+                .map(|(index, path)| json!([index, path]))
+                .collect();
         }
         layout
     }
@@ -290,8 +315,20 @@ impl SavedLayout {
     pub(in crate::dynamic_panes) fn capture_titled(
         layout: &Layout,
         selected: Option<ConsoleId>,
+        console: impl FnMut(ConsoleId) -> SavedConsole,
+        title: impl FnMut(ConsoleId) -> Option<String>,
+    ) -> io::Result<Self> {
+        Self::capture_placed(layout, selected, console, title, |_| None)
+    }
+
+    /// `capture_titled`, also saving the folder each plain terminal started in
+    /// (kept only for a plain terminal, only when it is storable).
+    pub(in crate::dynamic_panes) fn capture_placed(
+        layout: &Layout,
+        selected: Option<ConsoleId>,
         mut console: impl FnMut(ConsoleId) -> SavedConsole,
         mut title: impl FnMut(ConsoleId) -> Option<String>,
+        mut folder: impl FnMut(ConsoleId) -> Option<std::path::PathBuf>,
     ) -> io::Result<Self> {
         let mut saved = Self::default();
         let mut leaf = 0;
@@ -313,8 +350,14 @@ impl SavedLayout {
                     {
                         saved.titles.push((leaf, title));
                     }
+                    let kind = console(id);
+                    if kind == SavedConsole::Terminal {
+                        if let Some(path) = folder(id).filter(|path| cwd_storable(path)) {
+                            saved.cwds.push((leaf, path.to_string_lossy().into_owned()));
+                        }
+                    }
                     leaf += 1;
-                    saved.nodes.push(match console(id) {
+                    saved.nodes.push(match kind {
                         SavedConsole::Project(identity) => SavedNode::Console(identity),
                         SavedConsole::Terminal => SavedNode::Terminal,
                     });
@@ -388,11 +431,19 @@ impl SavedLayout {
             .iter()
             .filter_map(|(index, title)| Some((consoles.get(*index)?.0, title.clone())))
             .collect();
+        let cwds = self
+            .cwds
+            .iter()
+            .filter_map(|(index, path)| {
+                Some((consoles.get(*index)?.0, std::path::PathBuf::from(path)))
+            })
+            .collect();
         Ok(RestoredLayout {
             layout,
             consoles,
             titles,
             terminals,
+            cwds,
             selected,
         })
     }
@@ -420,6 +471,42 @@ fn decode_titles(value: &Value, consoles: usize) -> Vec<(usize, String)> {
     }
     titles.sort_by_key(|(index, _)| *index);
     titles
+}
+
+/// Whether a folder can be saved with a terminal: absolute, within the byte
+/// limit, with no control character.
+fn cwd_storable(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        && path.as_os_str().len() <= MAX_CWD_BYTES
+        && !path.to_string_lossy().chars().any(char::is_control)
+}
+
+/// The saved start folders, tolerantly: a value that is not an array of
+/// `[index, path]` pairs, or a pair that is damaged (wrong type, an index past
+/// the last console or at a console that is not a plain terminal, a repeated
+/// index, a path that is relative, too long or has control characters), is
+/// dropped, never the layout.
+fn decode_cwds(value: &Value, terminal_leaves: &[bool]) -> Vec<(usize, String)> {
+    let mut cwds: Vec<(usize, String)> = Vec::new();
+    for pair in value.as_array().into_iter().flatten().take(MAX_SAVED_CONSOLES) {
+        let Some(pair) = pair.as_array().filter(|pair| pair.len() == 2) else {
+            continue;
+        };
+        let (Some(index), Some(path)) = (
+            pair[0].as_u64().and_then(|index| usize::try_from(index).ok()),
+            pair[1].as_str(),
+        ) else {
+            continue;
+        };
+        if terminal_leaves.get(index) == Some(&true)
+            && cwd_storable(std::path::Path::new(path))
+            && cwds.iter().all(|(seen, _)| *seen != index)
+        {
+            cwds.push((index, path.to_owned()));
+        }
+    }
+    cwds.sort_by_key(|(index, _)| *index);
+    cwds
 }
 
 /// The saved minimized list, tolerantly: anything that is not an array of
@@ -920,5 +1007,113 @@ mod tests {
         assert_eq!(saved.minimized.len(), MAX_SAVED_CONSOLES);
         let text = serde_json::to_string(&LayoutRevision { revision: 1, saved }.encode()).unwrap();
         assert!(text.len() < 16 * 1024, "{} bytes", text.len());
+    }
+
+    #[test]
+    fn start_folders_round_trip_only_for_plain_terminals_and_leave_no_key_when_none() {
+        let (layout, ids) = titled_layout();
+        let kind = |id: ConsoleId| {
+            if id == ids[0] {
+                SavedConsole::Project(Some((3, 42, 100, 11)))
+            } else {
+                SavedConsole::Terminal
+            }
+        };
+        let folder = |id: ConsoleId| Some(std::path::PathBuf::from(format!("/work/{}", id.serial())));
+        let saved =
+            SavedLayout::capture_placed(&layout, None, kind, |_| None, folder).unwrap();
+        // The project console's folder is not kept, the two terminals' are.
+        assert_eq!(saved.cwds.len(), 2);
+        assert!(saved.cwds.iter().all(|(index, _)| *index != 0));
+        let encoded = LayoutRevision { revision: 4, saved }.encode();
+        assert_eq!(encoded["cwds"].as_array().unwrap().len(), 2);
+        let loaded = LayoutRevision::decode(&encoded).unwrap();
+        let restored = loaded.saved.restore().unwrap();
+        assert_eq!(restored.cwds.len(), 2);
+        for (id, path) in &restored.cwds {
+            assert!(restored.terminals.contains(id));
+            assert!(path.starts_with("/work"));
+        }
+        // No folders: no key, the file is what the previous build wrote.
+        let none = SavedLayout::capture_with(&layout, None, kind).unwrap();
+        assert!(LayoutRevision { revision: 1, saved: none }.encode().get("cwds").is_none());
+        // A file from before start folders loads with none.
+        let mut old = encoded.clone();
+        old.as_object_mut().unwrap().remove("cwds");
+        assert!(LayoutRevision::decode(&old).unwrap().saved.restore().unwrap().cwds.is_empty());
+    }
+
+    #[test]
+    fn damaged_start_folders_are_dropped_one_at_a_time_never_the_layout() {
+        let (layout, ids) = titled_layout();
+        let saved = SavedLayout::capture_with(&layout, None, |id| {
+            if id == ids[0] {
+                SavedConsole::Project(None)
+            } else {
+                SavedConsole::Terminal
+            }
+        })
+        .unwrap();
+        let base = LayoutRevision { revision: 1, saved }.encode();
+        let with = |cwds: Value| {
+            let mut value = base.clone();
+            value["cwds"] = cwds;
+            LayoutRevision::decode(&value).unwrap()
+        };
+        let long = format!("/{}", "x".repeat(MAX_CWD_BYTES));
+        for damaged in [
+            json!("text"),
+            json!(7),
+            json!({"1": "/a"}),
+            json!([[1]]),
+            json!([[1, 5]]),
+            json!([["1", "/a"]]),
+            json!([[1, "relative"]]),
+            json!([[0, "/project/console"]]),
+            json!([[9, "/past/the/end"]]),
+            json!([[1, "/ctl\u{7}x"]]),
+            json!([[1, long]]),
+        ] {
+            let loaded = with(damaged.clone());
+            assert!(loaded.saved.restore().unwrap().cwds.is_empty(), "{damaged}");
+            assert_eq!(loaded.saved.restore().unwrap().layout.consoles().len(), 3);
+        }
+        // Good entries survive their damaged neighbours; a repeat is dropped.
+        let loaded = with(json!([[1, "/ok/a"], [1, "/ok/b"], "junk", [2, "/ok/c"], [0, "/no"]]));
+        let restored = loaded.saved.restore().unwrap();
+        let paths: Vec<_> = restored.cwds.iter().map(|(_, path)| path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["/ok/a", "/ok/c"]);
+    }
+
+    #[test]
+    fn sixty_four_maximal_start_folders_stay_far_inside_the_preferences_size_cap() {
+        let mut layout = Layout::default();
+        let mut last = layout.open_first().unwrap();
+        for _ in 1..MAX_SAVED_CONSOLES {
+            last = layout.split(last, Axis::Vertical).unwrap().0;
+        }
+        let long = format!("/{}", "d".repeat(MAX_CWD_BYTES - 1));
+        let saved = SavedLayout::capture_placed(
+            &layout,
+            None,
+            |_| SavedConsole::Terminal,
+            |_| None,
+            |_| Some(std::path::PathBuf::from(&long)),
+        )
+        .unwrap();
+        assert_eq!(saved.cwds.len(), MAX_SAVED_CONSOLES);
+        let text = serde_json::to_string(&LayoutRevision { revision: 1, saved }.encode()).unwrap();
+        assert!(text.len() < 80 * 1024, "{} bytes", text.len());
+        // One byte over the limit is not kept at all.
+        let over = format!("/{}", "d".repeat(MAX_CWD_BYTES));
+        let saved = SavedLayout::capture_placed(
+            &layout,
+            None,
+            |_| SavedConsole::Terminal,
+            |_| None,
+            |_| Some(std::path::PathBuf::from(&over)),
+        )
+        .unwrap();
+        assert!(saved.cwds.is_empty());
     }
 }

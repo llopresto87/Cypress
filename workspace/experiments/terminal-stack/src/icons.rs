@@ -32,6 +32,8 @@ pub(crate) enum Icon {
     Runbooks,
     Sessions,
     Folder,
+    /// A ribbon: the Bookmarks list.
+    Bookmark,
     ChevronDown,
     ChevronRight,
     Search,
@@ -79,7 +81,7 @@ pub(crate) enum Icon {
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 43] = [
+    pub(crate) const ALL: [Icon; 44] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -91,6 +93,7 @@ impl Icon {
         Icon::Runbooks,
         Icon::Sessions,
         Icon::Folder,
+        Icon::Bookmark,
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::Search,
@@ -139,6 +142,7 @@ impl Icon {
             Icon::Runbooks => "Runbooks",
             Icon::Sessions => "Sessions",
             Icon::Folder => "Folder",
+            Icon::Bookmark => "Bookmarks",
             Icon::ChevronDown => "Expand",
             Icon::ChevronRight => "Open",
             Icon::Search => "Search",
@@ -189,6 +193,7 @@ impl Icon {
             Icon::Runbooks => "M4 5h7v15H4z M13 5h7v15h-7z M7 8h2 M16 8h2",
             Icon::Sessions => "M4 11a8 8 0 1 1 3 7 M4 5v6h6 M12 8v5l3 2",
             Icon::Folder => "M3 6h7l2 3h9v10H3z",
+            Icon::Bookmark => "M7 3h10v18l-5-4-5 4z",
             Icon::ChevronDown => "M6 9l6 6 6-6",
             Icon::ChevronRight => "M9 5l7 7-7 7",
             Icon::Search => "M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12 M15 15l5 5",
@@ -325,7 +330,7 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 43);
+        assert_eq!(Icon::ALL.len(), 44);
     }
 
     #[test]

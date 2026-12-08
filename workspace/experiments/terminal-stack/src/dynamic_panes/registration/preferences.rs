@@ -1,4 +1,5 @@
 use super::{
+    bookmark_prefs::{self, BookmarkEdit, BookmarkRecord},
     harness::HarnessKind,
     registry::{saved_identity, Project, SavedIdentity},
     topology::{LayoutEdit, LayoutRevision},
@@ -280,6 +281,9 @@ pub(in crate::dynamic_panes) struct SavedWorkspace {
     pub(in crate::dynamic_panes) window: Option<(i32, i32)>,
     /// The launcher's per-project records.
     pub(in crate::dynamic_panes) launcher: Vec<LauncherRecord>,
+    /// The Bookmarks list: folders without a plant that a plain terminal can
+    /// reopen in. Optional in the file; never changes the schema version.
+    pub(in crate::dynamic_panes) bookmarks: Vec<BookmarkRecord>,
     appearance: SavedAppearance,
     pub(in crate::dynamic_panes) layout: LayoutRevision,
     layout_damaged: bool,
@@ -497,6 +501,7 @@ impl Preferences {
             projects,
             window,
             launcher: decode_launcher(&value["launcher"]),
+            bookmarks: bookmark_prefs::decode(&value["bookmarks"]),
             appearance,
             layout,
             layout_damaged,
@@ -538,6 +543,14 @@ impl Preferences {
         let _lock = DirectoryLock::acquire(&self.0)?;
         let mut saved = self.load()?;
         upsert_launcher(&mut saved.launcher, record);
+        self.write(&saved)
+    }
+
+    /// Apply one bookmark change under the same lock and atomic replace.
+    pub(in crate::dynamic_panes) fn save_bookmark(&self, edit: BookmarkEdit) -> io::Result<()> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        edit.apply(&mut saved.bookmarks);
         self.write(&saved)
     }
 
@@ -743,7 +756,7 @@ impl Preferences {
         } else {
             NUMERIC_LAYOUT_VERSION
         };
-        let data = serde_json::to_vec(&json!({
+        let mut document = json!({
             "version": version,
             "projects": items,
             "window": window,
@@ -762,7 +775,12 @@ impl Preferences {
             } else {
                 saved.layout.encode()
             },
-        }))?;
+        });
+        // Omitted, not null, when empty: an untouched file is what it was.
+        if !saved.bookmarks.is_empty() {
+            document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);
+        }
+        let data = serde_json::to_vec(&document)?;
         if data.len() > LIMIT {
             return Err(io::Error::other(
                 "Workspace preferences exceed the size limit",
@@ -2533,6 +2551,101 @@ mod tests {
         fs::remove_file(link)?;
         fs::remove_dir(real)
     }
+
+    fn bookmark(path: &str, last_opened: u64) -> BookmarkRecord {
+        BookmarkRecord::new(PathBuf::from(abs(path)), last_opened)
+    }
+
+    #[test]
+    fn bookmarks_round_trip_need_no_version_and_leave_everything_else_alone() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("bookmarks")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        store.save_window((1180, 800), None)?;
+        let before = store.load()?;
+        assert!(before.bookmarks.is_empty());
+        let raw = |store: &Preferences| -> io::Result<Value> {
+            let bytes = std::fs::read(directory.join("workspace.json"))?;
+            serde_json::from_slice(&bytes).map_err(io::Error::other)
+        };
+        // Nothing saved yet: the key is absent, not null.
+        assert!(raw(&store)?.get("bookmarks").is_none());
+
+        let mut notes = bookmark("/work/notes-site", 1_700_000_000);
+        notes.pinned = true;
+        notes.name = "Site notes".into();
+        store.save_bookmark(BookmarkEdit::Upsert(notes.clone()))?;
+        let scratch = bookmark("/work/scratch", 1_700_000_500);
+        store.save_bookmark(BookmarkEdit::Upsert(scratch.clone()))?;
+        let after = store.load()?;
+        assert_eq!(after.bookmarks, vec![notes.clone(), scratch.clone()]);
+        // The file keeps the version it had: a build without bookmarks loads it.
+        assert_eq!(after.schema_version, before.schema_version);
+        assert_eq!(raw(&store)?["version"], json!(before.schema_version));
+        assert_eq!(after.appearance.theme, Some(Theme::Light));
+        assert_eq!(after.window, Some((1180, 800)));
+
+        // The same folder replaces its record in place.
+        let mut again = notes.clone();
+        again.pinned = false;
+        store.save_bookmark(BookmarkEdit::Upsert(again.clone()))?;
+        assert_eq!(store.load()?.bookmarks, vec![again, scratch.clone()]);
+        // Another edit keeps the list, a removal takes one away, and an empty
+        // list leaves the key out again.
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        assert_eq!(store.load()?.bookmarks.len(), 2);
+        store.save_bookmark(BookmarkEdit::Remove(notes.path.clone()))?;
+        assert_eq!(store.load()?.bookmarks, vec![scratch.clone()]);
+        store.save_bookmark(BookmarkEdit::Remove(scratch.path))?;
+        assert!(store.load()?.bookmarks.is_empty());
+        assert!(raw(&store)?.get("bookmarks").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_bookmarks_value_drops_entries_never_the_file() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("bookmarks-damaged")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let mut value: Value =
+            serde_json::from_slice(&std::fs::read(directory.join("workspace.json"))?)
+                .map_err(io::Error::other)?;
+        for damaged in [json!("text"), json!(7), json!({"path": "/a"}), json!([1, "x", null])] {
+            value["bookmarks"] = damaged;
+            std::fs::write(directory.join("workspace.json"), serde_json::to_vec(&value)?)?;
+            let loaded = store.load()?;
+            assert!(loaded.bookmarks.is_empty());
+            assert_eq!(loaded.appearance.theme, Some(Theme::Light));
+        }
+        value["bookmarks"] = json!([
+            {"path": abs("/ok/one"), "name": "One", "pinned": true, "last_opened": 5},
+            {"path": "relative"},
+            {"path": 3},
+        ]);
+        std::fs::write(directory.join("workspace.json"), serde_json::to_vec(&value)?)?;
+        let loaded = store.load()?;
+        assert_eq!(loaded.bookmarks.len(), 1);
+        assert_eq!(loaded.bookmarks[0].name, "One");
+        Ok(())
+    }
+
+    #[test]
+    fn the_bookmark_list_never_grows_past_the_limit_in_the_file_and_keeps_pins() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("bookmarks-limit")?;
+        let store = Preferences::open_at(&directory)?;
+        for index in 0..BookmarkRecord::MAX + 5 {
+            let mut record = bookmark(&format!("/w/{index}"), 100 + index as u64);
+            record.pinned = index == 0;
+            store.save_bookmark(BookmarkEdit::Upsert(record))?;
+        }
+        let loaded = store.load()?.bookmarks;
+        assert_eq!(loaded.len(), BookmarkRecord::MAX);
+        assert!(loaded.iter().any(|record| record.pinned && record.path == PathBuf::from(abs("/w/0"))));
+        // The newest are kept, the oldest unpinned went.
+        assert!(loaded.iter().any(|record| record.path == PathBuf::from(abs("/w/68"))));
+        assert!(!loaded.iter().any(|record| record.path == PathBuf::from(abs("/w/1"))));
+        Ok(())
+    }
 }
 
 pub(in crate::dynamic_panes) enum RestoreUpdate {
@@ -2544,6 +2657,7 @@ pub(in crate::dynamic_panes) enum RestoreUpdate {
         layout_damaged: bool,
         checking: std::collections::HashSet<SavedIdentity>,
         launcher: Vec<LauncherRecord>,
+        bookmarks: Vec<BookmarkRecord>,
     },
     Project(Project),
     /// The saved project could not be restored: its identity, and the path it was
@@ -2581,6 +2695,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 .filter_map(|record| record.identity)
                 .collect();
             let launcher = launcher_with_saved_projects(&saved);
+            let bookmarks = saved.bookmarks.clone();
             if !publish(RestoreUpdate::Opened {
                 store,
                 geometry: saved.window,
@@ -2589,6 +2704,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 layout_damaged: saved.layout_damaged,
                 checking,
                 launcher,
+                bookmarks,
             }) {
                 return;
             }
@@ -2641,6 +2757,7 @@ pub(in crate::dynamic_panes) enum PreferenceEdit {
     Appearance(u64, AppearanceEdit),
     Window(Option<(i32, i32)>, Option<LayoutEdit>),
     Launcher(u64, LauncherRecord),
+    Bookmark(u64, BookmarkEdit),
 }
 
 pub(in crate::dynamic_panes) enum PreferenceResult {
@@ -2651,6 +2768,7 @@ pub(in crate::dynamic_panes) enum PreferenceResult {
     Appearance(u64, io::Result<()>),
     Window(io::Result<()>),
     Launcher(u64, io::Result<()>),
+    Bookmark(u64, io::Result<()>),
 }
 
 fn suppress_committed_shutdown_layout(
@@ -2719,6 +2837,9 @@ impl Writes {
                         }
                         PreferenceEdit::Launcher(request, record) => {
                             PreferenceResult::Launcher(request, store.save_launcher(record))
+                        }
+                        PreferenceEdit::Bookmark(request, edit) => {
+                            PreferenceResult::Bookmark(request, store.save_bookmark(edit))
                         }
                     };
                     if result.send(outcome).is_err() {
@@ -2793,6 +2914,9 @@ impl Writes {
                             PreferenceEdit::Window(..) => PreferenceResult::Window(Err(result)),
                             PreferenceEdit::Launcher(request, _) => {
                                 PreferenceResult::Launcher(request, Err(result))
+                            }
+                            PreferenceEdit::Bookmark(request, _) => {
+                                PreferenceResult::Bookmark(request, Err(result))
                             }
                         });
                         break;

@@ -3,6 +3,7 @@ mod accessibility;
 mod inspector;
 mod multiline_paste;
 mod chrome;
+mod bookmarks;
 mod launcher;
 mod menu_popup;
 mod overlay;
@@ -127,6 +128,84 @@ fn queue_launcher_record(
         .map_err(|error| format!("Could not save the project list: {error}"))
 }
 
+/// Queue a bookmark change for the preferences writer.
+fn queue_bookmark_edit(
+    preferences: &mut registration::Writes,
+    request: &mut u64,
+    edit: registration::BookmarkEdit,
+) -> Result<(), String> {
+    *request = request.wrapping_add(1);
+    preferences
+        .submit(registration::PreferenceEdit::Bookmark(*request, edit))
+        .map_err(|error| format!("Could not save the bookmarks: {error}"))
+}
+
+/// The folders of the registered projects: the ones Bookmarks never lists.
+fn registered_folders(registry: &registration::Registry) -> Vec<PathBuf> {
+    registry
+        .iter()
+        .map(|(_, project)| project.path.clone())
+        .collect()
+}
+
+/// The Bookmarks panel's rows for the saved records, each folder looked at once
+/// (this runs when the panel opens or changes, never on a timer).
+fn bookmark_rows(
+    registry: &registration::Registry,
+    records: &[registration::BookmarkRecord],
+) -> Vec<bookmarks::Row> {
+    bookmarks::build_rows(records, &registered_folders(registry), &bookmarks::folder_exists)
+}
+
+/// A plain terminal's folder, asked of its shell now (never on a timer): the
+/// answer is kept as the last known one. A shell that has ended answers with
+/// the last known folder, if there was one.
+fn read_terminal_folder(pane: &mut Pane) -> Option<PathBuf> {
+    if pane.kind != PaneKind::Terminal {
+        return None;
+    }
+    let session = pane.session.clone()?;
+    let answer = session
+        .try_borrow()
+        .ok()
+        .map(|session| session.shell_working_directory());
+    if let Some(Ok(folder)) = answer {
+        pane.last_cwd = Some(folder);
+    }
+    pane.last_cwd.clone()
+}
+
+/// Record a plain terminal's last known folder as a recent bookmark: unpinned,
+/// bounded, never the home folder or a registered project's folder.
+fn note_recent_folder(
+    records: &mut Vec<registration::BookmarkRecord>,
+    folder: &Path,
+    registry: &registration::Registry,
+    preferences: &mut registration::Writes,
+    request: &mut u64,
+) {
+    let home = registration::harness::user_home();
+    let edit = bookmarks::recent_edit(
+        records,
+        folder,
+        home.as_deref(),
+        &registered_folders(registry),
+        unix_now(),
+    );
+    if let Some(edit) = edit {
+        if let Err(message) = queue_bookmark_edit(preferences, request, edit) {
+            eprintln!("{message}");
+        }
+    }
+}
+
+/// Where the next plain terminal starts and what it is called: set by the
+/// Bookmarks panel, consumed by the New terminal handling that follows it.
+struct TerminalStart {
+    dir: PathBuf,
+    title: String,
+}
+
 /// The launcher's rows from the session's registered projects, the saved
 /// records and the consoles open now. A console counts while its program runs.
 fn launcher_rows(
@@ -215,6 +294,13 @@ enum Action {
     LocateFolder(ConsoleId),
     /// The launcher asked for something.
     Launcher(launcher::Event),
+    /// The Bookmarks pill, the top bar's menu or Ctrl+Shift+B asked for the
+    /// Bookmarks panel.
+    OpenBookmarks,
+    /// The Bookmarks panel asked for something.
+    Bookmarks(bookmarks::Event),
+    /// "Bookmark this folder" in a plain terminal's menu.
+    BookmarkTerminal(ConsoleId),
     /// The gear, the sidebar row or Ctrl+Shift+S asked for the Settings panel.
     OpenSettings,
     /// The Settings panel asked for something.
@@ -1169,6 +1255,13 @@ struct Pane {
     title: String,
     /// Output arrived while the pane was minimized: the dock chip's activity dot.
     dock_activity: bool,
+    /// A plain terminal: the folder its shell was started in when that was not
+    /// home (a bookmark's), saved with the layout and used again when the
+    /// stopped terminal is started.
+    start_dir: Option<PathBuf>,
+    /// A plain terminal: the folder last read from its shell (an explicit
+    /// bookmark, a close, or the window closing), kept for the recents.
+    last_cwd: Option<PathBuf>,
 }
 
 impl Pane {
@@ -2349,6 +2442,8 @@ fn new_pane(
         fixture_retry: None,
         title,
         dock_activity: false,
+        start_dir: None,
+        last_cwd: None,
     }
 }
 
@@ -2669,6 +2764,8 @@ fn stopped_pane(
         fixture_retry: None,
         title,
         dock_activity: false,
+        start_dir: None,
+        last_cwd: None,
     };
     pane.redraw_stopped();
     pane
@@ -2805,8 +2902,8 @@ fn project(
     host.clear();
     let bounds = Bounds::of(host);
     let Some(root) = layout.root() else {
-        // The empty workspace says what to do and offers it: a card with the two
-        // ways to start, the Projects launcher and a plain terminal.
+        // The empty workspace says what to do and offers it: a card with the ways
+        // to start, the Projects launcher, a plain terminal and the bookmarks.
         let all_minimized = minimized > 0;
         let (heading, hint): (&'static str, &'static str) = if all_minimized {
             (
@@ -2844,18 +2941,19 @@ fn project(
         });
         host.add(&empty);
         let (cx, cy) = (bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
-        for (index, (label, action)) in [
+        let starts = [
             if all_minimized {
                 ("Restore all", Action::Dock(status_bar::DockClick::RestoreAll))
             } else {
                 ("Open a project", Action::OpenLauncher)
             },
             ("New terminal", Action::NewTerminal),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut button = Button::new(cx - 156 + index as i32 * 162, cy + 4, 150, 34, None);
+            ("Bookmarks", Action::OpenBookmarks),
+        ];
+        // Centred as a row of 150 px buttons 12 px apart.
+        let row_left = cx - (starts.len() as i32 * 162 - 12) / 2;
+        for (index, (label, action)) in starts.into_iter().enumerate() {
+            let mut button = Button::new(row_left + index as i32 * 162, cy + 4, 150, 34, None);
             button.set_label(label);
             theme::outlined::style(&mut button, theme::outlined::Face::Label);
             button.handle(|button, event| {
@@ -3914,6 +4012,7 @@ pub(crate) fn run(
     // Whether the Projects launcher is open, kept current by the event loop so
     // the top-bar callback can toggle it.
     let launcher_open = Rc::new(Cell::new(false));
+    let bookmarks_open = Rc::new(Cell::new(false));
     let has_launcher = registration.is_some();
     {
         // Top-bar clicks forward to the existing controls and their gates, so
@@ -3921,6 +4020,7 @@ pub(crate) fn run(
         // that is not already being cancelled by the user.
         let focus = focus.clone();
         let launcher_open = launcher_open.clone();
+        let bookmarks_open = bookmarks_open.clone();
         let state = top_bar.state.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
             let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
@@ -3930,8 +4030,18 @@ pub(crate) fn run(
                     // consoles.
                     if launcher_open.get() {
                         send.send(Action::Launcher(launcher::Event::Dismiss));
+                    } else if bookmarks_open.get() {
+                        send.send(Action::Bookmarks(bookmarks::Event::Dismiss));
                     } else if focus.launch.get().is_some() {
                         send.send(Action::CancelLaunch);
+                    }
+                }
+                top_bar::Item::Bookmarks => {
+                    if bookmarks_open.get() {
+                        // The pill toggles the panel.
+                        send.send(Action::Bookmarks(bookmarks::Event::Dismiss));
+                    } else if has_launcher {
+                        send.send(Action::OpenBookmarks);
                     }
                 }
                 top_bar::Item::Projects => {
@@ -4126,6 +4236,10 @@ pub(crate) fn run(
     let mut launcher = registration
         .as_ref()
         .map(|_| launcher::Launcher::new(&mut window, send));
+    // The Bookmarks panel, built the same way and exclusive with the launcher.
+    let mut bookmarks_panel = registration
+        .as_ref()
+        .map(|_| bookmarks::Bookmarks::new(&mut window, send));
     // The launch form is an overlay card too: the sidebar stays in view behind it.
     if let Some(form) = registration.as_mut() {
         form.attach(&mut window, send);
@@ -4137,6 +4251,14 @@ pub(crate) fn run(
     // The inline title editor, above everything else in the window.
     let mut renamer = pane_rename::Renamer::new(&mut window, send);
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
+    // The Bookmarks list (folders without a plant), as saved.
+    let mut bookmark_records: Vec<registration::BookmarkRecord> = Vec::new();
+    // Where the next plain terminal starts (a bookmark's folder) and its title.
+    let mut next_terminal_start: Option<TerminalStart> = None;
+    // The console that was selected last turn, and the plain terminals whose
+    // ended shell already left a recent bookmark.
+    let mut last_selected: Option<ConsoleId> = None;
+    let mut recent_noted: HashSet<ConsoleId> = HashSet::new();
     // A launch the launcher started: the project it opens and the harness used,
     // so success can be recorded and failure shown inside the panel.
     let mut launcher_launch: Option<(PathBuf, registration::harness::HarnessKind)> = None;
@@ -4492,8 +4614,10 @@ pub(crate) fn run(
                         layout_damaged,
                         checking,
                         launcher: saved_launcher,
+                        bookmarks: saved_bookmarks,
                     } => {
                         launcher_records = saved_launcher;
+                        bookmark_records = saved_bookmarks;
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -4696,6 +4820,13 @@ pub(crate) fn run(
                             {
                                 pane.set_custom_title(title);
                             }
+                            if terminal {
+                                pane.start_dir = restored
+                                    .cwds
+                                    .iter()
+                                    .find(|(console, _)| *console == id)
+                                    .map(|(_, dir)| dir.clone());
+                            }
                             pane.saved_project = identity;
                             pane.checking_project = project.is_none()
                                 && identity.is_some_and(|id| checking.contains(&id));
@@ -4846,6 +4977,13 @@ pub(crate) fn run(
                             eprintln!("Could not forget unavailable projects: {error}");
                         }
                     }
+                    PreferenceResult::Bookmark(request, Err(error)) => {
+                        let message = format!("Could not save the bookmarks: {error}");
+                        match bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
+                            Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
+                            None => eprintln!("{message} (preference write {request})"),
+                        }
+                    }
                     PreferenceResult::Launcher(request, Err(error)) => {
                         let message = format!("Could not save the project list: {error}");
                         match launcher.as_mut().filter(|panel| panel.is_open()) {
@@ -4913,6 +5051,7 @@ pub(crate) fn run(
                     PaneCommand::New => Action::NewConsole,
                     PaneCommand::NewTerminal => Action::NewTerminal,
                     PaneCommand::Projects => Action::OpenLauncher,
+                    PaneCommand::Bookmarks => Action::OpenBookmarks,
                     PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Sidebar => Action::SidebarKeyboard,
                     PaneCommand::Rename => match focus.selected.get() {
@@ -4977,6 +5116,9 @@ pub(crate) fn run(
                     if let Some(settings) = settings_panel.as_mut().filter(|s| s.is_open()) {
                         settings.close();
                     }
+                    if let Some(other) = bookmarks_panel.as_mut().filter(|b| b.is_open()) {
+                        other.close();
+                    }
                     let rows = launcher_rows(&registry, &launcher_records, &panes, &launcher_missing);
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
@@ -5013,6 +5155,9 @@ pub(crate) fn run(
                     }
                     if let Some(launcher) = launcher.as_mut().filter(|l| l.is_open()) {
                         launcher.close();
+                    }
+                    if let Some(other) = bookmarks_panel.as_mut().filter(|b| b.is_open()) {
+                        other.close();
                     }
                     panel.open(
                         (window.w(), window.h()),
@@ -5232,6 +5377,250 @@ pub(crate) fn run(
                     }
                     continue;
                 }
+                Action::OpenBookmarks => {
+                    let Some(panel) = &mut bookmarks_panel else {
+                        continue;
+                    };
+                    if panel.is_open() {
+                        // The pill and the shortcut toggle the panel.
+                        panel.close();
+                        if let Some(id) = focus.selected.get() {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                        continue;
+                    }
+                    if focus.launch.get().is_some()
+                        || !focus.observe_window()
+                        || focus.confirming_dialog.get()
+                        || focus.review_blocks_input.get()
+                    {
+                        continue;
+                    }
+                    if let Some(other) = settings_panel.as_mut().filter(|s| s.is_open()) {
+                        other.close();
+                    }
+                    if let Some(other) = launcher.as_mut().filter(|l| l.is_open()) {
+                        other.close();
+                    }
+                    let rows = bookmark_rows(&registry, &bookmark_records);
+                    let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
+                    panel.open(
+                        (window.w(), window.h()),
+                        top_bar::TOP_BAR_HEIGHT,
+                        anchor,
+                        rows,
+                    );
+                    continue;
+                }
+                Action::Bookmarks(event) => {
+                    use bookmarks::Event;
+                    let Some(panel) = &mut bookmarks_panel else {
+                        continue;
+                    };
+                    if !panel.is_open() {
+                        continue;
+                    }
+                    let mut close = false;
+                    let mut pick = false;
+                    match event {
+                        Event::Dismiss => close = true,
+                        Event::TogglePin { key } => {
+                            if let Some(record) =
+                                bookmark_records.iter_mut().find(|record| record.path == key)
+                            {
+                                record.pinned = !record.pinned;
+                                let edit = registration::BookmarkEdit::Upsert(record.clone());
+                                if let Err(message) = queue_bookmark_edit(
+                                    &mut preferences,
+                                    &mut preference_request,
+                                    edit,
+                                ) {
+                                    panel.set_banner(launcher::Banner::Error(message));
+                                }
+                            }
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                        }
+                        Event::Remove { key } => {
+                            // The list only: the folder and any terminal in it
+                            // are untouched.
+                            if registration::remove_bookmark(&mut bookmark_records, &key) {
+                                if let Err(message) = queue_bookmark_edit(
+                                    &mut preferences,
+                                    &mut preference_request,
+                                    registration::BookmarkEdit::Remove(key),
+                                ) {
+                                    panel.set_banner(launcher::Banner::Error(message));
+                                }
+                            }
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                        }
+                        Event::Rename { key, name } => {
+                            // An empty name brings the folder's own name back.
+                            let name = registration::clean_name(&name);
+                            if let Some(record) =
+                                bookmark_records.iter_mut().find(|record| record.path == key)
+                            {
+                                record.name = if name.is_empty() {
+                                    registration::default_name(&key)
+                                } else {
+                                    name
+                                };
+                                let edit = registration::BookmarkEdit::Upsert(record.clone());
+                                if let Err(message) = queue_bookmark_edit(
+                                    &mut preferences,
+                                    &mut preference_request,
+                                    edit,
+                                ) {
+                                    panel.set_banner(launcher::Banner::Error(message));
+                                }
+                            }
+                            panel.end_rename();
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                        }
+                        Event::AddFolder => pick = true,
+                        Event::Open {
+                            key,
+                            name,
+                            placement,
+                        } => {
+                            if key.is_dir() {
+                                // The same path as New terminal, started in the
+                                // bookmark's folder and titled with its name.
+                                next_terminal_placement = Some(placement);
+                                next_terminal_start = Some(TerminalStart {
+                                    dir: key,
+                                    title: name,
+                                });
+                                send.send(Action::NewTerminal);
+                            } else {
+                                panel.set_banner(launcher::Banner::Error(
+                                    bookmarks::unavailable_message(&name),
+                                ));
+                                panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                            }
+                        }
+                    }
+                    if pick {
+                        let usual = bookmark_records
+                            .iter()
+                            .max_by_key(|record| record.last_opened)
+                            .and_then(|record| record.path.parent())
+                            .filter(|parent| parent.is_dir())
+                            .map(Path::to_owned)
+                            .or_else(registration::harness::user_home);
+                        match folder_picker::pick(&focus, usual, || panel.focus_search()) {
+                            folder_picker::Outcome::Cancelled => {}
+                            folder_picker::Outcome::Unusable(message) => {
+                                panel.set_banner(launcher::Banner::Error(message.into()))
+                            }
+                            folder_picker::Outcome::Chosen(text) => {
+                                let outcome = bookmarks::add_folder(
+                                    &mut bookmark_records,
+                                    Path::new(&text),
+                                    &registered_folders(&registry),
+                                    unix_now(),
+                                );
+                                match outcome {
+                                    bookmarks::Added::New(edit) => {
+                                        let key = match &edit {
+                                            registration::BookmarkEdit::Upsert(record) => {
+                                                Some(record.path.clone())
+                                            }
+                                            registration::BookmarkEdit::Remove(_) => None,
+                                        };
+                                        if let Err(message) = queue_bookmark_edit(
+                                            &mut preferences,
+                                            &mut preference_request,
+                                            edit,
+                                        ) {
+                                            panel.set_banner(launcher::Banner::Error(message));
+                                        }
+                                        panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                                        if let Some(key) = key {
+                                            panel.select_key(&key);
+                                        }
+                                    }
+                                    bookmarks::Added::Existing(key) => {
+                                        panel.set_banner(launcher::Banner::Busy(format!(
+                                            "{} is already bookmarked.",
+                                            launcher::folder_name(&key)
+                                        )));
+                                        panel.select_key(&key);
+                                    }
+                                    bookmarks::Added::Refused(message) => {
+                                        panel.set_banner(launcher::Banner::Error(message))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if close {
+                        panel.close();
+                        if let Some(id) = focus.selected.get() {
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                    }
+                    continue;
+                }
+                Action::BookmarkTerminal(id) => {
+                    // The terminal's folder is asked of its shell now, once.
+                    let Some(pane) = panes
+                        .get_mut(&id)
+                        .filter(|pane| pane.kind == PaneKind::Terminal)
+                    else {
+                        continue;
+                    };
+                    let answer = pane
+                        .session
+                        .as_ref()
+                        .and_then(|session| session.try_borrow().ok())
+                        .map(|session| session.shell_working_directory());
+                    let folder = match answer {
+                        Some(Ok(folder)) => {
+                            pane.last_cwd = Some(folder.clone());
+                            Ok(folder)
+                        }
+                        Some(Err(reason)) => pane
+                            .last_cwd
+                            .clone()
+                            .ok_or_else(|| reason.message().to_owned()),
+                        None => Err("This terminal has no shell to ask.".to_owned()),
+                    };
+                    let message = match folder {
+                        Err(message) => message,
+                        Ok(folder) => match bookmarks::add_folder(
+                            &mut bookmark_records,
+                            &folder,
+                            &registered_folders(&registry),
+                            unix_now(),
+                        ) {
+                            bookmarks::Added::New(edit) => {
+                                let name = match &edit {
+                                    registration::BookmarkEdit::Upsert(record) => {
+                                        record.name.clone()
+                                    }
+                                    registration::BookmarkEdit::Remove(_) => String::new(),
+                                };
+                                match queue_bookmark_edit(
+                                    &mut preferences,
+                                    &mut preference_request,
+                                    edit,
+                                ) {
+                                    Ok(()) => format!(
+                                        "Bookmarked {name}. Ctrl+Shift+B opens your bookmarks."
+                                    ),
+                                    Err(message) => message,
+                                }
+                            }
+                            bookmarks::Added::Existing(key) => {
+                                format!("{} is already bookmarked.", launcher::folder_name(&key))
+                            }
+                            bookmarks::Added::Refused(message) => message,
+                        },
+                    };
+                    console_notice = Some((message, Instant::now()));
+                    continue;
+                }
                 Action::RegisterPicked(text) => {
                     // The form is open (the `New` queued before this opened it).
                     if focus.launch.get().is_some() {
@@ -5323,7 +5712,12 @@ pub(crate) fn run(
                 Action::NewTerminal => {
                     // The user's shell in the home folder, tied to no project:
                     // nothing is registered, nothing is written to the project
-                    // history, no plant is read.
+                    // history, no plant is read. A bookmark names the folder
+                    // it starts in and the title it takes.
+                    let start = next_terminal_start.take();
+                    let wanted_placement = next_terminal_placement
+                        .take()
+                        .unwrap_or(launcher::Placement::Automatic);
                     let attempt = (|| -> Result<(ConsoleId, Session), String> {
                         if !registered_mode || registration.is_none() {
                             return Err("Plain terminals are not available here.".to_owned());
@@ -5335,13 +5729,18 @@ pub(crate) fn run(
                         {
                             return Err("Another console is still starting.".to_owned());
                         }
-                        let home = registration::harness::user_home().ok_or(
-                            "Your home folder could not be found. Set HOME and try again.",
-                        )?;
+                        let cwd = match &start {
+                            // Never home in place of a folder that is gone.
+                            Some(start) if start.dir.is_dir() => start.dir.clone(),
+                            Some(start) => {
+                                return Err(bookmarks::unavailable_message(&start.title))
+                            }
+                            None => registration::harness::user_home().ok_or(
+                                "Your home folder could not be found. Set HOME and try again.",
+                            )?,
+                        };
                         let shell = registration::harness::user_shell();
-                        let placement = next_terminal_placement
-                            .take()
-                            .unwrap_or(launcher::Placement::Automatic);
+                        let placement = wanted_placement;
                         let target = launcher::placement_target(placement, focus.selected.get());
                         registered_console_capacity(&layout, target)?;
                         let size = initial_console_size(
@@ -5359,7 +5758,7 @@ pub(crate) fn run(
                             return Err("Unable to allocate another console".to_owned());
                         }
                         let lease = admission.reserve().map_err(str::to_owned)?;
-                        let mut session = Session::open_plain_terminal(&shell, &home, size, lease)
+                        let mut session = Session::open_plain_terminal(&shell, &cwd, size, lease)
                             .map_err(|error| {
                                 format!("Could not start {}: {error}", shell.display())
                             })?;
@@ -5382,9 +5781,14 @@ pub(crate) fn run(
                             {
                                 panel.close();
                             }
+                            if let Some(panel) =
+                                bookmarks_panel.as_mut().filter(|panel| panel.is_open())
+                            {
+                                panel.close();
+                            }
                             layout_changes.mark_topology_changed();
                             number += 1;
-                            let pane = new_pane(
+                            let mut pane = new_pane(
                                 session,
                                 id,
                                 PaneKind::Terminal,
@@ -5398,12 +5802,40 @@ pub(crate) fn run(
                                 document_reader,
                                 send,
                             );
+                            if let Some(start) = start {
+                                // The title is the user's text: they can edit or
+                                // clear it. The folder is remembered with the
+                                // layout, and the bookmark counts as opened now.
+                                pane.set_custom_title(&start.title);
+                                pane.last_cwd = Some(start.dir.clone());
+                                if let Some(record) = bookmark_records
+                                    .iter_mut()
+                                    .find(|record| record.path == start.dir)
+                                {
+                                    record.last_opened = unix_now();
+                                    let edit = registration::BookmarkEdit::Upsert(record.clone());
+                                    if let Err(message) = queue_bookmark_edit(
+                                        &mut preferences,
+                                        &mut preference_request,
+                                        edit,
+                                    ) {
+                                        eprintln!("{message}");
+                                    }
+                                }
+                                pane.start_dir = Some(start.dir);
+                            }
                             panes.insert(id, pane);
                             focus.select(id);
                             restore_console_focus = focus.gate_reader(id);
                             reproject = true;
                         }
-                        Err(message) => console_notice = Some((message, Instant::now())),
+                        Err(message) => {
+                            match bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
+                                // The panel is up over the notice strip: say it there.
+                                Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
+                                None => console_notice = Some((message, Instant::now())),
+                            }
+                        }
                     }
                     continue;
                 }
@@ -6464,11 +6896,12 @@ pub(crate) fn run(
                                             let edit = layout_changes
                                                 .revision_for_edit(focus.selected.get())
                                                 .map(|expected_revision| {
-                                                    registration::SavedLayout::capture_titled(
+                                                    registration::SavedLayout::capture_placed(
                                                         &layout,
                                                         focus.selected.get(),
                                                         |id| saved_console(panes.get(&id), &registry),
                                                         |id| panes.get(&id).map(Pane::custom_title),
+                                                        |id| panes.get(&id).and_then(|pane| pane.start_dir.clone()),
                                                     )
                                                     .map(|saved| registration::LayoutEdit {
                                                         expected_revision,
@@ -6863,6 +7296,9 @@ pub(crate) fn run(
                 Action::OpenLauncher
                 | Action::LocateFolder(_)
                 | Action::Launcher(_)
+                | Action::OpenBookmarks
+                | Action::Bookmarks(_)
+                | Action::BookmarkTerminal(_)
                 | Action::NewConsole
                 | Action::NewTerminal
                 | Action::ConsoleNotice(_)
@@ -6884,6 +7320,16 @@ pub(crate) fn run(
                     let confirmed = confirm::ask(question, "Keep console", "Close console");
                     focus.confirming_dialog.set(false);
                     if confirmed {
+                        // A plain terminal's folder, read before its shell goes.
+                        if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
+                            note_recent_folder(
+                                &mut bookmark_records,
+                                &folder,
+                                &registry,
+                                &mut preferences,
+                                &mut preference_request,
+                            );
+                        }
                         if let Some(closed) = layout.close(id) {
                             let Some(pane) = panes.remove(&id) else {
                                 continue;
@@ -6936,11 +7382,17 @@ pub(crate) fn run(
                     };
                     if pane.kind == PaneKind::Terminal {
                         // A plain terminal restarts in place: a new shell in the
-                        // home folder. There is no project, so no form.
+                        // folder it was started in when that still exists,
+                        // otherwise the home folder. There is no project, so no
+                        // form.
+                        let remembered = pane.start_dir.clone().filter(|dir| dir.is_dir());
                         let attempt = (|| -> Result<Session, String> {
-                            let home = registration::harness::user_home().ok_or(
-                                "Your home folder could not be found. Set HOME and try again.",
-                            )?;
+                            let home = match remembered {
+                                Some(dir) => dir,
+                                None => registration::harness::user_home().ok_or(
+                                    "Your home folder could not be found. Set HOME and try again.",
+                                )?,
+                            };
                             let shell = registration::harness::user_shell();
                             let size = initial_console_size(
                                 &layout,
@@ -6963,6 +7415,7 @@ pub(crate) fn run(
                                 let previous = panes.remove(&id).expect("terminal pane");
                                 let title = previous.title.clone();
                                 let custom = previous.custom_title();
+                                let start_dir = previous.start_dir.clone();
                                 previous.remove_frame();
                                 let mut pane = new_pane(
                                     session,
@@ -6979,6 +7432,7 @@ pub(crate) fn run(
                                     send,
                                 );
                                 pane.set_custom_title(&custom);
+                                pane.start_dir = start_dir;
                                 panes.insert(id, pane);
                                 focus.select(id);
                                 restore_console_focus = focus.gate_reader(id);
@@ -8462,6 +8916,8 @@ pub(crate) fn run(
             let right_open = reader.as_ref().is_some_and(reader::Reader::panel_visible);
             let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open);
             launcher_open.set(panel_open);
+            let bookmarks_shown = bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open);
+            bookmarks_open.set(bookmarks_shown);
             let projects_open =
                 (focus.launch.get().is_some() && launcher_launch.is_none() && direct_open.is_none()) || panel_open;
             if let Some(reader) = &mut reader {
@@ -8478,6 +8934,37 @@ pub(crate) fn run(
                 live.sort_unstable_by_key(|(id, _)| id.serial());
                 reader.sync_sources(&live);
             }
+            // Plain terminals: leaving one reads its folder once (the last known
+            // one, kept for when its shell ends), and an ended shell leaves its
+            // last known folder as a recent bookmark. Both follow events (a
+            // selection, an exit), never a timer.
+            let selected_now = focus.selected.get();
+            if selected_now != last_selected {
+                if let Some(pane) = last_selected.and_then(|id| panes.get_mut(&id)) {
+                    let _ = read_terminal_folder(pane);
+                }
+                last_selected = selected_now;
+            }
+            let mut ended: Vec<PathBuf> = Vec::new();
+            for (id, pane) in &panes {
+                if pane.kind != PaneKind::Terminal || pane.session.is_none() {
+                    continue;
+                }
+                if pane.is_running() {
+                    recent_noted.remove(id);
+                } else if recent_noted.insert(*id) {
+                    ended.extend(pane.last_cwd.clone());
+                }
+            }
+            for folder in ended {
+                note_recent_folder(
+                    &mut bookmark_records,
+                    &folder,
+                    &registry,
+                    &mut preferences,
+                    &mut preference_request,
+                );
+            }
             let dark = theme::Theme::current() == theme::Theme::Dark;
             let settings_open = settings_panel
                 .as_ref()
@@ -8489,6 +8976,7 @@ pub(crate) fn run(
                 state.plants = plants;
                 state.consoles = consoles;
                 state.projects_open = projects_open;
+                state.bookmarks_open = bookmarks_shown;
                 state.left_open = left_open;
                 state.right_open = right_open;
                 state.dark = dark;
@@ -8525,6 +9013,13 @@ pub(crate) fn run(
                         top_bar::TOP_BAR_HEIGHT,
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
+                }
+            }
+            if let Some(panel) = &mut bookmarks_panel {
+                panel.sync_theme();
+                if panel.is_open() {
+                    let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
+                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT, anchor);
                 }
             }
             if let Some(panel) = &mut launcher {
@@ -9063,6 +9558,12 @@ pub(crate) fn run(
                     resize: resize_retry_target.borrow().clone(),
                     live: return_live_target.borrow().clone(),
                     zoom_in_menu: request.zoom_in_menu,
+                    // A plain terminal can bookmark its folder (the shell is
+                    // asked only when the entry is chosen).
+                    bookmark: panes
+                        .get(&request.console)
+                        .filter(|pane| pane.kind == PaneKind::Terminal)
+                        .map(|pane| pane.session.is_some() || pane.last_cwd.is_some()),
                 };
                 if let Some(choice) = pane_menu::choose(&snapshot, request.x, request.y) {
                     pane_menu::apply(choice, &snapshot, &focus, send);
@@ -9186,6 +9687,18 @@ pub(crate) fn run(
     let saved_window = (fitted_saved_geometry != Some(closing_size)).then_some(closing_size);
     #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
     drop(project_watch.take());
+    // Every plain terminal's folder is read before the shells are asked to end,
+    // and kept as a recent bookmark (the writer drains these before the window).
+    let folders: Vec<PathBuf> = panes.values_mut().filter_map(read_terminal_folder).collect();
+    for folder in folders {
+        note_recent_folder(
+            &mut bookmark_records,
+            &folder,
+            &registry,
+            &mut preferences,
+            &mut preference_request,
+        );
+    }
     let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
     if let Some(pending) = pending_launch.take() {
         if let Some(Ok(mut session)) = pending.job.finish_on_exit(deadline) {
@@ -9205,11 +9718,12 @@ pub(crate) fn run(
         .then(|| layout_changes.revision_for_edit(focus.selected.get()))
         .flatten();
     let layout_edit = if let Some(expected_revision) = revision {
-        match registration::SavedLayout::capture_titled(
+        match registration::SavedLayout::capture_placed(
             &layout,
             focus.selected.get(),
             |id| saved_console(panes.get(&id), &registry),
             |id| panes.get(&id).map(Pane::custom_title),
+            |id| panes.get(&id).and_then(|pane| pane.start_dir.clone()),
         ) {
             Ok(saved) => Some(registration::LayoutEdit {
                 expected_revision,
@@ -10013,6 +10527,75 @@ mod tests {
         }
         window.hide();
         eprintln!("picker-focus-ok");
+    }
+
+    #[test]
+    fn a_plain_terminal_refuses_a_start_folder_that_is_gone_and_never_falls_back_to_home() {
+        let scratch = SyntheticProjects::create_in(&std::env::temp_dir()).unwrap();
+        let folder = scratch.working_directory(false).unwrap().canonicalize().unwrap();
+        let budget = crate::terminal_admission::Budget::new(4);
+        let lease = budget.reserve().unwrap();
+        let missing = folder.join("no-such-folder");
+        let error = Session::open_plain_terminal(
+            Path::new("/bin/sh"),
+            &missing,
+            TerminalSize::new(80, 24),
+            lease,
+        )
+        .err()
+        .expect("a missing folder is refused");
+        assert!(error.to_string().contains("no-such-folder"), "{error}");
+        // A file is no folder either.
+        let file = folder.join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        let lease = budget.reserve().unwrap();
+        assert!(Session::open_plain_terminal(
+            Path::new("/bin/sh"),
+            &file,
+            TerminalSize::new(80, 24),
+            lease
+        )
+        .is_err());
+    }
+
+    #[test]
+    #[ignore = "requires PTY access outside the macOS build sandbox"]
+    fn a_plain_terminal_starts_in_the_given_folder_and_its_folder_can_be_asked_for() {
+        let scratch = SyntheticProjects::create_in(&std::env::temp_dir()).unwrap();
+        let folder = scratch.working_directory(false).unwrap().canonicalize().unwrap();
+        let inner = folder.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let budget = crate::terminal_admission::Budget::new(4);
+        let mut session = Session::open_plain_terminal(
+            Path::new("/bin/sh"),
+            &folder,
+            TerminalSize::new(120, 30),
+            budget.reserve().unwrap(),
+        )
+        .unwrap();
+        session
+            .write(b"printf 'CYPRESS_START=%s\\n' \"$(pwd -P)\"\n")
+            .unwrap();
+        let expected = format!("CYPRESS_START={}", folder.display());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session.rows().iter().any(|row| row.trim_end() == expected) {
+            assert!(Instant::now() < deadline, "the shell never reported its folder");
+            session.receive();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Asked of the shell's process: the start folder, then the folder after a cd.
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(session.shell_working_directory(), Ok(folder.clone()));
+            session.write(b"cd inner && printf 'CYPRESS_MOVED\\n'\n").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !session.rows().iter().any(|row| row.trim_end() == "CYPRESS_MOVED") {
+                assert!(Instant::now() < deadline, "the shell never changed folder");
+                session.receive();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(session.shell_working_directory(), Ok(inner));
+        }
     }
 
     #[test]

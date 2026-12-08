@@ -37,6 +37,10 @@ const MARK_WIDTH: i32 = 28;
 pub(super) enum Item {
     Workspace,
     Projects,
+    /// The Bookmarks panel: plain terminals reopened in folders without a plant.
+    /// It is the first element to go as the bar narrows (the overflow menu
+    /// keeps the way in).
+    Bookmarks,
     Search,
     Theme,
     LeftSidebar,
@@ -57,6 +61,12 @@ impl Item {
         match (self, mac) {
             (Item::Workspace, _) => c"Workspace: return to the consoles",
             (Item::Projects, _) => c"Projects: open a project in a new console",
+            (Item::Bookmarks, false) => {
+                c"Bookmarks: reopen a plain terminal in a folder (Ctrl+Shift+B)"
+            }
+            (Item::Bookmarks, true) => {
+                c"Bookmarks: reopen a plain terminal in a folder (Cmd+Shift+B)"
+            }
             (Item::Search, false) => c"Search in active plant (Ctrl+Shift+K)",
             (Item::Search, true) => c"Search in active plant (Cmd+Shift+K)",
             (Item::Theme, _) => match theme::Theme::current().next() {
@@ -96,6 +106,8 @@ pub(super) struct State {
     pub(super) consoles: usize,
     /// The Projects tab is the active one (the launch form is open).
     pub(super) projects_open: bool,
+    /// The Bookmarks panel is open.
+    pub(super) bookmarks_open: bool,
     pub(super) left_open: bool,
     pub(super) right_open: bool,
     pub(super) dark: bool,
@@ -270,6 +282,33 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
         });
         right_edge -= counter_w + 12;
     }
+    // The Bookmarks pill sits right of Projects and is dropped first: only when
+    // the search field would still keep an icon's room after it. Below that the
+    // overflow menu is the way in.
+    // It is judged as if the wordmark and the counter were showing, so it does
+    // not come back below the width where they appear and go again above it.
+    let mut left_end = left_end;
+    let bookmarks_w = 8 + ICON + 6 + (measure.text)("Bookmarks", 15, false) + 14;
+    let hidden_chrome = if compact {
+        (measure.text)("CYPRESS", 19, true) + 6 * 3 + 14
+            + (12 + 8 + (measure.text)(counter, 13, false))
+            + 10
+            + 12
+    } else {
+        0
+    };
+    if (right_edge - hidden_chrome - 16) - (left_end + GAP + bookmarks_w + 16) >= BUTTON {
+        out.items.push((
+            Item::Bookmarks,
+            Rect {
+                x: left_end + GAP,
+                y: tab_y,
+                w: bookmarks_w,
+                h: TAB_HEIGHT,
+            },
+        ));
+        left_end += GAP + bookmarks_w;
+    }
     // Search sits between the tabs and the right cluster. Prefer the window
     // centre; clamp so it never touches either neighbour.
     let free_left = left_end + 16;
@@ -376,6 +415,21 @@ impl TopBar {
             w: rect.w,
             h: rect.h,
         })
+    }
+
+    /// Where the Bookmarks panel anchors its left edge: its pill when the bar
+    /// shows one, else the Projects tab (the panels sit in the same place).
+    pub(super) fn bookmarks_rect(&self) -> Option<Rect> {
+        let layout = current_layout(self.widget.w(), &self.state.borrow());
+        layout
+            .rect(Item::Bookmarks)
+            .or_else(|| layout.rect(Item::Projects))
+            .map(|rect| Rect {
+                x: self.widget.x() + rect.x,
+                y: self.widget.y() + rect.y,
+                w: rect.w,
+                h: rect.h,
+            })
     }
 
     pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
@@ -548,6 +602,7 @@ fn paint(widget: &Widget, state: &State) {
         let active = match item {
             Item::Workspace => !state.projects_open,
             Item::Projects => state.projects_open,
+            Item::Bookmarks => state.bookmarks_open,
             Item::LeftSidebar => state.left_open,
             Item::RightInspector => state.right_open,
             Item::Settings => state.settings_open,
@@ -597,6 +652,35 @@ fn paint(widget: &Widget, state: &State) {
                         );
                     }
                 }
+            }
+            Item::Bookmarks => {
+                if active {
+                    draw::set_draw_color(colour(t.accent_fill));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                } else if hovered || pressed {
+                    draw::set_draw_color(colour(if pressed { t.pressed_fill } else { t.hover_fill }));
+                    draw::draw_rounded_rectf(rx, ry, rw, rh, 5);
+                }
+                let ink = colour(if active { t.link } else { t.text });
+                icons::draw_in(
+                    Icon::Bookmark,
+                    rx + 8,
+                    ry,
+                    ICON + 6,
+                    rh,
+                    ICON,
+                    rgb_of(colour(if active { t.link } else { t.muted })),
+                );
+                draw::set_draw_color(ink);
+                draw::set_font(theme::fonts::chrome_font(), 15);
+                draw::draw_text2(
+                    "Bookmarks",
+                    rx + 8 + ICON + 6,
+                    ry,
+                    rw,
+                    rh,
+                    Align::Left | Align::Inside,
+                );
             }
             Item::Workspace | Item::Projects => {
                 if active {
@@ -764,6 +848,8 @@ impl MoreAvailability {
 pub(super) enum MoreChoice {
     NewConsole,
     NewTerminal,
+    /// Open the Bookmarks panel (Ctrl+Shift+B).
+    Bookmarks,
     NextConsole,
     /// Jump to the next console with output waiting (Ctrl+Shift+F5).
     NextAttention,
@@ -808,6 +894,11 @@ pub(super) fn more_entries(
         (
             MoreChoice::NewTerminal,
             "New terminal  \u{b7}  Ctrl+Shift+T",
+            availability.new_terminal,
+        ),
+        (
+            MoreChoice::Bookmarks,
+            "Bookmarks  \u{b7}  Ctrl+Shift+B",
             availability.new_terminal,
         ),
         (
@@ -873,6 +964,7 @@ pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sende
     match choice {
         MoreChoice::NewConsole => PaneCommand::New.queue(focus, send, false),
         MoreChoice::NewTerminal => PaneCommand::NewTerminal.queue(focus, send, false),
+        MoreChoice::Bookmarks => PaneCommand::Bookmarks.queue(focus, send, false),
         MoreChoice::NextConsole => {
             PaneCommand::SelectOrder(crate::pane_layout::Order::Later).queue(focus, send, false);
         }
@@ -1182,5 +1274,49 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("Cmd+Shift+K"));
+    }
+
+    #[test]
+    fn the_bookmarks_pill_goes_before_projects_and_never_comes_back_below_its_width() {
+        for width in [730, 900] {
+            let l = lay(width, 3, 4);
+            assert!(l.rect(Item::Bookmarks).is_none(), "no pill at {width}");
+            assert!(l.rect(Item::Projects).is_some(), "Projects stays at {width}");
+            assert!(l.rect(Item::Search).is_some(), "search stays at {width}");
+        }
+        let wide = lay(1280, 3, 4);
+        let pill = wide.rect(Item::Bookmarks).expect("a pill at 1280");
+        let projects = wide.rect(Item::Projects).unwrap();
+        assert!(pill.x >= projects.x + projects.w, "right of Projects");
+        assert_eq!(pill.y, projects.y);
+        // Once the bar is too narrow for it the pill stays gone: it never
+        // flickers back as the wordmark and the counter come and go.
+        let mut shown = true;
+        for width in (730..=3440).rev() {
+            let has = lay(width, 12, 24).rect(Item::Bookmarks).is_some();
+            assert!(shown || !has, "the pill came back at {width}");
+            shown = has;
+            no_overlap(&lay(width, 12, 24), width);
+        }
+        assert!(lay(3440, 12, 24).rect(Item::Bookmarks).is_some());
+    }
+
+    #[test]
+    fn bookmarks_has_its_overflow_entry_its_tooltip_and_its_click() {
+        let entries = more_entries(MoreAvailability {
+            new_terminal: true,
+            ..MoreAvailability::default()
+        });
+        let at = |choice| entries.iter().position(|entry| entry.0 == choice).unwrap();
+        assert!(at(MoreChoice::NewTerminal) < at(MoreChoice::Bookmarks));
+        assert!(entries[at(MoreChoice::Bookmarks)].1.ends_with("Ctrl+Shift+B"));
+        assert!(entries[at(MoreChoice::Bookmarks)].2);
+        // A plain terminal cannot open here (no registered mode): the entry follows.
+        assert!(!more_entries(MoreAvailability::default())[at(MoreChoice::Bookmarks)].2);
+        assert!(Item::Bookmarks.tooltip(false).to_str().unwrap().contains("Ctrl+Shift+B"));
+        assert!(Item::Bookmarks.tooltip(true).to_str().unwrap().contains("Cmd+Shift+B"));
+        let l = lay(1920, 3, 4);
+        let rect = l.rect(Item::Bookmarks).unwrap();
+        assert_eq!(l.hit(rect.x + rect.w / 2, rect.y + rect.h / 2), Some(Item::Bookmarks));
     }
 }

@@ -23,6 +23,8 @@ pub(super) enum Command {
     NewTerminal,
     /// Open the Projects launcher (Ctrl+Shift+P).
     Projects,
+    /// Open the Bookmarks panel (Ctrl+Shift+B).
+    Bookmarks,
     /// Open the Settings panel (Ctrl+Shift+S).
     Settings,
     /// Open the selected console's menu (Ctrl+Shift+M): Start or Retry, Stop,
@@ -72,6 +74,7 @@ impl Command {
             (_, 'n') => Self::New,
             (_, 't') => Self::NewTerminal,
             (_, 'p') => Self::Projects,
+            (_, 'b') => Self::Bookmarks,
             (_, 's') => Self::Settings,
             (_, 'm') => Self::PaneMenu,
             (_, 'r') => Self::Rename,
@@ -329,6 +332,32 @@ mod tests {
         ] {
             assert_eq!(
                 Command::from_shortcut(Key::from_char('t'), state, true, false),
+                None,
+                "{state:?} must reach the terminal"
+            );
+        }
+    }
+
+    /// Ctrl+Shift+B opens Bookmarks, and only with the whole chord.
+    #[test]
+    fn control_shift_b_is_bookmarks_and_needs_the_whole_chord() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        for key in ['b', 'B'] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char(key), chord, false, false),
+                Some(Command::Bookmarks)
+            );
+        }
+        for state in [
+            Shortcut::None,
+            Shortcut::Ctrl,
+            Shortcut::Shift,
+            Shortcut::Ctrl | Shortcut::Alt,
+            Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt,
+            Shortcut::Meta | Shortcut::Shift,
+        ] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('b'), state, true, false),
                 None,
                 "{state:?} must reach the terminal"
             );

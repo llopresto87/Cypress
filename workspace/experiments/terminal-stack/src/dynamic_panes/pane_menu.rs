@@ -47,6 +47,9 @@ pub(super) struct Snapshot {
     pub(super) resize: Option<Rc<ConsoleControlRequest>>,
     pub(super) live: Option<Rc<ConsoleControlRequest>>,
     pub(super) zoom_in_menu: bool,
+    /// "Bookmark this folder": `Some` only for a plain terminal (the entry is
+    /// left out for a project console); whether it can act now.
+    pub(super) bookmark: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,6 +61,8 @@ pub(super) enum Choice {
     RetryResize,
     ReturnLive,
     Rename,
+    /// Bookmark the plain terminal's current folder.
+    Bookmark,
     Zoom,
     Minimize,
     Close,
@@ -69,6 +74,7 @@ const CLEAR_LABEL: &str = "Clear history…";
 const RESIZE_LABEL: &str = "Retry terminal resize";
 const LIVE_LABEL: &str = "Return to live output";
 const RENAME_LABEL: &str = "Rename";
+const BOOKMARK_LABEL: &str = "Bookmark this folder";
 const ZOOM_LABEL: &str = "Zoom console";
 const MINIMIZE_LABEL: &str = "Minimize";
 const MINIMIZE_HINT: &str = "Ctrl+Shift+D";
@@ -86,6 +92,9 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
     entries.push((Choice::RetryResize, RESIZE_LABEL, snapshot.resize.is_some()));
     entries.push((Choice::ReturnLive, LIVE_LABEL, snapshot.live.is_some()));
     entries.push((Choice::Rename, RENAME_LABEL, true));
+    if let Some(enabled) = snapshot.bookmark {
+        entries.push((Choice::Bookmark, BOOKMARK_LABEL, enabled));
+    }
     if snapshot.zoom_in_menu {
         entries.push((Choice::Zoom, ZOOM_LABEL, true));
     }
@@ -174,6 +183,11 @@ pub(super) fn apply(
         }
         Choice::Review => focus.request_review(snapshot.console),
         Choice::Rename => PaneCommand::Rename.queue(focus, send, false),
+        Choice::Bookmark => {
+            if focus.observe_window() {
+                send.send(Action::BookmarkTerminal(snapshot.console));
+            }
+        }
         Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),
         Choice::Minimize => PaneCommand::Minimize.queue(focus, send, false),
         Choice::Close => PaneCommand::Close.queue(focus, send, false),
@@ -407,6 +421,7 @@ mod tests {
             resize: None,
             live: None,
             zoom_in_menu: false,
+            bookmark: None,
         }
     }
 
@@ -635,6 +650,19 @@ mod tests {
         narrow.zoom_in_menu = true;
         assert!(entries(&narrow).iter().any(|e| e.0 == Choice::Zoom));
         assert!(!entries(&snapshot(true, None)).iter().any(|e| e.0 == Choice::Zoom));
+    }
+
+    #[test]
+    fn bookmark_this_folder_is_offered_for_a_plain_terminal_only() {
+        assert!(!entries(&snapshot(true, None)).iter().any(|e| e.0 == Choice::Bookmark));
+        let mut plain = snapshot(true, None);
+        plain.bookmark = Some(true);
+        let all = entries(&plain);
+        let at = |choice| all.iter().position(|e| e.0 == choice).unwrap();
+        assert!(at(Choice::Rename) < at(Choice::Bookmark) && at(Choice::Bookmark) < at(Choice::Close));
+        assert!(all.iter().any(|e| e.0 == Choice::Bookmark && e.1 == "Bookmark this folder" && e.2));
+        plain.bookmark = Some(false);
+        assert!(entries(&plain).iter().any(|e| e.0 == Choice::Bookmark && !e.2));
     }
 
     #[test]

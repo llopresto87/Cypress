@@ -1,6 +1,7 @@
 //! Project registration and deliberate console launch form.
 
 mod arguments;
+mod bookmark_prefs;
 pub(super) mod harness;
 mod launch;
 #[cfg(feature = "plant-link-check")]
@@ -11,6 +12,10 @@ mod registry;
 #[cfg(unix)]
 mod startup;
 mod topology;
+pub(super) use bookmark_prefs::{
+    clean_name, default_name, remove as remove_bookmark, storable, upsert as upsert_bookmark,
+    BookmarkEdit, BookmarkRecord, Stored,
+};
 pub(super) use launch::{Cancellation, Job};
 pub(super) use preferences::{
     start_restore, AppearanceEdit, ForgetPermit, LauncherRecord, PreferenceEdit, PreferenceResult,

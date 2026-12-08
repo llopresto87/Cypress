@@ -28,6 +28,7 @@ mod markdown;
 #[path = "../../../src/markdown_tables.rs"]
 mod markdown_tables;
 mod pane_layout;
+mod process_cwd;
 #[cfg(feature = "plant-link-check")]
 mod project_paths;
 #[cfg(all(test, feature = "plant-link-check"))]
@@ -2571,21 +2572,45 @@ impl Session {
         Self::open_command_in(command, cwd, true, size)
     }
 
-    /// A plain terminal: the user's shell in the user's home folder, tied to no
-    /// project. It takes an admission lease like every other console, but it
-    /// never touches a registered folder and has no startup handshake to wait
-    /// for, so the shell starts directly.
+    /// A plain terminal: the user's shell in `start` (the home folder unless a
+    /// bookmark names another), tied to no project. It takes an admission lease
+    /// like every other console, but it never touches a registered folder and
+    /// has no startup handshake to wait for, so the shell starts directly. A
+    /// start folder that is not a directory is refused, never replaced by home.
     fn open_plain_terminal(
         shell: &std::path::Path,
-        home: &std::path::Path,
+        start: &std::path::Path,
         size: TerminalSize,
         admission: terminal_admission::Lease,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        if !start.is_dir() {
+            return Err(format!("{} is not a folder that exists", start.display()).into());
+        }
         let mut command = CommandBuilder::new(shell);
         // Test hooks of the read-only plant fixtures never belong in a user shell.
         command.env_remove("CYPRESS_READONLY_PLANT_CASA");
         command.env_remove("CYPRESS_READONLY_PLANT_QUICK");
-        Self::open_command_with_admission(command, home, false, size, Some(admission))
+        Self::open_command_with_admission(command, start, false, size, Some(admission))
+    }
+
+    /// The folder the shell of this session runs in now, asked of the operating
+    /// system on this call only. `Gone` once the shell has ended.
+    fn shell_working_directory(&self) -> Result<std::path::PathBuf, process_cwd::Unavailable> {
+        #[cfg(unix)]
+        let pid = self
+            .child
+            .as_ref()
+            .and_then(|child| child.pid.lock().ok().and_then(|pid| *pid))
+            .map(|pid| pid.as_raw_nonzero().get() as u32);
+        #[cfg(windows)]
+        let pid = self
+            .child
+            .as_ref()
+            .and_then(|child| child.pid.lock().ok().and_then(|pid| *pid));
+        match pid {
+            Some(pid) => process_cwd::of(pid),
+            None => Err(process_cwd::Unavailable::Gone),
+        }
     }
 
     #[cfg(unix)]

@@ -22,20 +22,20 @@ use std::path::{Path, PathBuf};
 /// The panel's size at 1x, from mockup 05.
 pub(super) const PANEL_W: i32 = 700;
 pub(super) const PANEL_H: i32 = 765;
-const MARGIN: i32 = 12;
-const PAD: i32 = 20;
-const SEARCH_Y: i32 = 72;
-const SEARCH_H: i32 = 40;
-const PLACEMENT_Y: i32 = 124;
-const SEGMENT_H: i32 = 32;
-const LIST_TOP: i32 = 172;
-const ROW_H: i32 = 84;
-const GROUP_H: i32 = 28;
-const FOOTER_AREA: i32 = 92;
-const BANNER_H: i32 = 34;
+pub(super) const MARGIN: i32 = 12;
+pub(super) const PAD: i32 = 20;
+pub(super) const SEARCH_Y: i32 = 72;
+pub(super) const SEARCH_H: i32 = 40;
+pub(super) const PLACEMENT_Y: i32 = 124;
+pub(super) const SEGMENT_H: i32 = 32;
+pub(super) const LIST_TOP: i32 = 172;
+pub(super) const ROW_H: i32 = 84;
+pub(super) const GROUP_H: i32 = 28;
+pub(super) const FOOTER_AREA: i32 = 92;
+pub(super) const BANNER_H: i32 = 34;
 /// What an empty list (its message) takes, and the shortest panel.
-const EMPTY_LIST_H: i32 = 96;
-const MIN_PANEL_H: i32 = 340;
+pub(super) const EMPTY_LIST_H: i32 = 96;
+pub(super) const MIN_PANEL_H: i32 = 340;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Placement {
@@ -47,7 +47,7 @@ pub(super) enum Placement {
 impl Placement {
     pub(super) const ALL: [Placement; 3] = [Self::Automatic, Self::Right, Self::Below];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Automatic => "Automatic",
             Self::Right => "Split right",
@@ -55,7 +55,7 @@ impl Placement {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub(super) fn icon(self) -> Icon {
         match self {
             Self::Automatic => Icon::SplitRight,
             Self::Right => Icon::Split,
@@ -63,7 +63,7 @@ impl Placement {
         }
     }
 
-    fn width(self) -> i32 {
+    pub(super) fn width(self) -> i32 {
         match self {
             Self::Automatic => 128,
             Self::Right => 124,
@@ -268,13 +268,13 @@ pub(super) fn visible(rows: &[Row], query: &str) -> Vec<usize> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+pub(super) enum Item {
     Header(&'static str),
     Row(usize),
 }
 
 impl Item {
-    fn height(self) -> i32 {
+    pub(super) fn height(self) -> i32 {
         match self {
             Self::Header(_) => GROUP_H,
             Self::Row(_) => ROW_H,
@@ -299,12 +299,12 @@ fn items(rows: &[Row], shown: &[usize]) -> Vec<Item> {
     out
 }
 
-fn content_height(items: &[Item]) -> i32 {
+pub(super) fn content_height(items: &[Item]) -> i32 {
     items.iter().map(|item| item.height()).sum()
 }
 
 /// Move the selection by `delta` rows within the shown list, staying inside it.
-fn step_selection(selected: usize, delta: i32, shown: usize) -> usize {
+pub(super) fn step_selection(selected: usize, delta: i32, shown: usize) -> usize {
     if shown == 0 {
         return 0;
     }
@@ -313,7 +313,7 @@ fn step_selection(selected: usize, delta: i32, shown: usize) -> usize {
 
 /// The scroll offset that brings the item spanning `top..top + height` into a
 /// viewport of `viewport` pixels, changing it as little as possible.
-fn scroll_to_show(scroll: i32, top: i32, height: i32, viewport: i32) -> i32 {
+pub(super) fn scroll_to_show(scroll: i32, top: i32, height: i32, viewport: i32) -> i32 {
     if top < scroll {
         top
     } else if top + height > scroll + viewport {
@@ -323,7 +323,7 @@ fn scroll_to_show(scroll: i32, top: i32, height: i32, viewport: i32) -> i32 {
     }
 }
 
-fn clamp_scroll(scroll: i32, content: i32, viewport: i32) -> i32 {
+pub(super) fn clamp_scroll(scroll: i32, content: i32, viewport: i32) -> i32 {
     scroll.clamp(0, (content - viewport).max(0))
 }
 
@@ -430,32 +430,32 @@ pub(super) fn infeasible_split(placement: Placement) -> String {
 // --- Geometry --------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct R {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+pub(super) struct R {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) w: i32,
+    pub(super) h: i32,
 }
 
 impl R {
-    fn contains(self, x: i32, y: i32) -> bool {
+    pub(super) fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Frame_ {
-    close: R,
-    search: R,
-    segments: [R; 3],
-    list: R,
-    banner: Option<R>,
-    footer: R,
-    caption: R,
+pub(super) struct Frame_ {
+    pub(super) close: R,
+    pub(super) search: R,
+    pub(super) segments: [R; 3],
+    pub(super) list: R,
+    pub(super) banner: Option<R>,
+    pub(super) footer: R,
+    pub(super) caption: R,
 }
 
 /// Panel-local geometry for a panel of `w` by `h`.
-fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
+pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
     let mut x = 116;
     let segments = Placement::ALL.map(|placement| {
         let rect = R {
@@ -512,18 +512,18 @@ fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RowFrame {
-    tile: R,
-    text_x: i32,
-    harness: R,
-    open: R,
-    pin: R,
-    more: R,
+pub(super) struct RowFrame {
+    pub(super) tile: R,
+    pub(super) text_x: i32,
+    pub(super) harness: R,
+    pub(super) open: R,
+    pub(super) pin: R,
+    pub(super) more: R,
 }
 
 /// The controls of the row whose top edge is at `top` (panel-local), in a list
 /// `w` wide. Controls sit at the right edge; the text takes the rest.
-fn row_frame(w: i32, top: i32) -> RowFrame {
+pub(super) fn row_frame(w: i32, top: i32) -> RowFrame {
     let right = w - 16 - 12;
     let more = R {
         x: right - 28,
@@ -697,11 +697,11 @@ impl State {
 
 // --- View ------------------------------------------------------------------
 
-fn colour(rgb: theme::Rgb) -> Color {
+pub(super) fn colour(rgb: theme::Rgb) -> Color {
     theme::color(rgb)
 }
 
-fn measure(text: &str, size: i32, bold: bool) -> i32 {
+pub(super) fn measure(text: &str, size: i32, bold: bool) -> i32 {
     draw::set_font(
         if bold {
             theme::fonts::chrome_bold_font()
@@ -714,7 +714,7 @@ fn measure(text: &str, size: i32, bold: bool) -> i32 {
 }
 
 /// Shorten `text` at its end so it fits `room` pixels.
-fn ellipsise_end(text: &str, size: i32, bold: bool, room: i32) -> String {
+pub(super) fn ellipsise_end(text: &str, size: i32, bold: bool, room: i32) -> String {
     if measure(text, size, bold) <= room {
         return text.to_owned();
     }
@@ -728,7 +728,7 @@ fn ellipsise_end(text: &str, size: i32, bold: bool, room: i32) -> String {
     "…".to_owned()
 }
 
-fn text(
+pub(super) fn text(
     label: &str,
     rect: R,
     ox: i32,
@@ -752,7 +752,7 @@ fn text(
 
 /// The search field's text area, panel-local: where the real input and its
 /// placeholder sit. The canvas leaves it alone.
-fn search_field(frame: &Frame_) -> R {
+pub(super) fn search_field(frame: &Frame_) -> R {
     R {
         x: frame.search.x + 36,
         y: frame.search.y + 6,
@@ -763,7 +763,7 @@ fn search_field(frame: &Frame_) -> R {
 
 /// Run `paint` once for each of the four bands of `outer` that surround `hole`,
 /// each clipped to its band, so nothing is painted inside `hole`.
-fn paint_around(ox: i32, oy: i32, outer: R, hole: R, paint: &dyn Fn()) {
+pub(super) fn paint_around(ox: i32, oy: i32, outer: R, hole: R, paint: &dyn Fn()) {
     let bands = [
         R {
             x: outer.x,
@@ -799,7 +799,7 @@ fn paint_around(ox: i32, oy: i32, outer: R, hole: R, paint: &dyn Fn()) {
     }
 }
 
-fn fill_round(rect: R, ox: i32, oy: i32, radius: i32, fill: theme::Rgb, line: Option<theme::Rgb>) {
+pub(super) fn fill_round(rect: R, ox: i32, oy: i32, radius: i32, fill: theme::Rgb, line: Option<theme::Rgb>) {
     draw::set_draw_color(colour(fill));
     draw::draw_rounded_rectf(ox + rect.x, oy + rect.y, rect.w, rect.h, radius);
     if let Some(line) = line {
@@ -1726,6 +1726,13 @@ impl Launcher {
                             && (key == Key::from_char('p') || key == Key::from_char('P')) =>
                         {
                             shared.emit(Event::Dismiss);
+                            true
+                        }
+                        // The Bookmarks panel replaces this one.
+                        _ if ctrl_shift
+                            && (key == Key::from_char('b') || key == Key::from_char('B')) =>
+                        {
+                            shared.send.send(Action::OpenBookmarks);
                             true
                         }
                         _ => false,
