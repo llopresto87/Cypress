@@ -85,6 +85,52 @@ pub(crate) fn hover(widget: &mut impl WidgetExt, event: Event) {
     }
 }
 
+/// Gives a stock `Choice` the outlined dropdown look: its current value in a
+/// rounded outline and a chevron. Call `hover` from its event handler.
+pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
+    choice.set_frame(FrameType::NoBox);
+    choice.set_down_frame(FrameType::NoBox);
+    choice.super_draw(false);
+    choice.draw(|choice| {
+        let t = tokens();
+        let (x, y, w, h) = (choice.x(), choice.y(), choice.w(), choice.h());
+        let hovered = app::belowmouse::<fltk::widget::Widget>()
+            .is_some_and(|below| below.as_widget_ptr() == choice.as_widget_ptr());
+        let look = if !choice.active_r() {
+            Look::Disabled
+        } else if hovered {
+            Look::Hover
+        } else {
+            Look::Normal
+        };
+        let paint = colours(&t, look);
+        draw::push_clip(x, y, w, h);
+        draw::set_draw_color(color(t.sidebar));
+        draw::draw_rectf(x, y, w, h);
+        draw::set_draw_color(color(paint.fill));
+        draw::draw_rounded_rectf(x, y, w, h, RADIUS);
+        draw::set_draw_color(color(paint.line));
+        draw::draw_rounded_rect(x, y, w, h, RADIUS);
+        if look != Look::Disabled && choice.has_focus() {
+            draw::set_draw_color(color(t.accent_bright));
+            draw::draw_rounded_rect(x, y, w, h, RADIUS);
+            draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, RADIUS - 1);
+        }
+        draw::set_font(choice.text_font(), choice.text_size());
+        draw::set_draw_color(color(paint.ink));
+        draw::draw_text2(
+            &choice.choice().unwrap_or_default(),
+            x + 10,
+            y,
+            w - 34,
+            h,
+            Align::Left | Align::Clip,
+        );
+        icons::draw_in(Icon::ChevronDown, x + w - 26, y, 22, h, 14, t.muted);
+        draw::pop_clip();
+    });
+}
+
 fn paint(button: &Button, face: Face) {
     let t = tokens();
     let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());

@@ -782,6 +782,7 @@ impl Inspector {
         search_scope_choice.set_text_font(theme::UI_FONT);
         search_scope_choice.set_text_size(12);
         search_scope_choice.set_selection_color(theme::Role::Accent.color());
+        theme::outlined::style_choice(&mut search_scope_choice);
         search_scope_choice.add_choice(&SearchScope::OPTIONS.map(SearchScope::label).join("|"));
         search_scope_choice.set_value(0);
         search_scope_choice.set_tooltip("Choose which project Markdown to search");
@@ -798,7 +799,8 @@ impl Inspector {
         });
         let scope_focus = watch_focus.clone();
         let scope_keys = send.clone();
-        search_scope_choice.handle(move |_, event| {
+        search_scope_choice.handle(move |choice, event| {
+            theme::outlined::hover(choice, event);
             if matches!(
                 event,
                 NativeEvent::Focus | NativeEvent::Unfocus | NativeEvent::Hide
