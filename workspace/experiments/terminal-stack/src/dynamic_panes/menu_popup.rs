@@ -8,7 +8,7 @@
 //! of at least the trigger's, a separator under an entry, an icon on the left,
 //! and a left edge pulled in so the menu stays inside the window.
 use fltk::{
-    draw,
+    app, draw,
     menu::{MenuFlag, MenuItem},
     prelude::*,
 };
@@ -118,6 +118,37 @@ pub(super) fn popup(
     min_width: i32,
     window_right: Option<i32>,
 ) -> Option<usize> {
+    popup_shifted(entries, x, y, min_width, window_right, (0, 0))
+}
+
+/// `popup` for a menu opened right after another one closed. FLTK reads a
+/// popup's position relative to the window of the last event, which is then the
+/// first menu's window, so the position is moved back by that window's origin
+/// and forward by the application window's.
+pub(super) fn popup_again(
+    entries: &[Entry],
+    x: i32,
+    y: i32,
+    min_width: i32,
+    window_right: Option<i32>,
+) -> Option<usize> {
+    let shift = app::first_window().map_or((0, 0), |window| {
+        (
+            window.x_root() - (app::event_x_root() - app::event_x()),
+            window.y_root() - (app::event_y_root() - app::event_y()),
+        )
+    });
+    popup_shifted(entries, x, y, min_width, window_right, shift)
+}
+
+fn popup_shifted(
+    entries: &[Entry],
+    x: i32,
+    y: i32,
+    min_width: i32,
+    window_right: Option<i32>,
+    (shift_x, shift_y): (i32, i32),
+) -> Option<usize> {
     if entries.is_empty() {
         return None;
     }
@@ -149,7 +180,7 @@ pub(super) fn popup(
         }
     }
     let x = clamp_left(x, width, window_right);
-    let picked = menu.popup(x, y)?;
+    let picked = menu.popup(x + shift_x, y + shift_y)?;
     // SAFETY: both pointers come from the live item array just built.
     let picked = unsafe { picked.as_ptr() };
     (0..entries.len()).find(|index| {

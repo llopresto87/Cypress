@@ -1696,6 +1696,7 @@ fn new_pane(
         pressed: header_pressed,
         ink: header_ink,
         grab: Rc::default(),
+        rename: Rc::default(),
     };
     // Link affordance (see terminal_links.rs): the draw closure styles the
     // references the click path would open; the pointer owns the hover state.
@@ -2341,6 +2342,7 @@ fn stopped_pane(
         pressed: header_pressed,
         ink: header_ink,
         grab: Rc::default(),
+        rename: Rc::default(),
     };
     // The "Start console" action drawn under the status text, so a stopped pane
     // offers its way back without opening the "more" menu.

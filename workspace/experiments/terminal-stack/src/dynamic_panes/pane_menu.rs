@@ -21,6 +21,8 @@ pub(super) struct HeaderPointer {
     /// A press on the empty bar is held: its moves and release belong to the
     /// pane drag until the button comes up.
     pub(super) grab: Rc<Cell<bool>>,
+    /// The held press began on the title text: without a drag it renames.
+    pub(super) rename: Rc<Cell<bool>>,
 }
 
 /// A request to show the "more" menu for one console.
@@ -245,19 +247,14 @@ pub(super) fn header_event_at(
         }
     };
     match event {
-        // A click on the title text starts renaming: it selects the pane as any
-        // header click does, then asks for the editor through the same gates as
-        // the other pane commands.
-        Event::Push if left_button && spot == pane_header::Spot::Title => {
-            if !focus_pane(frame, id, focus, true) {
-                return Some(false);
-            }
-            PaneCommand::Rename.queue(focus, pane_actions, false);
-            Some(true)
-        }
-        // A press on the empty bar may become a drag that carries the pane. It
-        // selects the pane and never reaches the terminal.
-        Event::Push if left_button && spot == pane_header::Spot::Handle => {
+        // A press on the title or the empty bar selects the pane and may become
+        // a drag that carries it. It never reaches the terminal. A press on the
+        // title that ends without a drag is a click: it starts renaming, through
+        // the same gates as the other pane commands.
+        Event::Push
+            if left_button
+                && matches!(spot, pane_header::Spot::Title | pane_header::Spot::Handle) =>
+        {
             if !(focus.observe_window()
                 && focus.launch.get().is_none()
                 && !focus.confirming_dialog.get()
@@ -268,6 +265,7 @@ pub(super) fn header_event_at(
             }
             focus.pane_drag.press(id, window_at);
             pointer.grab.set(true);
+            pointer.rename.set(spot == pane_header::Spot::Title);
             Some(true)
         }
         Event::Drag if pointer.grab.get() => {
@@ -278,8 +276,15 @@ pub(super) fn header_event_at(
         }
         Event::Released if pointer.grab.get() => {
             pointer.grab.set(false);
-            if let pane_drag::Release::Move(console, target) = focus.pane_drag.release() {
-                PaneCommand::MoveTo(console, target).queue(focus, pane_actions, false);
+            let rename = pointer.rename.replace(false);
+            match focus.pane_drag.release() {
+                pane_drag::Release::Move(console, target) => {
+                    PaneCommand::MoveTo(console, target).queue(focus, pane_actions, false);
+                }
+                pane_drag::Release::Click if rename => {
+                    PaneCommand::Rename.queue(focus, pane_actions, false);
+                }
+                _ => {}
             }
             Some(true)
         }
@@ -537,6 +542,7 @@ mod tests {
             pressed: Rc::new(Cell::new(None)),
             ink: Rc::new(Cell::new(0)),
             grab: Rc::default(),
+            rename: Rc::default(),
         };
         let (send, receive) = app::channel::<Action>();
         field.take_focus().expect("the field takes focus");

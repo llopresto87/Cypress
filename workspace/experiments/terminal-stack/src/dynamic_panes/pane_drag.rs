@@ -145,6 +145,25 @@ fn guides(rect: Rect) -> [Rect; 4] {
     ]
 }
 
+/// The `rect` part of an RGB image `size` big, or `None` when it does not fit.
+fn crop(pixels: &[u8], (width, height): (i32, i32), rect: Rect) -> Option<Vec<u8>> {
+    let inside = rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0;
+    if !inside
+        || rect.x + rect.w > width
+        || rect.y + rect.h > height
+        || pixels.len() != (width * height * 3) as usize
+    {
+        return None;
+    }
+    let row = (rect.w * 3) as usize;
+    let mut out = Vec::with_capacity(row * rect.h as usize);
+    for y in rect.y..rect.y + rect.h {
+        let at = ((y * width + rect.x) * 3) as usize;
+        out.extend_from_slice(&pixels[at..at + row]);
+    }
+    Some(out)
+}
+
 // ---- pixels ---------------------------------------------------------------
 
 /// Blends `colour` over `rect` of an RGB image `width` pixels wide, `alpha` of
@@ -334,15 +353,16 @@ impl PaneDrag {
             self.cancel();
             return false;
         };
-        let Ok(image) = draw::capture_window_part(window, work.x, work.y, work.w, work.h) else {
+        // The whole window is read and cropped here: the toolkit's partial
+        // capture copies a window's worth of bytes out of a part-sized buffer.
+        let Ok(image) = draw::capture_window(window) else {
             self.cancel();
             return false;
         };
-        let mut base = image.to_rgb_data();
-        if base.len() != (work.w * work.h * 3) as usize {
+        let Some(mut base) = crop(&image.to_rgb_data(), (image.w(), image.h()), work) else {
             self.cancel();
             return false;
-        }
+        };
         let t = tokens();
         let local = Rect { x: source.x - work.x, y: source.y - work.y, ..source };
         blend(&mut base, work.w, local, t.window, 140);
@@ -571,6 +591,50 @@ mod tests {
         );
         assert_eq!(Landing::Pane(ids[1], Zone::Center).target(), MoveTarget::Swap(ids[1]));
         assert_eq!(Landing::Workspace(Edge::Left).target(), MoveTarget::Workspace(Edge::Left));
+    }
+
+    #[test]
+    fn a_press_that_never_moves_far_is_a_click_and_one_that_does_asks_to_begin() {
+        let id = make_ids(1)[0];
+        let drag = PaneDrag::default();
+        assert_eq!(drag.motion((5, 5)), Motion::Ignored, "no press, nothing to move");
+        drag.press(id, (100, 100));
+        assert!(!drag.engaged());
+        assert_eq!(drag.motion((103, 104)), Motion::Ignored, "5 px is not past the threshold");
+        assert!(!drag.engaged());
+        assert_eq!(drag.release(), Release::Click);
+        drag.press(id, (100, 100));
+        assert_eq!(drag.motion((100, 90)), Motion::Begin(id));
+        assert!(drag.engaged(), "the keyboard and the pane commands stand still");
+        assert_eq!(drag.motion((100, 80)), Motion::Ignored, "asked once");
+        assert_eq!(drag.release(), Release::Cancelled, "released before the overlay existed");
+        assert!(!drag.engaged());
+        assert_eq!(drag.release(), Release::Click, "nothing is left held");
+    }
+
+    #[test]
+    fn cancelling_ends_a_requested_drag_and_forgets_the_press() {
+        let id = make_ids(1)[0];
+        let drag = PaneDrag::default();
+        drag.press(id, (0, 0));
+        assert_eq!(drag.motion((40, 0)), Motion::Begin(id));
+        drag.cancel();
+        assert!(!drag.engaged());
+        assert_eq!(drag.motion((80, 0)), Motion::Ignored);
+        assert_eq!(drag.release(), Release::Click);
+    }
+
+    #[test]
+    fn cropping_keeps_the_rows_of_the_rectangle_and_refuses_one_that_does_not_fit() {
+        let pixels: Vec<u8> = (0..4 * 3 * 3).map(|n| n as u8).collect();
+        let rect = Rect { x: 1, y: 1, w: 2, h: 2 };
+        assert_eq!(
+            crop(&pixels, (4, 3), rect),
+            Some(vec![15, 16, 17, 18, 19, 20, 27, 28, 29, 30, 31, 32])
+        );
+        assert_eq!(crop(&pixels, (4, 3), Rect { x: 3, ..rect }), None);
+        assert_eq!(crop(&pixels, (4, 3), Rect { x: -1, ..rect }), None);
+        assert_eq!(crop(&pixels[..10], (4, 3), rect), None);
     }
 
     #[test]

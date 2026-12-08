@@ -115,7 +115,7 @@ pub(super) fn choose(
         let more = format!("More… ({left_out} not listed, use the layout bar)");
         list.push(menu_popup::Entry::owned(more, false));
     }
-    let picked = menu_popup::popup(&list, x, y, LIST_WIDTH, right)?;
+    let picked = menu_popup::popup_again(&list, x, y, LIST_WIDTH, right)?;
     let (other, _) = shown.get(picked)?;
     command(console, item.choice, Some(*other))
 }
