@@ -2,8 +2,8 @@
 
 Wayland takes a window's taskbar icon from the desktop entry whose name is the
 window's application id, `cypress-workspace` (`src/app_icon.rs`, `APP_ID`).
-To install for one user, copy `cypress-workspace.svg` to
-`~/.local/share/icons/hicolor/scalable/apps/` and `cypress-workspace.desktop`
+To install for one user, copy `docs/assets/logo/cypress.svg` (the project logo) to
+`~/.local/share/icons/hicolor/scalable/apps/cypress-workspace.svg` and `cypress-workspace.desktop`
 to `~/.local/share/applications/`, with `Exec=` set to the binary's full path.
 X11 and Windows take the icon from the window itself. The SVG is generated from
 the same geometry as the in-program mark: `cargo test write_the_svg -- --ignored`.

@@ -1,7 +1,7 @@
 //! The application icon: the "A" tree mark of the top bar (the reference's
 //! path `M1 25 L14 0 L27 25`, `M6 18 H22`, `M14 0 V28` in a 28-unit box) on a
 //! dark rounded square. One geometry feeds the window icon (X11, Windows) and
-//! the SVG shipped for the Linux desktop entry, where Wayland takes the taskbar
+//! the project logo `docs/assets/logo/cypress.svg`, which is also the Linux desktop icon, where Wayland takes the taskbar
 //! icon from the desktop file named by the window's application id.
 
 /// The application id: the desktop entry is `<APP_ID>.desktop`, the icon `<APP_ID>`.
@@ -171,7 +171,7 @@ mod tests {
     #[test]
     #[ignore]
     fn write_the_svg() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/linux/cypress-workspace.svg");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/assets/logo/cypress.svg");
         std::fs::write(path, svg()).unwrap();
     }
 
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_shipped_svg_is_this_geometry() {
-        let shipped = include_str!("../../../packaging/linux/cypress-workspace.svg");
+        let shipped = include_str!("../../../../docs/assets/logo/cypress.svg");
         assert_eq!(shipped, svg());
     }
 }

@@ -1,205 +1,93 @@
 # CYPRESS Workspace
 
-The optional native application, `cypress-workspace`, is an experimental,
-OS-agnostic build: one window of real terminals, each tied to a project folder or
-to none, with the project's documents in a sidebar and a document inspector beside
-them. The pinned, sandboxed build and package flow is checked on Apple Silicon
-macOS; other hosts build with their system toolchain through the same `dev.sh`
-entry point (Linux checked), and the Windows binary is cross-built in a
-container. Platform parity gaps are listed in
-[DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
+<img src="../docs/assets/logo/cypress.svg" alt="The CYPRESS logo: a light green A-shaped tree mark on a dark rounded square." width="96" height="96">
 
-## Run it (no installation)
+A native desktop window of real terminals that knows which project each one belongs to. Run your coding agent or a plain shell in as many panes as you like, and read the project's own specifications, decisions and runbooks in a sidebar and a document inspector beside them, without leaving the window.
 
-After `git clone`, run the committed binary for your machine:
+![The CYPRESS Workspace in the Dark theme: a sidebar listing a project's specifications, a project console and a plain terminal side by side, and the document inspector showing a rendered specification with its table.](../docs/assets/workspace/hero-dark.png)
+
+> **Status: alpha (`0.1.0-alpha.1`).** Most of the verification recorded so far is on Linux and Apple Silicon macOS. Windows has been exercised only in part, and what is still owed is listed in the [implementation record](../docs/plans/workspace-implementation.md). The binaries are not signed or notarized.
+
+It is optional. [CYPRESS](../README.md) works from your agent's own terminal with no window of this kind; the Workspace adds one place to see every session and the plant's documents at once.
+
+## Run it
+
+The repository carries a built binary for each platform, so there is nothing to install. After `git clone`:
 
 ```sh
 workspace/cypress-workspace            # Linux and macOS
-workspace\cypress-workspace.cmd        # Windows
+workspace\cypress-workspace.cmd        # Windows (or double-click bin\windows-x86_64\cypress-workspace.exe)
 ```
 
-The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded
-SHA-256, and runs it; it says so when a platform's binary is missing. Committed
-today: Linux x86_64 and aarch64 (Raspberry Pi 4 class), macOS Apple Silicon and
-Intel, and Windows x86_64. The Linux binaries need Debian 12 or Ubuntu 24.04 or
-newer with the desktop's own pango, cairo, wayland-client, xkbcommon and X11
-libraries; they use Wayland first and fall back to X11, and they draw on the CPU
-(there is no GPU path). They also link libXinerama, libXcursor and libXfixes,
-which a minimal Wayland desktop may lack, so copies sit under
-`bin/linux-<cpu>/lib` and the launcher uses them only when the host cannot
-resolve a library. The Windows binary is a MinGW-w64 build that links only
-Windows system DLLs and is a GUI-subsystem program, so it opens no console
-window: double-click `bin\windows-x86_64\cypress-workspace.exe` (the `.cmd`
-with no arguments starts it detached, after a brief console flash).
+The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded SHA-256 and starts it. It says so when your platform's binary is missing.
 
-The binaries are not refreshed by hand. CI rebuilds them from `main` and commits
-them in one bot commit per refresh, and `workspace/bin/BUILT-FROM.txt` records the
-source commit, the workflow run and the SHA-256 of each; a binary is older than
-the source whenever the source has changed since that commit (see
-[Committed binaries](DEVELOPMENT.md#committed-binaries)). They are unsigned and
-not notarized, and the SHA-256 beside each detects corruption, not a hostile
-commit. Windows and macOS interactive use has been exercised only in part (the
-checks still owed are listed in the implementation record). Build from source
-with the contributor path below.
+First success, about a minute:
 
-### Third-party notices
+1. The window opens with no consoles. Press **Ctrl+Shift+T** (or the terminal button on the top bar). A terminal opens in your home folder, running bash (PowerShell on Windows).
+2. Type a command. The pane header shows a status dot, a title you can rename with **F2**, and buttons to split, minimize, zoom and close.
+3. Press **Ctrl+Shift+P**, choose **Open project directory...** and pick a folder, then press **Open** on its row. A project console starts in that folder. If the folder holds a CYPRESS install, the sidebar lists its specifications, decisions and runbooks, and a printed `ADR-0024` or a file path in the terminal opens in the inspector when you click it.
 
-Each `workspace/bin/<os>-<cpu>/` directory has a `NOTICES.md` beside its binary.
-It lists the Rust crates and bundled native code (FLTK, zlib, libpng, libjpeg,
-the language runtimes) that binary statically links, with the license texts
-found for them, and names the system libraries it only loads, which are not
-redistributed here. These files are an inventory generated from the locked
-dependency graph; they are not legal advice, and whether redistribution is
-cleared is the owner's decision and has not been established. Regenerate them
-with `python3 -I workspace/scripts/notices.py` whenever a binary is replaced.
+If the window does not open on Linux, check [What it needs](#what-it-needs).
 
-## Build from source
+## What you can do with it
 
-From the repository root, use `workspace/scripts/dev.sh` with the local
-toolchain and CMake paths described in [DEVELOPMENT.md](DEVELOPMENT.md).
-Choose the `run` action with no application arguments to open the registered
-workspace (native accessibility is attached on macOS only). Saved consoles return
-as stopped panes and require an explicit start. Settings (the top bar, or
-Ctrl+Shift+S) holds the interface theme (Dark, Light, High contrast), the
-terminal palette and every colour, terminal text size and scrollback. See the
-[native workspace guide](experiments/terminal-stack/README.md) for the interface,
-the keyboard shortcuts, the files and settings the workspace saves, registration,
-console use and trial modes.
+| You want to | How |
+|---|---|
+| Keep several agent sessions in view | Any number of panes; split right or below (**Ctrl+Shift+V** / **H**), drag a pane header to dock it beside another, or open the Arrange bar (**Ctrl+Shift+F6**). Sessions keep running when a pane is minimized to the dock in the status bar (**Ctrl+Shift+D**). |
+| Read a spec while the agent cites it | Click a printed identifier such as `SPEC-0012`, or the path of a project file, in a project console. It opens rendered in the document inspector, with a Source view, an outline, tables and find. **Shift+click** opens it without sending the click to the program. |
+| Return to a folder later | **Bookmarks** (**Ctrl+Shift+B**) lists folders you opened a plain terminal in, with a pin and rename. |
+| Work in several projects | Every project console has its own folder and harness (Claude Code, OpenCode or a shell). The inspector follows the selected console, so each project keeps its own last document. |
+| Change the look | **Settings** (**Ctrl+Shift+S**): Dark, Light or High contrast, a separate terminal palette, any colour you type, text size 12 to 20 points, scrollback from off to 2,000 lines. The sun button on the top bar cycles the theme. |
 
-## Iced interface fixture
+![The Projects panel open over the workspace, listing three recent projects with a shell selector and an Open button each.](../docs/assets/workspace/projects-dark.png)
 
-Select `--component fixture` in the development helper to launch this separate
-interface fixture. The rest of this page describes its simulated behavior.
+The same layout in the other two themes:
 
-This is an experimental native UI fixture for the interface-definition gate.
-By default it uses simulated projects, records and consoles. An explicitly
-selected plant can also be inspected through the limited read-only source
-preview described below. It does not launch shells, emulate terminals or
-persist state. It is not a usable release of CYPRESS Workspace.
+![The workspace in the Light theme.](../docs/assets/workspace/light.png)
+![The workspace in the High contrast theme.](../docs/assets/workspace/high-contrast.png)
 
-The fixture uses Iced 0.13.1 with the `tiny-skia` feature for the purpose of
-exercising the interface. This is not a production toolkit or terminal-engine
-selection. On a machine with a suitable Rust toolchain, run `cargo run --locked`
-from this directory after dependencies have been acquired. The local build
-artifacts under `.build/` are not distributed or tracked.
+![Four panes arranged in a grid with the sidebar collapsed: two project consoles and two plain terminals.](../docs/assets/workspace/panes-dark.png)
 
-Click a pane to change the simulated project context; use the inspector to
-open a representative document. Pane headers can be dragged, boundaries
-resized, and the footer offers splits. The register and search controls are
-simulations. Keyboard navigation, small-window behavior, accessible roles,
-real documents and actual terminal interaction have not been verified.
+The screenshots show a synthetic demo project, captured from a build of the current source on a private display. [The guide](experiments/terminal-stack/README.md) has the full interface, every shortcut and every setting.
 
-Fixture shortcuts: Control-Shift-F opens search, Control-Shift-B toggles the
-inspector, Control-Shift-V/H splits, and Control-Shift-arrow selects an adjacent
-pane. These bindings have not yet been verified through a graphical session.
+## What it needs
 
-For off-screen review, set `CYPRESS_FIXTURE_RENDER_DIR` to an existing writable
-directory and run `cargo test --locked`; the render test writes PNGs there.
-This exercises Iced's software drawing path without verifying a native window.
+| Platform | Binary | Notes |
+|---|---|---|
+| Linux x86_64, aarch64 | `bin/linux-<cpu>/` | Debian 12 or Ubuntu 24.04 or newer, with the desktop's pango, cairo, wayland-client and xkbcommon libraries. Wayland first, X11 as the fallback (`FLTK_BACKEND=x11` forces X11). The three X11 libraries a minimal Wayland desktop may lack (Xinerama, Xcursor, Xfixes) are bundled under `bin/linux-<cpu>/lib` and used only when the host cannot resolve them. Checked on a Raspberry Pi 4. |
+| macOS Apple Silicon, Intel | `bin/macos-<cpu>/` | The pinned build and package flow is checked on Apple Silicon. |
+| Windows x86_64 | `bin/windows-x86_64/` | A GUI-subsystem program that opens no console window; links only Windows system DLLs. |
 
-The new-console and registration surfaces provide simulated success and failure
-states. Their project names, executable choices, records and search results are
-fixtures; they do not inspect or launch anything. Off-screen review does not
-establish native accessibility or keyboard focus behavior.
+It draws on the CPU through Cairo and Pango, so it needs no GPU. The application's own source contains no networking code.
 
-Escape dismisses an open fixture dialog. Workspace shortcuts and pane actions
-are suppressed while a dialog is open, but native focus trapping is not yet
-verified. At narrow widths the document reader temporarily occupies the work
-area; closing it returns to the simulated console layout.
+Settings, bookmarks and the window layout are saved in one small `workspace.json` in `~/.cypress-workspace` (`%LOCALAPPDATA%\cypress-workspace` on Windows). On Unix the application refuses that folder unless only you can use it. Terminal contents are never saved, only the scrollback limit. Saved consoles come back as stopped panes and start only when you choose **Start console**.
 
-Each simulated console offers a fixture ADR reference. Selecting it, or using
-Control-Shift-O for the selected console, opens the fixture's formatted record
-immediately and keeps its identifier and path visible. Source switches to the
-fixture Markdown. At compact widths the navigation sidebar is temporarily
-hidden while the reader is open; its preference is preserved for wider views.
-This interaction is simulated and does not resolve real terminal output in
-this fixture.
+## Trust and limits
 
-Registration contains an empty-workspace preview. It and the launch flow use
-only fixture projects and simulated console state; closing or creating these
-panes does not affect a real process.
+- **Read-only toward your project.** The inspector reads documents; it never writes to a project. Registering a folder reads directory metadata only and starts no process.
+- **Binaries are rebuilt by CI, not by hand.** CI rebuilds them from `main` and commits them in one bot commit per refresh. `bin/BUILT-FROM.txt` records the source commit, the workflow run and each file's SHA-256, so a binary is older than the source whenever the source has changed since that commit. The SHA-256 detects corruption, not a hostile commit.
+- **Third-party notices.** Each `bin/<os>-<cpu>/NOTICES.md` lists the Rust crates and bundled native code that binary links statically, with the licence texts found for them. It is an inventory generated from the locked dependency graph, not legal advice, and whether redistribution is cleared is the owner's decision and has not been established. Regenerate it with `python3 -I workspace/scripts/notices.py` whenever a binary is replaced.
+- **Not done yet:** accessibility work (an AccessKit adapter exists on macOS only, and VoiceOver use is unverified), and the Windows and macOS performance work. The record of what is checked where is in [DEVELOPMENT.md](DEVELOPMENT.md#platform-support).
 
-Control-Shift-I enters fixture inspector keyboard navigation; Up/Down moves the
-visible selection, Enter opens it, and Escape exits. This is a limited fixture
-interaction, not complete keyboard access or screen-reader support. The pinned
-Iced button implementation lacks general keyboard focus; see the implementation
-record for the resulting toolkit-selection risk.
+## Build and develop
 
-The fixture's header adjusts interface scale from 100% to 200% in 25% steps;
-Control-Shift-Plus/Minus also changes it. This preference is not persisted.
-Off-screen review includes 1920×1080, 3440×1440, 3840×2160 and the host's
-2560×1600 Retina pixel dimensions, including representative scaled views. These
-renders do not verify Windows or actual macOS display scaling behavior.
+From the repository root:
 
-All documents contains a filterable list and raw-source preview of simulated
-records, including an unrecognized example. Selection is held per fixture
-project; this fixture search does not discover filesystem documents or parse Markdown.
+```sh
+workspace/scripts/dev.sh doctor            # what the local toolchain lacks
+workspace/scripts/dev.sh --online check    # the first run fetches the locked crates
+workspace/scripts/dev.sh test
+workspace/scripts/dev.sh run
+```
 
-Control-Shift-P opens simulated registration and Control-Shift-N opens
-simulated console creation. In the console-creation surface, Left/Right selects
-a fixture project, Up/Down selects a program, and Enter creates a simulated
-pane. Registration and search request text-field focus and support Enter;
-Escape dismisses these surfaces. Live keyboard and focus restoration are not
-verified.
+`dev.sh run` opens the registered workspace. [DEVELOPMENT.md](DEVELOPMENT.md) covers the toolchain, the pinned macOS build, the container builds for Linux and Windows, the benchmark suite and its budgets, and the CI. The Rust source is in [experiments/terminal-stack](experiments/terminal-stack/).
 
-Control-Shift-W opens the simulated close confirmation and Control-Shift-Z
-toggles the selected pane's zoom. Confirming the final fixture pane returns to
-the empty preview; no real process is started or terminated.
+## More
 
-Each fixture pane can preview an exited state. A simulated launch failure or
-exit offers Retry, which keeps the same fixture pane and project identity. No
-PTY or process lifecycle is implemented.
+- [The workspace guide](experiments/terminal-stack/README.md): window, shortcuts, appearance, terminal behaviour, files and settings, inspector and reader.
+- [DEVELOPMENT.md](DEVELOPMENT.md): build, test, performance, packaging and CI.
+- [The implementation record](../docs/plans/workspace-implementation.md): decisions, state and what is pending.
+- [FIXTURE.md](FIXTURE.md): the separate Iced interface fixture of this crate, a simulated interface used by a design gate; it is not the application.
+- [The CYPRESS README](../README.md).
 
-Global search matches titles, paths and text in the five simulated documents.
-It does not search the host filesystem or establish real project search behavior.
-
-A running fixture pane offers a simulated input field. It keeps text only in
-fixture memory, never executes it, and removes focus when navigating away.
-Control-Shift-Enter selects that field for the current simulated pane. This does
-not implement or verify terminal keyboard behavior; shortcut delivery while a
-text input is focused remains an open toolkit risk.
-
-A limited, read-only source-preview integration can be started by adding
-`--read-only-plant /absolute/path/to/plant` after Cargo's `--` separator.
-It reads `.cypress/seed.json` and project Markdown without running project
-scripts or writing project files. Specialized collections remain scoped to
-`docs/graph`; All documents also discovers Markdown elsewhere in the project,
-excluding version-control, dependency, generated-build and graft-backup
-directories. Select Specifications, Development,
-Decisions, Knowledge graph, or All documents in the sidebar. The first fixture
-console supplies the inspection context; every console remains simulated.
-This is not project registration or a working terminal. Full-text search,
-semantic projections and rendered Markdown are not implemented. The source
-preview offers bounded literal identifier lookup over plant records. It lists
-source occurrences with paths and line numbers and opens the selected occurrence
-in the raw reader. Results may be incomplete: the search is limited to 2,000
-paths, 32 MiB total, 4 MiB per file, 32 KiB per line, and 64 matches; unreadable
-or unsupported content is reported as incomplete. This is not yet a link from
-real terminal output, and it does not determine the canonical owner of an ID.
-Raw source also supports case-sensitive Find and Next match within the selected document.
-Search runs on demand, finds non-overlapping matches, inspects at most 32 MiB
-and retains at most 64 matches;
-when either limit prevents a complete scan, the interface says so. Changing
-the query or project cancels the scan, and source version changes are reported.
-Invalid UTF-8 cannot be searched by this preview; raw access remains available.
-Opening a match starts the displayed source at that position, and Previous
-returns toward earlier text. An explicitly opened document also offers
-**Tables**, a paginated, read-only view of its authored GFM pipe tables. It
-loads a version-checked snapshot on demand and returns to the previous raw
-segment. It scans at most 4 MiB, 64 columns and 65,536 cells; limits and load
-failures are shown. Displayed cell text is shortened to 192 Unicode characters,
-with the full source available in raw view. This does not interpret readiness,
-acceptance or other CYPRESS semantics, and is not a complete formatted
-Markdown reader.
-Raw source is read in segments of up to 8 KiB. Collection discovery is limited to 2,000
-paths, 2,000 directories, 20,000 entries and 16 directory levels; incomplete
-results are identified. Discovery runs off the UI thread, with one active
-scan and a single latest pending request. There is currently no continuation beyond these
-discovery limits, so the preview is not a complete document explorer. Previous
-and Next navigate source segments. On Unix,
-the reader uses directory-relative handles and rejects symlinks; on Windows it
-emulates those opens by the parent handle's final path and refuses symlinks and
-junctions, without closing the gap between resolving a parent and opening its
-child. It reports changes in file identity, size or modification time. These
-checks are not an OS sandbox and cannot prove that a file was never modified in
-place.
+Released under the [MIT License](../LICENSE).

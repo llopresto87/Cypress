@@ -196,6 +196,8 @@ Open **Settings** (the top bar button, Ctrl+Shift+S or Ctrl+Shift+F10). It has
 five sections and Escape closes it. Changes apply in place; running consoles keep
 their processes and update their PTY geometry.
 
+![Settings open over a console: the interface theme cards, the four colour roles with typed values and swatches, and the start of the terminal palette.](../../../docs/assets/workspace/settings-dark.png)
+
 - **Interface theme.** Dark, Light or High contrast (black surfaces, white text, a
   bright cyan accent, green links). The sun button on the top bar cycles the same
   three and its tooltip names the next one. Below the cards, the colours of four

@@ -1,10 +1,23 @@
 # CYPRESS
 
+<img src="docs/assets/logo/cypress.svg" alt="The CYPRESS logo: a light green A-shaped tree mark on a dark rounded square." width="96" height="96">
+
+**A written way of working for the AI coding tool you already use, installed into your repository as plain files.**
+
 ## What CYPRESS is
 
-CYPRESS is an installer that gives the AI coding [tool](DOCUMENTATION.md#term-tool) you already use a written way of working on your repository. It copies three kinds of file into the repository: instruction files, the method itself in Markdown, and a few small Python scripts that need only the standard library of Python 3.14 or newer. It is not a library your code imports, not a service and not a model. Installing only places those files; the work starts when you paste one prompt into a session of your tool, and that session reads your repository and builds its [knowledge graph](DOCUMENTATION.md#term-knowledge-graph): short linked notes about your project that later sessions open a few at a time instead of rereading the code.
+CYPRESS is an installer that gives the AI coding [tool](DOCUMENTATION.md#term-tool) you already use a written way of working on your repository. It copies three kinds of file into the repository: instruction files, the method itself in Markdown, and a few small Python scripts that need only the standard library of Python 3.14 or newer. It is not a library your code imports, not a service and not a model.
 
-From then on, the method in those files asks each session to size its process to the task's risk, to write a [specification](DOCUMENTATION.md#term-specification) before the code, to back each change with evidence that would show it wrong (a failing test first only where a test is owed), and to hand steps that need a clean context to separate [agents](DOCUMENTATION.md#term-agent); the glossary's [skill](DOCUMENTATION.md#term-skill) entry says how an agent differs from a skill. Most of this is asked of the model, and only part of it is checked by a tool: [What it does not do](#what-it-does-not-do) says which part is which.
+Installing only places those files. The work starts when you paste one prompt into a session of your tool: that session reads your repository and builds its [knowledge graph](DOCUMENTATION.md#term-knowledge-graph), short linked notes about your project that later sessions open a few at a time instead of rereading the code.
+
+From then on the method in those files asks each session to:
+
+- size its process to the task's risk, so a typo fix does not carry a feature's ceremony;
+- write a [specification](DOCUMENTATION.md#term-specification) before the code;
+- back each change with evidence that would show it wrong (a failing test first only where a test is owed);
+- hand steps that need a clean context to separate [agents](DOCUMENTATION.md#term-agent); the glossary's [skill](DOCUMENTATION.md#term-skill) entry says how an agent differs from a skill.
+
+Most of this is asked of the model, and only part of it is checked by a tool: [What it does not do](#what-it-does-not-do) says which part is which.
 
 ## Who it is for and not for
 
@@ -54,6 +67,14 @@ You need bash and Python 3.14 or newer; with no Python at that version on `PATH`
 On a first install, a harness may need a fresh session before it can start the agents that were just placed; the [delegation notes](core/method/delegation-bounds.md) record when, under `delegation.harness-registration`.
 
 <!-- first-screen-end -->
+
+## See it in the Workspace
+
+The optional [CYPRESS Workspace](workspace/README.md) is a desktop window for working in a plant: your agent sessions and plain terminals in panes, with the project's specifications, decisions and runbooks beside them. Click a printed `SPEC-0012` or a file path in a terminal and it opens rendered in the inspector. The repository carries a built binary for Linux, macOS and Windows, so there is nothing to install; run `workspace/cypress-workspace` after cloning. It is alpha software, and its [README](workspace/README.md) says what is checked on which platform.
+
+![The CYPRESS Workspace: a sidebar listing a project's specifications, a project console and a terminal side by side, and the document inspector showing a rendered specification.](docs/assets/workspace/hero-dark.png)
+
+The screenshot shows a synthetic demo project. The [Workspace README](workspace/README.md) has the other themes, the Projects panel and the pane grid.
 
 ## How it works
 
