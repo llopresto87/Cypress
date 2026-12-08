@@ -3518,7 +3518,8 @@ impl Inspector {
                     | Section::RecordedBatchRows
                     | Section::CycleReadiness
             )
-        ) {
+        ) || rows.iter().any(|row| row.offset.is_some())
+        {
             rows.iter().map(record_tooltip).collect()
         } else {
             Vec::new()
@@ -4806,7 +4807,7 @@ fn record_tooltip(row: &catalog::Row) -> String {
     // An outline row shows its heading text; where it is in the file goes here.
     let place = row
         .offset
-        .filter(|_| label.is_some_and(|label| !label.contains("Byte ")))
+        .filter(|_| label.map_or(true, |label| !label.contains("Byte ")))
         .map(|offset| format!("Byte {offset}"));
     let text = match (label, path.is_empty()) {
         (Some(label), true) => label.clone(),
@@ -5123,10 +5124,45 @@ fn record_name(row: &catalog::Row) -> String {
     }
     let path = row.path.to_string_lossy().replace(char::is_control, " ");
     #[cfg(feature = "plant-link-check")]
-    if let Some(offset) = row.offset {
-        return format!("{path} · byte {offset}");
+    if row.offset.is_some() {
+        return search_label(&row.path);
     }
     path
+}
+
+/// A search hit's row: the identifier and title the file name carries
+/// (`adr-0024-batch-ownership.md` reads `ADR-0024 · Batch ownership`); where in
+/// the file the match is goes to the tooltip.
+fn search_label(path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().replace(char::is_control, " "))
+        .unwrap_or_default();
+    let parts: Vec<&str> = stem.split('-').filter(|part| !part.is_empty()).collect();
+    let capital = |words: &[&str]| {
+        let text = words.join(" ");
+        let mut letters = text.chars();
+        letters
+            .next()
+            .map(|first| first.to_uppercase().chain(letters).collect::<String>())
+            .unwrap_or_default()
+    };
+    match parts.as_slice() {
+        [kind, number, rest @ ..]
+            if kind.chars().all(|ch| ch.is_ascii_alphabetic())
+                && (2..=6).contains(&kind.len())
+                && number.chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            let id = format!("{}-{number}", kind.to_uppercase());
+            if rest.is_empty() {
+                id
+            } else {
+                format!("{id} \u{b7} {}", capital(rest))
+            }
+        }
+        [] => path.to_string_lossy().replace(char::is_control, " "),
+        words => capital(words),
+    }
 }
 
 #[cfg(test)]
@@ -5620,6 +5656,14 @@ mod tests {
         // Nothing fits: never a panic, never an empty row.
         assert!(!fit_row_name("name.md", &within(0)).is_empty());
         assert_eq!(fit_row_name("", &within(0)), "");
+    }
+
+    #[test]
+    fn a_search_hit_reads_as_identifier_and_title() {
+        let label = |path: &str| search_label(std::path::Path::new(path));
+        assert_eq!(label("docs/graph/decisions/adr-0024-batch-ownership.md"), "ADR-0024 \u{b7} Batch ownership");
+        assert_eq!(label("docs/graph/specs/spec-0012.md"), "SPEC-0012");
+        assert_eq!(label("docs/graph/runbooks/harvest-day-checklist.md"), "Harvest day checklist");
     }
 
     #[test]
