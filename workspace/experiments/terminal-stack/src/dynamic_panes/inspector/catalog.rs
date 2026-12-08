@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
-/// Rows a page holds when the list's height is not known, and the fewest it
-/// ever holds.
+/// Rows a page holds when the list's height is not known.
 pub(super) const PAGE_SIZE: usize = 8;
+/// The fewest rows a fitted page holds: a short window gets a short page instead
+/// of a list that overflows its room.
+pub(super) const MIN_PAGE_SIZE: usize = 4;
 /// The most rows a page holds: the accessibility node ids reserve this many.
 pub(super) const MAX_PAGE_SIZE: usize = 40;
 
@@ -19,7 +21,7 @@ pub(super) fn page_size() -> usize {
 
 /// Sets the page size (clamped); returns the size it replaced when it changed.
 pub(super) fn set_page_size(rows: usize) -> Option<usize> {
-    let rows = rows.clamp(PAGE_SIZE, MAX_PAGE_SIZE);
+    let rows = rows.clamp(MIN_PAGE_SIZE, MAX_PAGE_SIZE);
     let old = PAGE_NOW.with(|now| now.replace(rows));
     (old != rows).then_some(old)
 }
@@ -1080,14 +1082,17 @@ mod tests {
     }
 
     #[test]
-    fn the_page_size_is_clamped_between_the_default_and_the_node_id_ceiling() {
+    fn the_page_size_is_clamped_between_the_floor_and_the_node_id_ceiling() {
         assert_eq!(page_size(), PAGE_SIZE);
-        // Below the default and above the ceiling the size is clamped.
-        assert_eq!(set_page_size(3), None);
+        // Above the ceiling and below the floor the size is clamped.
         assert_eq!(set_page_size(500), Some(PAGE_SIZE));
         assert_eq!(page_size(), MAX_PAGE_SIZE);
         assert_eq!(set_page_size(PAGE_SIZE), Some(MAX_PAGE_SIZE));
         assert_eq!(page_size(), PAGE_SIZE);
+        // A short window shrinks the page below the default, down to the floor.
+        assert_eq!(set_page_size(1), Some(PAGE_SIZE));
+        assert_eq!(page_size(), MIN_PAGE_SIZE);
+        set_page_size(PAGE_SIZE);
     }
 
     #[cfg(feature = "plant-link-check")]

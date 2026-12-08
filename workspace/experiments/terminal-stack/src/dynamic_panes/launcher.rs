@@ -16,7 +16,7 @@ use super::sidebar::ellipsise_middle;
 use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::tokens::tokens;
-use fltk::{enums::Color, frame::Frame, input::Input, menu::MenuItem, widget::Widget};
+use fltk::{enums::Color, frame::Frame, input::Input, widget::Widget};
 use std::path::{Path, PathBuf};
 
 /// The panel's size at 1x, from mockup 05.
@@ -1397,14 +1397,21 @@ impl Shared {
             }
             Hit::Harness(index) => {
                 let Some(row) = row(index) else { return };
-                let menu = MenuItem::new(&[
+                let labels = [
                     HarnessKind::ClaudeCode.label(),
                     HarnessKind::OpenCode.label(),
                     HarnessKind::Shell.label(),
                     "Other executable…",
-                ]);
+                ];
+                let entries: Vec<menu_popup::Entry> = labels
+                    .iter()
+                    .map(|label| menu_popup::Entry::new(label, true))
+                    .collect();
                 let at = (canvas.x() + anchor.0, canvas.y() + anchor.1);
-                let Some(label) = menu.popup(at.0, at.1).and_then(|item| item.label()) else {
+                let limit = app::first_window().map(|window| window.w());
+                let Some(label) = menu_popup::popup(&entries, at.0, at.1, 170, limit)
+                    .map(|index| labels[index])
+                else {
                     return;
                 };
                 if label == "Other executable…" {
@@ -1429,15 +1436,15 @@ impl Shared {
             }
             Hit::More(index) => {
                 let Some(row) = row(index) else { return };
-                let menu = MenuItem::new(&["Remove from history", "Relocate…"]);
+                let entries = [
+                    menu_popup::Entry::new("Remove from history", true),
+                    menu_popup::Entry::new("Relocate…", true),
+                ];
                 let at = (canvas.x() + anchor.0, canvas.y() + anchor.1);
-                match menu
-                    .popup(at.0, at.1)
-                    .and_then(|item| item.label())
-                    .as_deref()
-                {
-                    Some("Remove from history") => self.emit(Event::Remove { key: row.key }),
-                    Some("Relocate…") => self.emit(Event::Relocate { key: row.key }),
+                let limit = app::first_window().map(|window| window.w());
+                match menu_popup::popup(&entries, at.0, at.1, 170, limit) {
+                    Some(0) => self.emit(Event::Remove { key: row.key }),
+                    Some(1) => self.emit(Event::Relocate { key: row.key }),
                     _ => {}
                 }
             }
@@ -1816,6 +1823,27 @@ impl Launcher {
         self.shared.state.borrow_mut().settle(w, h);
         self.restyle();
         let _ = self.search.take_focus();
+        self.canvas.redraw();
+    }
+
+    /// Select (and scroll to) the row of the folder saved under `key`, if shown.
+    pub(super) fn select_key(&mut self, key: &std::path::Path) {
+        if !self.is_open() {
+            return;
+        }
+        {
+            let mut state = self.shared.state.borrow_mut();
+            let Some(position) = state
+                .shown()
+                .iter()
+                .position(|&index| state.rows[index].key == key)
+            else {
+                return;
+            };
+            state.selected = position;
+            let bounds = self.overlay.bounds();
+            state.settle(bounds.w, bounds.h);
+        }
         self.canvas.redraw();
     }
 

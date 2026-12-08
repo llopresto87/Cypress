@@ -1,0 +1,161 @@
+//! One popup-menu helper for the pane menus, the top bar's More menu, the harness
+//! and scrollback menus.
+//!
+//! FLTK's popup menu has no padding, no right-aligned hint column and no minimum
+//! width. The helper adds what the API allows: about 10 px of space on each side
+//! of every label (leading and trailing spaces, measured against the menu font),
+//! a shortcut hint pushed to the right edge of the same measured column, a width
+//! of at least the trigger's, a separator under an entry, an icon on the left,
+//! and a left edge pulled in so the menu stays inside the window.
+use fltk::{
+    draw,
+    enums::Font,
+    menu::{MenuFlag, MenuItem},
+};
+
+use crate::{icons::Icon, theme};
+
+/// Space kept on each side of a label.
+const PAD: i32 = 10;
+/// The icon's size and the gap after it.
+const ICON: i32 = 16;
+const ICON_GAP: i32 = 6;
+/// The gap kept between a label and its hint.
+const HINT_GAP: i32 = 24;
+/// The border and rounding FLTK adds around the entries.
+const FRAME: i32 = 8;
+
+pub(super) struct Entry {
+    pub(super) label: &'static str,
+    /// A shortcut hint, spelled as everywhere else ("Ctrl+Shift+N").
+    pub(super) hint: Option<&'static str>,
+    pub(super) enabled: bool,
+    /// A separator is drawn under this entry.
+    pub(super) divider_after: bool,
+    pub(super) icon: Option<Icon>,
+}
+
+impl Entry {
+    pub(super) fn new(label: &'static str, enabled: bool) -> Self {
+        Self {
+            label,
+            hint: None,
+            enabled,
+            divider_after: false,
+            icon: None,
+        }
+    }
+}
+
+fn text_width(text: &str) -> i32 {
+    draw::set_font(Font::Helvetica, fltk::app::font_size());
+    draw::width(text).ceil() as i32
+}
+
+/// Spaces that come closest to `pixels` of width (never fewer than `min`).
+fn spaces_for(pixels: i32, min: usize) -> String {
+    let space = text_width(" ").max(1);
+    " ".repeat(((pixels + space / 2) / space).max(min as i32) as usize)
+}
+
+/// The displayed text of each entry and the menu's width.
+fn display_labels(entries: &[Entry], min_width: i32) -> (Vec<String>, i32) {
+    let icon_room = if entries.iter().any(|entry| entry.icon.is_some()) {
+        ICON + ICON_GAP
+    } else {
+        0
+    };
+    let own_width = |entry: &Entry| {
+        text_width(entry.label) + if entry.icon.is_some() { icon_room } else { 0 }
+    };
+    let widest = entries
+        .iter()
+        .map(|entry| own_width(entry) + entry.hint.map_or(0, |hint| HINT_GAP + text_width(hint)))
+        .max()
+        .unwrap_or(0);
+    let content = widest.max(min_width - 2 * PAD - FRAME).max(0);
+    let lead = spaces_for(PAD, 1);
+    let labels = entries
+        .iter()
+        .map(|entry| {
+            let tail = match entry.hint {
+                Some(hint) => {
+                    let gap = content - own_width(entry) - text_width(hint);
+                    format!("{}{hint}", spaces_for(gap, 1))
+                }
+                None => spaces_for(content - own_width(entry), 0),
+            };
+            format!("{lead}{}{tail}{lead}", entry.label)
+        })
+        .collect();
+    (labels, content + 2 * PAD + FRAME)
+}
+
+/// The menu's left edge: where the trigger puts it, pulled in so a menu `width`
+/// wide ends inside `limit` (the window's right edge) with a small margin.
+pub(super) fn clamp_left(x: i32, width: i32, limit: Option<i32>) -> i32 {
+    match limit {
+        Some(limit) => x.min(limit - width - 4).max(0),
+        None => x,
+    }
+}
+
+/// Shows the menu at `(x, y)` and returns the index of the chosen entry. Blocks
+/// in FLTK's popup loop; call it from the main loop, never from a handler.
+pub(super) fn popup(
+    entries: &[Entry],
+    x: i32,
+    y: i32,
+    min_width: i32,
+    window_right: Option<i32>,
+) -> Option<usize> {
+    if entries.is_empty() {
+        return None;
+    }
+    let (labels, width) = display_labels(entries, min_width);
+    // `MenuItem::new` keeps its strings for the program's life either way.
+    let leaked: Vec<&'static str> = labels
+        .into_iter()
+        .map(|label| &*Box::leak(label.into_boxed_str()))
+        .collect();
+    let menu = MenuItem::new(&leaked);
+    let tokens = theme::tokens::tokens();
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(mut item) = menu.at(index as i32) else {
+            continue;
+        };
+        if !entry.enabled {
+            item.deactivate();
+        }
+        if entry.divider_after {
+            item.set_flag(MenuFlag::MenuDivider);
+        }
+        if let Some(icon) = entry.icon {
+            let colour = if entry.enabled { tokens.text } else { tokens.faint };
+            if let Some(image) = crate::icons::image(icon, ICON, colour) {
+                item.add_image(Some(image), true);
+            }
+        }
+    }
+    let x = clamp_left(x, width, window_right);
+    let picked = menu.popup(x, y)?;
+    // SAFETY: both pointers come from the live item array just built.
+    let picked = unsafe { picked.as_ptr() };
+    (0..entries.len()).find(|index| {
+        menu.at(*index as i32)
+            .is_some_and(|item| unsafe { item.as_ptr() } == picked)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_is_pulled_inside_the_window_edge() {
+        assert_eq!(clamp_left(900, 200, Some(1000)), 796);
+        assert_eq!(clamp_left(100, 200, Some(1000)), 100);
+        assert_eq!(clamp_left(10, 2000, Some(1000)), 0);
+        assert_eq!(clamp_left(900, 200, None), 900);
+    }
+}

@@ -4,6 +4,7 @@ mod inspector;
 mod multiline_paste;
 mod chrome;
 mod launcher;
+mod menu_popup;
 mod overlay;
 mod settings;
 mod pane_controls;
@@ -202,6 +203,8 @@ enum Action {
     RegisterPicked(String),
     /// The Projects tab or its shortcut asked for the launcher.
     OpenLauncher,
+    /// Open Projects on the row of a stopped console's saved folder.
+    LocateFolder(ConsoleId),
     /// The launcher asked for something.
     Launcher(launcher::Event),
     /// The gear, the sidebar row or Ctrl+Shift+S asked for the Settings panel.
@@ -1099,6 +1102,9 @@ struct Pane {
     project: Option<ProjectId>,
     project_label: Rc<RefCell<PaneProjectLabel>>,
     saved_project: Option<registration::SavedIdentity>,
+    /// Where the saved project lived, kept when its folder could not be found so
+    /// the pane still names it and Locate folder opens Projects on its row.
+    saved_path: Option<PathBuf>,
     checking_project: bool,
     fixture_retry: Option<&'static str>,
     title: String,
@@ -1175,13 +1181,18 @@ impl Pane {
         if !same_identity {
             label.project = self.project;
             label.path = location.map(Path::to_owned);
-            label.name = if let Some(path) = location {
+            let folder_name = |path: &Path| {
                 path.file_name()
                     .unwrap_or(path.as_os_str())
                     .to_string_lossy()
                     .replace(char::is_control, " ")
+            };
+            label.name = if let Some(path) = location {
+                folder_name(path)
             } else if self.kind == PaneKind::Terminal {
                 "Terminal".to_owned()
+            } else if let Some(path) = self.saved_path.as_deref().filter(|_| self.project.is_none()) {
+                folder_name(path)
             } else {
                 self.project
                     .map_or("Project unavailable", ProjectId::label)
@@ -2093,9 +2104,50 @@ fn new_pane(
         project,
         project_label,
         saved_project: None,
+        saved_path: None,
         checking_project: false,
         fixture_retry: None,
         title,
+    }
+}
+
+/// The colours of a stopped pane's status text and button: from the terminal
+/// palette, because the pane's surface is the terminal background, which can be
+/// dark under a light interface theme (or the reverse).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StoppedColours {
+    text: theme::Rgb,
+    muted: theme::Rgb,
+    button: theme::Rgb,
+    button_hover: theme::Rgb,
+    button_line: theme::Rgb,
+}
+
+fn stopped_colours(palette: &crate::terminal_palette::TerminalPalette) -> StoppedColours {
+    use crate::terminal_palette::contrast;
+    let (fg, bg) = (palette.foreground, palette.background);
+    // `amount` of the way from `from` to `to`, in sixteenths.
+    let mix = |from: theme::Rgb, to: theme::Rgb, amount: u16| -> theme::Rgb {
+        let channel =
+            |a: u8, b: u8| ((u16::from(a) * (16 - amount) + u16::from(b) * amount + 8) / 16) as u8;
+        (
+            channel(from.0, to.0),
+            channel(from.1, to.1),
+            channel(from.2, to.2),
+        )
+    };
+    // Muted text: as far toward the background as still reads at 4.5:1.
+    let muted = [6, 5, 4, 3, 2, 1]
+        .into_iter()
+        .map(|amount| mix(fg, bg, amount))
+        .find(|colour| contrast(*colour, bg) >= 4.5)
+        .unwrap_or(fg);
+    StoppedColours {
+        text: fg,
+        muted,
+        button: mix(bg, fg, 2),
+        button_hover: mix(bg, fg, 3),
+        button_line: mix(bg, fg, 5),
     }
 }
 
@@ -2158,7 +2210,10 @@ fn stopped_pane(
             .split_once("\n\n")
             .map_or(label.as_str(), |(_, status)| status);
         let inset = 12;
-        draw::set_draw_color(theme::Role::Muted.color());
+        // The pane's surface is the terminal's, which can be dark under a light
+        // interface: its text and button come from the terminal palette.
+        let colours = stopped_colours(&crate::terminal_palette::current());
+        draw::set_draw_color(theme::color(colours.muted));
         draw::set_font(theme::UI_FONT, 13);
         let (button_x, button_y, button_w, button_h) = stopped_start_button(&bounds);
         draw::draw_text2(
@@ -2172,14 +2227,13 @@ fn stopped_pane(
         // A folder that is gone cannot be started; the button leads to Projects,
         // where Relocate is, instead.
         let gone = status.contains("unavailable");
-        let t = theme::tokens();
         let hot = draw_start_hover.get();
-        draw::set_draw_color(theme::color(if hot { t.pane_header_active } else { t.pane_header }));
+        draw::set_draw_color(theme::color(if hot { colours.button_hover } else { colours.button }));
         draw::draw_rounded_rectf(button_x, button_y, button_w, button_h, 6);
-        draw::set_draw_color(theme::color(t.border_input));
+        draw::set_draw_color(theme::color(colours.button_line));
         draw::draw_rounded_rect(button_x, button_y, button_w, button_h, 6);
         draw::set_font(theme::UI_FONT, 13);
-        draw::set_draw_color(theme::color(if hot { t.text_strong } else { t.text }));
+        draw::set_draw_color(theme::color(colours.text));
         draw::draw_text2(
             if gone { "Locate folder" } else { "Start console" },
             button_x,
@@ -2221,7 +2275,7 @@ fn stopped_pane(
                 start_hover.set(false);
                 frame.redraw();
                 if gone {
-                    pane_actions.send(Action::OpenLauncher);
+                    pane_actions.send(Action::LocateFolder(id));
                 } else if focus.observe_window() {
                     pane_actions.send(Action::StartExisting(FocusStamp {
                         console: id,
@@ -2273,6 +2327,7 @@ fn stopped_pane(
         project,
         project_label,
         saved_project: None,
+        saved_path: None,
         checking_project: false,
         fixture_retry: None,
         title,
@@ -2285,6 +2340,7 @@ fn identify_stopped_project(
     panes: &mut HashMap<ConsoleId, Pane>,
     identity: registration::SavedIdentity,
     resolved: Option<usize>,
+    saved_path: Option<&Path>,
 ) {
     for pane in panes
         .values_mut()
@@ -2293,6 +2349,10 @@ fn identify_stopped_project(
         pane.checking_project = false;
         if let Some(index) = resolved {
             pane.project = Some(ProjectId::Registered(index));
+        } else if let Some(path) = saved_path {
+            pane.saved_path = Some(path.to_owned());
+            // The header name is worked out again from the path.
+            pane.project_label.borrow_mut().name.clear();
         }
         pane.redraw_stopped();
     }
@@ -4093,6 +4153,7 @@ pub(crate) fn run(
                     }
                     RestoreUpdate::Project(project) => {
                         let identity = project.persistent_identity().ok();
+                        let saved_path = project.path.clone();
                         let result = registry.add_restored(project, |id, path| {
                             form.restore_project(
                                 id,
@@ -4107,6 +4168,7 @@ pub(crate) fn run(
                                 &mut panes,
                                 identity,
                                 result.as_ref().ok().copied(),
+                                Some(&saved_path),
                             );
                         }
                         if let Err(error) = result {
@@ -4115,12 +4177,12 @@ pub(crate) fn run(
                             ));
                         }
                     }
-                    RestoreUpdate::Skipped(identity) => {
+                    RestoreUpdate::Skipped(identity, saved_path) => {
                         if let Some(identity) = identity {
                             if let Some((_, checking)) = &mut pending_layout {
                                 checking.remove(&identity);
                             }
-                            identify_stopped_project(&mut panes, identity, None);
+                            identify_stopped_project(&mut panes, identity, None, Some(&saved_path));
                         }
                         skipped_restores += 1;
                         form.announce_skipped_project(skipped_restores);
@@ -4425,7 +4487,7 @@ pub(crate) fn run(
                 action
             };
             match action {
-                Action::OpenLauncher => {
+                Action::OpenLauncher | Action::LocateFolder(_) => {
                     let Some(panel) = &mut launcher else {
                         continue;
                     };
@@ -4448,6 +4510,11 @@ pub(crate) fn run(
                         anchor,
                         rows,
                     );
+                    if let Action::LocateFolder(id) = &action {
+                        if let Some(path) = panes.get(id).and_then(|pane| pane.saved_path.clone()) {
+                            panel.select_key(&path);
+                        }
+                    }
                     continue;
                 }
                 Action::OpenSettings => {
@@ -5899,6 +5966,7 @@ pub(crate) fn run(
                                                 &mut panes,
                                                 identity,
                                                 Some(index),
+                                                None,
                                             );
                                         }
                                         let activity = match outcome {
@@ -6196,6 +6264,7 @@ pub(crate) fn run(
             match action {
                 // Both were handled above and never reach this point.
                 Action::OpenLauncher
+                | Action::LocateFolder(_)
                 | Action::Launcher(_)
                 | Action::NewConsole
                 | Action::NewTerminal
@@ -8340,6 +8409,16 @@ pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stopped_pane_reads_on_either_terminal_background() {
+        for palette in [crate::terminal_palette::DARK, crate::terminal_palette::LIGHT] {
+            let colours = super::stopped_colours(&palette);
+            assert!(crate::terminal_palette::contrast(colours.muted, palette.background) >= 4.5);
+            assert!(crate::terminal_palette::contrast(colours.text, palette.background) >= 7.0);
+            assert_ne!(colours.button, palette.background);
+        }
+    }
+
     #[test]
     fn a_screenless_compositor_never_panics_the_window_fit() {
         // A headless Wayland session reports a bogus work area (position

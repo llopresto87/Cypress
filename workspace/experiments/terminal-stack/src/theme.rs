@@ -358,7 +358,7 @@ impl Palette {
         // painted over it once the stock drawing is done.
         button.super_draw_first(true);
         button.draw(|button| {
-            if button.has_focus() && button.active() {
+            if button.has_focus() && button.active() && focus_ring_visible() {
                 draw::set_draw_color(Role::Focus.color());
                 for inset in 0..2 {
                     draw::draw_rect(
@@ -637,11 +637,33 @@ fn draw_thumb(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
         return;
     }
     draw::set_draw_color(color(tokens::tokens().scrollbar));
-    if w >= h {
-        draw::draw_rounded_rectf(x, y + (h - 3) / 2, w, 3, 1);
-    } else {
-        draw::draw_rounded_rectf(x + (w - 3) / 2, y, 3, h, 1);
+    // Every scroll bar here is vertical (`style_scrollbar` sets the type), so the
+    // orientation is not read from the cell's aspect ratio: a short thumb is wider
+    // than it is tall and would otherwise draw as a horizontal dash.
+    draw::draw_rounded_rectf(x + (w - 3) / 2, y, 3, h, 1);
+}
+
+thread_local! {
+    /// Whether the last input that mattered was the keyboard (or no pointer press
+    /// has happened yet), so a focused button shows its ring.
+    static KEYBOARD_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Records which kind of input is in use: a key press brings the focus ring
+/// back, a pointer press clears it. Called from the application's event dispatch.
+pub(crate) fn note_input(event: fltk::enums::Event) {
+    use fltk::enums::Event;
+    match event {
+        Event::KeyDown | Event::Shortcut => KEYBOARD_FOCUS.with(|cell| cell.set(true)),
+        Event::Push => KEYBOARD_FOCUS.with(|cell| cell.set(false)),
+        _ => {}
     }
+}
+
+/// Whether a focused button draws its focus ring: after a pointer action the ring
+/// stays hidden, and the keyboard brings it back.
+pub(crate) fn focus_ring_visible() -> bool {
+    KEYBOARD_FOCUS.with(std::cell::Cell::get)
 }
 
 /// Styles the two scroll bars of a text display. fltk-rs offers no accessor, but

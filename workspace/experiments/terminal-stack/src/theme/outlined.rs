@@ -90,6 +90,9 @@ pub(crate) fn hover(widget: &mut impl WidgetExt, event: Event) {
 pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
     choice.set_frame(FrameType::NoBox);
     choice.set_down_frame(FrameType::NoBox);
+    // The popup list is a flat popover surface with the border token (the stock
+    // menu draws the choice's own, empty, frame otherwise).
+    choice.set_menu_frame(FrameType::UpBox);
     choice.super_draw(false);
     choice.draw(|choice| {
         let t = tokens();
@@ -111,7 +114,7 @@ pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
         draw::draw_rounded_rectf(x, y, w, h, RADIUS);
         draw::set_draw_color(color(paint.line));
         draw::draw_rounded_rect(x, y, w, h, RADIUS);
-        if look != Look::Disabled && choice.has_focus() {
+        if look != Look::Disabled && choice.has_focus() && super::focus_ring_visible() {
             draw::set_draw_color(color(t.accent_bright));
             draw::draw_rounded_rect(x, y, w, h, RADIUS);
             draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, RADIUS - 1);
@@ -153,7 +156,7 @@ fn paint(button: &Button, face: Face) {
     draw::draw_rounded_rectf(x, y, w, h, RADIUS);
     draw::set_draw_color(color(paint.line));
     draw::draw_rounded_rect(x, y, w, h, RADIUS);
-    if look != Look::Disabled && button.has_focus() {
+    if look != Look::Disabled && button.has_focus() && super::focus_ring_visible() {
         draw::set_draw_color(color(t.accent_bright));
         draw::draw_rounded_rect(x, y, w, h, RADIUS);
         draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, RADIUS - 1);

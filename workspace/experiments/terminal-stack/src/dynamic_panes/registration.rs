@@ -87,6 +87,8 @@ fn argument_field_blocks_drop(event: Event, field_in_window: bool, over_field: b
 }
 
 fn dispatch_launch_form_event(event: Event, window: app::WindowPtr) -> bool {
+    // Pointer presses hide the focus rings of buttons, key presses bring them back.
+    theme::note_input(event);
     if matches!(event, Event::DndEnter | Event::DndDrag | Event::DndRelease)
         && ARGUMENT_DROP_GUARD.with_borrow(|guard| {
             let Some((input, rejection)) = guard.as_ref() else {

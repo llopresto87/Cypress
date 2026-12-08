@@ -2354,7 +2354,7 @@ mod tests {
             identity: Some((1, 1, 1, 0)),
         };
         assert!(stale_record(&stale));
-        assert!(matches!(restore_outcome(stale), RestoreUpdate::Skipped(_)));
+        assert!(matches!(restore_outcome(stale), RestoreUpdate::Skipped(..)));
         fs::remove_file(looped)
     }
 
@@ -2414,7 +2414,9 @@ pub(in crate::dynamic_panes) enum RestoreUpdate {
         launcher: Vec<LauncherRecord>,
     },
     Project(Project),
-    Skipped(Option<SavedIdentity>),
+    /// The saved project could not be restored: its identity, and the path it was
+    /// saved under (the name the unavailable pane keeps showing).
+    Skipped(Option<SavedIdentity>, PathBuf),
     Finished,
     Unavailable(String),
 }
@@ -2492,10 +2494,10 @@ pub(in crate::dynamic_panes) fn start_restore(
 fn restore_outcome(record: SavedProject) -> RestoreUpdate {
     match record
         .identity
-        .and_then(|identity| Project::restore(record.path, identity).ok())
+        .and_then(|identity| Project::restore(record.path.clone(), identity).ok())
     {
         Some(project) => RestoreUpdate::Project(project),
-        None => RestoreUpdate::Skipped(record.identity),
+        None => RestoreUpdate::Skipped(record.identity, record.path),
     }
 }
 

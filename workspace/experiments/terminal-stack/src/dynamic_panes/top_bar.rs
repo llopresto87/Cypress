@@ -9,6 +9,7 @@
 //! controls and their focus and ownership gates.
 //!
 //! Window minimise, maximise and close stay with the operating system.
+use super::menu_popup;
 use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::tokens::tokens;
@@ -841,19 +842,25 @@ pub(super) fn choose_more(
     y: i32,
 ) -> Option<MoreChoice> {
     let entries = more_entries(availability);
-    let labels: Vec<&'static str> = entries.iter().map(|(_, label, _)| *label).collect();
-    let menu = fltk::menu::MenuItem::new(&labels);
-    for (index, (_, _, enabled)) in entries.iter().enumerate() {
-        if !enabled {
-            if let Some(mut item) = menu.at(index as i32) {
-                item.deactivate();
-            }
-        }
-    }
-    let picked = menu.popup(x, y)?.label()?;
-    entries
+    let items: Vec<menu_popup::Entry> = entries
         .iter()
-        .find(|(_, label, enabled)| *enabled && *label == picked)
+        .map(|(_, label, enabled)| {
+            // The hint after the separator dot is a right-aligned column.
+            match label.split_once("  \u{b7}  ") {
+                Some((text, hint)) => {
+                    let mut entry = menu_popup::Entry::new(text, *enabled);
+                    entry.hint = Some(hint);
+                    entry
+                }
+                None => menu_popup::Entry::new(label, *enabled),
+            }
+        })
+        .collect();
+    let right = app::first_window().map(|window| window.w());
+    let picked = menu_popup::popup(&items, x, y, 220, right)?;
+    entries
+        .get(picked)
+        .filter(|(_, _, enabled)| *enabled)
         .map(|(choice, _, _)| *choice)
 }
 

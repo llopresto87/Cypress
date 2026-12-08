@@ -27,7 +27,7 @@ use crate::theme::tokens::{self as theme_tokens, tokens};
 use crate::theme::{
     check_overrides, format_hex, parse_hex, Rejection, Rgb, Theme, UiOverrides, Warning,
 };
-use fltk::{enums::Color, input::Input, menu::MenuItem, widget::Widget};
+use fltk::{enums::Color, input::Input, widget::Widget};
 
 pub(super) const PANEL_W: i32 = 580;
 pub(super) const PANEL_H: i32 = 800;
@@ -1935,12 +1935,13 @@ impl Shared {
                         Some(_) => &SCROLLBACK_MENU[4],
                         None => &SCROLLBACK_MENU[5],
                     };
-                let menu = MenuItem::new(labels);
+                let entries: Vec<menu_popup::Entry> = labels
+                    .iter()
+                    .map(|label| menu_popup::Entry::new(label, true))
+                    .collect();
                 let at = (canvas.x() + anchor.0, canvas.y() + anchor.1);
-                let chosen = menu
-                    .popup(at.0, at.1)
-                    .and_then(|item| item.label())
-                    .and_then(|label| labels.iter().position(|candidate| *candidate == label));
+                let limit = app::first_window().map(|window| window.w());
+                let chosen = menu_popup::popup(&entries, at.0, at.1, 200, limit);
                 if let Some(limit) = chosen.and_then(|index| presets.get(index).copied()) {
                     if limit != current {
                         self.emit(Event::Scrollback(limit));

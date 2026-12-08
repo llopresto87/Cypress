@@ -8,7 +8,8 @@
 //! same confirmations the footer buttons used.
 use super::pane_header::{self, HeaderButton};
 use super::*;
-use fltk::menu::MenuItem;
+use super::menu_popup;
+use crate::icons::Icon;
 
 /// What the pointer is doing to the header, shared with the pane's draw closure.
 #[derive(Clone)]
@@ -104,21 +105,27 @@ pub(super) fn keyboard_request(
 /// Shows the menu and returns the chosen entry. Blocks in FLTK's popup loop.
 pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
     let entries = entries(snapshot);
-    let labels: Vec<&'static str> = entries.iter().map(|(_, label, _)| *label).collect();
-    let menu = MenuItem::new(&labels);
-    for (index, (_, _, enabled)) in entries.iter().enumerate() {
-        if !enabled {
-            if let Some(mut item) = menu.at(index as i32) {
-                item.deactivate();
-            }
-        }
-    }
-    let picked = menu.popup(x, y)?.label()?;
-    entries
+    let last = entries.len().saturating_sub(1);
+    let items: Vec<menu_popup::Entry> = entries
         .iter()
-        .find(|(_, label, enabled)| *enabled && *label == picked)
+        .enumerate()
+        .map(|(index, (_, label, enabled))| {
+            let mut entry = menu_popup::Entry::new(label, *enabled);
+            // A separator sets Close console apart from the controls above it.
+            entry.divider_after = index + 1 == last;
+            entry
+        })
+        .collect();
+    let right = app::first_window().map(|window| window.w());
+    let picked = menu_popup::popup(&items, x, y, MENU_MIN_WIDTH, right)?;
+    entries
+        .get(picked)
+        .filter(|(_, _, enabled)| *enabled)
         .map(|(choice, _, _)| *choice)
 }
+
+/// The narrowest a pane menu is drawn (wider than its "..." trigger).
+const MENU_MIN_WIDTH: i32 = 190;
 
 /// Applies a chosen entry exactly as the footer button did.
 pub(super) fn apply(
@@ -279,11 +286,16 @@ fn activate(
         HeaderButton::Zoom => PaneCommand::Zoom.queue(focus, pane_actions, false),
         HeaderButton::Close => PaneCommand::Close.queue(focus, pane_actions, false),
         HeaderButton::Split => {
-            let menu = MenuItem::new(&["Split right", "Split below"]);
-            let Some(label) = menu.popup(anchor.0, anchor.1).and_then(|item| item.label()) else {
+            let mut right = menu_popup::Entry::new("Split right", true);
+            right.icon = Some(Icon::SplitRight);
+            let mut below = menu_popup::Entry::new("Split below", true);
+            below.icon = Some(Icon::SplitBelow);
+            let limit = app::first_window().map(|window| window.w());
+            let Some(picked) = menu_popup::popup(&[right, below], anchor.0, anchor.1, 150, limit)
+            else {
                 return;
             };
-            let axis = if label == "Split right" {
+            let axis = if picked == 0 {
                 Axis::Vertical
             } else {
                 Axis::Horizontal

@@ -1431,7 +1431,10 @@ impl Inspector {
     /// take two lines each, so the estimate never overfills), keeping the first
     /// row shown where it was.
     fn fit_page_size(&mut self, available: i32) {
-        let rows = usize::try_from(available / 34).unwrap_or(0);
+        // The estimate assumes every row wraps to two lines, so it never overfills.
+        fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
+        let wrapped_row = 2 * fltk::draw::height() + 2 + ROW_PAD;
+        let rows = usize::try_from(available / wrapped_row).unwrap_or(0);
         let Some(old) = catalog::set_page_size(rows) else {
             return;
         };
@@ -3305,7 +3308,11 @@ impl Inspector {
             self.records.add(line);
             let wrapped = line.contains('\n');
             // FLTK's row height: the text's, or its icon's plus 2 (see `RowSpacers`).
-            heights.push(if wrapped { 2 * line_height + 2 } else { line_height });
+            heights.push(if wrapped {
+                2 * line_height + 2 + ROW_PAD
+            } else {
+                line_height + ROW_PAD
+            });
             if wrapped {
                 self.row_spacers.extra += line_height + 2;
             }
@@ -3342,12 +3349,10 @@ impl Inspector {
             section.has_source_outline()
                 || matches!(section, Section::KnowledgeGraph | Section::AuthoredPlanRows)
         });
-        let empty_structure = rows.is_empty()
-            && matches!(
-                section,
-                Some(Section::Api | Section::Architecture | Section::Data | Section::Evaluations)
-            )
-            && self.graph_overview.is_none();
+        // Nothing to relate: a section with no records, or a filter that matches
+        // none, shows no full-width detail button (the "back" button of an open
+        // detail still shows).
+        let empty_structure = rows.is_empty() && self.graph_overview.is_none();
         if detail && !empty_structure {
             self.graph_view
                 .set_label(match (section, self.graph_overview.is_some()) {
@@ -3644,6 +3649,14 @@ fn list_room(panel_width: i32, scrollbar: i32) -> i32 {
     (panel_width - 2 * PANEL_SIDE - scrollbar - 8 - 4).max(40)
 }
 
+/// Air added to a single-line list row (file names, search hits, outline), so the
+/// text does not touch the selection band.
+const ROW_PAD: i32 = 5;
+
+/// What a one-line row measures, text and padding (the layout estimate; the rows
+/// themselves are sized from the real font).
+const ROW_ESTIMATE: i32 = 18 + ROW_PAD;
+
 /// FLTK's browser makes a row one text line tall, or as tall as the row's icon.
 /// A name wrapped over two lines needs the taller row, so every record row
 /// carries an invisible icon one pixel wide: one line tall for most rows, two
@@ -3669,9 +3682,14 @@ impl RowSpacers {
                     .expect("a transparent 1 px wide image")
             };
             // FLTK makes a row as tall as its icon plus 2: the one-line spacer
-            // leaves the row at its text height, the two-line one holds two
-            // lines and a little air.
-            self.images = Some((line_height, make(line_height - 2), make(2 * line_height)));
+            // makes the row its text height plus `ROW_PAD`, the two-line one holds
+            // two lines, a little air and the same padding. The browser centres
+            // the text in the row, so the padding falls above and below.
+            self.images = Some((
+                line_height,
+                make(line_height + ROW_PAD - 2),
+                make(2 * line_height + ROW_PAD),
+            ));
         }
         let (_, single, double) = self.images.as_ref().expect("made above");
         if wrapped { double.clone() } else { single.clone() }
@@ -3682,7 +3700,7 @@ impl RowSpacers {
 /// the eight rows the beside-the-sidebar list was limited to. `extra` is what the
 /// wrapped rows of the page add.
 fn embedded_record_height(rows: usize, available: i32, scrollbar: i32, extra: i32) -> i32 {
-    let required = (rows.min(catalog::page_size()) as i32 * 18).max(8) + extra + scrollbar;
+    let required = (rows.min(catalog::page_size()) as i32 * ROW_ESTIMATE).max(8) + extra + scrollbar;
     available.clamp(8, required.max(8))
 }
 
@@ -3690,7 +3708,7 @@ fn catalog_record_height(rows: usize, available: i32, scrollbar: i32) -> i32 {
     // FLTK draws the horizontal scrollbar inside the browser's content height
     // when a relative path or search excerpt exceeds the sidebar width.
     let rows = rows.min(8) as i32;
-    let required = (rows * 18).clamp(8, 148) + scrollbar;
+    let required = (rows * ROW_ESTIMATE).clamp(8, 8 * ROW_ESTIMATE) + scrollbar;
     available.clamp(8, required)
 }
 
@@ -5478,11 +5496,11 @@ mod tests {
     #[test]
     fn a_single_wide_result_leaves_room_above_its_horizontal_scrollbar() {
         use super::super::{ARRANGE_HEIGHT, LIFECYCLE_HEIGHT, TOOLBAR_HEIGHT, WINDOW_MIN_HEIGHT};
-        assert_eq!(catalog_record_height(1, 200, 16), 34);
+        assert_eq!(catalog_record_height(1, 200, 16), ROW_ESTIMATE + 16);
         let panel = WINDOW_MIN_HEIGHT - ARRANGE_HEIGHT - LIFECYCLE_HEIGHT - TOOLBAR_HEIGHT;
         for (input, overview) in [(32, 0), (0, OVERVIEW_DETAILS_HEIGHT + 4)] {
             let available = catalog_available_height(panel, input, overview);
-            assert_eq!(catalog_record_height(1, available - available / 2, 16), 34);
+            assert_eq!(catalog_record_height(1, available - available / 2, 16), ROW_ESTIMATE + 16);
         }
     }
 
