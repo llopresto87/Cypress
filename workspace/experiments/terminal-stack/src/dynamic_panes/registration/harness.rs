@@ -147,9 +147,43 @@ fn unix_default_shell(path_var: Option<&OsStr>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/bin/sh"))
 }
 
+/// The shell a console starts on Windows when the user names none: PowerShell.
+/// PowerShell 7 (`pwsh`) when it is on `PATH`, otherwise the Windows PowerShell
+/// that ships with the system; `cmd.exe` only when neither can be found.
 #[cfg(windows)]
 pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
-    std::env::var_os("COMSPEC")
+    pick_windows_shell(
+        find_on_path("pwsh", std::env::var_os("PATH").as_deref()),
+        std::env::var_os("SystemRoot").as_deref(),
+        std::env::var_os("COMSPEC").as_deref(),
+        is_executable,
+    )
+}
+
+/// The choice itself, separate from the environment so it can be tested anywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pick_windows_shell(
+    pwsh: Option<PathBuf>,
+    system_root: Option<&OsStr>,
+    comspec: Option<&OsStr>,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if let Some(pwsh) = pwsh {
+        return pwsh;
+    }
+    let root = system_root
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let windows_powershell = root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    if exists(&windows_powershell) {
+        return windows_powershell;
+    }
+    comspec
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
@@ -230,6 +264,33 @@ mod tests {
             .find(|candidate| is_executable(candidate));
         assert_eq!(chosen, usual.unwrap_or_else(|| PathBuf::from("/bin/sh")));
         assert_eq!(unix_default_shell(None), chosen);
+    }
+
+    #[test]
+    fn windows_defaults_to_powershell_then_cmd() {
+        let root = std::ffi::OsString::from("/win");
+        let comspec = std::ffi::OsString::from("/win/System32/cmd.exe");
+        let system_ps = PathBuf::from("/win/System32/WindowsPowerShell/v1.0/powershell.exe");
+        // PowerShell 7 on PATH wins over everything.
+        let pwsh = PathBuf::from("/tools/pwsh.exe");
+        assert_eq!(
+            pick_windows_shell(Some(pwsh.clone()), Some(&root), Some(&comspec), |_| true),
+            pwsh
+        );
+        // Otherwise the Windows PowerShell that ships with the system.
+        assert_eq!(
+            pick_windows_shell(None, Some(&root), Some(&comspec), |path| path == system_ps),
+            system_ps
+        );
+        // Only when neither exists: the command interpreter.
+        assert_eq!(
+            pick_windows_shell(None, Some(&root), Some(&comspec), |_| false),
+            PathBuf::from(&comspec)
+        );
+        assert_eq!(
+            pick_windows_shell(None, None, None, |_| false),
+            PathBuf::from(r"C:\Windows\System32\cmd.exe")
+        );
     }
 
     #[test]

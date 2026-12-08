@@ -296,6 +296,13 @@ releases.
 
 ## Windows
 
+The default shell of a console is PowerShell: PowerShell 7 (`pwsh`) when it is on
+`PATH`, otherwise the Windows PowerShell that ships with the system
+(`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), and `cmd.exe`
+only when neither exists. On Linux and macOS the default is bash (see the shell
+choice in `registration/harness.rs`). A plain terminal still honours `SHELL`
+where it names a usable shell.
+
 An independent review of the port (commits 9dc0d03 to 689ecd8) found defects that
 have since been fixed, and limits that remain. None of it has been exercised on a
 real Windows desktop.
