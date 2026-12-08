@@ -131,7 +131,7 @@ fn the_path_the_owner_could_not_click_is_marked_without_its_sentence_period() {
 #[test]
 fn every_printed_shape_of_a_project_path() {
     let project = Project::new();
-    let root = project.root.canonicalize().unwrap();
+    let root = crate::project_paths::without_verbatim(project.root.canonicalize().unwrap());
     let inside = format!("{}/src/lib.rs", root.display());
     for (printed, expected) in [
         ("see reports/summary.md,", "reports/summary.md"),

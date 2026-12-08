@@ -1560,15 +1560,16 @@ mod tests {
 
     #[test]
     fn adding_refuses_a_project_folder_a_file_and_an_unsaveable_path() {
-        let registered = [PathBuf::from("/work/alpha-plant")];
-        let refused = refusal(Path::new("/work/alpha-plant"), &registered, true).unwrap();
+        let abs = registration::absolute_for_test;
+        let registered = [PathBuf::from(abs("/work/alpha-plant"))];
+        let refused = refusal(Path::new(&abs("/work/alpha-plant")), &registered, true).unwrap();
         assert!(refused.contains("registered project") && refused.contains("Projects"));
-        assert!(refusal(Path::new("/work/file.txt"), &registered, false)
+        assert!(refusal(Path::new(&abs("/work/file.txt")), &registered, false)
             .unwrap()
             .contains("not a folder"));
-        let long = format!("/{}", "d".repeat(2000));
+        let long = abs(&format!("/{}", "d".repeat(2000)));
         assert!(refusal(Path::new(&long), &registered, true).unwrap().contains("too long"));
-        assert_eq!(refusal(Path::new("/work/plain"), &registered, true), None);
+        assert_eq!(refusal(Path::new(&abs("/work/plain")), &registered, true), None);
     }
 
     #[test]

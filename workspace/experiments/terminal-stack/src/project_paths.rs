@@ -158,7 +158,10 @@ impl Probe {
             Path::new(path)
         };
         let inside = if path.is_absolute() {
-            path.strip_prefix(&self.canonical)
+            // A terminal prints a plain drive path, never the verbatim form
+            // `canonicalize` gives on Windows.
+            path.strip_prefix(&without_verbatim(self.canonical.clone()))
+                .or_else(|_| path.strip_prefix(&self.canonical))
                 .or_else(|_| path.strip_prefix(&self.root))
                 .ok()?
         } else {
@@ -184,6 +187,20 @@ impl Probe {
         }
         Some(names.iter().collect())
     }
+}
+
+/// The verbatim prefix taken off a Windows drive path (what `canonicalize`
+/// returns and no terminal shows); any other path, and every path elsewhere,
+/// unchanged.
+pub fn without_verbatim(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+            if windows_drive(rest) {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path
 }
 
 struct Parsed<'a> {
@@ -454,7 +471,7 @@ mod tests {
             project.open(inside.to_str().unwrap()),
             Some(PathBuf::from("src/lib.rs"))
         );
-        let canonical = project.root.canonicalize().unwrap().join("src/lib.rs");
+        let canonical = without_verbatim(project.root.canonicalize().unwrap()).join("src/lib.rs");
         assert_eq!(
             project.open(&format!("{}:7", canonical.display())),
             Some(PathBuf::from("src/lib.rs"))

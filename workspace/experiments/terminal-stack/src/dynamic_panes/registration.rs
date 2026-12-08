@@ -2,6 +2,8 @@
 
 mod arguments;
 mod bookmark_prefs;
+#[cfg(test)]
+pub(super) use bookmark_prefs::absolute_for_test;
 pub(super) mod harness;
 mod launch;
 #[cfg(feature = "plant-link-check")]

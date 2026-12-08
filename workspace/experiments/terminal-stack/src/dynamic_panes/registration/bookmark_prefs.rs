@@ -196,8 +196,20 @@ pub(super) fn encode(records: &[BookmarkRecord]) -> Value {
     )
 }
 
+/// A test path that is absolute on every platform: `/w/a` is relative on
+/// Windows, where a record (which must be absolute) is dropped as damaged.
+#[cfg(test)]
+pub(in crate::dynamic_panes) fn absolute_for_test(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{}", path.replace('/', "\\"))
+    } else {
+        path.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::absolute_for_test as abs;
     use super::*;
 
     fn record(path: &str, last_opened: u64) -> BookmarkRecord {
@@ -257,27 +269,27 @@ mod tests {
 
     #[test]
     fn records_round_trip_through_json() {
-        let mut first = record("/w/a", 5);
+        let mut first = record(&abs("/w/a"), 5);
         first.pinned = true;
         first.name = "Alpha notes".to_owned();
-        let list = vec![first, record("/w/b", 0)];
+        let list = vec![first, record(&abs("/w/b"), 0)];
         assert_eq!(decode(&encode(&list)), list);
         assert_eq!(encode(&[]), Value::Null);
         assert!(decode(&Value::Null).is_empty());
-        assert!(decode(&json!({"path": "/w/a"})).is_empty(), "not a list");
+        assert!(decode(&json!({"path": abs("/w/a")})).is_empty(), "not a list");
     }
 
     #[test]
     fn damaged_entries_are_dropped_one_at_a_time() {
         let value = json!([
-            {"path": "/w/ok", "name": "Fine", "pinned": true, "last_opened": 7},
+            {"path": abs("/w/ok"), "name": "Fine", "pinned": true, "last_opened": 7},
             {"path": "relative/dir"},
             {"path": 12},
             {"name": "no path"},
-            {"path": "/w/ctl\u{7}x"},
-            {"path": format!("/w/{}", "x".repeat(BookmarkRecord::PATH_LIMIT))},
-            {"path": "/w/ok", "name": "Again"},
-            {"path": "/w/typed", "name": 5, "pinned": "yes", "last_opened": -3},
+            {"path": abs("/w/ctl\u{7}x")},
+            {"path": abs(&format!("/w/{}", "x".repeat(BookmarkRecord::PATH_LIMIT)))},
+            {"path": abs("/w/ok"), "name": "Again"},
+            {"path": abs("/w/typed"), "name": 5, "pinned": "yes", "last_opened": -3},
             "text",
         ]);
         let records = decode(&value);
@@ -291,7 +303,7 @@ mod tests {
     #[test]
     fn a_hand_edited_file_cannot_exceed_the_limits() {
         let items: Vec<Value> = (0..BookmarkRecord::MAX + 10)
-            .map(|index| json!({"path": format!("/w/{index}"), "name": "n".repeat(500)}))
+            .map(|index| json!({"path": abs(&format!("/w/{index}")), "name": "n".repeat(500)}))
             .collect();
         let records = decode(&Value::Array(items));
         assert_eq!(records.len(), BookmarkRecord::MAX);
@@ -304,7 +316,7 @@ mod tests {
     fn sixty_four_maximal_records_stay_far_inside_the_preferences_size_cap() {
         let records: Vec<BookmarkRecord> = (0..BookmarkRecord::MAX)
             .map(|index| {
-                let mut path = format!("/{index:02}/");
+                let mut path = abs(&format!("/{index:02}/"));
                 path.push_str(&"d".repeat(BookmarkRecord::PATH_LIMIT - path.len()));
                 let mut record = record(&path, u64::MAX);
                 record.name = "é".repeat(BookmarkRecord::NAME_LIMIT);

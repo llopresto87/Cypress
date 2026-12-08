@@ -268,9 +268,14 @@ mod tests {
 
     #[test]
     fn windows_defaults_to_powershell_then_cmd() {
-        let root = std::ffi::OsString::from("/win");
-        let comspec = std::ffi::OsString::from("/win/System32/cmd.exe");
-        let system_ps = PathBuf::from("/win/System32/WindowsPowerShell/v1.0/powershell.exe");
+        // The roots must be absolute on the host for the choice to trust them.
+        let root = std::ffi::OsString::from(super::super::bookmark_prefs::absolute_for_test("/win"));
+        let comspec = PathBuf::from(&root).join("System32").join("cmd.exe").into_os_string();
+        let system_ps = PathBuf::from(&root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
         // PowerShell 7 on PATH wins over everything.
         let pwsh = PathBuf::from("/tools/pwsh.exe");
         assert_eq!(

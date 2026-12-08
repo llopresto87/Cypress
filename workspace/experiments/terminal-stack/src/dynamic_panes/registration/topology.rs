@@ -574,6 +574,7 @@ fn invalid() -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bookmark_prefs::absolute_for_test as abs;
     use super::*;
 
     #[test]
@@ -1025,7 +1026,7 @@ mod tests {
                 SavedConsole::Terminal
             }
         };
-        let folder = |id: ConsoleId| Some(std::path::PathBuf::from(format!("/work/{}", id.serial())));
+        let folder = |id: ConsoleId| Some(std::path::PathBuf::from(abs(&format!("/work/{}", id.serial()))));
         let saved =
             SavedLayout::capture_placed(&layout, None, kind, |_| None, folder).unwrap();
         // The project console's folder is not kept, the two terminals' are.
@@ -1038,7 +1039,7 @@ mod tests {
         assert_eq!(restored.cwds.len(), 2);
         for (id, path) in &restored.cwds {
             assert!(restored.terminals.contains(id));
-            assert!(path.starts_with("/work"));
+            assert!(path.starts_with(abs("/work")));
         }
         // No folders: no key, the file is what the previous build wrote.
         let none = SavedLayout::capture_with(&layout, None, kind).unwrap();
@@ -1066,7 +1067,7 @@ mod tests {
             value["cwds"] = cwds;
             LayoutRevision::decode(&value).unwrap()
         };
-        let long = format!("/{}", "x".repeat(MAX_CWD_BYTES));
+        let long = abs(&format!("/{}", "x".repeat(MAX_CWD_BYTES)));
         for damaged in [
             json!("text"),
             json!(7),
@@ -1075,9 +1076,9 @@ mod tests {
             json!([[1, 5]]),
             json!([["1", "/a"]]),
             json!([[1, "relative"]]),
-            json!([[0, "/project/console"]]),
-            json!([[9, "/past/the/end"]]),
-            json!([[1, "/ctl\u{7}x"]]),
+            json!([[0, abs("/project/console")]]),
+            json!([[9, abs("/past/the/end")]]),
+            json!([[1, abs("/ctl\u{7}x")]]),
             json!([[1, long]]),
         ] {
             let loaded = with(damaged.clone());
@@ -1085,10 +1086,16 @@ mod tests {
             assert_eq!(loaded.saved.restore().unwrap().layout.consoles().len(), 3);
         }
         // Good entries survive their damaged neighbours; a repeat is dropped.
-        let loaded = with(json!([[1, "/ok/a"], [1, "/ok/b"], "junk", [2, "/ok/c"], [0, "/no"]]));
+        let loaded = with(json!([
+            [1, abs("/ok/a")],
+            [1, abs("/ok/b")],
+            "junk",
+            [2, abs("/ok/c")],
+            [0, abs("/no")]
+        ]));
         let restored = loaded.saved.restore().unwrap();
         let paths: Vec<_> = restored.cwds.iter().map(|(_, path)| path.to_str().unwrap()).collect();
-        assert_eq!(paths, ["/ok/a", "/ok/c"]);
+        assert_eq!(paths, [abs("/ok/a"), abs("/ok/c")]);
     }
 
     #[test]
@@ -1098,7 +1105,8 @@ mod tests {
         for _ in 1..MAX_SAVED_CONSOLES {
             last = layout.split(last, Axis::Vertical).unwrap().0;
         }
-        let long = format!("/{}", "d".repeat(MAX_CWD_BYTES - 1));
+        let root = abs("/");
+        let long = format!("{root}{}", "d".repeat(MAX_CWD_BYTES - root.len()));
         let saved = SavedLayout::capture_placed(
             &layout,
             None,
@@ -1111,7 +1119,7 @@ mod tests {
         let text = serde_json::to_string(&LayoutRevision { revision: 1, saved }.encode()).unwrap();
         assert!(text.len() < 80 * 1024, "{} bytes", text.len());
         // One byte over the limit is not kept at all.
-        let over = format!("/{}", "d".repeat(MAX_CWD_BYTES));
+        let over = format!("{long}d");
         let saved = SavedLayout::capture_placed(
             &layout,
             None,
