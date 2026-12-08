@@ -218,14 +218,17 @@ Pending, in order:
    --ref main` forces one. Each refresh adds about 50 MB to the history, and the macOS
    jobs depend on GitHub having a macOS runner (a missing runner delays the refresh
    until the jobs are re-run).
-1a. Open bug, reported by the owner on 2026-12-08 against the committed Linux x86_64
-   binary on one of their own projects (private, not named here): clicking the left
-   sidebar's items always lands on Overview. Not reproduced on synthetic plants (the
-   pages open and persist, also after a plain terminal is selected); the owner allowed
-   that project as a read-only test plant and offered to show the bug live. Investigate
-   with the project's real records (sidebar `view.active`, the inspector's context and
-   readiness gates, `selection_epoch` resets) and fix; the committed binary then needs
-   the next refresh.
+1a. Closed on 2026-12-08: the owner saw the left sidebar's items always land on Overview
+   in an older committed Linux binary; the current committed build (source `719e8a0`
+   and later, see `workspace/bin/BUILT-FROM.txt`) does not show it, and a private-display
+   run against the owner's own project (read-only test plant, private, not named here)
+   opened Development and Decisions correctly. If it returns, suspect a stale binary
+   first (compare the binary with `BUILT-FROM.txt`), then the inspector's context resets.
+1d. Open, reported by the owner from the live binary on 2026-12-08: (a) setting a colour to
+   pure black in Dark was still rejected (no restriction on colours is wanted; an option
+   to disable one would do), (b) the terminal palette's Light mode does not apply while
+   the interface theme is Dark (the two settings must not depend on each other). An agent
+   is fixing both; check that its commits landed.
 1c. The two workspace guides (`workspace/README.md` and the native guide
    `workspace/experiments/terminal-stack/README.md`) predate the redesign; an agent is
    bringing them up to date (themes, panes, dock, Bookmarks, shortcuts, shells, binaries
