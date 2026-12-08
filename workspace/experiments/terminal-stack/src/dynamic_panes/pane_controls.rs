@@ -37,6 +37,9 @@ pub(super) enum Command {
     Sidebar,
     Split(Axis),
     Zoom,
+    /// Minimize the selected console to the dock in the status bar
+    /// (Ctrl+Shift+D). Its session keeps running.
+    Minimize,
     Close,
     SelectOrder(Order),
     SelectAttention,
@@ -73,6 +76,7 @@ impl Command {
             (_, 'h') => Self::Split(Axis::Horizontal),
             (_, 'v') => Self::Split(Axis::Vertical),
             (_, 'z') => Self::Zoom,
+            (_, 'd') => Self::Minimize,
             (_, 'w') => Self::Close,
             (Key::Left, _) => Self::SelectDirection(Direction::Left),
             (Key::Right, _) => Self::SelectDirection(Direction::Right),
@@ -225,6 +229,36 @@ mod tests {
         );
         assert_eq!(Command::from_shortcut(Key::from_char('r'), Shortcut::Ctrl, false, false), None);
         assert_eq!(Command::from_shortcut(Key::F2, Shortcut::None, false, false), None);
+    }
+
+    /// Minimize is Ctrl+Shift+D, the chord next to Zoom's family that no other
+    /// command used; Ctrl+Shift+M keeps opening the pane menu.
+    #[test]
+    fn control_shift_d_minimizes_and_control_shift_m_still_opens_the_pane_menu() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        for letter in ['d', 'D'] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char(letter), chord, false, false),
+                Some(Command::Minimize)
+            );
+        }
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('m'), chord, false, false),
+            Some(Command::PaneMenu)
+        );
+        for state in [
+            Shortcut::None,
+            Shortcut::Ctrl,
+            Shortcut::Shift,
+            Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt,
+            Shortcut::Meta | Shortcut::Shift,
+        ] {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char('d'), state, true, false),
+                None,
+                "{state:?} must reach the terminal"
+            );
+        }
     }
 
     #[test]

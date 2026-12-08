@@ -227,6 +227,10 @@ enum Action {
     CancelLaunch,
     Resize(SplitId, f64),
     Zoom,
+    /// Minimize the selected console to the dock.
+    Minimize,
+    /// A click on the dock in the status bar.
+    Dock(status_bar::DockClick),
     SelectOrder(Order),
     SelectAttention,
     SelectDirection(crate::pane_layout::Direction),
@@ -1122,9 +1126,32 @@ struct Pane {
     checking_project: bool,
     fixture_retry: Option<&'static str>,
     title: String,
+    /// Output arrived while the pane was minimized: the dock chip's activity dot.
+    dock_activity: bool,
 }
 
 impl Pane {
+    /// The state the dock chip shows.
+    fn dock_state(&self) -> status_bar::ChipState {
+        use status_bar::ChipState;
+        match &self.session {
+            None => ChipState::Stopped,
+            Some(session) => {
+                let session = session.borrow();
+                if session.user_stop_requested {
+                    ChipState::Stopped
+                } else if session.exit_status.is_some()
+                    || session.connection_closed
+                    || self.fixture_retry.is_some()
+                {
+                    ChipState::Exited
+                } else {
+                    ChipState::Running
+                }
+            }
+        }
+    }
+
     /// Whether a program runs in the pane (a stopped or restored placeholder, or
     /// a console whose program has exited, does not).
     fn is_running(&self) -> bool {
@@ -1517,6 +1544,8 @@ fn projected_neighbor(
     direction: crate::pane_layout::Direction,
     text: TextSize,
 ) -> Option<ConsoleId> {
+    // Minimized consoles are not tiled: navigate the tree as it is shown.
+    let layout = &layout.visible();
     let root = layout.root()?;
     if layout.zoomed().is_some() {
         return layout.adjacent(console, direction);
@@ -1554,6 +1583,9 @@ fn initial_console_size(
     bounds: Bounds,
     text: TextSize,
 ) -> Option<TerminalSize> {
+    // A new or restored console is sized in the tree as it is shown, without
+    // the minimized consoles.
+    let layout = &layout.visible();
     let size = |bounds: Bounds| TerminalSize::for_text(bounds.w, bounds.h, text);
     let (console, split_axis) = match target {
         LaunchTarget::First => return layout.root().is_none().then(|| size(bounds)),
@@ -1597,6 +1629,12 @@ fn initial_console_size(
         }
     }
     None
+}
+
+/// Where a menu opened from the dock starts: above the bar, whose chips sit at
+/// the window's bottom edge, for `entries` rows (a row is about 24 px).
+fn dock_menu_top(bar_y: i32, entries: usize) -> i32 {
+    (bar_y - entries as i32 * 24 - 16).max(0)
 }
 
 fn workspace_notice(explicit: Option<&str>, compact: bool, has_project: bool) -> Option<&str> {
@@ -2183,6 +2221,7 @@ fn new_pane(
         checking_project: false,
         fixture_retry: None,
         title,
+        dock_activity: false,
     }
 }
 
@@ -2430,6 +2469,7 @@ fn stopped_pane(
         checking_project: false,
         fixture_retry: None,
         title,
+        dock_activity: false,
     };
     pane.redraw_stopped();
     pane
@@ -2553,6 +2593,10 @@ fn project(
     actions: app::Sender<Action>,
     text: TextSize,
 ) -> bool {
+    // Minimized consoles stay in the tree but are not tiled; every one of them
+    // is hidden here with the rest, and only the shown tree is placed.
+    let minimized = layout.minimized().len();
+    let layout = &layout.visible();
     for pane in panes.values_mut() {
         if let Some(mut parent) = pane.frame.parent() {
             parent.remove(&pane.frame);
@@ -2564,22 +2608,34 @@ fn project(
     let Some(root) = layout.root() else {
         // The empty workspace says what to do and offers it: a card with the two
         // ways to start, the Projects launcher and a plain terminal.
-        let mut empty = Frame::new(bounds.x, bounds.y, bounds.w, bounds.h, "No consoles open");
+        let all_minimized = minimized > 0;
+        let (heading, hint): (&'static str, &'static str) = if all_minimized {
+            (
+                "All terminals are minimized",
+                "Their sessions keep running. Restore one from the dock below, or all of them.",
+            )
+        } else {
+            (
+                "No consoles open",
+                "Open a project folder, or start a plain terminal in your home folder.",
+            )
+        };
+        let mut empty = Frame::new(bounds.x, bounds.y, bounds.w, bounds.h, heading);
         let palette = theme::selected();
         palette.style_frame(&mut empty, theme::Role::Window, 18);
         empty.set_label_type(fltk::enums::LabelType::None);
-        empty.draw(|empty| {
+        empty.draw(move |empty| {
             let t = theme::tokens();
             let (cx, cy) = (empty.x() + empty.w() / 2, empty.y() + empty.h() / 2);
             draw::set_draw_color(theme::color(t.window));
             draw::draw_rectf(empty.x(), empty.y(), empty.w(), empty.h());
             draw::set_font(theme::fonts::chrome_bold_font(), 18);
             draw::set_draw_color(theme::color(t.text_strong));
-            draw::draw_text2("No consoles open", cx - 240, cy - 62, 480, 28, Align::Center);
+            draw::draw_text2(heading, cx - 240, cy - 62, 480, 28, Align::Center);
             draw::set_font(theme::fonts::chrome_font(), 13);
             draw::set_draw_color(theme::color(t.muted));
             draw::draw_text2(
-                "Open a project folder, or start a plain terminal in your home folder.",
+                hint,
                 cx - 240,
                 cy - 30,
                 480,
@@ -2590,7 +2646,11 @@ fn project(
         host.add(&empty);
         let (cx, cy) = (bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
         for (index, (label, action)) in [
-            ("Open a project", Action::OpenLauncher),
+            if all_minimized {
+                ("Restore all", Action::Dock(status_bar::DockClick::RestoreAll))
+            } else {
+                ("Open a project", Action::OpenLauncher)
+            },
             ("New terminal", Action::NewTerminal),
         ]
         .into_iter()
@@ -2615,7 +2675,11 @@ fn project(
     let compact = bounds.w < min_w || bounds.h < min_h;
     let visible_root = match (layout.zoomed(), compact) {
         (Some(id), _) => NodeId::Console(id),
-        (None, true) => NodeId::Console(selected.expect("selected console")),
+        (None, true) => NodeId::Console(
+            selected
+                .or_else(|| layout.consoles().first().copied())
+                .expect("a shown console"),
+        ),
         (None, false) => root,
     };
 
@@ -2703,7 +2767,17 @@ fn allocate_console(
 
 fn allocate_slot(layout: &mut Layout, target: LaunchTarget) -> Option<ConsoleId> {
     match target {
-        LaunchTarget::First => layout.open_first(),
+        LaunchTarget::First => layout.open_first().or_else(|| {
+            // Every console is minimized: the new one takes the first one's
+            // place beside it and fills the work area alone.
+            let all = layout.consoles();
+            all.iter()
+                .all(|id| layout.is_minimized(*id))
+                .then(|| all.first().copied())
+                .flatten()
+                .and_then(|first| layout.split(first, Axis::Vertical))
+                .map(|(id, _)| id)
+        }),
         LaunchTarget::Existing(_) => None,
         LaunchTarget::Split { console, axis } => layout.split(console, axis).map(|(id, _)| id),
     }
@@ -3805,7 +3879,7 @@ pub(crate) fn run(
     outer.end();
     // The reference's status bar closes the window. The footer row above it is a
     // temporary secondary strip (see the toolbar note).
-    let mut status_bar = status_bar::StatusBar::new();
+    let mut status_bar = status_bar::StatusBar::new(send);
     root.fixed(&status_bar.widget, status_bar::STATUS_BAR_HEIGHT);
     root.end();
     // The left sidebar IS the inspector: its drill-in page and the inspector panel
@@ -4082,6 +4156,11 @@ pub(crate) fn run(
     // availability of Stop, Start, Review and the scrollback actions for the
     // selected console) has been refreshed; the menu then opens from it.
     let mut pending_pane_menu: Option<pane_menu::MenuRequest> = None;
+    // The dock's menus (a chip's, and the `+N` chip's), shown after the actions
+    // like the pane menu, and a rename that waits for its pane to be shown.
+    let mut pending_dock_menu: Option<(ConsoleId, i32, i32)> = None;
+    let mut pending_dock_overflow: Option<(i32, i32)> = None;
+    let mut rename_after_restore: Option<ConsoleId> = None;
     // Whether "Terminal references" can act now (a console that supports the
     // reader is open), for the top bar's overflow menu.
     let mut references_ready = false;
@@ -4379,8 +4458,13 @@ pub(crate) fn run(
                             pane.redraw_stopped();
                             panes.insert(id, pane);
                         }
-                        if let Some(id) = restored.selected.or_else(|| panes.keys().copied().min())
-                        {
+                        if let Some(id) = restored.selected.or_else(|| {
+                            panes
+                                .keys()
+                                .copied()
+                                .filter(|id| !layout.is_minimized(*id))
+                                .min()
+                        }) {
                             focus.select(id);
                         }
                         layout_changes.restore_selection(focus.selected.get());
@@ -4618,6 +4702,7 @@ pub(crate) fn run(
                     }
                     PaneCommand::Split(axis) => Action::Split(axis),
                     PaneCommand::Zoom => Action::Zoom,
+                    PaneCommand::Minimize => Action::Minimize,
                     PaneCommand::Close => match focus.selected.get() {
                         Some(console) => Action::CloseConsole(console),
                         None => continue,
@@ -6507,7 +6592,8 @@ pub(crate) fn run(
                 continue;
             }
 
-            if matches!(action, Action::CloseConsole(id) if focus.selected.get() != Some(id)) {
+            if matches!(action, Action::CloseConsole(id) if focus.selected.get() != Some(id) && !layout.is_minimized(id))
+            {
                 continue;
             }
             clear_console_input(&focus, &mut panes);
@@ -6525,8 +6611,13 @@ pub(crate) fn run(
                 | Action::OpenSettings
                 | Action::Settings(_) => {}
                 Action::CloseConsole(id) => {
+                    let was_minimized = layout.is_minimized(id);
                     let question = if panes.get(&id).is_some_and(|pane| pane.session.is_some()) {
-                        "Close the selected console and end its terminal session?"
+                        if was_minimized {
+                            "Close this minimized console and end its terminal session?"
+                        } else {
+                            "Close the selected console and end its terminal session?"
+                        }
                     } else {
                         "Remove the selected stopped console?"
                     };
@@ -6545,9 +6636,22 @@ pub(crate) fn run(
                             layout_changes.mark_topology_changed();
                             match closed {
                                 Close::Empty => focus.clear_selection(),
+                                // A minimized console leaves the selection alone.
+                                Close::Remaining { .. } if was_minimized => {}
                                 Close::Remaining { neighbor } => {
-                                    focus.select(neighbor);
-                                    restore_console_focus = focus.gate_reader(neighbor);
+                                    // The neighbour that takes over is a shown one.
+                                    let next = if layout.is_minimized(neighbor) {
+                                        layout.visible_neighbor(neighbor)
+                                    } else {
+                                        Some(neighbor)
+                                    };
+                                    match next {
+                                        Some(next) => {
+                                            focus.select(next);
+                                            restore_console_focus = focus.gate_reader(next);
+                                        }
+                                        None => focus.clear_selection(),
+                                    }
                                 }
                             }
                             #[cfg(feature = "plant-link-check")]
@@ -6707,6 +6811,74 @@ pub(crate) fn run(
                         }
                     }
                 }
+                Action::Minimize => {
+                    if let Some(id) = selected {
+                        if layout.minimize(id) {
+                            if let Some(pane) = panes.get_mut(&id) {
+                                pane.dock_activity = false;
+                            }
+                            match layout.visible_neighbor(id) {
+                                Some(next) => {
+                                    focus.select(next);
+                                    if layout.zoomed().is_some() {
+                                        layout.zoom(next);
+                                    }
+                                    restore_console_focus = focus.gate_reader(next);
+                                }
+                                None => focus.clear_selection(),
+                            }
+                            layout_changes.mark_topology_changed();
+                            reproject = true;
+                        }
+                    }
+                }
+                Action::Dock(click) => {
+                    if !focus.observe_window()
+                        || focus.launch.get().is_some()
+                        || focus.confirming_dialog.get()
+                    {
+                        continue;
+                    }
+                    match click {
+                        status_bar::DockClick::Restore(id) => {
+                            if layout.unminimize(id) {
+                                if let Some(pane) = panes.get_mut(&id) {
+                                    pane.dock_activity = false;
+                                }
+                                focus.select(id);
+                                if layout.zoomed().is_some() {
+                                    layout.zoom(id);
+                                }
+                                restore_console_focus = focus.gate_reader(id);
+                                layout_changes.mark_topology_changed();
+                                reproject = true;
+                            }
+                        }
+                        status_bar::DockClick::RestoreAll => {
+                            let ids = layout.minimized().to_vec();
+                            if layout.unminimize_all() {
+                                for id in &ids {
+                                    if let Some(pane) = panes.get_mut(id) {
+                                        pane.dock_activity = false;
+                                    }
+                                }
+                                layout.restore();
+                                if selected.is_none() {
+                                    focus.select(ids[0]);
+                                    restore_console_focus = focus.gate_reader(ids[0]);
+                                }
+                                layout_changes.mark_topology_changed();
+                                reproject = true;
+                            }
+                        }
+                        status_bar::DockClick::Menu(id, x, y) => {
+                            pending_dock_menu = Some((id, x, y));
+                        }
+                        status_bar::DockClick::Overflow(x, y) => {
+                            pending_dock_overflow = Some((x, y));
+                        }
+                    }
+                }
                 Action::SelectAttention => {
                     let consoles = layout.consoles();
                     if let Some(id) = terminal_attention::next_marked(&consoles, selected, |id| {
@@ -6714,18 +6886,26 @@ pub(crate) fn run(
                             .get(&id)
                             .is_some_and(|pane| pane.attention.get().pending())
                     }) {
+                        // A minimized console that wants attention comes back.
+                        let revealed = layout.unminimize(id);
+                        if revealed {
+                            if let Some(pane) = panes.get_mut(&id) {
+                                pane.dock_activity = false;
+                            }
+                            layout_changes.mark_topology_changed();
+                        }
                         focus.select(id);
                         if layout.zoomed().is_some() {
                             layout.zoom(id);
                         }
-                        reproject |= compact || layout.zoomed().is_some();
+                        reproject |= revealed || compact || layout.zoomed().is_some();
                         if keyboard_terminal_focus {
                             restore_console_focus = focus.gate_reader(id);
                         }
                     }
                 }
                 Action::SelectOrder(order) => {
-                    let consoles = layout.consoles();
+                    let consoles = layout.visible_consoles();
                     if let Some(index) =
                         selected.and_then(|id| consoles.iter().position(|&console| console == id))
                     {
@@ -6784,7 +6964,7 @@ pub(crate) fn run(
                     }
                 }
                 Action::ToggleArrange => {
-                    if arrangement_enabled && layout.consoles().len() > 1 {
+                    if arrangement_enabled && layout.visible_consoles().len() > 1 {
                         let arranging = !focus.arranging.get();
                         focus.arranging.set(arranging);
                         if arranging {
@@ -7774,8 +7954,15 @@ pub(crate) fn run(
                 text_size,
             );
         }
+        if rename_after_restore.is_some_and(|id| !layout.is_minimized(id) && panes.contains_key(&id)) {
+            if let Some(id) = rename_after_restore.take() {
+                send.send(Action::RenamePane(id));
+            }
+        } else if rename_after_restore.is_some_and(|id| !panes.contains_key(&id)) {
+            rename_after_restore = None;
+        }
         if arrangement_enabled {
-            let order = layout.consoles();
+            let order = layout.visible_consoles();
             let position = focus
                 .selected
                 .get()
@@ -8038,11 +8225,25 @@ pub(crate) fn run(
                     )
                 }
             });
+            let dock = layout
+                .minimized()
+                .iter()
+                .filter_map(|id| {
+                    let pane = panes.get(id)?;
+                    Some(status_bar::Chip {
+                        id: *id,
+                        title: pane.display_title(),
+                        state: pane.dock_state(),
+                        activity: pane.dock_activity || pane.attention.get().pending(),
+                    })
+                })
+                .collect();
             status_bar.set(status_bar::State {
                 branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
                 choose_console: console.is_none(),
                 console,
                 shift_click_hint: crate::terminal_links::shift_hint_active(),
+                dock,
             });
         }
         let output_ready = focus
@@ -8309,6 +8510,9 @@ pub(crate) fn run(
                 // Every turn can service chrome and input. Only one ready
                 // terminal gets the existing bounded PTY receive allowance.
                 let output_changed = output_console == Some(id) && session.receive();
+                if output_changed && !visible && layout.is_minimized(id) {
+                    pane.dock_activity = true;
+                }
                 let content_changed = output_changed || resized || scrollback_changed;
                 let previous_attention = pane.attention.get();
                 let mut attention = previous_attention;
@@ -8497,6 +8701,68 @@ pub(crate) fn run(
                 };
                 if let Some(choice) = pane_menu::choose(&snapshot, request.x, request.y) {
                     pane_menu::apply(choice, &snapshot, &focus, send);
+                }
+            }
+        }
+        let dock_menus_allowed = focus.observe_window()
+            && focus.launch.get().is_none()
+            && !focus.confirming_dialog.get()
+            && !focus.review_blocks_input.get();
+        if let Some((id, x, y)) = pending_dock_menu.take() {
+            if dock_menus_allowed && layout.is_minimized(id) {
+                let entries = [
+                    menu_popup::Entry::new("Restore", true),
+                    menu_popup::Entry::new("Rename", true),
+                    menu_popup::Entry::new("Close console", true),
+                ];
+                let top = dock_menu_top(y, entries.len());
+                let right = app::first_window().map(|window| window.w());
+                match menu_popup::popup(&entries, x, top, 170, right) {
+                    Some(0) => send.send(Action::Dock(status_bar::DockClick::Restore(id))),
+                    Some(1) => {
+                        rename_after_restore = Some(id);
+                        send.send(Action::Dock(status_bar::DockClick::Restore(id)));
+                    }
+                    Some(2) => {
+                        // Closing ends the session: the same confirmation as
+                        // the header's Close.
+                        send.send(Action::CloseConsole(id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some((x, y)) = pending_dock_overflow.take() {
+            if dock_menus_allowed && !layout.minimized().is_empty() {
+                let mut ids = Vec::new();
+                let mut entries = Vec::new();
+                for id in layout.minimized() {
+                    if let Some(pane) = panes.get(id) {
+                        ids.push(*id);
+                        entries.push(menu_popup::Entry::owned(
+                            format!(
+                                "{} · {}",
+                                status_bar::menu_label(&pane.display_title()),
+                                pane.dock_state().word()
+                            ),
+                            true,
+                        ));
+                    }
+                }
+                if let Some(last) = entries.last_mut() {
+                    last.divider_after = true;
+                }
+                entries.push(menu_popup::Entry::new("Restore all", true));
+                let top = dock_menu_top(y, entries.len());
+                let right = app::first_window().map(|window| window.w());
+                match menu_popup::popup(&entries, x, top, 220, right) {
+                    Some(index) if index < ids.len() => {
+                        send.send(Action::Dock(status_bar::DockClick::Restore(ids[index])));
+                    }
+                    Some(index) if index == ids.len() => {
+                        send.send(Action::Dock(status_bar::DockClick::RestoreAll));
+                    }
+                    _ => {}
                 }
             }
         }

@@ -44,6 +44,9 @@ const LABEL_GAP: i32 = 12;
 const LABEL_MIN_WIDTH: i32 = 360;
 /// Below this header width the Zoom button moves into the "more" menu.
 const ZOOM_MIN_WIDTH: i32 = 220;
+/// Below this header width the Minimize button moves into the "more" menu
+/// first (it is the fifth button, and the title needs the room).
+const MINIMIZE_MIN_WIDTH: i32 = 280;
 /// The narrowest title the layout keeps before it truncates the status text.
 const TITLE_MIN: i32 = 56;
 
@@ -51,15 +54,17 @@ const TITLE_MIN: i32 = 56;
 pub(super) enum HeaderButton {
     More,
     Split,
+    Minimize,
     Zoom,
     Close,
 }
 
 impl HeaderButton {
     /// Left to right, as drawn.
-    pub(super) const ORDER: [HeaderButton; 4] = [
+    pub(super) const ORDER: [HeaderButton; 5] = [
         HeaderButton::More,
         HeaderButton::Split,
+        HeaderButton::Minimize,
         HeaderButton::Zoom,
         HeaderButton::Close,
     ];
@@ -68,6 +73,7 @@ impl HeaderButton {
         match self {
             HeaderButton::More => Icon::More,
             HeaderButton::Split => Icon::Split,
+            HeaderButton::Minimize => Icon::Minimize,
             HeaderButton::Zoom => Icon::Zoom,
             HeaderButton::Close => Icon::Close,
         }
@@ -78,6 +84,7 @@ impl HeaderButton {
         match self {
             HeaderButton::More => c"More console actions",
             HeaderButton::Split => c"Split this console",
+            HeaderButton::Minimize => c"Minimize (Ctrl+Shift+D)",
             HeaderButton::Zoom => c"Zoom this console (Ctrl+Shift+Z)",
             HeaderButton::Close => c"Close this console (Ctrl+Shift+W)",
         }
@@ -88,6 +95,7 @@ impl HeaderButton {
         match self {
             HeaderButton::More => "More console actions",
             HeaderButton::Split => "Split this console",
+            HeaderButton::Minimize => "Minimize (Ctrl+Shift+D)",
             HeaderButton::Zoom => "Zoom this console (Ctrl+Shift+Z)",
             HeaderButton::Close => "Close this console (Ctrl+Shift+W)",
         }
@@ -118,6 +126,8 @@ pub(super) struct HeaderLayout {
     pub(super) text: Rect,
     /// Whether Zoom lives in the "more" menu instead of a button.
     pub(super) zoom_in_menu: bool,
+    /// Whether Minimize lives in the "more" menu instead of a button.
+    pub(super) minimize_in_menu: bool,
 }
 
 impl HeaderLayout {
@@ -140,9 +150,11 @@ impl HeaderLayout {
 /// width of the harness label (0 when there is none).
 pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
     let zoom_in_menu = width < ZOOM_MIN_WIDTH;
+    let minimize_in_menu = width < MINIMIZE_MIN_WIDTH;
     let buttons_wanted: Vec<HeaderButton> = HeaderButton::ORDER
         .into_iter()
         .filter(|button| !(zoom_in_menu && *button == HeaderButton::Zoom))
+        .filter(|button| !(minimize_in_menu && *button == HeaderButton::Minimize))
         .collect();
     let y = CARD_INSET + (HEADER_BAR_HEIGHT - BUTTON) / 2 + 1;
     let total = buttons_wanted.len() as i32 * BUTTON + (buttons_wanted.len() as i32 - 1) * BUTTON_GAP;
@@ -180,6 +192,7 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
             h: HEADER_BAR_HEIGHT,
         },
         zoom_in_menu,
+        minimize_in_menu,
     }
 }
 
@@ -580,8 +593,8 @@ mod tests {
     #[test]
     fn a_wide_header_keeps_label_and_all_four_buttons_without_overlap() {
         let layout = layout(820, 80);
-        assert_eq!(layout.buttons.len(), 4);
-        assert!(!layout.zoom_in_menu);
+        assert_eq!(layout.buttons.len(), 5);
+        assert!(!layout.zoom_in_menu && !layout.minimize_in_menu);
         let label = layout.harness.expect("label fits");
         let first = layout.buttons[0].1;
         assert!(label.x + label.w < first.x, "label ends before the buttons");
@@ -597,9 +610,12 @@ mod tests {
     fn narrowing_drops_the_label_first_then_moves_zoom_into_the_menu() {
         let wide = layout(400, 80);
         assert!(wide.harness.is_some());
+        assert!(wide.rect_of(HeaderButton::Minimize).is_some());
         let narrow = layout(260, 80);
         assert!(narrow.harness.is_none(), "label is dropped below 280");
         assert_eq!(narrow.buttons.len(), 4, "zoom is still a button at 260");
+        assert!(narrow.minimize_in_menu, "minimize moved into the menu first");
+        assert!(narrow.rect_of(HeaderButton::Minimize).is_none());
         let narrower = layout(200, 80);
         assert!(narrower.zoom_in_menu);
         assert!(narrower.rect_of(HeaderButton::Zoom).is_none());

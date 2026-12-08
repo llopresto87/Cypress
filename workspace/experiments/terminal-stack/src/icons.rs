@@ -72,10 +72,12 @@ pub(crate) enum Icon {
     ChevronsLeft,
     /// Two chevrons pointing right: the next table.
     ChevronsRight,
+    /// A bar resting on the bottom edge: minimize a terminal to the dock.
+    Minimize,
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 41] = [
+    pub(crate) const ALL: [Icon; 42] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -117,6 +119,7 @@ impl Icon {
         Icon::ChevronLeft,
         Icon::ChevronsLeft,
         Icon::ChevronsRight,
+        Icon::Minimize,
     ];
 
     /// A short, stable name for tooltips, tests and accessible names.
@@ -163,6 +166,7 @@ impl Icon {
             Icon::ChevronLeft => "Previous",
             Icon::ChevronsLeft => "Previous table",
             Icon::ChevronsRight => "Next table",
+            Icon::Minimize => "Minimize",
         }
     }
 
@@ -214,6 +218,7 @@ impl Icon {
             Icon::ChevronLeft => "M15 5l-7 7 7 7",
             Icon::ChevronsLeft => "M12 5l-7 7 7 7 M19 5l-7 7 7 7",
             Icon::ChevronsRight => "M12 5l7 7-7 7 M5 5l7 7-7 7",
+            Icon::Minimize => "M5 18h14",
             Icon::Warning => "M12 3l10 18H2z M12 10v5 M11.4 18a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0",
         }
     }
@@ -307,7 +312,7 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 41);
+        assert_eq!(Icon::ALL.len(), 42);
     }
 
     #[test]

@@ -30,7 +30,7 @@ const HINT_GAP: i32 = 24;
 const FRAME: i32 = 8;
 
 pub(super) struct Entry {
-    pub(super) label: &'static str,
+    pub(super) label: std::borrow::Cow<'static, str>,
     /// A shortcut hint, spelled as everywhere else ("Ctrl+Shift+N").
     pub(super) hint: Option<&'static str>,
     pub(super) enabled: bool,
@@ -41,8 +41,13 @@ pub(super) struct Entry {
 
 impl Entry {
     pub(super) fn new(label: &'static str, enabled: bool) -> Self {
+        Self::owned(std::borrow::Cow::Borrowed(label), enabled)
+    }
+
+    /// An entry whose text is built at run time (a terminal's title).
+    pub(super) fn owned(label: impl Into<std::borrow::Cow<'static, str>>, enabled: bool) -> Self {
         Self {
-            label,
+            label: label.into(),
             hint: None,
             enabled,
             divider_after: false,
@@ -70,7 +75,7 @@ fn display_labels(entries: &[Entry], min_width: i32) -> (Vec<String>, i32) {
         0
     };
     let own_width = |entry: &Entry| {
-        text_width(entry.label) + if entry.icon.is_some() { icon_room } else { 0 }
+        text_width(&entry.label) + if entry.icon.is_some() { icon_room } else { 0 }
     };
     let widest = entries
         .iter()

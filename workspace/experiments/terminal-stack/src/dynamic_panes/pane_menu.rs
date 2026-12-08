@@ -52,6 +52,7 @@ pub(super) enum Choice {
     ReturnLive,
     Rename,
     Zoom,
+    Minimize,
     Close,
 }
 
@@ -62,6 +63,8 @@ const RESIZE_LABEL: &str = "Retry terminal resize";
 const LIVE_LABEL: &str = "Return to live output";
 const RENAME_LABEL: &str = "Rename";
 const ZOOM_LABEL: &str = "Zoom console";
+const MINIMIZE_LABEL: &str = "Minimize";
+const MINIMIZE_HINT: &str = "Ctrl+Shift+D";
 const CLOSE_LABEL: &str = "Close console";
 
 /// Pure: the entries and their enabled state, in menu order.
@@ -79,6 +82,7 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
     if snapshot.zoom_in_menu {
         entries.push((Choice::Zoom, ZOOM_LABEL, true));
     }
+    entries.push((Choice::Minimize, MINIMIZE_LABEL, true));
     entries.push((Choice::Close, CLOSE_LABEL, true));
     entries
 }
@@ -113,7 +117,10 @@ pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
         .iter()
         .enumerate()
         .map(|(index, (_, label, enabled))| {
-            let mut entry = menu_popup::Entry::new(label, *enabled);
+            let mut entry = menu_popup::Entry::new(*label, *enabled);
+            if *label == MINIMIZE_LABEL {
+                entry.hint = Some(MINIMIZE_HINT);
+            }
             // A separator sets Close console apart from the controls above it.
             entry.divider_after = index + 1 == last;
             entry
@@ -161,6 +168,7 @@ pub(super) fn apply(
         Choice::Review => focus.request_review(snapshot.console),
         Choice::Rename => PaneCommand::Rename.queue(focus, send, false),
         Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),
+        Choice::Minimize => PaneCommand::Minimize.queue(focus, send, false),
         Choice::Close => PaneCommand::Close.queue(focus, send, false),
     }
 }
@@ -300,6 +308,7 @@ fn activate(
         });
     match button {
         HeaderButton::Zoom => PaneCommand::Zoom.queue(focus, pane_actions, false),
+        HeaderButton::Minimize => PaneCommand::Minimize.queue(focus, pane_actions, false),
         HeaderButton::Close => PaneCommand::Close.queue(focus, pane_actions, false),
         HeaderButton::Split => {
             let mut right = menu_popup::Entry::new("Split right", true);
@@ -587,6 +596,15 @@ mod tests {
         narrow.zoom_in_menu = true;
         assert!(entries(&narrow).iter().any(|e| e.0 == Choice::Zoom));
         assert!(!entries(&snapshot(true, None)).iter().any(|e| e.0 == Choice::Zoom));
+    }
+
+    #[test]
+    fn minimize_is_always_in_the_menu_before_close_with_its_chord() {
+        let all = entries(&snapshot(true, None));
+        let at = |choice| all.iter().position(|e| e.0 == choice).unwrap();
+        assert!(at(Choice::Minimize) < at(Choice::Close));
+        assert!(all.iter().any(|e| e.0 == Choice::Minimize && e.2));
+        assert_eq!(MINIMIZE_HINT, "Ctrl+Shift+D");
     }
 
     #[test]
