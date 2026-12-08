@@ -26,8 +26,15 @@ pub(crate) use tokens::{
 
 pub(crate) type Rgb = (u8, u8, u8);
 
+/// An RGB value as an FLTK colour. Pure black needs care: `Color::from_rgb(0, 0, 0)`
+/// is FLTK colour 0, the application's foreground (white under High contrast),
+/// so black is FLTK's own `Color::Black` instead.
 pub(crate) fn color((red, green, blue): Rgb) -> Color {
-    Color::from_rgb(red, green, blue)
+    if (red, green, blue) == (0, 0, 0) {
+        Color::Black
+    } else {
+        Color::from_rgb(red, green, blue)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -356,8 +363,8 @@ impl Palette {
         app::set_menu_linespacing(8);
         install_frames();
         // Tooltips follow the chrome instead of FLTK's stock yellow.
-        fltk::misc::Tooltip::set_color(Color::from_rgb(self.header.0, self.header.1, self.header.2));
-        fltk::misc::Tooltip::set_text_color(Color::from_rgb(self.text.0, self.text.1, self.text.2));
+        fltk::misc::Tooltip::set_color(color(self.header));
+        fltk::misc::Tooltip::set_text_color(color(self.text));
         fltk::misc::Tooltip::set_font(chrome_font());
         fltk::misc::Tooltip::set_font_size(12);
         // The three terminal slots come from the terminal palette, which is its own
@@ -434,6 +441,16 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pure_black_is_fltks_black_not_its_foreground_colour_zero() {
+        // `Color::from_rgb(0, 0, 0)` is colour index 0, the foreground (white
+        // under High contrast); every black the theme draws must avoid it.
+        assert_eq!(color((0, 0, 0)), Color::Black);
+        assert_ne!(color((0, 0, 0)), Color::from_rgb(0, 0, 0));
+        assert_eq!(color((1, 0, 0)), Color::from_rgb(1, 0, 0));
+        assert_eq!(color((255, 255, 255)), Color::from_rgb(255, 255, 255));
+    }
 
     #[test]
     fn the_focus_ring_inner_tone_reads_on_every_terminal_background() {

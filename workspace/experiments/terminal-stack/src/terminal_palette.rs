@@ -131,19 +131,27 @@ pub(crate) const REFERENCE: TerminalPalette = TerminalPalette {
     ],
 };
 
-/// The terminal under the High contrast interface: pure black, white text, and
-/// bright ANSI colours that each read at 7:1 or better on black (colour 0 is
+/// The black of the terminal palette: #000001, one blue step off pure
+/// black (`resolve` applies it to every black a palette ends up with). The renderer builds its colours with `Color::from_rgb`, which turns
+/// exactly (0, 0, 0) into FLTK colour 0 (the application foreground, white here),
+/// so a pure-black terminal would paint white. The interface's own surfaces are
+/// exactly #000000 (`theme::color` maps them to FLTK's black); only this
+/// renderer-bound colour keeps the step until `render.rs` does the same.
+pub(crate) const HC_BLACK: Rgb = (0, 0, 1);
+
+/// The terminal under the High contrast interface: black, white text, and
+/// bright ANSI colours that each read at 7:1 or better on it (colour 0 is the
 /// black itself, by definition). The cursor is cyan, the selection is white on a
 /// saturated blue, and links are the interface's bright green.
 pub(crate) const HIGH_CONTRAST: TerminalPalette = TerminalPalette {
     foreground: (255, 255, 255),
-    background: (0, 0, 0),
+    background: HC_BLACK,
     cursor: (26, 235, 255),
     selection_background: (0, 40, 208),
     selection_text: (255, 255, 255),
     link: (63, 242, 63),
     ansi: [
-        (0, 0, 0),
+        HC_BLACK,
         (255, 102, 102),
         (63, 242, 63),
         (255, 255, 0),
@@ -404,6 +412,15 @@ pub(crate) fn resolve(
             ],
         );
     }
+    // A chosen pure black is kept one blue step off (see `HC_BLACK`).
+    let safe = |rgb: Rgb| if rgb == (0, 0, 0) { HC_BLACK } else { rgb };
+    palette.foreground = safe(palette.foreground);
+    palette.background = safe(palette.background);
+    palette.cursor = safe(palette.cursor);
+    palette.selection_background = safe(palette.selection_background);
+    palette.selection_text = safe(palette.selection_text);
+    palette.link = safe(palette.link);
+    palette.ansi = palette.ansi.map(safe);
     palette
 }
 
@@ -690,12 +707,12 @@ mod tests {
     fn overrides_apply_per_token_and_reset_cleanly() {
         let mut overrides = Overrides::NONE;
         assert!(overrides.is_empty());
-        overrides.set(Token::Background, Some((0, 0, 0)));
+        overrides.set(Token::Background, Some((10, 11, 12)));
         overrides.set(Token::Ansi(1), Some((255, 0, 0)));
         overrides.set(Token::Ansi(99), Some((1, 2, 3)));
         assert!(!overrides.is_empty());
         let palette = resolve(Mode::Dark, Theme::Light, &overrides);
-        assert_eq!(palette.background, (0, 0, 0));
+        assert_eq!(palette.background, (10, 11, 12));
         assert_eq!(palette.ansi[1], (255, 0, 0));
         assert_eq!(palette.ansi[2], DARK.ansi[2]);
         assert_eq!(palette.foreground, DARK.foreground);
@@ -796,7 +813,17 @@ mod tests {
 
     #[test]
     fn high_contrast_terminal_colours_all_read_at_seven_to_one_on_black() {
-        assert_eq!(HIGH_CONTRAST.background, (0, 0, 0));
+        // Black to within one blue step (see `HC_BLACK`), never FLTK's colour 0.
+        assert_eq!(HIGH_CONTRAST.background, HC_BLACK);
+        assert!(HIGH_CONTRAST.background.0 == 0 && HIGH_CONTRAST.background.1 == 0);
+        assert!(HIGH_CONTRAST.background.2 <= 1);
+        assert_ne!(HIGH_CONTRAST.background, (0, 0, 0));
+        // A black the user chooses is kept off colour 0 as well.
+        let mut chosen = Overrides::NONE;
+        chosen.set(Token::Background, Some((0, 0, 0)));
+        chosen.set(Token::Ansi(4), Some((0, 0, 0)));
+        let palette = resolve(Mode::Dark, Theme::Dark, &chosen);
+        assert_eq!((palette.background, palette.ansi[4]), (HC_BLACK, HC_BLACK));
         assert_eq!(HIGH_CONTRAST.foreground, (255, 255, 255));
         assert_eq!(HIGH_CONTRAST.link, crate::theme::HIGH_CONTRAST_TOKENS.link);
         let on_black = |colour| contrast(colour, HIGH_CONTRAST.background);

@@ -52,7 +52,7 @@ pub(crate) fn colours(t: &Tokens, look: Look) -> Colours {
             ink: t.text,
         },
         Look::Hover => Colours {
-            fill: t.pane_header_active,
+            fill: t.button_hover,
             line: t.border_input,
             ink: t.text_strong,
         },

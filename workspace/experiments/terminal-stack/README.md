@@ -33,8 +33,9 @@ automatic attempts have failed. The pane reports both the requested and
 still-applied sizes. Retrying preserves the terminal process and its output.
 
 The workspace saves appearance changes with its private preferences. Set
-`CYPRESS_WORKSPACE_THEME=light` to choose the initial palette when there is no
-saved preference or when launching a fixture. The workspace also updates the
+`CYPRESS_WORKSPACE_THEME=light` (or `dark`, `high-contrast`) to choose the initial palette when there is no
+saved preference or when launching a fixture. `CYPRESS_WORKSPACE_RESET_COLORS=1`
+ignores and clears saved colour overrides at start (see `workspace/DEVELOPMENT.md`). The workspace also updates the
 appearance of its own native window on macOS; Linux and Windows keep the
 system's window decorations, which FLTK cannot color.
 

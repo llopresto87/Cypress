@@ -2628,7 +2628,7 @@ mod tests {
         // The presets' own colours are among the chips.
         let has = |chips: &[&str], rgb| chips.iter().any(|chip| parse_hex(chip) == Some(rgb));
         assert!(has(&CHIPS_BACKGROUND, crate::terminal_palette::LIGHT.background));
-        assert!(has(&CHIPS_BACKGROUND, crate::terminal_palette::HIGH_CONTRAST.background));
+        assert!(has(&CHIPS_BACKGROUND, (0, 0, 0)));
         assert!(has(&CHIPS_ACCENT, crate::theme::tokens::LIGHT_TOKENS.accent_bright));
         assert!(has(&CHIPS_ACCENT, crate::theme::tokens::DARK_TOKENS.accent_bright));
         assert!(has(&CHIPS_ACCENT, crate::theme::tokens::HIGH_CONTRAST_TOKENS.accent_bright));

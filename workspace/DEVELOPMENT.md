@@ -112,6 +112,43 @@ set, the chooser returns that folder without opening a window (an empty value is
 cancel). It exists to drive the application on a display with no desktop portal.
 The native chooser itself has been exercised on no real desktop yet.
 
+## Interface themes and colours
+
+The interface has three themes: Dark, Light and High contrast (pure black
+surfaces, white text and lines, a bright cyan accent whose selected rows take
+black text, bright green links). The top bar's sun button cycles Dark, Light,
+High contrast, Dark, and its tooltip names the next one; Settings offers the
+same three as cards. The choice is stored as `appearance.theme`
+(`"dark"`, `"light"` or `"high-contrast"`) in the same preferences version as
+before: a build that does not know `"high-contrast"` reads it as no choice and
+uses its default. `CYPRESS_WORKSPACE_THEME` accepts the same three names, in any
+case, when no theme is saved.
+
+Under High contrast the terminal palette's Match mode resolves to a
+high-contrast terminal (white on black, bright ANSI colours that each read at
+7:1 or better). The explicit Dark, Light and Cypress reference terminal palettes
+stay selectable on their own. The terminal's black is `#000001`, one blue step
+off pure black, because the terminal renderer builds colours with
+`Color::from_rgb`, which turns exactly `(0, 0, 0)` into FLTK colour 0 (the
+application foreground, white here); the interface's own surfaces are exactly
+`#000000`.
+
+Colour choices are not limited. Any value is accepted for any role: the
+interface's surface, text, accent and link colours, and the terminal's
+foreground, background, cursor, selection and link colours and the sixteen ANSI
+colours, in every theme. A typed value is `#rrggbb` or `#rgb`, with or without
+the `#`; that syntax is the only check. Contrast is advisory: after a colour is
+applied, Settings may show a quiet line such as "Low contrast 2.1:1 for text on
+its worst surface (applied)". Every preset chip is shown in every theme.
+Settings has "Reset interface colours", "Reset terminal colours" and "Reset all
+colours", drawn in a fixed black-on-white pair (not from any colour a user can
+edit) and reachable with Tab.
+
+If an unreadable choice ever locks the window up, start the application with
+`CYPRESS_WORKSPACE_RESET_COLORS=1`. At start it ignores the saved colour
+overrides, interface and terminal, and clears them from the preferences file
+(the chosen theme and terminal palette preset stay). The Settings footer says so.
+
 ## Clicking a reference in a terminal
 
 A recognised reference (ADR-0024, SPEC-0012, ...) opens in the document inspector

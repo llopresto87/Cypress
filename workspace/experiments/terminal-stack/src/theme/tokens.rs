@@ -65,6 +65,8 @@ pub(crate) struct Tokens {
     /// A quiet highlight: where a control or row is hovered or marked without
     /// being the selection (the tinted row fill in Dark and Light).
     pub(crate) highlight_fill: Rgb,
+    /// Hover fill of an outlined button.
+    pub(crate) button_hover: Rgb,
     /// Hover over a control that already sits on the accent fill.
     pub(crate) accent_hover: Rgb,
     /// Pressed state of an accent control.
@@ -108,6 +110,7 @@ pub(crate) const DARK_TOKENS: Tokens = Tokens {
     hover_fill: (0x20, 0x2d, 0x32),
     pressed_fill: (0x2d, 0x3b, 0x40),
     highlight_fill: (0x26, 0x38, 0x31),
+    button_hover: (0x2a, 0x42, 0x37),
     accent_hover: (0x2a, 0x40, 0x36),
     accent_press: (0x42, 0x60, 0x4f),
     selected_ink: None,
@@ -145,6 +148,7 @@ pub(crate) const LIGHT_TOKENS: Tokens = Tokens {
     hover_fill: (0xdd, 0xe6, 0xe5),
     pressed_fill: (0xb7, 0xc7, 0xc4),
     highlight_fill: (0xd9, 0xea, 0xdf),
+    button_hover: (0xcf, 0xe4, 0xd8),
     accent_hover: (0xcd, 0xe5, 0xd6),
     accent_press: (0x8d, 0xba, 0x9f),
     selected_ink: None,
@@ -182,11 +186,12 @@ pub(crate) const HIGH_CONTRAST_TOKENS: Tokens = Tokens {
     link: (0x3f, 0xf2, 0x3f),
     accent_fill: (0, 0, 0),
     accent_border: (0x1a, 0xeb, 0xff),
-    pane_header_active: (0x1a, 0x1a, 0x1a),
+    pane_header_active: (0, 0, 0),
     row_selected: (0x1a, 0xeb, 0xff),
     hover_fill: (0x1a, 0x1a, 0x1a),
     pressed_fill: (0x2e, 0x2e, 0x2e),
     highlight_fill: (0x1a, 0x1a, 0x1a),
+    button_hover: (0x1a, 0x1a, 0x1a),
     accent_hover: (0x1a, 0x1a, 0x1a),
     accent_press: (0x2e, 0x2e, 0x2e),
     selected_ink: Some((0, 0, 0)),
@@ -395,6 +400,7 @@ impl Tokens {
         }
         // These three are the tinted fills under other names, so they follow them.
         out.highlight_fill = out.row_selected;
+        out.button_hover = out.pane_header_active;
         out.accent_hover = out.accent_fill;
         out.accent_press = out.accent_border;
         out
@@ -419,6 +425,7 @@ impl Tokens {
                 &mut out.terminal_surface,
                 &mut out.icon_tile,
                 &mut out.accent_fill,
+                &mut out.pane_header_active,
             ] {
                 *slot = surface;
             }
@@ -909,6 +916,7 @@ mod tests {
             tokens.terminal_surface,
             tokens.icon_tile,
             tokens.hover_fill,
+            tokens.button_hover,
             tokens.accent_hover,
             tokens.highlight_fill,
         ] {
@@ -951,6 +959,8 @@ mod tests {
             ("header", t.header),
             ("sidebar", t.sidebar),
             ("pane_header", t.pane_header),
+            ("pane_header_active", t.pane_header_active),
+            ("accent_fill", t.accent_fill),
             ("status_bar", t.status_bar),
             ("input", t.input),
             ("popover", t.popover),
