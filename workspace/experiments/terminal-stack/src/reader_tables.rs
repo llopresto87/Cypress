@@ -97,8 +97,8 @@ impl Controls {
             Move::PreviousRow,
             Move::NextRow,
         ]).zip([
-            (theme::outlined::Face::Label, "Previous table"),
-            (theme::outlined::Face::Label, "Next table"),
+            (theme::outlined::Face::Icon(Icon::ChevronsLeft), "Previous table"),
+            (theme::outlined::Face::Icon(Icon::ChevronsRight), "Next table"),
             (theme::outlined::Face::Icon(Icon::ChevronLeft), "Previous row"),
             (theme::outlined::Face::Icon(Icon::ChevronRight), "Next row"),
         ]) {
@@ -119,8 +119,8 @@ impl Controls {
                 false
             });
         }
-        // Tables are named; rows page with icon buttons beside them.
-        for button in &buttons[2..] {
+        // Tables and rows both page with icon buttons; the labels stay the accessible names.
+        for button in &buttons {
             panel.fixed(button, 40);
         }
         panel.end();
@@ -284,8 +284,7 @@ pub(crate) fn layout_fixture() {
     controls.panel.resize(0, 0, 390, 32);
     assert!(!controls.show(&view));
     controls.panel.layout();
-    assert!(controls.buttons[..2].iter().all(|button| button.w() > 84));
-    assert!(controls.buttons[2..].iter().all(|button| button.w() == 40));
+    assert!(controls.buttons.iter().all(|button| button.w() == 40));
     assert_eq!(view.navigation(), [false, false, true, true]);
     assert_eq!(
         view.presentation().1,

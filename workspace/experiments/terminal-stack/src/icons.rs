@@ -68,10 +68,14 @@ pub(crate) enum Icon {
     /// A circular arrow: reload.
     Refresh,
     ChevronLeft,
+    /// Two chevrons pointing left: the previous table.
+    ChevronsLeft,
+    /// Two chevrons pointing right: the next table.
+    ChevronsRight,
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 39] = [
+    pub(crate) const ALL: [Icon; 41] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -111,6 +115,8 @@ impl Icon {
         Icon::Warning,
         Icon::Refresh,
         Icon::ChevronLeft,
+        Icon::ChevronsLeft,
+        Icon::ChevronsRight,
     ];
 
     /// A short, stable name for tooltips, tests and accessible names.
@@ -155,6 +161,8 @@ impl Icon {
             Icon::Warning => "Warning",
             Icon::Refresh => "Refresh",
             Icon::ChevronLeft => "Previous",
+            Icon::ChevronsLeft => "Previous table",
+            Icon::ChevronsRight => "Next table",
         }
     }
 
@@ -204,6 +212,8 @@ impl Icon {
             Icon::Gear => "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6 M10.3 3h3.4l.5 2.3 1.7.9 2.2-.8 1.7 3-1.7 1.6v1.9l1.7 1.6-1.7 3-2.2-.8-1.7.9-.5 2.3h-3.4l-.5-2.3-1.7-.9-2.2.8-1.7-3 1.7-1.6v-1.9L4.6 8.4l1.7-3 2.2.8 1.7-.9z",
             Icon::Refresh => "M20 12a8 8 0 1 1-2.5-5.8 M20 4v5h-5",
             Icon::ChevronLeft => "M15 5l-7 7 7 7",
+            Icon::ChevronsLeft => "M12 5l-7 7 7 7 M19 5l-7 7 7 7",
+            Icon::ChevronsRight => "M12 5l7 7-7 7 M5 5l7 7-7 7",
             Icon::Warning => "M12 3l10 18H2z M12 10v5 M11.4 18a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0",
         }
     }
@@ -297,7 +307,7 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 39);
+        assert_eq!(Icon::ALL.len(), 41);
     }
 
     #[test]

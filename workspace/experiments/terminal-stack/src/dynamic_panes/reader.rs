@@ -9,6 +9,7 @@ mod tabs;
 
 use super::{ConsoleId, ProjectId};
 use crate::hit_test::VisibleReferences;
+use crate::icons::Icon;
 use crate::theme;
 use crate::{reader_surface, set_reader_text, ReaderSurface};
 use fltk::{
@@ -793,10 +794,10 @@ impl Reader {
         Frame::default();
         let mut previous_section = Button::default().with_label("Previous text");
         let mut next_section = Button::default().with_label("Next text");
-        footer_button(&mut previous_section);
-        footer_button(&mut next_section);
-        section_footer.fixed(&previous_section, FOOTER_BUTTON);
-        section_footer.fixed(&next_section, FOOTER_BUTTON);
+        footer_icon_button(&mut previous_section, Icon::ChevronLeft);
+        footer_icon_button(&mut next_section, Icon::ChevronRight);
+        section_footer.fixed(&previous_section, FOOTER_ICON_BUTTON);
+        section_footer.fixed(&next_section, FOOTER_ICON_BUTTON);
         section_footer.end();
         section_footer.hide();
         #[cfg(feature = "plant-link-check")]
@@ -805,10 +806,10 @@ impl Reader {
             Frame::default();
             let mut next = Button::default().with_label("Next local link");
             let mut open = Button::default().with_label("Open local link");
-            footer_button(&mut next);
-            footer_button(&mut open);
-            footer.fixed(&next, FOOTER_BUTTON + 20);
-            footer.fixed(&open, FOOTER_BUTTON + 20);
+            footer_icon_button(&mut next, Icon::ChevronRight);
+            footer_icon_button(&mut open, Icon::ExternalLink);
+            footer.fixed(&next, FOOTER_ICON_BUTTON);
+            footer.fixed(&open, FOOTER_ICON_BUTTON);
             open.deactivate();
             footer.end();
             footer.hide();
@@ -818,10 +819,10 @@ impl Reader {
         Frame::default();
         let mut previous_source = Button::default().with_label("Previous chunk");
         let mut next_source = Button::default().with_label("Next chunk");
-        footer_button(&mut previous_source);
-        footer_button(&mut next_source);
-        source_footer.fixed(&previous_source, FOOTER_BUTTON);
-        source_footer.fixed(&next_source, FOOTER_BUTTON);
+        footer_icon_button(&mut previous_source, Icon::ChevronLeft);
+        footer_icon_button(&mut next_source, Icon::ChevronRight);
+        source_footer.fixed(&previous_source, FOOTER_ICON_BUTTON);
+        source_footer.fixed(&next_source, FOOTER_ICON_BUTTON);
         source_footer.end();
         source_footer.hide();
         footer.end();
@@ -1743,8 +1744,8 @@ impl Reader {
         self.outline_scope.hide();
         self.outline_filter.set_value("");
         self.outline_button.set_label("Outline");
-        self.previous_section.set_label("Previous text");
-        self.next_section.set_label("Next text");
+        set_footer_label(&mut self.previous_section, "Previous text");
+        set_footer_label(&mut self.next_section, "Next text");
     }
 
     fn fixture_outline(&self, ticket: Ticket) -> Vec<outline::Entry> {
@@ -2060,8 +2061,8 @@ impl Reader {
         self.status.set_label(&status);
         if count > page_size {
             self.section_footer.show();
-            self.previous_section.set_label("Previous outline page");
-            self.next_section.set_label("Next outline page");
+            set_footer_label(&mut self.previous_section, "Previous outline page");
+            set_footer_label(&mut self.next_section, "Next outline page");
             if range.start > 0 {
                 self.previous_section.activate();
             } else {
@@ -4876,8 +4877,26 @@ mod tests {
 /// Width of a reader footer button: the footers sit at the right and no longer
 /// stretch with the panel.
 const FOOTER_BUTTON: i32 = 120;
+const FOOTER_ICON_BUTTON: i32 = 40;
 
 /// A reader footer button in the outlined look, with its hover repaint.
+/// A footer button drawn as one chevron or icon. Its label stays the accessible
+/// name and the tooltip says the same words.
+fn footer_icon_button(button: &mut Button, icon: Icon) {
+    theme::outlined::style(button, theme::outlined::Face::Icon(icon));
+    button.handle(|button, event| {
+        theme::outlined::hover(button, event);
+        false
+    });
+    let label = button.label();
+    button.set_tooltip(&label);
+}
+
+fn set_footer_label(button: &mut Button, label: &str) {
+    button.set_label(label);
+    button.set_tooltip(label);
+}
+
 fn footer_button(button: &mut Button) {
     theme::outlined::style(button, theme::outlined::Face::Label);
     button.handle(|button, event| {
