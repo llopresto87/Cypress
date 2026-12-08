@@ -58,6 +58,10 @@ pub(crate) enum Icon {
     Terminal,
     Document,
     Pin,
+    /// The pin with its head filled: a pinned row.
+    PinFilled,
+    /// A horizontal bar: smaller (the text-size control).
+    Minus,
     More,
     Gear,
     Warning,
@@ -67,7 +71,7 @@ pub(crate) enum Icon {
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 37] = [
+    pub(crate) const ALL: [Icon; 39] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -100,6 +104,8 @@ impl Icon {
         Icon::Terminal,
         Icon::Document,
         Icon::Pin,
+        Icon::PinFilled,
+        Icon::Minus,
         Icon::More,
         Icon::Gear,
         Icon::Warning,
@@ -142,6 +148,8 @@ impl Icon {
             Icon::Terminal => "Terminal",
             Icon::Document => "Document",
             Icon::Pin => "Pin",
+            Icon::PinFilled => "Pinned",
+            Icon::Minus => "Smaller",
             Icon::More => "More",
             Icon::Gear => "Settings",
             Icon::Warning => "Warning",
@@ -186,6 +194,8 @@ impl Icon {
             Icon::Terminal => "M4 5h16v14H4z M7 9l3 3-3 3 M12 15h5",
             Icon::Document => "M6 3h8l4 4v14H6z M14 3v5h5",
             Icon::Pin => "M9 3h6 M10 3v7l-4 4h12l-4-4V3 M12 14v7",
+            Icon::PinFilled => "M9 3h6 M10 3v7l-4 4h12l-4-4V3z M12 14v7",
+            Icon::Minus => "M5 12h14",
             // Closed tiny circles: FLTK's SVG rasteriser drops zero-length
             // strokes, so dots drawn as `h.2` segments vanish.
             Icon::More => {
@@ -204,9 +214,15 @@ const STROKE: &str = "1.6";
 
 /// The icon as SVG text at `size` pixels with `colour` as its stroke.
 pub(crate) fn svg_source(icon: Icon, size: i32, (red, green, blue): Rgb) -> String {
+    // The filled pin paints its closed head in the stroke colour.
+    let fill = if icon == Icon::PinFilled {
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    } else {
+        "none".to_owned()
+    };
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"{size}\" height=\"{size}\">\
-         <g fill=\"none\" stroke=\"#{red:02x}{green:02x}{blue:02x}\" stroke-width=\"{STROKE}\" \
+         <g fill=\"{fill}\" stroke=\"#{red:02x}{green:02x}{blue:02x}\" stroke-width=\"{STROKE}\" \
          stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{}\"/></g></svg>",
         icon.paths()
     )
@@ -281,7 +297,7 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 37);
+        assert_eq!(Icon::ALL.len(), 39);
     }
 
     #[test]

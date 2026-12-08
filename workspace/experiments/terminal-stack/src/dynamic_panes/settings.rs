@@ -1544,6 +1544,16 @@ fn paint_colour_row(field: Field, rect: R, ox: i32, oy: i32, state: &State) {
 }
 
 fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bool, pressed: bool, strong: bool) {
+    paint_segment_face(rect, ox, oy, Face::Label(label), active, hover, pressed, strong);
+}
+
+/// What a segment shows: its words, or an icon (the text-size control).
+enum Face<'a> {
+    Label(&'a str),
+    Icon(Icon),
+}
+
+fn paint_segment_face(rect: R, ox: i32, oy: i32, face: Face, active: bool, hover: bool, pressed: bool, strong: bool) {
     let t = tokens();
     // A segment that can be clicked answers the pointer whether or not it is the
     // chosen one.
@@ -1552,22 +1562,26 @@ fn paint_segment(rect: R, ox: i32, oy: i32, label: &str, active: bool, hover: bo
     } else if hover {
         fill_round(rect, ox, oy, 5, if active { t.accent_fill } else { t.row_selected }, None);
     }
-    text(
-        label,
-        rect,
-        ox,
-        oy,
-        if strong { 14 } else { 13 },
-        strong,
-        if active {
-            t.text_strong
-        } else if hover {
-            t.text
-        } else {
-            t.muted
-        },
-        Align::Center | Align::Inside,
-    );
+    let ink = if active {
+        t.text_strong
+    } else if hover {
+        t.text
+    } else {
+        t.muted
+    };
+    match face {
+        Face::Label(label) => text(
+            label,
+            rect,
+            ox,
+            oy,
+            if strong { 14 } else { 13 },
+            strong,
+            ink,
+            Align::Center | Align::Inside,
+        ),
+        Face::Icon(icon) => icons::draw_in(icon, ox + rect.x, oy + rect.y, rect.w, rect.h, 16, ink),
+    }
 }
 
 fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
@@ -1605,11 +1619,11 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
         );
     }
     let values = state.values;
-    paint_segment(
+    paint_segment_face(
         smaller,
         ox,
         oy,
-        "A−",
+        Face::Icon(Icon::Minus),
         values.can_smaller,
         state.hover == Some(Hit::TextSmaller),
         state.pressed == Some(Hit::TextSmaller) && state.hover == Some(Hit::TextSmaller),
@@ -1625,11 +1639,11 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
         t.text_strong,
         Align::Center | Align::Inside,
     );
-    paint_segment(
+    paint_segment_face(
         larger,
         ox,
         oy,
-        "A+",
+        Face::Icon(Icon::Plus),
         values.can_larger,
         state.hover == Some(Hit::TextLarger),
         state.pressed == Some(Hit::TextLarger) && state.hover == Some(Hit::TextLarger),

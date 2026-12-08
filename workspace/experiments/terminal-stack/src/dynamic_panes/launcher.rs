@@ -1348,7 +1348,7 @@ fn paint_row(
 
     // Pin and more.
     for (hit, rect, icon, active) in [
-        (Hit::Pin(index), parts.pin, Icon::Pin, row.pinned),
+        (Hit::Pin(index), parts.pin, if row.pinned { Icon::PinFilled } else { Icon::Pin }, row.pinned),
         (Hit::More(index), parts.more, Icon::More, false),
     ] {
         // A pinned row's pin sits on a filled chip: the state does not rest on
