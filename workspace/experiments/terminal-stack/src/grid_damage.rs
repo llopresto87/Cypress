@@ -20,8 +20,9 @@
 //! Anything the request side cannot see is caught when painting: a changed
 //! geometry or colour set, a changed header, or a link mark that moved on a row
 //! not repainted makes the paint ask for one full repaint on the next turn. A
-//! row is recorded as painted only when Cairo's clip shows it reached the
-//! surface, so an expose of part of a pane never leaves a stale row behind.
+//! row is recorded as painted only when the clip shows it reached the surface
+//! (Cairo's on Linux, the toolkit's elsewhere), so an expose of part of a pane
+//! never leaves a stale row behind.
 //! `CYPRESS_WORKSPACE_FULL_REPAINT=1` (or the legacy painter) turns all of this
 //! off: every change repaints the whole pane, as before.
 
@@ -46,7 +47,7 @@ pub(crate) fn enabled() -> bool {
     let full = *FULL.get_or_init(|| {
         std::env::var("CYPRESS_WORKSPACE_FULL_REPAINT").as_deref() == Ok("1")
     });
-    !full && crate::render_fast::available()
+    !full && crate::render_fast::rows_available()
 }
 
 /// Everything that applies to every row at once; a change repaints the pane.
@@ -394,10 +395,11 @@ impl GridMemo {
         }
         let (signatures, extents): (Vec<u64>, Vec<u16>) =
             row_signatures_of(term, 0..lines).into_iter().unzip();
-        let shifted = if scrolled || moved || self.shift.is_some() {
+        let shifted = if (scrolled || moved || self.shift.is_some()) && crate::render_fast::MOVES_ROWS {
             // Output scrolled the terminal, or the viewport moved through the
             // history: the rows that moved are copied on the surface and only
-            // the others are painted.
+            // the others are painted. Where rows cannot be moved, a viewport
+            // move repaints the pane and output the rows that differ.
             find_shift(&self.rows, &signatures)
         } else {
             None
@@ -561,6 +563,7 @@ pub(crate) fn header_key(parts: &[&str], flags: &[bool]) -> u64 {
 
 /// Whether `clip` covers the rectangle completely. The rectangles of a Cairo
 /// region do not overlap, so their intersections add up to the area covered.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn covers(clip: &[(i32, i32, i32, i32)], (x, y, w, h): (i32, i32, i32, i32)) -> bool {
     if w <= 0 || h <= 0 {
         return true;
@@ -576,6 +579,21 @@ fn covers(clip: &[(i32, i32, i32, i32)], (x, y, w, h): (i32, i32, i32, i32)) -> 
         })
         .sum();
     area >= i64::from(w) * i64::from(h)
+}
+
+/// Whether the rectangle reached the surface: all of it inside the clip the
+/// paint ran under. On Linux that is Cairo's clip as `clip_rectangles` listed
+/// it (None when it could not say); elsewhere the toolkit is asked.
+fn reached(clip: Option<&[GridRect]>, rect: GridRect) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        clip.is_some_and(|clip| covers(clip, rect))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = clip;
+        crate::render_fast::clip_covers(rect)
+    }
 }
 
 /// The pane's draw: the header and the whole grid, or only the rows owed a
@@ -649,7 +667,7 @@ pub(crate) fn paint<T: EventListener>(
         for (first, end) in shift.runs {
             let band = band_of(first, end);
             let from = band.1 + shift.by * cell_height;
-            let reached = clip.as_deref().is_some_and(|clip| covers(clip, band))
+            let reached = reached(clip.as_deref(), band)
                 && crate::render_fast::copy_band(x, from, band.1, band.2, band.3);
             for row in first..end {
                 if reached {
@@ -684,14 +702,14 @@ pub(crate) fn paint<T: EventListener>(
             continue;
         }
         let band = band_of(row, row + 1);
-        let reached = clip.as_deref().is_some_and(|clip| covers(clip, band));
+        let reached = reached(clip.as_deref(), band);
         memo.rows[row] = reached.then_some(signatures[row]);
         memo.used[row] = if reached { extents[row] } else { UNKNOWN_WIDTH };
         memo.links[row] = marks[row];
     }
     if rows.is_none() {
         // A full paint is the memo's base only when it reached the whole pane.
-        let whole = clip.as_deref().is_some_and(|clip| covers(clip, frame_rect));
+        let whole = reached(clip.as_deref(), frame_rect);
         memo.key = whole.then_some(key);
         memo.status = status;
         memo.header = header;
@@ -711,7 +729,11 @@ pub(crate) fn paint<T: EventListener>(
 /// region clip does to a window flush), and compares the surface byte for
 /// byte with a full paint of the new state in a fresh surface. Cases that
 /// must stay partial are checked to be partial, and those that must repaint
-/// in full (a scroll, a resize, a viewport scroll) to be full.
+/// in full (a resize, a screen drawn all new) to be full. Cases that scroll
+/// are partial where painted rows move on the surface (Linux, macOS);
+/// elsewhere they may repaint in full, and must still give the same pixels. Off Linux the
+/// clip is the rows' bounding box (see `render_fast::with_clip`), so each
+/// partial repaint is also checked to change nothing outside its rows.
 pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error::Error>> {
     use crate::hit_test::LinkSpan;
     use alacritty_terminal::{
@@ -721,7 +743,7 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
     use fltk::{draw, prelude::ImageExt};
 
     if !enabled() {
-        println!("Offscreen partial repaint: skipped (the row-buffer painter is off here)");
+        println!("Offscreen partial repaint: skipped (row repaint is off here)");
         return Ok(());
     }
     let text = TextSize::DEFAULT;
@@ -766,6 +788,8 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
     #[derive(Clone, Copy, PartialEq)]
     enum Expect {
         Partial,
+        /// Partial by moving painted rows; either kind where rows cannot move.
+        Moved,
         Full,
     }
     /// What changes between the two paints.
@@ -804,21 +828,21 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
         case("cursor blink", "\x1b[4;3H", Change::Blink, Expect::Partial),
         case("link hover on", "", Change::Hover(hover), Expect::Partial),
         case("change inside a wrapped reference", "", Change::Output("\x1b[6;10HX\x1b[14;17H"), Expect::Partial),
-        case("output scrolls", "", Change::Output("\r\na\r\nb\r\nc ADR-9"), Expect::Partial),
-        case("output scrolls on a narrow screen", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Partial),
-        case("output scrolls a long first row away", "\x1b[2J\x1b[Ha much longer line than any other row of this screen is\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew\r\nnew"), Expect::Partial),
-        case("output scrolls a short row over a long one", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\na much longer line than any other row of this screen is\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Partial),
-        case("output scrolls with the cursor far right", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\n\x1b[40Cnew\x1b[A"), Expect::Partial),
+        case("output scrolls", "", Change::Output("\r\na\r\nb\r\nc ADR-9"), Expect::Moved),
+        case("output scrolls on a narrow screen", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Moved),
+        case("output scrolls a long first row away", "\x1b[2J\x1b[Ha much longer line than any other row of this screen is\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew\r\nnew"), Expect::Moved),
+        case("output scrolls a short row over a long one", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\na much longer line than any other row of this screen is\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\nnew"), Expect::Moved),
+        case("output scrolls with the cursor far right", "\x1b[2J\x1b[Hshort 0\r\nshort 1\r\nshort 2\r\nshort 3\r\nshort 4\r\nshort 5\r\nshort 6\r\nshort 7\r\nshort 8\r\nshort 9\r\nshort 10\r\nshort 11\r\nshort 12\r\nlast", Change::Output("\r\n\x1b[40Cnew\x1b[A"), Expect::Moved),
         case("redraw with one line different", "", Change::Redraw, Expect::Partial),
-        case("output scrolls by one line", "", Change::Output("\r\nz"), Expect::Partial),
-        case("output scrolls by five lines", "", Change::Output("\r\n\r\n\r\n\r\n\r\n"), Expect::Partial),
-        case("reverse scroll", "\x1b[1;1H", Change::Output("\x1bM\x1bM"), Expect::Partial),
-        case("scroll region with a fixed bottom line", "", Change::Output("\x1b[1;12r\x1b[12;1H\r\n\r\nq\x1b[r"), Expect::Partial),
-        case("scroll with the cursor on a moved row", "\x1b[8;4H", Change::Output("\x1b[14;1H\r\n\x1b[7;4H"), Expect::Partial),
+        case("output scrolls by one line", "", Change::Output("\r\nz"), Expect::Moved),
+        case("output scrolls by five lines", "", Change::Output("\r\n\r\n\r\n\r\n\r\n"), Expect::Moved),
+        case("reverse scroll", "\x1b[1;1H", Change::Output("\x1bM\x1bM"), Expect::Moved),
+        case("scroll region with a fixed bottom line", "", Change::Output("\x1b[1;12r\x1b[12;1H\r\n\r\nq\x1b[r"), Expect::Moved),
+        case("scroll with the cursor on a moved row", "\x1b[8;4H", Change::Output("\x1b[14;1H\r\n\x1b[7;4H"), Expect::Moved),
         case("screen cleared and drawn again", "", Change::Output("\x1b[2J\x1b[H\x1b[31mnew\x1b[0m\r\nscreen"), Expect::Full),
         case("resize", "", Change::Resize(50, 12), Expect::Full),
-        case("viewport scroll", "\r\n\r\n\r\n\r\n", Change::ScrollView(2), Expect::Partial),
-        case("viewport scroll through history", "\r\nh0\r\nh1\r\nh2\r\nh3\r\nh4\r\nh5\r\nh6\r\nh7\r\nh8\r\nh9\r\nh10\r\nh11\r\nh12\r\nh13\r\nh14\r\nh15\r\nh16\r\nh17\r\nh18\r\nh19\r\nh20\r\nh21\r\nh22\r\nh23\r\nh24\r\nh25\r\nh26\r\nh27\r\nh28\r\nh29\r\nh30\r\nh31\r\nh32\r\nh33\r\nh34\r\nh35\r\nh36\r\nh37\r\nh38\r\nh39", Change::ScrollView(7), Expect::Partial),
+        case("viewport scroll", "\r\n\r\n\r\n\r\n", Change::ScrollView(2), Expect::Moved),
+        case("viewport scroll through history", "\r\nh0\r\nh1\r\nh2\r\nh3\r\nh4\r\nh5\r\nh6\r\nh7\r\nh8\r\nh9\r\nh10\r\nh11\r\nh12\r\nh13\r\nh14\r\nh15\r\nh16\r\nh17\r\nh18\r\nh19\r\nh20\r\nh21\r\nh22\r\nh23\r\nh24\r\nh25\r\nh26\r\nh27\r\nh28\r\nh29\r\nh30\r\nh31\r\nh32\r\nh33\r\nh34\r\nh35\r\nh36\r\nh37\r\nh38\r\nh39", Change::ScrollView(7), Expect::Moved),
     ];
     cases.push(Case {
         hover,
@@ -912,11 +936,16 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
             }
         };
         let partial = matches!(repaint, Repaint::Rows(_));
+        let expect = match case.expect {
+            Expect::Moved if crate::render_fast::MOVES_ROWS => Expect::Partial,
+            Expect::Moved => if partial { Expect::Partial } else { Expect::Full },
+            expect => expect,
+        };
         assert!(
-            partial == (case.expect == Expect::Partial),
+            partial == (expect == Expect::Partial),
             "case {:?}: expected a {} repaint, got {:?}",
             case.name,
-            if case.expect == Expect::Partial { "partial" } else { "full" },
+            if expect == Expect::Partial { "partial" } else { "full" },
             repaint
         );
         match repaint {
@@ -928,7 +957,23 @@ pub(crate) fn offscreen_partial_paint_fixture() -> Result<(), Box<dyn std::error
                 partial_rows += rects.iter().map(|r| (r.3 + ch - 1) / ch).sum::<i32>() as usize;
                 let rows_before = memo.borrow().owed.iter().filter(|owed| **owed).count();
                 assert!(rows_before < lines, "case {:?}: every row was owed", case.name);
+                let before = cfg!(not(target_os = "linux")).then(|| capture(&mut surface)).transpose()?;
                 paint_into(&mut surface, &memo, Damage::User1, &term, rect_now, cursor, hover_now, Some(&rects), false);
+                if let Some(before) = before {
+                    let after = capture(&mut surface)?;
+                    let inside = |pixel: usize| {
+                        let (px, py) = ((pixel as i32) % width, (pixel as i32) / width);
+                        rects.iter().any(|&(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
+                    };
+                    if let Some(pixel) = (0..before.len() / 3).find(|&p| !inside(p) && before[p * 3..p * 3 + 3] != after[p * 3..p * 3 + 3]) {
+                        panic!(
+                            "case {:?}: the partial repaint changed pixel ({}, {}) outside its rows",
+                            case.name,
+                            pixel as i32 % width,
+                            pixel as i32 / width
+                        );
+                    }
+                }
             }
         }
         let candidate = capture(&mut surface)?;

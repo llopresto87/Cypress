@@ -744,7 +744,9 @@ The window is sized to the screen; a layout that cannot open within 60 s exits
 with code 3 and says so.
 
 The summary carries, measured inside the app: paints per second and the draw
-time p50/p95/max of one terminal grid paint, parse time per output chunk,
+time p50/p95/max of one terminal grid paint (the `draw_*` metrics, which the
+budgets bound), the same for a whole pane draw with its header and what is
+drawn over the grid (`pane_paint_*`), parse time per output chunk,
 chunks and bytes per second, redraw requests per second and chunks per paint
 (the coalescing ratio), the latency of a probe byte echoed by the child until
 the next paint that shows it, time to the first paint, and from `/proc` on
@@ -819,12 +821,28 @@ screen and draws it again with one line different, which repaints that row;
 and a screen drawn all new and a resize, which must repaint in full) paint a
 state in full, change it as the app does, repaint only the rows the pane asks
 for under a clip of exactly those rows, and compare the result with a fresh
-full paint byte for byte.
+full paint byte for byte. They run on every platform with the painter that
+platform uses; where painted rows cannot be moved (Windows) the scrolling
+cases may repaint in full instead, and off Linux, where the toolkit clips to
+one rectangle at a time and the clip is the rows' bounding box, each partial
+repaint is also checked to leave every pixel outside its rows as it was. The
+pane header's: 9 headers (active, unselected, stopped, a hovered and a
+pressed button, a title being edited, a placeholder, a plain terminal) at 5
+sizes, at the toolkit's scale and at twice it, drawn as the app draws them and
+in one pass over the whole frame, compared byte for byte.
 
-How a pane paints (`render_fast.rs`, `grid_damage.rs`, `redraw_gate.rs`):
-rows are composed in `0x00RRGGBB` words and handed to the toolkit's own Cairo
-context a run of rows at a time, with no `draw_image` (which allocates two
-image-sized buffers and converts every pixel per call). Each pane keeps a
+How a pane paints (`render_fast.rs`, `grid_damage.rs`, `redraw_gate.rs`,
+`dynamic_panes/pane_header.rs`): on Linux rows are composed in `0x00RRGGBB`
+words and handed to the toolkit's own Cairo context a run of rows at a time,
+with no `draw_image` (which allocates two image-sized buffers and converts
+every pixel per call); on macOS and Windows every glyph is a text draw of the
+toolkit (the per-cell painter). The header and the card are drawn as one flat
+fill of the card's interior and the gutter, the rounded card, the header bar
+and the outline clipped to the strips around it, where their antialiased
+edges are: the same pixels as drawing them over the whole frame, without
+covering the pane three times. Row repaint is the same on every platform, under
+FLTK's region damage and clip (on macOS the window's bitmap is kept between
+flushes; on Windows the double buffer is). Each pane keeps a
 signature of every viewport row as last painted (cells, selection, cursor);
 output, a selection change, a blink or a hover damages only the rows that
 differ, with FLTK's region damage, and the draw repaints only those rows and
@@ -834,9 +852,11 @@ how many lines) or a viewport that moves through the history is told from the
 row signatures: the shift that maps the most painted rows onto rows of the new
 state is found, those rows are moved on the surface (`render_fast::copy_band`:
 a `memmove` per pixel row when the toolkit's surface is in memory, as on
-Wayland, a Cairo copy of the surface onto itself otherwise, as on X11), and
-only the rows that are new, the cursor row and the rows whose link marks moved
-are painted. The copy and the damage stop at the widest row on the screen
+Wayland and in the Quartz bitmap a macOS window is drawn into, a Cairo copy of
+the surface onto itself otherwise, as on X11; on Windows rows are not moved,
+and output that scrolls repaints the rows that differ, or the pane when most
+do), and only the rows that are new, the cursor row and the rows whose link
+marks moved are painted. The copy and the damage stop at the widest row on the screen
 before or after, since everything to the right of it is background on both
 sides, and everything is repainted when no shift saves anything (a flood that
 replaces the whole screen between two paints is told by three probe rows
@@ -858,7 +878,7 @@ pending for 100 ms gets one pass of drawing anyway. Nothing the user drives
 waits for it.
 `CYPRESS_WORKSPACE_FULL_REPAINT=1` turns row repaint off;
 `CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time (and
-full repaint with it).
+full repaint with it); a toolkit scale other than 1 repaints in full as well.
 
 Measured on a Raspberry Pi 4 (aarch64, 1920x1080 virtual output of a headless
 `labwc` with the pixman renderer, median of 3 runs of 10 s; the governor could

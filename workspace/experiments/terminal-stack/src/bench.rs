@@ -176,6 +176,8 @@ struct Metrics {
     first_paint_ms: Option<f64>,
     measuring: bool,
     paint_us: Vec<u32>,
+    /// One whole pane draw each: header, grid and what is drawn over it.
+    pane_paint_us: Vec<u32>,
     parse_us: Vec<u32>,
     chunks: u64,
     bytes: u64,
@@ -227,6 +229,30 @@ impl PaintTimer {
 impl Drop for PaintTimer {
     fn drop(&mut self) {
         paint_end(self.0.take());
+    }
+}
+
+/// Times one whole pane draw (header, grid and the outlines over it), which
+/// `PaintTimer` leaves out: the draw_* metrics stay the grid alone, as the
+/// budgets were measured; inert unless the benchmark is on.
+pub(crate) struct PanePaintTimer(Option<Instant>);
+
+impl PanePaintTimer {
+    pub(crate) fn start() -> Self {
+        Self(enabled().then(Instant::now))
+    }
+}
+
+impl Drop for PanePaintTimer {
+    fn drop(&mut self) {
+        let Some(start) = self.0.take() else { return };
+        let elapsed = start.elapsed().as_micros() as u32;
+        METRICS.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.measuring && m.pane_paint_us.len() < CAP {
+                m.pane_paint_us.push(elapsed);
+            }
+        });
     }
 }
 
@@ -708,11 +734,12 @@ impl Driver {
                 );
             }
         }
-        let (mut paints, mut parses, chunks, bytes, redraws, mut latency, first_paint) =
+        let (mut paints, mut pane_paints, mut parses, chunks, bytes, redraws, mut latency, first_paint) =
             METRICS.with(|m| {
                 let m = m.borrow();
                 (
                     m.paint_us.clone(),
+                    m.pane_paint_us.clone(),
                     m.parse_us.clone(),
                     m.chunks,
                     m.bytes,
@@ -722,6 +749,7 @@ impl Driver {
                 )
             });
         paints.sort_unstable();
+        pane_paints.sort_unstable();
         parses.sort_unstable();
         latency.sort_unstable();
         let painted = paints.len() as f64;
@@ -773,6 +801,14 @@ impl Driver {
         });
         let violations = self.budget_violations(&report);
         let mut report = report;
+        // The whole pane draw (header and grid), next to the grid-only draw_*.
+        report["pane_paints_per_s"] = serde_json::json!(round(pane_paints.len() as f64 / wall));
+        report["pane_paint_p50_ms"] = serde_json::json!(round(percentile(&pane_paints, 0.5)));
+        report["pane_paint_p95_ms"] = serde_json::json!(round(percentile(&pane_paints, 0.95)));
+        report["pane_paint_max_ms"] = serde_json::json!(round(percentile(&pane_paints, 1.0)));
+        report["pane_paint_ms_per_s"] = serde_json::json!(round(
+            pane_paints.iter().map(|&u| f64::from(u)).sum::<f64>() / 1e3 / wall
+        ));
         for (name, value) in &self.memory_marks {
             report[*name] = serde_json::json!(round(*value));
         }

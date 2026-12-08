@@ -418,7 +418,75 @@ pub(super) fn measure_harness(harness: &str) -> i32 {
     draw::measure(harness, false).0
 }
 
+/// The terminal body is the terminal palette's background, not an interface
+/// colour: the two are separate settings, so a light interface can carry a dark
+/// terminal. Default-background cells are not repainted by the grid, so the
+/// body fill is what the console shows behind its text.
+fn card_body(view: &HeaderView) -> theme::Rgb {
+    if view.placeholder && crate::theme::Theme::current() == crate::theme::Theme::HighContrast {
+        crate::terminal_palette::HC_BLACK
+    } else {
+        crate::terminal_palette::current().background
+    }
+}
+
+/// The part of the card that shows nothing but the body colour: below the
+/// header bar and its line, and clear of the rounded corners, the outline and
+/// their antialiasing by two pixels. None when the card is too small to have one.
+fn card_interior(bounds: Bounds) -> Option<(i32, i32, i32, i32)> {
+    let Bounds { x, y, w, h } = bounds;
+    let (cx, cy, cw, ch) = (x + CARD_INSET, y + CARD_INSET, w - 2 * CARD_INSET, h - 2 * CARD_INSET);
+    let edge = CARD_RADIUS + 2;
+    let (left, right) = (cx + edge, cx + cw - edge);
+    let (top, bottom) = (cy + 1 + HEADER_BAR_HEIGHT + 2, cy + ch - edge);
+    (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
+}
+
+/// The pane's chrome: the gutter, the rounded card, the header bar and its
+/// content. Every pixel is what drawing the chrome in one pass gives
+/// (`draw_console_header_whole`, which the header fixture compares it with);
+/// the card's interior is one flat fill instead of being covered three times
+/// (the window colour, then the antialiased card path over the whole pane),
+/// and the antialiased paths are drawn only under clips of the strips around
+/// it, where their edges are.
 pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
+    let Some((ix, iy, iw, ih)) = card_interior(bounds) else {
+        draw_console_header_whole(bounds, view);
+        return;
+    };
+    let Bounds { x, y, w, h } = bounds;
+    draw::set_draw_color(colour(card_body(view)));
+    draw::draw_rectf(ix, iy, iw, ih);
+    // Above the interior (the header bar), below it, then left and right of
+    // it: together with it they tile the frame without overlap.
+    let strips = [
+        (x, y, w, iy - y),
+        (x, iy + ih, w, y + h - iy - ih),
+        (x, iy, ix - x, ih),
+        (ix + iw, iy, x + w - ix - iw, ih),
+    ];
+    for (sx, sy, sw, sh) in strips {
+        if sw <= 0 || sh <= 0 {
+            continue;
+        }
+        draw::push_clip(sx, sy, sw, sh);
+        draw_chrome(bounds, view);
+        draw::pop_clip();
+    }
+    // Drawn over the chrome as before, inside the header bar (or past the
+    // frame's sides on a pane too narrow for its buttons), never on the interior.
+    draw_header_content(bounds, view);
+}
+
+/// The chrome in one pass over the whole frame: the reference
+/// `draw_console_header` must match pixel for pixel.
+pub(super) fn draw_console_header_whole(bounds: Bounds, view: &HeaderView) {
+    draw_chrome(bounds, view);
+    draw_header_content(bounds, view);
+}
+
+/// The gutter, the card, the header bar's fill, its line and the outline.
+fn draw_chrome(bounds: Bounds, view: &HeaderView) {
     let Bounds { x, y, w, h } = bounds;
     let t = tokens();
     // The gutter between cards is the window surface.
@@ -426,16 +494,7 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
     draw::draw_rectf(x, y, w, h);
     // The card: the frame inset by the gutter, rounded.
     let (cx, cy, cw, ch) = (x + CARD_INSET, y + CARD_INSET, w - 2 * CARD_INSET, h - 2 * CARD_INSET);
-    // The terminal body is the terminal palette's background, not an interface
-    // colour: the two are separate settings, so a light interface can carry a dark
-    // terminal. Default-background cells are not repainted by the grid, so this
-    // fill is what the console shows behind its text.
-    let body = if view.placeholder && crate::theme::Theme::current() == crate::theme::Theme::HighContrast {
-        crate::terminal_palette::HC_BLACK
-    } else {
-        crate::terminal_palette::current().background
-    };
-    draw::set_draw_color(colour(body));
+    draw::set_draw_color(colour(card_body(view)));
     draw::draw_rounded_rectf(cx, cy, cw, ch, CARD_RADIUS);
     draw::set_draw_color(colour(if view.selected {
         t.pane_header_active
@@ -465,7 +524,14 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
         draw::set_draw_color(theme::Role::Border.color());
         draw::draw_rounded_rect(cx, cy, cw, ch, CARD_RADIUS);
     }
+}
 
+/// What the header bar holds: the status dot, the title, the status, the
+/// harness label and the buttons.
+fn draw_header_content(bounds: Bounds, view: &HeaderView) {
+    let Bounds { x, y, w, .. } = bounds;
+    let t = tokens();
+    let (cx, cy) = (x + CARD_INSET, y + CARD_INSET);
     let harness_width = measure_harness(view.harness);
     let layout = layout(w, harness_width);
     let middle = cy + 1 + HEADER_BAR_HEIGHT / 2;
@@ -637,6 +703,90 @@ pub(super) fn console_viewport(frame: &Frame, text: TextSize) -> Viewport {
         text.cell_width(),
         text.cell_height(),
     )
+}
+
+/// `draw_console_header` must give the very pixels of the chrome drawn in one
+/// pass (`draw_console_header_whole`). Each case paints a header both ways
+/// into its own surface, first filled with a colour the chrome never uses so a
+/// pixel left unpainted shows, at the toolkit's scale and at twice it (a
+/// Retina window's backing scale), and compares the two byte for byte.
+pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error>> {
+    use fltk::{
+        prelude::{ImageExt, SurfaceDevice},
+        surface::ImageSurface,
+    };
+    let ink = std::cell::Cell::new(0);
+    let view = |selected, input, running| HeaderView {
+        title: "Console 3",
+        project: "Plant",
+        status: "running",
+        harness: "claude",
+        selected,
+        running,
+        placeholder: false,
+        input,
+        buttons: true,
+        hover: None,
+        pressed: None,
+        custom: "",
+        plain: false,
+        editing: false,
+        ink: Some(&ink),
+    };
+    let views = [
+        ("active with the keyboard", view(true, true, true)),
+        ("running, not selected", view(false, false, true)),
+        ("stopped", view(false, false, false)),
+        ("keyboard, not selected", view(false, true, true)),
+        ("hovered button", HeaderView { hover: Some(HeaderButton::Close), ..view(true, true, true) }),
+        ("pressed button", HeaderView { hover: Some(HeaderButton::Split), pressed: Some(HeaderButton::Split), ..view(false, false, true) }),
+        ("editing the title", HeaderView { editing: true, custom: "mine", ..view(true, true, true) }),
+        ("placeholder", HeaderView { placeholder: true, buttons: true, status: "", harness: "", ..view(false, false, false) }),
+        ("plain terminal", HeaderView { plain: true, project: "", ..view(false, false, true) }),
+    ];
+    let sizes = [(820, 420), (333, 257), (200, 120), (61, 70), (40, 40)];
+    let scale = fltk::app::screen_scale(0);
+    let mut compared = 0usize;
+    for factor in [1.0f32, 2.0] {
+        fltk::app::set_screen_scale(0, scale * factor);
+        for (name, header) in &views {
+            for (w, h) in sizes {
+                let paint = |whole: bool| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+                    let surface = ImageSurface::new(w + 6, h + 5, factor > 1.0);
+                    ImageSurface::push_current(&surface);
+                    draw::set_draw_color(Color::from_rgb(255, 0, 255));
+                    draw::draw_rectf(0, 0, w + 6, h + 5);
+                    let bounds = Bounds { x: 3, y: 2, w, h };
+                    if whole {
+                        draw_console_header_whole(bounds, header);
+                    } else {
+                        draw_console_header(bounds, header);
+                    }
+                    let image = surface.image().ok_or("header fixture: no image");
+                    ImageSurface::pop_current();
+                    Ok(image?.to_rgb_data())
+                };
+                let reference = paint(true)?;
+                let candidate = paint(false)?;
+                if reference != candidate {
+                    let at = reference.iter().zip(&candidate).position(|(a, b)| a != b);
+                    fltk::app::set_screen_scale(0, scale);
+                    panic!(
+                        "header differs from the one-pass chrome in case {name:?} at {w}x{h}, scale {factor}: byte {at:?} of {}",
+                        reference.len()
+                    );
+                }
+                compared += reference.len();
+            }
+        }
+    }
+    fltk::app::set_screen_scale(0, scale);
+    println!(
+        "Offscreen pane header identical to the one-pass chrome: {} cases at scales 1 and 2, {} bytes",
+        views.len() * sizes.len(),
+        compared
+    );
+    Ok(())
 }
 
 #[cfg(test)]

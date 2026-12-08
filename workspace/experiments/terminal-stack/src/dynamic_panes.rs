@@ -1924,6 +1924,8 @@ fn new_pane(
         let Some(session) = draw_session.upgrade() else {
             return;
         };
+        // The whole pane draw, header included (`--bench` pane_paint_*).
+        let _pane_paint = crate::bench::PanePaintTimer::start();
         let session = session.borrow();
         let input = draw_focus.accepts_input(id)
             && !session.user_stop_requested
@@ -3555,6 +3557,7 @@ pub(crate) fn run(
     }
     if enabled("CYPRESS_DYNAMIC_FAST_PAINT_FIXTURE") {
         crate::render::offscreen_fast_paint_fixture()?;
+        pane_header::offscreen_header_fixture()?;
         return Ok(());
     }
     if enabled("CYPRESS_DYNAMIC_POINTER_VIEWPORT_FIXTURE") {

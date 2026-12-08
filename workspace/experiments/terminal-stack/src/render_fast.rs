@@ -134,16 +134,30 @@ thread_local! {
 /// Whether painting may use the row buffer at all. Scaled displays keep the
 /// per-cell painter, whose glyph placement the masks were not captured for.
 pub(crate) fn available() -> bool {
+    // Linux only: the identity with the per-cell painter was verified on the
+    // Pango/Cairo text path (Wayland and X11); other platforms keep their own
+    // glyph compositing (gamma, LCD filtering) and the per-cell painter.
+    cfg!(target_os = "linux") && rows_available()
+}
+
+/// Whether a pane may repaint only the rows that changed (`grid_damage`), on
+/// any platform: with the row buffer on Linux, with the per-cell painter
+/// elsewhere, under the toolkit's own region damage and clip. The legacy
+/// painter and a scaled toolkit (whose row edges need not fall on whole
+/// pixels) repaint the whole pane.
+pub(crate) fn rows_available() -> bool {
     use std::sync::OnceLock;
     static LEGACY: OnceLock<bool> = OnceLock::new();
     let legacy = *LEGACY.get_or_init(|| {
         std::env::var("CYPRESS_WORKSPACE_LEGACY_PAINT").as_deref() == Ok("1")
     });
-    // Linux only: the identity with the per-cell painter was verified on the
-    // Pango/Cairo text path (Wayland and X11); other platforms keep their own
-    // glyph compositing (gamma, LCD filtering) and the per-cell painter.
-    cfg!(target_os = "linux") && !legacy && (fltk::app::screen_scale(0) - 1.0).abs() < f32::EPSILON
+    !legacy && (fltk::app::screen_scale(0) - 1.0).abs() < f32::EPSILON
 }
+
+/// Whether painted rows can be moved on the surface (`copy_band`): on Linux
+/// through Cairo, on macOS in the Quartz bitmap FLTK draws a window into.
+/// Elsewhere output that scrolls repaints the rows that differ.
+pub(crate) const MOVES_ROWS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 fn mask(first: char, tail: &str, font: Font, bold: bool, italic: bool, points: i32, width: i32, height: i32) -> Option<Rc<Mask>> {
     let plain = tail
@@ -517,6 +531,117 @@ mod cairo {
     }
 }
 
+/// macOS: FLTK draws a window into a bitmap context of its own (`aux_bitmap`,
+/// kept from one flush to the next and copied to the window's layer at its
+/// end) and an offscreen into another, so rows already painted can be moved
+/// with `memmove` in its memory, as on Wayland. The toolkit rectangle is
+/// mapped to device pixels with the context's own transform (a Retina
+/// window's backing scale included); a rectangle that does not land on whole
+/// pixels, or a context that is not a 32-bit bitmap, is left to the caller.
+#[cfg(target_os = "macos")]
+mod quartz {
+    use std::os::raw::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    extern "C" {
+        /// cfltk: FLTK's current Quartz context (`fl_gc`), or null.
+        fn Fl_gc() -> *mut c_void;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGBitmapContextGetData(context: *mut c_void) -> *mut u8;
+        fn CGBitmapContextGetBytesPerRow(context: *mut c_void) -> usize;
+        fn CGBitmapContextGetWidth(context: *mut c_void) -> usize;
+        fn CGBitmapContextGetHeight(context: *mut c_void) -> usize;
+        fn CGBitmapContextGetBitsPerPixel(context: *mut c_void) -> usize;
+        fn CGContextConvertRectToDeviceSpace(context: *mut c_void, rect: CGRect) -> CGRect;
+        fn CGContextFlush(context: *mut c_void);
+    }
+
+    /// The device pixels (left, top row in memory, width, height) of the
+    /// toolkit rectangle, None unless they are whole. FLTK fills the
+    /// rectangle (x, y, w, h) as the path from (x - 0.5, y - 0.5), its
+    /// transform carrying the half pixel back.
+    unsafe fn device(context: *mut c_void, x: i32, y: i32, w: i32, h: i32, rows: usize) -> Option<(usize, usize, usize, usize)> {
+        let rect = CGRect {
+            origin: CGPoint { x: f64::from(x) - 0.5, y: f64::from(y) - 0.5 },
+            size: CGSize { width: f64::from(w), height: f64::from(h) },
+        };
+        let d = CGContextConvertRectToDeviceSpace(context, rect);
+        let whole = |v: f64| (v - v.round()).abs() < 1e-6 && v.round() >= 0.0;
+        if ![d.origin.x, d.origin.y, d.size.width, d.size.height].into_iter().all(whole) {
+            return None;
+        }
+        let (left, top, width, height) = (
+            d.origin.x.round() as usize,
+            d.origin.y.round() as usize,
+            d.size.width.round() as usize,
+            d.size.height.round() as usize,
+        );
+        // A bitmap context's device rows are its rows in memory, the first
+        // at the start of its data (measured: the partial-repaint fixture
+        // fails with the rows counted from the other end).
+        (top + height <= rows).then_some((left, top, width, height))
+    }
+
+    pub(super) unsafe fn copy_band(x: i32, from: i32, to: i32, width: i32, height: i32) -> bool {
+        let context = Fl_gc();
+        if context.is_null() {
+            return false;
+        }
+        CGContextFlush(context);
+        let data = CGBitmapContextGetData(context);
+        if data.is_null() || CGBitmapContextGetBitsPerPixel(context) != 32 {
+            return false;
+        }
+        let (columns, rows) = (CGBitmapContextGetWidth(context), CGBitmapContextGetHeight(context));
+        let stride = CGBitmapContextGetBytesPerRow(context);
+        let (Some(source), Some(target)) = (
+            device(context, x, from, width, height, rows),
+            device(context, x, to, width, height, rows),
+        ) else {
+            return false;
+        };
+        if source.0 != target.0 || source.2 != target.2 || source.3 != target.3 || source.0 + source.2 > columns {
+            return false;
+        }
+        let (left, bytes, count) = (source.0 * 4, source.2 * 4, source.3);
+        let rows_in_order: Box<dyn Iterator<Item = usize>> = if target.1 < source.1 {
+            Box::new(0..count)
+        } else {
+            Box::new((0..count).rev())
+        };
+        for row in rows_in_order {
+            let from_row = data.add((source.1 + row) * stride + left);
+            let to_row = data.add((target.1 + row) * stride + left);
+            std::ptr::copy(from_row, to_row, bytes);
+        }
+        super::MOVED_IN_MEMORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+}
+
 /// Paint `[left, right)` of the row buffer at (`x + left`, `y`) straight from
 /// its memory: no copy, no per-pixel conversion and no image-sized
 /// allocation, where `draw_image` builds two image-sized buffers and converts
@@ -640,7 +765,11 @@ pub(crate) fn copy_band(x: i32, from: i32, to: i32, width: i32, height: i32) -> 
         cairo::cairo_restore(cr);
         done
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    unsafe {
+        quartz::copy_band(x, from, to, width, height)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (x, from, to, width, height);
         false
@@ -696,6 +825,29 @@ pub(crate) fn clip_rectangles(bound: (i32, i32, i32, i32)) -> Option<Vec<(i32, i
     }
 }
 
+/// Whether the current clip lets all of the rectangle (x, y, w, h) through,
+/// asked of the toolkit: `fl_clip_box` answers 0 when it does (no clip at
+/// all, or a clip that holds it). On Windows (GDI) that is exact for any
+/// region. The Quartz driver compares the rectangle with the bounding box of
+/// its intersections with the region's rectangles, so a region of several
+/// rectangles with a gap inside the rectangle would count as covering it; a
+/// window flush on macOS is clipped to the union of the widgets redrawn whole
+/// and the row bands the panes asked for, and `--bench`'s closing repaint
+/// check (`repaint_mismatch_px`) holds the result to a full repaint.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn clip_covers((x, y, w, h): (i32, i32, i32, i32)) -> bool {
+    use std::os::raw::c_int;
+    extern "C" {
+        /// cfltk: `fl_clip_box`.
+        fn Fl_clip_box(x: c_int, y: c_int, w: c_int, h: c_int, X: *mut c_int, Y: *mut c_int, W: *mut c_int, H: *mut c_int) -> c_int;
+    }
+    if w <= 0 || h <= 0 {
+        return true;
+    }
+    let (mut cx, mut cy, mut cw, mut ch) = (0, 0, 0, 0);
+    unsafe { Fl_clip_box(x, y, w, h, &mut cx, &mut cy, &mut cw, &mut ch) == 0 }
+}
+
 /// Bands `copy_band` moved with `memmove` and with a Cairo copy, for the fixtures' report.
 pub(crate) static MOVED_IN_MEMORY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub(crate) static MOVED_BY_CAIRO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -727,10 +879,25 @@ pub(crate) fn with_clip(rects: &[(i32, i32, i32, i32)], paint: impl FnOnce()) ->
         cairo::cairo_restore(cr);
         true
     }
+    // The toolkit clips to one rectangle at a time: their bounding box. The
+    // partial-repaint fixture also checks that nothing outside the rectangles
+    // changed, which is what a union clip would have enforced.
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (rects, paint);
-        false
+        let Some(&first) = rects.first() else {
+            return false;
+        };
+        let (mut left, mut top, mut right, mut bottom) = (first.0, first.1, first.0 + first.2, first.1 + first.3);
+        for &(x, y, w, h) in rects {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + w);
+            bottom = bottom.max(y + h);
+        }
+        draw::push_clip(left, top, right - left, bottom - top);
+        paint();
+        draw::pop_clip();
+        true
     }
 }
 
