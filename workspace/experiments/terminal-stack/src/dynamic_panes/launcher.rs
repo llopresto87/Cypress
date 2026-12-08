@@ -130,7 +130,7 @@ pub(super) enum Banner {
 // --- Model -----------------------------------------------------------------
 
 /// A path with the user's home folder written `~`, as a shell prompt shows it.
-fn home_abbreviated(path: &str) -> String {
+pub(super) fn home_abbreviated(path: &str) -> String {
     let Some(home) = super::registration::harness::user_home() else {
         return path.to_owned();
     };

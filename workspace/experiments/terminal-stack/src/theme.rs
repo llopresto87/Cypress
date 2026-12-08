@@ -198,6 +198,8 @@ pub(crate) enum Role {
     ButtonPressed,
     Accent,
     AccentPressed,
+    /// The popover surface of the overlay cards (the launch form's labels sit on it).
+    Popover,
 }
 
 impl Role {
@@ -220,6 +222,7 @@ pub(crate) struct Palette {
     button_pressed: Rgb,
     accent: Rgb,
     accent_pressed: Rgb,
+    popover: Rgb,
 }
 
 // The chrome colours below are the reference tokens (`tokens.rs`), so widgets
@@ -239,6 +242,7 @@ pub(crate) const DARK: Palette = Palette {
     button_pressed: DARK_TOKENS.border,
     accent: DARK_TOKENS.accent_fill,
     accent_pressed: DARK_TOKENS.accent_border,
+    popover: DARK_TOKENS.popover,
 };
 
 pub(crate) const LIGHT: Palette = Palette {
@@ -255,6 +259,7 @@ pub(crate) const LIGHT: Palette = Palette {
     button_pressed: LIGHT_TOKENS.border,
     accent: LIGHT_TOKENS.accent_fill,
     accent_pressed: LIGHT_TOKENS.accent_border,
+    popover: LIGHT_TOKENS.popover,
 };
 
 impl Palette {
@@ -279,6 +284,7 @@ impl Palette {
             button_pressed: tokens.border,
             accent: tokens.accent_fill,
             accent_pressed: tokens.accent_border,
+            popover: tokens.popover,
         }
     }
 
@@ -303,6 +309,7 @@ impl Palette {
             (Role::ButtonPressed, self.button_pressed),
             (Role::Accent, self.accent),
             (Role::AccentPressed, self.accent_pressed),
+            (Role::Popover, self.popover),
         ] {
             app::set_color(role.color(), r, g, b);
         }

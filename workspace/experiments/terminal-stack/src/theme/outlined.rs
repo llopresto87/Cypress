@@ -32,6 +32,9 @@ pub(crate) enum Face {
     /// The widget's label, centred, in the danger colour: the confirming button
     /// of an action that discards something.
     Danger,
+    /// The widget's label, centred and bold, on the accent fill: the one
+    /// primary action of a form.
+    Primary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,19 +69,64 @@ pub(crate) fn colours(t: &Tokens, look: Look) -> Colours {
     }
 }
 
+/// The primary button: the accent fill and border, lifting to the accent on
+/// hover and filling with the border tone while pressed.
+pub(crate) fn primary_colours(t: &Tokens, look: Look) -> Colours {
+    match look {
+        Look::Normal => Colours {
+            fill: t.accent_fill,
+            line: t.accent_border,
+            ink: t.text_strong,
+        },
+        Look::Hover => Colours {
+            fill: t.accent_fill,
+            line: t.accent_bright,
+            ink: t.text_strong,
+        },
+        Look::Pressed => Colours {
+            fill: t.accent_border,
+            line: t.accent_bright,
+            ink: t.text_strong,
+        },
+        Look::Disabled => colours(t, Look::Disabled),
+    }
+}
+
 pub(crate) const RADIUS: i32 = 6;
 pub(crate) const ICON_SIZE: i32 = 16;
+
+/// The surface a control sits on: its rounded corners are filled with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Backdrop {
+    Sidebar,
+    /// An overlay card (the launch form).
+    Popover,
+}
+
+impl Backdrop {
+    fn rgb(self, t: &Tokens) -> Rgb {
+        match self {
+            Self::Sidebar => t.sidebar,
+            Self::Popover => t.popover,
+        }
+    }
+}
 
 /// Gives `button` the outlined look. Call `hover` from the button's event handler
 /// so entering and leaving repaint it.
 pub(crate) fn style(button: &mut Button, face: Face) {
+    style_on(button, face, Backdrop::Sidebar);
+}
+
+/// `style` for a control on another surface.
+pub(crate) fn style_on(button: &mut Button, face: Face, backdrop: Backdrop) {
     button.set_frame(FrameType::NoBox);
     button.set_down_frame(FrameType::NoBox);
     button.set_label_font(super::UI_FONT);
     button.set_label_size(12);
     // The stock drawing (box, label, focus box) is replaced, not added to.
     button.super_draw(false);
-    button.draw(move |button| paint(button, face));
+    button.draw(move |button| paint(button, face, backdrop));
 }
 
 /// Repaints a button when the pointer enters or leaves it.
@@ -91,6 +139,11 @@ pub(crate) fn hover(widget: &mut impl WidgetExt, event: Event) {
 /// Gives a stock `Choice` the outlined dropdown look: its current value in a
 /// rounded outline and a chevron. Call `hover` from its event handler.
 pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
+    style_choice_on(choice, Backdrop::Sidebar);
+}
+
+/// `style_choice` for a control on another surface.
+pub(crate) fn style_choice_on(choice: &mut fltk::menu::Choice, backdrop: Backdrop) {
     choice.set_frame(FrameType::NoBox);
     choice.set_down_frame(FrameType::NoBox);
     // The popup list is a flat popover surface with the border token (the stock
@@ -99,7 +152,7 @@ pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
     choice.set_text_font(super::UI_FONT);
     choice.set_text_size(13);
     choice.super_draw(false);
-    choice.draw(|choice| {
+    choice.draw(move |choice| {
         let t = tokens();
         let (x, y, w, h) = (choice.x(), choice.y(), choice.w(), choice.h());
         let hovered = app::belowmouse::<fltk::widget::Widget>()
@@ -113,7 +166,7 @@ pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
         };
         let paint = colours(&t, look);
         draw::push_clip(x, y, w, h);
-        draw::set_draw_color(color(t.sidebar));
+        draw::set_draw_color(color(backdrop.rgb(&t)));
         draw::draw_rectf(x, y, w, h);
         draw::set_draw_color(color(paint.fill));
         draw::draw_rounded_rectf(x, y, w, h, RADIUS);
@@ -139,7 +192,7 @@ pub(crate) fn style_choice(choice: &mut fltk::menu::Choice) {
     });
 }
 
-fn paint(button: &Button, face: Face) {
+fn paint(button: &Button, face: Face, backdrop: Backdrop) {
     let t = tokens();
     let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());
     let hovered = app::belowmouse::<fltk::widget::Widget>()
@@ -158,8 +211,11 @@ fn paint(button: &Button, face: Face) {
         paint.line = t.danger;
         paint.ink = t.danger;
     }
+    if face == Face::Primary && look != Look::Disabled {
+        paint = primary_colours(&t, look);
+    }
     draw::push_clip(x, y, w, h);
-    draw::set_draw_color(color(t.sidebar));
+    draw::set_draw_color(color(backdrop.rgb(&t)));
     draw::draw_rectf(x, y, w, h);
     draw::set_draw_color(color(paint.fill));
     draw::draw_rounded_rectf(x, y, w, h, RADIUS);
@@ -172,7 +228,7 @@ fn paint(button: &Button, face: Face) {
     }
     match face {
         Face::Icon(icon) => icons::draw_in(icon, x, y, w, h, ICON_SIZE, paint.ink),
-        Face::Label | Face::Danger => {
+        Face::Label | Face::Danger | Face::Primary => {
             draw::set_font(button.label_font(), button.label_size());
             draw::set_draw_color(color(paint.ink));
             draw::draw_text2(
@@ -192,6 +248,17 @@ fn paint(button: &Button, face: Face) {
 mod tests {
     use super::*;
     use crate::theme::tokens::{DARK_TOKENS, LIGHT_TOKENS};
+
+    #[test]
+    fn the_primary_button_is_accent_filled_in_both_themes() {
+        for t in [&DARK_TOKENS, &LIGHT_TOKENS] {
+            let normal = primary_colours(t, Look::Normal);
+            assert_eq!(normal.fill, t.accent_fill);
+            assert_ne!(normal.fill, colours(t, Look::Normal).fill);
+            assert_ne!(normal.line, normal.fill);
+            assert_ne!(primary_colours(t, Look::Pressed).fill, normal.fill);
+        }
+    }
 
     #[test]
     fn each_look_is_distinguishable_and_disabled_is_dim() {

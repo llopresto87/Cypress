@@ -24,7 +24,9 @@ pub(super) use topology::{
     LayoutChanges, LayoutEdit, LayoutRevision, SavedConsole, SavedLayout, MAX_SAVED_CONSOLES,
 };
 
+use super::overlay::{place_panel, Bounds, Overlay};
 use super::{theme, Action, Focus};
+use harness::HarnessKind;
 use accesskit::{Action as AxAction, ActionData, ActionRequest, Node, NodeId, Rect, Role};
 use fltk::{
     app,
@@ -46,13 +48,19 @@ use std::{
 };
 
 const ROW_HEIGHT: i32 = 34;
+const TITLE_HEIGHT: i32 = 30;
 const CARD_WIDTH: i32 = 720;
-/// The form strip: six rows of 34 px, the card's padding and margins, and
-/// room for the feedback line.
-pub(super) const HEIGHT: i32 = 6 * ROW_HEIGHT + 7 * 8 + 28 + 16 + 40;
+/// The overlay card's gap to the window's edges.
+const MARGIN: i32 = 12;
+/// The card: a title row, six rows of 34 px, the feedback line, the card's
+/// padding between its eight rows and its margins.
+pub(super) const HEIGHT: i32 = TITLE_HEIGHT + 6 * ROW_HEIGHT + 28 + 7 * 8 + 28;
 const AX_BASE: u64 = 1 << 60;
 const AX_END: u64 = 1 << 61;
-const AX_SLOTS: u64 = 11;
+const AX_SLOTS: u64 = 12;
+/// The harness choice's entries: the platform shell, the two agents, and a
+/// program named by its path.
+const HARNESS_OTHER: i32 = 3;
 
 thread_local! {
     static ARGUMENT_DROP_GUARD: RefCell<Option<(Input, ArgumentRejection)>> = const { RefCell::new(None) };
@@ -194,13 +202,114 @@ pub(super) enum FormAction {
     },
 }
 
+/// The harness dropdown and the executable path it can stand in for. The
+/// path field shows only for "Other executable…"; every other entry names a
+/// program (the shell by its name) that is resolved when the console starts.
+#[derive(Clone)]
+struct HarnessControls {
+    choice: Choice,
+    input: Input,
+    row: Flex,
+    /// The harness kind each project path was last started with.
+    stored: Rc<RefCell<Vec<(String, HarnessKind)>>>,
+}
+
+impl HarnessControls {
+    fn kind(&self) -> Option<HarnessKind> {
+        harness_at(self.choice.value())
+    }
+
+    /// Choose the entry for `kind` (the shell when `None`) and show or hide
+    /// the path field to match.
+    fn select(&mut self, entry: i32) {
+        self.choice.set_value(entry);
+        self.show_input(entry == HARNESS_OTHER);
+    }
+
+    fn show_input(&mut self, show: bool) {
+        if show != self.input.visible() {
+            if show {
+                self.input.show();
+            } else {
+                self.input.hide();
+            }
+            self.row.layout();
+            self.row.redraw();
+        }
+    }
+
+    /// The project's stored harness, or the platform shell.
+    fn select_for(&mut self, path: &str) {
+        let kind = self
+            .stored
+            .borrow()
+            .iter()
+            .find(|(stored, _)| stored == path)
+            .map_or(HarnessKind::Shell, |(_, kind)| *kind);
+        self.select(harness_entry(kind));
+    }
+}
+
+fn harness_entry(kind: HarnessKind) -> i32 {
+    match kind {
+        HarnessKind::Shell => 0,
+        HarnessKind::ClaudeCode => 1,
+        HarnessKind::OpenCode => 2,
+    }
+}
+
+fn harness_at(entry: i32) -> Option<HarnessKind> {
+    match entry {
+        0 => Some(HarnessKind::Shell),
+        1 => Some(HarnessKind::ClaudeCode),
+        2 => Some(HarnessKind::OpenCode),
+        _ => None,
+    }
+}
+
+/// The dropdown's entries. The shell is named, not shown as a path.
+fn harness_entries() -> [String; 4] {
+    let shell = harness::user_shell();
+    let name = shell
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("shell");
+    let name: String = name
+        .chars()
+        .take(24)
+        .map(|ch| if matches!(ch, '/' | '|' | '&' | '\\' | '_') { ' ' } else { ch })
+        .collect();
+    [
+        format!("Shell ({name})"),
+        "Claude Code".to_owned(),
+        "OpenCode".to_owned(),
+        "Other executable\u{2026}".to_owned(),
+    ]
+}
+
+/// The executable a launch starts: the shell the user runs, a program found on
+/// `PATH` now, or the typed path.
+fn chosen_executable(kind: Option<HarnessKind>, typed: &str) -> Result<String, String> {
+    match kind {
+        None => Ok(typed.to_owned()),
+        Some(HarnessKind::Shell) => Ok(harness::user_shell().to_string_lossy().into_owned()),
+        Some(kind) => harness::resolve(kind, std::env::var_os("PATH").as_deref())
+            .map(|resolved| resolved.executable.to_string_lossy().into_owned()),
+    }
+}
+
 pub(super) struct Form {
+    /// The card; it lives in the overlay once `attach` has run.
     pub(super) panel: Flex,
+    overlay: Option<Overlay>,
+    window: Cell<(i32, i32)>,
+    close: Button,
+    harness: HarnessControls,
     path: Input,
     browse: Button,
     add: Button,
     projects: Choice,
-    executable: Input,
     arguments: Input,
     rejected_argument_paste: Rc<Cell<bool>>,
     warning: Frame,
@@ -234,21 +343,20 @@ impl Form {
         // Intercept argument drops before the native provider is queried.
         unsafe { app::event_dispatch(dispatch_launch_form_event) };
         let palette = theme::selected();
-        // A centred card on the window surface: the strip is full width, the
-        // card is CARD_WIDTH (less in a narrow window) with spacers either side.
-        let mut panel = Flex::default().row();
-        panel.set_frame(fltk::enums::FrameType::FlatBox);
-        panel.set_color(theme::Role::Window.color());
-        panel.set_margins(0, 8, 0, 8);
-        panel.set_pad(0);
-        let left_space = Frame::default();
+        // The card of an overlay (see `attach`): the overlay paints the rounded
+        // popover surface, so the card itself paints nothing.
         let mut card = Flex::default().column();
-        card.set_frame(fltk::enums::FrameType::BorderBox);
-        card.set_color(theme::Role::Sidebar.color());
+        card.set_frame(fltk::enums::FrameType::NoBox);
         card.set_margins(16, 14, 16, 14);
         card.set_pad(8);
-        panel.fixed(&card, CARD_WIDTH);
-        let _ = &left_space;
+
+        let mut title_row = Flex::default().row();
+        title_row.set_pad(6);
+        let mut title = Frame::default().with_label("Launch console");
+        let mut close = Button::default().with_label("Close");
+        close.set_tooltip("Close (Esc)");
+        title_row.fixed(&close, 30);
+        title_row.end();
 
         let mut registration = Flex::default().row();
         registration.set_pad(6);
@@ -266,30 +374,37 @@ impl Form {
 
         let mut selection = Flex::default().row();
         selection.set_pad(6);
-        let mut cwd_label = Frame::default().with_label("Project cwd");
+        let mut cwd_label = Frame::default().with_label("Project");
         cwd_label.set_align(Align::Left | Align::Inside);
         selection.fixed(&cwd_label, 100);
         let mut projects = Choice::default();
         projects.set_tooltip("Choose a registered project");
-        selection.fixed(&projects, 180);
+        selection.fixed(&projects, 200);
         let mut cwd = Output::default();
         cwd.set_tooltip("Physical working directory of the selected project");
         selection.end();
 
         let mut command = Flex::default().row();
         command.set_pad(6);
-        let mut exec_label = Frame::default().with_label("Executable");
+        let mut exec_label = Frame::default().with_label("Harness");
         exec_label.set_align(Align::Left | Align::Inside);
         command.fixed(&exec_label, 100);
+        let mut harness_choice = Choice::default();
+        harness_choice.set_tooltip("The program to start in the project folder");
+        for entry in harness_entries() {
+            harness_choice.add_choice(&entry);
+        }
+        harness_choice.set_value(harness_entry(HarnessKind::Shell));
+        command.fixed(&harness_choice, 200);
         let mut executable = Input::default();
         palette.style_input(&mut executable);
-        executable.set_value("/bin/sh");
         executable.set_tooltip("Absolute path to an executable, without arguments");
+        executable.hide();
         command.end();
         let mut argument_row = Flex::default().row();
         argument_row.set_pad(6);
-        let mut argument_label = Frame::default().with_label("Arguments (JSON)");
-        argument_row.fixed(&argument_label, 116);
+        let mut argument_label = Frame::default().with_label("Arguments");
+        argument_row.fixed(&argument_label, 100);
         let mut arguments = Input::default();
         palette.style_input(&mut arguments);
         arguments.set_maximum_size(arguments::WIDGET_LIMIT);
@@ -309,6 +424,7 @@ impl Form {
         let mut controls = Flex::default().row();
         controls.set_pad(6);
         let mut launch = Button::default().with_label("Launch console");
+        launch.set_tooltip("Start the chosen program in the project folder");
         let mut cancel = Button::default().with_label("Cancel");
         let mut forget = Button::default().with_label("Forget unavailable");
         forget.set_tooltip("Remove saved folders that are missing or have been replaced");
@@ -333,13 +449,20 @@ impl Form {
             palette.style_button(button);
         }
         palette.style_primary_button(&mut launch);
+        for choice in [&mut projects, &mut harness_choice] {
+            choice.set_color(theme::Role::Reader.color());
+            choice.set_text_color(theme::Role::Text.color());
+            choice.set_text_font(theme::UI_FONT);
+        }
         projects.set_color(theme::Role::Reader.color());
         projects.set_text_color(theme::Role::Text.color());
         projects.set_text_font(theme::UI_FONT);
         cwd.set_color(theme::Role::Reader.color());
         cwd.set_text_color(theme::Role::Muted.color());
         cwd.set_text_font(theme::UI_FONT);
+        palette.style_button(&mut close);
         for frame in [
+            &mut title,
             &mut path_label,
             &mut cwd_label,
             &mut exec_label,
@@ -348,15 +471,18 @@ impl Form {
             &mut warning,
             &mut feedback,
         ] {
-            palette.style_frame(frame, theme::Role::Sidebar, 13);
+            palette.style_frame(frame, theme::Role::Popover, 13);
             frame.set_align(Align::Inside | Align::Left);
         }
+        title.set_label_font(theme::UI_BOLD_FONT);
+        title.set_label_size(15);
         argument_example.set_label_color(theme::Role::Muted.color());
         warning.set_label_color(theme::Role::Muted.color());
         warning.set_align(Align::Inside | Align::Left | Align::Wrap | Align::Clip);
         feedback.set_align(Align::Inside | Align::Left | Align::Wrap | Align::Clip);
         launch.deactivate();
         feedback.set_label("Enter an absolute project folder path to register.");
+        card.fixed(&title_row, TITLE_HEIGHT);
         for row in [
             &registration,
             &selection,
@@ -367,10 +493,11 @@ impl Form {
             card.fixed(row, ROW_HEIGHT);
         }
         card.fixed(&warning, ROW_HEIGHT);
+        card.fixed(&feedback, 28);
         card.end();
-        let _right_space = Frame::default();
-        panel.end();
-        panel.hide();
+        // Hidden until `attach` moves it into the overlay and `open` shows it.
+        card.hide();
+        let panel = card;
         // Rounded outlined buttons with hover and pressed fills, flat bordered
         // fields, and the cwd and choice in the same field look.
         for (button, primary) in [
@@ -381,14 +508,25 @@ impl Form {
             (&mut forget_project, false),
             (&mut launch, true),
         ] {
-            let face = theme::outlined::Face::Label;
-            theme::outlined::style(button, face);
+            let face = if primary {
+                theme::outlined::Face::Primary
+            } else {
+                theme::outlined::Face::Label
+            };
+            theme::outlined::style_on(button, face, theme::outlined::Backdrop::Popover);
             if primary {
                 button.set_label_font(theme::UI_BOLD_FONT);
             }
         }
-        projects.set_text_size(13);
-        theme::outlined::style_choice(&mut projects);
+        theme::outlined::style_on(
+            &mut close,
+            theme::outlined::Face::Icon(crate::icons::Icon::Close),
+            theme::outlined::Backdrop::Popover,
+        );
+        for choice in [&mut projects, &mut harness_choice] {
+            choice.set_text_size(13);
+            theme::outlined::style_choice_on(choice, theme::outlined::Backdrop::Popover);
+        }
         cwd.set_frame(fltk::enums::FrameType::DownBox);
 
         escape(&mut add, send, &focus);
@@ -398,6 +536,9 @@ impl Form {
         escape(&mut executable, send, &focus);
         escape(&mut launch, send, &focus);
         escape(&mut cancel, send, &focus);
+        escape(&mut close, send, &focus);
+        escape(&mut harness_choice, send, &focus);
+        close.emit(send, Action::CancelLaunch);
 
         let generation = Rc::new(Cell::new(0_u64));
         let executable_generation = generation.clone();
@@ -482,6 +623,13 @@ impl Form {
         let data = menu_rows.clone();
         let choice_generation = generation.clone();
         let mut current_cwd = cwd.clone();
+        let harness = HarnessControls {
+            choice: harness_choice.clone(),
+            input: executable.clone(),
+            row: command.clone(),
+            stored: Rc::new(RefCell::new(Vec::new())),
+        };
+        let mut choice_harness = harness.clone();
         let choice_confirmation = forget_confirmation.clone();
         let mut choice_forget = forget_project.clone();
         let mut choice_launch = launch.clone();
@@ -489,6 +637,7 @@ impl Form {
         projects.set_callback(move |choice| {
             if let Some((_, path)) = menu_selection(&data.borrow(), choice.value()) {
                 show_cwd(&mut current_cwd, path);
+                choice_harness.select_for(path);
                 choice_forget.activate();
                 choice_launch.activate();
                 if choice_confirmation.replace(None).is_some() {
@@ -502,6 +651,8 @@ impl Form {
         let launch_rows = menu_rows.clone();
         let project_value = projects.clone();
         let executable_value = executable.clone();
+        let launch_harness = harness.clone();
+        let mut launch_feedback = feedback.clone();
         let arguments_value = arguments.clone();
         let launch_paste = rejected_argument_paste.clone();
         let forget_generation = generation.clone();
@@ -539,10 +690,19 @@ impl Form {
         });
         let launch_generation = generation.clone();
         launch.set_callback(move |_| {
+            let executable =
+                match chosen_executable(launch_harness.kind(), &executable_value.value()) {
+                    Ok(executable) => executable,
+                    Err(message) => {
+                        launch_feedback.set_label(&message);
+                        launch_feedback.set_tooltip(&message);
+                        return;
+                    }
+                };
             let action = FormAction::Launch {
                 project: menu_selection(&launch_rows.borrow(), project_value.value())
                     .map(|(id, _)| *id),
-                executable: executable_value.value(),
+                executable,
                 arguments: if launch_paste.get() {
                     Err(arguments::PASTE_REJECTED)
                 } else {
@@ -554,14 +714,23 @@ impl Form {
             }
         });
         cancel.emit(send, Action::CancelLaunch);
+        let mut changed_harness = harness.clone();
+        let harness_generation = generation.clone();
+        harness_choice.set_callback(move |choice| {
+            changed_harness.show_input(choice.value() == HARNESS_OTHER);
+            advance_generation(&harness_generation);
+        });
 
         Self {
             panel,
+            overlay: None,
+            window: Cell::new((0, 0)),
+            close,
+            harness,
             path,
             browse,
             add,
             projects,
-            executable,
             arguments,
             rejected_argument_paste,
             warning,
@@ -577,6 +746,85 @@ impl Form {
             busy: false,
             pinned: false,
             preference_request: None,
+        }
+    }
+
+    /// Move the card into an overlay over `window`'s work area: it keeps the
+    /// sidebar and top bar in view, dismisses on an outside click or Escape,
+    /// and is hidden until `open`. Call once, after the window is built.
+    pub(super) fn attach(&mut self, window: &mut fltk::window::Window, send: app::Sender<Action>) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let dismiss: Rc<dyn Fn()> = Rc::new(move || send.send(Action::CancelLaunch));
+        let mut overlay = Overlay::new(window, dismiss);
+        overlay.panel.add(&self.panel);
+        self.overlay = Some(overlay);
+    }
+
+    fn bounds(window: (i32, i32), top: i32, left: i32) -> (Bounds, Bounds) {
+        // The card ends above the status bar, centred on the area right of the
+        // sidebar.
+        let above_status = (window.0, window.1 - super::status_bar::STATUS_BAR_HEIGHT);
+        let width = CARD_WIDTH.min((window.0 - left - 2 * MARGIN).max(1));
+        let anchor = left + (window.0 - left - width) / 2;
+        let card = place_panel(above_status, anchor, top + 4, (CARD_WIDTH, HEIGHT), MARGIN);
+        let area = Bounds {
+            x: 0,
+            y: top,
+            w: window.0,
+            h: (window.1 - top).max(1),
+        };
+        (area, card)
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.overlay.as_ref().is_some_and(Overlay::is_open)
+    }
+
+    /// Show the card below the top bar (`top`), centred right of `left` (the
+    /// sidebar's width).
+    pub(super) fn open(&mut self, window: (i32, i32), top: i32, left: i32) {
+        let Some(overlay) = &mut self.overlay else {
+            return;
+        };
+        self.window.set(window);
+        let (area, card) = Self::bounds(window, top, left);
+        overlay.show(area, card);
+        self.panel.show();
+        self.panel.resize(card.x, card.y, card.w, card.h);
+        self.panel.layout();
+        self.panel.redraw();
+    }
+
+    /// Follow a window resize while open.
+    pub(super) fn relayout(&mut self, window: (i32, i32), top: i32, left: i32) {
+        if !self.is_open() || self.window.get() == window {
+            return;
+        }
+        self.window.set(window);
+        let (area, card) = Self::bounds(window, top, left);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.place(area, card);
+        }
+        self.panel.resize(card.x, card.y, card.w, card.h);
+        self.panel.layout();
+    }
+
+    pub(super) fn close(&mut self) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.hide();
+        }
+    }
+
+    /// The harness each project was last started with, so the dropdown opens on
+    /// it (the platform shell for a project with none).
+    pub(super) fn set_stored_harnesses(&mut self, stored: Vec<(String, HarnessKind)>) {
+        *self.harness.stored.borrow_mut() = stored;
+        let path = menu_selection(&self.menu_rows.borrow(), self.projects.value())
+            .map(|(_, path)| path.clone());
+        if let Some(path) = path {
+            self.harness.select_for(&path);
         }
     }
 
@@ -608,7 +856,7 @@ impl Form {
                     "Select a project and enter an absolute executable path."
                 } else if let Err(message) = arguments {
                     message
-                } else if executable != "/bin/sh" {
+                } else if executable != harness::user_shell().to_string_lossy() {
                     "Fixture launch failed: executable unavailable."
                 } else {
                     "Fixture launch confirmed; no process was started."
@@ -702,11 +950,12 @@ impl Form {
         self.disarm_forget();
         self.launch.deactivate();
         self.projects.clear();
-        for (row, (key, path)) in rows.iter().enumerate() {
+        let labels = project_menu_labels(&rows);
+        for row in 0..rows.len() {
             // The path never enters the native menu parser, and menu indexes
             // never serve as project identities. Show the complete path in
             // the adjacent read-only field and accessibility value.
-            let index = self.projects.add_choice(&project_menu_label(*key, path));
+            let index = self.projects.add_choice(&labels[row]);
             if index != row as i32 {
                 self.menu_rows.borrow_mut().clear();
                 self.projects.clear();
@@ -747,7 +996,8 @@ impl Form {
     }
 
     pub(super) fn reset_retry_executable(&mut self) {
-        self.executable.set_value("/bin/sh");
+        self.harness.select(harness_entry(HarnessKind::Shell));
+        self.harness.input.set_value("");
         self.arguments.set_value("");
         self.rejected_argument_paste.set(false);
         self.invalidate();
@@ -829,6 +1079,7 @@ impl Form {
         self.projects.set_value(row as i32);
         if let Some((_, path)) = self.menu_rows.borrow().get(row) {
             show_cwd(&mut self.cwd, path);
+            self.harness.select_for(path);
         }
     }
 
@@ -849,12 +1100,14 @@ impl Form {
         self.busy = busy;
         self.set_edit_controls();
         if busy {
-            self.executable.deactivate();
+            self.harness.choice.deactivate();
+            self.harness.input.deactivate();
             self.arguments.deactivate();
             self.launch.deactivate();
             let _ = self.cancel.take_focus();
         } else {
-            self.executable.activate();
+            self.harness.choice.activate();
+            self.harness.input.activate();
             self.arguments.activate();
             if self.selected_project().is_some() {
                 self.launch.activate();
@@ -881,8 +1134,10 @@ impl Form {
             let _ = self.cancel.take_focus();
         } else if self.projects.value() < 0 {
             let _ = self.path.take_focus();
+        } else if self.harness.input.visible() {
+            let _ = self.harness.input.take_focus();
         } else {
-            let _ = self.executable.take_focus();
+            let _ = self.harness.choice.take_focus();
         }
     }
 
@@ -903,8 +1158,11 @@ impl Form {
         };
         for (index, label, input) in [
             (0, "Project folder", &self.path),
-            (2, "Executable", &self.executable),
+            (2, "Executable", &self.harness.input),
         ] {
+            if !input.visible_r() {
+                continue;
+            }
             let (_, mut node) = input.make_node(&[]);
             node.set_label(label);
             node.set_value(input.value());
@@ -953,6 +1211,16 @@ impl Form {
             node.remove_action(AxAction::Focus);
         }
         push(7, node, self.projects.as_widget_ptr());
+        let (_, mut node) = self.harness.choice.make_node(&[]);
+        node.set_role(Role::ComboBox);
+        node.set_label("Harness");
+        node.set_value(self.harness.choice.choice().unwrap_or_default());
+        node.remove_action(AxAction::Click);
+        if !self.harness.choice.active_r() {
+            node.set_disabled();
+            node.remove_action(AxAction::Focus);
+        }
+        push(11, node, self.harness.choice.as_widget_ptr());
         let mut node = Node::new(Role::TextInput);
         node.set_label("Physical working directory");
         node.set_value(self.cwd.value());
@@ -997,7 +1265,10 @@ impl Form {
             }
             (10, AxAction::Click) => self.browse.do_callback(),
             (2, AxAction::Focus) => {
-                let _ = self.executable.take_focus();
+                let _ = self.harness.input.take_focus();
+            }
+            (11, AxAction::Focus) => {
+                let _ = self.harness.choice.take_focus();
             }
             (3, AxAction::Focus) if self.launch.active_r() => {
                 let _ = self.launch.take_focus();
@@ -1038,7 +1309,7 @@ impl Form {
                     let input = if slot == 0 {
                         &mut self.path
                     } else {
-                        &mut self.executable
+                        &mut self.harness.input
                     };
                     if input.value() != text.as_ref() {
                         input.set_value(text);
@@ -1064,8 +1335,10 @@ impl Drop for Form {
     }
 }
 
+/// The folder as a shell prompt shows it (`~` for the home folder); the
+/// tooltip keeps the complete path.
 fn show_cwd(output: &mut Output, path: &str) {
-    output.set_value(path);
+    output.set_value(&super::launcher::home_abbreviated(path));
     output.set_tooltip(path);
 }
 
@@ -1073,17 +1346,35 @@ fn menu_selection(rows: &[(usize, String)], choice: i32) -> Option<&(usize, Stri
     rows.get(usize::try_from(choice).ok()?)
 }
 
-fn project_menu_label(id: usize, path: &str) -> String {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("Root");
-    let mut label = format!("{} · ", id + 1);
-    label.extend(name.chars().take(40).map(|character| match character {
-        '/' | '|' | '&' | '\\' => ' ',
-        other => other,
-    }));
-    label
+/// The choice entries: each project by its folder's name. Two projects with
+/// the same folder name get their number added, so no entry stands for two.
+fn project_menu_labels(rows: &[(usize, String)]) -> Vec<String> {
+    let names: Vec<String> = rows
+        .iter()
+        .map(|(_, path)| {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Root");
+            name.chars()
+                .take(40)
+                .map(|character| match character {
+                    '/' | '|' | '&' | '\\' => ' ',
+                    other => other,
+                })
+                .collect()
+        })
+        .collect();
+    rows.iter()
+        .zip(&names)
+        .map(|((id, _), name)| {
+            if names.iter().filter(|other| *other == name).count() > 1 {
+                format!("{name} \u{b7} {}", id + 1)
+            } else {
+                name.clone()
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1147,13 +1438,35 @@ mod tests {
     }
 
     #[test]
+    fn the_harness_dropdown_names_the_shell_and_resolves_it_only_at_launch() {
+        let entries = harness_entries();
+        assert!(entries[0].starts_with("Shell (") && !entries[0].contains('/'));
+        assert_eq!(entries[HARNESS_OTHER as usize], "Other executable\u{2026}");
+        for kind in HarnessKind::ALL {
+            assert_eq!(harness_at(harness_entry(kind)), Some(kind));
+        }
+        assert_eq!(harness_at(HARNESS_OTHER), None);
+        // Another entry never reads the typed path; "Other" passes it through.
+        assert_eq!(
+            chosen_executable(Some(HarnessKind::Shell), "/typed/elsewhere").unwrap(),
+            harness::user_shell().to_string_lossy()
+        );
+        assert_eq!(chosen_executable(None, "/typed/elsewhere").unwrap(), "/typed/elsewhere");
+    }
+
+    #[test]
     fn menu_label_cannot_split_a_path_or_alias_another_project() {
         let path = format!("/tmp/a|b&c\\d{}", "x".repeat(900));
-        let first = project_menu_label(3, &path);
-        let second = project_menu_label(6, &path);
-        assert!(first.chars().count() < 50);
-        assert!(!first.contains(['/', '|', '&', '\\']));
-        assert_ne!(first, second);
+        let rows = [(3, path.clone()), (6, path.clone())];
+        let labels = project_menu_labels(&rows);
+        assert!(labels[0].chars().count() < 50);
+        assert!(!labels[0].contains(['/', '|', '&', '\\']));
+        assert_ne!(labels[0], labels[1], "the same folder name is told apart");
+        // A project alone is its folder's name, with no index prefix.
+        assert_eq!(
+            project_menu_labels(&[(3, "/home/someone/kiln-plant".to_owned())]),
+            ["kiln-plant"]
+        );
         let rows = [(6, "/different".to_owned()), (3, path)];
         assert_eq!(menu_selection(&rows, 0).unwrap().0, 6);
         assert_eq!(menu_selection(&rows, 1).unwrap().0, 3);

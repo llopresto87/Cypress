@@ -3733,9 +3733,6 @@ pub(crate) fn run(
         });
     }
     outer.fixed(&chooser, TOOLBAR_HEIGHT);
-    if let Some(form) = &registration {
-        outer.fixed(&form.panel, registration::HEIGHT);
-    }
     outer.end();
     // The reference's status bar closes the window. The footer row above it is a
     // temporary secondary strip (see the toolbar note).
@@ -3787,6 +3784,10 @@ pub(crate) fn run(
     let mut launcher = registration
         .as_ref()
         .map(|_| launcher::Launcher::new(&mut window, send));
+    // The launch form is an overlay card too: the sidebar stays in view behind it.
+    if let Some(form) = registration.as_mut() {
+        form.attach(&mut window, send);
+    }
     // The Settings panel, above the launcher. Only one of the two is open at a time.
     let mut settings_panel = registration
         .as_ref()
@@ -6026,8 +6027,10 @@ pub(crate) fn run(
                                                 "Updated the registered folder to"
                                             }
                                         };
-                                        let message =
-                                            format!("{activity} {}", project.path.display());
+                                        let message = format!(
+                                            "{activity} {}",
+                                            launcher::folder_name(&project.path)
+                                        );
                                         // A relocation from the launcher: the old
                                         // record's settings follow the folder to
                                         // its new path, and the stale record goes
@@ -6988,8 +6991,21 @@ pub(crate) fn run(
                     inspector.panel.deactivate();
                 }
                 if let Some(form) = &mut registration {
-                    form.panel.show();
-                    work.hide();
+                    // The sidebar stays visible; the card is centred in the
+                    // work area to its right.
+                    form.set_stored_harnesses(
+                        launcher_records
+                            .iter()
+                            .filter_map(|record| {
+                                Some((record.path.to_string_lossy().into_owned(), record.harness?))
+                            })
+                            .collect(),
+                    );
+                    form.open(
+                        (window.w(), window.h()),
+                        top_bar::TOP_BAR_HEIGHT,
+                        sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                    );
                     if pending_launch.is_some() {
                         form.set_feedback("Waiting for the previous launch to stop…");
                     }
@@ -7001,9 +7017,8 @@ pub(crate) fn run(
             } else {
                 chooser.hide();
                 if let Some(form) = &mut registration {
-                    form.panel.hide();
+                    form.close();
                     form.clear_pin();
-                    work.show();
                 }
                 host.activate();
                 if let Some(reader) = &mut reader {
@@ -7744,6 +7759,15 @@ pub(crate) fn run(
                         reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                     ));
                     panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
+                }
+            }
+            if let Some(form) = &mut registration {
+                if form.is_open() {
+                    form.relayout(
+                        (window.w(), window.h()),
+                        top_bar::TOP_BAR_HEIGHT,
+                        sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                    );
                 }
             }
             if let Some(panel) = &mut launcher {
