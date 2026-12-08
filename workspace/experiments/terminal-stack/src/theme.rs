@@ -570,6 +570,7 @@ fn install_frames() {
     app::set_frame_type_cb(FrameType::ThinDownBox, field, 1, 1, 2, 2);
     app::set_frame_type_cb(FrameType::BorderBox, tip, 1, 1, 2, 2);
     app::set_frame_type_cb(THUMB_FRAME, draw_thumb, 0, 0, 0, 0);
+    app::set_frame_type_cb(HTHUMB_FRAME, draw_hthumb, 0, 0, 0, 0);
     // The record list: the 3 px left strip is the selection bar's, the rows start
     // after it, the hovered and the selected row are painted by the box.
     app::set_frame_type_cb(LIST_FRAME, draw_list_box, LIST_BAR, 0, LIST_BAR, 0);
@@ -623,10 +624,23 @@ fn draw_list_box(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
 /// the surface colour, and FLTK's hit-testing stays, so dragging, the wheel and
 /// paging work unchanged.
 pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role) {
+    style_bar(bar, surface, false);
+}
+
+/// The text display's horizontal scroll bar: the same look turned on its side.
+fn style_hscrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role) {
+    style_bar(bar, surface, true);
+}
+
+fn style_bar(bar: &mut fltk::valuator::Scrollbar, surface: Role, horizontal: bool) {
     // Plain, not the "nice" type: that one adds a bordered track and a grip.
-    bar.set_type(fltk::valuator::ScrollbarType::Vertical);
+    bar.set_type(if horizontal {
+        fltk::valuator::ScrollbarType::Horizontal
+    } else {
+        fltk::valuator::ScrollbarType::Vertical
+    });
     bar.set_frame(FrameType::FlatBox);
-    bar.set_slider_frame(THUMB_FRAME);
+    bar.set_slider_frame(if horizontal { HTHUMB_FRAME } else { THUMB_FRAME });
     bar.set_color(surface.color());
     bar.set_selection_color(surface.color());
     bar.set_label_color(surface.color());
@@ -636,6 +650,17 @@ pub(crate) fn style_scrollbar(bar: &mut fltk::valuator::Scrollbar, surface: Role
 /// the thumb's cell. FLTK's own users of this type (none in this app) would get
 /// the same look.
 const THUMB_FRAME: FrameType = FrameType::RFlatBox;
+/// The same for a horizontal bar's thumb (a short bar is wide, so the frame
+/// cannot tell the orientation by itself: each orientation has its own type).
+const HTHUMB_FRAME: FrameType = FrameType::RShadowBox;
+
+fn draw_hthumb(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
+    if w == h {
+        return;
+    }
+    draw::set_draw_color(color(tokens::tokens().scrollbar));
+    draw::draw_rounded_rectf(x, y + (h - 3) / 2, w, 3, 1);
+}
 
 fn draw_thumb(x: i32, y: i32, w: i32, h: i32, _fill: Color) {
     // The arrow cells at both ends are square and use the same frame; they stay
@@ -685,7 +710,12 @@ pub(crate) fn style_display_scrollbars<D: fltk::prelude::DisplayExt>(display: &D
             // SAFETY: both children are `Fl_Scrollbar`s (checked by the size of
             // the group: the display adds nothing else).
             let mut bar = unsafe { fltk::valuator::Scrollbar::from_widget_ptr(child.as_widget_ptr()) };
-            style_scrollbar(&mut bar, surface);
+            // FLTK's group holds the horizontal bar first, then the vertical one.
+            if index != 0 {
+                style_scrollbar(&mut bar, surface);
+            } else {
+                style_hscrollbar(&mut bar, surface);
+            }
         }
     }
 }

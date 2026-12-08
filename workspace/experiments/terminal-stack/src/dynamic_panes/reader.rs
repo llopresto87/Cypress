@@ -362,7 +362,6 @@ pub(super) struct Reader {
     /// The old Source / Back to console row is drawn (only for the reference picker).
     back_row_shown: bool,
     /// The text wraps at the reading measure (the panel is wider than it).
-    wrap_capped: bool,
     /// The open document's title and status, kept from when it was applied: the
     /// link layer follows the focused plant, but an open document stays bound to
     /// its own.
@@ -1208,7 +1207,6 @@ impl Reader {
             tabs_height: -1,
             note_height: -1,
             back_row_shown: false,
-            wrap_capped: false,
             doc_summary: (None, None),
             origin: binding::Origin::default(),
             live_consoles: Vec::new(),
@@ -1672,19 +1670,17 @@ impl Reader {
         }
         let scrollbar = self.surface.display.scrollbar_size().max(app::scrollbar_size());
         let available = self.surface.display.w() - scrollbar - 2 * TEXT_MARGIN;
+        // The display does not wrap: the prose is broken at this width (the
+        // reading measure at most), code lines stay whole and scroll sideways.
         let measure = reading_measure_px();
-        let capped = caps_measure(available, measure);
-        if capped != self.wrap_capped {
-            self.wrap_capped = capped;
-            self.surface.display.wrap_mode(
-                if capped {
-                    fltk::text::WrapMode::AtPixel
-                } else {
-                    fltk::text::WrapMode::AtBounds
-                },
-                if capped { measure } else { 0 },
-            );
-            self.surface.display.redraw();
+        let width = if caps_measure(available, measure) {
+            measure
+        } else {
+            available
+        };
+        // A little slack: a line that just fits must not raise the scroll bar.
+        if self.surface.display.w() > 120 {
+            crate::rewrap_reader(&mut self.surface, width - 8);
         }
     }
 

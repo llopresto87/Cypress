@@ -308,7 +308,7 @@ impl View {
             return;
         }
         if self.matches.query != query {
-            self.matches = Matches::search(query, &surface.text.text(), movement);
+            self.matches = Matches::search(query, &crate::reader_logical_text(surface), movement);
         } else {
             self.matches.step(movement);
         }
@@ -325,7 +325,7 @@ impl View {
             self.prompt(in_chunk);
             return;
         }
-        self.matches = Matches::search(query, &surface.text.text(), Direction::Next);
+        self.matches = Matches::search(query, &crate::reader_logical_text(surface), Direction::Next);
         self.show_match(surface, in_chunk);
     }
 

@@ -2,6 +2,7 @@
 //! Raw Markdown remains available separately. The projection never opens links.
 mod outline;
 mod table;
+mod wrap;
 
 use crate::document_links::{self, DocumentLink};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -17,6 +18,7 @@ use std::{
 };
 
 pub(crate) use table::Metrics as TableMetrics;
+pub(crate) use wrap::wrap_prose;
 
 /// The table faces the interface thread measured; rendering reads them from any thread.
 static TABLE_METRICS: RwLock<Option<Arc<TableMetrics>>> = RwLock::new(None);
@@ -173,6 +175,37 @@ fn indent_list(out: &mut Rendered, columns: usize) {
     if columns != 0 {
         append(out, &" ".repeat(columns), 'C');
     }
+}
+
+/// A code block's list indent is part of the block's surface: styled as the
+/// block, so the fill has no gap at the left, and on every line of the block.
+fn indent_code(out: &mut Rendered, columns: usize) {
+    if columns != 0 {
+        append(out, &" ".repeat(columns), 'P');
+    }
+}
+
+/// The text of a code block as the display shows it: each line under the list
+/// indent (`first`: the first line too), and an empty line holding one space. The
+/// display fills a line's background only up to its last character, so a truly
+/// empty line would be a gap in the block's surface.
+fn code_text(leaf: &str, indent: usize, first: bool) -> String {
+    let mut shown = String::with_capacity(leaf.len() + leaf.len() / 8);
+    for (index, line) in leaf.split_inclusive('\n').enumerate() {
+        if index > 0 || first {
+            shown.extend(std::iter::repeat_n(' ', indent));
+        }
+        shown.push_str(if line == "\n" { " \n" } else { line });
+    }
+    shown
+}
+
+/// Where byte `boundary` of `leaf` falls in `code_text(leaf, indent, first)`; a
+/// boundary at the start of a line falls after that line's indent.
+fn code_offset(leaf: &str, boundary: usize, indent: usize, first: bool) -> usize {
+    let before = &leaf[..boundary];
+    let at_line_start = before.is_empty() && first || before.ends_with('\n');
+    code_text(before, indent, first).len() + if at_line_start && boundary < leaf.len() { indent } else { 0 }
 }
 
 fn append(out: &mut Rendered, text: &str, style: char) -> bool {
@@ -338,8 +371,20 @@ fn render_with_path(
                         } else if target >= range.start && source.get(range.clone()) == Some(leaf)
                         {
                                 let boundary = leaf.floor_char_boundary(target - range.start);
-                                boundary
-                                    + 2 * leaf[..boundary].bytes().filter(|byte| *byte == 0).count()
+                                let nuls = leaf[..boundary].bytes().filter(|byte| *byte == 0).count();
+                                let shown = if matches!(event, Event::Text(_))
+                                    && stack.last() == Some(&'P')
+                                {
+                                    code_offset(
+                                        leaf,
+                                        boundary,
+                                        list_text_indent(&lists),
+                                        out.text.ends_with('\n'),
+                                    )
+                                } else {
+                                    boundary
+                                };
+                                shown + 2 * nuls
                             } else {
                                 0
                             };
@@ -402,14 +447,15 @@ fn render_with_path(
                 }
                 Tag::CodeBlock(kind) => {
                     newline(&mut out, 2);
-                    indent_list(&mut out, list_text_indent(&lists));
                     // The block's own surface says it is code; only a language the
                     // fence names is kept, as a quiet line above it.
                     if let pulldown_cmark::CodeBlockKind::Fenced(info) = kind {
                         if !info.is_empty() {
+                            indent_list(&mut out, list_text_indent(&lists));
                             append(&mut out, &format!("{info}\n"), 'D');
                         }
                     }
+                    indent_code(&mut out, list_text_indent(&lists));
                     stack.push('P');
                 }
                 Tag::BlockQuote(_) => {
@@ -640,7 +686,13 @@ fn render_with_path(
                 } else {
                     style
                 };
-                append(&mut out, &text, style);
+                if style == 'P' {
+                    let first = out.text.ends_with('\n');
+                    let shown = code_text(&text, list_text_indent(&lists), first);
+                    append(&mut out, &shown, style);
+                } else {
+                    append(&mut out, &text, style);
+                }
             }
             Event::Html(text) | Event::InlineHtml(text) => {
                 append(&mut out, &text, style);
@@ -1093,7 +1145,7 @@ mod tests {
             "10. first\n    wrapped hard break",
             "\n\n    loose paragraph",
             "    • [x] nested task\n          nested continuation",
-            "\tindent\n\n    two spaces stay\n",
+            "\tindent\n \n    two spaces stay\n",
         ] {
             assert!(
                 rendered.text.contains(expected),
@@ -1196,5 +1248,94 @@ mod tests {
         assert!(rendered.anchor("repeated-heading-4096").is_none());
         assert!(rendered.text.contains("End of document."));
         assert!(rendered.incomplete);
+    }
+
+    /// The lines the display draws as code: the styled-`P` lines of the text.
+    fn code_lines(r: &Rendered) -> Vec<String> {
+        r.text
+            .split_inclusive('\n')
+            .scan(0, |at, line| {
+                let start = *at;
+                *at += line.len();
+                Some((start, line))
+            })
+            .filter(|(start, line)| {
+                line.len() > 1 && r.styles.as_bytes()[*start..*start + line.len() - 1].iter().all(|s| *s == b'P')
+                    || *line == " \n" && r.styles.as_bytes()[*start] == b'P'
+            })
+            .map(|(_, line)| line.trim_end_matches('\n').to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn every_flavour_of_code_block_keeps_each_line_byte_for_byte() {
+        let long = format!("x = {}", "value + ".repeat(40));
+        let blocks: Vec<(&str, Vec<String>)> = vec![
+            ("```json", vec!["{".into(), "  \"a\": {".into(), "    \"b\": [1, 2]".into(), "  }".into(), "}".into()]),
+            ("```", vec!["\tone tab".into(), "\t\ttwo tabs".into(), "  \tspaces then tab".into()]),
+            ("~~~sh", vec!["if x; then".into(), "    echo \"deep\"".into(), "        echo deeper".into(), "fi".into()]),
+            ("```", vec!["trailing spaces   ".into(), "    ".into(), "after".into()]),
+            ("```", vec![long.clone(), "short".into()]),
+            ("```", vec!["├── docs/".into(), "│   └── notes.md".into(), "        └── deep (a + b)".into()]),
+        ];
+        for (fence, lines) in blocks {
+            let close = if fence.starts_with('~') { "~~~" } else { "```" };
+            let source = format!("Intro.\n\n{fence}\n{}\n{close}\n\nOutro.\n", lines.join("\n"));
+            let r = rendered(&source);
+            assert_eq!(code_lines(&r), lines, "{fence}: {:?}", r.text);
+            assert_eq!(r.text.len(), r.styles.len());
+        }
+    }
+
+    #[test]
+    fn an_empty_line_of_code_keeps_the_surface_and_trailing_spaces_stay() {
+        let r = rendered("```\na\n\nb  \n```\n");
+        assert_eq!(code_lines(&r), vec!["a", " ", "b  "]);
+        assert!(r.text.contains("a\n \nb  \n"));
+        assert!(!r.text.contains("\n\n\n"));
+    }
+
+    #[test]
+    fn an_indented_code_block_keeps_its_relative_indentation() {
+        let r = rendered("Intro.\n\n    four\n        eight\n    four again\n\nOutro.\n");
+        assert_eq!(code_lines(&r), vec!["four", "    eight", "four again"]);
+    }
+
+    #[test]
+    fn code_in_a_list_item_sits_under_the_item_on_every_line_and_keeps_its_shape() {
+        let r = rendered("- item\n\n  ```sh\n  cd /srv\n      echo nested\n\n  make\n  ```\n\n1. num\n\n   ```\n   a\n     b\n   ```\n");
+        assert_eq!(
+            code_lines(&r),
+            vec!["  cd /srv", "      echo nested", "   ", "  make", "   a", "     b"]
+        );
+    }
+
+    #[test]
+    fn the_focus_inside_a_code_block_lands_on_the_same_character() {
+        let source = "- item\n\n  ```\n  one\n\n    target here\n  ```\n";
+        let at = source.find("target").unwrap();
+        let r = render(source, Some(at), &AtomicBool::new(false)).unwrap();
+        let focus = r.focus.unwrap() as usize;
+        assert!(r.text[focus..].starts_with("target here"), "{:?}", &r.text[focus..]);
+        let plain = "```\none\n\n  target here\n```\n";
+        let at = plain.find("target").unwrap();
+        let r = render(plain, Some(at), &AtomicBool::new(false)).unwrap();
+        assert!(r.text[r.focus.unwrap() as usize..].starts_with("target here"));
+    }
+
+    #[test]
+    fn prose_is_broken_for_the_viewport_and_code_is_not_and_offsets_do_not_move() {
+        let source = "A paragraph with enough words to need several lines at this width, and [a link](#here) inside.\n\n```\n        └── a very long line of code that is wider than the viewport by far (and so stays whole)\n```\n\n## here\n";
+        let r = render_document(source, None, Path::new("docs/a.md"), &AtomicBool::new(false)).unwrap();
+        let broken = wrap_prose(&r.text, &r.styles, 200.0, &mut |_, _| 8.0);
+        assert_eq!(broken.len(), r.text.len());
+        assert!(broken.lines().count() > r.text.lines().count());
+        assert!(broken.contains("        └── a very long line of code that is wider than the viewport by far (and so stays whole)\n"));
+        for link in &r.links {
+            assert_eq!(broken[link.range.clone()].replace('\n', " "), r.text[link.range.clone()]);
+        }
+        for (a, b) in broken.chars().zip(r.text.chars()) {
+            assert!(a == b || (a == '\n' && b == ' '));
+        }
     }
 }

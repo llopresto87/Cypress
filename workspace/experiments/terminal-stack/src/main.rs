@@ -81,7 +81,7 @@ use std::os::{fd::BorrowedFd, unix::net::UnixStream};
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty};
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io::{self, Read, Write},
     rc::Rc,
     sync::{
@@ -3923,6 +3923,104 @@ struct ReaderSurface {
     display: TextDisplay,
     text: TextBuffer,
     styles: TextBuffer,
+    wrap: Rc<RefCell<ReaderWrap>>,
+}
+
+/// The reader's display never wraps (a code block keeps its lines whole and a
+/// horizontal scroll bar reaches the long ones); the prose is broken at the
+/// viewport width by `markdown::wrap_prose`, which only turns spaces into
+/// newlines, so every offset stays exact. This keeps what the renderer wrote
+/// (the display's buffer holds the broken copy) and what is needed to break it
+/// again when the panel is resized.
+struct ReaderWrap {
+    text: String,
+    styles: String,
+    /// Viewport width in pixels that `text` was last broken for; 0 until known.
+    width: i32,
+    /// Font and size of each style letter, from `A`.
+    faces: Vec<(Font, i32)>,
+    advances: HashMap<(u8, char), f32>,
+}
+
+impl ReaderWrap {
+    fn broken(&mut self) -> String {
+        if self.width <= 0 {
+            return self.text.clone();
+        }
+        let previous = (draw::font(), draw::size());
+        let (faces, advances) = (&self.faces, &mut self.advances);
+        let broken = markdown::wrap_prose(&self.text, &self.styles, self.width as f32, &mut |ch, style| {
+            *advances.entry((style, ch)).or_insert_with(|| {
+                let (font, size) = faces
+                    .get(usize::from(style.wrapping_sub(b'A')))
+                    .or(faces.first())
+                    .copied()
+                    .unwrap_or((Font::Helvetica, READER_BODY_SIZE));
+                draw::set_font(font, size);
+                draw::width(ch.encode_utf8(&mut [0; 4])) as f32
+            })
+        });
+        if previous.1 > 0 {
+            draw::set_font(previous.0, previous.1);
+        }
+        broken
+    }
+}
+
+/// The byte offset where line `line` (1-based) starts.
+fn line_offset(text: &str, line: i32) -> usize {
+    let mut offset = 0;
+    for _ in 1..line.max(1) {
+        match text[offset..].find('\n') {
+            Some(at) => offset += at + 1,
+            None => break,
+        }
+    }
+    offset
+}
+
+/// The 1-based line that holds byte `offset`.
+fn line_of(text: &str, offset: usize) -> i32 {
+    1 + text.as_bytes()[..offset.min(text.len())].iter().filter(|b| **b == b'\n').count() as i32
+}
+
+/// Show `text` with its `styles` (the same length), broken for the current width.
+fn put_reader_text(reader: &mut ReaderSurface, text: String, styles: String) {
+    let broken = {
+        let mut wrap = reader.wrap.borrow_mut();
+        wrap.text = text;
+        wrap.styles = styles;
+        wrap.broken()
+    };
+    let styles = reader.wrap.borrow().styles.clone();
+    reader.styles.set_text(&styles);
+    reader.text.set_text(&broken);
+    reader.display.scroll(0, 0);
+}
+
+/// Break the prose again for a viewport of `width` pixels, keeping the first
+/// visible line in view and dropping nothing else.
+pub(crate) fn rewrap_reader(reader: &mut ReaderSurface, width: i32) {
+    let (broken, shown) = {
+        let mut wrap = reader.wrap.borrow_mut();
+        if wrap.width == width {
+            return;
+        }
+        wrap.width = width;
+        (wrap.broken(), reader.text.text())
+    };
+    if broken == shown {
+        return;
+    }
+    let top = line_offset(&shown, reader.display.get_absolute_top_line_number());
+    let line = line_of(&broken, top);
+    reader.text.set_text(&broken);
+    reader.display.scroll(line, 0);
+}
+
+/// The text as rendered, before any soft break (what find searches).
+pub(crate) fn reader_logical_text(reader: &ReaderSurface) -> String {
+    reader.wrap.borrow().text.clone()
 }
 const READER_MONO_SIZE: i32 = 13;
 const READER_BODY_SIZE: i32 = 15;
@@ -4011,9 +4109,7 @@ fn reader_surface() -> ReaderSurface {
         bgcolor: theme::Role::Window.color(),
         ..entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE)
     };
-    reader_display.set_highlight_data_ext(
-        style_buffer.clone(),
-        vec![
+    let entries = vec![
             entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
             entry(theme::Role::Text.color(), sans_bold, 17),
             entry(theme::Role::Text.color(), Font::Courier, READER_MONO_SIZE),
@@ -4035,27 +4131,34 @@ fn reader_surface() -> ReaderSurface {
             // Q: a table's header row, bold and muted; R: a table's body row.
             entry(theme::Role::Muted.color(), sans_bold, READER_TABLE_HEAD_SIZE),
             entry(theme::Role::Text.color(), sans, READER_BODY_SIZE),
-        ],
-    );
+        ];
+    let faces = entries.iter().map(|entry| (entry.font, entry.size)).collect();
+    reader_display.set_highlight_data_ext(style_buffer.clone(), entries);
     reader_display.set_frame(fltk::enums::FrameType::FlatBox);
     reader_display.set_color(theme::Role::Sidebar.color());
     reader_display.set_selection_color(theme::Role::SelectionBackground.color());
     reader_display.set_text_color(theme::Role::Text.color());
     reader_display.set_text_font(sans);
     reader_display.set_text_size(READER_BODY_SIZE);
-    reader_display.wrap_mode(WrapMode::AtBounds, 0);
+    reader_display.wrap_mode(WrapMode::None, 0);
     theme::style_display_scrollbars(&reader_display, theme::Role::Sidebar);
     ReaderSurface {
         display: reader_display,
         text: text_buffer,
         styles: style_buffer,
+        wrap: Rc::new(RefCell::new(ReaderWrap {
+            text: String::new(),
+            styles: String::new(),
+            width: 0,
+            faces,
+            advances: HashMap::new(),
+        })),
     }
 }
 fn set_reader_text(reader: &mut ReaderSurface, text: &str) {
     let safe = text.replace('\0', "�");
-    reader.styles.set_text(&"A".repeat(safe.len()));
-    reader.text.set_text(&safe);
-    reader.display.scroll(0, 0);
+    let styles = "A".repeat(safe.len());
+    put_reader_text(reader, safe, styles);
 }
 fn capture_fixture_hotkey(window: &Window) -> bool {
     if app::event_key() != Key::F12 {
@@ -4083,9 +4186,7 @@ fn show_reader_update(reader: &mut ReaderSurface, update: &link_demo::ReaderUpda
         .cloned()
         // Raw source (no styles of its own) reads as code: the terminal's face.
         .unwrap_or_else(|| (if update.source_mode { "C" } else { "A" }).repeat(safe.len()));
-    reader.styles.set_text(&styles);
-    reader.text.set_text(&safe);
-    reader.display.scroll(0, 0);
+    put_reader_text(reader, safe, styles);
     if let Some(position) = update.focus_byte {
         focus_reader_position(&mut reader.display, position);
     }
