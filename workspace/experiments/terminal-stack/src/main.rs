@@ -16,6 +16,7 @@ mod fsid;
 mod dynamic_panes;
 mod grid_damage;
 mod hit_test;
+mod app_icon;
 mod icons;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/identifier.rs"]

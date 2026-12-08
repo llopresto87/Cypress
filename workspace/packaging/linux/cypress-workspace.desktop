@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CYPRESS Workspace
+Comment=Terminals, project readers and the plant record in one window
+Exec=cypress-workspace
+Icon=cypress-workspace
+Terminal=false
+Categories=Development;
+StartupWMClass=cypress-workspace

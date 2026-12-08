@@ -3818,6 +3818,12 @@ pub(crate) fn run(
             "CYPRESS Workspace"
         });
     palette.style_window(&mut window);
+    // The taskbar icon: Wayland takes it from the desktop entry named by this
+    // application id (packaging/linux); X11 and Windows take the image.
+    window.set_xclass(crate::app_icon::APP_ID);
+    if let Ok(icon) = fltk::image::RgbImage::new(&crate::app_icon::rgba(64), 64, 64, fltk::enums::ColorDepth::Rgba8) {
+        window.set_icon(Some(icon));
+    }
     // `root` pins the status bar to the bottom whatever `outer` shows: while the
     // launch form is open the console row is hidden and nothing in `outer` is
     // flexible, which would otherwise lift the bar to sit under the form.
