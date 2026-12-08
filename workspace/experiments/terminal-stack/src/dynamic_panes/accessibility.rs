@@ -373,7 +373,7 @@ fn terminal_node(pane: &Pane, selected: bool) -> Node {
     } else {
         Role::Group
     });
-    node.set_label(pane.title.as_str());
+    node.set_label(pane.display_title());
     node.set_bounds(Rect::new(
         x.into(),
         y.into(),

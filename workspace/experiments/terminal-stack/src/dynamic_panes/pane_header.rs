@@ -242,10 +242,17 @@ pub(super) struct HeaderView<'a> {
     pub(super) buttons: bool,
     pub(super) hover: Option<HeaderButton>,
     pub(super) pressed: Option<HeaderButton>,
+    /// The user's own part of the title (already sanitised), empty when none.
+    pub(super) custom: &'a str,
+    /// A plain terminal: it shows no number and no project name.
+    pub(super) plain: bool,
+    /// The title is being edited: the header draws the generated parts around
+    /// the editor's place and leaves the editable part to the editor widget.
+    pub(super) editing: bool,
 }
 
-/// `Console 3` becomes `03`; anything else is shown as is.
-fn heading(title: &str, project: &str) -> String {
+/// The console number out of a pane title: `Console 3` and `... · Console 3`.
+fn console_number(title: &str) -> (&str, Option<u32>) {
     let title = title
         .rsplit_once(" · ")
         .and_then(|(_, suffix)| suffix.starts_with("Console ").then_some(suffix))
@@ -253,13 +260,86 @@ fn heading(title: &str, project: &str) -> String {
     let number = title
         .strip_prefix("Console ")
         .and_then(|rest| rest.trim().parse::<u32>().ok());
-    match (number, project.is_empty()) {
-        (Some(number), false) => format!("{number:02}  {project}"),
-        // A title that already names the project is not followed by it again.
-        (None, false) if title == project || title.contains(project) => title.to_owned(),
-        (None, false) => format!("{title} · {project}"),
-        (_, true) => title.to_owned(),
+    (title, number)
+}
+
+/// What the pane's title reads. A project console is `01  <project>`; with the
+/// user's text, `01  <text> <project>`. A plain terminal has no number (it must
+/// not look like a project console) and no project: `Terminal`, or the user's
+/// text alone. The number and the project name are always generated, so the
+/// user's text never hides them and a project rename or move still shows.
+pub(super) fn heading(title: &str, project: &str, custom: &str, plain: bool) -> String {
+    if plain {
+        return if custom.is_empty() { "Terminal".to_owned() } else { custom.to_owned() };
     }
+    let (title, number) = console_number(title);
+    if custom.is_empty() {
+        return match (number, project.is_empty()) {
+            (Some(number), false) => format!("{number:02}  {project}"),
+            // A title that already names the project is not followed by it again.
+            (None, false) if title == project || title.contains(project) => title.to_owned(),
+            (None, false) => format!("{title} · {project}"),
+            (_, true) => title.to_owned(),
+        };
+    }
+    match (number, project.is_empty()) {
+        (Some(number), false) => format!("{number:02}  {custom} {project}"),
+        (Some(number), true) => format!("{number:02}  {custom}"),
+        (None, false) => format!("{custom} · {project}"),
+        (None, true) => custom.to_owned(),
+    }
+}
+
+/// The generated text before and after the user's part, for the editor: the
+/// number, and the project name. Both are empty for a plain terminal.
+pub(super) fn editable_parts(title: &str, project: &str, plain: bool) -> (String, String) {
+    if plain {
+        return (String::new(), String::new());
+    }
+    let (_, number) = console_number(title);
+    match (number, project.is_empty()) {
+        (Some(number), false) => (format!("{number:02}  "), project.to_owned()),
+        (Some(number), true) => (format!("{number:02}  "), String::new()),
+        (None, false) => (String::new(), format!("· {project}")),
+        (None, true) => (String::new(), String::new()),
+    }
+}
+
+/// Height of the editor's pill and the gap after it.
+const EDITOR_H: i32 = 28;
+const EDITOR_GAP: i32 = 6;
+/// Inset of the editor widget inside the pill that carries its outline.
+const EDITOR_INSET_X: i32 = 5;
+const EDITOR_INSET_Y: i32 = 3;
+
+/// Pure: the pill the editor sits in, relative to the frame, between a prefix
+/// and a suffix of the given widths, inside the header's text area.
+pub(super) fn editor_pill(width: i32, harness_text: i32, prefix_w: i32, suffix_w: i32) -> Rect {
+    let text = layout(width, harness_text).text;
+    let after = if suffix_w > 0 { suffix_w + EDITOR_GAP } else { 0 };
+    Rect {
+        x: text.x + prefix_w,
+        y: text.y + (HEADER_BAR_HEIGHT - EDITOR_H) / 2,
+        w: (text.w - prefix_w - after).clamp(48, 380),
+        h: EDITOR_H,
+    }
+}
+
+/// The editor widget's rectangle inside its pill.
+pub(super) fn editor_input(pill: Rect) -> Rect {
+    Rect {
+        x: pill.x + EDITOR_INSET_X,
+        y: pill.y + EDITOR_INSET_Y,
+        w: (pill.w - 2 * EDITOR_INSET_X).max(1),
+        h: pill.h - 2 * EDITOR_INSET_Y,
+    }
+}
+
+/// Width of the generated prefix and suffix in the title font.
+pub(super) fn measure_parts(prefix: &str, suffix: &str) -> (i32, i32) {
+    draw::set_font(theme::fonts::chrome_bold_font(), 15);
+    let measure = |text: &str| if text.is_empty() { 0 } else { draw::measure(text, false).0 };
+    (measure(prefix), measure(suffix))
 }
 
 fn colour(rgb: theme::Rgb) -> Color {
@@ -336,8 +416,13 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
         draw::draw_arc(dot - 4, middle - 4, 9, 9, 0.0, 360.0);
     }
 
+    if view.editing {
+        draw_editing_title(x, y, w, harness_width, view);
+        draw_buttons(x, y, &layout, view);
+        return;
+    }
     // Title, then status, in the text area.
-    let heading = heading(view.title, view.project);
+    let heading = heading(view.title, view.project, view.custom, view.plain);
     draw::set_font(
         theme::fonts::chrome_bold_font(),
         15,
@@ -398,6 +483,49 @@ pub(super) fn draw_console_header(bounds: Bounds, view: &HeaderView) {
             Align::Right | Align::Inside | Align::Clip,
         );
     }
+    draw_buttons(x, y, &layout, view);
+}
+
+/// The header while its title is edited: the number and project name, muted,
+/// around the pill the editor widget fills.
+fn draw_editing_title(x: i32, y: i32, w: i32, harness_text: i32, view: &HeaderView) {
+    let t = tokens();
+    let (prefix, suffix) = editable_parts(view.title, view.project, view.plain);
+    let (prefix_w, suffix_w) = measure_parts(&prefix, &suffix);
+    let pill = editor_pill(w, harness_text, prefix_w, suffix_w);
+    let text = layout(w, harness_text).text;
+    draw::set_font(theme::fonts::chrome_bold_font(), 15);
+    draw::set_draw_color(colour(t.muted));
+    if prefix_w > 0 {
+        draw::draw_text2(
+            &prefix,
+            x + text.x,
+            y + text.y,
+            prefix_w,
+            text.h,
+            Align::Left | Align::Inside | Align::Clip,
+        );
+    }
+    let right = text.x + text.w;
+    let suffix_x = pill.x + pill.w + EDITOR_GAP;
+    if suffix_w > 0 && suffix_x < right {
+        draw::draw_text2(
+            &suffix,
+            x + suffix_x,
+            y + text.y,
+            right - suffix_x,
+            text.h,
+            Align::Left | Align::Inside | Align::Clip,
+        );
+    }
+    draw::set_draw_color(colour(t.input));
+    draw::draw_rounded_rectf(x + pill.x, y + pill.y, pill.w, pill.h, 5);
+    draw::set_draw_color(theme::Role::Focus.color());
+    draw::draw_rounded_rect(x + pill.x, y + pill.y, pill.w, pill.h, 5);
+}
+
+fn draw_buttons(x: i32, y: i32, layout: &HeaderLayout, view: &HeaderView) {
+    let t = tokens();
     if view.buttons {
         for (button, rect) in &layout.buttons {
             let hovered = view.hover == Some(*button);
@@ -563,9 +691,51 @@ mod tests {
 
     #[test]
     fn the_heading_numbers_consoles_and_names_the_plant() {
-        assert_eq!(heading("Console 1 · Console 1", "Application"), "01  Application");
-        assert_eq!(heading("Console 12", "API service"), "12  API service");
-        assert_eq!(heading("Console 3", ""), "Console 3");
-        assert_eq!(heading("Fixture", "alpha"), "Fixture · alpha");
+        assert_eq!(heading("Console 1 · Console 1", "Application", "", false), "01  Application");
+        assert_eq!(heading("Console 12", "API service", "", false), "12  API service");
+        assert_eq!(heading("Console 3", "", "", false), "Console 3");
+        assert_eq!(heading("Fixture", "alpha", "", false), "Fixture · alpha");
+    }
+
+    #[test]
+    fn the_users_text_sits_between_the_number_and_the_project_name() {
+        assert_eq!(heading("Console 1", "Application", "fix login", false), "01  fix login Application");
+        assert_eq!(heading("alpha · Console 7", "alpha", "Überprüfung ✓", false), "07  Überprüfung ✓ alpha");
+        assert_eq!(heading("Console 4", "", "notes", false), "04  notes");
+        assert_eq!(heading("Fixture", "alpha", "mine", false), "mine · alpha");
+        assert_eq!(heading("Fixture", "", "mine", false), "mine");
+        // A project rename still shows: the name is always generated.
+        assert_eq!(heading("Console 1", "Renamed", "fix login", false), "01  fix login Renamed");
+    }
+
+    #[test]
+    fn a_plain_terminal_shows_no_number_and_no_project() {
+        assert_eq!(heading("Console 2", "Terminal", "", true), "Terminal");
+        assert_eq!(heading("Console 9", "Terminal", "build box", true), "build box");
+        assert_eq!(editable_parts("Console 2", "Terminal", true), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn the_editor_wraps_the_generated_parts() {
+        assert_eq!(
+            editable_parts("alpha · Console 3", "alpha", false),
+            ("03  ".to_owned(), "alpha".to_owned())
+        );
+        assert_eq!(editable_parts("Console 5", "", false), ("05  ".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn the_editor_pill_stays_inside_the_text_area() {
+        for width in 160..=900 {
+            let text = layout(width, 80).text;
+            let pill = editor_pill(width, 80, 30, 60);
+            assert!(pill.x >= text.x && pill.w >= 48, "width {width}");
+            if text.w >= 30 + 60 + EDITOR_GAP + 48 {
+                assert!(pill.x + pill.w + EDITOR_GAP + 60 <= text.x + text.w, "width {width}");
+            }
+            let input = editor_input(pill);
+            assert!(input.x > pill.x && input.y > pill.y && input.h > 0);
+            assert!(pill.y + pill.h <= HEADER_BAR_HEIGHT + CARD_INSET + 1);
+        }
     }
 }

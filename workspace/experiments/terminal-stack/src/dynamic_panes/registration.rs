@@ -21,7 +21,8 @@ pub(super) use reader_prefs::ReaderPrefs;
 pub(crate) use registry::{exec_registered, EXEC_ARG};
 pub(super) use registry::{Registration, Registry, SavedIdentity};
 pub(super) use topology::{
-    LayoutChanges, LayoutEdit, LayoutRevision, SavedConsole, SavedLayout, MAX_SAVED_CONSOLES,
+    sanitize_title, LayoutChanges, LayoutEdit, LayoutRevision, SavedConsole, SavedLayout,
+    MAX_SAVED_CONSOLES, MAX_TITLE_CHARS,
 };
 
 use super::overlay::{place_panel, Bounds, Overlay};

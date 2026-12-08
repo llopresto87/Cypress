@@ -1185,6 +1185,46 @@ mod tests {
     }
 
     #[test]
+    fn custom_pane_titles_survive_a_save_and_need_no_new_version() -> io::Result<()> {
+        use super::super::topology::{SavedConsole, SavedLayout};
+        use crate::pane_layout::{Axis, Layout};
+
+        let (_scratch, directory) = scratch_store("custom-titles")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let before = store.load()?;
+        let saved = SavedLayout::capture_titled(
+            &layout,
+            Some(first),
+            |_| SavedConsole::Project(None),
+            |id| Some(if id == second { "日本語 notes".into() } else { "x".repeat(300) }),
+        )?;
+        store.save_window(
+            None,
+            Some(LayoutEdit {
+                expected_revision: before.layout.revision,
+                saved: saved.clone(),
+            }),
+        )?;
+        let after = store.load()?;
+        // Project panes only: the version a build before titles reads is kept.
+        assert_eq!(after.schema_version, before.schema_version);
+        assert_eq!(after.layout.saved, saved);
+        let titles = after.layout.saved.restore()?.titles;
+        assert_eq!(titles.len(), 2);
+        assert!(titles.iter().any(|(_, title)| title == "日本語 notes"));
+        assert!(titles.iter().any(|(_, title)| title.chars().count() == 40));
+        // The previous build's reader looks at revision, nodes and selected only.
+        let raw: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert!(raw["layout"]["nodes"].is_array() && raw["layout"]["titles"].is_array());
+        assert!(raw.to_string().len() < LIMIT);
+        Ok(())
+    }
+
+    #[test]
     fn a_v7_file_still_loads_and_only_a_saved_plain_terminal_makes_it_v8() -> io::Result<()> {
         use super::super::topology::{SavedConsole, SavedLayout};
         use crate::pane_layout::{Axis, Layout};

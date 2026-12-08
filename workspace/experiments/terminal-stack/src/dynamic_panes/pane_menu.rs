@@ -50,6 +50,7 @@ pub(super) enum Choice {
     ClearHistory,
     RetryResize,
     ReturnLive,
+    Rename,
     Zoom,
     Close,
 }
@@ -59,6 +60,7 @@ const STOP_LABEL: &str = "Stop terminal";
 const CLEAR_LABEL: &str = "Clear history…";
 const RESIZE_LABEL: &str = "Retry terminal resize";
 const LIVE_LABEL: &str = "Return to live output";
+const RENAME_LABEL: &str = "Rename";
 const ZOOM_LABEL: &str = "Zoom console";
 const CLOSE_LABEL: &str = "Close console";
 
@@ -73,6 +75,7 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
     entries.push((Choice::ClearHistory, CLEAR_LABEL, snapshot.clear.is_some()));
     entries.push((Choice::RetryResize, RESIZE_LABEL, snapshot.resize.is_some()));
     entries.push((Choice::ReturnLive, LIVE_LABEL, snapshot.live.is_some()));
+    entries.push((Choice::Rename, RENAME_LABEL, true));
     if snapshot.zoom_in_menu {
         entries.push((Choice::Zoom, ZOOM_LABEL, true));
     }
@@ -156,6 +159,7 @@ pub(super) fn apply(
             }
         }
         Choice::Review => focus.request_review(snapshot.console),
+        Choice::Rename => PaneCommand::Rename.queue(focus, send, false),
         Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),
         Choice::Close => PaneCommand::Close.queue(focus, send, false),
     }
@@ -226,6 +230,18 @@ pub(super) fn header_event_at(
         }
     };
     match event {
+        // A click on the title text starts renaming: it selects the pane as any
+        // header click does, then asks for the editor through the same gates as
+        // the other pane commands.
+        Event::Push
+            if left_button && over.is_none() && layout.text.contains(ex, ey) =>
+        {
+            if !focus_pane(frame, id, focus, true) {
+                return Some(false);
+            }
+            PaneCommand::Rename.queue(focus, pane_actions, false);
+            Some(true)
+        }
         Event::Push if left_button => {
             let button = over?;
             if !focus_pane(frame, id, focus, true) {

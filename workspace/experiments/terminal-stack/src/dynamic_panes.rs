@@ -10,6 +10,7 @@ mod settings;
 mod pane_controls;
 pub(crate) mod pane_header;
 mod pane_menu;
+mod pane_rename;
 mod drill;
 mod folder_picker;
 mod sidebar;
@@ -180,6 +181,11 @@ enum Action {
     PaneCommand(PaneCommand, u64, bool),
     /// The header's "more" button asked for the console's control menu.
     PaneMenu(pane_menu::MenuRequest),
+    /// Open the title editor over this console's header.
+    RenamePane(ConsoleId),
+    /// The title editor ended: whether to keep the text, and whether the keyboard
+    /// goes back to the console (Enter and Escape do; clicking elsewhere does not).
+    RenameEnd(bool, bool),
     /// The top bar's "more" button asked for its overflow menu at this window
     /// position.
     TopBarMenu(i32, i32),
@@ -1073,6 +1079,14 @@ struct PaneProjectLabel {
     path: Option<PathBuf>,
     name: String,
     diagnostic: String,
+    /// The user's own part of the pane title (sanitised); empty when there is none.
+    custom: String,
+    /// The custom text the tooltip was last composed for.
+    tip_custom: String,
+    /// A plain terminal: its title carries no number and no project name.
+    plain: bool,
+    /// The title editor is open over this pane's header.
+    editing: bool,
 }
 
 /// What a console belongs to. The association is immutable for a pane's life.
@@ -1177,15 +1191,44 @@ impl Pane {
         }
     }
 
+    /// The pane's title as the header shows it (`01  Application`, `Terminal`,
+    /// or with the user's text `01  fix login Application`).
+    fn display_title(&self) -> String {
+        let label = self.project_label.borrow();
+        pane_header::heading(&self.title, &label.name, &label.custom, label.plain)
+    }
+
+    fn custom_title(&self) -> String {
+        self.project_label.borrow().custom.clone()
+    }
+
+    /// Stores the user's title text (sanitised; empty restores the default) and
+    /// returns whether it changed.
+    fn set_custom_title(&mut self, raw: &str) -> bool {
+        let text = registration::sanitize_title(raw);
+        let changed = {
+            let mut label = self.project_label.borrow_mut();
+            let changed = label.custom != text;
+            label.custom = text;
+            changed
+        };
+        if changed {
+            self.frame.redraw();
+        }
+        changed
+    }
+
     fn sync_project_label(&mut self, location: Option<&Path>) {
         let diagnostic = self
             .session
             .as_ref()
             .map_or_else(String::new, |session| session.borrow().status_label());
         let mut label = self.project_label.borrow_mut();
+        label.plain = self.kind == PaneKind::Terminal;
         let same_identity = !label.name.is_empty()
             && label.project == self.project
-            && label.path.as_deref() == location;
+            && label.path.as_deref() == location
+            && label.tip_custom == label.custom;
         if same_identity && label.diagnostic == diagnostic {
             return;
         }
@@ -1211,7 +1254,14 @@ impl Pane {
             };
         }
         label.diagnostic = diagnostic;
-        let details = pane_tooltip(location, &label.name, &label.diagnostic);
+        label.tip_custom = label.custom.clone();
+        // A plain terminal's tooltip names it as its title does.
+        let tip_name = if label.plain && !label.custom.is_empty() {
+            label.custom.clone()
+        } else {
+            label.name.clone()
+        };
+        let details = pane_tooltip(location, &tip_name, &label.diagnostic);
         self.frame.set_tooltip(&details);
         self.frame.redraw();
     }
@@ -1575,7 +1625,10 @@ fn new_pane(
     let draw_session = Rc::downgrade(&session);
     let draw_focus = focus.clone();
     let draw_title = title.clone();
-    let project_label = Rc::new(RefCell::new(PaneProjectLabel::default()));
+    let project_label = Rc::new(RefCell::new(PaneProjectLabel {
+        plain: kind == PaneKind::Terminal,
+        ..PaneProjectLabel::default()
+    }));
     let draw_project = project_label.clone();
     let attention = Rc::new(Cell::new(terminal_attention::Attention::default()));
     let draw_attention = attention.clone();
@@ -1611,6 +1664,9 @@ fn new_pane(
         let header = HeaderView {
             title: &draw_title,
             project: &project.name,
+            custom: &project.custom,
+            plain: project.plain,
+            editing: project.editing,
             status: &status,
             harness: &session.harness,
             selected: draw_focus.selected.get() == Some(id),
@@ -1628,9 +1684,12 @@ fn new_pane(
                 header.project,
                 header.status,
                 header.harness,
+                header.custom,
                 &format!("{:?}{:?}", header.hover, header.pressed),
             ],
             &[
+                header.plain,
+                header.editing,
                 header.selected,
                 header.running,
                 header.input,
@@ -2225,11 +2284,15 @@ fn stopped_pane(
     frame.draw(move |frame| {
         let bounds = Bounds::of(frame);
         let selected = draw_focus.selected.get() == Some(id);
+        let label = draw_project.borrow();
         draw_console_header(
             bounds,
             &HeaderView {
                 title: &draw_title,
-                project: &draw_project.borrow().name,
+                project: &label.name,
+                custom: &label.custom,
+                plain: label.plain,
+                editing: label.editing,
                 status: "",
                 harness: "",
                 selected,
@@ -2240,6 +2303,7 @@ fn stopped_pane(
                 pressed: draw_header_pressed.get(),
             },
         );
+        drop(label);
         let label = frame.label();
         let status = label
             .split_once("\n\n")
@@ -3793,6 +3857,8 @@ pub(crate) fn run(
     let mut settings_panel = registration
         .as_ref()
         .map(|_| settings::Settings::new(&mut window, send));
+    // The inline title editor, above everything else in the window.
+    let mut renamer = pane_rename::Renamer::new(&mut window, send);
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
     // A launch the launcher started: the project it opens and the harness used,
     // so success can be recorded and failure shown inside the panel.
@@ -3849,6 +3915,18 @@ pub(crate) fn run(
                 chrome::toggle_inspector(&shortcut_focus, send);
                 return true;
             }
+        }
+        // F2 renames the selected console when no program is taking the key:
+        // a live terminal consumes F2 itself, so it only reaches here from a
+        // stopped pane, another surface, or a console not holding the keyboard.
+        if event == Event::Shortcut
+            && app::event_key() == Key::F2
+            && !app::event_state().intersects(
+                Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt | Shortcut::Meta,
+            )
+        {
+            PaneCommand::Rename.queue(&shortcut_focus, send, false);
+            return true;
         }
         if event == Event::Shortcut
             && app::focus().is_some_and(|widget| {
@@ -4286,6 +4364,11 @@ pub(crate) fn run(
                                 // placeholder with no project to look for.
                                 pane.kind = PaneKind::Terminal;
                             }
+                            if let Some((_, title)) =
+                                restored.titles.iter().find(|(console, _)| *console == id)
+                            {
+                                pane.set_custom_title(title);
+                            }
                             pane.saved_project = identity;
                             pane.checking_project = project.is_none()
                                 && identity.is_some_and(|id| checking.contains(&id));
@@ -4500,6 +4583,10 @@ pub(crate) fn run(
                     PaneCommand::Projects => Action::OpenLauncher,
                     PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Sidebar => Action::SidebarKeyboard,
+                    PaneCommand::Rename => match focus.selected.get() {
+                        Some(console) => Action::RenamePane(console),
+                        None => continue,
+                    },
                     PaneCommand::PaneMenu => {
                         // The keyboard path to the header's "..." menu: it opens
                         // for the selected console at the button's position.
@@ -5466,6 +5553,67 @@ pub(crate) fn run(
                     pending_pane_menu = Some(request);
                     continue;
                 }
+                Action::RenamePane(id) => {
+                    if renamer.is_active() {
+                        continue;
+                    }
+                    if !pane_rename::may_rename(
+                        focus.observe_window(),
+                        focus.launch.get().is_some(),
+                        focus.confirming_dialog.get(),
+                        focus.review_blocks_input.get(),
+                    ) {
+                        continue;
+                    }
+                    let Some(pane) = panes.get_mut(&id).filter(|pane| pane.frame.visible_r()) else {
+                        continue;
+                    };
+                    let harness_width = pane
+                        .session
+                        .as_ref()
+                        .and_then(|session| {
+                            session
+                                .try_borrow()
+                                .ok()
+                                .map(|session| pane_header::measure_harness(&session.harness))
+                        })
+                        .unwrap_or(0);
+                    let (prefix, suffix, custom) = {
+                        let label = pane.project_label.borrow();
+                        let (prefix, suffix) =
+                            pane_header::editable_parts(&pane.title, &label.name, label.plain);
+                        (prefix, suffix, label.custom.clone())
+                    };
+                    let (prefix_w, suffix_w) = pane_header::measure_parts(&prefix, &suffix);
+                    let pill =
+                        pane_header::editor_pill(pane.frame.w(), harness_width, prefix_w, suffix_w);
+                    let input = pane_header::editor_input(pill);
+                    let frame = (pane.frame.x(), pane.frame.y(), pane.frame.w(), pane.frame.h());
+                    pane.project_label.borrow_mut().editing = true;
+                    pane.frame.redraw();
+                    renamer.begin(
+                        id,
+                        frame,
+                        (frame.0 + input.x, frame.1 + input.y, input.w, input.h),
+                        &custom,
+                    );
+                    continue;
+                }
+                Action::RenameEnd(commit, refocus) => {
+                    if let Some((id, text)) = renamer.finish() {
+                        if let Some(pane) = panes.get_mut(&id) {
+                            pane.project_label.borrow_mut().editing = false;
+                            if commit && pane.set_custom_title(&text) {
+                                layout_changes.mark_topology_changed();
+                            }
+                            pane.frame.redraw();
+                        }
+                        if refocus {
+                            send.send(Action::FocusPane(id));
+                        }
+                    }
+                    continue;
+                }
                 Action::SidebarKeyboard => {
                     if focus.observe_window()
                         && focus.launch.get().is_none()
@@ -5968,10 +6116,11 @@ pub(crate) fn run(
                                             let edit = layout_changes
                                                 .revision_for_edit(focus.selected.get())
                                                 .map(|expected_revision| {
-                                                    registration::SavedLayout::capture_with(
+                                                    registration::SavedLayout::capture_titled(
                                                         &layout,
                                                         focus.selected.get(),
                                                         |id| saved_console(panes.get(&id), &registry),
+                                                        |id| panes.get(&id).map(Pane::custom_title),
                                                     )
                                                     .map(|saved| registration::LayoutEdit {
                                                         expected_revision,
@@ -6446,8 +6595,9 @@ pub(crate) fn run(
                                 focus.paste.discard_session(id);
                                 let previous = panes.remove(&id).expect("terminal pane");
                                 let title = previous.title.clone();
+                                let custom = previous.custom_title();
                                 previous.remove_frame();
-                                let pane = new_pane(
+                                let mut pane = new_pane(
                                     session,
                                     id,
                                     PaneKind::Terminal,
@@ -6461,6 +6611,7 @@ pub(crate) fn run(
                                     document_reader,
                                     send,
                                 );
+                                pane.set_custom_title(&custom);
                                 panes.insert(id, pane);
                                 focus.select(id);
                                 restore_console_focus = focus.gate_reader(id);
@@ -6654,6 +6805,8 @@ pub(crate) fn run(
                 | Action::Accessibility(..)
                 | Action::FocusPane(_)
                 | Action::PaneMenu(_)
+                | Action::RenamePane(_)
+                | Action::RenameEnd(..)
                 | Action::TopBarMenu(..)
                 | Action::SidebarKeyboard
                 | Action::DrillStep(_)
@@ -6800,19 +6953,20 @@ pub(crate) fn run(
                         match outcome {
                             Ok((id, session)) => {
                                 focus.launch.set(None);
-                                let title = if let LaunchTarget::Existing(_) = pending.target {
+                                let (title, custom) = if let LaunchTarget::Existing(_) = pending.target {
                                     focus.paste.discard_session(id);
                                     let previous =
                                         panes.remove(&id).expect("verified previous console");
                                     let title = previous.title.clone();
+                                    let custom = previous.custom_title();
                                     previous.remove_frame();
-                                    title
+                                    (title, custom)
                                 } else {
                                     layout_changes.mark_topology_changed();
                                     number += 1;
-                                    format!("{} · Console {number}", pending.label)
+                                    (format!("{} · Console {number}", pending.label), String::new())
                                 };
-                                let pane = new_pane(
+                                let mut pane = new_pane(
                                     session,
                                     id,
                                     PaneKind::Project,
@@ -6826,6 +6980,7 @@ pub(crate) fn run(
                                     document_reader,
                                     send,
                                 );
+                                pane.set_custom_title(&custom);
                                 panes.insert(id, pane);
                                 focus.select(id);
                                 if focus_new_console || launcher_launch.is_some() {
@@ -7867,7 +8022,17 @@ pub(crate) fn run(
                         }
                     }
                 };
-                status_bar::console_text(plant, status_bar::console_number(&pane.title), state)
+                let custom = pane.custom_title();
+                if pane.kind == PaneKind::Terminal {
+                    status_bar::terminal_text(&custom, state)
+                } else {
+                    status_bar::console_text(
+                        plant,
+                        status_bar::console_number(&pane.title),
+                        &custom,
+                        state,
+                    )
+                }
             });
             status_bar.set(status_bar::State {
                 branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
@@ -8286,6 +8451,24 @@ pub(crate) fn run(
                 .get()
                 .and_then(|id| panes.get(&id))
                 .is_some_and(|pane| pane.session.is_some() && pane.frame.visible_r());
+        // A title edit ends (keeping the text) when another surface takes the
+        // input or its pane moves or closes under it.
+        if let (Some(console), Some(frame)) = (renamer.console(), renamer.frame()) {
+            let in_place = panes.get(&console).is_some_and(|pane| {
+                pane.frame.visible_r()
+                    && (pane.frame.x(), pane.frame.y(), pane.frame.w(), pane.frame.h()) == frame
+            });
+            if !in_place
+                || !pane_rename::may_rename(
+                    focus.observe_window(),
+                    focus.launch.get().is_some(),
+                    focus.confirming_dialog.get(),
+                    focus.review_blocks_input.get(),
+                )
+            {
+                send.send(Action::RenameEnd(true, false));
+            }
+        }
         if let Some(request) = pending_pane_menu.take() {
             if focus.selected.get() == Some(request.console)
                 && focus.observe_window()
@@ -8382,9 +8565,12 @@ pub(crate) fn run(
         .then(|| layout_changes.revision_for_edit(focus.selected.get()))
         .flatten();
     let layout_edit = if let Some(expected_revision) = revision {
-        match registration::SavedLayout::capture_with(&layout, focus.selected.get(), |id| {
-            saved_console(panes.get(&id), &registry)
-        }) {
+        match registration::SavedLayout::capture_titled(
+            &layout,
+            focus.selected.get(),
+            |id| saved_console(panes.get(&id), &registry),
+            |id| panes.get(&id).map(Pane::custom_title),
+        ) {
             Ok(saved) => Some(registration::LayoutEdit {
                 expected_revision,
                 saved,
@@ -8612,6 +8798,38 @@ mod tests {
         let mut pane = stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send);
         pane.kind = kind;
         pane
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "builds FLTK widgets off the main thread"
+    )]
+    fn a_pane_title_is_generated_around_the_users_text() {
+        let (first, second) = two_console_ids();
+        let mut project = stopped(first, Some(ProjectId::Registered(0)), PaneKind::Project);
+        project.sync_project_label(Some(Path::new("/tmp/alpha-app")));
+        assert_eq!(project.display_title(), "03  alpha-app");
+        assert!(project.set_custom_title("  fix\n login  "));
+        assert_eq!(project.custom_title(), "fix login");
+        assert_eq!(project.display_title(), "03  fix login alpha-app");
+        assert!(!project.set_custom_title("fix login"), "no change");
+        // A move or rename of the project still shows: the name is generated.
+        project.sync_project_label(Some(Path::new("/tmp/beta-app")));
+        assert_eq!(project.display_title(), "03  fix login beta-app");
+        // An empty text restores the default.
+        assert!(project.set_custom_title(" \t "));
+        assert_eq!(project.display_title(), "03  beta-app");
+        assert!(project.set_custom_title(&"é".repeat(90)));
+        assert_eq!(project.custom_title().chars().count(), 40);
+
+        let mut terminal = stopped(second, None, PaneKind::Terminal);
+        terminal.sync_project_label(None);
+        assert_eq!(terminal.display_title(), "Terminal", "no number, no project");
+        terminal.set_custom_title("build box");
+        assert_eq!(terminal.display_title(), "build box");
+        terminal.sync_project_label(None);
+        assert_eq!(terminal.display_title(), "build box");
     }
 
     #[test]

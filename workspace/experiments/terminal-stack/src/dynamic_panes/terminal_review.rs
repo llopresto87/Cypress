@@ -146,7 +146,7 @@ impl Review {
         }
         self.revision.set(self.revision.get().saturating_add(1));
         self.title
-            .set_label(&format!("Terminal screen · {}", pane.title));
+            .set_label(&format!("Terminal screen · {}", pane.display_title()));
         self.status.set_label(&label);
         self.buffer.set_text(&screen.text());
         self.buffer.unselect();

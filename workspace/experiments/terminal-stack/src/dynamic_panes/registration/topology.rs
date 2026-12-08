@@ -32,11 +32,43 @@ pub(in crate::dynamic_panes) enum SavedConsole {
 pub(in crate::dynamic_panes) struct SavedLayout {
     nodes: Vec<SavedNode>,
     selected: Option<usize>,
+    /// The user's own pane titles as (console index in saved order, text), in
+    /// ascending index order, at most one per console. Stored beside the nodes
+    /// (`"titles"`), not in them, so a build that does not know the key reads the
+    /// layout exactly as before and ignores it.
+    titles: Vec<(usize, String)>,
+}
+
+/// The longest custom pane title, in characters.
+pub(in crate::dynamic_panes) const MAX_TITLE_CHARS: usize = 40;
+
+/// A user-typed pane title as stored and shown: control characters and runs of
+/// whitespace collapse to one space, the ends are trimmed, and at most
+/// [`MAX_TITLE_CHARS`] characters stay (never splitting a character).
+pub(in crate::dynamic_panes) fn sanitize_title(raw: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            gap = !out.is_empty();
+            continue;
+        }
+        if gap {
+            out.push(' ');
+            gap = false;
+        }
+        out.push(ch);
+    }
+    let mut kept: String = out.chars().take(MAX_TITLE_CHARS).collect();
+    kept.truncate(kept.trim_end().len());
+    kept
 }
 
 pub(in crate::dynamic_panes) struct RestoredLayout {
     pub layout: Layout,
     pub consoles: Vec<(ConsoleId, Option<SavedIdentity>)>,
+    /// The custom titles, for the consoles that have one.
+    pub titles: Vec<(ConsoleId, String)>,
     /// The consoles that were plain terminals; their identity above is `None`.
     pub terminals: Vec<ConsoleId>,
     pub selected: Option<ConsoleId>,
@@ -126,7 +158,15 @@ impl LayoutRevision {
                     .ok_or_else(invalid)?,
             )
         };
-        let saved = SavedLayout { nodes, selected };
+        let consoles = nodes
+            .iter()
+            .filter(|node| !matches!(node, SavedNode::Split(..)))
+            .count();
+        let saved = SavedLayout {
+            nodes,
+            selected,
+            titles: decode_titles(&value["titles"], consoles),
+        };
         // Validate tree shape and selected leaf before exposing preferences.
         saved.restore()?;
         Ok(Self { revision, saved })
@@ -149,11 +189,20 @@ impl LayoutRevision {
                 }),
             })
             .collect();
-        json!({
+        let mut layout = json!({
             "revision": self.encode_revision(),
             "nodes": nodes,
             "selected": self.saved.selected,
-        })
+        });
+        if !self.saved.titles.is_empty() {
+            layout["titles"] = self
+                .saved
+                .titles
+                .iter()
+                .map(|(index, title)| json!([index, title]))
+                .collect();
+        }
+        layout
     }
 
     pub(super) fn decode_revision(value: &Value) -> Option<u128> {
@@ -223,7 +272,18 @@ impl SavedLayout {
     pub(in crate::dynamic_panes) fn capture_with(
         layout: &Layout,
         selected: Option<ConsoleId>,
+        console: impl FnMut(ConsoleId) -> SavedConsole,
+    ) -> io::Result<Self> {
+        Self::capture_titled(layout, selected, console, |_| None)
+    }
+
+    /// `capture_with`, also saving each console's custom title (sanitised; an
+    /// empty one is not saved).
+    pub(in crate::dynamic_panes) fn capture_titled(
+        layout: &Layout,
+        selected: Option<ConsoleId>,
         mut console: impl FnMut(ConsoleId) -> SavedConsole,
+        mut title: impl FnMut(ConsoleId) -> Option<String>,
     ) -> io::Result<Self> {
         let mut saved = Self::default();
         let mut leaf = 0;
@@ -236,6 +296,12 @@ impl SavedLayout {
                 NodeId::Console(id) => {
                     if selected == Some(id) {
                         saved.selected = Some(leaf);
+                    }
+                    if let Some(title) = title(id)
+                        .map(|title| sanitize_title(&title))
+                        .filter(|title| !title.is_empty())
+                    {
+                        saved.titles.push((leaf, title));
                     }
                     leaf += 1;
                     saved.nodes.push(match console(id) {
@@ -291,13 +357,43 @@ impl SavedLayout {
             .selected
             .map(|index| consoles.get(index).map(|(id, _)| *id).ok_or_else(invalid))
             .transpose()?;
+        let titles = self
+            .titles
+            .iter()
+            .filter_map(|(index, title)| Some((consoles.get(*index)?.0, title.clone())))
+            .collect();
         Ok(RestoredLayout {
             layout,
             consoles,
+            titles,
             terminals,
             selected,
         })
     }
+}
+
+/// The saved titles, tolerantly: a value that is not an array of
+/// `[index, text]` pairs, or a pair that is damaged (wrong type, an index past
+/// the last console, a repeated index), is dropped, never the layout. Each text
+/// is sanitised again, so a file edited by hand cannot exceed the cap.
+fn decode_titles(value: &Value, consoles: usize) -> Vec<(usize, String)> {
+    let mut titles: Vec<(usize, String)> = Vec::new();
+    for pair in value.as_array().into_iter().flatten().take(MAX_SAVED_CONSOLES) {
+        let Some(pair) = pair.as_array().filter(|pair| pair.len() == 2) else {
+            continue;
+        };
+        let (Some(index), Some(text)) = (
+            pair[0].as_u64().and_then(|index| usize::try_from(index).ok()),
+            pair[1].as_str().map(sanitize_title),
+        ) else {
+            continue;
+        };
+        if index < consoles && !text.is_empty() && titles.iter().all(|(seen, _)| *seen != index) {
+            titles.push((index, text));
+        }
+    }
+    titles.sort_by_key(|(index, _)| *index);
+    titles
 }
 
 fn decode_node(value: &Value) -> io::Result<SavedNode> {
@@ -406,6 +502,131 @@ mod tests {
         assert_eq!(restored.consoles[0].1, Some(identity));
         assert_eq!(restored.consoles[1].1, None);
         assert_eq!(restored.selected, Some(restored.consoles[1].0));
+    }
+
+    #[test]
+    fn titles_are_sanitised_trimmed_and_capped_by_characters() {
+        assert_eq!(sanitize_title("  fix \n\t login\u{7}  now "), "fix login now");
+        assert_eq!(sanitize_title("   \n "), "");
+        let long = "é".repeat(60);
+        assert_eq!(sanitize_title(&long).chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(sanitize_title(&"😀".repeat(41)).chars().count(), 40);
+        // The cut never leaves a trailing space.
+        assert_eq!(sanitize_title(&format!("{} tail", "a".repeat(39))), "a".repeat(39));
+        // Whatever else is typed is kept.
+        assert_eq!(sanitize_title("<b>&\"'日本語"), "<b>&\"'日本語");
+    }
+
+    fn titled_layout() -> (Layout, Vec<ConsoleId>) {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let (third, _) = layout.split(second, Axis::Horizontal).unwrap();
+        (layout, vec![first, second, third])
+    }
+
+    #[test]
+    fn custom_titles_round_trip_with_their_consoles_and_old_files_still_load() {
+        let (layout, ids) = titled_layout();
+        let saved = SavedLayout::capture_titled(
+            &layout,
+            Some(ids[1]),
+            |id| {
+                if id == ids[2] {
+                    SavedConsole::Terminal
+                } else {
+                    SavedConsole::Project(Some((3, 42, 100, 11)))
+                }
+            },
+            |id| {
+                if id == ids[0] {
+                    Some("  fix\nlogin ".into())
+                } else if id == ids[2] {
+                    Some("build box".into())
+                } else {
+                    Some("   ".into())
+                }
+            },
+        )
+        .unwrap();
+        let encoded = LayoutRevision { revision: 9, saved }.encode();
+        assert_eq!(encoded["titles"], json!([[0, "fix login"], [2, "build box"]]));
+        let loaded = LayoutRevision::decode(&encoded).unwrap();
+        let restored = loaded.saved.restore().unwrap();
+        let titles: Vec<_> = restored
+            .titles
+            .iter()
+            .map(|(id, title)| {
+                (restored.consoles.iter().position(|(c, _)| c == id).unwrap(), title.as_str())
+            })
+            .collect();
+        assert_eq!(titles, [(0, "fix login"), (2, "build box")]);
+        // Without titles the key is absent: the file is what the previous build wrote.
+        let plain =
+            SavedLayout::capture_with(&layout, None, |_| SavedConsole::Project(None)).unwrap();
+        assert!(LayoutRevision { revision: 1, saved: plain }.encode().get("titles").is_none());
+        // A file from before titles existed loads with none.
+        let old = json!({"revision": 4, "nodes": [{"project": null}], "selected": 0});
+        assert!(LayoutRevision::decode(&old).unwrap().saved.restore().unwrap().titles.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_titles_value_drops_the_titles_never_the_layout() {
+        let base = |titles: Value| {
+            json!({
+                "revision": 1,
+                "nodes": [{"split": "vertical", "ratio": 5000}, {"project": null}, {"terminal": true}],
+                "selected": 0,
+                "titles": titles,
+            })
+        };
+        for damaged in [
+            json!("text"),
+            json!(7),
+            json!({"0": "x"}),
+            json!([["0", "x"]]),
+            json!([[0]]),
+            json!([[0, 5]]),
+            json!([[0, "x", "y"]]),
+            json!([[-1, "x"]]),
+            json!([[2, "past the last console"]]),
+            json!([[1, "   "]]),
+            json!([null, 3]),
+        ] {
+            let loaded = LayoutRevision::decode(&base(damaged.clone()))
+                .unwrap_or_else(|error| panic!("{damaged}: {error}"));
+            assert!(loaded.saved.restore().unwrap().titles.is_empty(), "{damaged}");
+        }
+        // Good entries beside bad ones survive; a repeated index keeps the first;
+        // a hand-edited long text is cut to the cap.
+        let long = "x".repeat(500);
+        let loaded = LayoutRevision::decode(&base(json!([
+            [1, long], [1, "again"], ["bad"], [0, "ok"]
+        ])))
+        .unwrap();
+        assert_eq!(loaded.saved.restore().unwrap().titles.len(), 2);
+        assert_eq!(loaded.saved.titles[0], (0, "ok".to_owned()));
+        assert_eq!(loaded.saved.titles[1].1.chars().count(), MAX_TITLE_CHARS);
+    }
+
+    #[test]
+    fn sixty_four_maximal_titles_stay_far_inside_the_preferences_size_cap() {
+        let mut layout = Layout::default();
+        let mut last = layout.open_first().unwrap();
+        for _ in 1..MAX_SAVED_CONSOLES {
+            last = layout.split(last, Axis::Vertical).unwrap().0;
+        }
+        let saved = SavedLayout::capture_titled(
+            &layout,
+            None,
+            |_| SavedConsole::Terminal,
+            |_| Some("😀".repeat(100)),
+        )
+        .unwrap();
+        assert_eq!(saved.titles.len(), MAX_SAVED_CONSOLES);
+        let bytes = LayoutRevision { revision: 1, saved }.encode().to_string().len();
+        // 64 titles of 40 four-byte characters, plus the nodes, against 256 KiB.
+        assert!(bytes < 32 * 1024, "{bytes}");
     }
 
     #[test]

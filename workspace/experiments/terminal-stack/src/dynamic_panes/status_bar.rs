@@ -31,12 +31,21 @@ pub(super) struct State {
     pub(super) shift_click_hint: bool,
 }
 
-/// `Application / 01 · Connected`.
-pub(super) fn console_text(plant: &str, number: Option<u32>, state: &str) -> String {
+/// `Application / 01 · Connected`, or `Application / 01 fix login · Connected`
+/// with the user's own title text.
+pub(super) fn console_text(plant: &str, number: Option<u32>, custom: &str, state: &str) -> String {
+    let custom = if custom.is_empty() { String::new() } else { format!(" {custom}") };
     match number {
-        Some(number) => format!("{plant} / {number:02} · {state}"),
-        None => format!("{plant} · {state}"),
+        Some(number) => format!("{plant} / {number:02}{custom} · {state}"),
+        None if custom.is_empty() => format!("{plant} · {state}"),
+        None => format!("{plant} /{custom} · {state}"),
     }
+}
+
+/// A plain terminal has no number and no plant: `Terminal · Connected`, or its
+/// own title text in place of the word.
+pub(super) fn terminal_text(custom: &str, state: &str) -> String {
+    format!("{} · {state}", if custom.is_empty() { "Terminal" } else { custom })
 }
 
 /// The console number out of a pane title such as `Console 3` or
@@ -163,14 +172,20 @@ mod tests {
     #[test]
     fn console_text_matches_the_reference_form() {
         assert_eq!(
-            console_text("Application", Some(1), "Connected"),
+            console_text("Application", Some(1), "", "Connected"),
             "Application / 01 · Connected"
         );
         assert_eq!(
-            console_text("API service", Some(12), "Exited"),
+            console_text("API service", Some(12), "", "Exited"),
             "API service / 12 · Exited"
         );
-        assert_eq!(console_text("Plant", None, "Stopped"), "Plant · Stopped");
+        assert_eq!(console_text("Plant", None, "", "Stopped"), "Plant · Stopped");
+        assert_eq!(
+            console_text("Application", Some(1), "fix login", "Connected"),
+            "Application / 01 fix login · Connected"
+        );
+        assert_eq!(terminal_text("", "Connected"), "Terminal · Connected");
+        assert_eq!(terminal_text("build box", "Stopped"), "build box · Stopped");
     }
 
     #[test]

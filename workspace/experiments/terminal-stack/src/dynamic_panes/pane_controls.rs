@@ -29,6 +29,9 @@ pub(super) enum Command {
     /// Review, Clear history, Retry resize, Return to live, Close. The same menu
     /// the pane header's "..." button opens, so it has a keyboard path.
     PaneMenu,
+    /// Rename the selected console: edit its title text in the header
+    /// (Ctrl+Shift+R, F2 where no program takes the key, the pane menu's Rename).
+    Rename,
     /// Move the keyboard into the sidebar's destination list (Ctrl+Shift+E).
     /// Ctrl+Shift+F9 still collapses or expands the sidebar.
     Sidebar,
@@ -65,6 +68,7 @@ impl Command {
             (_, 'p') => Self::Projects,
             (_, 's') => Self::Settings,
             (_, 'm') => Self::PaneMenu,
+            (_, 'r') => Self::Rename,
             (_, 'e') => Self::Sidebar,
             (_, 'h') => Self::Split(Axis::Horizontal),
             (_, 'v') => Self::Split(Axis::Vertical),
@@ -212,6 +216,17 @@ mod tests {
     /// history, Retry resize, Return to live and Close, so it needs a keyboard
     /// path. Ctrl+Shift+M opens it; plain M and other modifier mixes stay with
     /// the terminal, and no other command uses the key.
+    #[test]
+    fn control_shift_r_renames_and_plain_r_or_f2_stay_with_the_terminal() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('r'), chord, false, false),
+            Some(Command::Rename)
+        );
+        assert_eq!(Command::from_shortcut(Key::from_char('r'), Shortcut::Ctrl, false, false), None);
+        assert_eq!(Command::from_shortcut(Key::F2, Shortcut::None, false, false), None);
+    }
+
     #[test]
     fn control_shift_m_opens_the_pane_menu_and_nothing_else_does() {
         let chord = Shortcut::Ctrl | Shortcut::Shift;
