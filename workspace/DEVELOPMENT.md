@@ -692,8 +692,10 @@ truecolor SGR on every line), `wide-text` (CJK, emoji, combining marks), `scroll
 output), `many-panes` (every pane floods; use with `--panes 4|6|8|16`), `idle`
 (no output: the wake-up cost), `mixed` (short commands, a burst, a progress
 bar) and `stream` (eight lines every 16 ms per pane, the pace of a program that
-prints as it works: a few lines of scroll per paint). `--scrollback` takes one
-of the app's presets (0, 250, 500, 1000, 2000).
+prints as it works: a few lines of scroll per paint). The states the app sits
+in have scenarios of their own (see Wake-ups below): `typing`, `trickle`,
+`blink`, `unfocused`, `minimized`, `minimized-stream` and `inspector`.
+`--scrollback` takes one of the app's presets (0, 250, 500, 1000, 2000).
 The window is sized to the screen; a layout that cannot open within 60 s exits
 with code 3 and says so.
 
@@ -703,7 +705,8 @@ chunks and bytes per second, redraw requests per second and chunks per paint
 (the coalescing ratio), the latency of a probe byte echoed by the child until
 the next paint that shows it, time to the first paint, and from `/proc` on
 Linux: app CPU (total, UI thread, other threads), RSS, peak RSS, PSS, context
-switches per second, CPU temperature and clock. The hooks test one relaxed
+switches per second of the main thread, wake-ups per second of every thread
+(see Wake-ups below), CPU temperature and clock. The hooks test one relaxed
 atomic and do nothing without `--bench`. Every run ends with a check of row
 repaint in the real window: owed rows are brought up to date, the window is
 captured, every pane is repainted in full and captured again, and
@@ -719,7 +722,8 @@ exceeds one, which is the regression gate. The rows are generated, not typed:
 --save-baseline` wrote (3 runs, 10 s, 1920x1080) and adds the margins listed in
 its header (draw p95 x1.5, peak RSS x1.35, latency p95 x1.6, flood throughput
 x0.6; CPU only below saturation, because a flood always fills one core;
-`repaint_mismatch_px` 0). They
+`repaint_mismatch_px` 0; the wake-up goals and the fluidity rows are listed
+under Wake-ups below). They
 bound regressions from the measured state, not the goal. Add a target row for
 another machine by measuring it first and running the script with `--merge`.
 
@@ -742,7 +746,18 @@ python3 workspace/scripts/stress/run.py ... --baseline before.json \
 On a Raspberry Pi without a monitor, start a headless compositor first
 (`WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
 WLR_LIBINPUT_NO_DEVICES=1 labwc`) and set `WAYLAND_DISPLAY`; the screen size is
-reported with every result and must be compared like for like. The suite is not
+reported with every result and must be compared like for like. A headless labwc
+without input devices has no keyboard, so it sends no keyboard focus changes.
+For X11 on the same board, a virtual X server with a minimal stacking window
+manager (the X11 counterpart of labwc, click-to-focus) stands in for a desktop:
+`Xvfb :45 -screen 0 1920x1080x24 -nolisten tcp &`, then `DISPLAY=:45 openbox &`,
+and run with `WAYLAND_DISPLAY` unset, `DISPLAY=:45` and `FLTK_BACKEND=x11`
+(with only `DISPLAY` set the default backend picks X11 as well). The window
+manager moves the focus to a new window, so `unfocused` takes effect there. The
+X11 runs on the Pi used the Debian packages `openbox`, `xvfb`, `xdotool`,
+`x11-utils` and `x11-apps` (installed with `apt-get install
+--no-install-recommends`, with their dependencies; `apt-get remove` the same
+list to take them away). The X11 budgets are the `pi4-1080p-x11` rows. The suite is not
 part of the gating CI: add it as a manual `workflow_dispatch` job on a native
 arm64 runner if wanted, since CI hardware varies too much for absolute budgets.
 
@@ -790,7 +805,13 @@ move the viewport without asking `request_grid_repaint` (a pane's own
 repaints of a pane are held to at least 16 ms apart, or one and a half times
 what its paints cost when that is longer (at most 100 ms), which keeps a slow
 full-screen program below the compositor's frame rate (on Wayland a frame drawn
-while the last is still pending is committed as a whole-window copy).
+while the last is still pending is committed as a whole-window copy). On
+Wayland they also wait while the window's last frame is still with the
+compositor (`redraw_gate::frame_pending` reads FLTK's `wld_window::frame_cb`):
+the frame callback wakes the loop and every pane with new output is painted
+in that pass, one flush and one commit with only their damage; a frame
+pending for 100 ms gets one pass of drawing anyway. Nothing the user drives
+waits for it.
 `CYPRESS_WORKSPACE_FULL_REPAINT=1` turns row repaint off;
 `CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time (and
 full repaint with it).
@@ -905,6 +926,184 @@ All 66 `pi4-1080p` budget rows (`alt-redraw`, `flood-ascii`, `flood-sgr`,
 `idle`, `links`, `many-panes`, `mixed`, `resize`, `scroll`, `stream` and
 `wide-text`, each at 1, 2, 4, 6, 8 and 16 panes) were regenerated by
 `make_budgets.py` from medians of 3 runs of 10 s of the build above.
+
+### Wake-ups
+
+A wake-up is a thread coming off the CPU's run queue to run again: every
+context switch of every thread of the app, voluntary (it blocked and was woken)
+or involuntary (it was preempted). The summary reports them from
+`/proc/self/task/<tid>/status` as `wakeups_per_s` (all threads),
+`main_thread_wakeups_per_s` and `thread_wakeups_per_s` (per thread, name/tid);
+`ctx_switches_per_s` is the main thread's alone, as before. A wake of the UI
+thread is a pass of the whole event loop, so the UI thread's wake-ups are the
+expensive ones. The driver's own timers bound FLTK's poll and do not call
+`app::awake` (that bought a second, empty pass).
+
+Scenarios for the states the app sits in: `typing` (ten probe keys a second
+into a program at rest, with the echo latency), `trickle` (one line a second),
+`blink` (a program at rest that asked for a blinking cursor), `unfocused` (the
+same after another process's window, `--bench-decoy`, took the keyboard; it
+needs a compositor or window manager that moves the focus, and a headless
+labwc without input devices moves none), `minimized` and `minimized-stream`
+(every pane in the dock, at rest or streaming) and `inspector` (a document
+open in the reader).
+
+What wakes the app (the inventory, by source):
+
+| source | thread | when it runs | at rest | unfocused | minimized or hidden pane |
+| --- | --- | --- | --- | --- | --- |
+| event loop wait (`Fl::wait`) | UI | blocks until an event, a timeout or `app::awake`; no heartbeat | blocked | blocked | blocked |
+| cursor blink | UI (timeout) | 500 ms phases, only for a program that asked for a blinking cursor, in the pane with the keyboard, while the window has the system's focus | none | stops (the toolkit clears the focus widget) | stops (the pane is not visible) |
+| synchronized update (mode 2026) | UI (timeout) | one 150 ms deadline while a program holds an update open | none | same | same |
+| repaint throttle | UI (timeout) | one trailing repaint 16 ms (or 1.5 paint times, at most 100 ms) after held output | none | same | none (hidden panes are not painted) |
+| Wayland frame callback | UI (event) | one per committed frame; held output repaints wait for it | none | same | none |
+| resize retry, stop and exit output deadlines | UI (timeout) | one-shot, only during those operations | none | same | same |
+| PTY reader | one per pane | blocks in `poll` on the PTY and a stop socket; one read per burst the program writes, one UI wake per read | blocked | same | first output wakes the UI at once, then at most every 250 ms (`HIDDEN_OUTPUT_WAKE`) |
+| PTY writer | one per pane | blocks on its channel; one write per input chunk, then wakes the UI | blocked | same | same (input is never delayed) |
+| child observer | one per pane | blocks in `waitid`; wakes once when the program exits | blocked | same | same |
+| project watcher | one (registered projects) | Linux: `poll` on inotify and an eventfd without a timeout; a change starts a 140 ms quiet period (700 ms at most) before one outcome; macOS kqueue, Windows `ReadDirectoryChangesW` the same way | blocked | same | same |
+| Pango font configuration | one | futex wait | blocked | same | same |
+| workers (catalog search, document loads, preference writes, project metadata, launch, cleanup) | one per job | started for a job, exit when done | none | same | same |
+| synthetic fixture delays | UI (timeout) | 650 ms or 2 s, once per request, trial fixtures only | none | same | same |
+| key repeat (FLTK, Wayland) | UI (timeout) | 0.5 s then 50 ms, only while a key is held | none | none | none |
+| tooltips (FLTK) | UI (timeout) | the toolkit's delay after the pointer enters a widget with a tip, once | none | none | none |
+
+What was changed, each measured before and after on the Pi: a pane that is not on screen holds its reader's
+UI wake-ups to one at once and then at most every 250 ms (the first output
+after a quiet moment, a full queue and the pane coming back on screen are
+never held, and a pane coming back takes the queue before its first frame);
+on Wayland, output repaints wait for the window's frame callback (above), so
+a streaming pane is no longer committed as a whole-window copy at every frame;
+and a pane that loses the system's focus repaints its cursor as unfocused (a
+stale focused cursor cell that `repaint_mismatch_px` caught as 153 pixels).
+Tried and dropped because they measured nothing: timer callbacks that skip
+the `app::awake` (a self-wake costs no context switch), waking the UI once per
+output turn instead of once per read, and waking it after a write only when
+input is held. Not changed: the release profile (`lto = "fat"` with
+`codegen-units = 1` gave the same CPU and throughput on the Pi within noise
+and a 16 % smaller binary, so the CI builds keep their faster profile; `panic
+= "abort"` would turn a panic in a worker thread, which today ends that
+thread, into the end of every session), and glibc's allocator
+(`GLIBC_TUNABLES=glibc.malloc.trim_threshold=131072:glibc.malloc.arena_max=2`
+left RSS after a flood, after the quiet and after clearing the history the
+same within 0.1 MB in the `memory` scenario at 1 and 4 panes).
+
+Measured on a Raspberry Pi 4 (aarch64, 1920x1080 virtual output of a headless
+`labwc` with the pixman renderer, median of 3 runs of 10 s, governor
+`ondemand`), the build before these changes (with the wake-up instrumentation)
+and after:
+
+| scenario@panes | wake-ups/s | UI wake-ups/s | CPU % | paints/s | draw p95 ms | echo latency p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| idle@1 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| idle@4 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0.1 | 0 → 0 | 0 → 0 | - |
+| idle@8 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| typing@1 | 49.69 → 48.09 | 29.59 → 28.09 | 2.4 → 2.4 | 10 → 10 | 1.6 → 1.6 | 2.31 / 2.42 → 2.33 / 2.43 |
+| typing@4 | 44.09 → 43.59 | 24.09 → 23.59 | 1.2 → 1.2 | 10 → 10 | 0.71 → 0.71 | 0.96 / 1.12 → 0.92 / 1.11 |
+| typing@8 | 41.09 → 42.09 | 21.09 → 22.09 | 1.1 → 1.1 | 10 → 10 | 0.61 → 0.62 | 0.71 / 0.94 → 0.71 / 0.96 |
+| trickle@1 | 3.1 → 3.1 | 2.1 → 2.1 | 0.4 → 0.4 | 1 → 1 | 4.31 → 4.33 | - |
+| trickle@4 | 12.1 → 12.1 | 8.1 → 8.1 | 1.2 → 0.6 | 4 → 4 | 1.82 → 1.77 | - |
+| trickle@8 | 24.19 → 24.19 | 16.19 → 16.18 | 1.4 → 0.9 | 8 → 8 | 1.46 → 1.37 | - |
+| blink@1 | 4.1 → 4.1 | 4.1 → 4.1 | 0.3 → 0.4 | 2 → 2 | 1.67 → 1.66 | - |
+| blink@4 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| blink@8 | 4.1 → 4.1 | 4.1 → 4.1 | 0.2 → 0.2 | 2 → 2 | 0.36 → 0.37 | - |
+| unfocused@1 | 4.2 → 4.3 | 4.2 → 4.3 | 0.4 → 0.3 | 2 → 2 | 1.67 → 1.67 | - |
+| unfocused@4 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| unfocused@8 | 4 → 4.1 | 4 → 4.1 | 0.2 → 0.3 | 2 → 2 | 0.37 → 0.39 | - |
+| minimized@1 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| minimized@4 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| minimized@8 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| minimized-stream@1 | 125.08 → 70.58 | 62.59 → 4.1 | 1.2 → 0.7 | 0 → 0 | 0 → 0 | - |
+| minimized-stream@4 | 500 → 282.22 | 250 → 16.1 | 4.7 → 3 | 0 → 0 | 0 → 0 | - |
+| minimized-stream@8 | 957.79 → 563.59 | 453.6 → 30.49 | 9.6 → 5 | 0 → 0 | 0 → 0 | - |
+| inspector@1 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | 0 → 0 | - |
+| inspector@4 | 0.3 → 0.1 | 0.3 → 0.1 | 0.1 → 0 | 0 → 0 | 0 → 0 | - |
+| stream@1 | 183.66 → 171.44 | 113.28 → 100.98 | 49.39 → 40.69 | 61.39 → 56.09 | 6.17 → 5.23 | 10.53 / 20.45 → 11.54 / 16.83 |
+| stream@4 | 346.53 → 362.79 | 87.2 → 104.5 | 84.4 → 80.7 | 219.5 → 206.6 | 3.91 → 2.73 | 8.81 / 21.5 → 6.41 / 23.22 |
+| stream@8 | 517.45 → 532.09 | 1.3 → 5.6 | 102.43 → 102.31 | 185.18 → 226.1 | 2.83 → 1.54 | 21.73 / 42.64 → 7.68 / 42.57 |
+| mixed@1 | 62.19 → 64.59 | 35.39 → 35.79 | 6.1 → 5.4 | 14.8 → 14.6 | 5.96 → 5.54 | 1.07 / 15.53 → 1.06 / 13.55 |
+| mixed@4 | 175.05 → 174.15 | 76.88 → 85.88 | 16.6 → 9.4 | 47.19 → 46.29 | 2.84 → 2.77 | 0.65 / 14.46 → 1.33 / 15.87 |
+| alt-redraw@1 | 270.86 → 248.51 | 65.09 → 69.66 | 84.89 → 84 | 29.99 → 33.7 | 21.82 → 21.79 | 30.22 / 30.8 → 25.67 / 31.31 |
+| alt-redraw@4 | 282.64 → 336.79 | 49.57 → 90.78 | 95.2 → 80.68 | 123.87 → 121.97 | 7.03 → 5.24 | 9.4 / 24.02 → 7.05 / 15.84 |
+| scroll@1 | 2252.9 → 1985.86 | 6.99 → 6.69 | 107.21 → 106.19 | 34.84 → 40.48 | 8.84 → 9.02 | - |
+| scroll@4 | 1260.02 → 1328.84 | 7.99 → 6.4 | 107.78 → 107.45 | 111.68 → 112.12 | 2.81 → 2.87 | - |
+| resize@1 | 1752.45 → 1686.72 | 8.09 → 6.79 | 105.13 → 105.21 | 39.17 → 38.37 | 13.42 → 13.79 | - |
+| resize@4 | 1359.31 → 1726.2 | 14 → 12.9 | 104.87 → 105.89 | 93.27 → 101.69 | 3.83 → 3.83 | - |
+| flood-ascii@1 | 3016.33 → 2912.69 | 6.69 → 7.49 | 109.62 → 107.83 | 23.65 → 34.15 | 8.82 → 9.17 | 40.09 / 61.45 → 27.7 / 50.77 |
+| flood-ascii@4 | 1665.95 → 2068.66 | 8.79 → 6.19 | 110.02 → 108.62 | 85.67 → 97.43 | 2.84 → 2.85 | 112.88 / 137.57 → 91.25 / 133.6 |
+
+What did not move, and why: a flood (`scroll`, `resize`, `flood-ascii`) fills
+a core by design, and its wake-ups are the reader thread's, one per read of at
+most 8 KiB, which the UI's draining unblocks; a pane's blink costs two
+wake-ups a phase (the timer's pass and the frame callback of its paint);
+typing costs about three UI passes a key (the key, the writer's wake-up after
+writing it and the echo) and the writer's wake-up is what drains input the UI
+could not queue; a streaming pane's reader wakes once per burst the program
+writes. Echo latency p95 of `stream@4` and `mixed@4` moved by 1 to 2 ms
+either way between builds with the same code, so single runs of those rows
+are noise at that size; `typing` held within 0.05 ms. UI wake-ups rise where
+several panes or a full-screen program paint (`alt-redraw@4`), because each
+frame callback is now a loop pass that paints; CPU falls there (95 to 81 %).
+Paints per second of one streaming pane fall (61 to 56) while the frames the
+compositor receives rise (476 to 537 commits in 8 s), because the paints that
+landed between two frames were never shown on their own.
+
+The `pi4-1080p` rows of every scenario above were regenerated by
+`make_budgets.py` from these medians, with the wake-up goals and the fluidity
+rows listed in its header.
+
+The same board under X11 (a virtual X server at 1920x1080x24 with openbox,
+`FLTK_BACKEND=x11`, the recipe above; median of 3 runs of 10 s, the same two
+builds). FLTK's X11 driver has no MIT-SHM path of its own: the window is drawn
+through cairo-xlib, so pixels go through the X socket (cairo-xlib uses shared
+memory for large uploads where the server offers it), which is why a streaming
+pane paints far fewer frames than on Wayland at four panes. With a window
+manager the focus moves for real: `unfocused` stops the blink (0.1 wake-ups a
+second) and the cursor is repainted as unfocused (`repaint_mismatch_px` 153
+before, 0 after, at 1, 4 and 8 panes). The frame-callback wait is Wayland's
+alone, so X11 differs only by the hidden-pane hold; the other differences are
+run-to-run variation of saturated scenarios. The minor page faults that a run
+of rows per upload ended stay low while typing and in `alt-redraw` (0 to 8 a
+second); `scroll@1` and `stream@4` still show bursts of thousands a second in
+both builds, the full-pane uploads of a scroll. The offscreen fixtures are
+identical byte for byte under this X server too (15 and 24 cases, the 14
+moved bands copied by Cairo). Driven through the window manager (iconify and
+restore, a resize to 1200x700 and back, typing before and after), the window
+showed its current state each time. Started with only `DISPLAY` set, the
+default backend takes X11, provided no Wayland socket is reachable through
+`XDG_RUNTIME_DIR` (libwayland falls back to `wayland-0` there when
+`WAYLAND_DISPLAY` is unset).
+
+| scenario@panes | X11 wake-ups/s | X11 CPU % | X11 draw p95 ms | X11 echo p95 ms | Wayland wake-ups/s, CPU %, draw p95 ms (after) |
+| --- | --- | --- | --- | --- | --- |
+| idle@1 | 0.1 → 0.1 | 0.1 → 0 | 0 → 0 | - | 0.1, 0, 0 |
+| idle@4 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | - | 0.1, 0.1, 0 |
+| idle@8 | 0.1 → 0.1 | 0.1 → 0 | 0 → 0 | - | 0.1, 0, 0 |
+| typing@1 | 55.99 → 56.09 | 3.1 → 3.1 | 1.49 → 1.49 | 2.16 → 2.13 | 48.09, 2.4, 1.6 |
+| typing@4 | 54.29 → 56.49 | 2.3 → 2.4 | 1.12 → 1.17 | 1.42 → 1.48 | 43.59, 1.2, 0.71 |
+| typing@8 | 49.18 → 51.48 | 2.6 → 2.5 | 1.04 → 1.03 | 1.33 → 1.31 | 42.09, 1.1, 0.62 |
+| blink@1 | 6.1 → 6.2 | 0.5 → 0.7 | 1.66 → 1.66 | - | 4.1, 0.4, 1.66 |
+| blink@4 | 6.2 → 6.2 | 0.5 → 0.5 | 0.63 → 0.64 | - | 0.1, 0, 0 |
+| blink@8 | 6.1 → 6.1 | 0.5 → 0.6 | 0.45 → 0.46 | - | 4.1, 0.2, 0.37 |
+| unfocused@1 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | - | 4.3, 0.3, 1.67 |
+| unfocused@4 | 0.1 → 0.1 | 0.1 → 0.1 | 0 → 0 | - | 0.1, 0, 0 |
+| unfocused@8 | 0.1 → 0.1 | 0 → 0 | 0 → 0 | - | 4.1, 0.3, 0.39 |
+| minimized-stream@1 | 125.19 → 70.69 | 1.1 → 0.7 | 0 → 0 | - | 70.58, 0.7, 0 |
+| minimized-stream@4 | 500.1 → 279.73 | 4.6 → 2.9 | 0 → 0 | - | 282.22, 3, 0 |
+| minimized-stream@8 | 1000.3 → 565.49 | 9.5 → 6.3 | 0 → 0 | - | 563.59, 5, 0 |
+| stream@1 | 305.14 → 302.75 | 25.99 → 27 | 2.69 → 2.12 | 18.14 → 18.12 | 171.44, 40.69, 5.23 |
+| stream@4 | 589.16 → 454.32 | 79.33 → 90.5 | 8.07 → 7.86 | 51.55 → 48.55 | 362.79, 80.7, 2.73 |
+| stream@8 | 596.85 → 580.3 | 104.54 → 104.36 | 3.69 → 3.3 | 81.47 → 75.51 | 532.09, 102.31, 1.54 |
+| mixed@1 | 66.09 → 66.29 | 6.5 → 6.3 | 17.29 → 17.08 | 17.02 → 15.19 | 64.59, 5.4, 5.54 |
+| mixed@4 | 192.39 → 191.75 | 13.1 → 13.8 | 4.42 → 4.52 | 14.44 → 10.82 | 174.15, 9.4, 2.77 |
+| alt-redraw@1 | 381.26 → 345.8 | 78.98 → 80.2 | 22.57 → 22.9 | 45.81 → 36.24 | 248.51, 84, 21.79 |
+| alt-redraw@4 | 276.61 → 243.17 | 102.15 → 102.09 | 6.99 → 6.87 | 40.39 → 27.67 | 336.79, 80.68, 5.24 |
+| scroll@1 | 1788.06 → 1485.6 | 104.14 → 104.95 | 29.75 → 32.75 | - | 1985.86, 106.19, 9.02 |
+| scroll@4 | 1144.63 → 1017.72 | 106.87 → 107.84 | 7.9 → 6.13 | - | 1328.84, 107.45, 2.87 |
+| flood-sgr@1 | 3213.32 → 2957.32 | 106.89 → 107.14 | 33.78 → 33.75 | 54.7 → 54.48 | - |
+| flood-sgr@4 | 1932.25 → 3743.9 | 106.95 → 106.61 | 6.87 → 6.68 | 224.74 → 198.07 | - |
+
+The `pi4-1080p-x11` budget rows come from these medians the same way.
 
 ## Native workspace CI
 
