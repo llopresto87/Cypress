@@ -4545,11 +4545,17 @@ pub(crate) fn run(
     // handling records the opening. Expands to `Result<(), String>`.
     macro_rules! begin_project_console {
         ($key:expr, $project:expr, $harness:expr, $placement:expr) => {
+            begin_project_console!($key, $project, $harness, $placement, None)
+        };
+        // The same path into a stopped pane's own slot: `$existing` names the
+        // pane, which keeps its place, title and number.
+        ($key:expr, $project:expr, $harness:expr, $placement:expr, $existing:expr) => {
             (|| -> Result<(), String> {
                 let key: &PathBuf = &$key;
                 let project: Option<usize> = $project;
                 let harness: registration::harness::HarnessKind = $harness;
                 let placement: launcher::Placement = $placement;
+                let existing: Option<ConsoleId> = $existing;
                 if pending_launch.is_some()
                     || pending_retirement.is_some()
                     || launcher_launch.is_some()
@@ -4564,7 +4570,10 @@ pub(crate) fn run(
                     harness,
                     std::env::var_os("PATH").as_deref(),
                 )?;
-                let target = launcher::placement_target(placement, focus.selected.get());
+                let target = match existing {
+                    Some(console) => LaunchTarget::Existing(console),
+                    None => launcher::placement_target(placement, focus.selected.get()),
+                };
                 registered_console_capacity(&layout, target)?;
                 let size = initial_console_size(
                     &layout,
@@ -4576,7 +4585,10 @@ pub(crate) fn run(
                     ),
                     text_size,
                 )
-                .ok_or_else(|| launcher::infeasible_split(placement))?;
+                .ok_or_else(|| match existing {
+                    Some(_) => "Console layout changed before startup. Try again.".to_owned(),
+                    None => launcher::infeasible_split(placement),
+                })?;
                 let intent = RegisteredLaunchIntent {
                     target,
                     project: id,
@@ -7425,14 +7437,12 @@ pub(crate) fn run(
                         // folder it was started in when that still exists,
                         // otherwise the home folder. There is no project, so no
                         // form.
-                        let remembered = pane.start_dir.clone().filter(|dir| dir.is_dir());
+                        let remembered = pane.start_dir.clone();
                         let attempt = (|| -> Result<Session, String> {
-                            let home = match remembered {
-                                Some(dir) => dir,
-                                None => registration::harness::user_home().ok_or(
-                                    "Your home folder could not be found. Set HOME and try again.",
-                                )?,
-                            };
+                            let home = launcher::plain_terminal_restart_folder(
+                                remembered.as_deref(),
+                                registration::harness::user_home(),
+                            )?;
                             let shell = registration::harness::user_shell();
                             let size = initial_console_size(
                                 &layout,
@@ -7485,24 +7495,27 @@ pub(crate) fn run(
                     let Some(ProjectId::Registered(project)) = pane.project else {
                         continue;
                     };
-                    let Some(form) = &mut registration else {
-                        continue;
-                    };
-                    if form.pin_project(project) {
-                        if pane
-                            .session
-                            .as_ref()
-                            .is_some_and(|session| session.borrow().user_stop_requested)
-                        {
-                            form.reset_retry_executable();
-                            form.set_feedback(
-                                "Start this stopped console in its original project.",
-                            );
-                        } else if pane.retries_session() {
-                            form.reset_retry_executable();
-                            form.set_feedback("Retry this console in its original project. Confirm Launch console to start a new process.");
+                    // A stopped project console starts directly, in place, in its
+                    // project's folder with the project's stored harness: the
+                    // launcher's own path, with the pane's slot as the target.
+                    let (folder, harness) = match launcher::stopped_project_start(
+                        registry.get(project).map(|entry| entry.path.clone()),
+                        &launcher_records,
+                    ) {
+                        Ok(start) => start,
+                        Err(message) => {
+                            console_notice = Some((message, Instant::now()));
+                            continue;
                         }
-                        focus.launch.set(Some(LaunchTarget::Existing(id)));
+                    };
+                    if let Err(message) = begin_project_console!(
+                        folder,
+                        Some(project),
+                        harness,
+                        launcher::Placement::Automatic,
+                        Some(id)
+                    ) {
+                        console_notice = Some((message, Instant::now()));
                     }
                 }
                 Action::New => {
@@ -10641,6 +10654,21 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(session.shell_working_directory(), Ok(inner));
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "builds FLTK widgets off the main thread"
+    )]
+    fn a_restored_placeholder_offers_start_for_both_kinds_and_retry_only_after_a_failure() {
+        let (first, second) = two_console_ids();
+        let project = stopped(first, Some(ProjectId::Registered(0)), PaneKind::Project);
+        let terminal = stopped(second, None, PaneKind::Terminal);
+        for retry in [false, true] {
+            assert_eq!(project.start_label(retry), Some("Start console"));
+            assert_eq!(terminal.start_label(retry), Some("Start console"));
         }
     }
 

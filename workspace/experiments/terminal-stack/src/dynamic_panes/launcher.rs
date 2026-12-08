@@ -405,6 +405,33 @@ pub(super) fn stored_harness(records: &[LauncherRecord], path: &Path) -> Harness
         .unwrap_or(HarnessKind::Shell)
 }
 
+/// What Start console on a restored stopped project pane runs: the registered
+/// project's folder and its stored harness (a shell by default). A folder that
+/// moved or is gone is the same "unavailable" message the launcher gives.
+pub(super) fn stopped_project_start(
+    registered: Option<PathBuf>,
+    records: &[LauncherRecord],
+) -> Result<(PathBuf, HarnessKind), String> {
+    let folder = registered.unwrap_or_default();
+    if folder.as_os_str().is_empty() || !folder.is_dir() {
+        return Err(unavailable_message(&folder));
+    }
+    let harness = stored_harness(records, &folder);
+    Ok((folder, harness))
+}
+
+/// Where a restored stopped plain terminal restarts its shell: the folder it
+/// was saved with when that still exists, otherwise the home folder.
+pub(super) fn plain_terminal_restart_folder(
+    remembered: Option<&Path>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf, &'static str> {
+    match remembered.filter(|dir| dir.is_dir()) {
+        Some(dir) => Ok(dir.to_path_buf()),
+        None => home.ok_or("Your home folder could not be found. Set HOME and try again."),
+    }
+}
+
 /// What a row says when its folder is gone.
 pub(super) fn unavailable_message(path: &Path) -> String {
     format!(
@@ -2019,6 +2046,52 @@ mod tests {
 
     fn record(path: &str) -> LauncherRecord {
         LauncherRecord::new(PathBuf::from(path))
+    }
+
+    #[test]
+    fn a_restored_stopped_project_starts_in_its_folder_with_its_stored_harness() {
+        let scratch = std::env::temp_dir().join(format!("cy-stopped-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut stored = record(scratch.to_str().unwrap());
+        stored.harness = Some(HarnessKind::OpenCode);
+        assert_eq!(
+            stopped_project_start(Some(scratch.clone()), &[stored]),
+            Ok((scratch.clone(), HarnessKind::OpenCode))
+        );
+        // A folder the history has not seen opens a shell.
+        assert_eq!(
+            stopped_project_start(Some(scratch.clone()), &[]),
+            Ok((scratch.clone(), HarnessKind::Shell))
+        );
+        // A moved or gone folder, or a project no longer registered, is the
+        // unavailable message (the pane then offers Locate folder).
+        let gone = scratch.join("moved-away");
+        let message = stopped_project_start(Some(gone.clone()), &[]).unwrap_err();
+        assert_eq!(message, unavailable_message(&gone));
+        assert!(message.contains("unavailable"));
+        assert!(stopped_project_start(None, &[]).is_err());
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_restored_plain_terminal_restarts_in_its_saved_folder_or_home() {
+        let scratch = std::env::temp_dir().join(format!("cy-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let home = PathBuf::from("/home/someone");
+        assert_eq!(
+            plain_terminal_restart_folder(Some(&scratch), Some(home.clone())),
+            Ok(scratch.clone())
+        );
+        assert_eq!(
+            plain_terminal_restart_folder(None, Some(home.clone())),
+            Ok(home.clone())
+        );
+        assert_eq!(
+            plain_terminal_restart_folder(Some(&scratch.join("gone")), Some(home.clone())),
+            Ok(home)
+        );
+        assert!(plain_terminal_restart_folder(None, None).is_err());
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]
