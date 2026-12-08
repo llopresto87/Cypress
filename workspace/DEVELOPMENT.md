@@ -158,6 +158,30 @@ Shift+click opens the reference alone and sends nothing to the program. Drags, c
 off a reference, the wheel and the right and middle buttons are the program's
 alone. The status bar says so while the pointer is on a reference under tracking.
 
+A printed path is a link too, but only when it names a file that exists in the
+project of that console: `docs/a.md`, `./src/lib.rs`, `src/lib.rs:123:9`, an
+absolute path or a `~/` path that lies inside the project folder. The terminal
+looks, at scan, hover and click time, with one `lstat` per path component and a
+non-blocking open (never a directory scan), and remembers each answer, a
+missing file too, for 3 seconds; a scan makes at most 48 fresh look-ups. Trailing
+sentence punctuation and brackets, quotes, backticks, bullets and box-drawing
+characters around the path are not part of it. Never a link: a path with `..`, one
+outside the project (also by absolute path), through a symbolic link, to a
+directory, FIFO or device, through an excluded directory (`.git`, `node_modules`,
+`target`, ...), with control characters, or over 256 bytes (an identifier stays
+capped at 128). A space ends a token, so a path with spaces (escaped or quoted)
+is not a link, and a path the program itself hard-wraps with a newline is two
+tokens and not a link; a soft wrap is joined as for references. A plain terminal
+(no project) runs no detection. Clicking opens the file in the inspector through
+the plant's confined handles: Markdown renders as any plant document (a `:line`
+is ignored there), another text file opens as paged Source (monospace, 8 KB
+pages, at its line with 3 lines above), a file with NUL or invalid UTF-8 shows
+"Binary file", and one over 8 MiB shows "File too large to preview: N KB". The
+header shows the plant-relative path. Only a clicked text file is admitted to the
+reader (in memory, 128 at most), so Markdown links inside documents still open
+Markdown only. Mouse tracking, Shift+click and the status-bar hint behave as for
+references. The sidebar's All documents is unchanged.
+
 A reference that soft-wraps across terminal rows is one reference: the rows of a
 wrapped line are read as one line (at most 1024 cells at a time, so a longer
 line is cut into runs of whole rows, and a token over 128 bytes is refused), the
