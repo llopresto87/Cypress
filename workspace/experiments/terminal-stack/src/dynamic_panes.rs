@@ -8318,6 +8318,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn a_plain_terminal_has_no_project_and_says_so() {
         let (id, _) = two_console_ids();
         let mut terminal = stopped(id, None, PaneKind::Terminal);
@@ -8336,6 +8340,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn the_counter_counts_a_plain_terminal_as_a_console_but_not_a_plant() {
         let (first, second) = two_console_ids();
         let mut layout = Layout::default();
@@ -8357,6 +8365,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn a_plain_terminal_resolves_no_references_and_searches_no_plant() {
         let (id, other) = two_console_ids();
         let focus = Focus::default();
@@ -8380,6 +8392,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn only_a_project_console_continues_a_project() {
         let scratch = SyntheticProjects::create().unwrap();
         let mut registry = registration::Registry::default();
@@ -8398,6 +8414,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn the_launcher_counts_do_not_include_a_plain_terminal() {
         let scratch = SyntheticProjects::create().unwrap();
         let mut registry = registration::Registry::default();
@@ -8415,6 +8435,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "the pane builds FLTK widgets, which Cocoa only allows on the main thread; libtest runs tests on worker threads"
+    )]
     fn a_plain_terminal_is_saved_as_a_terminal_and_a_project_console_as_before() {
         let scratch = SyntheticProjects::create().unwrap();
         let mut registry = registration::Registry::default();
