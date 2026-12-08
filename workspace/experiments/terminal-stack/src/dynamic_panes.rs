@@ -2286,8 +2286,12 @@ fn new_pane(
                         frame.redraw();
                     }
                 }
+                // Read before observing the window: a window that lost the
+                // system's focus clears the input there, and the pane must
+                // still repaint its cursor as unfocused.
+                let had_input = focus.input.get() == Some(id);
                 focus.observe_window();
-                if focus.input.get() == Some(id) {
+                if had_input {
                     focus.set_input(None);
                     frame.redraw();
                 }
