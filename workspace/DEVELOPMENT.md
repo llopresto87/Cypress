@@ -6,6 +6,50 @@ The separate Iced fixture supports interface development. Both are
 experimental local builds. Ordinary CYPRESS installation and seed checks
 do not require Rust or the workspace.
 
+## Working agreements
+
+These are the owner's standing rules for work on the workspace, whoever or
+whatever does it (the dated entries in
+`docs/plans/workspace-implementation.md` record when each was stated).
+
+- Follow the visual reference (`design/visual-reference-v2/`), but edit existing
+  code and reattach working mechanisms instead of rewriting; where the new UI
+  exists, delete the old one. Never add or remove interface scaling: the app
+  follows what the operating system gives it.
+- Colours: the interface theme and the terminal palette are separate settings;
+  only main palette colours are editable, no theme files, and no limits on the
+  colours a user may choose (contrast is advisory).
+- The sidebar page changes only through Back and persists through a collapse;
+  the bars keep the last project when a plain terminal is selected; the right bar
+  never appears or disappears on its own. A click on a reference in a terminal
+  must open it.
+- Accessibility is the last job and starts only on the owner's explicit go; keep
+  what exists compiling and passing.
+- Tests and fixtures use invented project and file names, never names from the
+  owner's real projects (private). Real plants are read only, with an explicit
+  read-only instruction in every prompt typed into an agent program.
+- Test windows are opened only on a private virtual display (an own Xvfb, with
+  `WAYLAND_DISPLAY` unset and verified empty before every display run); never on
+  the owner's desktop unless the owner asks. Processes are killed by PID, never
+  with `pkill -f` on a pattern.
+- Parallel work: one writer per file. Each brief names the files the agent owns
+  and the files it must not touch, and says other agents are editing the tree.
+  Narrow tasks go to fresh agents (a fork inherits the whole conversation).
+  Spawning with worktree isolation needs the shell inside a git repository. Builds
+  go in each worktree's `.build` and are deleted afterwards (a shared `/tmp`
+  tmpfs filled up with per-agent caches). Sonnet-class agents are the default;
+  the strongest model is for problems that are really hard or when the owner
+  asks.
+- Commits carry no AI attribution lines and use the owner's configured identity.
+- Raspberry Pi 4 testing uses a headless second compositor and writes only to
+  `/tmp/cw` on the board, without root; the board's own compositor is left alone.
+  Its address and access are private and are not recorded in this repository.
+  The recipe is
+  `WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 labwc -C <dir>`
+  and `wlr-randr --output HEADLESS-1 --custom-mode 1920x1080` (the owner's
+  target size). The app refuses a preferences folder that is not mode 0700;
+  `CYPRESS_WORKSPACE_CONFIG_DIR` overrides it.
+
 ## Platform support
 
 `workspace/scripts/dev.sh` is the one entry point. On macOS it runs the pinned,

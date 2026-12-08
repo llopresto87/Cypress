@@ -1,6 +1,6 @@
 # CYPRESS Workspace implementation record
 
-## Resume handoff — current as of 2026-12-07
+## Resume handoff — current as of 2026-12-08
 
 **State: working, experimental, not release-accepted.** The native application
 runs on Linux, macOS and Windows and ships as committed binaries for five
@@ -17,8 +17,8 @@ and this is not a completed canonize or release.
   is not in this repository; obtain it from the owner if its detailed
   acceptance clauses are needed. Do not equate this record with the complete
   request.
-- Where the work lives: branch `gui_beta`, through commit `934f5a0` at the end
-  of the 2026-12-07 session (the session baton below says what is pending). Its paths are `workspace/`, this record,
+- Where the work lives: branch `gui_beta`, through the head named in the session baton
+  (the baton also says what is pending). Its paths are `workspace/`, this record,
   `docs/specs/SPEC-0027-cycle-export.md`, `docs/decisions/adr-0038-*`,
   `docs/plans/grill-cycle-export.md`, `tools/cycle-export.py` and
   `.github/workflows/workspace-native.yml`. The untracked
@@ -60,160 +60,166 @@ and this is not a completed canonize or release.
   readiness view over the seed's data-only export are implemented. Read the
   guide and the dated entries for exact behavior and limits. Neither Quick nor
   Casa was modified by this work.
-- Tests: `workspace/scripts/dev.sh test` on Linux x86_64 passed **388** with
-  **28 ignored** at `32fa479` (ignored is not passed; one ignored test needs a
-  display and another the `CYPRESS_READONLY_PLANT_*` variables). The CI workflow
-  builds and tests Linux x86_64 and aarch64, Windows (cross-built, run on a
-  Windows runner), macOS Apple Silicon and macOS Intel. The Windows job was
-  green first at `5f0c538`; at the time of this rewrite the runs for `2d3065e`
-  and `32fa479` had not finished. The full seed gate `bash tests/run.sh` has not
-  been run for this work as a whole; its only failure known to me is
-  `seed-lint` on the untracked `SPEC-0006` draft, which is not part of it.
-- Committed binaries: `workspace/bin/<os>-<cpu>/` for `linux-x86_64`,
-  `linux-aarch64`, `macos-aarch64`, `macos-x86_64` and `windows-x86_64`, each
-  with a SHA-256 file and a `NOTICES.md`, launched by `workspace/cypress-workspace`
-  (`.cmd` on Windows). They are the artifacts of CI run 47818585983 on commit
-  32fa479, all six jobs green, with checksums verified and notices regenerated
-  (unchanged: the dependency set did not move). Any later source change makes
-  them stale again until rebuilt from a green run. An older local
-  archive named in earlier entries is a snapshot of an earlier source, not a
-  release.
+- Tests and binaries: the current counts, the CI state and the run the five
+  committed binaries came from are in the session baton below, which is the
+  single home for them (a count or a run id in two places goes stale in one). The
+  CI workflow builds and tests Linux x86_64 and aarch64, Windows (cross-built, run
+  on a Windows runner), macOS Apple Silicon and macOS Intel. The committed
+  binaries live in `workspace/bin/<os>-<cpu>/` (SHA-256 file and `NOTICES.md`
+  beside each; Linux also `lib/`), launched by `workspace/cypress-workspace`
+  (`.cmd` on Windows); a binary is stale whenever the source or one of the three
+  embedded seed files changes after it was built. The full seed gate
+  `bash tests/run.sh` has not been run for this work as a whole; its only known
+  failure is `seed-lint` on the untracked `SPEC-0006` draft, which is not part
+  of it. An older local archive named in earlier entries is a snapshot of an
+  earlier source, not a release.
 - First resume action: `git status --short`, then read this handoff and the
   newest entries; inspect current source before editing. Verify CI for the head
   commit before rebuilding the binaries. Preserve the seed/plant boundary. Use
   disposable plants and a private HOME for any run; report inconclusive results
   honestly.
 
-### Session baton — end of the 2026-12-07 session (read this first)
+### Session baton — state at 2026-12-08 (read this first)
 
-State at `934f5a0`: `workspace/scripts/dev.sh test` gave 651 passed, 50 ignored
-(the ignored tests need a display; run them only on a private Xvfb with
-`WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked
-`SPEC-0006` draft that is not this work's. CI was last confirmed green on all six
-jobs at `ee8785e`; the later pushes were still in the runner queue and were not
-checked. The five committed binaries under `workspace/bin/` are older than the
-source and must be rebuilt from a green CI run, with `scripts/notices.py` rerun.
+State at `0c1a034`: `cargo test --offline --locked` in `workspace/experiments/terminal-stack/`
+gives 840 passed, 52 ignored (the ignored tests need a display, a PTY outside the
+macOS sandbox, or real plants; run display tests only on a private Xvfb with
+`WAYLAND_DISPLAY` unset). The seed gate fails only on the untracked `SPEC-0006`
+draft, which is not this work's; the seed gate also gained `--changed` and
+`--shard` modes and three macOS fixes (`4feecbb`, `6a6c511`, `3cc72e7`). The
+five committed binaries under `workspace/bin/` come from CI run 47992979028
+(head `17b60bd`, all six jobs green, checksums verified, notices regenerated) and
+are stale against the head: they lack minimize and the dock, pane moving, pane
+renaming, the High contrast theme with free colours, plain project file paths,
+the Windows no-console fix and everything after. CI for the later heads was
+still in the runner queue (macOS is slow). Rebuild them from one green run of
+the final head, rerun `scripts/notices.py` and `scripts/test_notices.py`, commit,
+and say which run they came from.
 
-What changed this session, in order: the owner supplied a visual reference
-(`workspace/design/visual-reference-v2/`) and the UI was rebuilt to it in
-phases (extraction, interface theme tokens and icons, separate terminal palette,
-top bar and status bar, pane headers, left sidebar as the inspector with a rail,
-document inspector bound to its source console, Projects launcher, Settings,
-final chrome without the old toolbar and footer). After that, field testing on
-the owner's real desktop and on a Raspberry Pi 4 produced fixes for: references
-in full-screen programs (marking, plain click opens and still reaches the
-program, Shift+click opens alone, whole record paths, large specs, file names),
-two top-bar buttons (New console in the selected project, New terminal in the
-home folder with no project), a native folder chooser, a startup crash when the
-compositor reports no screen, a mismatch between a new console's opening
-size and its settled size, and the sidebar repaint bug (blank-space and repeat
-clicks wiped the panel) with the redundant section rows removed.
+What exists now, by area (details are in the dated entries and in
+`workspace/DEVELOPMENT.md`):
 
-Owner rules stated this session, in the owner's words where quoted: follow the
-visual reference and adapt the UI to it, but keep the mechanisms that work and
-reattach them instead of rewriting; where the new UI exists, delete the old UI,
-do not adapt it; never add or remove interface scaling (the app follows what the
-OS gives it); theming means changing the main palette colours only, with the
-interface theme and the terminal palette as two separate settings and no theme
-files; the sidebar page changes only when Back is clicked and stays through a
-collapse; clicking a reference in terminal output must open it ("it's the whole
-point"); accessibility is the last job and starts only on the owner's explicit
-go; read-only access to the owner's real plants for testing, with an explicit
-read-only instruction in every prompt typed into an agent program; the owner's
-real desktop is theirs, so no test window may be opened on it unless they ask.
+- Interface: the owner's visual reference (`workspace/design/visual-reference-v2/`)
+  is implemented across the top bar, status bar, pane cards and headers, sidebar
+  (nav, drill pages with file-name-only rows, rail, drag-resizable edge, persisted
+  page), document inspector (Rendered, Source, Outline, Tables, find, resume,
+  per-project document tracking), Projects launcher, launch card, Settings, popup
+  menus, tooltips and confirmation cards. Six Opus reviews found nothing major
+  after four fix passes; the owner confirmed the interface "is behaving as
+  expected" on 2026-12-08.
+- Themes: Dark, Light and High contrast (absolute black, white text, cyan
+  selection) cycle from the sun button and are chosen in Settings. Any colour of
+  the interface (surface, text, accent, link) and of the terminal palette
+  (background, foreground, cursor, selection, link, 16 ANSI) can be set freely:
+  contrast is advisory only and never refuses; `CYPRESS_WORKSPACE_RESET_COLORS=1`
+  clears saved colours at start. The terminal palette is separate; "Cypress
+  default" is the reference palette. The terminal paints true black correctly
+  (FLTK colour 0 is the foreground, so black goes through `theme::color`).
+- Terminals and panes: plain terminals (home folder, no project, no number in the
+  title, no reference detection at all), project consoles (numbered), Split that
+  follows the console kind, rename by clicking the title (`01  text project`;
+  persisted as `layout.titles`), minimize to the status bar dock (Ctrl+Shift+D;
+  `layout.minimized`), move panes by header drag with drop zones, by the layout
+  menu's Move entries, and by the Arrange bar (F6). The bars keep the last project
+  when a plain terminal is selected; the right bar never hides on a terminal click
+  by default; selecting a console of another project switches the inspector to
+  that project's own last document (or blank).
+- References in terminals: ADR/SPEC references, owner-record paths and now plain
+  project file paths (existing regular files inside the project, `file:line`,
+  wrapped across rows) open in the inspector; plain click opens and still reaches
+  the program, Shift+click opens alone.
+- Performance: the Pi 4 passes added the row-buffer painter, row signatures and
+  partial repaint, scroll blitting, the repaint throttle, the `--bench` suite with
+  committed budgets, and dropped the glyph tile cache after measuring. There is
+  no GPU path: drawing is CPU Cairo/Pango. A deep CPU-and-wakeup pass on the Pi is
+  running (Opus, fluidity must not regress).
+- Platforms: Windows is a GUI-subsystem exe with no console window (command-line
+  modes attach to the parent console); Linux binaries bundle the three X11 client
+  libraries beside them for minimal Wayland desktops; macOS tests that build
+  widgets are ignored on worker threads (Cocoa forbids it).
+- Library corpus: the research for this work lives in `library-corpus/`
+  (`language/rust`, `crates/*`, `platform/*`); `tools/corpus-match.py` now reads
+  `Cargo.toml` and `Cargo.lock`.
+
+Owner rules and decisions (in the owner's words where quoted), consolidated:
+
+- Follow the visual reference and adapt the UI to it, but keep the mechanisms
+  that work and reattach them ("what can be edited instead of rewritten should
+  be"); where the new UI exists, delete the old UI. Never add or remove interface
+  scaling: the app follows what the OS gives it.
+- Theming means changing main palette colours, with the interface theme and the
+  terminal palette as separate settings and no theme files; the owner asked for
+  no limits on the colours that can be chosen. High contrast is a colour theme
+  only: it does not copy another product's look.
+- The sidebar page changes only when Back is clicked and stays through a
+  collapse; the bars keep their last project until another project is opened;
+  the right bar must not appear or disappear on its own, because it resizes the
+  terminals ("sudden terminal resizing"). Clicking a reference in terminal output
+  must open it ("it's the whole point"). Plain terminals show no number and run
+  no plant file detection.
+- Accessibility is the last job and starts only on the owner's explicit go; keep
+  what exists compiling and passing.
+- Real plants of the owner are tested read-only, with an explicit read-only
+  instruction in every prompt typed into an agent program; they are private and
+  are not named here.
+- Never open a window on the owner's desktop on the assistant's own initiative
+  ("don't open a window"); private virtual displays are fine; offer screenshots
+  or artifacts instead.
+- Use Sonnet agents by default; Opus only when the owner asks or the problem is
+  really hard. Pushing and subagents are authorized. No AI attribution lines in
+  commits (identity `l.lopresto.87@gmail.com`).
+- Reference corpora are brought in whole; relevance is an instruction to the
+  reading agent, never a filter on what lands on disk (a seed-level rule that is
+  not yet written into a seed node: see the pending list).
+
+Working agreements for agents (also in `workspace/DEVELOPMENT.md`): fresh agents
+for narrow tasks (a fork inherits the whole conversation and one ran out of
+room); one writer per file, each brief lists the files the agent owns and must
+not touch, and says other agents are editing the tree; test windows only on the
+agent's own Xvfb with `WAYLAND_DISPLAY` unset and verified empty; kill your own
+processes by PID, never `pkill -f` a pattern; spawning an agent with worktree
+isolation needs the shell inside a git repository; builds go in each worktree's
+`.build` (the 32 GB `/tmp` tmpfs filled with per-agent caches) and are deleted
+afterwards; invented names only in tests, fixtures and docs, never names from
+the owner's real plants; the Raspberry Pi is used only under `/tmp/cw`, without
+sudo, and its own compositor is left alone (address and keys are private and
+kept out of this repository); the app refuses a preferences folder that is not
+mode 0700 and `CYPRESS_WORKSPACE_CONFIG_DIR` overrides it.
 
 Pending, in order:
-TODO (owner, 2026-12-08): do the same performance work on macOS and Windows as on
-   the Raspberry Pi 4: lowest CPU and wakeups, same fluidity. What exists: the
-   row-buffer painter, row signatures, scroll blit and the throttle are Linux-only
-   today (off elsewhere, and off when the display scale is not 1.0; the fallback is
-   draw_image and full repaints); the `--bench` CPU/RSS/temperature numbers come from
-   /proc and are zeros on other platforms. Needed: per-platform process metrics for
-   the bench (macOS task_info/proc_pid_rusage, Windows GetProcessTimes/GetThreadTimes
-   and wakeups via thread context switch counters), a wakeup inventory per platform
-   (FSEvents/ReadDirectoryChangesW watchers, ConPTY reader threads, FLTK timers),
-   measurements on a real Mac (arm64) and a real Windows machine (CI runners only
-   run unit tests), a painter path for Cocoa/GDI backends or a measured reason to
-   keep draw_image, scaled-display (Retina) behaviour without adding scaling logic,
-   and budgets per platform.
-Binaries: all five committed binaries (linux x86_64/aarch64, macos arm64/x86_64,
-   windows x86_64) were refreshed from CI run 47992979028 (all six jobs green, head
-   17b60bd) and their notices regenerated. The Linux directories now carry lib/
-   (libXinerama, libXcursor, libXfixes with their copyright files and
-   PACKAGES.txt); the launcher uses them only when the host lacks them. They are
-   stale again after any later source change. The macOS arm64 binary is the one
-   inside the verified package of that run.
-Status at 2026-12-07 (late): the six Opus conformance reviews, two UI fix passes
-   (about 60% then more of the findings), the library research (library-corpus
-   language/rust, crates/*, platform/*) and the Pi 4 performance pass (partial
-   repaint by row signatures, Cairo row blits, throttle; Pi numbers in
-   DEVELOPMENT.md) are done and pushed. Still open from the reviews: inspector
-   body leading, Tables as a tab icon, doc title/ID styling, missing-reference
-   state, search-result rows and the outlined Search-in dropdown, Resume Reader
-   move, sidebar list buttons cut at the right edge, wrapped names still ending
-   in an ellipsis, list page size from height (needs a page-size parameter),
-   launcher height, harness chip and pinned mark. Pi: blit scroll, glyph tile
-   cache, Wayland pixel-identity check, budgets for 2/6/16 panes.
-000. Owner instruction: one Sonnet agent fixes the findings of the six conformance
-   reviewers (single writer for the UI files, running beside the Pi performance
-   Opus agent, which owns the painter and render files).
-00. Owner instruction, after the six conformance reviewers report: two Sonnet
-   agents acting as the grow scout build library-corpus pages (Rust, the
-   libraries this app uses, X11, Wayland and related expertise); then one Opus
-   agent fixes the Raspberry Pi 4 performance issues using that research. The
-   open performance items are in the a378ee7 report: partial repaint by
-   damage, the colour-TUI frame rate, the X11 `mixed` regression.
-0. Last gate, owner request: an Opus-wide design-conformance pass, started only
-   after every running agent has reported. Several Opus reviewers, partitioned by
-   surface (top and status bar; pane headers and terminal frame; sidebar nav,
-   drill pages and rail; document inspector; Projects launcher; Settings;
-   overlays, menus, tooltips, dialogs, registration form, folder chooser), check
-   each surface against the five mockups and the README visual direction, in
-   light and dark, at widths 730 to 3440: icons, type, spacing, hover, pressed,
-   disabled, focus, empty, error and loading states, hardcoded colours against
-   tokens, stock FLTK leftovers. Output is a per-surface conformance table with
-   screenshots; then fresh fix agents, one writer per file.
-   Also owner-requested for the sidebar: list rows show the file name only, with
-   the full path as tooltip.
-1. Two agents were still running at handoff: the native-Wayland click
-   investigation on the Pi (the owner reported that clicking references opened
-   fewer documents after the plain-click change; the suspicion is a call such as
-   `event_is_click` that behaves differently on Wayland) and the Pi performance
-   work with a reusable stress suite (a hidden `--bench` mode, scenarios for 1, 2,
-   4, 6, 8 and 16 panes, per-second CPU and memory sampling, committed budgets).
-   If their reports are missing, redo them from this description.
-2. The owner's retest of the newest window (clicks, paths, sidebar, buttons).
-3. Linux drop-in gap: on a minimal Wayland desktop the aarch64 binary does not
-   start because `libXinerama`, `libXcursor` and `libXfixes` are loaded at start.
-   Ship those three small libraries beside the binary and let the launcher find
-   them, then update the notices.
-4. A path that soft-wraps across two terminal rows is not marked (rows are
-   scanned one at a time); joining wrapped rows is a larger recogniser change.
-5. Rebuild the committed binaries from a green CI run; rerun the Opus
-   capability audit on the final head; run `bash tests/run.sh`; then the seed
-   release pass (`docs/skills/seed-release.md`), which needs the gitignored
-   forbid list this checkout lacks and the owner's go before any tag.
-6. Leftover visual differences from the mockups: the document viewer scrollbar
-   and caption, flat panes instead of cards, the old registration form still
-   behind Browse and Open project directory, the stock Search-in dropdown.
-7. Accessibility, gated: restore the macOS nodes for the theme and text-size
-   controls that were dropped when their footer buttons were hidden, and add
-   nodes for Settings, the sidebar pages, the launcher and the registration
-   form's Browse slot; none of it has been tried with a screen reader.
-8. Not started: a Python gate speed-up (a `--changed` mode and sharding). A Rust
-   rewrite of the seed gates was measured and not recommended: the seed-only
-   tools cost well under a second and the time is in shared tools and tests.
 
-Practical lessons for whoever resumes: narrow tasks go to fresh agents, because
-a fork inherits the whole conversation and one ran out of room; give each agent
-its own private display and tell it to `unset WAYLAND_DISPLAY` and verify the
-brackets print empty before every display run (an agent that did not opened a
-test window on the owner's desktop); agents must kill their own processes by
-PID and never `pkill -f` a pattern (one did and ended the owner's window);
-spawning an agent in a worktree needs the shell to be inside a git repository;
-`/tmp` is a 32 GB in-memory filesystem that filled with per-agent build caches,
-so builds go inside each worktree's `.build`; the app refuses a preferences
-folder that is not private (mode 0700); commits carry no AI attribution lines.
+1. The deep CPU-and-wakeup pass on the Raspberry Pi 4 (running). It must keep the
+   interface exactly as fluid (echo latency, drag and resize rates, blink); its
+   inventory and budgets go into `DEVELOPMENT.md`.
+2. After it lands: confirm CI is green on the final head, rebuild the five
+   committed binaries from that run (Linux directories with `lib/`), rerun the
+   notices, push, then publish a final screenshot gallery for the owner.
+3. The same performance work on macOS and Windows (owner todo): the painter,
+   row signatures, scroll blit and throttle are Linux-only today (the fallback is
+   `draw_image` and full repaints), the `--bench` process metrics read `/proc`,
+   and the wakeup inventory, a Cocoa/GDI painter decision, Retina behaviour
+   without scaling logic and per-platform budgets need a real Mac and a real
+   Windows machine.
+4. The owner confirms on real hardware what could not be checked here: no console
+   window when double-clicking the Windows exe and `.cmd`; the drag, minimize and
+   rename interactions on native Wayland, macOS and Windows; real Claude Code,
+   OpenCode and Codex clicking plain file paths; the codex resize overflow (one
+   real size mismatch was fixed, the report could not be reproduced).
+5. Small leftovers: the old stop-confirmation strip, the confirmation card's
+   shadow on dark, garbage pixels once seen above the stopped-console removal
+   dialog under High contrast, menu text font, Tables in the Rendered view for
+   very wide tables (flat fallback), the code block surface in High contrast.
+6. Owner go needed: the accessibility phase; merging `gui_beta` into `main` (it
+   is 160+ commits ahead and contains `main`); the seed release pass
+   (`docs/skills/seed-release.md`; manifest 9.2.1, proposed 9.3.0; needs the
+   gitignored forbid list this checkout lacks, and the owner's go before any tag
+   or push of a tag); rewriting history to remove two real file names that
+   landed in the public repository in commits `f6518a0` and `b607ed6`.
+7. Seed work: write the corpus-imported-whole rule into the ingest path
+   (`skills/research-and-ingest` or `protocols/ingest-library.md`; it is a doctrine
+   change, so it goes through the release pass); make the graft-tools gate cases
+   self-contained so the gate can shard them (the slowest shard is about 66 s); the
+   remaining seed-lint finding is the untracked `SPEC-0006` draft.
 
 ### Known gaps and open items
 
