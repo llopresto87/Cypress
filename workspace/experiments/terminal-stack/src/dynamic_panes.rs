@@ -3081,7 +3081,11 @@ fn bench_step(
                         .borrow_mut()
                         .term
                         .scroll_display(alacritty_terminal::grid::Scroll::Delta(lines));
-                    pane.frame.redraw();
+                    request_grid_repaint(
+                        &mut pane.frame,
+                        &mut session.borrow_mut(),
+                        pane.attention.get(),
+                    );
                 }
             }
         }
@@ -8131,9 +8135,14 @@ pub(crate) fn run(
                         .get_mut(&id)
                         .and_then(|pane| pane.session.clone().map(|session| (pane, session)))
                     {
-                        if session.borrow_mut().scrollback(delta) {
+                        let scrolled = session.borrow_mut().scrollback(delta);
+                        if scrolled {
                             pane.pointer.borrow_mut().leave();
-                            pane.frame.redraw();
+                            request_grid_repaint(
+                                &mut pane.frame,
+                                &mut session.borrow_mut(),
+                                pane.attention.get(),
+                            );
                         }
                     }
                 }
