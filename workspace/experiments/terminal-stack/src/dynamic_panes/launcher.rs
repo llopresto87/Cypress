@@ -1808,6 +1808,10 @@ impl Launcher {
         self.canvas.redraw();
     }
 
+    pub(super) fn repaint_over(&mut self, damaged: &[(i32, i32, i32, i32)]) {
+        self.overlay.repaint_over(damaged)
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.overlay.is_open()
     }

@@ -9734,6 +9734,21 @@ pub(crate) fn run(
                 terminal_review.as_ref(),
             );
         }
+        {
+            // A terminal repainted under an open panel must not stay painted
+            // over it (see `Overlay::repaint_over`).
+            let damaged: Vec<(i32, i32, i32, i32)> = panes
+                .values()
+                .filter(|pane| pane.session.is_some() && pane.frame.visible_r() && pane.frame.damage())
+                .map(|pane| (pane.frame.x(), pane.frame.y(), pane.frame.w(), pane.frame.h()))
+                .collect();
+            if !damaged.is_empty() {
+                if let Some(panel) = &mut launcher { panel.repaint_over(&damaged); }
+                if let Some(panel) = &mut settings_panel { panel.repaint_over(&damaged); }
+                if let Some(panel) = &mut bookmarks_panel { panel.repaint_over(&damaged); }
+                if let Some(form) = &mut registration { form.repaint_over(&damaged); }
+            }
+        }
         let now = Instant::now();
         let key_window = crate::native_window_is_key(&window);
         sync_wakeup.schedule(

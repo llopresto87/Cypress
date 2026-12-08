@@ -159,6 +159,24 @@ impl Overlay {
         self.root.redraw();
     }
 
+    /// A widget below the panel is being repainted in `damaged` (window
+    /// coordinates). FLTK redraws only damaged widgets, so a terminal repainted
+    /// under an open panel would be left painted over it (bands of terminal
+    /// text and background across the card); the whole panel is redrawn after
+    /// it, in the same flush.
+    pub(super) fn repaint_over(&mut self, damaged: &[(i32, i32, i32, i32)]) {
+        if !self.open.get() {
+            return;
+        }
+        let b = self.panel_bounds.get();
+        let hit = damaged
+            .iter()
+            .any(|&(x, y, w, h)| x < b.x + b.w + 6 && x + w > b.x - 6 && y < b.y + b.h + 8 && y + h > b.y - 6);
+        if hit {
+            self.panel.redraw();
+        }
+    }
+
     /// Hide the panel. The caller returns the keyboard to the console that had
     /// it once its own gates allow.
     pub(super) fn hide(&mut self) {

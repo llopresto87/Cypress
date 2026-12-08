@@ -786,6 +786,12 @@ impl Form {
         (area, card)
     }
 
+    pub(super) fn repaint_over(&mut self, damaged: &[(i32, i32, i32, i32)]) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.repaint_over(damaged);
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.overlay.as_ref().is_some_and(Overlay::is_open)
     }
