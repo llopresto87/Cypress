@@ -39,6 +39,11 @@ if [ "$publish" = true ]; then
     dest="$workspace_dir/bin/linux-$arch"
     mkdir -p "$dest"
     cp "$binary" "$dest/cypress-workspace"
-    (cd "$dest" && sha256sum cypress-workspace > cypress-workspace.sha256)
+    # FLTK links libXinerama, libXcursor and libXfixes at start even on native
+    # Wayland, and a minimal Wayland desktop has none of them: ship the three
+    # beside the binary (see bundle-x11-libs.sh); the launcher uses them only
+    # when the host cannot resolve them.
+    triplet=$(uname -m)-linux-gnu; dpkgarch=amd64; [ "$arch" = aarch64 ] && dpkgarch=arm64
+    "$workspace_dir/scripts/bundle-x11-libs.sh" "$dest" "$image" "$platform" "$triplet" "$dpkgarch"
     echo "Published: $dest"
 fi

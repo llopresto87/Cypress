@@ -26,5 +26,5 @@ esac
 dest="$workspace_dir/bin/linux-aarch64"
 mkdir -p "$dest"
 cp "$binary" "$dest/cypress-workspace"
-(cd "$dest" && sha256sum cypress-workspace > cypress-workspace.sha256)
+"$workspace_dir/scripts/bundle-x11-libs.sh" "$dest" cypress-cross-aarch64 linux/amd64 aarch64-linux-gnu arm64
 echo "Published: $dest (needs at most $newest)"

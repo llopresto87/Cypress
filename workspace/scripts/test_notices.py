@@ -89,6 +89,24 @@ class CommittedNoticesTests(unittest.TestCase):
                 with self.subTest(directory=directory, file=name):
                     self.assertTrue((notices.TEXTS / name).is_file())
 
+    def test_bundled_x11_libraries_are_hashed_and_noticed(self):
+        for directory, (_triple, _label, kind) in notices.TARGETS.items():
+            lib = BIN / directory / "lib"
+            if kind != "linux" or not lib.is_dir():
+                continue
+            with self.subTest(directory=directory):
+                hashed = (BIN / directory / "cypress-workspace.sha256").read_text()
+                text = (BIN / directory / "NOTICES.md").read_text()
+                sonames = sorted(p.name for p in lib.glob("*.so.*"))
+                self.assertEqual(sonames, ["libXcursor.so.1", "libXfixes.so.3", "libXinerama.so.1"])
+                for soname in sonames:
+                    self.assertIn(f"lib/{soname}", hashed)
+                    self.assertIn(f"| `{soname}` |", text)
+                self.assertIn("## Redistributed shared libraries", text)
+
+    def test_shipped_library_parser_reads_package_rows(self):
+        self.assertEqual(notices.shipped_libraries("no-such-target"), [])
+
     def test_docs_point_at_the_notices(self):
         readme = (notices.WORKSPACE / "README.md").read_text()
         development = (notices.WORKSPACE / "DEVELOPMENT.md").read_text()

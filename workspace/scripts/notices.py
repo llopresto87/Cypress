@@ -313,6 +313,19 @@ def bundled_components(meta, kind):
 
 # ----------------------------------------------------------------- rendering --
 
+def shipped_libraries(directory):
+    """(soname, package, version, copyright text) for each library under bin/<dir>/lib."""
+    lib = WORKSPACE / "bin" / directory / "lib"
+    listing = lib / "PACKAGES.txt"
+    if not listing.is_file():
+        return []
+    rows = []
+    for line in listing.read_text().splitlines():
+        so, pkg, version = line.split(None, 2)
+        rows.append((so, pkg, version, read_text(lib / f"copyright.{pkg}")))
+    return sorted(rows)
+
+
 class Texts:
     """Deduplicated license texts, numbered in first-use order of a sorted walk."""
 
@@ -369,6 +382,9 @@ def generate(directory):
         bundled_rows.append((name, origin, license_id, ids))
     binary = WORKSPACE / "bin" / directory / binary_name(kind)
     libs = dynamic_libraries(kind, binary)
+    shipped = shipped_libraries(directory) if kind == "linux" else []
+    shipped_rows = [(so, pkg, version, texts.add(copyright_text, f"{pkg} {version}"))
+                    for so, pkg, version, copyright_text in shipped]
 
     out = []
     w = out.append
@@ -398,9 +414,26 @@ def generate(directory):
       "(exception 3 in the FLTK COPYING text below); anyone redistributing a modified FLTK "
       "must publish the changes. The FLTK sources used are those packaged in the locked "
       "`fltk-sys` crate, patched by its `cfltk/fltk.patch`.\n")
+    if shipped_rows:
+        w("## Redistributed shared libraries\n")
+        w("Debian 12 builds of the three X11 client libraries FLTK links at start, copied "
+          "unmodified from the build image into `lib/` beside the binary so that a minimal "
+          "Wayland desktop without them can still start it. The launcher uses them only when "
+          "the host cannot resolve a library. All three are covered by the SHA-256 file. "
+          "Each is under the MIT-style licenses in the Debian copyright file shown.\n")
+        w("| Library | Debian package | Version | Texts |")
+        w("| --- | --- | --- | --- |")
+        for so, pkg, version, number in shipped_rows:
+            w(f"| `{so}` | {pkg} | {version} | T{number} |")
+        w("")
     w("## Dynamically linked libraries (not redistributed)\n")
-    w("Read from the committed binary. These are provided by the operating system or "
-      "the user's desktop packages and are **not** included in this repository.\n")
+    if shipped_rows:
+        w("Read from the committed binary. Apart from the three listed in the previous section, "
+          "these are provided by the operating system or the user's desktop packages and are "
+          "**not** included in this repository.\n")
+    else:
+        w("Read from the committed binary. These are provided by the operating system or "
+          "the user's desktop packages and are **not** included in this repository.\n")
     for lib in libs:
         w(f"- `{lib}`")
     w("")

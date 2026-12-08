@@ -51,6 +51,25 @@ and runs the one for the host. How each is made:
   records the SHA-256. `workspace-native.yml` runs it on native x86_64 and arm64
   runners and runs the tests there; `scripts/linux-cross-aarch64.sh` is a local
   fallback that cross-builds the arm64 binary and cannot run it.
+- Linux X11 libraries: both binaries list `libXinerama.so.1`, `libXcursor.so.1`
+  and `libXfixes.so.3` as `NEEDED` (read with `readelf -d`; FLTK links them
+  even when it runs on native Wayland), and a minimal Wayland desktop such as a
+  bare labwc install does not have them, so the loader refused to start the
+  binary. Every other `NEEDED` library (cairo, pango, wayland-client/cursor,
+  xkbcommon, dbus, libX11, fontconfig, libc) comes with such a desktop. There is
+  no dlopen for these three, so the publish step (`scripts/bundle-x11-libs.sh`)
+  copies the Debian 12 builds from the build image into
+  `bin/linux-<cpu>/lib/` with their Debian copyright files and `PACKAGES.txt`,
+  and `bin/linux-<cpu>/cypress-workspace.sha256` lists the binary and the three
+  libraries, so the launcher's `sha256sum -c` covers all four. The launcher puts
+  `lib/` first on `LD_LIBRARY_PATH` only when `ldd` reports an unresolved
+  library, so a host that has them keeps its own. `notices.py` records them
+  under "Redistributed shared libraries".
+  `scripts/test-minimal-wayland.sh` (also a step of the Linux CI job, run on the
+  fresh build) starts the launcher in a Debian 12 container with the desktop
+  libraries but no libXinerama, libXcursor or libXfixes, and first checks that
+  the bare binary fails there. The committed binaries gain `lib/` at the next
+  refresh from a green run; until then they still need those three installed.
 - macOS Apple Silicon: the pinned package flow through `scripts/ci-native.sh`.
   macOS Intel: a native build on an Intel runner with the runner's CMake and Rust
   1.100.1, so its toolchain is not attested.

@@ -26,4 +26,15 @@ if [ -n "$check" ]; then
         exit 1
     }
 fi
+# The Linux binary links libXinerama, libXcursor and libXfixes even on native
+# Wayland, which a minimal Wayland desktop lacks. The copies in lib/ are used
+# only when the host cannot resolve some library (LD_LIBRARY_PATH outranks the
+# system paths, so a host that has them keeps its own); without ldd they are
+# offered unconditionally.
+if [ "$os" = linux ] && [ -d "$bin/lib" ]; then
+    if ! command -v ldd >/dev/null 2>&1 || ldd "$bin/cypress-workspace" 2>/dev/null | grep -q 'not found'; then
+        LD_LIBRARY_PATH="$bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LD_LIBRARY_PATH
+    fi
+fi
 exec "$bin/cypress-workspace" "$@"
