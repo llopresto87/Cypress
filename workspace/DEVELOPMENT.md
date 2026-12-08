@@ -653,10 +653,79 @@ a core; a flood still fills one core by design, with more of it spent parsing.
 Under X11 (a private Xvfb on the development host) the row painter's page-fault
 storm came from cairo-xlib creating a shared-memory segment per uploaded row;
 painting a run of rows per call ended it (mixed: 4200 to a few faults a
-second, alt-redraw: about 59000 to a few dozen). The `pi4-1080p` budget rows
-for 1, 4 and 8 panes of these seven scenarios were regenerated from the "after"
-medians; the other rows predate the benchmark timer fix and are looser than
-they need be until they are measured again.
+second, alt-redraw: about 59000 to a few dozen).
+
+Moving painted rows, measured on the same Pi, output and window as above
+(median of 3 runs of 10 s; before is the build with row repaint and the
+repaint throttle, after the build that moves the rows that a scroll leaves on
+the surface and repaints only the new ones):
+
+| scenario@panes | paint/s | draw p50 ms | draw p95 ms | CPU % | RSS peak MB | parsed KB/s | latency p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mixed@1 | 14.9 → 14.8 | 0.58 → 0.57 | 9.39 → 5.2 | 8.6 → 5.9 | 44.89 → 44.95 | 36 → 36 | 15.84 → 12.06 |
+| mixed@4 | 47.6 → 47.29 | 0.27 → 0.27 | 3.54 → 2.86 | 20.6 → 16.8 | 47.22 → 47.32 | 145 → 145 | 15.24 → 13.59 |
+| mixed@8 | 89.98 → 89.8 | 0.18 → 0.2 | 1.34 → 1.91 | 30.1 → 28.1 | 47.8 → 47.88 | 289 → 289 | 18.27 → 13.02 |
+| stream@1 | 48.68 → 60.59 | 6.7 → 3.9 | 7.02 → 6.13 | 87.07 → 48.5 | 48.84 → 48.96 | 38 → 38 | 31.65 → 19.28 |
+| stream@4 | 139.59 → 222.87 | 2.7 → 2.11 | 4.33 → 3.83 | 101.49 → 83.8 | 47.47 → 47.4 | 153 → 153 | 20.95 → 24.26 |
+| stream@8 | 181.55 → 178.26 | 1.44 → 1.43 | 2.82 → 2.7 | 102.67 → 102.76 | 46.88 → 46.87 | 306 → 306 | 43.59 → 44.64 |
+| alt-redraw@1 | 29.6 → 30 | 21.92 → 21.5 | 23.33 → 21.68 | 83.6 → 84.29 | 46.39 → 46.31 | 957 → 957 | 54.69 → 30.63 |
+| alt-redraw@4 | 125.18 → 125.08 | 5.19 → 5.14 | 7.09 → 7.03 | 95.37 → 94.91 | 47.05 → 47.07 | 840 → 840 | 23.24 → 19.08 |
+| alt-redraw@8 | 243.49 → 243.05 | 2.24 → 2.26 | 3.92 → 3.95 | 93.98 → 93.2 | 45.1 → 45.18 | 898 → 898 | 19.84 → 15.37 |
+| flood-sgr@1 | 34 → 34.08 | 12.79 → 13.06 | 14.74 → 13.49 | 104.59 → 104.53 | 48.82 → 48.97 | 4847 → 4757 | 54.2 → 54.81 |
+| flood-sgr@4 | 86.38 → 86.39 | 3.74 → 3.69 | 3.89 → 3.85 | 107.67 → 107.88 | 49.68 → 49.68 | 5615 → 5653 | 138.89 → 125.48 |
+| flood-sgr@8 | 102.14 → 100.28 | 1.6 → 1.67 | 2.92 → 2.23 | 104.74 → 104.17 | 47.69 → 47.66 | 6662 → 6549 | 241.49 → 233.15 |
+| flood-ascii@1 | 44 → 24.1 | 8.16 → 8.22 | 8.6 → 8.64 | 105.45 → 109.78 | 48.86 → 49 | 4489 → 9991 | 51.33 → 42.26 |
+| flood-ascii@4 | 85.68 → 85.89 | 2.6 → 2.61 | 2.82 → 2.82 | 109.97 → 110.36 | 49.43 → 49.63 | 5596 → 5619 | 141.05 → 127.68 |
+| flood-ascii@8 | 92.45 → 92.91 | 1.48 → 1.47 | 1.78 → 1.58 | 105.44 → 105.22 | 47.92 → 47.87 | 6293 → 6284 | 249.88 → 236.49 |
+| scroll@1 | 48.97 → 48.73 | 8.32 → 8.14 | 8.81 → 8.6 | 104.46 → 104.36 | 48.82 → 49 | 3162 → 3168 | 0 → 0 |
+| scroll@4 | 149.93 → 150.05 | 2.59 → 2.6 | 2.8 → 2.81 | 104.77 → 104.74 | 49.59 → 49.66 | 2460 → 2437 | 0 → 0 |
+| scroll@8 | 223.53 → 219.53 | 1.41 → 1.43 | 1.54 → 1.53 | 102.99 → 103.19 | 47.82 → 47.78 | 1752 → 1852 | 0 → 0 |
+| links@1 | 43.38 → 25.27 | 8.29 → 8.42 | 8.86 → 8.68 | 105.6 → 108.98 | 49.29 → 49.24 | 4530 → 9632 | 51.57 → 61.97 |
+| links@4 | 82.57 → 83.91 | 2.41 → 2.41 | 2.54 → 2.51 | 111.06 → 111.21 | 49.88 → 50.05 | 5435 → 5488 | 144.13 → 140.31 |
+| links@8 | 92.39 → 92.79 | 1.56 → 1.55 | 1.69 → 1.65 | 105.49 → 105.88 | 48.2 → 48.14 | 6212 → 6265 | 214.36 → 192.07 |
+| resize@1 | 41.99 → 38.67 | 6.77 → 6.68 | 13.66 → 13.45 | 104.39 → 105.13 | 60.51 → 60.4 | 4522 → 5634 | 0 → 0 |
+| resize@4 | 97.45 → 97.83 | 1.56 → 1.53 | 3.85 → 3.84 | 104.86 → 104.88 | 80.7 → 81.82 | 5344 → 5409 | 0 → 0 |
+| resize@8 | 128.07 → 127.94 | 0.8 → 0.79 | 1.74 → 1.7 | 104.87 → 104.92 | 81.07 → 79.93 | 6091 → 6085 | 0 → 0 |
+
+What moved: `stream` (a few lines of scroll per paint) at one pane went from 87
+to 49 % of a core, from a draw of 6.7 to 3.9 ms and from 49 to 61 paints a
+second; at four panes from 101 to 84 % and from 140 to 223 paints a second; at
+eight panes the pane is saturated either way. `mixed` at one pane: draw p95 9.4
+to 5.2 ms, CPU 8.6 to 5.9 %. In `flood-ascii` and `links` at one pane the
+paints a second fall by half (44 to 24) while the parsed bytes a second double
+(4.5 to 10 MB/s): every other output request used to repaint a screen that the
+paint before it had already drawn from the newest output (damage `Full` with
+every row signature equal to what is on the surface), and those identical
+repaints are no longer made. What did not move: a flood replaces the whole
+screen between two paints, so there is nothing to move (three probe rows say so
+before any row is hashed), and the draw time of `flood-sgr`, `flood-ascii`
+and `links` is the same. `scroll` sweeps the viewport with the pane's own
+`redraw()`, which does not ask `request_grid_repaint` and so repaints the pane;
+a local build that asks it (not committed, the file is the panes' and not the
+painter's) left the draw time as it was (p50 8.0 against 8.3 ms, the flood
+phase dominates) and moved the parser from 2.5 and 1.8 to 4.1 and 4.2 MB/s at
+four and eight panes. `alt-redraw` is the floor: every cell of every frame
+changes, so no row survives. Skipping the glyph blend altogether in an
+experimental build (never committed) took the frame from 24.1 to 10.6 ms and
+skipping the background fills as well to 6.1 ms, so blending is 13.5 of the 24
+ms; a cache of pre-composed cell tiles (glyph, colours and attributes) could
+at best recover that, and a simulation of one bounded at 6000 tiles (about 3.7
+MB) in the same build hit 7 % of the glyphs in `alt-redraw`, 17 % in
+`flood-sgr` and about 100 % in plain text (`links`). It would help only the
+cases that are already parse-bound, so it was not built.
+
+The pixel check of every run is the in-window `repaint_mismatch_px`, 0 in all
+66 `pi4-1080p` configurations below. The offscreen fixtures pass on both
+backends: on the Pi's native Wayland (a headless `labwc` with the pixman
+renderer, 1920x1080) the 15 row-buffer cases and all 24 row-repaint cases are
+byte for byte identical, with the 14 moved bands copied in memory by `memmove`;
+under a private Xvfb the same 24 cases are identical with the 14 bands moved by
+the Cairo copy of the surface onto itself.
+
+All 66 `pi4-1080p` budget rows (`alt-redraw`, `flood-ascii`, `flood-sgr`,
+`idle`, `links`, `many-panes`, `mixed`, `resize`, `scroll`, `stream` and
+`wide-text`, each at 1, 2, 4, 6, 8 and 16 panes) were regenerated by
+`make_budgets.py` from medians of 3 runs of 10 s of the build above.
 
 ## Native workspace CI
 
