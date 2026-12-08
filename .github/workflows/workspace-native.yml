@@ -248,6 +248,7 @@ jobs:
         run: cargo fetch --locked --manifest-path workspace/experiments/terminal-stack/Cargo.toml
 
       - name: Dry run of the publish script
+        shell: bash  # explicit, so the pipe to tee runs with pipefail and a failing script fails the step
         run: workspace/scripts/ci-publish-binaries.sh --no-commit "$RUNNER_TEMP/artifacts" 2>&1 | tee "$RUNNER_TEMP/dry-run.txt"
 
       - name: Summarize

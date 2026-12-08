@@ -167,7 +167,7 @@ done
 # --- 3. notices: regenerate, then require them current; run their tests.
 python3 -I workspace/scripts/notices.py
 python3 -I workspace/scripts/notices.py --check || die "notices.py --check failed"
-python3 -I workspace/scripts/test_notices.py || die "test_notices.py failed"
+python3 -B workspace/scripts/test_notices.py || die "test_notices.py failed"
 
 # --- 4. smoke test the Linux x86_64 binary through the launcher.
 if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then
