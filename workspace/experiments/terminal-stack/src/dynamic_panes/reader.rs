@@ -127,6 +127,11 @@ pub(super) enum Event {
     Expand,
     /// Copy the open document's plant-relative path.
     CopyPath,
+    /// A missing reference's Refresh: the dispatcher forwards it to the
+    /// inspector's own Refresh.
+    RefreshProject,
+    /// A missing reference's Browse: the dispatcher opens the records.
+    BrowseRecords,
     Choose(isize),
     OpenChoice,
     TextSection(isize),
@@ -523,6 +528,8 @@ impl Reader {
                     doc_header::Hit::Copy => Event::CopyPath,
                     doc_header::Hit::Collapse => Event::Collapse,
                     doc_header::Hit::CloseDocument => Event::Close,
+                    doc_header::Hit::Refresh => Event::RefreshProject,
+                    doc_header::Hit::Browse => Event::BrowseRecords,
                 });
             });
         }
@@ -652,14 +659,54 @@ impl Reader {
             button
         };
         let mut outline_scope = Button::default().with_label("All entries");
-        palette.style_button(&mut outline_scope);
-        status_row.fixed(&outline_scope, 82);
+        theme::outlined::style(&mut outline_scope, theme::outlined::Face::Label);
+        status_row.fixed(&outline_scope, 92);
+        // The same rounded field as the sidebar's filter: the field paints the
+        // chrome (magnifier, clear mark), the input its own text.
+        let mut outline_field = Flex::default().row();
+        outline_field.set_margins(
+            super::inspector::FIELD_LEFT,
+            4,
+            super::inspector::FIELD_RIGHT,
+            4,
+        );
         let mut outline_filter = fltk::input::Input::default();
         palette.style_input(&mut outline_filter);
+        outline_filter.set_frame(FrameType::FlatBox);
+        outline_filter.set_color(theme::Role::Reader.color());
+        outline_filter.set_text_size(12);
         outline_filter.set_maximum_size(outline::FILTER_BYTES as i32);
         outline_filter.set_tooltip("Filter authored headings and table rows");
         outline_filter.set_trigger(fltk::enums::CallbackTrigger::Changed);
-        status_row.fixed(&outline_filter, 100);
+        outline_field.end();
+        status_row.fixed(&outline_field, 130);
+        {
+            let chrome_input = outline_filter.clone();
+            outline_field.draw(move |field| {
+                super::inspector::paint_field(field, &chrome_input, "Filter");
+            });
+            let mut click_input = outline_filter.clone();
+            let clear = send.clone();
+            outline_field.handle(move |field, event| {
+                if event != NativeEvent::Push {
+                    return false;
+                }
+                let at = app::event_x() - field.x();
+                if at >= field.w() - super::inspector::FIELD_RIGHT
+                    && !click_input.value().is_empty()
+                {
+                    click_input.set_value("");
+                    clear(Event::OutlineFilter(String::new()));
+                    field.redraw();
+                    true
+                } else if at < super::inspector::FIELD_LEFT {
+                    let _ = click_input.take_focus();
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         let mut source_position = fltk::input::Input::default();
         palette.style_input(&mut source_position);
         source_position.set_maximum_size(20);
@@ -672,7 +719,7 @@ impl Reader {
         source_position.hide();
         source_go.hide();
         let source_window = Rc::new(Cell::new(None));
-        outline_filter.hide();
+        outline_field.hide();
         outline_scope.hide();
 
         let send_find = send.clone();
@@ -1635,7 +1682,7 @@ impl Reader {
             .display
             .set_selection_color(theme::Role::SelectionBackground.color());
         self.outline_active.set(false);
-        self.outline_filter.hide();
+        self.set_outline_filter_visible(false);
         self.outline_scope.hide();
         self.outline_filter.set_value("");
         self.outline_button.set_label("Outline");
@@ -1689,7 +1736,7 @@ impl Reader {
         #[cfg(feature = "plant-link-check")]
         self.tables_button.hide();
         self.outline = Some(outline::View::new(entries, incomplete));
-        self.outline_filter.show();
+        self.set_outline_filter_visible(true);
         self.outline_scope.show();
         self.outline_active.set(true);
         self.render_outline();
@@ -1808,9 +1855,29 @@ impl Reader {
         self.status.set_label(&status);
         self.status.set_tooltip(&status);
         self.set_text(&body);
+        if matches!(self.tables, TablesPane::Ready(_)) {
+            self.style_table_labels(&body);
+        }
         self.panel.layout();
         if restore_body_focus {
             let _ = self.surface.display.take_focus();
+        }
+    }
+
+    /// A table row reads as field label, value, blank line: the labels take the
+    /// muted bold field style (`N`), so they are not mistaken for values.
+    #[cfg(feature = "plant-link-check")]
+    fn style_table_labels(&mut self, body: &str) {
+        let safe = body.replace('\0', "\u{fffd}");
+        let mut start = 0;
+        for (index, line) in safe.split_inclusive('\n').enumerate() {
+            let end = start + line.trim_end_matches('\n').len();
+            if index % 3 == 0 && end > start {
+                self.surface
+                    .styles
+                    .replace(start as i32, end as i32, &"N".repeat(end - start));
+            }
+            start += line.len();
         }
     }
 
@@ -1859,6 +1926,17 @@ impl Reader {
         usize::try_from((self.surface.display.h() - 4) / line)
             .unwrap_or(0)
             .clamp(outline::PAGE_SIZE.min(4), 60)
+    }
+
+    /// Shows or hides the filter's field, which holds the input.
+    fn set_outline_filter_visible(&mut self, visible: bool) {
+        if let Some(mut field) = self.outline_filter.parent() {
+            if visible {
+                field.show();
+            } else {
+                field.hide();
+            }
+        }
     }
 
     fn render_outline(&mut self) {
@@ -2719,11 +2797,13 @@ impl Reader {
         let compact = self.panel.h() < doc_header::COMPACT_BELOW;
         let header_width = self.doc_header.widget.w();
         let missing = self.reference_missing;
+        let page_closed = matches!(self.state.page, Page::Closed);
         let resized = self.doc_header.set(|state| match fields {
             Some((source, caption, chip, path, closed, title, status_line)) => {
                 state.source = source;
                 state.caption = caption;
                 state.chip = Some(chip);
+                state.hint = false;
                 state.path = path;
                 state.console_closed = closed;
                 state.missing = missing;
@@ -2738,6 +2818,7 @@ impl Reader {
                 state.source.clear();
                 state.caption.clear();
                 state.chip = None;
+                state.hint = page_closed;
                 state.path = None;
                 state.console_closed = false;
                 state.title = None;
@@ -3115,7 +3196,11 @@ impl Reader {
         match event {
             Event::FindReferences => {}
             // Handled before the document-state gates in `handle`.
-            Event::Collapse | Event::Expand | Event::CopyPath => {}
+            Event::Collapse
+            | Event::Expand
+            | Event::CopyPath
+            | Event::RefreshProject
+            | Event::BrowseRecords => {}
             // Resolved at the top of `handle_document`.
             Event::SelectTab(_) => {}
             #[cfg(feature = "plant-link-check")]
@@ -3747,8 +3832,8 @@ impl Reader {
         self.reference_missing = false;
         if self.panel_visible() {
             self.set_heading("No document open".into());
-            self.status
-                .set_label("Click a SPEC or ADR reference in a terminal to read it here.");
+            // The header carries the hint and its icon.
+            self.status.set_label("");
             self.status.set_tooltip("");
             self.source.deactivate();
             self.outline_button.hide();

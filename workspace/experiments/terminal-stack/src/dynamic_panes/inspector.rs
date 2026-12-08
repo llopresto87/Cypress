@@ -71,8 +71,8 @@ const WIDE_AT: i32 = 1100;
 const OVERVIEW_DETAILS_HEIGHT: i32 = 84;
 const SEARCH_SCOPE_HEIGHT: i32 = 26;
 /// Room inside the filter field for the magnifier (left) and the clear mark (right).
-const FIELD_LEFT: i32 = 26;
-const FIELD_RIGHT: i32 = 24;
+pub(super) const FIELD_LEFT: i32 = 26;
+pub(super) const FIELD_RIGHT: i32 = 24;
 const SEARCH_HINT: &str = "Search the project";
 pub(super) const SIDEBAR_WIDTH: i32 = 248;
 pub(super) const NODE_BASE: u64 = 1 << 61;
@@ -1221,9 +1221,8 @@ impl Inspector {
         self.project.hide();
         self.navigation.hide();
         self.panel.set_margins(PANEL_SIDE, 6, PANEL_SIDE, 6);
-        if !self.resume_reader.visible() {
-            self.project_row.hide();
-        }
+        // The sidebar's plant card carries Resume Reader.
+        self.project_row.hide();
         self.panel.layout();
     }
 
@@ -1241,21 +1240,21 @@ impl Inspector {
                 self.resume_reader.hide();
                 self.resume_reader.set_tooltip("");
             }
-            if self.state.embedded {
-                // The project line is hidden; the row exists only for the button.
-                if self.resume_reader.visible() {
-                    self.project_row.show();
-                } else {
-                    self.project_row.hide();
-                }
-                self.panel.layout();
-            }
+            // Embedded, the plant card of the drill page carries the button and
+            // this row stays hidden.
             self.project_row.layout();
         }
     }
 
+    /// The serial of the reader the Resume Reader button would reopen.
+    pub(super) fn resume_serial(&self) -> Option<u64> {
+        self.resume_serial.get()
+    }
+
     pub(super) fn presents_resume(&self, serial: u64) -> bool {
-        self.resume_reader.visible_r()
+        // Embedded, the button's row is hidden and the plant card carries it.
+        (self.resume_reader.visible_r() || self.state.embedded)
+            && self.resume_reader.visible()
             && self.resume_reader.active_r()
             && self.resume_serial.get() == Some(serial)
     }
@@ -4885,7 +4884,7 @@ fn query_hint(mode: QueryMode, status_filter: bool) -> (&'static str, &'static s
 /// Paints the filter field: a rounded box, a magnifier on the left, a clear mark
 /// on the right when there is text, and the hint when it is empty. The input
 /// inside paints its own text area.
-fn paint_field(field: &mut Flex, input: &Input, hint: &str) {
+pub(super) fn paint_field(field: &mut Flex, input: &Input, hint: &str) {
     use fltk::draw;
     let t = theme::tokens::tokens();
     let (x, y, w, h) = (field.x(), field.y(), field.w(), field.h());
@@ -4955,9 +4954,19 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
     for row in rows.iter().filter(|row| is_plain_path(row)) {
         *counts.entry(name_of(row)).or_default() += 1;
     }
+    // Several matches in one file read alike; the later ones carry their number.
+    let mut matches_so_far = std::collections::HashMap::<&std::path::Path, usize>::new();
     rows.iter()
         .map(|row| {
             if !is_plain_path(row) {
+                #[cfg(feature = "plant-link-check")]
+                if row.offset.is_some() {
+                    let nth = matches_so_far.entry(row.path.as_path()).or_default();
+                    *nth += 1;
+                    if *nth > 1 {
+                        return (numbered_match(&record_name(row), *nth), None);
+                    }
+                }
                 return (record_name(row), None);
             }
             let name = name_of(row);
@@ -4969,6 +4978,15 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
             (name, folder)
         })
         .collect()
+}
+
+/// A later match in the same file: `SPEC-0001 · Title` reads `SPEC-0001 #2 · Title`.
+#[cfg(feature = "plant-link-check")]
+fn numbered_match(label: &str, nth: usize) -> String {
+    match label.split_once(" \u{b7} ") {
+        Some((id, rest)) => format!("{id} #{nth} \u{b7} {rest}"),
+        None => format!("{label} #{nth}"),
+    }
 }
 
 /// Keeps the tail of a folder (`…/architecture`), the part that tells folders
@@ -5656,6 +5674,12 @@ mod tests {
         // Nothing fits: never a panic, never an empty row.
         assert!(!fit_row_name("name.md", &within(0)).is_empty());
         assert_eq!(fit_row_name("", &within(0)), "");
+    }
+
+    #[test]
+    fn later_matches_in_one_file_carry_their_number() {
+        assert_eq!(numbered_match("SPEC-0001 \u{b7} Title", 2), "SPEC-0001 #2 \u{b7} Title");
+        assert_eq!(numbered_match("Harvest day checklist", 3), "Harvest day checklist #3");
     }
 
     #[test]

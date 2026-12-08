@@ -39,6 +39,8 @@ const ROW_PITCH: i32 = 34;
 pub(super) struct Layout {
     pub(super) back: Rect,
     pub(super) card: Rect,
+    /// The Resume Reader button under the card, when there is a reader to resume.
+    pub(super) resume: Option<Rect>,
     /// One row per section when the destination groups more than one.
     pub(super) rows: Vec<(Section, Rect)>,
     /// Where the inspector panel starts, below the rows.
@@ -46,11 +48,20 @@ pub(super) struct Layout {
 }
 
 pub(super) fn layout(width: i32, destination: Destination) -> Layout {
+    layout_with(width, destination, false)
+}
+
+pub(super) fn layout_with(width: i32, destination: Destination, resume: bool) -> Layout {
     let back = Rect::new(8, 8, (width - 16).max(0), 34);
     let card = Rect::new(12, 48, (width - 24).max(0), 67);
     let sections = destination.sections();
     let mut rows = Vec::new();
     let mut y = 124;
+    let resume = resume.then(|| {
+        let rect = Rect::new(12, y - 2, (width - 24).max(0), 28);
+        y += 32;
+        rect
+    });
     if sections.len() > 1 {
         for section in sections {
             rows.push((*section, Rect::new(8, y, (width - 16).max(0), ROW_HEIGHT)));
@@ -61,6 +72,7 @@ pub(super) fn layout(width: i32, destination: Destination) -> Layout {
     Layout {
         back,
         card,
+        resume,
         rows,
         content_top: y,
     }
@@ -70,12 +82,16 @@ pub(super) fn layout(width: i32, destination: Destination) -> Layout {
 pub(super) enum Hit {
     Back,
     Section(Section),
+    Resume,
 }
 
 impl Layout {
     pub(super) fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         if self.back.contains(x, y) {
             return Some(Hit::Back);
+        }
+        if self.resume.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::Resume);
         }
         self.rows
             .iter()
@@ -87,6 +103,7 @@ impl Layout {
     fn rect_of(&self, hit: Hit) -> Option<Rect> {
         match hit {
             Hit::Back => Some(self.back),
+            Hit::Resume => self.resume,
             Hit::Section(section) => self
                 .rows
                 .iter()
@@ -101,6 +118,8 @@ impl Layout {
 pub(super) enum Click {
     Back,
     Section(Section),
+    /// Resume Reader, with the serial of the reader to resume.
+    Resume(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +127,8 @@ pub(super) struct State {
     pub(super) destination: Destination,
     pub(super) section: Section,
     pub(super) plant: Option<Plant>,
+    /// The serial of a reader that Resume Reader would reopen.
+    pub(super) resume: Option<u64>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
 }
@@ -118,6 +139,7 @@ impl Default for State {
             destination: Destination::Overview,
             section: Section::Overview,
             plant: None,
+            resume: None,
             hover: None,
             pressed: None,
         }
@@ -171,7 +193,8 @@ impl Drill {
 
     /// Where the inspector panel starts, relative to the top of the page.
     pub(super) fn content_top(&self) -> i32 {
-        layout(self.widget.w(), self.state.borrow().destination).content_top
+        let state = self.state.borrow();
+        layout_with(self.widget.w(), state.destination, state.resume.is_some()).content_top
     }
 }
 
@@ -182,14 +205,13 @@ fn handle_event(
     event: Event,
 ) -> bool {
     let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
-    let hit_now = |widget: &Widget, destination: Destination| {
+    let hit_now = |widget: &Widget, state: &State| {
         let (x, y) = at(widget);
-        layout(widget.w(), destination).hit(x, y)
+        layout_with(widget.w(), state.destination, state.resume.is_some()).hit(x, y)
     };
     match event {
         Event::Enter | Event::Move => {
-            let destination = state.borrow().destination;
-            let next = hit_now(widget, destination);
+            let next = hit_now(widget, &state.borrow());
             let changed = {
                 let mut state = state.borrow_mut();
                 let changed = state.hover != next;
@@ -216,8 +238,7 @@ fn handle_event(
         // Consume every press on the page so it does not fall through to a
         // terminal beneath it, but never take keyboard focus.
         Event::Push => {
-            let destination = state.borrow().destination;
-            let next = hit_now(widget, destination);
+            let next = hit_now(widget, &state.borrow());
             let changed = {
                 let mut state = state.borrow_mut();
                 let changed = state.pressed != next;
@@ -231,15 +252,19 @@ fn handle_event(
             true
         }
         Event::Released => {
-            let destination = state.borrow().destination;
-            let released = hit_now(widget, destination);
+            let released = hit_now(widget, &state.borrow());
             let pressed = state.borrow_mut().pressed.take();
             if pressed.is_some() {
                 widget.redraw();
             }
             if let (Some(pressed), Some(released)) = (pressed, released) {
                 if pressed == released {
+                    let resume = state.borrow().resume;
                     let click = match pressed {
+                        Hit::Resume => match resume {
+                            Some(serial) => Click::Resume(serial),
+                            None => return true,
+                        },
                         Hit::Back => Click::Back,
                         Hit::Section(section) => Click::Section(section),
                     };
@@ -255,7 +280,7 @@ fn handle_event(
 fn paint(widget: &Widget, state: &State) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
-    let layout = layout(w, state.destination);
+    let layout = layout_with(w, state.destination, state.resume.is_some());
     // Paint the header only. The widget is as tall as the column so it can take
     // every press, but the inspector panel sits above its lower part and FLTK
     // never repaints a sibling that overlaps a damaged widget: painting the whole
@@ -290,6 +315,19 @@ fn paint(widget: &Widget, state: &State) {
     );
 
     paint_card(x0, y0, layout.card, &state.plant, false);
+
+    if let Some(rect) = layout.resume {
+        let hot = state.hover == Some(Hit::Resume) || state.pressed == Some(Hit::Resume);
+        let (x, y) = (x0 + rect.x, y0 + rect.y);
+        draw::set_draw_color(colour(if hot { t.pane_header } else { t.sidebar }));
+        draw::draw_rounded_rectf(x, y, rect.w, rect.h, 6);
+        draw::set_draw_color(colour(if hot { t.border_input } else { t.border }));
+        draw::draw_rounded_rect(x, y, rect.w, rect.h, 6);
+        icons::draw_in(Icon::Document, x + 6, y, 24, rect.h, 16, t.link);
+        draw::set_draw_color(colour(t.text));
+        draw::set_font(theme::fonts::chrome_font(), 13);
+        draw::draw_text2("Resume Reader", x + 34, y, rect.w - 40, rect.h, Align::Left | Align::Inside);
+    }
 
     for (section, rect) in &layout.rows {
         let active = state.section == *section;
@@ -427,6 +465,18 @@ pub(super) mod support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_reader_takes_a_row_under_the_card_only_when_there_is_a_reader() {
+        let plain = layout(240, Destination::Overview);
+        let with = layout_with(240, Destination::Overview, true);
+        assert!(plain.resume.is_none());
+        let rect = with.resume.expect("a resume row");
+        assert!(rect.y >= with.card.y + with.card.h);
+        assert_eq!(with.content_top, plain.content_top + 32);
+        assert_eq!(with.hit(rect.x + 3, rect.y + 3), Some(Hit::Resume));
+        assert_eq!(plain.hit(rect.x + 3, rect.y + 3), None);
+    }
 
     #[test]
     fn a_destination_with_several_sections_lists_them_all_in_order() {

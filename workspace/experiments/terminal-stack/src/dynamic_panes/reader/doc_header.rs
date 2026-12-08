@@ -71,12 +71,18 @@ pub(super) const COMPACT_BELOW: i32 = 640;
 /// Height of the header with and without an open document (full size, no title).
 pub(super) const HEIGHT_WITH_DOCUMENT: i32 = 51 + 62 + 48 + 44;
 pub(super) const HEIGHT_EMPTY: i32 = 51;
+/// The empty state's icon and two lines, under the title row.
+const EMPTY_HINT_BLOCK: i32 = 104;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hit {
     Copy,
     Collapse,
     CloseDocument,
+    /// Missing reference only: re-read the project's records.
+    Refresh,
+    /// Missing reference only: browse the plant's records.
+    Browse,
 }
 
 impl Hit {
@@ -85,6 +91,8 @@ impl Hit {
             Hit::Copy => c"Copy the plant-relative path",
             Hit::Collapse => c"Close the document inspector (Esc). The document stays open.",
             Hit::CloseDocument => c"Close this document",
+            Hit::Refresh => c"Refresh the project records and look again",
+            Hit::Browse => c"Browse this plant's records",
         }
     }
 }
@@ -101,6 +109,8 @@ pub(super) struct State {
     /// The reference did not resolve to a document: the chip is a warning and
     /// there is no path to copy.
     pub(super) missing: bool,
+    /// No document is open: the header carries the empty-state hint.
+    pub(super) hint: bool,
     /// The source console has closed (the line is drawn as a notice).
     pub(super) console_closed: bool,
     /// The large document title (frontmatter title, else first heading, else
@@ -122,6 +132,8 @@ impl State {
         let m = metrics(self.compact);
         if self.chip.is_some() {
             m.title_row + m.source_block + m.chip_block + m.path_block + self.title_block()
+        } else if self.hint {
+            m.title_row + EMPTY_HINT_BLOCK
         } else {
             m.title_row
         }
@@ -193,6 +205,8 @@ impl Rect {
 
 pub(super) struct Layout {
     pub(super) copy: Rect,
+    /// Left of `copy`; drawn and hit only for a missing reference.
+    pub(super) browse: Rect,
     pub(super) collapse: Rect,
     pub(super) chip: Option<Rect>,
     pub(super) chip_close: Option<Rect>,
@@ -212,6 +226,10 @@ pub(super) fn layout(width: i32, has_document: bool, compact: bool) -> Layout {
         y: top,
         w: BUTTON,
         h: BUTTON,
+    };
+    let browse = Rect {
+        x: copy.x - 4 - BUTTON,
+        ..copy
     };
     let (chip, chip_close) = if has_document {
         let y = m.title_row + m.source_block + if compact { 4 } else { 6 };
@@ -234,6 +252,7 @@ pub(super) fn layout(width: i32, has_document: bool, compact: bool) -> Layout {
     };
     Layout {
         copy,
+        browse,
         collapse,
         chip,
         chip_close,
@@ -244,6 +263,8 @@ impl Layout {
     pub(super) fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         if self.copy.contains(x, y) {
             Some(Hit::Copy)
+        } else if self.browse.contains(x, y) {
+            Some(Hit::Browse)
         } else if self.collapse.contains(x, y) {
             Some(Hit::Collapse)
         } else if self.chip_close.is_some_and(|rect| rect.contains(x, y)) {
@@ -255,7 +276,8 @@ impl Layout {
 
     fn rect(&self, hit: Hit) -> Option<Rect> {
         match hit {
-            Hit::Copy => Some(self.copy),
+            Hit::Copy | Hit::Refresh => Some(self.copy),
+            Hit::Browse => Some(self.browse),
             Hit::Collapse => Some(self.collapse),
             Hit::CloseDocument => self.chip_close,
         }
@@ -324,7 +346,14 @@ fn handle_event(
     let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
     let hit_at = |widget: &Widget, state: &State| {
         let (x, y) = at(widget);
-        layout(widget.w(), state.chip.is_some(), state.compact).hit(x, y)
+        let hit = layout(widget.w(), state.chip.is_some(), state.compact).hit(x, y);
+        // A missing reference trades Copy for Refresh and adds Browse; with a
+        // document found there is no Browse button.
+        match hit {
+            Some(Hit::Copy) if state.missing => Some(Hit::Refresh),
+            Some(Hit::Browse) if !state.missing => None,
+            other => other,
+        }
     };
     match event {
         Event::Enter | Event::Move | Event::Drag => {
@@ -412,11 +441,16 @@ fn paint(widget: &Widget, state: &State) {
         cx += advance + 1;
     }
     for (hit, rect, icon) in [
-        (Hit::Copy, lay.copy, Icon::Copy),
+        (Hit::Browse, lay.browse, Icon::Folder),
+        (if state.missing { Hit::Refresh } else { Hit::Copy }, lay.copy, if state.missing { Icon::Refresh } else { Icon::Copy }),
         (Hit::Collapse, lay.collapse, Icon::InspectorToggle),
     ] {
-        // Nothing to copy until a document is open.
-        if hit == Hit::Copy && (state.chip.is_none() || state.missing) {
+        // Nothing to copy until a document is open, and a missing reference
+        // has no path: it offers Refresh and Browse instead.
+        if hit == Hit::Copy && state.chip.is_none() {
+            continue;
+        }
+        if hit == Hit::Browse && !state.missing {
             continue;
         }
         let hovered = state.hover == Some(hit);
@@ -439,6 +473,31 @@ fn paint(widget: &Widget, state: &State) {
     }
     draw::set_draw_color(colour(t.border));
     draw::draw_line(x0, y0 + m.title_row - 1, x0 + w, y0 + m.title_row - 1);
+
+    if state.hint && state.chip.is_none() {
+        let top = y0 + m.title_row + 18;
+        icons::draw_in(Icon::Document, x0 + PAD - 4, top, 32, 32, 24, t.muted);
+        draw::set_draw_color(colour(t.text_strong));
+        draw::set_font(theme::fonts::chrome_bold_font(), 14);
+        draw::draw_text2(
+            "No document open",
+            x0 + PAD + 36,
+            top,
+            w - PAD * 2 - 36,
+            32,
+            Align::Left | Align::Inside | Align::Clip,
+        );
+        draw::set_draw_color(colour(t.muted));
+        draw::set_font(theme::fonts::chrome_font(), 13);
+        draw::draw_text2(
+            "Click a SPEC or ADR reference in a terminal to read it here.",
+            x0 + PAD,
+            top + 38,
+            w - PAD * 2,
+            34,
+            Align::Left | Align::Top | Align::Wrap | Align::Clip,
+        );
+    }
 
     if let Some(chip) = &state.chip {
         // Source line: terminal icon, "Plant / Console 01", caption below.

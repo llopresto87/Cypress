@@ -1,6 +1,7 @@
 //! Native Reader presentation for authored Markdown table rows.
 
 use crate::{
+    icons::Icon,
     markdown_tables,
     plant::{FileVersion, Plant},
     theme,
@@ -89,13 +90,20 @@ impl Controls {
             Button::default().with_label("Prev row"),
             Button::default().with_label("Next row"),
         ];
-        for (button, movement) in buttons.iter_mut().zip([
+        let _ = palette;
+        for ((button, movement), (face, tip)) in buttons.iter_mut().zip([
             Move::PreviousTable,
             Move::NextTable,
             Move::PreviousRow,
             Move::NextRow,
+        ]).zip([
+            (theme::outlined::Face::Label, "Previous table"),
+            (theme::outlined::Face::Label, "Next table"),
+            (theme::outlined::Face::Icon(Icon::ChevronLeft), "Previous row"),
+            (theme::outlined::Face::Icon(Icon::ChevronRight), "Next row"),
         ]) {
-            palette.style_button(button);
+            theme::outlined::style(button, face);
+            button.set_tooltip(tip);
             let dispatch = send.clone();
             button.set_callback(move |_| dispatch(movement));
             let watch = watch_focus.clone();
@@ -110,6 +118,10 @@ impl Controls {
                 }
                 false
             });
+        }
+        // Tables are named; rows page with icon buttons beside them.
+        for button in &buttons[2..] {
+            panel.fixed(button, 40);
         }
         panel.end();
         panel.hide();
@@ -272,7 +284,8 @@ pub(crate) fn layout_fixture() {
     controls.panel.resize(0, 0, 390, 32);
     assert!(!controls.show(&view));
     controls.panel.layout();
-    assert!(controls.buttons.iter().all(|button| button.w() > 84));
+    assert!(controls.buttons[..2].iter().all(|button| button.w() > 84));
+    assert!(controls.buttons[2..].iter().all(|button| button.w() == 40));
     assert_eq!(view.navigation(), [false, false, true, true]);
     assert_eq!(
         view.presentation().1,

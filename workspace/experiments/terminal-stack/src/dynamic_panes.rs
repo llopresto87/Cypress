@@ -3282,6 +3282,9 @@ pub(crate) fn run(
         None
     };
     let mut work = Flex::default().row();
+    // The inspector sits flush against its one edge line; the spacing around the
+    // consoles comes from the host and the sidebar, not from the row.
+    work.set_pad(0);
     let mut sidebar = inspector_enabled.then(sidebar::Sidebar::new);
     let mut inspector = inspector_enabled.then(|| {
         let focus = focus.clone();
@@ -3648,6 +3651,7 @@ pub(crate) fn run(
             let event = match click {
                 drill::Click::Back => inspector::Event::Close,
                 drill::Click::Section(section) => inspector::Event::Select(section),
+                drill::Click::Resume(serial) => inspector::Event::ResumeReader(serial),
             };
             send.send(Action::Inspector(stamp, None, event));
         });
@@ -5601,6 +5605,26 @@ pub(crate) fn run(
                                 }
                             }
                             let result = match event {
+                                reader::Event::RefreshProject | reader::Event::BrowseRecords => {
+                                    // The header of a missing reference reaches the
+                                    // inspector through its own events.
+                                    let forwarded = if matches!(event, reader::Event::RefreshProject) {
+                                        #[cfg(feature = "plant-link-check")]
+                                        {
+                                            Some(inspector::Event::Refresh)
+                                        }
+                                        #[cfg(not(feature = "plant-link-check"))]
+                                        {
+                                            None
+                                        }
+                                    } else {
+                                        Some(inspector::Event::Open(inspector::Section::Documents))
+                                    };
+                                    if let Some(forwarded) = forwarded {
+                                        send.send(Action::Inspector(Some(stamp), None, forwarded));
+                                    }
+                                    reader::FocusChange::Keep
+                                }
                                 reader::Event::FindReferences => {
                                     picker_opened = Some(stamp);
                                     let choices = panes
@@ -7118,10 +7142,12 @@ pub(crate) fn run(
                     sidebar.widget.h(),
                 );
                 let width = sidebar::clamp_width(sidebar.state.borrow().width, window.w());
+                let resume_serial = inspector.resume_serial();
                 drill.set(|state| {
                     state.destination = view.active;
                     state.section = view.section;
                     state.plant.clone_from(&view.plant);
+                    state.resume = resume_serial;
                 });
                 if (
                     drill.widget.x(),
