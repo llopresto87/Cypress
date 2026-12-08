@@ -101,6 +101,36 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_a_pane_reports_never_outgrows_the_pane_for_any_window_sidebar_or_split() {
+        // A program redraws to the PTY's column count; if that ever exceeded what
+        // the pane draws, its right edge would run past the window. Whatever the
+        // window, the sidebar (a rail up to a dragged width), the text size and
+        // the number of equal panes the host is split into, the grid fits the
+        // pane inside the frame, and one more column would not.
+        for points in [12, 14, 16, 18, 20] {
+            let text = crate::terminal_geometry::TextSize::from_points(points).unwrap();
+            for window_w in (500..=2600).step_by(37) {
+                for sidebar in [64, 200, 246, 280, 333, 481] {
+                    let (host_w, host_h) = host_size((window_w, 900), sidebar);
+                    for panes in 1..=6 {
+                        let pane_w = host_w / panes;
+                        let size = TerminalSize::for_text(pane_w, host_h, text);
+                        let inner = pane_w - FRAME_HORIZONTAL;
+                        let cols = i32::from(size.cols);
+                        if (3..500).contains(&cols) {
+                            assert!(
+                                cols * text.cell_width() <= inner
+                                    && inner < (cols + 1) * text.cell_width(),
+                                "{points} pt, window {window_w}, sidebar {sidebar}, {panes} panes"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_old_launch_height_overstated_the_host_by_two_rows() {
         // The constants the toolbar and footer rows used to occupy (38 + 32)
         // gave 741 px where the host has 719, so a console opened with 41 rows
