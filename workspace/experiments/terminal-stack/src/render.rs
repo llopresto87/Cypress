@@ -463,9 +463,13 @@ pub(crate) fn grid_rows<T: EventListener>(
         .take_while(|column| x + *column as i32 * cell_width < x + width)
         .count() as i32;
     let row_width = visible_columns * cell_width;
-    let hover_row = links.hover.map(|hover| hover.line + content.display_offset as i32);
+    let hovers = crate::terminal_links::hover_segments(links, term.columns());
+    let hover_rows: Vec<i32> = hovers
+        .iter()
+        .map(|hover| hover.line + content.display_offset as i32)
+        .collect();
     let fast_row = |row: i32| {
-        fast && paint_row(row) && hover_row != Some(row)
+        fast && paint_row(row) && !hover_rows.contains(&row)
             && !cursor_rect.is_some_and(|(px, py, span)| {
                 block_cursor && py == y + row * cell_height && px + span > x + row_width
             })
@@ -536,7 +540,7 @@ pub(crate) fn grid_rows<T: EventListener>(
     if let Some(run) = run {
         paint_run(run);
     }
-    if let Some(hover) = links.hover {
+    for hover in hovers.iter().copied() {
         // Behind the glyphs, under the block cursor (which is painted next).
         let row = hover.line + content.display_offset as i32;
         if row >= 0 && paint_row(row) {
@@ -718,7 +722,8 @@ pub(crate) fn grid_rows<T: EventListener>(
     if font != Font::Courier {
         draw::set_font(Font::Courier, text.points());
     }
-    if let Some(hover) = links.hover {
+    // The external-link mark follows the last row of a wrapped reference.
+    if let Some(hover) = hovers.last().copied() {
         let row = hover.line + content.display_offset as i32;
         let blank_after = hover.end < term.columns()
             && row >= 0

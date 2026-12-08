@@ -10,7 +10,7 @@
 //! Styling is a render-time overlay: it never touches the grid, the selection,
 //! the copied text, scrollback, search highlights or colour-query replies.
 
-use crate::hit_test::{reference_spans, LinkSpan};
+use crate::hit_test::{continues, reference_spans, LinkSpan};
 use alacritty_terminal::{event::EventListener, grid::Dimensions, term::Term};
 
 /// What identifies one scan: any change to these invalidates the cached spans.
@@ -209,6 +209,26 @@ pub(crate) fn highlight_fill(background: (u8, u8, u8), link: (u8, u8, u8)) -> (u
     }
 }
 
+/// The rows of the hovered reference: its own span, and for a reference that
+/// wraps the spans before and after it that carry it on.
+pub(crate) fn hover_segments(links: &Overlay<'_>, columns: usize) -> Vec<LinkSpan> {
+    let Some(hover) = links.hover else {
+        return Vec::new();
+    };
+    let Some(at) = links.spans.iter().position(|span| *span == hover) else {
+        return vec![hover];
+    };
+    let spans = links.spans;
+    let (mut first, mut last) = (at, at);
+    while first > 0 && continues(&spans[first - 1], &spans[first], columns) {
+        first -= 1;
+    }
+    while last + 1 < spans.len() && continues(&spans[last], &spans[last + 1], columns) {
+        last += 1;
+    }
+    spans[first..=last].to_vec()
+}
+
 /// Whether a span covers the cell at grid `line` and `column`.
 pub(crate) fn covers(span: &LinkSpan, line: i32, column: usize) -> bool {
     span.line == line && span.start <= column && column < span.end
@@ -324,11 +344,17 @@ mod tests {
     }
 
     #[test]
-    fn a_soft_wrapped_row_edge_is_not_a_span() {
-        // The token starts mid-row and runs past the right edge: the row
-        // soft-wraps, so neither half is a complete token.
+    fn a_token_that_wraps_is_one_span_per_row() {
+        // The token starts mid-row and runs past the right edge: the rows are
+        // joined, so the whole token is marked on both.
         let term = term(10, 4, "abcdef ADR-0024 x\r\n$ ");
-        assert!(reference_spans(&term, adr).is_empty());
+        assert_eq!(
+            reference_spans(&term, adr),
+            vec![
+                LinkSpan { line: 0, start: 7, end: 10 },
+                LinkSpan { line: 1, start: 0, end: 5 },
+            ]
+        );
     }
 
     #[test]
@@ -445,9 +471,9 @@ mod tests {
         // wraps before a space. A wrap beside a known boundary completes it.
         let term = term(20, 7, "$\r\nalpha beta gamma ab ADR-0024 delta\r\nxxxxxxxxxx SPEC-0012 tail\r\n$ ");
         assert_eq!(span_texts(&term), ["ADR-0024", "SPEC-0012"]);
-        // A token cut by the wrap itself is still refused.
+        // A token cut by the wrap itself is joined across the rows.
         let term = term_cut();
-        assert!(span_texts(&term).is_empty());
+        assert_eq!(span_texts(&term), ["ADR-0", "024"]);
     }
 
     fn term_cut() -> Term<VoidListener> {
@@ -469,7 +495,7 @@ mod tests {
     fn a_blank_cell_that_matches_its_background_does_not_hide_a_neighbour() {
         // Foreground equal to background on a space (a TUI padding trick).
         let term = tui_term(&["\x1b[30;40m \x1b[0mADR-001\x1b[30;40m \x1b[0m"], 40);
-        assert_eq!(span_texts(&term), ["ADR-001"]);
+        assert_eq!(span_texts(&term).concat(), "ADR-001");
     }
 
     #[test]
@@ -534,6 +560,188 @@ mod tests {
         assert_eq!((piece.text.as_str(), piece.start, piece.end), ("SPEC-0004", span.start, span.end));
         // The refused remainder is not clickable.
         assert!(candidate.accepted_at(span.end + 1, adr).is_none());
+    }
+
+    /// Every row of the spans reads back as the reference, whole, and the rows
+    /// are consecutive and join edge to edge.
+    fn assert_one_wrapped_reference(term: &Term<VoidListener>, whole: &str, what: &str) {
+        let spans = reference_spans(term, adr);
+        assert_eq!(span_texts(term).concat(), whole, "{what}: {spans:?}");
+        let columns = term.columns();
+        for pair in spans.windows(2) {
+            if pair[0].line + 1 == pair[1].line && pair[1].start == 0 {
+                assert_eq!(pair[0].end, columns, "{what}: {spans:?}");
+            }
+        }
+        assert!(spans.len() <= 2, "{what}: {spans:?}");
+    }
+
+    #[test]
+    fn a_reference_wrapping_at_any_column_is_marked_whole_at_any_width() {
+        for width in 8..=17usize {
+            for pad in 0..width {
+                let text = format!("$\r\n{}ADR-0024 tail\r\n$ ", " ".repeat(pad).replace(' ', "."));
+                // Dots before the token would join it: use a delimiter that
+                // is a word boundary and takes one cell.
+                let text = text.replace('.', "|");
+                let term = term(width, 8, &text);
+                assert_one_wrapped_reference(&term, "ADR-0024", &format!("width {width} pad {pad}"));
+            }
+        }
+    }
+
+    #[test]
+    fn wide_glyphs_before_and_after_a_wrapping_reference_do_not_break_it() {
+        // Wide glyphs before the token move where the wrap falls and leave a
+        // spacer cell at a row's end; one right after the token is trimmed.
+        for width in 9..=14usize {
+            for wide in 0..5usize {
+                let text = format!(
+                    "$\r\n{} ADR-0024\u{4e2d} tail\r\n$ ",
+                    "\u{4e2d}".repeat(wide)
+                );
+                let term = term(width, 8, &text);
+                assert_one_wrapped_reference(&term, "ADR-0024", &format!("width {width} wide {wide}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_glyph_that_did_not_fit_leaves_no_gap_inside_a_token() {
+        // 7 columns: `abcdef` fills six, the wide glyph needs two and moves to
+        // the next row, leaving a spacer. The spacer is the join, not text,
+        // so the reference after the glyph is one whole mark.
+        let term = term(7, 5, "$\r\nabcdef\u{4e2d} ADR-001 z\r\n$ ");
+        assert_eq!(span_texts(&term).concat(), "ADR-001");
+    }
+
+    #[test]
+    fn the_click_path_reads_a_wrapped_reference_from_either_row() {
+        use crate::hit_test::{candidate_at, link_candidate_at};
+        let term = term(10, 6, "$\r\nabcdef ADR-0024 x\r\n$ ");
+        // ADR-0024 is on line 1 columns 7..10 and line 2 columns 0..5.
+        for (line, column) in [(1, 7), (1, 9), (2, 0), (2, 4)] {
+            let candidate = candidate_at(&term, line, column, 10).expect("on the reference");
+            assert_eq!(candidate.text, "ADR-0024", "{line},{column}");
+            let accepted = candidate.accepted_at(column, adr).expect("accepted");
+            assert_eq!(accepted.text, "ADR-0024");
+            let segment = candidate.segment_at(line, column).expect("a piece on this row");
+            assert_eq!(segment.line, line);
+            assert!(segment.start <= column && column < segment.end);
+        }
+        for (line, column) in [(1, 6), (2, 5), (2, 6), (0, 0)] {
+            assert!(
+                candidate_at(&term, line, column, 10).is_none_or(|found| found.text != "ADR-0024"),
+                "{line},{column}"
+            );
+        }
+        // Under mouse tracking a plain lookup finds nothing; Shift's does.
+        let tracking = self::term(10, 6, "\x1b[?1000h$\r\nabcdef ADR-0024 x\r\n$ ");
+        assert!(link_candidate_at(&tracking, 2, 2, 10).is_none());
+        assert!(candidate_at(&tracking, 2, 2, 10).is_some());
+    }
+
+    #[test]
+    fn a_wrapped_slash_form_marks_the_part_the_recognizer_accepts_across_rows() {
+        // `SPEC-0004/0008` wraps inside SPEC-0004: the accepted part spans
+        // both rows, the refused remainder is not marked.
+        let term = term(12, 6, "$\r\n(Increment SPEC-0004/0008)\r\n$ ");
+        assert_eq!(span_texts(&term).concat(), "SPEC-0004");
+        let spans = reference_spans(&term, adr);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+    }
+
+    #[test]
+    fn the_hover_covers_every_row_of_a_wrapped_reference() {
+        let term = term(10, 6, "$\r\nabcdef ADR-0024 x\r\nSPEC-0012\r\n$ ");
+        let spans = reference_spans(&term, adr);
+        assert_eq!(spans.len(), 3, "{spans:?}");
+        for hover in &spans[..2] {
+            let overlay = Overlay {
+                spans: &spans,
+                hover: Some(*hover),
+            };
+            assert_eq!(hover_segments(&overlay, 10), spans[..2].to_vec());
+        }
+        let overlay = Overlay {
+            spans: &spans,
+            hover: Some(spans[2]),
+        };
+        assert_eq!(hover_segments(&overlay, 10), vec![spans[2]]);
+        assert!(hover_segments(&Overlay::NONE, 10).is_empty());
+    }
+
+    #[test]
+    fn a_wrapped_reference_in_the_scrollback_keeps_its_rows_together() {
+        let mut text = String::from("abcdef ADR-0024 x\r\n");
+        for _ in 0..10 {
+            text.push_str("filler\r\n");
+        }
+        let mut t = term(10, 4, &text);
+        t.scroll_display(alacritty_terminal::grid::Scroll::Top);
+        let spans = reference_spans(&t, adr);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert_eq!(spans[1].line, spans[0].line + 1);
+        assert!(spans[0].line < 0);
+    }
+
+    #[test]
+    fn the_joined_scan_is_bounded() {
+        // A token over 128 bytes is refused even when it wraps; a screenful
+        // of one wrapped line, far longer than the cap, still marks a
+        // reference inside it and costs a bounded run per piece.
+        let long = format!("$\r\nADR-{} end\r\n$ ", "a".repeat(200));
+        assert!(reference_spans(&term(20, 20, &long), adr).is_empty());
+        let mut text = String::from("$\r\n");
+        text.push_str(&"x ".repeat(100));
+        text.push_str("ADR-0024 ");
+        text.push_str(&"y ".repeat(100));
+        let term = term(20, 20, &text);
+        assert_eq!(span_texts(&term).concat(), "ADR-0024");
+        let spans = reference_spans(&term, adr);
+        assert!(spans.len() <= crate::hit_test::MAX_LINK_SPANS);
+    }
+
+    #[test]
+    fn a_reference_at_column_zero_of_a_plain_shell_line_is_marked() {
+        // Line start; line start with colour sequences in front; after a
+        // prompt; the same line mid-screen. All name both references.
+        let colour = "\x1b[1;36mADR-0024\x1b[0m and \x1b[32mSPEC-0012\x1b[0m";
+        for (name, text, row) in [
+            ("first row", "ADR-0024 and SPEC-0012\r\n$ ".to_string(), 0),
+            ("first row, colours", format!("{colour}\r\n$ "), 0),
+            ("after a prompt", "$\r\nADR-0024 and SPEC-0012\r\n$ ".to_string(), 1),
+            ("after a prompt, colours", format!("$\r\n{colour}\r\n$ "), 1),
+            ("echoed after a prompt", "$ ADR-0024 and SPEC-0012\r\n$ ".to_string(), 0),
+        ] {
+            let term = term(40, 4, &text);
+            let spans = reference_spans(&term, adr);
+            assert_eq!(spans.len(), 2, "{name}: {spans:?}");
+            assert!(spans.iter().all(|span| span.line == row), "{name}: {spans:?}");
+        }
+        let term = term(40, 4, "SPEC-0012 ADR-0024\r\nADR-0024\r\n$ ");
+        assert_eq!(span_texts(&term), ["SPEC-0012", "ADR-0024", "ADR-0024"]);
+    }
+
+    #[test]
+    fn the_first_row_of_a_full_screen_program_still_proves_nothing() {
+        // Alternate screen: a line scrolled off above may have wrapped into
+        // this row, and no history keeps it, so a token at column 0 of the
+        // first row is not known to start.
+        let term = term(40, 4, "\x1b[?1049h\x1b[HADR-0024 and SPEC-0012\x1b[3;1H");
+        assert_eq!(span_texts(&term), ["SPEC-0012"]);
+    }
+
+    #[test]
+    fn the_oldest_row_of_the_main_screen_starts_a_token() {
+        // Scrolled back to the oldest line of the history.
+        let mut text = String::from("ADR-0024 first\r\n");
+        for _ in 0..8 {
+            text.push_str("filler\r\n");
+        }
+        let mut t = term(30, 4, &text);
+        t.scroll_display(alacritty_terminal::grid::Scroll::Top);
+        assert_eq!(span_texts(&t), ["ADR-0024"]);
     }
 
     #[test]

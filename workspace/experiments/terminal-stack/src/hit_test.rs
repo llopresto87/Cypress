@@ -21,6 +21,14 @@ pub struct Candidate {
     /// has a slash. The whole token is tried first; a piece is a reference
     /// only when the whole is not (`SPEC-0004/0008` marks `SPEC-0004`).
     pub parts: Vec<Candidate>,
+    /// `start` and `end` count cells from column 0 of the grid line `line`
+    /// and run on across the rows of a soft-wrapped line, `columns` cells to
+    /// a row: a token that wraps ends past `columns`.
+    pub line: i32,
+    pub columns: usize,
+    /// Cells from the start of the candidate's first row to column 0 of the
+    /// row the lookup named (`candidate_at`'s row); zero for a scan.
+    pub(crate) row_base: usize,
 }
 
 impl Candidate {
@@ -28,6 +36,7 @@ impl Candidate {
     /// else the slash-separated piece under the column that is. The one rule
     /// the marking, the hover and the click all share.
     pub fn accepted_at(&self, column: usize, include: impl Fn(&str) -> bool) -> Option<Candidate> {
+        let column = self.row_base + column;
         if include(&self.text) {
             return Some(Candidate {
                 parts: Vec::new(),
@@ -41,6 +50,28 @@ impl Candidate {
             .iter()
             .find(|part| part.start <= column && column < part.end && include(&part.text))
             .cloned()
+    }
+
+    /// The cell at grid `line` and `column` as a count from the start of the
+    /// candidate's first row; `None` above that row.
+    fn offset(&self, line: i32, column: usize) -> Option<usize> {
+        usize::try_from(line - self.line)
+            .ok()
+            .map(|rows| rows * self.columns + column)
+    }
+
+    /// The per-row pieces of this candidate: one for a token on one row, one
+    /// per row it occupies when it wraps.
+    pub fn segments(&self) -> Vec<LinkSpan> {
+        row_segments(self.line, self.columns, self.start, self.end)
+    }
+
+    /// The piece of this candidate on the row of the cell at `line`.
+    pub fn segment_at(&self, line: i32, column: usize) -> Option<LinkSpan> {
+        let at = self.offset(line, column)?;
+        (self.start <= at && at < self.end)
+            .then(|| self.segments().into_iter().find(|span| span.line == line))
+            .flatten()
     }
 
     /// A path with a trailing source position (`docs/x.md:123`, `docs/x.md:12:3`)
@@ -67,6 +98,9 @@ impl Candidate {
             // The removed suffix is ASCII: one cell per byte.
             end: self.end - (self.text.len() - path.len()),
             parts: Vec::new(),
+            line: self.line,
+            columns: self.columns,
+            row_base: self.row_base,
         })
     }
 
@@ -133,7 +167,12 @@ struct Glyph<'a> {
     visible: bool,
 }
 
-fn glyph<'a>(cell: &Indexed<&'a Cell>, columns: usize, visible: bool) -> Option<Glyph<'a>> {
+fn glyph<'a>(
+    cell: &Indexed<&'a Cell>,
+    columns: usize,
+    visible: bool,
+    offset: usize,
+) -> Option<Glyph<'a>> {
     let start = cell.point.column.0;
     if start >= columns || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
         return None;
@@ -146,8 +185,8 @@ fn glyph<'a>(cell: &Indexed<&'a Cell>, columns: usize, visible: bool) -> Option<
         })
     .min(columns);
     Some(Glyph {
-        start,
-        end,
+        start: start + offset,
+        end: end + offset,
         cell: cell.cell,
         // This trailing cell stands for a glyph on the next row. Retain
         // the occupied boundary so a preceding token cannot look complete.
@@ -155,24 +194,46 @@ fn glyph<'a>(cell: &Indexed<&'a Cell>, columns: usize, visible: bool) -> Option<
     })
 }
 
-fn row_candidates<'a>(
-    glyphs: &'a [Glyph<'a>],
-    columns: usize,
+/// Where a scanned run of rows sits: `stride` cells to a row, `total` cells in
+/// all, the grid line of its first row, and whether its two ends are known
+/// word boundaries.
+#[derive(Clone, Copy)]
+struct Chunk {
+    stride: usize,
+    total: usize,
+    line: i32,
     hard_start: bool,
     hard_end: bool,
+}
+
+fn row_candidates<'a>(
+    glyphs: &'a [Glyph<'a>],
+    chunk: Chunk,
 ) -> impl Iterator<Item = Candidate> + 'a {
+    let Chunk {
+        stride: columns,
+        total,
+        line,
+        hard_start,
+        hard_end,
+    } = chunk;
     // Concealed cells cannot establish whether the apparent word boundary
     // exists. Reject any adjoining run without inspecting their characters.
     let boundary = |glyph: &Glyph<'_>| glyph.visible && delimiter(glyph.cell.c);
     glyphs
         .chunk_by(move |previous, current| {
-            previous.end == current.start && !boundary(previous) && !boundary(current)
+            // A leading wide-glyph spacer left out of a joined row leaves a
+            // one-cell gap that is no gap.
+            (previous.end == current.start
+                || (current.start == previous.end + 1 && current.start % columns == 0))
+                && !boundary(previous)
+                && !boundary(current)
         })
         .filter_map(move |mut run| {
             if run.iter().any(|glyph| !glyph.visible)
                 || boundary(&run[0])
                 || (run[0].start == 0 && !hard_start)
-                || (run[run.len() - 1].end == columns && !hard_end)
+                || (run[run.len() - 1].end == total && !hard_end)
             {
                 return None;
             }
@@ -201,6 +262,9 @@ fn row_candidates<'a>(
                         start: piece.0,
                         end,
                         parts: Vec::new(),
+                        line,
+                        columns,
+                        row_base: 0,
                     });
                 }
                 piece.0 = next;
@@ -230,6 +294,9 @@ fn row_candidates<'a>(
                 start,
                 end,
                 parts,
+                line,
+                columns,
+                row_base: 0,
             })
         })
 }
@@ -245,8 +312,15 @@ fn hard_edges<T: EventListener>(term: &Term<T>, row: Line) -> (bool, bool) {
         let cell = &grid[Point::new(line, column)];
         !cell.flags.contains(Flags::HIDDEN) && delimiter(cell.c)
     };
-    let hard_start = row > term.topmost_line()
-        && (!wraps(Line(row.0 - 1)) || separator(Line(row.0 - 1), last));
+    // The topmost row of the main screen is the oldest line there is: nothing
+    // above it ever wrapped into it (a history cut at its limit is the one
+    // exception, and costs a token cut in two). A full-screen program's top
+    // row proves nothing: it may continue a line scrolled away.
+    let hard_start = if row > term.topmost_line() {
+        !wraps(Line(row.0 - 1)) || separator(Line(row.0 - 1), last)
+    } else {
+        !term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+    };
     // At the cursor row, the next printable character may still continue a
     // right-edge token; every other row is finished (a full-screen program
     // draws below its cursor). It must also lack the soft-wrap marker, or
@@ -257,8 +331,87 @@ fn hard_edges<T: EventListener>(term: &Term<T>, row: Line) -> (bool, bool) {
     (hard_start, hard_end)
 }
 
+/// Cells of one soft-wrapped line scanned together: a longer line is cut into
+/// runs of whole rows no bigger than this (at least two rows), so the work
+/// per scan stays bounded. A token cut by the seam is not a reference.
+const MAX_JOIN_CELLS: usize = 1024;
+
+fn wraps<T: EventListener>(term: &Term<T>, line: i32) -> bool {
+    term.grid()[Point::new(Line(line), Column(term.columns() - 1))]
+        .flags
+        .contains(Flags::WRAPLINE)
+}
+
+/// The last row of the run that starts at `first`: the rows a soft wrap
+/// joins, up to `MAX_JOIN_CELLS` cells and the last displayed row `limit`.
+fn chunk_end<T: EventListener>(term: &Term<T>, first: i32, limit: i32) -> i32 {
+    let max_rows = (MAX_JOIN_CELLS / term.columns()).max(2) as i32;
+    let mut end = first;
+    while end < limit && end - first + 1 < max_rows && wraps(term, end) {
+        end += 1;
+    }
+    end
+}
+
+/// The first row of the run holding `row`.
+fn chunk_start<T: EventListener>(term: &Term<T>, row: i32, first_displayed: i32, limit: i32) -> i32 {
+    let mut start = row;
+    while start > first_displayed && wraps(term, start - 1) {
+        start -= 1;
+    }
+    loop {
+        let end = chunk_end(term, start, limit);
+        if row <= end {
+            return start;
+        }
+        start = end + 1;
+    }
+}
+
+/// The candidates of rows `first..=last` read as one line. Cells count from
+/// column 0 of `first`, `columns` to a row.
+fn chunk_candidates<T: EventListener>(
+    term: &Term<T>,
+    first: i32,
+    last: i32,
+    content: &RenderableContent<'_>,
+    palette: &crate::terminal_palette::TerminalPalette,
+) -> Vec<Candidate> {
+    let columns = term.columns();
+    let grid = term.grid();
+    let mut glyphs = Vec::with_capacity(columns * (last - first + 1) as usize);
+    for row in first..=last {
+        let offset = (row - first) as usize * columns;
+        for column in 0..columns {
+            let point = Point::new(Line(row), Column(column));
+            let cell = Indexed {
+                point,
+                cell: &grid[point],
+            };
+            // On a row that runs on into the next, the spacer before a wide
+            // glyph that did not fit is the join, not text.
+            if row < last && cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            if let Some(glyph) = glyph(&cell, columns, visible_cell(&cell, content, palette), offset)
+            {
+                glyphs.push(glyph);
+            }
+        }
+    }
+    let chunk = Chunk {
+        stride: columns,
+        total: columns * (last - first + 1) as usize,
+        line: first,
+        hard_start: hard_edges(term, Line(first)).0,
+        hard_end: hard_edges(term, Line(last)).1,
+    };
+    row_candidates(&glyphs, chunk).collect()
+}
+
 /// Returns the complete visible token under a cell. A row edge is accepted
-/// only when the grid establishes that it is not a soft wrap or a clip.
+/// only when the grid establishes that it is not a soft wrap or a clip; a
+/// token may run across the rows of a soft-wrapped line.
 pub fn candidate_at<T: EventListener>(
     term: &Term<T>,
     row: i32,
@@ -270,28 +423,26 @@ pub fn candidate_at<T: EventListener>(
     }
     let grid = term.grid();
     let first_displayed = -(grid.display_offset() as i32);
-    if !(first_displayed..first_displayed + grid.screen_lines() as i32).contains(&row) {
+    let limit = first_displayed + grid.screen_lines() as i32 - 1;
+    if !(first_displayed..=limit).contains(&row) {
         return None;
     }
     let content = term.renderable_content();
     let palette = &crate::terminal_palette::current();
-    let glyphs: Vec<_> = (0..columns)
-        .filter_map(|column| {
-            let point = Point::new(Line(row), Column(column));
-            let cell = Indexed {
-                point,
-                cell: &grid[point],
-            };
-            glyph(&cell, columns, visible_cell(&cell, &content, palette))
+    let first = chunk_start(term, row, first_displayed, limit);
+    let base = (row - first) as usize * columns;
+    let last = chunk_end(term, first, limit);
+    let at = (row - first) as usize * columns + column;
+    chunk_candidates(term, first, last, &content, palette)
+        .into_iter()
+        .find(|token| token.start <= at && at < token.end)
+        .map(|mut token| {
+            token.row_base = base;
+            for part in &mut token.parts {
+                part.row_base = base;
+            }
+            token
         })
-        .collect();
-    if glyphs.is_empty() {
-        return None;
-    }
-    let (hard_start, hard_end) = hard_edges(term, Line(row));
-    let hit = row_candidates(&glyphs, columns, hard_start, hard_end)
-        .find(|token| token.start <= column && column < token.end);
-    hit
 }
 
 #[derive(Clone, Debug, Default)]
@@ -300,7 +451,9 @@ pub struct VisibleReferences {
     pub incomplete: bool,
 }
 
-fn any_visible_candidate<T: EventListener>(
+/// Visit the candidates of the displayed rows, soft-wrapped lines joined,
+/// until `visit` returns true. Each is given with the run it came from.
+fn visit_candidates<T: EventListener>(
     term: &Term<T>,
     mut visit: impl FnMut(Candidate) -> bool,
 ) -> bool {
@@ -310,26 +463,32 @@ fn any_visible_candidate<T: EventListener>(
     }
     let content = term.renderable_content();
     let palette = &crate::terminal_palette::current();
-    let mut display = term.grid().display_iter().peekable();
-    let mut glyphs = Vec::with_capacity(columns);
-    while let Some(cell) = display.peek() {
-        let row = cell.point.line;
-        glyphs.clear();
-        while let Some(cell) = display.next_if(|cell| cell.point.line == row) {
-            if let Some(glyph) = glyph(&cell, columns, visible_cell(&cell, &content, palette)) {
-                glyphs.push(glyph);
-            }
-        }
-        let (hard_start, hard_end) = hard_edges(term, row);
-        if row_candidates(&glyphs, columns, hard_start, hard_end).any(&mut visit) {
+    let first_displayed = -(term.grid().display_offset() as i32);
+    let limit = first_displayed + term.grid().screen_lines() as i32 - 1;
+    let mut first = first_displayed;
+    while first <= limit {
+        let last = chunk_end(term, first, limit);
+        if chunk_candidates(term, first, last, &content, palette)
+            .into_iter()
+            .any(&mut visit)
+        {
             return true;
         }
+        first = last + 1;
     }
     false
 }
 
+fn any_visible_candidate<T: EventListener>(
+    term: &Term<T>,
+    visit: impl FnMut(Candidate) -> bool,
+) -> bool {
+    visit_candidates(term, visit)
+}
+
 /// A recognized reference as it sits on the grid: the grid line (negative in
-/// scrollback) and its half-open column range.
+/// scrollback) and its half-open column range. A reference that wraps is one
+/// span per row it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkSpan {
     pub line: i32,
@@ -337,49 +496,51 @@ pub struct LinkSpan {
     pub end: usize,
 }
 
+/// The per-row spans of cells `start..end` counted from column 0 of `line`.
+fn row_segments(line: i32, columns: usize, start: usize, end: usize) -> Vec<LinkSpan> {
+    if columns == 0 || start >= end {
+        return Vec::new();
+    }
+    (start / columns..=(end - 1) / columns)
+        .map(|row| LinkSpan {
+            line: line + row as i32,
+            start: start.max(row * columns) - row * columns,
+            end: end.min((row + 1) * columns) - row * columns,
+        })
+        .collect()
+}
+
+/// Whether `next` carries on the reference `span` ends: one reference that
+/// wraps is a span that reaches the row's last column, then one that starts
+/// at the first column of the row below.
+pub(crate) fn continues(span: &LinkSpan, next: &LinkSpan, columns: usize) -> bool {
+    next.line == span.line + 1 && next.start == 0 && span.end == columns
+}
+
 /// Upper bound on spans kept per scan: a screenful of references, never more.
 pub const MAX_LINK_SPANS: usize = 512;
 
 /// Every visible token that `include` accepts, with its position. This is the
-/// click path's own row scan (`row_candidates`), so a span exists exactly where
+/// click path's own scan (`chunk_candidates`), so a span exists exactly where
 /// a click would open something: concealed cells, soft-wrapped row edges and
 /// wide-glyph boundaries are refused here as they are there. Rows are scanned
-/// in display order; the result is cut at `MAX_LINK_SPANS`.
+/// in display order, the rows of a soft-wrapped line together; the result is
+/// cut at `MAX_LINK_SPANS`.
 pub fn reference_spans<T: EventListener>(
     term: &Term<T>,
     include: impl Fn(&str) -> bool,
 ) -> Vec<LinkSpan> {
-    let columns = term.columns();
     let mut spans = Vec::new();
-    if columns > 500 || columns != term.columns() {
-        return spans;
-    }
-    let content = term.renderable_content();
-    let palette = &crate::terminal_palette::current();
-    let mut display = term.grid().display_iter().peekable();
-    let mut glyphs = Vec::with_capacity(columns);
-    'rows: while let Some(cell) = display.peek() {
-        let row = cell.point.line;
-        glyphs.clear();
-        while let Some(cell) = display.next_if(|cell| cell.point.line == row) {
-            if let Some(glyph) = glyph(&cell, columns, visible_cell(&cell, &content, palette)) {
-                glyphs.push(glyph);
+    visit_candidates(term, |candidate| {
+        for (start, end) in candidate.accepted_pieces(&include) {
+            let pieces = row_segments(candidate.line, candidate.columns, start, end);
+            if spans.len() + pieces.len() > MAX_LINK_SPANS {
+                return true;
             }
+            spans.extend(pieces);
         }
-        let (hard_start, hard_end) = hard_edges(term, row);
-        for candidate in row_candidates(&glyphs, columns, hard_start, hard_end) {
-            for (start, end) in candidate.accepted_pieces(&include) {
-                if spans.len() == MAX_LINK_SPANS {
-                    break 'rows;
-                }
-                spans.push(LinkSpan {
-                    line: row.0,
-                    start,
-                    end,
-                });
-            }
-        }
-    }
+        false
+    });
     spans
 }
 
@@ -690,11 +851,12 @@ mod tests {
             let token = token.to_ascii_lowercase();
             token.starts_with("adr-") || token.starts_with("spec-")
         });
-        assert_eq!(&references.tokens[..2], ["ADR-012", "SPEC-0007"]);
+        // The first row of the main screen starts its token.
+        assert_eq!(&references.tokens[..3], ["ADR-000", "ADR-012", "SPEC-0007"]);
         assert!(!references
             .tokens
             .iter()
-            .any(|token| matches!(token.as_str(), "ADR-000" | "ADR-999")));
+            .any(|token| token == "ADR-999"));
         assert_eq!(references.tokens.len(), 32);
         assert!(references.incomplete);
         assert!(contains_visible_reference(&term, "ADR-059"));

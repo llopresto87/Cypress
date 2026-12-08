@@ -769,6 +769,30 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_changing_on_one_row_of_a_wrapped_reference_owes_both_rows() {
+        // `ADR-0042` wraps from row 1 to row 2. The mark's piece on row 2
+        // changes (the reference was cut short, or the hover moved onto it);
+        // row 1's own signature is unchanged, yet it is owed too, because
+        // the mark and the hover highlight run across the rows together.
+        let size = crate::TermSize::new(10, 5);
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &size,
+            crate::EventSink::default(),
+        );
+        crate::session_processor().advance(&mut term, b"$\r\nabcdef ADR-0042 x\r\n$");
+        let spans = crate::hit_test::reference_spans(&term, |text| text.starts_with("ADR-"));
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        let before = link_signatures(5, 0, &Overlay { spans: &spans, hover: None });
+        let cut = [spans[0], crate::hit_test::LinkSpan { end: 3, ..spans[1] }];
+        let after = link_signatures(5, 0, &Overlay { spans: &cut, hover: None });
+        let mut owed: Vec<bool> = before.iter().zip(&after).map(|(a, b)| a != b).collect();
+        assert_eq!(owed, vec![false, false, true, false, false]);
+        spread_over_wrapped_lines(&term, &mut owed);
+        assert_eq!(owed, vec![false, true, true, false, false]);
+    }
+
+    #[test]
     fn a_wrapped_line_is_owed_whole() {
         let size = crate::TermSize::new(10, 5);
         let mut term = Term::new(

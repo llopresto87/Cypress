@@ -4342,11 +4342,11 @@ mod tests {
 
     #[test]
     fn a_path_that_wraps_across_rows_is_marked_only_when_the_grid_proves_it_whole() {
-        // A soft wrap in the middle of a path leaves neither half complete, so
-        // nothing is marked (the same refusal as any wrapped token).
+        // A soft wrap in the middle of a path joins the rows: the whole path is
+        // marked, as one span on each row it covers.
         let path = "docs/graph/specs/spec-0012-account-settings.md";
         let wrapped = format!("read {path}");
-        assert!(marked_in(30, &[wrapped.as_str()], false).is_empty());
+        assert_eq!(marked_in(30, &[wrapped.as_str()], false).concat(), path);
         // The same path on a row of its own is marked.
         assert_eq!(marked_in(70, &[wrapped.as_str()], false), vec![path]);
     }

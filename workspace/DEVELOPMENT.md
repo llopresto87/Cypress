@@ -122,6 +122,13 @@ Shift+click opens the reference alone and sends nothing to the program. Drags, c
 off a reference, the wheel and the right and middle buttons are the program's
 alone. The status bar says so while the pointer is on a reference under tracking.
 
+A reference that soft-wraps across terminal rows is one reference: the rows of a
+wrapped line are read as one line (at most 1024 cells at a time, so a longer
+line is cut into runs of whole rows, and a token over 128 bytes is refused), the
+mark, the hover highlight and the click cover every row it occupies, and a row
+repaint owes the whole wrapped line. The first row of the main screen starts a
+token; a full-screen program's first row still proves nothing.
+
 What makes a gesture a click is decided from the press, not from FLTK's click
 flag at the release: the pointer may stray 3 pixels from the press and the
 gesture is still a click, whatever drag events arrive meanwhile and however long

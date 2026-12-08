@@ -229,10 +229,9 @@ fn link_under<T: EventListener>(
             .and_then(|candidate| {
                 candidate.accepted_at(position.point.column.0, |text| text == token)
             })
-            .map(|candidate| crate::hit_test::LinkSpan {
-                line: position.point.line.0,
-                start: candidate.start,
-                end: candidate.end,
+            // Its piece on the row under the pointer, when it wraps.
+            .and_then(|candidate| {
+                candidate.segment_at(position.point.line.0, position.point.column.0)
             })
         })
     })
