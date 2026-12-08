@@ -294,6 +294,8 @@ impl SavedLayout {
         self.nodes.contains(&SavedNode::Terminal)
     }
 
+    // Kept for the tests and as the narrower forms of `capture_placed`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::dynamic_panes) fn capture(
         layout: &Layout,
         selected: Option<ConsoleId>,
@@ -302,6 +304,8 @@ impl SavedLayout {
         Self::capture_with(layout, selected, |id| SavedConsole::Project(project(id)))
     }
 
+    // Kept for the tests and as the narrower forms of `capture_placed`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::dynamic_panes) fn capture_with(
         layout: &Layout,
         selected: Option<ConsoleId>,
@@ -312,6 +316,8 @@ impl SavedLayout {
 
     /// `capture_with`, also saving each console's custom title (sanitised; an
     /// empty one is not saved).
+    // Kept for the tests and as the narrower forms of `capture_placed`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::dynamic_panes) fn capture_titled(
         layout: &Layout,
         selected: Option<ConsoleId>,

@@ -2913,7 +2913,7 @@ fn project(
         } else {
             (
                 "No consoles open",
-                "Open a project folder, or start a plain terminal in your home folder.",
+                "Open a project folder, start a plain terminal, or reopen a bookmarked folder.",
             )
         };
         let mut empty = Frame::new(bounds.x, bounds.y, bounds.w, bounds.h, heading);
