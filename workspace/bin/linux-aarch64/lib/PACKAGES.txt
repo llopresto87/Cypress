@@ -1,0 +1,3 @@
+libXinerama.so.1 libxinerama1 2:1.1.4-3
+libXcursor.so.1 libxcursor1 1:1.2.1-1
+libXfixes.so.3 libxfixes3 1:6.0.0-2

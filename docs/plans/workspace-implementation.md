@@ -124,11 +124,12 @@ real desktop is theirs, so no test window may be opened on it unless they ask.
 
 Pending, in order:
 Binaries: all five committed binaries (linux x86_64/aarch64, macos arm64/x86_64,
-   windows x86_64) were refreshed from CI run 47974815517 (all six jobs green, head
-   9861e38) and their notices regenerated. They are stale again after any later
-   source change. The macOS arm64 binary is the one inside the verified package
-   of that run. Not yet done: bundling libXinerama/libXcursor/libXfixes beside the
-   Linux binaries for minimal Wayland desktops.
+   windows x86_64) were refreshed from CI run 47992979028 (all six jobs green, head
+   17b60bd) and their notices regenerated. The Linux directories now carry lib/
+   (libXinerama, libXcursor, libXfixes with their copyright files and
+   PACKAGES.txt); the launcher uses them only when the host lacks them. They are
+   stale again after any later source change. The macOS arm64 binary is the one
+   inside the verified package of that run.
 Status at 2026-12-07 (late): the six Opus conformance reviews, two UI fix passes
    (about 60% then more of the findings), the library research (library-corpus
    language/rust, crates/*, platform/*) and the Pi 4 performance pass (partial
