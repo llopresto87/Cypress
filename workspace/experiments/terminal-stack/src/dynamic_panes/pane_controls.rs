@@ -1,7 +1,7 @@
 //! Commands and visible controls for the retained pane layout.
 
 use super::{theme, Action, Focus};
-use crate::pane_layout::{Axis, Direction, Order};
+use crate::pane_layout::{Axis, ConsoleId, Direction, MoveTarget, Order};
 use fltk::{
     app,
     button::Button,
@@ -45,6 +45,9 @@ pub(super) enum Command {
     SelectAttention,
     SelectDirection(Direction),
     Move(Order),
+    /// Move a console beside another, to a workspace edge, or swap two (a drop
+    /// or a pick in the header's layout menu).
+    MoveTo(ConsoleId, MoveTarget),
     ToggleArrange,
 }
 
@@ -101,6 +104,7 @@ impl Command {
             && focus.launch.get().is_none()
             && !focus.confirming_dialog.get()
             && !focus.review_blocks_input.get()
+            && !focus.pane_drag.engaged()
         {
             let epoch = focus.ownership.begin_navigation_action();
             send.send(Action::PaneCommand(self, epoch, from_terminal));

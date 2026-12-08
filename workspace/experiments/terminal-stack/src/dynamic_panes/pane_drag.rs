@@ -231,6 +231,7 @@ pub(super) enum Release {
 struct Carried {
     console: ConsoleId,
     window: DoubleWindow,
+    parent: Window,
     scene: Rc<RefCell<Scene>>,
 }
 
@@ -373,13 +374,14 @@ impl PaneDrag {
         *self.phase.borrow_mut() = Phase::Active(Carried {
             console,
             window: overlay,
+            parent: window.clone(),
             scene,
         });
         true
     }
 
     /// The button came up.
-    pub(super) fn release(&self, window: &mut Window) -> Release {
+    pub(super) fn release(&self) -> Release {
         let phase = std::mem::take(&mut *self.phase.borrow_mut());
         self.engaged.set(false);
         match phase {
@@ -388,7 +390,7 @@ impl PaneDrag {
             Phase::Active(carried) => {
                 let drop = carried.scene.borrow().drop;
                 let console = carried.console;
-                dispose(carried, window);
+                dispose(carried);
                 match drop {
                     Some(drop) => Release::Move(console, drop.target()),
                     None => Release::Cancelled,
@@ -398,21 +400,29 @@ impl PaneDrag {
     }
 
     /// Escape, a hidden window or a lost grab: drop nothing.
-    pub(super) fn cancel_in(&self, window: &mut Window) {
+    pub(super) fn cancel(&self) {
         let phase = std::mem::take(&mut *self.phase.borrow_mut());
         self.engaged.set(false);
         if let Phase::Active(carried) = phase {
-            dispose(carried, window);
+            dispose(carried);
         }
-    }
-
-    fn cancel(&self) {
-        *self.phase.borrow_mut() = Phase::Idle;
-        self.engaged.set(false);
     }
 }
 
-fn dispose(carried: Carried, window: &mut Window) {
+/// While a pane is carried the keyboard belongs to the drag: Escape ends it
+/// and no key reaches a terminal or a pane command.
+pub(super) fn swallow_key(drag: &PaneDrag, event: Event) -> bool {
+    if !drag.engaged() || !matches!(event, Event::KeyDown | Event::KeyUp | Event::Shortcut) {
+        return false;
+    }
+    if event == Event::KeyDown && app::event_key() == Key::Escape {
+        drag.cancel();
+    }
+    true
+}
+
+fn dispose(carried: Carried) {
+    let mut window = carried.parent;
     let mut overlay = carried.window;
     overlay.hide();
     window.remove(&overlay);

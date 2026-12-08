@@ -54,6 +54,14 @@ impl Entry {
             icon: None,
         }
     }
+
+    /// An entry whose text is built at run time (a pane's title).
+    pub(super) fn owned(label: String, enabled: bool) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::new("", enabled)
+        }
+    }
 }
 
 fn text_width(text: &str) -> i32 {

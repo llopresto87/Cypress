@@ -9,6 +9,7 @@ mod overlay;
 mod settings;
 mod pane_controls;
 mod pane_drag;
+mod pane_move_menu;
 pub(crate) mod pane_header;
 mod pane_menu;
 mod pane_rename;
@@ -35,7 +36,7 @@ pub(crate) use registration::{exec_registered, EXEC_ARG};
 
 use crate::{
     clipboard_copy_shortcut, clipboard_paste_shortcut, encode_terminal_key,
-    pane_layout::{Axis, Close, ConsoleId, Layout, NodeId, Order, SplitId},
+    pane_layout::{Axis, Close, ConsoleId, Layout, MoveTarget, NodeId, Order, SplitId},
     terminal_focus,
     terminal_geometry::{TerminalSize, TextSize},
     terminal_pointer::{Action as PointerAction, Input as PointerInput, Pointer},
@@ -236,6 +237,14 @@ enum Action {
     SelectAttention,
     SelectDirection(crate::pane_layout::Direction),
     MoveConsole(Order),
+    /// Move this console to a new place in the tiling tree (a drop, or a pick
+    /// in the header's layout menu).
+    MoveTo(ConsoleId, MoveTarget),
+    /// The pointer carried a header far enough to pick the pane up, at this
+    /// window position.
+    PaneDragBegin(ConsoleId, (i32, i32)),
+    /// The header's layout button asked for its menu.
+    LayoutMenu(pane_menu::MenuRequest),
     ToggleArrange,
     CloseConsole(ConsoleId),
     Accessibility(accesskit::ActionRequest, Option<u64>),
@@ -429,6 +438,8 @@ struct Focus {
     review_blocks_input: Cell<bool>,
     arrangement_enabled: bool,
     arranging: Cell<bool>,
+    /// A pane is being carried by its header (see `pane_drag`).
+    pane_drag: pane_drag::PaneDrag,
     confirming_dialog: Cell<bool>,
     review_pending: Cell<Option<FocusStamp>>,
     find_pending: Cell<Option<FocusStamp>>,
@@ -1990,6 +2001,9 @@ fn new_pane(
             }
             true
         };
+        if pane_drag::swallow_key(&focus.pane_drag, event) {
+            return true;
+        }
         if matches!(
             event,
             Event::Push | Event::Drag | Event::Move | Event::MouseWheel | Event::Leave
@@ -2385,6 +2399,9 @@ fn stopped_pane(
         );
     });
     frame.handle(move |frame, event| {
+        if pane_drag::swallow_key(&focus.pane_drag, event) {
+            return true;
+        }
         if let Some(handled) = pane_menu::header_event(
             frame,
             event,
@@ -3979,6 +3996,9 @@ pub(crate) fn run(
     ]
     .map(WidgetExt::as_base_widget);
     window.handle(move |_, event| {
+        if pane_drag::swallow_key(&shortcut_focus.pane_drag, event) {
+            return true;
+        }
         // Control+Shift+F8 (terminal references) and Control+Shift+F9 (toggle the
         // sidebar) belonged to the retired toolbar's buttons, so they worked from
         // any focus that did not consume them. They still do.
@@ -4164,6 +4184,7 @@ pub(crate) fn run(
     let mut pending_dock_menu: Option<(ConsoleId, i32, i32)> = None;
     let mut pending_dock_overflow: Option<(i32, i32)> = None;
     let mut rename_after_restore: Option<ConsoleId> = None;
+    let mut pending_layout_menu: Option<pane_menu::MenuRequest> = None;
     // Whether "Terminal references" can act now (a console that supports the
     // reader is open), for the top bar's overflow menu.
     let mut references_ready = false;
@@ -4755,6 +4776,7 @@ pub(crate) fn run(
                     PaneCommand::SelectAttention => Action::SelectAttention,
                     PaneCommand::SelectDirection(direction) => Action::SelectDirection(direction),
                     PaneCommand::Move(order) => Action::MoveConsole(order),
+                    PaneCommand::MoveTo(console, target) => Action::MoveTo(console, target),
                     PaneCommand::ToggleArrange => Action::ToggleArrange,
                 }
             } else {
@@ -7021,6 +7043,62 @@ pub(crate) fn run(
                             focus.selected.get().and_then(|id| focus.gate_reader(id));
                     }
                 }
+                Action::MoveTo(id, target) => {
+                    if renamer.is_active() {
+                        continue;
+                    }
+                    match layout.move_console(id, target) {
+                        Ok(true) => {
+                            layout_changes.mark_topology_changed();
+                            focus.select(id);
+                            restore_console_focus = focus.gate_reader(id);
+                            reproject = true;
+                        }
+                        Ok(false) => {}
+                        Err(error) => send.send(Action::ConsoleNotice(format!(
+                            "Could not move the console. {error}."
+                        ))),
+                    }
+                }
+                Action::PaneDragBegin(id, at) => {
+                    let ready = focus.observe_window()
+                        && focus.launch.get().is_none()
+                        && !focus.confirming_dialog.get()
+                        && !focus.review_blocks_input.get()
+                        && !renamer.is_active();
+                    let shown: Vec<_> = layout
+                        .consoles()
+                        .into_iter()
+                        .filter_map(|console| {
+                            let pane = panes.get(&console).filter(|pane| pane.frame.visible_r())?;
+                            let frame = &pane.frame;
+                            Some((
+                                console,
+                                pane_header::Rect { x: frame.x(), y: frame.y(), w: frame.w(), h: frame.h() },
+                            ))
+                        })
+                        .collect();
+                    let started = ready && {
+                        let work = Bounds::of(&host);
+                        let title = panes.get(&id).map(Pane::display_title).unwrap_or_default();
+                        focus.pane_drag.begin(
+                            &mut window,
+                            pane_header::Rect { x: work.x, y: work.y, w: work.w, h: work.h },
+                            shown,
+                            id,
+                            title,
+                            at,
+                        )
+                    };
+                    if !started {
+                        focus.pane_drag.cancel();
+                    }
+                    continue;
+                }
+                Action::LayoutMenu(request) => {
+                    pending_layout_menu = Some(request);
+                    continue;
+                }
                 Action::ToggleArrange => {
                     if arrangement_enabled && layout.visible_consoles().len() > 1 {
                         let arranging = !focus.arranging.get();
@@ -8738,6 +8816,24 @@ pub(crate) fn run(
                 )
             {
                 send.send(Action::RenameEnd(true, false));
+            }
+        }
+        if let Some(request) = pending_layout_menu.take() {
+            if focus.selected.get() == Some(request.console)
+                && focus.observe_window()
+                && focus.launch.get().is_none()
+            {
+                let others: Vec<(ConsoleId, String)> = layout
+                    .consoles()
+                    .into_iter()
+                    .filter(|&console| console != request.console)
+                    .filter_map(|console| Some((console, panes.get(&console)?.display_title())))
+                    .collect();
+                if let Some(command) =
+                    pane_move_menu::choose(request.console, &others, request.x, request.y)
+                {
+                    command.queue(&focus, send, false);
+                }
             }
         }
         if let Some(request) = pending_pane_menu.take() {
