@@ -12,9 +12,10 @@
 //! number of paints changes. Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
 //!
-//! Painting as a whole can also be held to a share of the UI thread
-//! (`CYPRESS_WORKSPACE_PAINT_SHARE`, off by default, see `PAINT_SHARE`):
-//! each flush of the window is timed (`note_flush`), and output repaints wait
+//! Power saving mode holds painting as a whole to a share of the UI thread
+//! (`POWER_SAVING_SHARE`). It is off by default; the Settings switch turns it
+//! on (`set_power_saving`) and `CYPRESS_WORKSPACE_POWER_SAVING` forces it on.
+//! While it is on each flush of the window is timed (`note_flush`), and output repaints wait
 //! until the time painting has taken is paid back at that share. Where paints
 //! are cheap (a desktop, one pane streaming on a slow board) this holds
 //! nothing, and output paints at the display rate; where they are dear (many
@@ -48,13 +49,31 @@ pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_millis(16);
 /// The longest a held repaint waits, whatever painting costs.
 const LONGEST_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The share of the UI thread that painting may take before output repaints
-/// are held (see the module comment); `CYPRESS_WORKSPACE_PAINT_SHARE`
-/// overrides it. 1 (or more) holds nothing, the default: any share that
-/// brings the heavy rows of the Raspberry Pi matrix under half a core also
-/// lowers their frame rate below the fluidity floors of the stress budgets,
-/// which is the owner's call (workspace/DEVELOPMENT.md, "CPU bar").
-pub(crate) const PAINT_SHARE: f64 = 1.0;
+/// The share of the UI thread that painting may take while power saving mode
+/// is on (see the module comment): the share measured to bring the heavy rows
+/// of the Raspberry Pi matrix under half a core (workspace/DEVELOPMENT.md,
+/// "CPU bar"). `CYPRESS_WORKSPACE_POWER_SAVING_SHARE`, a number above 0 and
+/// below 1, overrides it for measuring.
+pub(crate) const POWER_SAVING_SHARE: f64 = 0.4;
+
+/// Whether `CYPRESS_WORKSPACE_POWER_SAVING` forces power saving mode on: set,
+/// and not empty, `0`, `false`, `off` or `no`.
+pub(crate) fn power_saving_forced() -> bool {
+    forced_by(std::env::var("CYPRESS_WORKSPACE_POWER_SAVING").ok().as_deref())
+}
+
+fn forced_by(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        !matches!(value.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no")
+    })
+}
+
+fn configured_share(value: Option<&str>) -> f64 {
+    value
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|share| *share > 0.0 && *share < 1.0)
+        .unwrap_or(POWER_SAVING_SHARE)
+}
 
 /// Output may paint this much before the budget is paid back, so a paint
 /// that costs a little more than usual does not cost a frame.
@@ -110,8 +129,11 @@ pub(crate) struct RedrawGate {
     frame_since: Option<Instant>,
     /// Output waits for the frame on this pass.
     frame_hold: bool,
-    /// The share of the UI thread painting may take.
+    /// The share of the UI thread painting may take: 1 while power saving
+    /// mode is off (nothing is held, nothing is timed).
     share: f64,
+    /// The share used while power saving mode is on.
+    saving_share: f64,
     /// When the painting done so far is paid back at `share`.
     paid_at: Option<Instant>,
 }
@@ -122,12 +144,12 @@ impl RedrawGate {
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .map_or(DEFAULT_INTERVAL, Duration::from_millis);
-        let share = std::env::var("CYPRESS_WORKSPACE_PAINT_SHARE")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|share| *share > 0.0)
-            .unwrap_or(PAINT_SHARE);
-        Self { share, ..Self::with_interval(interval) }
+        let saving_share = configured_share(
+            std::env::var("CYPRESS_WORKSPACE_POWER_SAVING_SHARE").ok().as_deref(),
+        );
+        let mut gate = Self { saving_share, ..Self::with_interval(interval) };
+        gate.set_power_saving(power_saving_forced());
+        gate
     }
 
     pub(crate) fn with_interval(interval: Duration) -> Self {
@@ -137,8 +159,18 @@ impl RedrawGate {
             pending: HashMap::new(),
             frame_since: None,
             frame_hold: false,
-            share: PAINT_SHARE,
+            share: 1.0,
+            saving_share: POWER_SAVING_SHARE,
             paid_at: None,
+        }
+    }
+
+    /// Turns power saving mode on or off, at once. Off drops the painting debt,
+    /// so held output is released on the next pass and nothing is timed again.
+    pub(crate) fn set_power_saving(&mut self, on: bool) {
+        self.share = if on { self.saving_share } else { 1.0 };
+        if !on {
+            self.paid_at = None;
         }
     }
 
@@ -155,7 +187,7 @@ impl RedrawGate {
         self.paid_at = Some(owed.min(started + took + LONGEST_INTERVAL));
     }
 
-    /// Whether flushes are to be timed: only when a paint share is set.
+    /// Whether flushes are to be timed: only in power saving mode.
     pub(crate) fn counts_flushes(&self) -> bool {
         self.share < 1.0
     }
@@ -435,7 +467,8 @@ mod tests {
         let busy = layout.open_first().unwrap();
         let (quiet, _) = layout.split(busy, crate::pane_layout::Axis::Vertical).unwrap();
         let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
-        gate.share = 0.4;
+        gate.set_power_saving(true);
+        assert_eq!(gate.share, 0.4);
         let t0 = Instant::now();
         let ms = |n: u64| t0 + Duration::from_millis(n);
         // Cheap flushes never hold output: 6 ms of painting every 16 ms is
@@ -456,9 +489,40 @@ mod tests {
         // Flushes that draw nothing cost nothing, and a share of 1 holds nothing.
         gate.note_flush(ms(70), Duration::from_micros(50));
         assert_eq!(gate.budget_wait(ms(70)), None);
-        gate.share = 1.0;
+        gate.set_power_saving(false);
         gate.note_flush(ms(80), Duration::from_millis(500));
         assert_eq!(gate.budget_wait(ms(81)), None);
+    }
+
+    #[test]
+    fn power_saving_is_off_until_switched_on_and_costs_nothing_off() {
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        assert!(!gate.counts_flushes(), "off by default: flushes are not timed");
+        gate.set_power_saving(true);
+        assert!(gate.counts_flushes());
+        let t0 = Instant::now();
+        gate.note_flush(t0, Duration::from_millis(20));
+        assert!(gate.budget_wait(t0 + Duration::from_millis(1)).is_some());
+        // Switching off drops the debt at once.
+        gate.set_power_saving(false);
+        assert!(!gate.counts_flushes());
+        assert_eq!(gate.budget_wait(t0 + Duration::from_millis(1)), None);
+    }
+
+    #[test]
+    fn the_environment_forces_power_saving_on_and_the_share_can_be_overridden() {
+        assert!(!forced_by(None));
+        for off in ["", "0", "false", "OFF", " no "] {
+            assert!(!forced_by(Some(off)), "{off:?}");
+        }
+        for on in ["1", "true", "on", "yes"] {
+            assert!(forced_by(Some(on)), "{on:?}");
+        }
+        assert_eq!(configured_share(None), POWER_SAVING_SHARE);
+        assert_eq!(configured_share(Some("0.3")), 0.3);
+        for bad in ["1", "1.5", "0", "-1", "x"] {
+            assert_eq!(configured_share(Some(bad)), POWER_SAVING_SHARE, "{bad}");
+        }
     }
 
     #[test]

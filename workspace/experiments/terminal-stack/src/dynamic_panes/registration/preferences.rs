@@ -309,6 +309,9 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     /// "Resume coding sessions when starting a restored pane". `None` is the
     /// default, which is on; only `false` is ever written.
     pub(in crate::dynamic_panes) resume_sessions: Option<bool>,
+    /// Power saving mode (the Settings switch). Absent means off; anything but
+    /// a boolean in the file is ignored.
+    pub(in crate::dynamic_panes) power_saving: Option<bool>,
 }
 
 /// The saved terminal palette. The mode is optional so a file written before it
@@ -371,6 +374,8 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     Terminal(TerminalPrefs),
     /// Whether a restored pane resumes the coding session it had.
     ResumeSessions(bool),
+    /// Replaces the saved power saving mode switch.
+    PowerSaving(bool),
 }
 
 impl Preferences {
@@ -502,6 +507,7 @@ impl Preferences {
             reader: super::reader_prefs::decode(&value["appearance"]["reader"]),
             terminal: decode_terminal(&value["appearance"]["terminal"]),
             resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
+            power_saving: value["appearance"]["power_saving"].as_bool(),
         };
         Ok(SavedWorkspace {
             projects,
@@ -597,6 +603,7 @@ impl Preferences {
             AppearanceEdit::ResumeSessions(enabled) => {
                 saved.appearance.resume_sessions = (!enabled).then_some(false);
             }
+            AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
         }
         self.write(&saved)
     }
@@ -778,6 +785,7 @@ impl Preferences {
                 "sidebar": encode_sidebar(saved.appearance.sidebar),
                 "reader": super::reader_prefs::encode(saved.appearance.reader),
                 "terminal": encode_terminal(saved.appearance.terminal),
+                "power_saving": saved.appearance.power_saving,
             },
             "layout": if saved.layout_damaged {
                 json!({"revision": saved.layout.encode_revision(), "unavailable": true})
@@ -1218,8 +1226,38 @@ mod tests {
                 reader: Default::default(),
                 terminal: TerminalPrefs::default(),
                 resume_sessions: None,
+                power_saving: None,
             },
         );
+        Ok(())
+    }
+
+    #[test]
+    fn power_saving_defaults_off_round_trips_and_ignores_a_damaged_value() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("power-saving")?;
+        let store = Preferences::open_at(&directory)?;
+        // A file that never saved it: absent, so off.
+        assert_eq!(store.load()?.appearance.power_saving, None);
+        store.save_appearance(AppearanceEdit::PowerSaving(true))?;
+        assert_eq!(store.load()?.appearance.power_saving, Some(true));
+        // The saved value is a plain optional boolean under appearance.
+        let text = std::fs::read_to_string(directory.join("workspace.json"))?;
+        let document: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["appearance"]["power_saving"], json!(true));
+        // Other edits keep it, and Off is saved as Off.
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        assert_eq!(store.load()?.appearance.power_saving, Some(true));
+        store.save_appearance(AppearanceEdit::PowerSaving(false))?;
+        assert_eq!(store.load()?.appearance.power_saving, Some(false));
+        // Reopened (a restart) it is still there.
+        assert_eq!(Preferences::open_at(&directory)?.load()?.appearance.power_saving, Some(false));
+        // Malformed values are ignored.
+        for damaged in [json!("yes"), json!(1), json!(null), json!([true])] {
+            let mut edited = document.clone();
+            edited["appearance"]["power_saving"] = damaged;
+            std::fs::write(directory.join("workspace.json"), serde_json::to_vec(&edited).unwrap())?;
+            assert_eq!(store.load()?.appearance.power_saving, None);
+        }
         Ok(())
     }
 

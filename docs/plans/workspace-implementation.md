@@ -3599,3 +3599,20 @@ its own session; a missing `codex` left its pane as before with a notice; the
 switch turned off started the harness without resuming. Not verified: the real
 harnesses resuming (none was run), and the macOS and Windows probes, which CI
 builds but which have not met a harness.
+### Power saving mode — 2026-12-09
+
+The owner named the paint-share hold of commit 8e9b27f **Power saving mode** and
+asked for a switch. It is a Settings switch in Behaviour, Off by default, with
+the note "Lowers the redraw rate under heavy output to use less CPU, for example
+on a Raspberry Pi". The choice is saved in `workspace.json` as the optional
+boolean `appearance.power_saving` (no schema version bump; a value of any other
+type is ignored), read at startup and applied live. While it is on, painting is
+held to a share of 0.4 of the UI thread, the share measured to meet the 50 % bar
+on the Raspberry Pi class, and the frame rate falls smoothly under heavy output;
+a pane quiet for 50 ms still echoes at once and typing latency is unchanged. The
+environment variable is now `CYPRESS_WORKSPACE_POWER_SAVING=1` (forces it on; the
+switch shows On) and `CYPRESS_WORKSPACE_POWER_SAVING_SHARE` overrides the share;
+the earlier `CYPRESS_WORKSPACE_PAINT_SHARE` was never released and is gone. Off
+costs nothing: no window flush ahead of the wait and no timer. Checked on a
+private Xvfb: the switch toggled by real clicks, saved, and restored after a
+restart. Not run on a Pi.

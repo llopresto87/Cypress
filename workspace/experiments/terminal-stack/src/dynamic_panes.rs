@@ -388,6 +388,7 @@ fn settings_values(
     scrollback_busy: bool,
     hide_inspector: bool,
     resume_sessions: bool,
+    power_saving: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -397,6 +398,7 @@ fn settings_values(
         scrollback_busy,
         hide_inspector,
         resume_sessions,
+        power_saving,
     }
 }
 
@@ -4614,10 +4616,14 @@ pub(crate) fn run(
     let mut last_attention_count = 0;
     let mut appearance_request = 0_u64;
     // Fields: 0 theme, 1 text size, 2 scrollback, 3 sidebar layout, 4 document
-    // inspector layout, 5 interface colours, 6 terminal palette.
-    let mut appearance_requests = [None; 7];
-    let mut appearance_pending = [false; 7];
-    let mut appearance_errors = [false; 7];
+    // inspector layout, 5 interface colours, 6 terminal palette, 7 power saving.
+    let mut appearance_requests = [None; 8];
+    let mut appearance_pending = [false; 8];
+    let mut appearance_errors = [false; 8];
+    // Power saving mode: the environment forces it on; otherwise the saved
+    // Settings switch decides, once the preferences have loaded.
+    let power_saving_forced = crate::redraw_gate::power_saving_forced();
+    let mut power_saving = power_saving_forced;
     let mut pending_scrollback = None;
     let mut work_layout = None;
     // Height of the notice strip above the status bar: 0 until there is a notice.
@@ -4774,8 +4780,8 @@ pub(crate) fn run(
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
     let redraw_timer = Rc::new(Cell::new(false));
-    // With a paint share set, the window is flushed here, before the wait
-    // would flush it, so that the redraw gate knows what painting costs.
+    // In power saving mode the window is flushed here, before the wait would
+    // flush it, so that the redraw gate knows what painting costs.
     while {
         if redraw_gate.counts_flushes() {
             let started = Instant::now();
@@ -4922,6 +4928,11 @@ pub(crate) fn run(
                                 let saved = appearance.sidebar;
                                 sidebar.set(|state| state.restore(saved.collapsed, saved.width));
                             }
+                        }
+                        if appearance_requests[7].is_none() {
+                            power_saving =
+                                power_saving_forced || appearance.power_saving == Some(true);
+                            redraw_gate.set_power_saving(power_saving);
                         }
                         if appearance_requests[4].is_none() {
                             if let Some(reader) = &mut reader {
@@ -5399,6 +5410,7 @@ pub(crate) fn run(
                             pending_scrollback.is_some(),
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                             resume_sessions,
+                            power_saving,
                         ),
                     );
                     continue;
@@ -5424,6 +5436,7 @@ pub(crate) fn run(
                                 pending_scrollback.is_some(),
                                 enabled,
                                 resume_sessions,
+                                power_saving,
                             ));
                             continue;
                         }
@@ -5448,6 +5461,38 @@ pub(crate) fn run(
                                 pending_scrollback.is_some(),
                                 reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                                 resume_sessions,
+                                power_saving,
+                            ));
+                            continue;
+                        }
+                        Event::PowerSaving(enabled) => {
+                            // Applied at once and saved; the environment switch
+                            // keeps the mode on whatever the saved choice is.
+                            power_saving = enabled || power_saving_forced;
+                            redraw_gate.set_power_saving(power_saving);
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                appearance_requests[7] = Some(appearance_request);
+                                if preferences
+                                    .submit(registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::PowerSaving(enabled),
+                                    ))
+                                    .is_ok()
+                                {
+                                    appearance_pending[7] = true;
+                                } else {
+                                    appearance_pending[7] = false;
+                                    appearance_errors[7] = true;
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
+                                power_saving,
                             ));
                             continue;
                         }
@@ -9349,6 +9394,7 @@ pub(crate) fn run(
                         pending_scrollback.is_some(),
                         reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                         resume_sessions,
+                        power_saving,
                     ));
                     panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
                 }

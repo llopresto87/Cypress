@@ -222,7 +222,10 @@ their processes and update their PTY geometry.
   limit is saved; terminal contents stay in memory.
 - **Behaviour.** **Hide the document inspector when a terminal is clicked** (off
   by default) and **Resume coding sessions when starting a restored pane** (on by
-  default; see [Registered workspace](#registered-workspace)).
+  default; see [Registered workspace](#registered-workspace)). **Power saving mode** (off by default) lowers the redraw rate
+  under heavy output to use less CPU, for example on a Raspberry Pi. It takes
+  effect at once and is remembered. A pane that has been quiet for a moment
+  still shows typing and prompts immediately.
 
 Colour choices are not limited: a typed value is `#rrggbb` or `#rgb` (the `#` is
 optional) and is applied whatever its contrast. Contrast is advisory only, shown
@@ -533,7 +536,9 @@ the Bookmarks list; and the appearance: interface theme, colour overrides,
 terminal palette mode and colours, terminal text size, scrollback limit, the
 sidebar's collapsed state and width, the document inspector's collapsed state and
 width, **Hide the document inspector when a terminal is clicked** and **Resume
-coding sessions when starting a restored pane** (stored only when off). It holds
+coding sessions when starting a restored pane** (stored only when off), and
+**Power saving mode** (`appearance.power_saving`, an optional true or false; any
+other value is ignored). It holds
 no executables, arguments, environment, transcripts or documents. A file written
 by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while
@@ -551,6 +556,8 @@ returns may leave the last queued change unsaved.
 | `CYPRESS_WORKSPACE_THEME` | `dark`, `light` or `high-contrast`: initial theme when none is saved |
 | `CYPRESS_WORKSPACE_TERMINAL_PALETTE` | `match`, `dark`, `light` or `reference`: initial terminal palette mode |
 | `CYPRESS_WORKSPACE_RESET_COLORS=1` | Ignore and clear the saved colour overrides at start |
+| `CYPRESS_WORKSPACE_POWER_SAVING=1` | Turn power saving mode on whatever the saved choice is; the Settings switch shows On |
+| `CYPRESS_WORKSPACE_POWER_SAVING_SHARE` | Advanced: the share of the UI thread painting may take in power saving mode, above 0 and below 1 (default 0.4) |
 | `CYPRESS_TERMINAL_OSC_BYTES`, `CYPRESS_TERMINAL_CELL_ZERO_WIDTH_CHARS` | Tighten the output limits (1 to 65,536 and 1 to 64) |
 | `FLTK_BACKEND=x11` | Linux: use X11 even when Wayland is available |
 | `SHELL` | The shell a plain terminal runs (an absolute executable file) |

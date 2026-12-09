@@ -43,6 +43,8 @@ const MESSAGE_H: i32 = 34;
 const ADVANCED_H: i32 = 42;
 const CONTROL_H: i32 = 58;
 const GAP_H: i32 = 10;
+/// The one-line note under the power saving switch.
+const POWER_NOTE_H: i32 = 22;
 const RESET_H: i32 = 46;
 const RESET_ALL_H: i32 = 96;
 
@@ -245,6 +247,8 @@ pub(super) enum Event {
     HideInspector(bool),
     /// Resume (true) or not (false) a restored pane's coding session on start.
     ResumeSessions(bool),
+    /// Power saving mode on (true) or off (false).
+    PowerSaving(bool),
 }
 
 /// Values `run()` owns and the panel only shows.
@@ -260,6 +264,8 @@ pub(super) struct Values {
     pub(super) hide_inspector: bool,
     /// Starting a restored pane resumes the coding session it had.
     pub(super) resume_sessions: bool,
+    /// Power saving mode is on (the switch, or the environment, set it).
+    pub(super) power_saving: bool,
 }
 
 impl Default for Values {
@@ -272,6 +278,7 @@ impl Default for Values {
             scrollback_busy: false,
             hide_inspector: false,
             resume_sessions: true,
+            power_saving: false,
         }
     }
 }
@@ -304,7 +311,7 @@ impl Section {
             Section::Terminal => "Colours inside every console. Separate from the interface.",
             Section::Text => "Size of the text in every console.",
             Section::Scrollback => "Lines of history kept for each console.",
-            Section::Behaviour => "How the inspector and restored consoles behave.",
+            Section::Behaviour => "How the inspector, restored consoles and redrawing behave.",
         }
     }
 }
@@ -321,6 +328,7 @@ enum Item {
     Scrollback,
     HideInspector,
     ResumeSessions,
+    PowerSaving,
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
@@ -358,6 +366,7 @@ impl Item {
             Item::TextSize | Item::Scrollback | Item::HideInspector | Item::ResumeSessions => {
                 CONTROL_H
             }
+            Item::PowerSaving => CONTROL_H + POWER_NOTE_H,
             Item::Gap => GAP_H,
         }
     }
@@ -396,6 +405,8 @@ enum Hit {
     HideInspector(bool),
     /// The On (true) or Off (false) segment of the resume-sessions toggle.
     ResumeSessions(bool),
+    /// The On (true) or Off (false) segment of the power saving toggle.
+    PowerSaving(bool),
 }
 
 /// Something the keyboard can land on, in reading order. Every control the
@@ -416,6 +427,7 @@ enum Stop {
     Scrollback,
     HideInspector,
     ResumeSessions,
+    PowerSaving,
 }
 
 /// The stops for the rows shown now, in row order.
@@ -437,6 +449,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::Scrollback => out.push(Stop::Scrollback),
             Item::HideInspector => out.push(Stop::HideInspector),
             Item::ResumeSessions => out.push(Stop::ResumeSessions),
+            Item::PowerSaving => out.push(Stop::PowerSaving),
             Item::Section(_) | Item::Message(_) | Item::Gap => {}
         }
     }
@@ -479,6 +492,10 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
         (Item::HideInspector, Stop::HideInspector)
         | (Item::ResumeSessions, Stop::ResumeSessions) => {
             let (off, on) = toggle_geometry(rect);
+            Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
+        }
+        (Item::PowerSaving, Stop::PowerSaving) => {
+            let (off, on) = toggle_geometry(control_part(rect));
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
         (Item::Scrollback, Stop::Scrollback) => Some(dropdown_geometry(rect)),
@@ -573,6 +590,7 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::Section(Section::Behaviour));
     items.push(Item::HideInspector);
     items.push(Item::ResumeSessions);
+    items.push(Item::PowerSaving);
     items.push(Item::Gap);
     items.push(Item::ResetRow(ResetKind::All));
     // Room under the last row, so a scroll to the end (or a re-scroll after a
@@ -716,6 +734,11 @@ fn toggle_geometry(row: R) -> (R, R) {
     (off, on)
 }
 
+/// The part of a power saving row that holds the switch; the note is below it.
+fn control_part(row: R) -> R {
+    R { h: CONTROL_H, ..row }
+}
+
 /// The reset button of a reset row: left aligned; the `All` row keeps its note
 /// below it.
 fn reset_button_geometry(kind: ResetKind, row: R) -> R {
@@ -812,6 +835,16 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     Some(hit(true))
                 } else if off.contains(x, y) {
                     Some(hit(false))
+                } else {
+                    None
+                }
+            }
+            Item::PowerSaving => {
+                let (off, on) = toggle_geometry(control_part(rect));
+                if on.contains(x, y) {
+                    Some(Hit::PowerSaving(true))
+                } else if off.contains(x, y) {
+                    Some(Hit::PowerSaving(false))
                 } else {
                     None
                 }
@@ -1382,6 +1415,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             state.values.resume_sessions,
             Hit::ResumeSessions,
         ),
+        Item::PowerSaving => paint_power_saving(rect, ox, oy, state),
         Item::Gap => {}
     }
 }
@@ -1922,6 +1956,60 @@ fn paint_toggle(
     }
 }
 
+/// "Power saving mode": an Off/On switch like the hide-inspector one, with a
+/// one-line note under it.
+fn paint_power_saving(rect: R, ox: i32, oy: i32, state: &State) {
+    let t = tokens();
+    let top = control_part(rect);
+    let (off, on) = toggle_geometry(top);
+    text(
+        "Power saving mode",
+        R { x: rect.x + 8, y: top.y, w: off.x - rect.x - 16, h: top.h },
+        ox,
+        oy,
+        13,
+        false,
+        t.text,
+        Align::Left | Align::Inside,
+    );
+    text(
+        "Lowers the redraw rate under heavy output to use less CPU, for example on a Raspberry Pi",
+        R { x: rect.x + 8, y: top.y + top.h - 8, w: rect.w - 16, h: POWER_NOTE_H },
+        ox,
+        oy,
+        11,
+        false,
+        t.muted,
+        Align::Left | Align::Inside,
+    );
+    let whole = R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h };
+    fill_round(whole, ox, oy, 5, t.input, Some(t.border));
+    let chosen = if state.values.power_saving { on } else { off };
+    fill_round(
+        R { x: chosen.x + 3, y: chosen.y + 3, w: chosen.w - 6, h: chosen.h - 6 },
+        ox,
+        oy,
+        6,
+        t.highlight_fill,
+        None,
+    );
+    draw::set_draw_color(colour(t.border));
+    draw::draw_line(ox + on.x, oy + whole.y + 6, ox + on.x, oy + whole.y + whole.h - 6);
+    for (segment, label, value) in [(off, "Off", false), (on, "On", true)] {
+        paint_segment(
+            segment,
+            ox,
+            oy,
+            label,
+            state.values.power_saving == value,
+            state.hover == Some(Hit::PowerSaving(value)),
+            state.pressed == Some(Hit::PowerSaving(value))
+                && state.hover == Some(Hit::PowerSaving(value)),
+            true,
+        );
+    }
+}
+
 fn paint_scrollback(rect: R, ox: i32, oy: i32, state: &State) {
     let t = tokens();
     text(
@@ -2006,6 +2094,14 @@ struct Shared {
 impl Shared {
     fn emit(&self, event: Event) {
         self.send.send(Action::Settings(event));
+    }
+
+    /// A press on a power saving segment: the event goes out only when the
+    /// choice differs from what is shown.
+    fn choose_power_saving(&self, value: bool) {
+        if self.state.borrow().values.power_saving != value {
+            self.emit(Event::PowerSaving(value));
+        }
     }
 
     fn set_message(&self, message: Option<Message>) {
@@ -2147,6 +2243,7 @@ impl Shared {
                     self.emit(Event::ResumeSessions(value));
                 }
             }
+            Hit::PowerSaving(value) => self.choose_power_saving(value),
             Hit::TextSmaller => self.emit(Event::TextStep(-1)),
             Hit::TextLarger => self.emit(Event::TextStep(1)),
             Hit::Scrollback => {
@@ -2261,6 +2358,10 @@ impl Shared {
                 let now = self.state.borrow().values.resume_sessions;
                 Hit::ResumeSessions(!now)
             }
+            Stop::PowerSaving => {
+                let now = self.state.borrow().values.power_saving;
+                Hit::PowerSaving(!now)
+            }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
         };
@@ -2305,6 +2406,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         Hit::ResumeSessions(_) => Some(
             c"Whether Start console on a restored pane takes up the Claude Code, OpenCode, Codex or Prime Agent session that ran in it",
         ),
+        Hit::PowerSaving(_) => Some(c"Lower the redraw rate under heavy output to use less CPU"),
         _ => None,
     }
 }
@@ -2892,6 +2994,54 @@ mod tests {
         let position = |stop| list.iter().position(|s| *s == stop).unwrap();
         assert_eq!(position(Stop::ResumeSessions), position(Stop::HideInspector) + 1);
         assert!(Values::default().resume_sessions, "the default is On");
+    }
+
+    #[test]
+    fn the_power_saving_switch_is_off_by_default_hits_its_segments_and_has_a_stop() {
+        let (w, h) = (PANEL_W, PANEL_H);
+        let mut state = state_with(false, None);
+        state.scroll = clamp_scroll(i32::MAX, content_height(&state.rows()), viewport_height(h));
+        let row = state
+            .rows()
+            .into_iter()
+            .find(|row| row.item == Item::PowerSaving)
+            .map(|row| row_rect(row, w, state.scroll))
+            .unwrap();
+        let (off, on) = toggle_geometry(control_part(row));
+        let mid = |r: R| (r.x + r.w / 2, r.y + r.h / 2);
+        let (x, y) = mid(on);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::PowerSaving(true)));
+        let (x, y) = mid(off);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::PowerSaving(false)));
+        assert!(stops(&state).contains(&Stop::PowerSaving));
+        assert!(!Values::default().power_saving, "the default is Off");
+    }
+
+    #[test]
+    fn choosing_a_power_saving_segment_sends_the_event_only_for_a_change() {
+        let (send, receive) = app::channel::<Action>();
+        let shared = Shared {
+            state: RefCell::new(state_with(false, None)),
+            send,
+            editor: RefCell::new(None),
+        };
+        // Off is shown: choosing Off sends nothing, choosing On sends On.
+        shared.choose_power_saving(false);
+        assert!(receive.recv().is_none());
+        shared.choose_power_saving(true);
+        assert!(matches!(
+            receive.recv(),
+            Some(Action::Settings(Event::PowerSaving(true)))
+        ));
+        // On is shown: choosing On sends nothing, choosing Off sends Off.
+        shared.state.borrow_mut().values.power_saving = true;
+        shared.choose_power_saving(true);
+        assert!(receive.recv().is_none());
+        shared.choose_power_saving(false);
+        assert!(matches!(
+            receive.recv(),
+            Some(Action::Settings(Event::PowerSaving(false)))
+        ));
     }
 
     #[test]
