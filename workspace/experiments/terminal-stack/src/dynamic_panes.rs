@@ -1583,7 +1583,7 @@ fn request_grid_repaint(frame: &mut Frame, session: &mut Session, attention: ter
     session
         .grid_memo
         .get_mut()
-        .request(&mut session.term, grid_rect(frame), text, status)
+        .request_content(&mut session.term, grid_rect(frame), text, status)
         .apply(frame);
 }
 
@@ -2225,26 +2225,47 @@ fn new_pane(
             return true;
         }
         // The header's icon buttons are handled here, before terminal pointer
-        // routing, so a click on them never reaches the terminal.
-        let harness_width = event_session
-            .upgrade()
-            .and_then(|session| {
-                session
-                    .try_borrow()
-                    .ok()
-                    .map(|session| pane_header::measure_harness(&session.harness))
-            })
-            .unwrap_or(0);
-        if let Some(handled) = pane_menu::header_event(
-            frame,
+        // routing, so a click on them never reaches the terminal. Only the
+        // events `header_event` acts on measure the harness label: under X11
+        // every window flush sends an event 0 to every widget, which used to
+        // lay that text out once per pane per frame.
+        let header_event = matches!(
             event,
-            id,
-            &focus,
-            &header_pointer,
-            harness_width,
-            pane_actions,
-            workspace_actions,
-        ) {
+            Event::Push
+                | Event::Drag
+                | Event::Released
+                | Event::Move
+                | Event::Enter
+                | Event::Leave
+                | Event::Hide
+                | Event::Unfocus
+        );
+        let harness_width = || {
+            event_session
+                .upgrade()
+                .and_then(|session| {
+                    session
+                        .try_borrow()
+                        .ok()
+                        .map(|session| pane_header::measure_harness(&session.harness))
+                })
+                .unwrap_or(0)
+        };
+        if let Some(handled) = header_event
+            .then(|| {
+                pane_menu::header_event(
+                    frame,
+                    event,
+                    id,
+                    &focus,
+                    &header_pointer,
+                    harness_width(),
+                    pane_actions,
+                    workspace_actions,
+                )
+            })
+            .flatten()
+        {
             return handled;
         }
         match event {
@@ -4739,7 +4760,16 @@ pub(crate) fn run(
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
     let redraw_timer = Rc::new(Cell::new(false));
-    while app.wait() {
+    // With a paint share set, the window is flushed here, before the wait
+    // would flush it, so that the redraw gate knows what painting costs.
+    while {
+        if redraw_gate.counts_flushes() {
+            let started = Instant::now();
+            app::flush();
+            redraw_gate.note_flush(started, started.elapsed());
+        }
+        app.wait()
+    } {
         if console_notice
             .as_ref()
             .is_some_and(|(_, shown)| shown.elapsed() > Duration::from_secs(10))

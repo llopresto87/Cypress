@@ -12,6 +12,20 @@
 //! number of paints changes. Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
 //!
+//! Painting as a whole can also be held to a share of the UI thread
+//! (`CYPRESS_WORKSPACE_PAINT_SHARE`, off by default, see `PAINT_SHARE`):
+//! each flush of the window is timed (`note_flush`), and output repaints wait
+//! until the time painting has taken is paid back at that share. Where paints
+//! are cheap (a desktop, one pane streaming on a slow board) this holds
+//! nothing, and output paints at the display rate; where they are dear (many
+//! panes streaming, a full-screen program redrawing every cell on a Raspberry
+//! Pi) the frame rate falls smoothly with the cost instead of the painting
+//! taking the whole core. Every pane with
+//! output due is released in the same pass, so it paints in one flush. A
+//! pane that has been quiet for `QUIET` paints its first change at once
+//! whatever the budget says: an echo or a prompt next to a busy pane keeps
+//! its latency, and what it costs is paid back by the busy panes.
+//!
 //! On Wayland output repaints also wait while the window's last frame is
 //! still with the compositor (`frame_pending`): FLTK commits a frame and asks
 //! for a frame callback, and a window drawn before the callback arrives is not
@@ -33,6 +47,24 @@ pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_millis(16);
 
 /// The longest a held repaint waits, whatever painting costs.
 const LONGEST_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The share of the UI thread that painting may take before output repaints
+/// are held (see the module comment); `CYPRESS_WORKSPACE_PAINT_SHARE`
+/// overrides it. 1 (or more) holds nothing, the default: any share that
+/// brings the heavy rows of the Raspberry Pi matrix under half a core also
+/// lowers their frame rate below the fluidity floors of the stress budgets,
+/// which is the owner's call (workspace/DEVELOPMENT.md, "CPU bar").
+pub(crate) const PAINT_SHARE: f64 = 1.0;
+
+/// Output may paint this much before the budget is paid back, so a paint
+/// that costs a little more than usual does not cost a frame.
+const BUDGET_SLACK: Duration = Duration::from_millis(4);
+
+/// A pane quiet this long paints its next change at once, budget or not.
+const QUIET: Duration = Duration::from_millis(50);
+
+/// A flush shorter than this drew nothing worth counting.
+const EMPTY_FLUSH: Duration = Duration::from_micros(100);
 
 thread_local! {
     /// What a paint of each pane has been costing (a moving average).
@@ -78,6 +110,10 @@ pub(crate) struct RedrawGate {
     frame_since: Option<Instant>,
     /// Output waits for the frame on this pass.
     frame_hold: bool,
+    /// The share of the UI thread painting may take.
+    share: f64,
+    /// When the painting done so far is paid back at `share`.
+    paid_at: Option<Instant>,
 }
 
 impl RedrawGate {
@@ -86,7 +122,12 @@ impl RedrawGate {
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .map_or(DEFAULT_INTERVAL, Duration::from_millis);
-        Self::with_interval(interval)
+        let share = std::env::var("CYPRESS_WORKSPACE_PAINT_SHARE")
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|share| *share > 0.0)
+            .unwrap_or(PAINT_SHARE);
+        Self { share, ..Self::with_interval(interval) }
     }
 
     pub(crate) fn with_interval(interval: Duration) -> Self {
@@ -96,7 +137,34 @@ impl RedrawGate {
             pending: HashMap::new(),
             frame_since: None,
             frame_hold: false,
+            share: PAINT_SHARE,
+            paid_at: None,
         }
+    }
+
+    /// A flush of the window started at `started` and took `took`: painting
+    /// owes `took / share` of the UI thread's time from then (or from when
+    /// the earlier painting is paid back, if later), at most
+    /// `LONGEST_INTERVAL` ahead of the flush's end.
+    pub(crate) fn note_flush(&mut self, started: Instant, took: Duration) {
+        if took < EMPTY_FLUSH || self.share >= 1.0 {
+            return;
+        }
+        let from = self.paid_at.map_or(started, |paid| paid.max(started));
+        let owed = from + took.div_f64(self.share);
+        self.paid_at = Some(owed.min(started + took + LONGEST_INTERVAL));
+    }
+
+    /// Whether flushes are to be timed: only when a paint share is set.
+    pub(crate) fn counts_flushes(&self) -> bool {
+        self.share < 1.0
+    }
+
+    /// How long output must still wait for the painting budget.
+    fn budget_wait(&self, now: Instant) -> Option<Duration> {
+        self.paid_at
+            .and_then(|paid| paid.checked_duration_since(now + BUDGET_SLACK))
+            .filter(|wait| !wait.is_zero())
     }
 
     /// Whether the window's last frame is still with the compositor, read on
@@ -140,17 +208,21 @@ impl RedrawGate {
             return Verdict::Frame;
         }
         let interval = self.interval_for(id);
-        match self.last.get(&id) {
-            Some(&last) if now.saturating_duration_since(last) < interval => {
-                self.pending.insert(id, ());
-                Verdict::Later(interval - now.saturating_duration_since(last))
-            }
-            _ => {
-                self.last.insert(id, now);
-                self.pending.remove(&id);
-                Verdict::Now
-            }
+        let elapsed = self
+            .last
+            .get(&id)
+            .map_or(Duration::MAX, |last| now.saturating_duration_since(*last));
+        if elapsed < interval {
+            self.pending.insert(id, ());
+            return Verdict::Later(interval - elapsed);
         }
+        if let Some(wait) = self.budget_wait(now).filter(|_| elapsed < QUIET) {
+            self.pending.insert(id, ());
+            return Verdict::Later(wait);
+        }
+        self.last.insert(id, now);
+        self.pending.remove(&id);
+        Verdict::Now
     }
 
     /// A repaint of `id` happens for another reason: the interval restarts.
@@ -167,6 +239,7 @@ impl RedrawGate {
         }
         let mut due = Vec::new();
         let mut wait: Option<Duration> = None;
+        let budget = self.budget_wait(now);
         for &id in self.pending.keys() {
             // A pane held before it ever painted is due at once.
             let elapsed = self
@@ -174,11 +247,16 @@ impl RedrawGate {
                 .get(&id)
                 .map_or(Duration::MAX, |last| now.saturating_duration_since(*last));
             let interval = self.interval_for(id);
-            if elapsed >= interval {
-                due.push(id);
-            } else {
-                let remaining = interval - elapsed;
-                wait = Some(wait.map_or(remaining, |w| w.min(remaining)));
+            let remaining = match budget {
+                _ if elapsed < interval => Some(interval - elapsed),
+                // Every pane due waits for the budget, and is then released
+                // with the others in one pass.
+                Some(budget) => Some(budget),
+                None => None,
+            };
+            match remaining {
+                None => due.push(id),
+                Some(remaining) => wait = Some(wait.map_or(remaining, |w| w.min(remaining))),
             }
         }
         for id in &due {
@@ -349,6 +427,38 @@ mod tests {
         assert_eq!(gate.interval_for(id), LONGEST_INTERVAL);
         gate.forget(id);
         assert_eq!(gate.interval_for(id), Duration::from_millis(16));
+    }
+
+    #[test]
+    fn painting_is_held_to_its_share_of_the_thread_and_a_quiet_pane_is_not() {
+        let mut layout = Layout::default();
+        let busy = layout.open_first().unwrap();
+        let (quiet, _) = layout.split(busy, crate::pane_layout::Axis::Vertical).unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        gate.share = 0.4;
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        // Cheap flushes never hold output: 6 ms of painting every 16 ms is
+        // under the share.
+        assert_eq!(gate.request(busy, t0), Verdict::Now);
+        gate.note_flush(t0, Duration::from_millis(6));
+        assert_eq!(gate.request(busy, ms(16)), Verdict::Now);
+        // A 20 ms flush is paid back 50 ms after it started (less the slack).
+        gate.note_flush(ms(16), Duration::from_millis(20));
+        assert_eq!(gate.request(busy, ms(40)), Verdict::Later(Duration::from_millis(22)));
+        let (due, wait) = gate.due(ms(50));
+        assert!(due.is_empty());
+        assert_eq!(wait, Some(Duration::from_millis(12)));
+        // A pane quiet for a while paints its echo at once all the same.
+        assert_eq!(gate.request(quiet, ms(50)), Verdict::Now);
+        // Once paid back, the held pane is released.
+        assert_eq!(gate.due(ms(62)).0, vec![busy]);
+        // Flushes that draw nothing cost nothing, and a share of 1 holds nothing.
+        gate.note_flush(ms(70), Duration::from_micros(50));
+        assert_eq!(gate.budget_wait(ms(70)), None);
+        gate.share = 1.0;
+        gate.note_flush(ms(80), Duration::from_millis(500));
+        assert_eq!(gate.budget_wait(ms(81)), None);
     }
 
     #[test]

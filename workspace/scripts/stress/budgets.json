@@ -1,11 +1,11 @@
 {
  "pi4-1080p": {
   "alt-redraw@1": {
-   "app_cpu_pct_max": 112.2,
-   "draw_p95_ms_max": 33.7,
-   "latency_p95_ms_max": 60.1,
+   "app_cpu_pct_max": 101.1,
+   "draw_p95_ms_max": 27.8,
+   "latency_p95_ms_max": 58.0,
    "main_thread_wakeups_per_s_max": 92.6,
-   "paints_per_s_min": 30.3,
+   "paints_per_s_min": 40.1,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 67.3,
    "wakeups_per_s_max": 325.1
@@ -25,11 +25,11 @@
    "rss_peak_mb_max": 67.1
   },
   "alt-redraw@4": {
-   "app_cpu_pct_max": 107.9,
-   "draw_p95_ms_max": 8.9,
+   "app_cpu_pct_max": 94.3,
+   "draw_p95_ms_max": 7.6,
    "latency_p95_ms_max": 35.3,
    "main_thread_wakeups_per_s_max": 120.0,
-   "paints_per_s_min": 109.8,
+   "paints_per_s_min": 110.2,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 68.2,
    "wakeups_per_s_max": 439.8
@@ -42,11 +42,15 @@
    "rss_peak_mb_max": 64.8
   },
   "alt-redraw@8": {
+   "app_cpu_pct_max": 88.8,
    "bytes_per_s_min": 538788,
-   "draw_p95_ms_max": 6.9,
+   "draw_p95_ms_max": 4.0,
    "latency_p95_ms_max": 34.6,
+   "main_thread_wakeups_per_s_max": 252.9,
+   "paints_per_s_min": 217.8,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 65.0
+   "rss_peak_mb_max": 65.0,
+   "wakeups_per_s_max": 716.7
   },
   "blink@1": {
    "app_cpu_pct_max": 3.5,
@@ -111,9 +115,9 @@
    "rss_peak_mb_max": 68.6
   },
   "flood-sgr@1": {
-   "bytes_per_s_min": 2854473,
-   "draw_p95_ms_max": 21.2,
-   "latency_p95_ms_max": 97.7,
+   "bytes_per_s_min": 2855697,
+   "draw_p95_ms_max": 20.8,
+   "latency_p95_ms_max": 79.5,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 70.1
   },
@@ -132,9 +136,9 @@
    "rss_peak_mb_max": 70.7
   },
   "flood-sgr@4": {
-   "bytes_per_s_min": 3391654,
+   "bytes_per_s_min": 5017535,
    "draw_p95_ms_max": 6.8,
-   "latency_p95_ms_max": 210.8,
+   "latency_p95_ms_max": 163.2,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 71.1
   },
@@ -146,9 +150,9 @@
    "rss_peak_mb_max": 68.0
   },
   "flood-sgr@8": {
-   "bytes_per_s_min": 3929275,
-   "draw_p95_ms_max": 4.3,
-   "latency_p95_ms_max": 383.0,
+   "bytes_per_s_min": 7600920,
+   "draw_p95_ms_max": 3.8,
+   "latency_p95_ms_max": 205.6,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 68.3
   },
@@ -206,7 +210,7 @@
   "links@1": {
    "bytes_per_s_min": 5779196,
    "draw_p95_ms_max": 14.0,
-   "latency_p95_ms_max": 109.2,
+   "latency_p95_ms_max": 83.6,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 70.5
   },
@@ -225,9 +229,9 @@
    "rss_peak_mb_max": 71.2
   },
   "links@4": {
-   "bytes_per_s_min": 3292636,
+   "bytes_per_s_min": 4810222,
    "draw_p95_ms_max": 4.8,
-   "latency_p95_ms_max": 234.5,
+   "latency_p95_ms_max": 186.2,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 71.6
   },
@@ -239,9 +243,9 @@
    "rss_peak_mb_max": 68.6
   },
   "links@8": {
-   "bytes_per_s_min": 3759228,
+   "bytes_per_s_min": 6747843,
    "draw_p95_ms_max": 3.5,
-   "latency_p95_ms_max": 317.3,
+   "latency_p95_ms_max": 237.0,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 69.0
   },
@@ -318,21 +322,24 @@
    "wakeups_per_s_max": 1.0
   },
   "mixed@1": {
-   "app_cpu_pct_max": 10.0,
+   "app_cpu_pct_max": 9.1,
    "draw_p95_ms_max": 9.3,
-   "latency_p95_ms_max": 31.7,
-   "main_thread_wakeups_per_s_max": 48.5,
+   "latency_p95_ms_max": 30.0,
+   "main_thread_wakeups_per_s_max": 47.5,
    "paints_per_s_min": 13.1,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 65.2,
-   "wakeups_per_s_max": 86.0
+   "wakeups_per_s_max": 79.6
   },
   "mixed@16": {
-   "app_cpu_pct_max": 60.2,
+   "app_cpu_pct_max": 23.2,
    "draw_p95_ms_max": 1.8,
    "latency_p95_ms_max": 29.7,
+   "main_thread_wakeups_per_s_max": 273.2,
+   "paints_per_s_min": 153.4,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 80.8
+   "rss_peak_mb_max": 80.8,
+   "wakeups_per_s_max": 762.2
   },
   "mixed@2": {
    "app_cpu_pct_max": 13.7,
@@ -342,28 +349,34 @@
    "rss_peak_mb_max": 65.1
   },
   "mixed@4": {
-   "app_cpu_pct_max": 15.2,
-   "draw_p95_ms_max": 5.2,
+   "app_cpu_pct_max": 13.3,
+   "draw_p95_ms_max": 4.9,
    "latency_p95_ms_max": 35.4,
    "main_thread_wakeups_per_s_max": 113.6,
-   "paints_per_s_min": 41.7,
+   "paints_per_s_min": 42.0,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 68.3,
-   "wakeups_per_s_max": 228.4
+   "wakeups_per_s_max": 226.4
   },
   "mixed@6": {
-   "app_cpu_pct_max": 33.0,
+   "app_cpu_pct_max": 16.1,
    "draw_p95_ms_max": 4.5,
    "latency_p95_ms_max": 33.9,
+   "main_thread_wakeups_per_s_max": 144.7,
+   "paints_per_s_min": 60.8,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 68.4
+   "rss_peak_mb_max": 68.4,
+   "wakeups_per_s_max": 321.5
   },
   "mixed@8": {
-   "app_cpu_pct_max": 39.5,
-   "draw_p95_ms_max": 3.9,
+   "app_cpu_pct_max": 18.3,
+   "draw_p95_ms_max": 3.8,
    "latency_p95_ms_max": 30.8,
+   "main_thread_wakeups_per_s_max": 176.1,
+   "paints_per_s_min": 78.7,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 68.6
+   "rss_peak_mb_max": 68.6,
+   "wakeups_per_s_max": 426.9
   },
   "resize@1": {
    "bytes_per_s_min": 3319844,
@@ -452,11 +465,15 @@
    "wakeups_per_s_max": 224.9
   },
   "stream@16": {
+   "app_cpu_pct_max": 105.4,
    "bytes_per_s_min": 367460,
-   "draw_p95_ms_max": 2.7,
-   "latency_p95_ms_max": 112.0,
+   "draw_p95_ms_max": 1.9,
+   "latency_p95_ms_max": 25.8,
+   "main_thread_wakeups_per_s_max": 406.1,
+   "paints_per_s_min": 772.4,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 79.1
+   "rss_peak_mb_max": 79.1,
+   "wakeups_per_s_max": 1749.2
   },
   "stream@2": {
    "app_cpu_pct_max": 93.7,
@@ -466,29 +483,36 @@
    "rss_peak_mb_max": 67.8
   },
   "stream@4": {
-   "app_cpu_pct_max": 107.9,
-   "draw_p95_ms_max": 5.1,
-   "latency_p95_ms_max": 47.2,
+   "app_cpu_pct_max": 94.7,
+   "draw_p95_ms_max": 5.0,
+   "latency_p95_ms_max": 43.3,
    "main_thread_wakeups_per_s_max": 137.8,
-   "paints_per_s_min": 185.9,
+   "paints_per_s_min": 190.8,
    "repaint_mismatch_px_max": 0,
    "rss_peak_mb_max": 68.7,
    "wakeups_per_s_max": 473.6
   },
   "stream@6": {
+   "app_cpu_pct_max": 108.1,
    "bytes_per_s_min": 137906,
-   "draw_p95_ms_max": 6.1,
-   "latency_p95_ms_max": 70.8,
+   "draw_p95_ms_max": 4.7,
+   "latency_p95_ms_max": 43.0,
+   "main_thread_wakeups_per_s_max": 184.0,
+   "paints_per_s_min": 282.5,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 67.2
+   "rss_peak_mb_max": 67.2,
+   "wakeups_per_s_max": 681.9
   },
   "stream@8": {
+   "app_cpu_pct_max": 118.6,
    "bytes_per_s_min": 183873,
-   "draw_p95_ms_max": 3.3,
-   "latency_p95_ms_max": 78.1,
-   "paints_per_s_min": 203.5,
+   "draw_p95_ms_max": 3.2,
+   "latency_p95_ms_max": 43.9,
+   "main_thread_wakeups_per_s_max": 157.6,
+   "paints_per_s_min": 372.0,
    "repaint_mismatch_px_max": 0,
-   "rss_peak_mb_max": 67.8
+   "rss_peak_mb_max": 67.8,
+   "wakeups_per_s_max": 843.8
   },
   "trickle@1": {
    "app_cpu_pct_max": 3.5,

@@ -465,6 +465,35 @@ impl GridMemo {
         self.owe(rect, text, &owed)
     }
 
+    /// `request`, except that a change of content alone that `request`
+    /// repaints in full (a screen drawn all new, a scroll that leaves no row
+    /// to move) repaints every row and not the header: the geometry, the
+    /// colours and the header's status are the ones on the surface, so the
+    /// header there is the one a full repaint would draw. A header that did
+    /// change meanwhile is repainted by the draw's own follow-up (`plan`).
+    pub(crate) fn request_content<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        rect: GridRect,
+        text: TextSize,
+        status: u64,
+    ) -> Repaint {
+        let painted = self.key.map(Key::without_offset);
+        let painted_status = self.status;
+        let repaint = self.request(term, rect, text, status);
+        let key = Key::of(term, rect, text);
+        if repaint != Repaint::Full
+            || !enabled()
+            || painted_status != status
+            || painted != Some(key.without_offset())
+        {
+            return repaint;
+        }
+        self.key = Some(key);
+        self.shift = None;
+        self.owe(rect, text, &vec![true; term.screen_lines()])
+    }
+
     /// The given viewport rows (a cursor blink, a hover moving between
     /// references), repainted whatever their signature says.
     pub(crate) fn request_rows<T: EventListener>(
@@ -1052,6 +1081,64 @@ mod tests {
         assert_eq!(after[0], selected[0]);
         assert_ne!(after[1], selected[1]);
         assert_eq!(after[3], selected[3]);
+    }
+
+    #[test]
+    fn a_screen_drawn_all_new_repaints_its_rows_and_not_the_header() {
+        if !enabled() {
+            return;
+        }
+        let text = TextSize::DEFAULT;
+        let rect: GridRect = (3, 2, 40 * text.cell_width(), 8 * text.cell_height());
+        let new_term = || {
+            let size = crate::TermSize::new(40, 8);
+            let mut term = Term::new(
+                alacritty_terminal::term::Config::default(),
+                &size,
+                crate::EventSink::default(),
+            );
+            for i in 0..8 {
+                crate::session_processor().advance(&mut term, format!("first {i}\r\n").as_bytes());
+            }
+            term.reset_damage();
+            term
+        };
+        let painted = |term: &Term<crate::EventSink>, status: u64| {
+            let (rows, used): (Vec<u64>, Vec<u16>) = row_signatures_of(term, 0..term.screen_lines()).into_iter().unzip();
+            GridMemo {
+                key: Some(Key::of(term, rect, text)),
+                status,
+                rows: rows.into_iter().map(Some).collect(),
+                used,
+                ..GridMemo::default()
+            }
+        };
+        let flood = (0..8).map(|i| format!("other {i}\r\n")).collect::<String>();
+        // `request` repaints a screen replaced by output in full; the content
+        // request owes every row instead, under the grid's row damage.
+        let mut term = new_term();
+        let mut memo = painted(&term, 7);
+        crate::session_processor().advance(&mut term, flood.as_bytes());
+        assert_eq!(memo.request(&mut term, rect, text, 7), Repaint::Full);
+        let mut term = new_term();
+        let mut memo = painted(&term, 7);
+        crate::session_processor().advance(&mut term, flood.as_bytes());
+        let Repaint::Rows(rects) = memo.request_content(&mut term, rect, text, 7) else {
+            panic!("a change of content alone is a row repaint");
+        };
+        assert_eq!(rects, vec![(rect.0, rect.1, rect.2, 8 * text.cell_height())]);
+        assert!(memo.owed.iter().all(|owed| *owed));
+        assert!(memo.key == Some(Key::of(&term, rect, text)));
+        // A new header status, or a geometry not painted, is still a full repaint.
+        let mut term = new_term();
+        let mut memo = painted(&term, 7);
+        crate::session_processor().advance(&mut term, flood.as_bytes());
+        assert_eq!(memo.request_content(&mut term, rect, text, 8), Repaint::Full);
+        let mut term = new_term();
+        let mut memo = painted(&term, 7);
+        memo.key = None;
+        crate::session_processor().advance(&mut term, flood.as_bytes());
+        assert_eq!(memo.request_content(&mut term, rect, text, 7), Repaint::Full);
     }
 
     fn runs(old: &[u64], new: &[u64]) -> Option<(i32, Vec<(usize, usize)>)> {

@@ -45,6 +45,10 @@ struct Key {
 /// columns that hold any ink (the rest is skipped when blending).
 struct Mask {
     data: Vec<u8>,
+    /// One coverage byte per pixel when every pixel covers its three
+    /// channels alike (greyscale antialiasing, the usual case): the blend
+    /// then reads one byte and does the three channels in one word.
+    gray: Option<Vec<u8>>,
     top: i32,
     bottom: i32,
     left: i32,
@@ -65,8 +69,13 @@ impl Mask {
                 }
             }
         }
+        let gray = data
+            .chunks_exact(3)
+            .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
+            .then(|| data.chunks_exact(3).map(|pixel| pixel[0]).collect());
         Self {
             data,
+            gray,
             top,
             bottom: bottom.max(top),
             left,
@@ -250,6 +259,38 @@ fn mul(a: u32, b: u32) -> u32 {
     (t + (t >> 8)) >> 8
 }
 
+/// `0x00RRGGBB` spread to three 16-bit lanes, `0x00RR_00GG_00BB`.
+#[inline]
+fn spread(pixel: u32) -> u64 {
+    let pixel = u64::from(pixel);
+    (pixel & 0xFF) | (pixel & 0xFF00) << 8 | (pixel & 0xFF_0000) << 16
+}
+
+const LANES: u64 = 0x00FF_00FF_00FF;
+
+/// `mul` of each lane of `spread` pixels by `m`, the very same rounding:
+/// a lane's product and its carry stay inside its 16 bits.
+#[inline]
+fn mul_lanes(lanes: u64, m: u64) -> u64 {
+    let t = lanes * m + 0x0080_0080_0080;
+    ((t + ((t >> 8) & LANES)) >> 8) & LANES
+}
+
+/// The blend of `fg` (spread) over `dst` with coverage `m` in every channel:
+/// the per-channel blend of `Row::glyph`, three channels at a time.
+#[inline]
+fn blend_gray(fg: u64, dst: u32, m: u32) -> u32 {
+    let sum = mul_lanes(fg, u64::from(m)) + mul_lanes(spread(dst), u64::from(255 - m));
+    let sum = if sum & 0x0100_0100_0100 == 0 {
+        sum
+    } else {
+        // A lane over 255 is held at 255, as `.min(255)` does.
+        let clamp = |lane: u64| lane.min(255);
+        clamp(sum & 0xFFFF) | clamp(sum >> 16 & 0xFFFF) << 16 | clamp(sum >> 32 & 0xFFFF) << 32
+    };
+    (sum & 0xFF | sum >> 8 & 0xFF00 | sum >> 16 & 0xFF_0000) as u32
+}
+
 #[inline]
 fn pack(rgb: (u8, u8, u8)) -> u32 {
     u32::from(rgb.0) << 16 | u32::from(rgb.1) << 8 | u32::from(rgb.2)
@@ -341,8 +382,26 @@ impl Row {
             self.touched_left = self.touched_left.min(left + from);
             self.touched_right = self.touched_right.max(left + to);
         }
-        let (fr, fgreen, fb) = (u32::from(fg.0), u32::from(fg.1), u32::from(fg.2));
         let solid = pack(fg);
+        if let Some(gray) = &mask.gray {
+            if from < to {
+                let lanes = spread(solid);
+                let span = (to - from) as usize;
+                for y in mask.top..mask.bottom {
+                    let coverage = &gray[(y * glyph_width + from) as usize..][..span];
+                    let start = self.base + (y * self.width + left + from) as usize;
+                    for (d, &m) in self.batch.buf[start..start + span].iter_mut().zip(coverage) {
+                        match m {
+                            0 => {}
+                            255 => *d = solid,
+                            m => *d = blend_gray(lanes, *d, u32::from(m)),
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        let (fr, fgreen, fb) = (u32::from(fg.0), u32::from(fg.1), u32::from(fg.2));
         for y in mask.top..mask.bottom {
             let mask_row = (y * glyph_width) as usize * 3;
             let row = self.base + (y * self.width + left) as usize;
@@ -904,4 +963,27 @@ pub(crate) fn with_clip(rects: &[(i32, i32, i32, i32)], paint: impl FnOnce()) ->
 #[cfg(test)]
 pub(crate) fn blend_for_test(fg: u32, dst: u32, m: u32) -> u32 {
     (mul(fg, m) + mul(dst, 255 - m)).min(255)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_three_channel_blend_is_the_per_channel_blend() {
+        // Every foreground, destination and coverage value, each lane with
+        // its own pair so a carry between lanes would show.
+        for m in 0..=255u32 {
+            for f in 0..=255u32 {
+                for d in 0..=255u32 {
+                    let fg = f << 16 | (255 - f) << 8 | (f ^ 0x5A);
+                    let dst = d << 16 | (d ^ 0xA5) << 8 | (255 - d);
+                    let want = blend_for_test(f, d, m) << 16
+                        | blend_for_test(255 - f, d ^ 0xA5, m) << 8
+                        | blend_for_test(f ^ 0x5A, 255 - d, m);
+                    assert_eq!(blend_gray(spread(fg), dst, m), want, "f {f} d {d} m {m}");
+                }
+            }
+        }
+    }
 }

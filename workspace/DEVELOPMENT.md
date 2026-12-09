@@ -875,8 +875,17 @@ sides, and everything is repainted when no shift saves anything (a flood that
 replaces the whole screen between two paints is told by three probe rows
 before any row is hashed), when the rows are not known to be on the surface or
 when a copy did not reach it. A full-screen program that clears the screen and
-draws it again repaints only the rows that differ unless most do. The
-alternate screen, a resize or a colour change repaints the pane. Callers that
+draws it again repaints only the rows that differ unless most do. Output that
+leaves no row to keep or move (a screen drawn all new, a scroll of more than
+the pane between two paints) repaints every row of the grid but not the
+header, when the geometry, the colours and the header's status are the ones
+already painted (`GridMemo::request_content`); a header that changed
+meanwhile is repainted by the draw's follow-up. The
+alternate screen, a resize or a colour change repaints the pane. A glyph whose
+coverage is the same in its three channels (greyscale antialiasing, the usual
+case) is blended from one coverage byte per pixel, the three channels in one
+64-bit word with the same `div255` rounding (`render_fast::blend_gray`,
+checked against the per-channel blend for every value). Callers that
 move the viewport without asking `request_grid_repaint` (a pane's own
 `redraw()`) repaint the whole pane, as before. Output
 repaints of a pane are held to at least 16 ms apart, or one and a half times
@@ -888,7 +897,15 @@ compositor (`redraw_gate::frame_pending` reads FLTK's `wld_window::frame_cb`):
 the frame callback wakes the loop and every pane with new output is painted
 in that pass, one flush and one commit with only their damage; a frame
 pending for 100 ms gets one pass of drawing anyway. Nothing the user drives
-waits for it.
+waits for it. `CYPRESS_WORKSPACE_PAINT_SHARE=0.4` (any value below 1) also
+holds painting as a whole to that share of the UI thread: each flush of the
+window is timed, output repaints wait until the painting is paid back at that
+share, every pane with output due is then painted in the same flush, and a
+pane quiet for 50 ms paints its next change at once whatever the budget. It is
+off by default; see CPU bar below for what it does on a Raspberry Pi and why
+it is the owner's decision. Under X11 every window flush sends an event 0 to
+every widget; the panes' and the status bar's handlers return at once on it
+instead of measuring their text.
 `CYPRESS_WORKSPACE_FULL_REPAINT=1` turns row repaint off;
 `CYPRESS_WORKSPACE_LEGACY_PAINT=1` selects the per-cell painter at run time (and
 full repaint with it); a toolkit scale other than 1 repaints in full as well.
@@ -1350,6 +1367,103 @@ every row that would have loosened a ceiling or floor from this pass kept its
 budget as it was. The X11 rows of the 6 and 16 pane counts, `links`,
 `resize@*`, `trickle`, `mixed@6/8/16` and `scroll@8` that the budget file does
 not hold were not added in this pass.
+
+### CPU bar
+
+The owner's requirement for the Raspberry Pi class: no realistic scenario may
+take 50 % of one core or more, short of an extreme circumstance (a flood that
+any terminal answers with a full core: `flood-sgr`, `scroll`, `links`,
+`resize`), and light output must stay as fluid as it is.
+
+What changed to approach it, each measured on a Raspberry Pi 4 (aarch64) at
+1920x1080 on a headless compositor, and identical pixels throughout (the 15
+fast-paint, 24 partial-repaint and 45 header fixture cases on Wayland and on
+X11, `repaint_mismatch_px` 0 in every run): the greyscale glyph blend in one
+64-bit word (the frame of `alt-redraw@1` from about 21 to about 12.5 ms of
+painting), the content-only row repaint instead of a whole-pane repaint (the
+header was redrawn and its text laid out with Pango on most paints of
+`stream@4` under X11 and on a sixth of them under Wayland), and the event-0
+early return (under X11 a Pango layout of the harness label per pane per
+flush). The paint-share hold (`CYPRESS_WORKSPACE_PAINT_SHARE`) is built and
+off; see the trade below.
+
+Interleaved A/B, the gui_beta build before these changes (base) against the
+build after (head), same session, window and compositor; min / median / max
+(three runs of 10 s; `mixed@16`, and the head of `stream@4`, `stream@8` and
+`alt-redraw@*`, are two runs of 5 s of the final build, whose only difference
+from the 10 s head is that it no longer flushes the window ahead of the wait
+when no paint share is set):
+
+| row | backend | CPU % base → head | paints/s base → head | pane paint p95 ms base → head | echo p95 ms base → head | under 50 %? |
+| --- | --- | --- | --- | --- | --- | --- |
+| typing@1 | Wayland | 2.3 / 2.3 / 2.4 → 2.3 / 2.4 / 3 | 10 → 10 | 1.65 → 1.68 | 2.43 / 2.45 / 2.48 → 2.48 / 2.48 / 3.56 | yes |
+| typing@1 | X11 | 3 / 3.2 / 3.6 → 2.6 / 2.6 / 2.7 | 10 → 10 | 1.5 → 1.52 | 2.18 / 2.19 / 3.72 → 2.16 / 2.16 / 2.17 | yes |
+| stream@1 | Wayland | 40.09 / 40.09 / 40.29 → 39.09 / 40.49 / 40.49 | 56.1 → 56.0 | 5.24 → 5.21 | 19.77 → 17.7 | yes (target 35 % not met) |
+| stream@1 | X11 | 26.8 / 27.59 / 27.9 → 24 / 24.2 / 24.5 | 61.8 → 61.9 | 2.23 → 2.33 | 16.15 → 17.87 | yes |
+| stream@4 | Wayland | 79.39 / 80.07 / 80.11 → 70.6 / 71.11 | 206.5 → 212 | 4.57 → 2.78 | 20.78 → 21.9 | no |
+| stream@4 | X11 | 102.65 / 102.83 / 103.26 → 84.4 / 85.8 | 101.3 → 119 | 9.13 → 7.4 | 46.29 → 40.9 / 50.4 | no |
+| stream@8 | Wayland | 102.13 / 102.19 / 102.25 → 88.57 / 90.8 | 232.8 → 411 | 3.45 → 1.52 | 39.97 → 21.31 / 31.56 | no |
+| stream@8 | X11 | 104.38 / 104.74 / 104.94 → 74.61 / 78.33 | 112.3 → 140 | 8.14 → 5.4 | 62.58 → 51.58 / 64.62 | no |
+| mixed@16 | Wayland | 25.19 / 26.4 → 15.8 / 19.4 | 172 → 170 | 3.3 → 0.9 | 16.8 → 16.42 / 18.27 | yes |
+| mixed@16 | X11 | 87.39 / 88.2 → 54.5 / 54.79 | 136 → 154 | 6.9 → 2.4 | 88.23 / 180.28 → 26.42 / 27.46 | no |
+| alt-redraw@1 | Wayland | 84.24 / 84.32 / 84.39 → 75.45 / 75.53 | 32.3 → 44.5 | 22.63 → 18.3 | 35.87 → 40.88 / 51.46 (10 s runs: 28.46) | no |
+| alt-redraw@1 | X11 | 82.03 / 83.09 / 84.18 → 70.35 / 73.2 | 33.2 → 45 | 24.19 → 17.6 | 35.86 → 22.31 / 32.64 | no |
+| alt-redraw@4 | Wayland | 80.78 / 80.8 / 81.3 → 70.19 / 70.76 | 121.8 → 122 | 5.26 → 4.5 | 22.65 → 21.5 / 21.92 | no |
+| alt-redraw@4 | X11 | 102.17 / 102.23 / 102.57 → 102.16 / 102.44 | 104.6 → 94 / 101 | 8.21 → 11 | 38.31 → 48.86 / 53.65 | no, and worse |
+
+Read with care: the 5 s pairs are two runs, so a difference inside the
+spread of the base's three runs is noise. Two figures are worse and are not
+noise. `alt-redraw@4` under X11, saturated before and after, now paints a
+little less often at a higher pane paint p95 and echo p95, and the X11 rows
+that stay near a full core (`alt-redraw@4`, `stream@4`) hold more memory at
+peak (28 → 40 MB and 36 → 54 MB; a 10 s run of `alt-redraw@4` reached 88 MB,
+over its 43.3 MB budget, its RSS rising for as long as the UI thread was
+saturated and falling at the end), which points at cairo-xlib's shared-memory
+uploads piling up behind a virtual X server that gets less of the board's CPU
+while the client paints faster; it was not established further. And
+`stream@1` X11 echo p95 is about 1.7 ms higher (budget 39 ms). In the 10 s
+Wayland matrix of the head, the UI wake-up ceilings of `alt-redraw@1`,
+`alt-redraw@4` and one run of `stream@4` were exceeded (for example 67 → 94
+a second at `alt-redraw@1`): the UI thread no longer runs back to back, so it
+sleeps and wakes between frames, and a full-screen program is painted more
+often now that its paint is cheaper. Those budget rows were not loosened.
+
+Rows not re-measured with the final build: `idle`, `trickle`, `blink`,
+`minimized-stream`, `links`, `resize`, `scroll`, `flood-sgr` (no code path of
+theirs changed beyond the cheaper glyph blend; the 10 s Wayland matrix of the
+previous head build read them at or below their earlier CPU, with more paints
+in the floods), and `typing@4/8`, `mixed@1/4/6/8`, `stream@6/16`,
+`alt-redraw@8` beyond that matrix (Wayland: `stream@6` 101 → 81 %,
+`stream@16` 104 → 79 %, `alt-redraw@8` 74 → 66 %, `mixed@8` 14.9 → 11.8 %).
+
+Which rows meet the bar: typing, trickle, blink, idle, minimized, `mixed` up to
+16 panes on Wayland and up to 8 under X11, and `stream@1` on both backends.
+Which do not, and why: `alt-redraw` (every cell of every frame changes, 30
+frames a second; a frame costs about 15 ms of painting and commit on
+Wayland, so 30 frames are about 45 % before parsing), `stream` at 4 panes or
+more, `mixed@16` under X11, and the floods by design. They can be brought
+under half a core only by painting fewer frames. The paint-share hold does
+that and degrades smoothly (one share for the whole window, every pane due
+painted in one flush, a quiet pane's echo never held). Measured on Wayland
+with the 8 s runs of the build before the content-row change, CPU % and
+paints/s at shares 1 / 0.5 / 0.4 / 0.3: `stream@4` 69 / 61 / 49 / 39 % at
+213 / 154 / 106 / 69 paints; `stream@8` 88 / 70 / 56 / 45 % at 414 / 284 /
+228 / 136; `alt-redraw@1` 75 / 58 / 48 / 40 % at 45 / 24 / 18 / 15 paints
+(echo p95 27 / 51 / 56 / 64 ms); `alt-redraw@4` 70 / 61 / 50 / 46 % at 122 /
+98 / 76 / 50. Under X11 the flush time the hold measures does not follow the
+cost (the X server does part of the work), and the same shares gave uneven
+results (`stream@8` 80 / 86 / 74 / 82 %). Every share that brings these rows
+under 50 % on Wayland also takes them below the `paints_per_s_min` fluidity
+floors of their budget rows (for example `alt-redraw@1` 18 paints against a
+floor of 30.3 at share 0.4, `stream@4` 106 against 185.9), so it is off until
+the owner decides between the frame rate of heavy output and the CPU bar.
+
+Budgets: the `pi4-1080p` rows `stream@4/6/8/16`, `mixed@1/4/6/8/16`,
+`alt-redraw@1/4/8`, `flood-sgr@1/4/8` and `links@1/4/8` were regenerated by
+`make_budgets.py` from the 10 s Wayland medians and merged field by field,
+keeping the old value wherever the new one would be looser (CPU ceilings,
+paint floors and latency ceilings tightened; the wake-up ceilings that the
+head exceeds stay as they were). No `pi4-1080p-x11` row was changed.
 
 ## Native workspace CI
 

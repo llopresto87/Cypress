@@ -374,6 +374,11 @@ fn handle(
     pointer: &Rc<Cell<Pointer>>,
     send: app::Sender<Action>,
 ) -> bool {
+    // An event 0 (under X11, one per window flush) is never the bar's, and
+    // laying the bar out measures its text.
+    if event == Event::NoEvent {
+        return false;
+    }
     let (x0, y0) = (widget.x(), widget.y());
     let (layout_geometry, dock) = layout_for(widget.w(), widget.h(), state);
     let (ex, ey) = (app::event_x() - x0, app::event_y() - y0);
