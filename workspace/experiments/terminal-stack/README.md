@@ -291,6 +291,18 @@ pane reports oversized input, invalid UTF-8, unsupported control characters,
 or insufficient queue space without inserting a partial paste. Paste is
 available in both macOS trials.
 
+Dropping files works like pasting. Drag one or more files from a file manager
+onto a running terminal pane, plain terminal or project console, and the pane
+outlines in the accent colour while the drag hovers over it. On release the
+pane is selected and the paths are typed at the prompt as given, separated by
+one space, quoted for the shell only when they need it (single quotes for
+POSIX shells and PowerShell, double quotes for cmd.exe), with no newline, so
+nothing runs until you press Enter. The drop follows the paste rules: bracketed
+paste is honoured, and the 64 KiB limit applies. A drop of more than 256 paths, or with a
+control character in a path, is refused whole with a note in the pane. Dropped
+text without file links pastes as text. Stopped panes, the sidebar, the top bar
+and any open panel refuse the drop. The dropped files are never opened or read.
+
 On Linux and Windows, paste with Shift+Insert; copy with Ctrl+Shift+C; macOS keeps
 Command+V and Command+C. Ctrl+Shift+V is Split vertical, and plain Ctrl+V and
 Ctrl+C reach the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL),

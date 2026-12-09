@@ -47,6 +47,7 @@ If the window does not open on Linux, check [What it needs](#what-it-needs).
 |---|---|
 | Keep several agent sessions in view | Any number of panes; split right or below (**Ctrl+Shift+V** / **H**), drag a pane header to dock it beside another, or open the Arrange bar (**Ctrl+Shift+F6**). Sessions keep running when a pane is minimized to the dock in the status bar (**Ctrl+Shift+D**). |
 | Read a spec while the agent cites it | Click a printed identifier such as `SPEC-0012`, or the path of a project file, in a project console. It opens rendered in the document inspector, with a Source view, an outline, tables and find. **Shift+click** opens it without sending the click to the program. |
+| Hand a file to an agent | Drag a file, such as a screenshot, from your file manager onto a running terminal pane. Its path is typed at the prompt, quoted for the shell and never run. |
 | Return to a folder later | **Bookmarks** (**Ctrl+Shift+B**) lists folders you opened a plain terminal in, with a pin and rename. |
 | Work in several projects | Every project console has its own folder and its own program (Claude Code, OpenCode or a shell). The inspector follows the selected console, so each project keeps its own last document. |
 | Change the look | **Settings** (**Ctrl+Shift+S**): Dark, Light or High contrast, a separate terminal palette, any colour you type, text size 12 to 20 points, scrollback from off to 2,000 lines. The sun button on the top bar cycles the theme. |

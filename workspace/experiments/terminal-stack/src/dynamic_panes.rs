@@ -1973,6 +1973,8 @@ fn new_pane(
                 draw_focus.find_hit.get().is_some_and(|(console, revision, _)| {
                     console == id && revision == session.terminal_revision
                 }),
+                // The drop outline is drawn over the pane the same way.
+                crate::terminal_drop::hovering(id.serial()),
             ],
         );
         // Same condition as the click path: only the console whose references
@@ -2026,6 +2028,12 @@ fn new_pane(
                     (text.cell_width(), text.cell_height()),
                 );
             }
+        }
+        if crate::terminal_drop::hovering(id.serial()) {
+            let t = theme::tokens();
+            draw::set_draw_color(theme::color(t.accent_bright));
+            draw::draw_rect(x, y, w, h);
+            draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
         }
     });
     let event_session = Rc::downgrade(&session);
@@ -2248,6 +2256,66 @@ fn new_pane(
                 true
             }
             Event::Enter => true,
+            // A file dropped on a terminal pane is typed like a paste.
+            Event::DndEnter | Event::DndDrag => {
+                let accept = drop_accepts(frame, id, &focus, &event_session);
+                let hover = accept.then_some(id.serial());
+                if (accept || crate::terminal_drop::hovering(id.serial()))
+                    && crate::terminal_drop::set_hover(hover)
+                {
+                    frame.redraw();
+                }
+                accept
+            }
+            Event::DndLeave => {
+                if crate::terminal_drop::hovering(id.serial()) {
+                    crate::terminal_drop::set_hover(None);
+                    frame.redraw();
+                }
+                crate::terminal_drop::disarm();
+                true
+            }
+            Event::DndRelease => {
+                if crate::terminal_drop::hovering(id.serial()) {
+                    crate::terminal_drop::set_hover(None);
+                    frame.redraw();
+                }
+                crate::terminal_drop::disarm();
+                if drop_accepts(frame, id, &focus, &event_session)
+                    && focus_pane(frame, id, &focus, true)
+                {
+                    crate::terminal_drop::arm(id.serial());
+                    true
+                } else {
+                    false
+                }
+            }
+            Event::Paste if crate::terminal_drop::take_armed(id.serial()) => {
+                let length = usize::try_from(app::event_length()).unwrap_or(0);
+                let payload = (length <= crate::terminal_drop::MAX_PAYLOAD_BYTES)
+                    .then(app::event_text)
+                    .filter(|text| text.len() == length);
+                if let Some(session) = event_session.upgrade() {
+                    if let Ok(mut session) = session.try_borrow_mut() {
+                        let prepared = match payload {
+                            Some(text) => crate::terminal_drop::prepare(
+                                &text,
+                                session.drop_shell,
+                                cfg!(windows),
+                            ),
+                            None => Err(crate::terminal_drop::Reject::TooLarge),
+                        };
+                        match prepared {
+                            Ok(text) => {
+                                focus.paste.request_drop(id, &mut session, text);
+                            }
+                            Err(reject) => session.input_notice = Some(reject.notice().into()),
+                        }
+                    }
+                    frame.redraw();
+                }
+                true
+            }
             // FLTK delivers a requested clipboard read here (see
             // `terminal_paste::clipboard_text_for`); macOS reads it directly.
             #[cfg(not(target_os = "macos"))]
@@ -2894,6 +2962,36 @@ fn clear_console_input(focus: &Focus, panes: &mut HashMap<ConsoleId, Pane>) {
         }
     }
     focus.clear_input();
+}
+
+/// A drag may land on this pane: a terminal with a running session, no panel
+/// or dialog over it, and nothing holding input.
+fn drop_accepts(
+    frame: &Frame,
+    id: ConsoleId,
+    focus: &Focus,
+    session: &std::rc::Weak<RefCell<Session>>,
+) -> bool {
+    !crate::terminal_drop::panel_open()
+        && focus.launch.get().is_none()
+        && !focus.confirming_dialog.get()
+        && !focus.reader_blocks_input.get()
+        && !focus.review_blocks_input.get()
+        && !focus.review_intent_blocks_input()
+        && !focus.find_blocks_new_input(id)
+        && !focus.ownership.blocks_input()
+        && frame.visible_r()
+        && frame.active_r()
+        && session.upgrade().is_some_and(|session| {
+            session.try_borrow().is_ok_and(|session| {
+                !session.input_stop.is_stopped()
+                    && !session.user_stop_requested
+                    && !session.connection_closed
+                    && session.exit_status.is_none()
+                    && session.failure.is_none()
+                    && session.writer.is_some()
+            })
+        })
 }
 
 fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bool {
@@ -9022,6 +9120,12 @@ pub(crate) fn run(
             let right_open = reader.as_ref().is_some_and(reader::Reader::panel_visible);
             let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open);
             launcher_open.set(panel_open);
+            crate::terminal_drop::set_panel_open(
+                panel_open
+                    || settings_panel.as_ref().is_some_and(|panel| panel.is_open())
+                    || registration.as_ref().is_some_and(|form| form.is_open())
+                    || bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open),
+            );
             let bookmarks_shown = bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open);
             bookmarks_open.set(bookmarks_shown);
             let projects_open =
@@ -9194,9 +9298,21 @@ pub(crate) fn run(
                 dock,
             });
         }
+        let mut dropped_text: Option<String> = None;
         let output_ready = focus
             .paste
-            .drain_stamped(|input, keyboard_epoch| match input {
+            .drain_stamped(|input, keyboard_epoch| match match input {
+                // A drop is a paste whose text is already in hand.
+                ClipboardInput::Dropped(id, epoch, text) => {
+                    dropped_text = Some(text);
+                    ClipboardInput::Paste(id, epoch)
+                }
+                other => {
+                    dropped_text = None;
+                    other
+                }
+            } {
+                ClipboardInput::Dropped(..) => {}
                 ClipboardInput::Paste(id, rejection_epoch) => {
                     let mut accepted = false;
                     if let Some((pane, session)) = panes
@@ -9213,8 +9329,12 @@ pub(crate) fn run(
                                 && pane.frame.active_r()
                                 && pane.frame.has_focus()
                         };
+                        let dropped = dropped_text.take();
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
-                            crate::terminal_paste::clipboard_text_for(&pane.frame)
+                            match dropped {
+                                Some(text) => Ok(Some(text)),
+                                None => crate::terminal_paste::clipboard_text_for(&pane.frame),
+                            }
                         }) {
                             let mut terminal = session.borrow_mut();
                             let breaks =

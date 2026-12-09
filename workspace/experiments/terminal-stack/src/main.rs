@@ -53,6 +53,7 @@ mod terminal_admission;
 #[cfg(test)]
 #[cfg(unix)]
 mod terminal_apps_tests;
+mod terminal_drop;
 mod terminal_focus;
 mod terminal_geometry;
 mod terminal_input;
@@ -248,6 +249,8 @@ impl PointerQueue {
 
 enum ClipboardInput<T> {
     Paste(T, u64),
+    /// Text delivered by a file drop: a paste whose text is already in hand.
+    Dropped(T, u64, String),
     Copy(T, Result<Option<String>, terminal_selection::CopyError>),
     CopySelection(T),
     Viewport {
@@ -281,6 +284,17 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
     fn request_paste(&self, target: T, session: &mut Session) -> bool {
         if self.push_stamped(
             ClipboardInput::Paste(target, session.paste_rejection_epoch),
+            session.keyboard_rejection_epoch,
+        ) {
+            return true;
+        }
+        session.block_paste_submission();
+        false
+    }
+
+    fn request_drop(&self, target: T, session: &mut Session, text: String) -> bool {
+        if self.push_stamped(
+            ClipboardInput::Dropped(target, session.paste_rejection_epoch, text),
             session.keyboard_rejection_epoch,
         ) {
             return true;
@@ -377,6 +391,7 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         self.pending.borrow_mut().retain(|(input, _)| {
             let session = match input {
                 ClipboardInput::Paste(id, _)
+                | ClipboardInput::Dropped(id, _, _)
                 | ClipboardInput::Copy(id, _)
                 | ClipboardInput::CopySelection(id)
                 | ClipboardInput::Scroll(id, _)
@@ -1726,6 +1741,8 @@ struct Session {
     /// The friendly name of the launched program (`Claude Code`, `Shell`, ...),
     /// shown in the pane header. Derived from the command at launch.
     harness: String,
+    /// How a file dropped on this pane is quoted (see `terminal_drop`).
+    drop_shell: terminal_drop::Shell,
     terminal_config: Config,
     terminal_revision: u64,
     cursor_blink: render::CursorBlink,
@@ -2822,6 +2839,10 @@ impl Session {
         let harness = dynamic_panes::launched_program(command.get_argv())
             .map(dynamic_panes::harness_label)
             .unwrap_or_default();
+        let drop_shell = terminal_drop::Shell::for_program(
+            dynamic_panes::launched_program(command.get_argv()).unwrap_or(""),
+            cfg!(windows),
+        );
         let pty = native_pty_system().openpty(size.pty())?;
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
@@ -2997,6 +3018,7 @@ impl Session {
         let replies = EventSink::default();
         Ok(Self {
             harness,
+            drop_shell,
             term: Term::new(
                 config.clone(),
                 &TermSize::new(size.cols as usize, size.rows as usize),
@@ -5697,6 +5719,7 @@ fn fixed_terminal_fixture(
             }
         }
         let output_ready = clipboard_paste.drain_stamped(|input, keyboard_epoch| match input {
+            ClipboardInput::Dropped(..) => {}
             ClipboardInput::Paste(index, rejection_epoch) => {
                 let owns_paste = || {
                     native_window_is_key(&window)
