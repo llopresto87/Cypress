@@ -144,6 +144,10 @@ fn queue_bookmark_edit(
 }
 
 /// The folders of the registered projects: the ones Bookmarks never lists.
+/// How many short event turns a popup menu lets through after it closes, for the
+/// system's focus report to arrive (see `Focus::with_popup_menu`).
+const POPUP_SETTLE_TURNS: usize = 8;
+
 fn registered_folders(registry: &registration::Registry) -> Vec<PathBuf> {
     registry
         .iter()
@@ -714,6 +718,24 @@ impl Focus {
         self.modal_dialog.set(was_open);
         restore_focus();
         result
+    }
+
+    /// Run a popup menu without its keyboard-focus hand-off counting as the
+    /// window going inactive and back. The system reports the focus change
+    /// after the menu has returned, so the pending events are let through
+    /// (briefly) while the window's activity is still held; a command queued
+    /// after this is stamped with an epoch nothing advances afterwards.
+    fn with_popup_menu<R>(&self, menu: impl FnOnce() -> R) -> R {
+        self.with_modal_dialog(
+            || {
+                let picked = menu();
+                for _ in 0..POPUP_SETTLE_TURNS {
+                    let _ = app::wait_for(0.01);
+                }
+                picked
+            },
+            || {},
+        )
     }
 
     /// The toolkit's current answer to "does the window have keyboard focus",
@@ -10391,13 +10413,13 @@ pub(crate) fn run(
                         switcher.can_add,
                     )
                 };
-                if let Some(command) = pane_move_menu::choose(
-                    request.console,
-                    &others,
-                    &targets,
-                    request.x,
-                    request.y,
-                ) {
+                // The menus take the system's keyboard focus while they are up:
+                // read as the window going inactive and back, that would advance
+                // the ownership epoch after the command is stamped and drop it.
+                let chosen = focus.with_popup_menu(|| {
+                    pane_move_menu::choose(request.console, &others, &targets, request.x, request.y)
+                });
+                if let Some(command) = chosen {
                     command.queue(&focus, send, false);
                 }
             }
@@ -10520,7 +10542,9 @@ pub(crate) fn run(
             if dock_menus_allowed {
                 let switcher = top_bar.switcher.borrow().clone();
                 match menu {
-                    WorkspaceMenu::Folded(x, y) => match workspace_switch::choose_folded(&switcher, x, y) {
+                    WorkspaceMenu::Folded(x, y) => match focus
+                        .with_popup_menu(|| workspace_switch::choose_folded(&switcher, x, y))
+                    {
                         Some(Some(index)) => PaneCommand::Workspace(WorkspaceCommand::Show(index as u8))
                             .queue(&focus, send, false),
                         Some(None) => {
@@ -10535,9 +10559,10 @@ pub(crate) fn run(
                                 switcher.current,
                                 switcher.can_add,
                             );
-                            if let Some(command) =
+                            let chosen = focus.with_popup_menu(|| {
                                 pane_move_menu::choose_workspace(console, &targets, x, y, false)
-                            {
+                            });
+                            if let Some(command) = chosen {
                                 command.queue(&focus, send, false);
                             }
                         }
