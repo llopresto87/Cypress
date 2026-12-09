@@ -496,6 +496,10 @@ struct Typed {
 const TYPE_AFTER_PROMPT: Duration = Duration::from_millis(300);
 const TYPE_WITHOUT_PROMPT: Duration = Duration::from_secs(4);
 const TYPE_GIVE_UP: Duration = Duration::from_secs(30);
+/// How long after a direct resume start (the harness itself, given the resume
+/// arguments) a failing exit counts as "could not resume" rather than as the
+/// end of a session.
+const DIRECT_FAIL_WINDOW: Duration = Duration::from_secs(45);
 
 /// The per-pane records, the probe's cadence and its worker thread.
 pub(super) struct Watch {
@@ -505,6 +509,9 @@ pub(super) struct Watch {
     in_flight: bool,
     changed: bool,
     typed: HashMap<ConsoleId, Typed>,
+    /// Panes started with the harness itself resuming a saved session: when
+    /// it started and the folder to fall back to.
+    direct: HashMap<ConsoleId, (Instant, PathBuf)>,
     /// A wake-up is armed for a waiting resume command (only while one waits).
     typed_timer: std::rc::Rc<std::cell::Cell<bool>>,
     /// Builds the prober for the worker and the final probe (tests swap it).
@@ -520,6 +527,7 @@ impl Default for Watch {
             in_flight: false,
             changed: false,
             typed: HashMap::new(),
+            direct: HashMap::new(),
             typed_timer: std::rc::Rc::default(),
             roots: Roots::from_environment,
         }
@@ -673,6 +681,56 @@ impl Watch {
     /// Type `record`'s resume command into `console`'s shell once it is ready.
     pub(super) fn queue_typed(&mut self, console: ConsoleId, record: &Record, now: Instant) {
         self.typed.insert(console, Typed { line: record.typed_line(), queued: now, drawn: None });
+    }
+
+    /// `console` was started with the harness resuming a saved session
+    /// directly, in `folder`: if that process fails at once, the pane falls
+    /// back to a plain terminal there (see `failed_direct`).
+    pub(super) fn note_direct(&mut self, console: ConsoleId, folder: PathBuf, now: Instant) {
+        self.direct.insert(console, (now, folder));
+    }
+
+    /// The direct resumes that failed (the harness exited with an error, or
+    /// could not be waited for, within the window and not by the user's stop),
+    /// as `(console, folder)`. Each is reported once; entries of panes that
+    /// are gone, ended cleanly or outlived the window are dropped.
+    pub(super) fn failed_direct(
+        &mut self,
+        panes: &HashMap<ConsoleId, super::Pane>,
+        now: Instant,
+    ) -> Vec<(ConsoleId, PathBuf)> {
+        let mut failed = Vec::new();
+        self.direct.retain(|console, (started, folder)| {
+            let Some(pane) = panes.get(console) else { return false };
+            if now.duration_since(*started) > DIRECT_FAIL_WINDOW {
+                return false;
+            }
+            let Some(session) = pane.session.as_ref().and_then(|session| session.try_borrow().ok()) else {
+                // Still the placeholder (the start is under way) or busy.
+                return true;
+            };
+            if session.user_stop_requested {
+                return false;
+            }
+            match &session.exit_status {
+                None => !session.connection_closed || {
+                    failed.push((*console, folder.clone()));
+                    false
+                },
+                Some(Ok(status)) if status.success() => false,
+                Some(_) => {
+                    failed.push((*console, folder.clone()));
+                    false
+                }
+            }
+        });
+        failed
+    }
+
+    /// Whether a direct resume is still being watched (the loop then checks
+    /// each such pane when it wakes).
+    pub(super) fn has_direct(&self) -> bool {
+        !self.direct.is_empty()
     }
 
     /// Whether a typed resume still waits for some pane (the loop then checks

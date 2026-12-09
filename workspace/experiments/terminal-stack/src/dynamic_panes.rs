@@ -309,6 +309,9 @@ enum Action {
     /// The Settings panel asked for something.
     Settings(settings::Event),
     StartExisting(FocusStamp),
+    /// A console started with its harness resuming a saved session failed at
+    /// once: it becomes a plain terminal in this folder.
+    ResumeFallback(ConsoleId, PathBuf),
     ApplyConsoleControl(ConsoleControl, u64),
     ResolveConsoleConfirmation(u64, bool),
     ResolveMultilinePaste(u64, bool),
@@ -7749,6 +7752,86 @@ pub(crate) fn run(
             clear_console_input(&focus, &mut panes);
             notice = None;
             let selected = focus.selected.get();
+            // Replace console `$id` with a plain terminal (a new shell, in
+            // `$remembered` when that folder still exists, otherwise the home
+            // folder). `$saved_session` is the coding-session record a restored
+            // stopped terminal resumes; a failed start gives it back.
+            macro_rules! restart_as_plain_terminal {
+                ($id:expr, $remembered:expr, $saved_session:expr) => {{
+                    let id: ConsoleId = $id;
+                    let remembered: Option<PathBuf> = $remembered;
+                    let saved_session: Option<harness_resume::Record> = $saved_session;
+                    let attempt = (|| -> Result<Session, String> {
+                        let home = launcher::plain_terminal_restart_folder(
+                            remembered.as_deref(),
+                            registration::harness::user_home(),
+                        )?;
+                        let shell = registration::harness::user_shell();
+                        let size = initial_console_size(
+                            &layout,
+                            LaunchTarget::Existing(id),
+                            launch_bounds(
+                                &window,
+                                inspector.as_ref(),
+                                sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
+                            ),
+                            text_size,
+                        )
+                        .ok_or("Console layout changed before startup. Try again.")?;
+                        let lease = admission.reserve().map_err(str::to_owned)?;
+                        Session::open_plain_terminal(&shell, &home, size, lease)
+                            .map_err(|error| format!("Could not start {}: {error}", shell.display()))
+                    })();
+                    match attempt {
+                        Ok(session) => {
+                            focus.paste.discard_session(id);
+                            let previous = panes.remove(&id).expect("terminal pane");
+                            let title = previous.title.clone();
+                            let custom = previous.custom_title();
+                            let start_dir = previous.start_dir.clone().or_else(|| remembered.clone());
+                            previous.remove_frame();
+                            let mut pane = new_pane(
+                                session,
+                                id,
+                                PaneKind::Terminal,
+                                None,
+                                title,
+                                focus.clone(),
+                                send,
+                                reader_enabled.then_some(send),
+                                review_enabled,
+                                inspector_enabled.then_some(send),
+                                document_reader,
+                                send,
+                            );
+                            pane.set_custom_title(&custom);
+                            pane.start_dir = start_dir;
+                            panes.insert(id, pane);
+                            focus.select(id);
+                            restore_console_focus = focus.gate_reader(id);
+                            reproject = true;
+                            if let Some(record) = saved_session.filter(|_| resume_sessions) {
+                                match harness_resume::plan(&record, None, harness_resume::on_path) {
+                                    harness_resume::Plan::Missing(message) => {
+                                        console_notice = Some((message, Instant::now()));
+                                    }
+                                    harness_resume::Plan::Typed => {
+                                        harness_watch.queue_typed(id, &record, Instant::now());
+                                        console_notice = Some((record.notice(), Instant::now()));
+                                    }
+                                    harness_resume::Plan::Arguments(_) | harness_resume::Plan::Unsuitable => {}
+                                }
+                            }
+                        }
+                        Err(message) => {
+                            if let Some(record) = saved_session {
+                                harness_watch.put_back(id, record);
+                            }
+                            console_notice = Some((message, Instant::now()));
+                        }
+                    }
+                }};
+            }
             match action {
                 // Both were handled above and never reach this point.
                 Action::OpenLauncher
@@ -7828,6 +7911,26 @@ pub(crate) fn run(
                         restore_console_focus = focus.gate_reader(id);
                     }
                 }
+                Action::ResumeFallback(id, folder) => {
+                    if !panes.get(&id).is_some_and(|pane| pane.kind != PaneKind::Terminal) {
+                        continue;
+                    }
+                    let before = focus.selected.get();
+                    restart_as_plain_terminal!(id, Some(folder.clone()), None);
+                    if panes.get(&id).is_some_and(|pane| pane.kind == PaneKind::Terminal) {
+                        console_notice = Some((
+                            format!(
+                                "Could not resume the coding session: started a terminal in {} instead.",
+                                launcher::folder_name(&folder)
+                            ),
+                            Instant::now(),
+                        ));
+                        // The fallback is not the user's doing: keep their focus.
+                        if let Some(before) = before.filter(|before| *before != id && panes.contains_key(before)) {
+                            focus.select(before);
+                        }
+                    }
+                }
                 Action::StartExisting(stamp) => {
                     if !focus.owns(stamp) {
                         continue;
@@ -7839,81 +7942,12 @@ pub(crate) fn run(
                         continue;
                     };
                     if pane.kind == PaneKind::Terminal {
-                        // A plain terminal restarts in place: a new shell in the
-                        // folder it was started in when that still exists,
-                        // otherwise the home folder. There is no project, so no
-                        // form.
+                        // A plain terminal restarts in place (see
+                        // `restart_as_plain_terminal`); there is no project, so
+                        // no form.
                         let remembered = pane.start_dir.clone();
                         let saved_session = harness_watch.take_saved(id);
-                        let attempt = (|| -> Result<Session, String> {
-                            let home = launcher::plain_terminal_restart_folder(
-                                remembered.as_deref(),
-                                registration::harness::user_home(),
-                            )?;
-                            let shell = registration::harness::user_shell();
-                            let size = initial_console_size(
-                                &layout,
-                                LaunchTarget::Existing(id),
-                                launch_bounds(
-                                    &window,
-                                    inspector.as_ref(),
-                                    sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
-                                ),
-                                text_size,
-                            )
-                            .ok_or("Console layout changed before startup. Try again.")?;
-                            let lease = admission.reserve().map_err(str::to_owned)?;
-                            Session::open_plain_terminal(&shell, &home, size, lease)
-                                .map_err(|error| format!("Could not start {}: {error}", shell.display()))
-                        })();
-                        match attempt {
-                            Ok(session) => {
-                                focus.paste.discard_session(id);
-                                let previous = panes.remove(&id).expect("terminal pane");
-                                let title = previous.title.clone();
-                                let custom = previous.custom_title();
-                                let start_dir = previous.start_dir.clone();
-                                previous.remove_frame();
-                                let mut pane = new_pane(
-                                    session,
-                                    id,
-                                    PaneKind::Terminal,
-                                    None,
-                                    title,
-                                    focus.clone(),
-                                    send,
-                                    reader_enabled.then_some(send),
-                                    review_enabled,
-                                    inspector_enabled.then_some(send),
-                                    document_reader,
-                                    send,
-                                );
-                                pane.set_custom_title(&custom);
-                                pane.start_dir = start_dir;
-                                panes.insert(id, pane);
-                                focus.select(id);
-                                restore_console_focus = focus.gate_reader(id);
-                                reproject = true;
-                                if let Some(record) = saved_session.filter(|_| resume_sessions) {
-                                    match harness_resume::plan(&record, None, harness_resume::on_path) {
-                                        harness_resume::Plan::Missing(message) => {
-                                            console_notice = Some((message, Instant::now()));
-                                        }
-                                        harness_resume::Plan::Typed => {
-                                            harness_watch.queue_typed(id, &record, Instant::now());
-                                            console_notice = Some((record.notice(), Instant::now()));
-                                        }
-                                        harness_resume::Plan::Arguments(_) | harness_resume::Plan::Unsuitable => {}
-                                    }
-                                }
-                            }
-                            Err(message) => {
-                                if let Some(record) = saved_session {
-                                    harness_watch.put_back(id, record);
-                                }
-                                console_notice = Some((message, Instant::now()));
-                            }
-                        }
+                        restart_as_plain_terminal!(id, remembered, saved_session);
                         continue;
                     }
                     let Some(ProjectId::Registered(project)) = pane.project else {
@@ -7966,7 +8000,10 @@ pub(crate) fn run(
                                         harness_watch.queue_typed(id, &record, Instant::now());
                                         Some(record.notice())
                                     }
-                                    harness_resume::Plan::Arguments(_) => Some(record.notice()),
+                                    harness_resume::Plan::Arguments(_) => {
+                                        harness_watch.note_direct(id, folder.clone(), Instant::now());
+                                        Some(record.notice())
+                                    }
                                     harness_resume::Plan::Unsuitable => None,
                                 };
                                 if let Some(message) = message {
@@ -9713,6 +9750,11 @@ pub(crate) fn run(
             harness_watch.tick(Instant::now(), || harness_resume::running_roots(&panes));
             if harness_watch.has_typed() {
                 harness_resume::type_due(&mut harness_watch, &panes, Instant::now());
+            }
+            if harness_watch.has_direct() {
+                for (console, folder) in harness_watch.failed_direct(&panes, Instant::now()) {
+                    send.send(Action::ResumeFallback(console, folder));
+                }
             }
             let dark = theme::Theme::current() == theme::Theme::Dark;
             let settings_open = settings_panel
