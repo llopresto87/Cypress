@@ -254,6 +254,69 @@ Reading a shell's folder works on Linux (`/proc/<pid>/cwd`) and macOS
 (`proc_pidinfo`); on Windows, and elsewhere, "Bookmark this folder" says it is not
 available and "Add folder..." is the way in.
 
+## Workspaces
+
+A window holds one to nine workspaces, each its own arrangement of panes, shown
+one at a time (`src/pane_layout/workspaces.rs` for the model,
+`src/dynamic_panes/workspace_switch.rs` for the name editor and the folded
+switcher's menu, the switcher itself in `top_bar.rs`).
+
+The main loop keeps one `Layout`, the shown workspace's, and every pane command
+works on it as before. `Workspaces` holds the others: each one's name, its
+`Layout` (split tree, ratios, zoom and minimized list), the console that was
+selected in it, and its member list, computed when it is put away (a hidden tree
+does not change, so a per-turn look at its consoles allocates nothing).
+Switching exchanges the shown layout with the target's and restores the target's
+selection. Every pane of every workspace stays in the one `panes` map, so the PTY
+readers, the harness probe, the console counter, the Projects launcher's active
+counts and the shutdown path cover them all without change. `project()` hides
+every frame and shows only the shown tree, so a hidden workspace's panes are
+hidden frames like minimized ones: their output is parsed on its turn and held
+by `HIDDEN_OUTPUT_WAKE`, nothing is painted, and the drop target, pane dragging
+and the accessibility tree (which list visible frames) see only the shown
+workspace. With one workspace the switcher's per-turn update compares one name
+in place, and no timer exists.
+
+Console ids come from one sequence for the window: a layout is raised past the
+highest id any workspace has used (closed ones included) before it hands out an
+id again, when it is shown or a console moves into it, so an id is never reused
+for another console. Moving a console to another workspace closes it in the
+shown tree and adopts the same id beside the target's tree (`Layout::adopt`), so
+its session, title and output go with it. Closing a workspace ends its consoles
+as Close console does (the plain terminal's folder becomes a recent bookmark, the
+session gets the shutdown deadline). The model is pure and tested: round trips of
+selection, zoom and minimized panes, id uniqueness across switches and closes,
+moves into empty, zoomed and full workspaces, the cap of nine and the names.
+
+Saved form. The first workspace is the layout section as it always was, so a
+window with one workspace that keeps its default name writes the same file as
+before. More workspaces add optional keys and no schema version:
+`layout.workspaces`, a list with each other workspace's `name` and its own
+`nodes`, `selected`, `titles`, `minimized`, `cwds` and `sessions`;
+`layout.workspace`, the place of the shown one (omitted for the first); and
+`layout.name`, the first workspace's name when it is not the default. Console
+indexes in a workspace's lists count that workspace's own leaves in saved order,
+so the index space of `sessions` is per workspace and a dropped workspace takes
+its own lists with it and moves no other index. Reading drops a damaged entry by
+itself (not an object, nodes or selection unreadable, a tree that does not
+rebuild), drops an entry that would take the total past 64 panes, and keeps at
+most eight entries; a shown index that names a dropped or damaged entry shows the
+first workspace. Restoring rebuilds each workspace with ids after the previous
+one's. All panes of all workspaces come back stopped, and the harness records of
+the panes of every workspace are restored, probed while they run (hidden panes
+included) and saved at close. Nine workspaces with 64 panes at their largest
+titles, folders and session ids encode to under 160 KiB, inside the 256 KiB cap.
+
+Limits. A build that does not know the keys opens the first workspace alone and,
+if it saves, drops the others. Zoom is kept per workspace while the window is
+open but is not saved, as before. The chords are Ctrl+Shift+1 to 9 (show) and
+Ctrl+Shift+. and , (next, previous); they were free in `Command::from_shortcut`
+and a terminal program does not receive them. X11 reports the unshifted key; the US shifted
+symbols are accepted too, which another layout's shifted digits are not. Next
+console needing attention moves across workspaces when the shown one has no
+marked console. The switcher, the overflow menu's workspace section and the
+folded menu were checked on X11 only; Wayland, macOS and Windows have not run it.
+
 ## Coding harness detection and resume
 
 A pane remembers which coding harness ran in it and which session, so that

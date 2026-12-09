@@ -3624,3 +3624,50 @@ the earlier `CYPRESS_WORKSPACE_PAINT_SHARE` was never released and is gone. Off
 costs nothing: no window flush ahead of the wait and no timer. Checked on a
 private Xvfb: the switch toggled by real clicks, saved, and restored after a
 restart. Not run on a Pi.
+
+### Workspaces inside the window — 2026-12-09
+
+The owner asked on 2026-12-09 for "workspaces inside workspaces": several
+arranged sets of terminals in one window to swap between, close to virtual
+desktops. Done as follows (the design and its limits are in
+`workspace/DEVELOPMENT.md`, "Workspaces"; the user's view is in the guide's "The
+window").
+
+A window holds one to nine workspaces, each with its own split tree, ratios,
+zoom, minimized panes and selected pane, shown one at a time. The terminals of a
+hidden workspace keep running: they stay in the one pane map, their output is
+parsed under the existing hidden-pane hold and nothing of theirs is painted, and
+a single workspace adds no timer and no per-turn allocation. The top bar has a
+switcher right of the pills (the shown workspace's number and name, a numbered
+chip for each other one, **+**), which folds into one chip with a menu where the
+bar is narrow; the overflow menu lists every workspace with New, Rename and
+Close. Ctrl+Shift+1 to 9 show a workspace and Ctrl+Shift+. and , step through
+them, chords that were free. Rename edits the name in place over the chip (Enter
+keeps, Escape discards, 40 characters). Close asks in the confirmation card
+whose default keeps, ends the workspace's terminals as Close console does, and
+refuses the last workspace. **Move to workspace...** in the pane menu and the
+Split and move menu sends a pane with its session to another workspace or a new
+one. A bell or an exit in a hidden workspace puts a dot on its chip, and Next
+console needing attention goes there when the shown workspace has nothing
+marked. New consoles start in the shown workspace; the dock, the Arrange bar,
+pane dragging, the drop target and the accessibility tree see only it; the
+counter and the Projects launcher count every workspace. The layout section
+keeps the first workspace where it was and adds the optional `workspaces`,
+`workspace` and `name` keys (no schema version change, damaged entries dropped
+one by one, 64 panes over all workspaces, per-workspace console indexes for
+titles, minimized panes, start folders and harness sessions).
+
+Evidence: 23 new unit tests (the model's switches, ids across switches and
+closes, moves, close and cap; the saved form's round trip of three workspaces,
+the per-workspace session index, the single-workspace file unchanged, damaged
+entries, the 64-pane and nine-workspace caps, nine full workspaces under 160 KiB,
+a project or terminal in a hidden workspace; the top bar's switcher at every
+width from 730 to 3440 px; the chords; the menus). Live on a private Xvfb display
+with plain terminals only: a counter loop in workspace 1 and a `date` loop in
+workspace 2 kept running across switches by chip clicks, Ctrl+Shift+1, 3, . and
+, with no gap in their output; rename, a move by the pane menu and by the Split
+and move menu (into a new workspace), the attention dot and the Ctrl+Shift+F5
+jump, closing a workspace through the card (its shell ended), the folded
+switcher and its menu at 730 px, and after a restart both workspaces, their
+names and the shown one restored with stopped panes. Not verified: Wayland,
+macOS and Windows, and the Raspberry Pi.

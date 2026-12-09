@@ -50,6 +50,8 @@ pub(super) struct Snapshot {
     /// "Bookmark this folder": `Some` only for a plain terminal (the entry is
     /// left out for a project console); whether it can act now.
     pub(super) bookmark: Option<bool>,
+    /// The window has workspaces, so "Move to workspace…" is offered.
+    pub(super) workspaces: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +67,9 @@ pub(super) enum Choice {
     Bookmark,
     Zoom,
     Minimize,
+    /// Move the console to another workspace or a new one: the main loop shows
+    /// the list of workspaces where the menu was.
+    MoveToWorkspace,
     Close,
 }
 
@@ -79,6 +84,7 @@ const ZOOM_LABEL: &str = "Zoom console";
 const MINIMIZE_LABEL: &str = "Minimize";
 const MINIMIZE_HINT: &str = "Ctrl+Shift+D";
 const CLOSE_LABEL: &str = "Close console";
+const MOVE_WORKSPACE_LABEL: &str = "Move to workspace\u{2026}";
 
 /// Pure: the entries and their enabled state, in menu order.
 pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> {
@@ -99,6 +105,9 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
         entries.push((Choice::Zoom, ZOOM_LABEL, true));
     }
     entries.push((Choice::Minimize, MINIMIZE_LABEL, true));
+    if snapshot.workspaces {
+        entries.push((Choice::MoveToWorkspace, MOVE_WORKSPACE_LABEL, true));
+    }
     entries.push((Choice::Close, CLOSE_LABEL, true));
     entries
 }
@@ -191,6 +200,8 @@ pub(super) fn apply(
         Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),
         Choice::Minimize => PaneCommand::Minimize.queue(focus, send, false),
         Choice::Close => PaneCommand::Close.queue(focus, send, false),
+        // Its list needs the workspaces; the main loop shows it.
+        Choice::MoveToWorkspace => {}
     }
 }
 
@@ -422,7 +433,18 @@ mod tests {
             live: None,
             zoom_in_menu: false,
             bookmark: None,
+            workspaces: true,
         }
+    }
+
+    #[test]
+    fn move_to_workspace_sits_before_close_only_in_a_window_with_workspaces() {
+        let all = entries(&snapshot(true, None));
+        let at = |choice| all.iter().position(|e| e.0 == choice);
+        assert_eq!(at(Choice::MoveToWorkspace).map(|i| i + 1), at(Choice::Close));
+        let mut fixture = snapshot(true, None);
+        fixture.workspaces = false;
+        assert!(!entries(&fixture).iter().any(|e| e.0 == Choice::MoveToWorkspace));
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod sidebar;
 mod status_bar;
 mod top_bar;
 mod work_area;
+mod workspace_switch;
 #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
 mod project_sync;
 mod reader;
@@ -38,7 +39,7 @@ pub(crate) use registration::{exec_registered, EXEC_ARG};
 
 use crate::{
     clipboard_copy_shortcut, clipboard_paste_shortcut, encode_terminal_key,
-    pane_layout::{Axis, Close, ConsoleId, Layout, MoveTarget, NodeId, Order, SplitId},
+    pane_layout::{Axis, Close, ConsoleId, Layout, MoveTarget, NodeId, Order, SplitId, Workspaces},
     terminal_focus,
     terminal_geometry::{TerminalSize, TextSize},
     terminal_pointer::{Action as PointerAction, Input as PointerInput, Pointer},
@@ -57,7 +58,8 @@ use fltk::{
     prelude::*,
     window::Window,
 };
-use pane_controls::{Arrange, Command as PaneCommand, ARRANGE_HEIGHT};
+use pane_controls::{Arrange, Command as PaneCommand, WorkspaceCommand, ARRANGE_HEIGHT};
+use workspace_switch::WorkspaceAction;
 use pane_header::{
     console_viewport, draw_console_header, HeaderButton, HeaderView, VIEWPORT_INSET_X,
     VIEWPORT_TOP,
@@ -347,6 +349,8 @@ enum Action {
     Appearance(AppearanceAction, u64),
     TerminalFind(FocusStamp, terminal_find::Command, Option<String>),
     Capture,
+    /// The workspace switcher asked for something (see `workspace_switch`).
+    Workspace(WorkspaceAction),
 }
 
 impl Action {
@@ -361,6 +365,15 @@ impl Action {
                 | Action::PaneCommand(..)
         )
     }
+}
+
+/// A workspace menu waiting for the main loop to show it.
+#[derive(Clone, Copy)]
+enum WorkspaceMenu {
+    /// The folded switcher's menu, at this window position.
+    Folded(i32, i32),
+    /// The list of workspaces a console can move to.
+    Move(ConsoleId, i32, i32),
 }
 
 #[derive(Clone, Copy)]
@@ -3233,9 +3246,15 @@ fn allocate_slot(layout: &mut Layout, target: LaunchTarget) -> Option<ConsoleId>
     }
 }
 
-fn registered_console_capacity(layout: &Layout, target: LaunchTarget) -> Result<(), String> {
+/// Whether another console fits: all workspaces together keep the saved limit.
+/// `hidden` counts the consoles of the workspaces not shown.
+fn registered_console_capacity(
+    layout: &Layout,
+    hidden: usize,
+    target: LaunchTarget,
+) -> Result<(), String> {
     if matches!(target, LaunchTarget::Existing(_))
-        || layout.consoles().len() < registration::MAX_SAVED_CONSOLES
+        || layout.consoles().len() + hidden < registration::MAX_SAVED_CONSOLES
     {
         return Ok(());
     }
@@ -3253,16 +3272,16 @@ fn console_capacity_fixture() {
         axis: Axis::Vertical,
     };
     for _ in 1..registration::MAX_SAVED_CONSOLES - 1 {
-        assert!(registered_console_capacity(&layout, split).is_ok());
+        assert!(registered_console_capacity(&layout, 0, split).is_ok());
         allocate_slot(&mut layout, split).unwrap();
     }
-    assert!(registered_console_capacity(&layout, split).is_ok());
+    assert!(registered_console_capacity(&layout, 0, split).is_ok());
     let last = allocate_slot(&mut layout, split).unwrap();
-    assert!(registered_console_capacity(&layout, LaunchTarget::Existing(first)).is_ok());
-    registration::Form::capacity_fixture(&registered_console_capacity(&layout, split).unwrap_err());
+    assert!(registered_console_capacity(&layout, 0, LaunchTarget::Existing(first)).is_ok());
+    registration::Form::capacity_fixture(&registered_console_capacity(&layout, 0, split).unwrap_err());
     assert_eq!(layout.consoles().len(), registration::MAX_SAVED_CONSOLES);
     layout.close(last).unwrap();
-    assert!(registered_console_capacity(&layout, split).is_ok());
+    assert!(registered_console_capacity(&layout, 0, split).is_ok());
 }
 
 fn pty_admission_fixture() -> Result<(), Box<dyn std::error::Error>> {
@@ -3928,6 +3947,11 @@ pub(crate) fn run(
     let mut plant_revision = 0_u64;
     let palette = theme::selected();
     let mut layout = Layout::default();
+    // The window's other workspaces wait here; `layout` is always the shown
+    // one's, so every pane command keeps working on it unchanged. All panes of
+    // all workspaces stay in `panes`, keep running and keep their output parsed
+    // (see `workspace_switch`).
+    let mut workspaces = Workspaces::default();
     let focus = Rc::new(Focus {
         arrangement_enabled,
         ..Focus::default()
@@ -4205,6 +4229,7 @@ pub(crate) fn run(
         let launcher_open = launcher_open.clone();
         let bookmarks_open = bookmarks_open.clone();
         let state = top_bar.state.clone();
+        let switcher = top_bar.switcher.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
             let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
             match item {
@@ -4287,6 +4312,29 @@ pub(crate) fn run(
                         None,
                         inspector::Event::Open(inspector::Section::Search),
                     ));
+                }
+                // The workspace switcher queues the commands its chords queue,
+                // with the same gates.
+                top_bar::Item::Space(index) => {
+                    let command = if usize::from(index) == switcher.borrow().current {
+                        // The shown workspace's chip renames it, as a click
+                        // on a pane's title does.
+                        WorkspaceCommand::Rename
+                    } else {
+                        WorkspaceCommand::Show(index)
+                    };
+                    PaneCommand::Workspace(command).queue(&focus, send, false);
+                }
+                top_bar::Item::AddSpace => {
+                    PaneCommand::Workspace(WorkspaceCommand::New).queue(&focus, send, false);
+                }
+                top_bar::Item::SpaceMenu => {
+                    if focus.observe_window() && focus.launch.get().is_none() {
+                        send.send(Action::Workspace(WorkspaceAction::Menu(
+                            app::event_x(),
+                            top_bar::TOP_BAR_HEIGHT - 6,
+                        )));
+                    }
                 }
             }
         });
@@ -4433,6 +4481,7 @@ pub(crate) fn run(
         .map(|_| settings::Settings::new(&mut window, send));
     // The inline title editor, above everything else in the window.
     let mut renamer = pane_rename::Renamer::new(&mut window, send);
+    let mut workspace_editor = workspace_switch::NameEditor::new(&mut window, send);
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
     // The Bookmarks list (folders without a plant), as saved.
     let mut bookmark_records: Vec<registration::BookmarkRecord> = Vec::new();
@@ -4683,6 +4732,9 @@ pub(crate) fn run(
     let mut pending_dock_overflow: Option<(i32, i32)> = None;
     let mut rename_after_restore: Option<ConsoleId> = None;
     let mut pending_layout_menu: Option<pane_menu::MenuRequest> = None;
+    // A workspace menu (the folded switcher's, or a pane's move list), shown
+    // after the actions like the other menus.
+    let mut pending_workspace_menu: Option<WorkspaceMenu> = None;
     // Whether "Terminal references" can act now (a console that supports the
     // reader is open), for the top bar's overflow menu.
     let mut references_ready = false;
@@ -4744,7 +4796,7 @@ pub(crate) fn run(
                     Some(console) => LaunchTarget::Existing(console),
                     None => launcher::placement_target(placement, focus.selected.get()),
                 };
-                registered_console_capacity(&layout, target)?;
+                registered_console_capacity(&layout, workspaces.hidden_total(), target)?;
                 let size = initial_console_size(
                     &layout,
                     target,
@@ -5037,57 +5089,74 @@ pub(crate) fn run(
         } else if focus.launch.get().is_none() && layout.root().is_none() {
             if let Some((saved, checking)) = pending_layout.take() {
                 match saved.saved.restore() {
-                    Ok(restored) => {
-                        layout = restored.layout;
-                        for (id, identity) in restored.consoles {
-                            number += 1;
-                            let terminal = restored.terminals.contains(&id);
-                            let project = identity
-                                .filter(|_| !terminal)
-                                .and_then(|id| registry.find_persistent(id))
-                                .map(ProjectId::Registered);
-                            let mut pane = stopped_pane(
-                                id,
-                                project,
-                                format!("Console {number}"),
-                                focus.clone(),
-                                send,
-                            );
-                            if terminal {
-                                // A plain terminal comes back as a stopped
-                                // placeholder with no project to look for.
-                                pane.kind = PaneKind::Terminal;
+                    Ok(mut first) => {
+                        // Every workspace comes back with its panes stopped;
+                        // the one that was showing is shown.
+                        let others = std::mem::take(&mut first.workspaces);
+                        let current = first.current;
+                        let first_name = first
+                            .name
+                            .take()
+                            .unwrap_or_else(|| crate::pane_layout::default_workspace_name(0));
+                        let mut parts = vec![(first_name, first)];
+                        parts.extend(others.into_iter().enumerate().map(|(index, (name, restored))| {
+                            let name = if name.is_empty() {
+                                crate::pane_layout::default_workspace_name(index + 1)
+                            } else {
+                                name
+                            };
+                            (name, restored)
+                        }));
+                        let mut spaces = Vec::with_capacity(parts.len());
+                        for (name, restored) in parts {
+                            for (id, identity) in restored.consoles {
+                                number += 1;
+                                let terminal = restored.terminals.contains(&id);
+                                let project = identity
+                                    .filter(|_| !terminal)
+                                    .and_then(|id| registry.find_persistent(id))
+                                    .map(ProjectId::Registered);
+                                let mut pane = stopped_pane(
+                                    id,
+                                    project,
+                                    format!("Console {number}"),
+                                    focus.clone(),
+                                    send,
+                                );
+                                if terminal {
+                                    // A plain terminal comes back as a stopped
+                                    // placeholder with no project to look for.
+                                    pane.kind = PaneKind::Terminal;
+                                }
+                                if let Some((_, title)) =
+                                    restored.titles.iter().find(|(console, _)| *console == id)
+                                {
+                                    pane.set_custom_title(title);
+                                }
+                                if terminal {
+                                    pane.start_dir = restored
+                                        .cwds
+                                        .iter()
+                                        .find(|(console, _)| *console == id)
+                                        .map(|(_, dir)| dir.clone());
+                                }
+                                if let Some((_, record)) =
+                                    restored.sessions.iter().find(|(console, _)| *console == id)
+                                {
+                                    harness_watch.restore(id, record.clone());
+                                }
+                                pane.saved_project = identity;
+                                pane.checking_project = project.is_none()
+                                    && identity.is_some_and(|id| checking.contains(&id));
+                                pane.redraw_stopped();
+                                panes.insert(id, pane);
                             }
-                            if let Some((_, title)) =
-                                restored.titles.iter().find(|(console, _)| *console == id)
-                            {
-                                pane.set_custom_title(title);
-                            }
-                            if terminal {
-                                pane.start_dir = restored
-                                    .cwds
-                                    .iter()
-                                    .find(|(console, _)| *console == id)
-                                    .map(|(_, dir)| dir.clone());
-                            }
-                            if let Some((_, record)) =
-                                restored.sessions.iter().find(|(console, _)| *console == id)
-                            {
-                                harness_watch.restore(id, record.clone());
-                            }
-                            pane.saved_project = identity;
-                            pane.checking_project = project.is_none()
-                                && identity.is_some_and(|id| checking.contains(&id));
-                            pane.redraw_stopped();
-                            panes.insert(id, pane);
+                            spaces.push((name, restored.layout, restored.selected));
                         }
-                        if let Some(id) = restored.selected.or_else(|| {
-                            panes
-                                .keys()
-                                .copied()
-                                .filter(|id| !layout.is_minimized(*id))
-                                .min()
-                        }) {
+                        let (restored_spaces, shown, selected) = Workspaces::restore(spaces, current);
+                        workspaces = restored_spaces;
+                        layout = shown;
+                        if let Some(id) = selected.or_else(|| layout.visible_consoles().into_iter().min()) {
                             focus.select(id);
                         }
                         layout_changes.restore_selection(focus.selected.get());
@@ -5344,6 +5413,19 @@ pub(crate) fn run(
                     PaneCommand::Move(order) => Action::MoveConsole(order),
                     PaneCommand::MoveTo(console, target) => Action::MoveTo(console, target),
                     PaneCommand::ToggleArrange => Action::ToggleArrange,
+                    PaneCommand::Workspace(command) => Action::Workspace(match command {
+                        WorkspaceCommand::Show(index) => {
+                            WorkspaceAction::Show(usize::from(index), None)
+                        }
+                        WorkspaceCommand::Next => WorkspaceAction::Step(true),
+                        WorkspaceCommand::Previous => WorkspaceAction::Step(false),
+                        WorkspaceCommand::New => WorkspaceAction::New,
+                        WorkspaceCommand::Rename => WorkspaceAction::Rename,
+                        WorkspaceCommand::Close => WorkspaceAction::Close,
+                    }),
+                    PaneCommand::MoveToWorkspace(console, target) => Action::Workspace(
+                        WorkspaceAction::Move(console, target.map(usize::from)),
+                    ),
                 }
             } else {
                 action
@@ -6050,7 +6132,7 @@ pub(crate) fn run(
                         let shell = registration::harness::user_shell();
                         let placement = wanted_placement;
                         let target = launcher::placement_target(placement, focus.selected.get());
-                        registered_console_capacity(&layout, target)?;
+                        registered_console_capacity(&layout, workspaces.hidden_total(), target)?;
                         let size = initial_console_size(
                             &layout,
                             target,
@@ -6724,6 +6806,43 @@ pub(crate) fn run(
                     }
                     continue;
                 }
+                Action::Workspace(WorkspaceAction::Rename) => {
+                    if workspace_editor.is_active() || renamer.is_active() {
+                        continue;
+                    }
+                    if !pane_rename::may_rename(
+                        focus.observe_window(),
+                        focus.launch.get().is_some(),
+                        focus.confirming_dialog.get(),
+                        focus.review_blocks_input.get(),
+                    ) {
+                        continue;
+                    }
+                    let Some(rect) = top_bar.workspace_rect() else {
+                        continue;
+                    };
+                    let current = workspaces.current();
+                    let name = workspaces.name(current).unwrap_or_default().to_owned();
+                    workspace_editor.begin(current, (rect.x, rect.y, rect.w, rect.h), &name);
+                    continue;
+                }
+                Action::Workspace(WorkspaceAction::RenameEnd(commit, refocus)) => {
+                    if let Some((index, text)) = workspace_editor.finish() {
+                        if commit && workspaces.rename(index, &registration::sanitize_title(&text)) {
+                            layout_changes.mark_topology_changed();
+                        }
+                        if refocus {
+                            if let Some(id) = focus.selected.get() {
+                                send.send(Action::FocusPane(id));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Action::Workspace(WorkspaceAction::Menu(x, y)) => {
+                    pending_workspace_menu = Some(WorkspaceMenu::Folded(x, y));
+                    continue;
+                }
                 Action::SidebarKeyboard => {
                     if focus.observe_window()
                         && focus.launch.get().is_none()
@@ -6761,14 +6880,17 @@ pub(crate) fn run(
                 }
                 Action::TopBarMenu(x, y) => {
                     if focus.observe_window() && focus.launch.get().is_none() {
+                        // Next console and Arrange work in the shown workspace.
+                        let shown = layout.visible_consoles().len();
                         let availability = top_bar::MoreAvailability {
                             new_terminal: registered_mode,
-                            next_console: panes.len() > 1,
+                            next_console: shown > 1,
                             attention: last_attention_count,
-                            arrange: arrangement_enabled.then_some(panes.len() > 1),
+                            arrange: arrangement_enabled.then_some(shown > 1),
                             references: reader_enabled.then_some(references_ready),
                         };
-                        if let Some(choice) = top_bar::choose_more(availability, x, y) {
+                        let switcher = top_bar.switcher.borrow().clone();
+                        if let Some(choice) = top_bar::choose_more(availability, &switcher, x, y) {
                             top_bar::apply_more(choice, &focus, send);
                         }
                     }
@@ -7452,7 +7574,7 @@ pub(crate) fn run(
                                 executable,
                                 arguments,
                             } => {
-                                if let Err(message) = registered_console_capacity(&layout, target) {
+                                if let Err(message) = registered_console_capacity(&layout, workspaces.hidden_total(), target) {
                                     form.set_feedback(&message);
                                     continue;
                                 }
@@ -7978,11 +8100,30 @@ pub(crate) fn run(
                 }
                 Action::SelectAttention => {
                     let consoles = layout.consoles();
-                    if let Some(id) = terminal_attention::next_marked(&consoles, selected, |id| {
+                    let pending = |id: ConsoleId| {
                         panes
                             .get(&id)
                             .is_some_and(|pane| pane.attention.get().pending())
-                    }) {
+                    };
+                    // None here: the next workspace that has one is shown, with
+                    // that console selected.
+                    let elsewhere = || {
+                        let (count, current) = (workspaces.len(), workspaces.current());
+                        (1..count).map(|step| (current + step) % count).find_map(|index| {
+                            workspaces
+                                .hidden_members(index)
+                                .iter()
+                                .find(|id| pending(**id))
+                                .map(|id| (index, *id))
+                        })
+                    };
+                    let here = terminal_attention::next_marked(&consoles, selected, pending);
+                    if here.is_none() {
+                        if let Some((index, id)) = elsewhere() {
+                            send.send(Action::Workspace(WorkspaceAction::Show(index, Some(id))));
+                        }
+                    }
+                    if let Some(id) = here {
                         // A minimized console that wants attention comes back.
                         let revealed = layout.unminimize(id);
                         if revealed {
@@ -8135,6 +8276,212 @@ pub(crate) fn run(
                         reproject = true;
                     }
                 }
+                Action::Workspace(WorkspaceAction::Show(index, select)) => {
+                    if renamer.is_active() || workspace_editor.is_active() {
+                        // An edit in progress keeps its text first, then the
+                        // switch runs.
+                        if renamer.is_active() {
+                            send.send(Action::RenameEnd(true, false));
+                        }
+                        if workspace_editor.is_active() {
+                            send.send(Action::Workspace(WorkspaceAction::RenameEnd(true, false)));
+                        }
+                        send.send(Action::Workspace(WorkspaceAction::Show(index, select)));
+                        continue;
+                    }
+                    let Some(restored) = workspaces.switch(index, &mut layout, selected) else {
+                        continue;
+                    };
+                    // The Arrange bar works on the tree that was shown.
+                    if focus.arranging.replace(false) {
+                        arrange.panel.hide();
+                        outer.layout();
+                    }
+                    // The jump to a console needing attention brings it on
+                    // screen, as within one workspace.
+                    let wanted = select.filter(|id| layout.contains(*id));
+                    if let Some(id) = wanted {
+                        if layout.unminimize(id) {
+                            if let Some(pane) = panes.get_mut(&id) {
+                                pane.dock_activity = false;
+                            }
+                        }
+                        if layout.zoomed().is_some() {
+                            layout.zoom(id);
+                        }
+                    }
+                    match wanted
+                        .or(restored)
+                        .or_else(|| layout.visible_consoles().first().copied())
+                    {
+                        Some(id) => {
+                            focus.select(id);
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                        None => focus.clear_selection(),
+                    }
+                    #[cfg(feature = "plant-link-check")]
+                    if let Some(reader) = &mut reader {
+                        reader.select(focus.reader_context(&panes));
+                    }
+                    layout_changes.mark_topology_changed();
+                    reproject = true;
+                }
+                Action::Workspace(WorkspaceAction::Step(forward)) => {
+                    if let Some(index) = workspaces.step(forward) {
+                        send.send(Action::Workspace(WorkspaceAction::Show(index, None)));
+                    }
+                }
+                Action::Workspace(WorkspaceAction::New) => match workspaces.add() {
+                    Some(index) => {
+                        layout_changes.mark_topology_changed();
+                        send.send(Action::Workspace(WorkspaceAction::Show(index, None)));
+                    }
+                    None => send.send(Action::ConsoleNotice(format!(
+                        "A window holds {} workspaces at most. Close one before adding another.",
+                        crate::pane_layout::MAX_WORKSPACES
+                    ))),
+                },
+                Action::Workspace(WorkspaceAction::Close) => {
+                    if workspaces.len() < 2 {
+                        send.send(Action::ConsoleNotice(
+                            "The last workspace cannot be closed.".to_owned(),
+                        ));
+                        continue;
+                    }
+                    let index = workspaces.current();
+                    let name = workspaces.name(index).unwrap_or_default().to_owned();
+                    let members = layout.consoles();
+                    let running = members
+                        .iter()
+                        .filter(|id| panes.get(id).is_some_and(|pane| pane.session.is_some()))
+                        .count();
+                    let question = match (members.len(), running) {
+                        (0, _) => format!("Close the empty workspace \u{201c}{name}\u{201d}?"),
+                        (1, 0) => format!(
+                            "Close workspace \u{201c}{name}\u{201d} and remove its stopped console?"
+                        ),
+                        (count, 0) => format!(
+                            "Close workspace \u{201c}{name}\u{201d} and remove its {count} stopped consoles?"
+                        ),
+                        (1, _) => format!(
+                            "Close workspace \u{201c}{name}\u{201d}? Its console closes and its terminal session ends."
+                        ),
+                        (count, _) => format!(
+                            "Close workspace \u{201c}{name}\u{201d}? Its {count} consoles close and their terminal sessions end."
+                        ),
+                    };
+                    focus.confirming_dialog.set(true);
+                    let confirmed = confirm::ask(&question, "Keep workspace", "Close workspace");
+                    focus.confirming_dialog.set(false);
+                    if !confirmed {
+                        restore_console_focus = selected.and_then(|id| focus.gate_reader(id));
+                        continue;
+                    }
+                    // A title edit on a pane that goes is dropped with it.
+                    if renamer.console().is_some_and(|id| layout.contains(id)) {
+                        if let Some((id, _)) = renamer.finish() {
+                            if let Some(pane) = panes.get_mut(&id) {
+                                pane.project_label.borrow_mut().editing = false;
+                            }
+                        }
+                    }
+                    if workspace_editor.is_active() {
+                        workspace_editor.finish();
+                    }
+                    let Some(closed) = workspaces.close(index, &mut layout, selected) else {
+                        continue;
+                    };
+                    // Each console ends as Close console ends it.
+                    for id in closed.consoles {
+                        if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
+                            note_recent_folder(
+                                &mut bookmark_records,
+                                &folder,
+                                &registry,
+                                &mut preferences,
+                                &mut preference_request,
+                            );
+                        }
+                        if let Some(session) = panes.remove(&id).and_then(Pane::remove_frame) {
+                            let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                            closing.extend(session.borrow_mut().begin_shutdown(deadline));
+                        }
+                        #[cfg(feature = "plant-link-check")]
+                        if let Some(reader) = &mut reader {
+                            reader.forget_console(id);
+                        }
+                    }
+                    if focus.arranging.replace(false) {
+                        arrange.panel.hide();
+                        outer.layout();
+                    }
+                    match closed
+                        .shown
+                        .flatten()
+                        .or_else(|| layout.visible_consoles().first().copied())
+                    {
+                        Some(id) => {
+                            focus.select(id);
+                            restore_console_focus = focus.gate_reader(id);
+                        }
+                        None => focus.clear_selection(),
+                    }
+                    #[cfg(feature = "plant-link-check")]
+                    if let Some(reader) = &mut reader {
+                        reader.select(focus.reader_context(&panes));
+                    }
+                    layout_changes.mark_topology_changed();
+                    reproject = true;
+                }
+                Action::Workspace(WorkspaceAction::Move(id, target)) => {
+                    if renamer.is_active() || workspace_editor.is_active() || !layout.contains(id) {
+                        continue;
+                    }
+                    let target = match target.or_else(|| workspaces.add()) {
+                        Some(target) => target,
+                        None => {
+                            send.send(Action::ConsoleNotice(format!(
+                                "A window holds {} workspaces at most. Move the console to one of them.",
+                                crate::pane_layout::MAX_WORKSPACES
+                            )));
+                            continue;
+                        }
+                    };
+                    match workspaces.move_console(id, target, &mut layout) {
+                        Ok(closed) => {
+                            if selected.is_none_or(|selected| selected == id) {
+                                let next = match closed {
+                                    Close::Empty => None,
+                                    Close::Remaining { neighbor } if layout.is_minimized(neighbor) => {
+                                        layout.visible_neighbor(neighbor)
+                                    }
+                                    Close::Remaining { neighbor } => Some(neighbor),
+                                };
+                                match next {
+                                    Some(next) => {
+                                        focus.select(next);
+                                        restore_console_focus = focus.gate_reader(next);
+                                    }
+                                    None => focus.clear_selection(),
+                                }
+                            }
+                            if let Some(pane) = panes.get_mut(&id) {
+                                pane.dock_activity = false;
+                            }
+                            layout_changes.mark_topology_changed();
+                            reproject = true;
+                        }
+                        Err(error) => send.send(Action::ConsoleNotice(format!(
+                            "Could not move the console. {error}."
+                        ))),
+                    }
+                }
+                Action::Workspace(
+                    WorkspaceAction::Rename
+                    | WorkspaceAction::RenameEnd(..)
+                    | WorkspaceAction::Menu(..),
+                ) => {}
                 Action::Launch(_)
                 | Action::PaneCommand(..)
                 | Action::ProjectForm(_)
@@ -8266,7 +8613,7 @@ pub(crate) fn run(
                                         })
                                         .map(|_| id),
                                     target
-                                        if registered_console_capacity(&layout, target).is_ok()
+                                        if registered_console_capacity(&layout, workspaces.hidden_total(), target).is_ok()
                                             && panes.try_reserve(1).is_ok() =>
                                     {
                                         allocate_slot(&mut layout, target)
@@ -9391,6 +9738,15 @@ pub(crate) fn run(
                 }
                 .any();
             });
+            // The switcher marks a hidden workspace whose console rang the bell
+            // or exited; the mark goes when that console is looked at.
+            top_bar.set_workspaces(&workspaces, |index| {
+                workspaces.hidden_members(index).iter().any(|id| {
+                    panes
+                        .get(id)
+                        .is_some_and(|pane| pane.attention.get().pending())
+                })
+            });
             if let Some(panel) = &mut settings_panel {
                 panel.sync_theme();
                 if panel.is_open() {
@@ -9793,7 +10149,9 @@ pub(crate) fn run(
                 let revealed = session.show_output(visible);
                 let turn = output_console == Some(id) || (every_turn && ready.contains(&id));
                 let output_changed = (turn || revealed) && session.receive();
-                if output_changed && !visible && layout.is_minimized(id) {
+                // A minimized console's dock chip shows new output; so does
+                // one in a hidden workspace once it is shown and minimized.
+                if output_changed && !visible && (layout.is_minimized(id) || !layout.contains(id)) {
                     pane.dock_activity = true;
                 }
                 let content_changed = output_changed || resized || scrollback_changed;
@@ -9978,9 +10336,21 @@ pub(crate) fn run(
                     .filter(|&console| console != request.console)
                     .filter_map(|console| Some((console, panes.get(&console)?.display_title())))
                     .collect();
-                if let Some(command) =
-                    pane_move_menu::choose(request.console, &others, request.x, request.y)
-                {
+                let targets = {
+                    let switcher = top_bar.switcher.borrow();
+                    pane_move_menu::workspace_targets(
+                        &switcher.spaces,
+                        switcher.current,
+                        switcher.can_add,
+                    )
+                };
+                if let Some(command) = pane_move_menu::choose(
+                    request.console,
+                    &others,
+                    &targets,
+                    request.x,
+                    request.y,
+                ) {
                     command.queue(&focus, send, false);
                 }
             }
@@ -10007,9 +10377,15 @@ pub(crate) fn run(
                         .get(&request.console)
                         .filter(|pane| pane.kind == PaneKind::Terminal)
                         .map(|pane| pane.session.is_some() || pane.last_cwd.is_some()),
+                    workspaces: true,
                 };
-                if let Some(choice) = pane_menu::choose(&snapshot, request.x, request.y) {
-                    pane_menu::apply(choice, &snapshot, &focus, send);
+                match pane_menu::choose(&snapshot, request.x, request.y) {
+                    Some(pane_menu::Choice::MoveToWorkspace) => {
+                        pending_workspace_menu =
+                            Some(WorkspaceMenu::Move(request.console, request.x, request.y));
+                    }
+                    Some(choice) => pane_menu::apply(choice, &snapshot, &focus, send),
+                    None => {}
                 }
             }
         }
@@ -10072,6 +10448,53 @@ pub(crate) fn run(
                         send.send(Action::Dock(status_bar::DockClick::RestoreAll));
                     }
                     _ => {}
+                }
+            }
+        }
+        // The workspace name editor ends (keeping the text) when another
+        // surface takes the input or the chip moves under it.
+        if let Some((index, rect)) = workspace_editor.target() {
+            let in_place = index == workspaces.current()
+                && top_bar
+                    .workspace_rect()
+                    .is_some_and(|now| (now.x, now.y, now.w, now.h) == rect);
+            if !in_place
+                || !pane_rename::may_rename(
+                    focus.observe_window(),
+                    focus.launch.get().is_some(),
+                    focus.confirming_dialog.get(),
+                    focus.review_blocks_input.get(),
+                )
+            {
+                send.send(Action::Workspace(WorkspaceAction::RenameEnd(true, false)));
+            }
+        }
+        if let Some(menu) = pending_workspace_menu.take() {
+            if dock_menus_allowed {
+                let switcher = top_bar.switcher.borrow().clone();
+                match menu {
+                    WorkspaceMenu::Folded(x, y) => match workspace_switch::choose_folded(&switcher, x, y) {
+                        Some(Some(index)) => PaneCommand::Workspace(WorkspaceCommand::Show(index as u8))
+                            .queue(&focus, send, false),
+                        Some(None) => {
+                            PaneCommand::Workspace(WorkspaceCommand::New).queue(&focus, send, false);
+                        }
+                        None => {}
+                    },
+                    WorkspaceMenu::Move(console, x, y) => {
+                        if focus.selected.get() == Some(console) {
+                            let targets = pane_move_menu::workspace_targets(
+                                &switcher.spaces,
+                                switcher.current,
+                                switcher.can_add,
+                            );
+                            if let Some(command) =
+                                pane_move_menu::choose_workspace(console, &targets, x, y, false)
+                            {
+                                command.queue(&focus, send, false);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -10182,9 +10605,22 @@ pub(crate) fn run(
         .then(|| layout_changes.revision_for_edit(focus.selected.get()))
         .flatten();
     let layout_edit = if let Some(expected_revision) = revision {
-        match registration::SavedLayout::capture_resumable(
-            &layout,
-            focus.selected.get(),
+        // Every workspace is saved, the shown one with the current selection.
+        let spaces: Vec<(&str, &Layout, Option<ConsoleId>)> = (0..workspaces.len())
+            .filter_map(|index| {
+                let name = workspaces.name(index)?;
+                if index == workspaces.current() {
+                    Some((name, &layout, focus.selected.get()))
+                } else {
+                    workspaces
+                        .hidden(index)
+                        .map(|(layout, selected)| (name, layout, selected))
+                }
+            })
+            .collect();
+        match registration::SavedLayout::capture_workspaces(
+            &spaces,
+            workspaces.current(),
             |id| saved_console(panes.get(&id), &registry),
             |id| panes.get(&id).map(Pane::custom_title),
             |id| panes.get(&id).and_then(|pane| pane.start_dir.clone()),

@@ -40,7 +40,8 @@ operating system gives it; the workspace has no scaling setting of its own. On a
 smaller work area the workspace anchors the title bar within the display and some
 content can extend past the edge.
 
-**Top bar.** The **Workspace**, **Projects** and **Bookmarks** pills, a search
+**Top bar.** The **Workspace**, **Projects** and **Bookmarks** pills, the
+workspace switcher (see [Workspaces](#workspaces) below), a search
 field (it opens **Search project** for the selected console's plant), a counter
 of registered plants and consoles, **+** (New console), **New terminal**, a
 **...** overflow menu, **Settings**, the sun button that cycles the interface
@@ -48,9 +49,9 @@ theme, and the buttons that show or hide the sidebar and the document inspector.
 Each button's tooltip names its shortcut. As the bar narrows the Bookmarks pill,
 the search hint and the counter text go first; the overflow menu keeps New
 console, New terminal, Bookmarks, **Next console**, **Next console needing
-attention**, **Arrange panes** and **Terminal references**, and shows a badge
-when other consoles have output waiting. **Workspace** returns from a panel to
-the consoles.
+attention**, **Arrange panes**, **Terminal references** and the workspaces, and
+shows a badge when other consoles have output waiting. **Workspace** returns from
+a panel to the consoles.
 
 **Panes.** Each console is a rounded card. Its header shows a status dot, the
 title, the harness label (Claude Code, OpenCode or Shell; dropped in a narrow
@@ -77,15 +78,42 @@ The **pane menu** lists **Start console** or **Retry console** (when offered),
 **Stop terminal**, **Review terminal screen** (macOS with accessibility only),
 **Clear history...**, **Retry terminal resize**, **Return to live output**,
 **Rename**, **Bookmark this folder** (plain terminals), **Zoom console** (narrow
-headers), **Minimize** and **Close console**. The **Split and move menu** lists
-**Split right**, **Split below**, **Move below...**, **Move above...**,
-**Move left of...**, **Move right of...** (each then asks which pane),
-**Move to bottom edge**, **Move to top edge**, **Move to left edge**,
-**Move to right edge** and **Swap with...**. Closing and stopping ask for
-confirmation in a card whose default button keeps the console.
+headers), **Minimize**, **Move to workspace...** and **Close console**. The
+**Split and move menu** lists **Split right**, **Split below**, **Move below...**,
+**Move above...**, **Move left of...**, **Move right of...** (each then asks which
+pane), **Move to bottom edge**, **Move to top edge**, **Move to left edge**,
+**Move to right edge**, **Swap with...** and **Move to workspace...**. Closing and
+stopping ask for confirmation in a card whose default button keeps the console.
 
 **Minimize** sends a console to the dock in the status bar and its session keeps
 running: press **Ctrl+Shift+D**, use the header button, or choose the menu entry.
+
+<a id="workspaces"></a>**Workspaces.** A window holds up to nine workspaces, each
+its own arrangement of panes, and shows one at a time, like virtual desktops.
+Each keeps its split tree, divider positions, zoomed pane, minimized panes and
+selected pane. The terminals of a hidden workspace keep running: their output is
+read and parsed as it arrives and painted when the workspace is shown again, so a
+hidden workspace costs no drawing. The switcher right of the top bar's pills shows
+the shown workspace's number and name and a numbered chip for each other one;
+click a chip, or press **Ctrl+Shift+1** to **9**, to show that workspace, and
+**Ctrl+Shift+.** and **Ctrl+Shift+,** step to the next and the previous one. **+**
+adds an empty workspace named for its place ("Workspace 3") and shows it. Click
+the shown workspace's chip, or choose **Rename workspace** in the overflow menu,
+to edit its name in place: Enter keeps it, Escape discards it, and 40 characters
+are kept. **Close workspace...** in the overflow menu asks in a card whose default
+button keeps the workspace; closing ends the terminals in it as **Close console**
+does, and the last workspace cannot be closed. **Move to workspace...** sends the
+selected pane, with its session, title and output, to another workspace or to a
+new one; it arrives right of that workspace's panes and is selected there. When a
+pane in a hidden workspace rings the bell or exits, a dot marks that workspace's
+chip until the pane is viewed, and **Ctrl+Shift+F5** goes to it when the shown
+workspace has no marked console. New consoles and terminals open in the shown
+workspace, the dock and the Arrange bar work on it, and a pane can be dragged only
+within it; the top bar's counter and the Projects launcher count the consoles of
+every workspace. The overflow menu lists every workspace at any width, and where
+the top bar is narrow the switcher folds into one chip that opens the same list.
+Switching ends a title edit in progress (keeping the text) and closes the Arrange
+bar; it waits while a confirmation, a launch or a carried pane holds the window.
 
 **Status bar and dock.** The status bar shows the recorded branch of the selected
 plant, the name of the active project, one chip per minimized console, and the selected
@@ -167,7 +195,7 @@ The tooltips on macOS name Cmd+Shift for Bookmarks, Search and Settings.
 | Ctrl+Shift+W | Close the selected console, with confirmation |
 | Ctrl+Shift+Arrow keys | Select the pane in that direction |
 | Ctrl+Shift+Page Up / Page Down | Previous / next console |
-| Ctrl+Shift+F5 | Jump to the next console with a bell or an exit mark |
+| Ctrl+Shift+F5 | Jump to the next console with a bell or an exit mark, in another workspace when the shown one has none |
 | Ctrl+Shift+F6 | Open / close the Arrange bar |
 | Ctrl+Shift+[ / ] | Move earlier / later while arranging |
 | Ctrl+Shift+F7 | Review terminal screen (macOS with accessibility) |
@@ -175,6 +203,13 @@ The tooltips on macOS name Cmd+Shift for Bookmarks, Search and Settings.
 | Ctrl+Shift+F9 | Show / hide the sidebar |
 | Ctrl+Shift+F10 | Open Settings |
 | Ctrl+Shift+F11 | Find terminal output (from a focused console) |
+| Ctrl+Shift+1 to 9 | Show workspace 1 to 9 |
+| Ctrl+Shift+. / , | Next / previous workspace |
+
+A terminal program does not receive Ctrl+Shift with a digit, the comma or the full
+stop: those chords belong to the workspaces. On X11 the key is read
+without Shift; a backend that reports the shifted symbol is understood for the US
+layout (Ctrl+Shift+! is workspace 1).
 
 In the terminal, Shift+Page Up and Shift+Page Down page through history; paste is
 Shift+Insert (Command+V on macOS) and copy is Ctrl+Shift+C (Command+C), so plain
@@ -256,7 +291,8 @@ decorations, which FLTK cannot color.
 
 ## Terminal behaviour
 
-A registered workspace can save up to 64 panes. Its launch limit also counts
+A registered workspace can save up to 64 panes, counted over all its workspaces
+together. Its launch limit also counts
 terminals starting or still closing. If capacity is reached, wait for cleanup or
 stop a running terminal before launching another. If the workspace can no longer
 confirm that an owned child has stopped, its slot stays reserved for the current
@@ -373,8 +409,10 @@ A full control queue is reported in the pane status.
 
 A background console marks its header when it rings the terminal bell or its
 process exits. The overflow menu's **Next console needing attention** entry shows how many other consoles
-need attention. **Ctrl+Shift+F5** jumps to the next marked console in pane
-order. Selecting and viewing a console clears its mark. Bells produce no
+need attention, in every workspace. **Ctrl+Shift+F5** jumps to the next marked
+console in pane order, and when the shown workspace has none it shows the next
+workspace that has one, with that console selected. Selecting and viewing a
+console clears its mark. Bells produce no
 sound or system notification.
 
 To end a running terminal and keep its tile, choose **Stop terminal** in the pane
@@ -457,7 +495,8 @@ accepts one job at a time even if a filesystem operation is slow to return.
 
 The workspace restores registered folders, the last window size, and up to 64
 panes with their split directions, divider positions, titles, minimized state and
-selected pane. Restored panes are stopped. Choose **Start console** (the stopped
+selected pane, in their workspaces, with each workspace's name; the workspace that
+was shown is shown again. Restored panes are stopped, in every workspace. Choose **Start console** (the stopped
 pane's button or the pane menu) to start a shell in place: a project pane starts
 in the project folder with the project's stored harness, a plain terminal in its
 saved folder when that still exists and otherwise the home folder. A missing or
@@ -534,7 +573,8 @@ control and is not checked).
 and recent records (name, harness kind, pin, last opened); the window size; the
 pane layout (the split tree, divider positions, selected pane, each plain
 terminal, the titles, the minimized panes, a plain terminal's start folder and,
-for a pane in which a coding harness ran, which harness and its session id);
+for a pane in which a coding harness ran, which harness and its session id) of
+every workspace, with the workspaces' names and which one was shown;
 the Bookmarks list; and the appearance: interface theme, colour overrides,
 terminal palette mode and colours, terminal text size, scrollback limit, the
 sidebar's collapsed state and width, the document inspector's collapsed state and
@@ -547,6 +587,17 @@ by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while
 registered projects and window geometry remain available (change the layout to
 replace the damaged record).
+
+The first workspace is saved where the layout always was, so a window with one
+workspace writes the file it wrote before workspaces existed. More workspaces add
+optional keys beside it: `layout.workspaces`, a list holding each other
+workspace's `name` and its own `nodes`, `selected`, `titles`, `minimized`, `cwds`
+and `sessions`, whose pane numbers count that workspace's own panes;
+`layout.workspace`, the place of the workspace that was shown (left out for the
+first); and `layout.name`, the first workspace's name when it was renamed. A
+damaged entry in the list is dropped by itself, and so is one that would take the
+panes past 64. A build that does not know the keys opens the first workspace
+alone, and if it saves the layout the other workspaces are gone.
 
 Preference writes queue in the background. Window geometry and changed pane
 layouts save on clean close. A newer layout saved by another window takes

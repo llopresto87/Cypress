@@ -1,5 +1,6 @@
-//! The reference's top bar: logo, Workspace and Projects tabs, a search field,
-//! the plants and consoles counter and three icon buttons.
+//! The reference's top bar: logo, Workspace and Projects tabs, the workspace
+//! switcher, a search field, the plants and consoles counter and three icon
+//! buttons.
 //!
 //! One custom-drawn widget with its own hit testing, so it never takes keyboard
 //! focus (a click on the bar must not route keystrokes anywhere, and must not
@@ -53,7 +54,28 @@ pub(super) enum Item {
     NewTerminal,
     /// The overflow menu: Next console, Arrange panes, Terminal references.
     More,
+    /// A chip of the workspace switcher: show workspace N (from 0). The shown
+    /// workspace's chip carries its name, and a click on it renames it.
+    Space(u8),
+    /// The switcher's "+": a new workspace.
+    AddSpace,
+    /// The switcher folded into one chip where the bar is narrow: a menu of the
+    /// workspaces.
+    SpaceMenu,
 }
+
+/// The chips' tooltips. Static text, one per workspace the chords reach.
+const SPACE_TIPS: [&std::ffi::CStr; crate::pane_layout::MAX_WORKSPACES] = [
+    c"Workspace 1 (Ctrl+Shift+1). Click the shown one to rename it",
+    c"Workspace 2 (Ctrl+Shift+2). Click the shown one to rename it",
+    c"Workspace 3 (Ctrl+Shift+3). Click the shown one to rename it",
+    c"Workspace 4 (Ctrl+Shift+4). Click the shown one to rename it",
+    c"Workspace 5 (Ctrl+Shift+5). Click the shown one to rename it",
+    c"Workspace 6 (Ctrl+Shift+6). Click the shown one to rename it",
+    c"Workspace 7 (Ctrl+Shift+7). Click the shown one to rename it",
+    c"Workspace 8 (Ctrl+Shift+8). Click the shown one to rename it",
+    c"Workspace 9 (Ctrl+Shift+9). Click the shown one to rename it",
+];
 
 impl Item {
     /// Static text: FLTK keeps the pointer it is given for a tooltip.
@@ -87,6 +109,9 @@ impl Item {
                 c"New terminal in your home folder, in no project (Ctrl+Shift+T)"
             }
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
+            (Item::Space(index), _) => SPACE_TIPS[usize::from(index).min(SPACE_TIPS.len() - 1)],
+            (Item::AddSpace, _) => c"New workspace: another arrangement of terminals",
+            (Item::SpaceMenu, _) => c"Workspaces: show another one or add one (Ctrl+Shift+1 to 9)",
         }
     }
 }
@@ -149,6 +174,54 @@ impl Rect {
     }
 }
 
+/// What the workspace switcher shows: each workspace's name and whether a
+/// console in it rang the bell or exited while it was hidden, the shown one, and
+/// whether another can be added. Kept apart from [`State`] so the per-turn
+/// update compares it in place and allocates nothing while nothing changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Switcher {
+    pub(super) spaces: Vec<(String, bool)>,
+    pub(super) current: usize,
+    pub(super) can_add: bool,
+}
+
+/// A number chip and the "+" chip, square.
+const CHIP: i32 = 28;
+const CHIP_GAP: i32 = 4;
+/// The shown workspace's name is cut to this width in its chip.
+const CHIP_NAME_MAX: i32 = 120;
+/// The folded switcher: the shown number and a chevron.
+const CHIP_FOLDED: i32 = 40;
+/// Space between the tabs and the switcher.
+const SWITCHER_LEAD: i32 = 10;
+
+/// The switcher's chips and their widths, in order.
+fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
+    let mut chips: Vec<(Item, i32)> = switcher
+        .spaces
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| {
+            let item = Item::Space(index as u8);
+            if index == switcher.current {
+                let number = (measure.text)(&format!("{}", index + 1), 13, true);
+                let name = (measure.text)(name, 13, false).min(CHIP_NAME_MAX);
+                (item, 10 + number + 8 + name + 12)
+            } else {
+                (item, CHIP)
+            }
+        })
+        .collect();
+    if switcher.can_add {
+        chips.push((Item::AddSpace, CHIP));
+    }
+    chips
+}
+
+fn chips_width(chips: &[(Item, i32)]) -> i32 {
+    chips.iter().map(|(_, w)| *w).sum::<i32>() + CHIP_GAP * (chips.len() as i32 - 1).max(0)
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Layout {
     pub(super) items: Vec<(Item, Rect)>,
@@ -186,7 +259,23 @@ pub(super) struct Measure<'a> {
 /// window minimum up; elements are dropped in a fixed order as space runs out:
 /// search hint, wordmark and counter text, then the search field collapses to an
 /// icon.
+// The bar without workspaces, as the tests lay it out.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
+    layout_with(width, counter, None, measure)
+}
+
+/// [`layout`] with the workspace switcher after the tabs. The switcher takes
+/// its room from the search field and the Bookmarks pill, never from the tabs
+/// or the right cluster: it is whole while the search keeps at least an icon,
+/// folded into one chip when only that fits, and otherwise left to the overflow
+/// menu, which lists the workspaces at every width.
+pub(super) fn layout_with(
+    width: i32,
+    counter: &str,
+    switcher: Option<&Switcher>,
+    measure: &Measure,
+) -> Layout {
     let height = TOP_BAR_HEIGHT;
     let mut out = Layout::default();
     let compact = width < COMPACT_BREAKPOINT;
@@ -288,6 +377,11 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
     // It is judged as if the wordmark and the counter were showing, so it does
     // not come back below the width where they appear and go again above it.
     let mut left_end = left_end;
+    let chips = switcher.map(|switcher| switcher_chips(switcher, measure));
+    // The pill makes way for the whole switcher first.
+    let reserve = chips
+        .as_deref()
+        .map_or(0, |chips| SWITCHER_LEAD + chips_width(chips) - GAP);
     let bookmarks_w = 8 + ICON + 6 + (measure.text)("Bookmarks", 15, false) + 14;
     let hidden_chrome = if compact {
         (measure.text)("CYPRESS", 19, true) + 6 * 3 + 14
@@ -297,7 +391,7 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
     } else {
         0
     };
-    if (right_edge - hidden_chrome - 16) - (left_end + GAP + bookmarks_w + 16) >= BUTTON {
+    if (right_edge - hidden_chrome - 16) - (left_end + GAP + bookmarks_w + 16 + reserve.max(0)) >= BUTTON {
         out.items.push((
             Item::Bookmarks,
             Rect {
@@ -308,6 +402,26 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
             },
         ));
         left_end += GAP + bookmarks_w;
+    }
+    if let Some(chips) = chips {
+        // The switcher ends where the search field still has an icon's room.
+        let limit = right_edge - 16 - BUTTON - 16;
+        let start = left_end + SWITCHER_LEAD;
+        let chip_y = (height - CHIP) / 2;
+        if start + chips_width(&chips) <= limit {
+            let mut x = start;
+            for (item, w) in chips {
+                out.items.push((item, Rect { x, y: chip_y, w, h: CHIP }));
+                x += w + CHIP_GAP;
+            }
+            left_end = x - CHIP_GAP;
+        } else if start + CHIP_FOLDED <= limit {
+            out.items.push((
+                Item::SpaceMenu,
+                Rect { x: start, y: chip_y, w: CHIP_FOLDED, h: CHIP },
+            ));
+            left_end = start + CHIP_FOLDED;
+        }
     }
     // Search sits between the tabs and the right cluster. Prefer the window
     // centre; clamp so it never touches either neighbour.
@@ -345,6 +459,7 @@ pub(super) struct Links {
 pub(super) struct TopBar {
     pub(super) widget: Widget,
     pub(super) state: Rc<RefCell<State>>,
+    pub(super) switcher: Rc<RefCell<Switcher>>,
     pub(super) links: Rc<RefCell<Links>>,
 }
 
@@ -380,13 +495,16 @@ impl TopBar {
         let links = Rc::new(RefCell::new(Links {
             activate: Box::new(|_| {}),
         }));
+        let switcher = Rc::new(RefCell::new(Switcher::default()));
         let mut widget = Widget::default();
         let draw_state = state.clone();
+        let draw_switcher = switcher.clone();
         widget.draw(move |widget| {
             let state = draw_state.borrow().clone();
-            paint(widget, &state);
+            paint(widget, &state, &draw_switcher.borrow());
         });
         let handle_state = state.clone();
+        let handle_switcher = switcher.clone();
         let handle_links = links.clone();
         let mut cursor_widget = widget.clone();
         widget.handle(move |widget, event| {
@@ -394,6 +512,7 @@ impl TopBar {
                 widget,
                 &mut cursor_widget,
                 &handle_state,
+                &handle_switcher,
                 &handle_links,
                 event,
             )
@@ -401,14 +520,67 @@ impl TopBar {
         Self {
             widget,
             state,
+            switcher,
             links,
         }
+    }
+
+    /// Brings the switcher up to date with the window's workspaces, comparing
+    /// in place: nothing is allocated and nothing redrawn while it is current.
+    /// `attention` says whether a hidden workspace has a console to look at.
+    pub(super) fn set_workspaces(
+        &mut self,
+        spaces: &crate::pane_layout::Workspaces,
+        attention: impl Fn(usize) -> bool,
+    ) {
+        let current = {
+            let switcher = self.switcher.borrow();
+            switcher.current == spaces.current()
+                && switcher.can_add == spaces.can_add()
+                && switcher.spaces.len() == spaces.len()
+                && spaces
+                    .names()
+                    .zip(&switcher.spaces)
+                    .enumerate()
+                    .all(|(index, (name, (shown, marked)))| {
+                        name == shown && attention(index) == *marked
+                    })
+        };
+        if !current {
+            *self.switcher.borrow_mut() = Switcher {
+                spaces: spaces
+                    .names()
+                    .enumerate()
+                    .map(|(index, name)| (name.to_owned(), attention(index)))
+                    .collect(),
+                current: spaces.current(),
+                can_add: spaces.can_add(),
+            };
+            self.widget.redraw();
+        }
+    }
+
+    /// Where the name editor goes, in window coordinates: the shown
+    /// workspace's chip, else the folded switcher, else the Workspace tab.
+    pub(super) fn workspace_rect(&self) -> Option<Rect> {
+        let layout = current_layout(self.widget.w(), &self.state.borrow(), &self.switcher.borrow());
+        let current = self.switcher.borrow().current as u8;
+        layout
+            .rect(Item::Space(current))
+            .or_else(|| layout.rect(Item::SpaceMenu))
+            .or_else(|| layout.rect(Item::Workspace))
+            .map(|rect| Rect {
+                x: self.widget.x() + rect.x,
+                y: self.widget.y() + rect.y,
+                w: rect.w,
+                h: rect.h,
+            })
     }
 
     /// The Projects tab's rectangle in window coordinates, where the launcher
     /// anchors its left edge. `None` only if the bar is too narrow to show it.
     pub(super) fn projects_rect(&self) -> Option<Rect> {
-        let layout = current_layout(self.widget.w(), &self.state.borrow());
+        let layout = current_layout(self.widget.w(), &self.state.borrow(), &self.switcher.borrow());
         layout.rect(Item::Projects).map(|rect| Rect {
             x: self.widget.x() + rect.x,
             y: self.widget.y() + rect.y,
@@ -420,7 +592,7 @@ impl TopBar {
     /// Where the Bookmarks panel anchors its left edge: its pill when the bar
     /// shows one, else the Projects tab (the panels sit in the same place).
     pub(super) fn bookmarks_rect(&self) -> Option<Rect> {
-        let layout = current_layout(self.widget.w(), &self.state.borrow());
+        let layout = current_layout(self.widget.w(), &self.state.borrow(), &self.switcher.borrow());
         layout
             .rect(Item::Bookmarks)
             .or_else(|| layout.rect(Item::Projects))
@@ -441,11 +613,13 @@ impl TopBar {
     }
 }
 
-fn current_layout(width: i32, state: &State) -> Layout {
+fn current_layout(width: i32, state: &State, switcher: &Switcher) -> Layout {
     let counter = counter_text(state.plants, state.consoles);
-    layout(
+    layout_with(
         width,
         &counter,
+        // A window without workspaces (a fixture) shows no switcher.
+        (!switcher.spaces.is_empty()).then_some(switcher),
         &Measure {
             text: &chrome_measure,
         },
@@ -456,23 +630,25 @@ fn handle_event(
     widget: &mut Widget,
     _cursor: &mut Widget,
     state: &Rc<RefCell<State>>,
+    switcher: &Rc<RefCell<Switcher>>,
     links: &Rc<RefCell<Links>>,
     event: Event,
 ) -> bool {
     let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
     let item_at = |widget: &Widget, state: &State| {
         let (x, y) = at(widget);
-        current_layout(widget.w(), state)
+        current_layout(widget.w(), state, &switcher.borrow())
             .hit(x, y)
-            .filter(|item| enabled(*item, state))
+            .filter(|item| enabled(*item, state, &switcher.borrow()))
     };
     match event {
         Event::Enter | Event::Move | Event::Drag => {
             // FLTK can deliver another event while `redraw` or the tooltip run, so
             // the state borrow ends before either is called.
             let next = item_at(widget, &state.borrow());
-            let layout_rect =
-                next.and_then(|item| current_layout(widget.w(), &state.borrow()).rect(item));
+            let layout_rect = next.and_then(|item| {
+                current_layout(widget.w(), &state.borrow(), &switcher.borrow()).rect(item)
+            });
             let changed = {
                 let mut state = state.borrow_mut();
                 let changed = state.hover != next;
@@ -536,8 +712,9 @@ fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, released
     }
 }
 
-fn enabled(item: Item, state: &State) -> bool {
+fn enabled(item: Item, state: &State, switcher: &Switcher) -> bool {
     match item {
+        Item::AddSpace => switcher.can_add,
         Item::Search => state.search_enabled,
         Item::RightInspector => state.right_enabled,
         Item::LeftSidebar => state.left_enabled,
@@ -549,10 +726,10 @@ fn enabled(item: Item, state: &State) -> bool {
     }
 }
 
-fn paint(widget: &Widget, state: &State) {
+fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
-    let layout = current_layout(w, state);
+    let layout = current_layout(w, state, switcher);
     draw::push_clip(x0, y0, w, h);
     draw::set_draw_color(colour(t.header));
     draw::draw_rectf(x0, y0, w, h);
@@ -608,10 +785,13 @@ fn paint(widget: &Widget, state: &State) {
             Item::Settings => state.settings_open,
             _ => false,
         };
-        let live = enabled(*item, state);
+        let live = enabled(*item, state, switcher);
         let hovered = live && state.hover == Some(*item);
         let pressed = live && state.pressed == Some(*item);
         match item {
+            Item::Space(_) | Item::AddSpace | Item::SpaceMenu => {
+                paint_chip(*item, (rx, ry, rw, rh), switcher, hovered, pressed);
+            }
             Item::Search => {
                 draw::set_draw_color(colour(t.input));
                 draw::draw_rounded_rectf(rx, ry, rw, rh, 6);
@@ -803,6 +983,84 @@ fn paint(widget: &Widget, state: &State) {
     draw::pop_clip();
 }
 
+/// One switcher chip: the shown workspace filled with the accent and named,
+/// the others outlined with their number, the "+" and the folded menu as icons.
+/// A hidden workspace with a console to look at carries the dock chips' dot.
+fn paint_chip(
+    item: Item,
+    (x, y, w, h): (i32, i32, i32, i32),
+    switcher: &Switcher,
+    hovered: bool,
+    pressed: bool,
+) {
+    let t = tokens();
+    let shown = matches!(item, Item::Space(index) if usize::from(index) == switcher.current);
+    let (fill, line) = if shown {
+        (Some(t.accent_fill), t.accent_border)
+    } else if pressed {
+        (Some(t.pressed_fill), t.border)
+    } else if hovered {
+        (Some(t.hover_fill), t.border)
+    } else {
+        (None, t.border)
+    };
+    if let Some(fill) = fill {
+        draw::set_draw_color(colour(fill));
+        draw::draw_rounded_rectf(x, y, w, h, 5);
+    }
+    draw::set_draw_color(colour(line));
+    draw::draw_rounded_rect(x, y, w, h, 5);
+    let marked = match item {
+        Item::Space(index) => {
+            let index = usize::from(index);
+            let number = format!("{}", index + 1);
+            if shown {
+                draw::set_font(theme::fonts::chrome_bold_font(), 13);
+                draw::set_draw_color(colour(t.link));
+                let number_w = draw::measure(&number, false).0;
+                draw::draw_text2(&number, x + 10, y, number_w, h, Align::Left | Align::Inside);
+                draw::set_font(theme::fonts::chrome_font(), 13);
+                draw::set_draw_color(colour(t.text_strong));
+                let name = switcher.spaces.get(index).map_or("", |(name, _)| name.as_str());
+                let room = (w - 10 - number_w - 8 - 12).max(0);
+                let fitted = super::reader::fit_heading(name, room, |value| draw::measure(value, false).0);
+                draw::draw_text2(
+                    &fitted,
+                    x + 10 + number_w + 8,
+                    y,
+                    room,
+                    h,
+                    Align::Left | Align::Inside | Align::Clip,
+                );
+            } else {
+                draw::set_font(theme::fonts::chrome_font(), 13);
+                draw::set_draw_color(colour(if hovered { t.text_strong } else { t.text }));
+                draw::draw_text2(&number, x, y, w, h, Align::Center);
+            }
+            !shown && switcher.spaces.get(index).is_some_and(|(_, marked)| *marked)
+        }
+        Item::AddSpace => {
+            icons::draw_in(Icon::Plus, x, y, w, h, 16, if hovered { t.text_strong } else { t.muted });
+            false
+        }
+        _ => {
+            // Folded: the shown number and a chevron to the menu.
+            draw::set_font(theme::fonts::chrome_bold_font(), 13);
+            draw::set_draw_color(colour(t.link));
+            draw::draw_text2(&format!("{}", switcher.current + 1), x + 8, y, 12, h, Align::Center);
+            icons::draw_in(Icon::ChevronDown, x + w - 20, y, 14, h, 12, t.muted);
+            switcher.spaces.iter().any(|(_, marked)| *marked)
+        }
+    };
+    if marked {
+        // The dock chips' activity dot, over the top-right corner.
+        draw::set_draw_color(colour(t.header));
+        draw::draw_pie(x + w - 11, y - 2, 11, 11, 0.0, 360.0);
+        draw::set_draw_color(colour(t.warning));
+        draw::draw_pie(x + w - 9, y, 7, 7, 0.0, 360.0);
+    }
+}
+
 fn rgb_of(color: Color) -> theme::Rgb {
     color.to_rgb()
 }
@@ -855,6 +1113,66 @@ pub(super) enum MoreChoice {
     NextAttention,
     ArrangePanes,
     TerminalReferences,
+    /// Show workspace N (from 0).
+    ShowWorkspace(u8),
+    NewWorkspace,
+    RenameWorkspace,
+    CloseWorkspace,
+}
+
+/// The chord hints of the workspaces, in order.
+pub(super) const WORKSPACE_CHORDS: [&str; crate::pane_layout::MAX_WORKSPACES] = [
+    "Ctrl+Shift+1",
+    "Ctrl+Shift+2",
+    "Ctrl+Shift+3",
+    "Ctrl+Shift+4",
+    "Ctrl+Shift+5",
+    "Ctrl+Shift+6",
+    "Ctrl+Shift+7",
+    "Ctrl+Shift+8",
+    "Ctrl+Shift+9",
+];
+
+/// The label a workspace has in a menu: its number and name, and whether it is
+/// the one shown or has a console to look at.
+pub(super) fn workspace_label(index: usize, name: &str, shown: bool, marked: bool) -> String {
+    let state = if shown {
+        " (shown)"
+    } else if marked {
+        " \u{b7} needs attention"
+    } else {
+        ""
+    };
+    format!("{}  {name}{state}", index + 1)
+}
+
+/// Pure: the overflow menu's workspace section, which reaches every workspace
+/// at any width (the switcher may be folded or gone): one entry per workspace
+/// once there are two, then New, Rename and Close.
+pub(super) fn workspace_entries(
+    switcher: &Switcher,
+) -> Vec<(MoreChoice, String, Option<&'static str>, bool)> {
+    let mut entries = Vec::new();
+    if switcher.spaces.len() > 1 {
+        for (index, (name, marked)) in switcher.spaces.iter().enumerate() {
+            let shown = index == switcher.current;
+            entries.push((
+                MoreChoice::ShowWorkspace(index as u8),
+                workspace_label(index, name, shown, *marked),
+                WORKSPACE_CHORDS.get(index).copied(),
+                !shown,
+            ));
+        }
+    }
+    entries.push((MoreChoice::NewWorkspace, "New workspace".to_owned(), None, switcher.can_add));
+    entries.push((MoreChoice::RenameWorkspace, "Rename workspace".to_owned(), None, true));
+    entries.push((
+        MoreChoice::CloseWorkspace,
+        "Close workspace\u{2026}".to_owned(),
+        None,
+        switcher.spaces.len() > 1,
+    ));
+    entries
 }
 
 thread_local! {
@@ -933,11 +1251,12 @@ pub(super) fn more_entries(
 /// it runs from the main loop and never from inside an event handler.
 pub(super) fn choose_more(
     availability: MoreAvailability,
+    switcher: &Switcher,
     x: i32,
     y: i32,
 ) -> Option<MoreChoice> {
     let entries = more_entries(availability);
-    let items: Vec<menu_popup::Entry> = entries
+    let mut items: Vec<menu_popup::Entry> = entries
         .iter()
         .map(|(_, label, enabled)| {
             // The hint after the separator dot is a right-aligned column.
@@ -951,12 +1270,26 @@ pub(super) fn choose_more(
             }
         })
         .collect();
+    let mut choices: Vec<(MoreChoice, bool)> =
+        entries.iter().map(|(choice, _, enabled)| (*choice, *enabled)).collect();
+    // The workspaces follow, set apart by a separator (none in a fixture).
+    if !switcher.spaces.is_empty() {
+        if let Some(last) = items.last_mut() {
+            last.divider_after = true;
+        }
+        for (choice, label, hint, enabled) in workspace_entries(switcher) {
+            let mut entry = menu_popup::Entry::owned(label, enabled);
+            entry.hint = hint;
+            items.push(entry);
+            choices.push((choice, enabled));
+        }
+    }
     let right = app::first_window().map(|window| window.w());
     let picked = menu_popup::popup(&items, x, y, 220, right)?;
-    entries
+    choices
         .get(picked)
-        .filter(|(_, _, enabled)| *enabled)
-        .map(|(choice, _, _)| *choice)
+        .filter(|(_, enabled)| *enabled)
+        .map(|(choice, _)| *choice)
 }
 
 /// Applies a chosen entry by queueing the command its shortcut queues.
@@ -970,6 +1303,18 @@ pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sende
         }
         MoreChoice::NextAttention => PaneCommand::SelectAttention.queue(focus, send, false),
         MoreChoice::ArrangePanes => PaneCommand::ToggleArrange.queue(focus, send, false),
+        MoreChoice::ShowWorkspace(index) => {
+            PaneCommand::Workspace(WorkspaceCommand::Show(index)).queue(focus, send, false);
+        }
+        MoreChoice::NewWorkspace => {
+            PaneCommand::Workspace(WorkspaceCommand::New).queue(focus, send, false);
+        }
+        MoreChoice::RenameWorkspace => {
+            PaneCommand::Workspace(WorkspaceCommand::Rename).queue(focus, send, false);
+        }
+        MoreChoice::CloseWorkspace => {
+            PaneCommand::Workspace(WorkspaceCommand::Close).queue(focus, send, false);
+        }
         MoreChoice::TerminalReferences => {
             if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
                 send.send(Action::Reader(
@@ -1229,10 +1574,10 @@ mod tests {
         }
         // A terminal button that is not available (a fixture) never reports a hit.
         state.borrow_mut().terminal_enabled = false;
-        assert!(!enabled(Item::NewTerminal, &state.borrow()));
-        assert!(enabled(Item::NewConsole, &state.borrow()));
+        assert!(!enabled(Item::NewTerminal, &state.borrow(), &Switcher::default()));
+        assert!(enabled(Item::NewConsole, &state.borrow(), &Switcher::default()));
         state.borrow_mut().terminal_enabled = true;
-        assert!(enabled(Item::NewTerminal, &state.borrow()));
+        assert!(enabled(Item::NewTerminal, &state.borrow(), &Switcher::default()));
         assert_eq!(*calls.borrow(), [Item::NewConsole, Item::NewTerminal]);
     }
 
@@ -1318,5 +1663,104 @@ mod tests {
         let l = lay(1920, 3, 4);
         let rect = l.rect(Item::Bookmarks).unwrap();
         assert_eq!(l.hit(rect.x + rect.w / 2, rect.y + rect.h / 2), Some(Item::Bookmarks));
+    }
+
+    fn switcher(count: usize, current: usize) -> Switcher {
+        Switcher {
+            spaces: (0..count)
+                .map(|index| (crate::pane_layout::default_workspace_name(index), index == 1))
+                .collect(),
+            current,
+            can_add: count < crate::pane_layout::MAX_WORKSPACES,
+        }
+    }
+
+    fn lay_with(width: i32, switcher: &Switcher) -> Layout {
+        layout_with(width, &counter_text(12, 24), Some(switcher), &Measure { text: &fixed })
+    }
+
+    #[test]
+    fn the_switcher_never_overlaps_and_folds_before_it_goes() {
+        for count in [1, 3, crate::pane_layout::MAX_WORKSPACES] {
+            let switcher = switcher(count, count - 1);
+            for width in (730..=3440).step_by(7) {
+                let l = lay_with(width, &switcher);
+                no_overlap(&l, width);
+                let chips = l.items.iter().filter(|(item, _)| matches!(item, Item::Space(_))).count();
+                let folded = l.rect(Item::SpaceMenu).is_some();
+                assert!(chips == 0 || chips == count, "all chips or none at {width}");
+                assert!(!(folded && chips > 0), "never both forms at {width}");
+                // The switcher never takes the search away, and the right
+                // cluster stays whole.
+                if lay(width, 12, 24).rect(Item::Search).is_some() {
+                    assert!(l.rect(Item::Search).is_some(), "search at {width}");
+                }
+                assert!(l.rect(Item::More).is_some());
+                if chips > 0 {
+                    // In order, after the tabs, before the search field.
+                    let xs: Vec<i32> = (0..count)
+                        .map(|index| l.rect(Item::Space(index as u8)).unwrap().x)
+                        .collect();
+                    assert!(xs.windows(2).all(|pair| pair[0] < pair[1]));
+                    assert!(xs[0] > l.rect(Item::Projects).unwrap().x);
+                    assert!(xs[count - 1] < l.rect(Item::Search).unwrap().x);
+                    assert_eq!(l.rect(Item::AddSpace).is_some(), switcher.can_add);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_window_shows_the_whole_switcher_and_the_minimum_keeps_the_menu() {
+        let one = switcher(1, 0);
+        let wide = lay_with(1440, &one);
+        let shown = wide.rect(Item::Space(0)).expect("the shown workspace's chip at 1440");
+        assert!(shown.w > CHIP, "the shown chip carries the name");
+        assert!(wide.rect(Item::AddSpace).is_some());
+        let three = lay_with(1440, &switcher(3, 0));
+        assert!(three.rect(Item::Space(2)).is_some(), "three workspaces at 1440");
+        // At the window minimum the bar is full: the overflow menu always lists
+        // the workspaces, and the folded chip shows where it fits.
+        for width in [730, 800] {
+            let narrow = lay_with(width, &one);
+            assert!(narrow.rect(Item::Space(0)).is_none(), "no whole switcher at {width}");
+        }
+        assert!(workspace_entries(&one).iter().any(|entry| entry.0 == MoreChoice::NewWorkspace));
+        let entries = workspace_entries(&switcher(3, 1));
+        let shows: Vec<_> = entries
+            .iter()
+            .filter(|entry| matches!(entry.0, MoreChoice::ShowWorkspace(_)))
+            .collect();
+        assert_eq!(shows.len(), 3);
+        assert!(!shows[1].3, "the shown one is inert");
+        assert_eq!(shows[2].2, Some("Ctrl+Shift+3"));
+        assert!(entries.iter().any(|entry| entry.0 == MoreChoice::CloseWorkspace && entry.3));
+        assert!(
+            workspace_entries(&one).iter().any(|entry| entry.0 == MoreChoice::CloseWorkspace && !entry.3),
+            "the last workspace cannot close"
+        );
+    }
+
+    #[test]
+    fn the_bookmarks_pill_makes_way_for_the_whole_switcher() {
+        let many = switcher(crate::pane_layout::MAX_WORKSPACES, 0);
+        for width in (1000..=3440).step_by(13) {
+            let l = lay_with(width, &many);
+            if l.rect(Item::Bookmarks).is_some() {
+                assert!(l.rect(Item::Space(0)).is_some(), "the pill only beside the switcher at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_switcher_chip_hits_its_workspace() {
+        let three = switcher(3, 0);
+        let l = lay_with(1920, &three);
+        for index in 0..3u8 {
+            let rect = l.rect(Item::Space(index)).unwrap();
+            assert_eq!(l.hit(rect.x + rect.w / 2, rect.y + rect.h / 2), Some(Item::Space(index)));
+        }
+        assert!(enabled(Item::AddSpace, &State::default(), &three));
+        assert!(!enabled(Item::AddSpace, &State::default(), &switcher(9, 0)));
     }
 }

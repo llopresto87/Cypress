@@ -51,6 +51,26 @@ pub(super) enum Command {
     /// or a pick in the header's layout menu).
     MoveTo(ConsoleId, MoveTarget),
     ToggleArrange,
+    /// The workspace switcher: show, step, add, rename or close a workspace.
+    Workspace(WorkspaceCommand),
+    /// Move a console to workspace N (from 0), or to a new one (`None`).
+    MoveToWorkspace(ConsoleId, Option<u8>),
+}
+
+/// What a workspace chord, a switcher chip or a menu entry asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WorkspaceCommand {
+    /// Show workspace N, from 0 (Ctrl+Shift+1 to 9).
+    Show(u8),
+    /// The next workspace, wrapping (Ctrl+Shift+.).
+    Next,
+    /// The previous workspace, wrapping (Ctrl+Shift+,).
+    Previous,
+    New,
+    /// Edit the shown workspace's name.
+    Rename,
+    /// Close the shown workspace, with confirmation.
+    Close,
 }
 
 impl Command {
@@ -92,6 +112,15 @@ impl Command {
             (Key::PageDown, _) => Self::SelectOrder(Order::Later),
             (Key::F5, _) => Self::SelectAttention,
             (Key::F6, _) if arrangement_enabled => Self::ToggleArrange,
+            // Workspaces. X11 reports the unshifted key; the US shifted
+            // symbols are accepted too for a backend that reports those.
+            (_, digit @ '1'..='9') => Self::Workspace(WorkspaceCommand::Show(digit as u8 - b'1')),
+            (_, symbol @ ('!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(')) => {
+                let index = "!@#$%^&*(".find(symbol).unwrap_or(0) as u8;
+                Self::Workspace(WorkspaceCommand::Show(index))
+            }
+            (_, '.' | '>') => Self::Workspace(WorkspaceCommand::Next),
+            (_, ',' | '<') => Self::Workspace(WorkspaceCommand::Previous),
             (_, '[' | '{') if arrangement_enabled && arranging => Self::Move(Order::Earlier),
             (_, ']' | '}') if arrangement_enabled && arranging => Self::Move(Order::Later),
             _ => return None,
@@ -411,6 +440,45 @@ mod tests {
         );
         assert_eq!(
             Command::from_shortcut(Key::from_char('['), control_shift, true, true),
+            Some(Command::Move(Order::Earlier))
+        );
+    }
+
+    /// Ctrl+Shift+1 to 9 show a workspace and Ctrl+Shift+. and , step through
+    /// them; only the whole chord, and no chord the table already had moves.
+    #[test]
+    fn workspace_chords_are_the_digits_and_the_angle_keys() {
+        let chord = Shortcut::Ctrl | Shortcut::Shift;
+        for (index, digit) in ('1'..='9').enumerate() {
+            assert_eq!(
+                Command::from_shortcut(Key::from_char(digit), chord, true, false),
+                Some(Command::Workspace(WorkspaceCommand::Show(index as u8)))
+            );
+        }
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('@'), chord, true, false),
+            Some(Command::Workspace(WorkspaceCommand::Show(1))),
+            "a backend that reports the shifted symbol"
+        );
+        assert_eq!(Command::from_shortcut(Key::from_char('0'), chord, true, false), None);
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('.'), chord, true, false),
+            Some(Command::Workspace(WorkspaceCommand::Next))
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char(','), chord, false, false),
+            Some(Command::Workspace(WorkspaceCommand::Previous))
+        );
+        for state in [Shortcut::Ctrl, Shortcut::Shift, chord | Shortcut::Alt, Shortcut::None] {
+            assert_eq!(Command::from_shortcut(Key::from_char('1'), state, true, false), None, "{state:?}");
+        }
+        // The pane chords keep their meaning.
+        assert_eq!(
+            Command::from_shortcut(Key::Left, chord, true, false),
+            Some(Command::SelectDirection(Direction::Left))
+        );
+        assert_eq!(
+            Command::from_shortcut(Key::from_char('['), chord, true, true),
             Some(Command::Move(Order::Earlier))
         );
     }
