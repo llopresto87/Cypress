@@ -23,6 +23,7 @@ mod icons;
 mod identifier;
 #[cfg(feature = "plant-link-check")]
 mod link_demo;
+mod login_path;
 #[cfg(feature = "plant-link-check")]
 mod markdown;
 #[cfg(feature = "plant-link-check")]
@@ -2794,6 +2795,8 @@ impl Session {
             return Err(format!("{} is not a folder that exists", start.display()).into());
         }
         let mut command = CommandBuilder::new(shell);
+        // A login shell reads the user's profile, which puts their tools on PATH.
+        command.arg("-l");
         // Test hooks of the read-only plant fixtures never belong in a user shell.
         command.env_remove("CYPRESS_READONLY_PLANT_CASA");
         command.env_remove("CYPRESS_READONLY_PLANT_QUICK");
@@ -5227,6 +5230,8 @@ impl StartupMode {
 }
 
 fn main() {
+    // Before any thread starts: a Dock launch gets launchd's minimal PATH.
+    login_path::adopt();
     // A command-line mode prints where it was run; a plain start has no
     // console, so a startup failure goes to a message box instead.
     #[cfg(windows)]

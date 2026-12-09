@@ -587,8 +587,11 @@ releases.
 The default shell of a console is PowerShell: PowerShell 7 (`pwsh`) when it is on
 `PATH`, otherwise the Windows PowerShell that ships with the system
 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), and `cmd.exe`
-only when neither exists. On Linux and macOS the default is bash (see the shell
-choice in `registration/harness.rs`). A plain terminal still honours `SHELL`
+only when neither exists. On macOS the default shell is zsh, then bash; on Linux it is
+bash (see the shell choice in `registration/harness.rs`). Shells start as login shells
+(`-l`), so the user's profile puts their tools, such as `claude`, on `PATH`. An app started from the Dock or Finder gets launchd's minimal `PATH`, so on macOS it asks the
+user's login shell for its `PATH` once at startup (`login_path.rs`, 3 s limit, skipped when started
+from a terminal) and adopts it, which is how a harness such as `claude` is found. A plain terminal still honours `SHELL`
 where it names a usable shell.
 
 An independent review of the port (commits 9dc0d03 to 689ecd8) found defects that

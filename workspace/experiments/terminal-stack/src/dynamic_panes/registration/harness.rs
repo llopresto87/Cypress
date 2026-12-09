@@ -83,17 +83,22 @@ pub(in crate::dynamic_panes) fn resolve(
     kind: HarnessKind,
     path_var: Option<&OsStr>,
 ) -> Result<Resolved, String> {
-    let executable = match kind.program() {
-        Some(program) => find_on_path(program, path_var).ok_or_else(|| {
-            format!(
-                "{program} was not found on PATH. Install it, or choose Shell for this project."
-            )
-        })?,
-        None => default_shell(),
+    let (executable, arguments) = match kind.program() {
+        Some(program) => (
+            find_on_path(program, path_var).ok_or_else(|| {
+                format!(
+                    "{program} was not found on PATH. Install it, or choose Shell for this project."
+                )
+            })?,
+            Vec::new(),
+        ),
+        // A shell starts as a login shell, so its profile puts the user's tools
+        // (claude, in ~/.local/bin, for one) on PATH.
+        None => (default_shell(), vec![OsString::from("-l")]),
     };
     Ok(Resolved {
         executable,
-        arguments: Vec::new(),
+        arguments,
     })
 }
 
@@ -134,28 +139,46 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
-/// The shell a console starts when the user names none: bash. A desktop launcher
-/// often gives the app no `SHELL`, and the plain POSIX `sh` is a poor default for
-/// someone sitting at a prompt, so bash wins when it exists: first on `PATH`, then
-/// in the usual places (Homebrew included). `/bin/sh` is only the last resort.
+/// The shell a console starts when the user names none. A desktop launcher often
+/// gives the app no `SHELL`, and the plain POSIX `sh` is a poor default for someone
+/// sitting at a prompt. On macOS zsh is the login shell, so it wins; elsewhere bash
+/// does. Each is looked up first on `PATH`, then in the usual places (Homebrew
+/// included), and `/bin/sh` is only the last resort.
 #[cfg(unix)]
 pub(in crate::dynamic_panes) fn default_shell() -> PathBuf {
     unix_default_shell(std::env::var_os("PATH").as_deref())
 }
 
+/// The shells the default tries, in order.
+#[cfg(unix)]
+fn preferred_shells() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["zsh", "bash"]
+    } else {
+        &["bash"]
+    }
+}
+
+/// Where a shell is looked for when `PATH` does not name it.
+#[cfg(unix)]
+fn usual_locations(name: &str) -> &'static [&'static str] {
+    match name {
+        "zsh" => &["/bin/zsh", "/usr/bin/zsh", "/usr/local/bin/zsh", "/opt/homebrew/bin/zsh"],
+        _ => &["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"],
+    }
+}
+
 #[cfg(unix)]
 fn unix_default_shell(path_var: Option<&OsStr>) -> PathBuf {
-    find_on_path("bash", path_var)
-        .or_else(|| {
-            [
-                "/bin/bash",
-                "/usr/bin/bash",
-                "/usr/local/bin/bash",
-                "/opt/homebrew/bin/bash",
-            ]
-            .iter()
-            .map(PathBuf::from)
-            .find(|candidate| is_executable(candidate))
+    preferred_shells()
+        .iter()
+        .find_map(|name| {
+            find_on_path(name, path_var).or_else(|| {
+                usual_locations(name)
+                    .iter()
+                    .map(PathBuf::from)
+                    .find(|candidate| is_executable(candidate))
+            })
         })
         .unwrap_or_else(|| PathBuf::from("/bin/sh"))
 }
@@ -262,18 +285,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_default_shell_is_bash_when_there_is_one() {
-        // A bash on PATH wins over every fixed location.
-        let directory = scratch("bash-path");
-        let bash = write_program(&directory, "bash", true);
-        assert_eq!(unix_default_shell(Some(directory.as_os_str())), bash);
-        // Without one on PATH the usual places are tried; only when none exists
-        // does the default fall back to the plain POSIX shell.
-        let empty = scratch("no-bash");
+    fn the_default_shell_is_the_preferred_one_when_there_is_one() {
+        // The first preferred shell on PATH wins over every fixed location:
+        // zsh on macOS, bash elsewhere.
+        let first = preferred_shells()[0];
+        let directory = scratch("preferred-path");
+        let shell = write_program(&directory, first, true);
+        assert_eq!(unix_default_shell(Some(directory.as_os_str())), shell);
+        // Without one on PATH the usual places are tried, in preference order;
+        // only when none exists does the default fall back to the POSIX shell.
+        let empty = scratch("no-preferred");
         let chosen = unix_default_shell(Some(empty.as_os_str()));
-        let usual = ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]
+        let usual = preferred_shells()
             .iter()
-            .map(PathBuf::from)
+            .flat_map(|name| usual_locations(name).iter().map(PathBuf::from))
             .find(|candidate| is_executable(candidate));
         assert_eq!(chosen, usual.unwrap_or_else(|| PathBuf::from("/bin/sh")));
         assert_eq!(unix_default_shell(None), chosen);
@@ -413,5 +438,6 @@ mod tests {
         let resolved = resolve(HarnessKind::Shell, None).expect("shell");
         assert!(resolved.executable.is_absolute());
         assert_eq!(resolved.executable, default_shell());
+        assert_eq!(resolved.arguments, vec![OsString::from("-l")]);
     }
 }
