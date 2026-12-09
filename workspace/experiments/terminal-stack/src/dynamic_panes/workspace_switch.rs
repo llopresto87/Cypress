@@ -101,11 +101,17 @@ impl NameEditor {
         self.input.set_selection_color(theme::color(t.accent_border));
         self.input.set_text_font(theme::fonts::chrome_font());
         self.input.set_text_size(13);
+        // Over the name only: the chip's number and rounded outline stay visible
+        // around it, as the chip draws them (number at 10, name 8 after it).
+        draw::set_font(theme::fonts::chrome_bold_font(), 13);
+        let number_width = draw::measure(&format!("{}", workspace + 1), false).0;
+        let lead = 10 + number_width + 8 - 2;
+        let (y, height) = (rect.1 + 3, (rect.3 - 6).max(16));
         // At least wide enough to type a name in, kept inside the window.
-        let width = rect.2.max(EDITOR_MIN_WIDTH);
+        let width = (rect.2 - lead - 6).max(EDITOR_MIN_WIDTH);
         let right = self.input.window().map_or(i32::MAX, |window| window.w() - 4);
-        let x = rect.0.min(right - width).max(0);
-        self.input.resize(x, rect.1, width, rect.3);
+        let x = (rect.0 + lead).min(right - width).max(0);
+        self.input.resize(x, y, width, height);
         self.input.set_value(name);
         self.active.set(Some((workspace, rect)));
         self.input.show();
