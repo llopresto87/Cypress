@@ -1084,6 +1084,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a display: run under xvfb-run"]
     fn a_screen_drawn_all_new_repaints_its_rows_and_not_the_header() {
         if !enabled() {
             return;
