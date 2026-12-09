@@ -243,6 +243,8 @@ pub(super) enum Event {
     Scrollback(Limit),
     /// Hide (true) or keep (false) the document inspector when a terminal is clicked.
     HideInspector(bool),
+    /// Resume (true) or not (false) a restored pane's coding session on start.
+    ResumeSessions(bool),
 }
 
 /// Values `run()` owns and the panel only shows.
@@ -256,6 +258,8 @@ pub(super) struct Values {
     pub(super) scrollback_busy: bool,
     /// The document inspector hides when a terminal is clicked.
     pub(super) hide_inspector: bool,
+    /// Starting a restored pane resumes the coding session it had.
+    pub(super) resume_sessions: bool,
 }
 
 impl Default for Values {
@@ -267,6 +271,7 @@ impl Default for Values {
             scrollback: Limit::DEFAULT,
             scrollback_busy: false,
             hide_inspector: false,
+            resume_sessions: true,
         }
     }
 }
@@ -299,7 +304,7 @@ impl Section {
             Section::Terminal => "Colours inside every console. Separate from the interface.",
             Section::Text => "Size of the text in every console.",
             Section::Scrollback => "Lines of history kept for each console.",
-            Section::Behaviour => "How the document inspector reacts to the consoles.",
+            Section::Behaviour => "How the inspector and restored consoles behave.",
         }
     }
 }
@@ -315,6 +320,7 @@ enum Item {
     TextSize,
     Scrollback,
     HideInspector,
+    ResumeSessions,
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
@@ -349,7 +355,9 @@ impl Item {
             Item::Advanced => ADVANCED_H,
             Item::ResetRow(ResetKind::All) => RESET_ALL_H,
             Item::ResetRow(_) => RESET_H,
-            Item::TextSize | Item::Scrollback | Item::HideInspector => CONTROL_H,
+            Item::TextSize | Item::Scrollback | Item::HideInspector | Item::ResumeSessions => {
+                CONTROL_H
+            }
             Item::Gap => GAP_H,
         }
     }
@@ -386,6 +394,8 @@ enum Hit {
     Scrollback,
     /// The On (true) or Off (false) segment of the hide-inspector toggle.
     HideInspector(bool),
+    /// The On (true) or Off (false) segment of the resume-sessions toggle.
+    ResumeSessions(bool),
 }
 
 /// Something the keyboard can land on, in reading order. Every control the
@@ -405,6 +415,7 @@ enum Stop {
     TextSize,
     Scrollback,
     HideInspector,
+    ResumeSessions,
 }
 
 /// The stops for the rows shown now, in row order.
@@ -425,6 +436,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::TextSize => out.push(Stop::TextSize),
             Item::Scrollback => out.push(Stop::Scrollback),
             Item::HideInspector => out.push(Stop::HideInspector),
+            Item::ResumeSessions => out.push(Stop::ResumeSessions),
             Item::Section(_) | Item::Message(_) | Item::Gap => {}
         }
     }
@@ -464,7 +476,8 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
             Some(reset_button_geometry(kind, rect))
         }
         (Item::TextSize, Stop::TextSize) => Some(rect),
-        (Item::HideInspector, Stop::HideInspector) => {
+        (Item::HideInspector, Stop::HideInspector)
+        | (Item::ResumeSessions, Stop::ResumeSessions) => {
             let (off, on) = toggle_geometry(rect);
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
@@ -559,6 +572,7 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::Gap);
     items.push(Item::Section(Section::Behaviour));
     items.push(Item::HideInspector);
+    items.push(Item::ResumeSessions);
     items.push(Item::Gap);
     items.push(Item::ResetRow(ResetKind::All));
     // Room under the last row, so a scroll to the end (or a re-scroll after a
@@ -791,12 +805,13 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     None
                 }
             }
-            Item::HideInspector => {
+            Item::HideInspector | Item::ResumeSessions => {
+                let hit = if row.item == Item::ResumeSessions { Hit::ResumeSessions } else { Hit::HideInspector };
                 let (off, on) = toggle_geometry(rect);
                 if on.contains(x, y) {
-                    Some(Hit::HideInspector(true))
+                    Some(hit(true))
                 } else if off.contains(x, y) {
-                    Some(Hit::HideInspector(false))
+                    Some(hit(false))
                 } else {
                     None
                 }
@@ -1349,7 +1364,24 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
         }
         Item::TextSize => paint_text_size(rect, ox, oy, state),
         Item::Scrollback => paint_scrollback(rect, ox, oy, state),
-        Item::HideInspector => paint_hide_inspector(rect, ox, oy, state),
+        Item::HideInspector => paint_toggle(
+            rect,
+            ox,
+            oy,
+            state,
+            "Hide the document inspector when a terminal is clicked",
+            state.values.hide_inspector,
+            Hit::HideInspector,
+        ),
+        Item::ResumeSessions => paint_toggle(
+            rect,
+            ox,
+            oy,
+            state,
+            "Resume coding sessions when starting a restored pane",
+            state.values.resume_sessions,
+            Hit::ResumeSessions,
+        ),
         Item::Gap => {}
     }
 }
@@ -1825,11 +1857,21 @@ fn paint_text_size(rect: R, ox: i32, oy: i32, state: &State) {
     );
 }
 
-fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
+/// An Off/On toggle row: `label` on the left, `value` chosen, `hit` naming
+/// each segment.
+fn paint_toggle(
+    rect: R,
+    ox: i32,
+    oy: i32,
+    state: &State,
+    label: &str,
+    value: bool,
+    hit: fn(bool) -> Hit,
+) {
     let t = tokens();
     let (off, on) = toggle_geometry(rect);
     text(
-        "Hide the document inspector when a terminal is clicked",
+        label,
         R {
             x: rect.x + 8,
             y: rect.y,
@@ -1850,7 +1892,7 @@ fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
         h: off.h,
     };
     fill_round(whole, ox, oy, 5, t.input, Some(t.border));
-    let chosen = if state.values.hide_inspector { on } else { off };
+    let chosen = if value { on } else { off };
     fill_round(
         R {
             x: chosen.x + 3,
@@ -1866,16 +1908,15 @@ fn paint_hide_inspector(rect: R, ox: i32, oy: i32, state: &State) {
     );
     draw::set_draw_color(colour(t.border));
     draw::draw_line(ox + on.x, oy + whole.y + 6, ox + on.x, oy + whole.y + whole.h - 6);
-    for (segment, label, value) in [(off, "Off", false), (on, "On", true)] {
+    for (segment, label, segment_value) in [(off, "Off", false), (on, "On", true)] {
         paint_segment(
             segment,
             ox,
             oy,
             label,
-            state.values.hide_inspector == value,
-            state.hover == Some(Hit::HideInspector(value)),
-            state.pressed == Some(Hit::HideInspector(value))
-                && state.hover == Some(Hit::HideInspector(value)),
+            value == segment_value,
+            state.hover == Some(hit(segment_value)),
+            state.pressed == Some(hit(segment_value)) && state.hover == Some(hit(segment_value)),
             true,
         );
     }
@@ -2101,6 +2142,11 @@ impl Shared {
                     self.emit(Event::HideInspector(value));
                 }
             }
+            Hit::ResumeSessions(value) => {
+                if self.state.borrow().values.resume_sessions != value {
+                    self.emit(Event::ResumeSessions(value));
+                }
+            }
             Hit::TextSmaller => self.emit(Event::TextStep(-1)),
             Hit::TextLarger => self.emit(Event::TextStep(1)),
             Hit::Scrollback => {
@@ -2211,6 +2257,10 @@ impl Shared {
                 let now = self.state.borrow().values.hide_inspector;
                 Hit::HideInspector(!now)
             }
+            Stop::ResumeSessions => {
+                let now = self.state.borrow().values.resume_sessions;
+                Hit::ResumeSessions(!now)
+            }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
         };
@@ -2252,6 +2302,9 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         Hit::TextSmaller => Some(c"Smaller terminal text"),
         Hit::TextLarger => Some(c"Larger terminal text"),
         Hit::HideInspector(_) => Some(c"Whether clicking a terminal hides the document inspector"),
+        Hit::ResumeSessions(_) => Some(
+            c"Whether Start console on a restored pane takes up the Claude Code, OpenCode, Codex or Prime Agent session that ran in it",
+        ),
         _ => None,
     }
 }
@@ -2818,6 +2871,27 @@ mod tests {
         assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::HideInspector(false)));
         assert!(stops(&state).contains(&Stop::HideInspector));
         assert!(!Values::default().hide_inspector, "the default is Off");
+    }
+
+    #[test]
+    fn the_resume_sessions_toggle_sits_under_the_inspector_one_and_defaults_on() {
+        let (w, h) = (PANEL_W, PANEL_H);
+        let mut state = state_with(false, None);
+        state.scroll = clamp_scroll(i32::MAX, content_height(&state.rows()), viewport_height(h));
+        let rows = state.rows();
+        let at = |item| rows.iter().position(|row| row.item == item).unwrap();
+        assert_eq!(at(Item::ResumeSessions), at(Item::HideInspector) + 1);
+        let row = row_rect(rows[at(Item::ResumeSessions)], w, state.scroll);
+        let (off, on) = toggle_geometry(row);
+        let mid = |r: R| (r.x + r.w / 2, r.y + r.h / 2);
+        let (x, y) = mid(on);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::ResumeSessions(true)));
+        let (x, y) = mid(off);
+        assert_eq!(hit_test(&state, w, h, x, y), Some(Hit::ResumeSessions(false)));
+        let list = stops(&state);
+        let position = |stop| list.iter().position(|s| *s == stop).unwrap();
+        assert_eq!(position(Stop::ResumeSessions), position(Stop::HideInspector) + 1);
+        assert!(Values::default().resume_sessions, "the default is On");
     }
 
     #[test]

@@ -221,7 +221,8 @@ their processes and update their PTY geometry.
   it; a console showing an alternate screen keeps that screen intact. Only the
   limit is saved; terminal contents stay in memory.
 - **Behaviour.** **Hide the document inspector when a terminal is clicked** (off
-  by default).
+  by default) and **Resume coding sessions when starting a restored pane** (on by
+  default; see [Registered workspace](#registered-workspace)).
 
 Colour choices are not limited: a typed value is `#rrggbb` or `#rgb` (the `#` is
 optional) and is applied whatever its contrast. Contrast is advisory only, shown
@@ -416,8 +417,8 @@ directory, the existing registration follows it.
 (Ctrl+Shift+T) start a new PTY with your inherited HOME, environment and
 permissions. A project console starts in the project's physical working directory
 with the project's stored harness; a project that has never been opened starts
-with the shell. A harness is a kind, never a saved path: `claude` and `opencode`
-are looked up on `PATH` at launch (absolute entries only), and the shell is bash
+with the shell. A harness is a kind, never a saved path: `claude`, `opencode`,
+`codex` and `prime-agent` are looked up on `PATH` at launch (absolute entries only), and the shell is bash
 on Linux and macOS (`/bin/sh` only as a last resort) and PowerShell on Windows
 (`pwsh`, else the Windows PowerShell that ships with the system, else `cmd.exe`).
 A plain terminal runs `SHELL` when it names an absolute executable file.
@@ -425,8 +426,8 @@ The executable may run its normal startup scripts. Consoles sharing a working
 directory can overwrite each other's files.
 
 **Other executable...** in a project's harness choice opens the launch card.
-Choose the project, then **Harness** (the shell, **Claude Code**, **OpenCode** or
-**Other executable...**; the default is the shell). For another executable, enter
+Choose the project, then **Harness** (the shell, **Claude Code**, **OpenCode**,
+**Codex**, **Prime Agent** or **Other executable...**; the default is the shell). For another executable, enter
 its absolute path; **Arguments** is blank or a JSON array of strings such as
 `["--flag", "two words"]`, where each string becomes one literal argument. Strings
 may be empty or contain spaces and Unicode. The form accepts up to 32 arguments
@@ -458,6 +459,32 @@ replaced project folder leaves its pane stopped, with Start disabled; register
 the original directory again to make the pane available if the directory has
 moved. Executables, shell environments, terminal transcripts, focus and temporary
 zoom stay out of preferences. Opening a workspace starts no process.
+
+A pane in which a coding harness was running when the workspace closed comes back
+able to resume that harness's session. While a pane runs, the workspace looks at
+most every five seconds, on a background thread, at the processes its shell (or
+its project console's harness) started, and once more as the window closes. The
+nearest interactive **Claude Code**, **OpenCode**, **Codex** or **Prime Agent**
+is the pane's harness, and the harness's own records say which session it has:
+Claude Code's `~/.claude/sessions/<pid>.json` and Prime Agent's session lease
+name the session of the process itself; Codex keeps its session file open (read
+on Linux); OpenCode's sessions (its `opencode.db`) and, where the open file
+cannot be read, Codex's session files are matched to the harness processes
+running in the same folder by when each started. Only session ids are read,
+never a conversation. **Start console** on such a pane then resumes it: a project
+console whose own harness is the recorded one starts it with `--resume <id>`
+(OpenCode `--session <id>`, Codex `resume <id>`), and any other pane starts its
+shell as before and types the same command into it once the prompt appears, so
+leaving the harness returns to that shell. Several OpenCode or Codex panes in one
+folder each get their own session when their sessions were created one after
+another in the order the panes started them; when that cannot be told, the
+harness starts fresh in that pane, and when the session records cannot be read
+at all and the pane is the only one of its harness in the folder, it continues
+the folder's latest session (`--continue`, Codex `resume --last`). A harness missing
+from `PATH` leaves the pane as before, and the notice strip says so. A
+pane in which no harness ran comes back exactly as before. Turn the behaviour off
+in Settings, Behaviour; the panes are still watched, so turning it on again
+resumes what ran last.
 
 Each restored folder must match its canonical path, filesystem identity, and
 directory creation time. Filesystems without a durable directory identity require
@@ -500,11 +527,13 @@ control and is not checked).
 `workspace.json` holds the registered projects and the Projects launcher's pinned
 and recent records (name, harness kind, pin, last opened); the window size; the
 pane layout (the split tree, divider positions, selected pane, each plain
-terminal, the titles, the minimized panes and a plain terminal's start folder);
+terminal, the titles, the minimized panes, a plain terminal's start folder and,
+for a pane in which a coding harness ran, which harness and its session id);
 the Bookmarks list; and the appearance: interface theme, colour overrides,
 terminal palette mode and colours, terminal text size, scrollback limit, the
 sidebar's collapsed state and width, the document inspector's collapsed state and
-width, and **Hide the document inspector when a terminal is clicked**. It holds
+width, **Hide the document inspector when a terminal is clicked** and **Resume
+coding sessions when starting a restored pane** (stored only when off). It holds
 no executables, arguments, environment, transcripts or documents. A file written
 by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while

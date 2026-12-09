@@ -30,6 +30,7 @@ mod markdown;
 mod markdown_tables;
 mod pane_layout;
 mod process_cwd;
+mod process_probe;
 #[cfg(feature = "plant-link-check")]
 mod project_paths;
 #[cfg(all(test, feature = "plant-link-check"))]
@@ -2699,6 +2700,15 @@ impl Session {
     /// The folder the shell of this session runs in now, asked of the operating
     /// system on this call only. `Gone` once the shell has ended.
     fn shell_working_directory(&self) -> Result<std::path::PathBuf, process_cwd::Unavailable> {
+        match self.shell_process_id() {
+            Some(pid) => process_cwd::of(pid),
+            None => Err(process_cwd::Unavailable::Gone),
+        }
+    }
+
+    /// The process id of the program this session started (the shell, or the
+    /// harness a project console runs), while it is known.
+    fn shell_process_id(&self) -> Option<u32> {
         #[cfg(unix)]
         let pid = self
             .child
@@ -2710,10 +2720,14 @@ impl Session {
             .child
             .as_ref()
             .and_then(|child| child.pid.lock().ok().and_then(|pid| *pid));
-        match pid {
-            Some(pid) => process_cwd::of(pid),
-            None => Err(process_cwd::Unavailable::Gone),
-        }
+        pid
+    }
+
+    /// Whether the program has drawn anything yet (a shell's prompt moves the
+    /// cursor off the first cell).
+    fn has_drawn(&self) -> bool {
+        let point = self.term.grid().cursor.point;
+        point.line.0 != 0 || point.column.0 != 0
     }
 
     #[cfg(unix)]

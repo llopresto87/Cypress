@@ -243,6 +243,120 @@ Reading a shell's folder works on Linux (`/proc/<pid>/cwd`) and macOS
 (`proc_pidinfo`); on Windows, and elsewhere, "Bookmark this folder" says it is not
 available and "Add folder..." is the way in.
 
+## Coding harness detection and resume
+
+A pane remembers which coding harness ran in it and which session, so that
+Start console on the restored pane can resume that session
+(`src/dynamic_panes/harness_resume.rs`, with `sources.rs` and `sqlite.rs`
+beside it, and the platform probe in `src/process_probe.rs`).
+
+The probe takes the root process of each running pane (the shell, or the
+harness a project console runs directly) and lists what runs under it. On Linux
+it walks `/proc/<pid>/task/*/children` from the roots when the kernel offers
+that file (`CONFIG_PROC_CHILDREN`) and otherwise reads every
+`/proc/<pid>/stat` once; names come
+from `/proc/<pid>/exe`, arguments from `cmdline` (the first four, 512 bytes
+each) and the start time from the `starttime` field. macOS uses
+`proc_listallpids`, `proc_pidinfo(PROC_PIDTBSDINFO)` (parent, start time,
+controlling terminal), `proc_pidpath` and `sysctl(KERN_PROCARGS2)` for the
+arguments. Windows takes a Toolhelp snapshot (`CreateToolhelp32Snapshot`:
+process id, parent and executable name) and the start time from
+`GetProcessTimes`; it reads no arguments, because another process's command
+line is only reachable through its memory, so on Windows a harness is
+recognised only by an executable named `claude.exe`, `opencode.exe`,
+`codex.exe` or `prime-agent.exe`, and one started by `node.exe` is not. A child
+that claims a parent which started after it is not that parent's (a reused
+process id), on every platform.
+
+A process is a harness when its executable, its `argv[0]` (a program that
+renamed itself: Claude Code's native binary is named after its version and
+runs as `claude`), or the script an interpreter runs (`node .../prime-agent`,
+`node .../claude-code/cli.js`, a shell script named `claude`) is `claude`,
+`opencode`, `codex` or `prime-agent`, unless its subcommand or options make it
+a server or a one-shot run (`opencode serve`, `claude -p`, `codex exec` and
+the like) or the platform reports it has no controlling terminal. The pane's
+harness is the one nearest its root, so a harness that starts another keeps
+the pane.
+
+The session id comes from the most exact source each harness offers. Claude
+Code writes `~/.claude/sessions/<pid>.json` (or under `CLAUDE_CONFIG_DIR`) for
+every interactive process, with the process id, the session id and, on Linux,
+the start ticks, which are compared so a reused process id never borrows an
+old file. Prime Agent's lease (`~/.prime/agent/session-leases/*/owner.json`)
+names its owner's process id, start (`proc:<ticks>`) and session file; the
+file's name is the id. Codex keeps its `rollout-*.jsonl` session file open, and
+on Linux the process's open descriptors (`/proc/<pid>/fd`) name it; the id is
+the end of the file name. OpenCode's process carries no session at all: its
+`session` table in `opencode.db` (under `XDG_DATA_HOME`, else
+`~/.local/share/opencode`) is read by a small read-only SQLite reader that lays
+the committed write-ahead-log frames over the database pages, never locks and
+never writes; it reads `id`, `parent_id`, `directory`, `time_created` and
+`time_updated` (the record format makes it pass over the columns stored before
+them), at most 64 MiB of log and 400,000 pages, and any inconsistency is an
+error, never a guess. Codex without a readable open file (macOS, Windows) uses
+the first line of its session files instead (`session_meta`: id, folder,
+creation time; nothing after that line is read).
+
+OpenCode, and Codex in that fallback, are paired by time with every process of
+the same harness that runs in the same folder, on the whole system (an
+OpenCode in another terminal counts too). One process alone in its folder takes
+the top-level session it was most recently active in since it started, so a
+session it switched to counts. Several processes pair in start order, and only
+when each one's window (from its start to the next one's start; the last runs
+on) holds exactly one newly created session and none is left over; anything
+else is ambiguous and no pane in that folder gets an id, so the harness starts
+fresh there. When the session records cannot be read at all and the process is
+alone in its folder, the record says "continue" (`--continue`, Codex
+`resume --last`). Two seconds of slack absorb the gap between a process's start
+and its stamps.
+
+Cadence: the UI loop asks for a probe at most every five seconds and only on a
+pass it makes anyway, so the probe adds no timer and no wake-up of its own. The
+probe runs on one long-lived thread (`cypress-harness-probe`) that blocks on its
+channel between requests, is started on the first request with a running pane,
+and keeps what does not change between probes (each Codex file's first line;
+OpenCode's rows until the database or its log changes size or time). A pane
+whose program ended loses its record at the next pass. When the window closes
+the probe runs once more on the UI thread before the shells are asked to end,
+and what runs then is what is saved. While a resume command waits for its
+pane's prompt, a 150 ms timeout keeps the loop turning; nothing else is armed.
+
+The record is saved beside the layout as `layout.sessions`, a list of
+`[console index, {"harness": "claude" | "opencode" | "codex" | "prime", "id": ...,
+"continue": true}]` (`id` and `continue` omitted when absent or false), with no
+schema version change; the layout is saved at close when a record changed even
+if nothing else moved. A damaged entry, an unknown harness, an index past the
+last pane or a repeated index drops that entry only. An id is kept only when it
+is 1 to 128 ASCII letters, digits, `-` or `_` and starts with a letter or digit,
+so it can never be read as an option or as shell syntax; the check runs when a
+record is made and again when it is read. Sixty-four records with 128-character
+ids, with the longest titles and folders beside them, stay under half the
+256 KiB file cap (`sixty_four_maximal_titles_folders_and_sessions_stay_inside_the_preferences_size_cap`).
+
+Starting a restored pane that has a record (and the Behaviour switch on): a
+project console whose stored harness is the recorded one starts it with the
+resume arguments appended as separate argument-vector words (`--resume <id>`,
+OpenCode `--session <id>`, Codex `resume <id>`, Prime Agent `--resume <id>`);
+a plain terminal or a Shell project console starts its shell as before and
+types `<program> <arguments>` and Enter into it 300 ms after the shell first
+moves the cursor (its prompt), or after 4 s without a prompt, and gives up
+after 30 s; a project console that runs another harness directly has no shell
+to type into and starts as before. A program missing from the app's `PATH`
+(which a shell's own startup files may extend) is not typed, and the notice
+strip says so. The switch is saved as `appearance.resume_sessions: false`,
+absent when on.
+
+Limits, stated: the harness homes are taken from the app's own environment
+(`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`), so a pane whose
+shell changes them is read in the wrong place and gets no id. The session
+formats are the harnesses' internal files and may change; each reader answers
+"no id" when a file is missing or different. Their shapes were checked on Linux
+against Claude Code 2.1.340, OpenCode 2.4.6, Codex CLI 0.174.0 and Prime Agent
+0.10.1 in December 2026, and the detection and the resume were run end to end on
+a private display with stand-in programs named like the harnesses that write
+the same files; no real harness was run. The macOS and Windows probes are built
+by CI and have not been run against a harness.
+
 ## Interface themes and colours
 
 The interface has three themes: Dark, Light and High contrast (pure black
@@ -1058,6 +1172,7 @@ What wakes the app (the inventory, by source):
 | project watcher | one (registered projects) | Linux: `poll` on inotify and an eventfd without a timeout; a change starts a 140 ms quiet period (700 ms at most) before one outcome; macOS kqueue, Windows `ReadDirectoryChangesW` the same way | blocked | same | same |
 | Pango font configuration | one | futex wait | blocked | same | same |
 | workers (catalog search, document loads, preference writes, project metadata, launch, cleanup) | one per job | started for a job, exit when done | none | same | same |
+| harness probe | one (`cypress-harness-probe`) | blocks on its channel; one probe at most every 5 s, asked only on a UI pass that runs anyway, while a pane runs; a 150 ms UI timeout only while a resume command waits for its prompt | blocked | same | same |
 | synthetic fixture delays | UI (timeout) | 650 ms or 2 s, once per request, trial fixtures only | none | same | same |
 | key repeat (FLTK, Wayland) | UI (timeout) | 0.5 s then 50 ms, only while a key is held | none | none | none |
 | tooltips (FLTK) | UI (timeout) | the toolkit's delay after the pointer enters a widget with a tip, once | none | none | none |

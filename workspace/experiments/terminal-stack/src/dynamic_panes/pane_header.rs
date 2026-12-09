@@ -271,6 +271,7 @@ pub(crate) fn harness_label(program: &str) -> String {
         "claude" | "claude-code" => "Claude Code",
         "opencode" => "OpenCode",
         "codex" => "Codex",
+        "prime-agent" => "Prime Agent",
         "gemini" => "Gemini CLI",
         "aider" => "Aider",
         "sh" | "bash" | "zsh" | "fish" | "dash" | "ash" | "ksh" | "tcsh" | "csh" | "cmd"

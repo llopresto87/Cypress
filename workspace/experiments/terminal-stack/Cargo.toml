@@ -22,7 +22,7 @@ libc = "=0.2.191"
 rustix = { version = "=1.1.6", features = ["event", "fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_IO", "Win32_Graphics_Dwm", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_IO", "Win32_Graphics_Dwm", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
 
 # Wayland first at runtime, X11 as the fallback: the feature builds both backends.
 [target.'cfg(target_os = "linux")'.dependencies]

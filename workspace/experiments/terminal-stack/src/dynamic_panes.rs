@@ -26,6 +26,7 @@ mod reader;
 #[cfg(feature = "plant-link-check")]
 mod reader_resume;
 mod confirm;
+mod harness_resume;
 mod registration;
 pub(super) mod scrollback;
 mod stop_terminal;
@@ -386,6 +387,7 @@ fn settings_values(
     limit: scrollback::Limit,
     scrollback_busy: bool,
     hide_inspector: bool,
+    resume_sessions: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -394,6 +396,7 @@ fn settings_values(
         scrollback: limit,
         scrollback_busy,
         hide_inspector,
+        resume_sessions,
     }
 }
 
@@ -4689,6 +4692,10 @@ pub(crate) fn run(
     // A line for the notice strip from something that owns no notice of its own
     // (a refused click, a failed New console), kept for a few seconds.
     let mut console_notice: Option<(String, Instant)> = None;
+    // Which coding harness runs in each pane and its session (see
+    // `harness_resume`), and whether a restored pane resumes it on start.
+    let mut harness_watch = harness_resume::Watch::default();
+    let mut resume_sessions = true;
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -4700,6 +4707,11 @@ pub(crate) fn run(
         // The same path into a stopped pane's own slot: `$existing` names the
         // pane, which keeps its place, title and number.
         ($key:expr, $project:expr, $harness:expr, $placement:expr, $existing:expr) => {
+            begin_project_console!($key, $project, $harness, $placement, $existing, Vec::<String>::new())
+        };
+        // `$extra` follows the harness's program: the resume arguments of a
+        // restored pane (fixed words and a checked id, see `harness_resume`).
+        ($key:expr, $project:expr, $harness:expr, $placement:expr, $existing:expr, $extra:expr) => {
             (|| -> Result<(), String> {
                 let key: &PathBuf = &$key;
                 let project: Option<usize> = $project;
@@ -4716,10 +4728,12 @@ pub(crate) fn run(
                 let id = project
                     .filter(|id| registry.get(*id).is_some())
                     .ok_or("This folder is unavailable. Use … › Relocate.")?;
-                let resolved = registration::harness::resolve(
+                let mut resolved = registration::harness::resolve(
                     harness,
                     std::env::var_os("PATH").as_deref(),
                 )?;
+                let extra: Vec<String> = $extra;
+                resolved.arguments.extend(extra.into_iter().map(std::ffi::OsString::from));
                 let target = match existing {
                     Some(console) => LaunchTarget::Existing(console),
                     None => launcher::placement_target(placement, focus.selected.get()),
@@ -4829,6 +4843,7 @@ pub(crate) fn run(
                     } => {
                         launcher_records = saved_launcher;
                         bookmark_records = saved_bookmarks;
+                        resume_sessions = appearance.resume_sessions != Some(false);
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -5037,6 +5052,11 @@ pub(crate) fn run(
                                     .iter()
                                     .find(|(console, _)| *console == id)
                                     .map(|(_, dir)| dir.clone());
+                            }
+                            if let Some((_, record)) =
+                                restored.sessions.iter().find(|(console, _)| *console == id)
+                            {
+                                harness_watch.restore(id, record.clone());
                             }
                             pane.saved_project = identity;
                             pane.checking_project = project.is_none()
@@ -5378,6 +5398,7 @@ pub(crate) fn run(
                             scrollback_limit,
                             pending_scrollback.is_some(),
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                            resume_sessions,
                         ),
                     );
                     continue;
@@ -5402,6 +5423,31 @@ pub(crate) fn run(
                                 scrollback_limit,
                                 pending_scrollback.is_some(),
                                 enabled,
+                                resume_sessions,
+                            ));
+                            continue;
+                        }
+                        Event::ResumeSessions(enabled) => {
+                            // Saved at once, like an appearance choice; the
+                            // panel's other values do not change.
+                            resume_sessions = enabled;
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                if let Err(error) = preferences.submit(
+                                    registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::ResumeSessions(enabled),
+                                    ),
+                                ) {
+                                    eprintln!("Could not queue the resume setting: {error}");
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
                             ));
                             continue;
                         }
@@ -7129,12 +7175,13 @@ pub(crate) fn run(
                                             let edit = layout_changes
                                                 .revision_for_edit(focus.selected.get())
                                                 .map(|expected_revision| {
-                                                    registration::SavedLayout::capture_placed(
+                                                    registration::SavedLayout::capture_resumable(
                                                         &layout,
                                                         focus.selected.get(),
                                                         |id| saved_console(panes.get(&id), &registry),
                                                         |id| panes.get(&id).map(Pane::custom_title),
                                                         |id| panes.get(&id).and_then(|pane| pane.start_dir.clone()),
+                                                        |id| harness_watch.record(id).cloned(),
                                                     )
                                                     .map(|saved| registration::LayoutEdit {
                                                         expected_revision,
@@ -7619,6 +7666,7 @@ pub(crate) fn run(
                         // otherwise the home folder. There is no project, so no
                         // form.
                         let remembered = pane.start_dir.clone();
+                        let saved_session = harness_watch.take_saved(id);
                         let attempt = (|| -> Result<Session, String> {
                             let home = launcher::plain_terminal_restart_folder(
                                 remembered.as_deref(),
@@ -7668,8 +7716,25 @@ pub(crate) fn run(
                                 focus.select(id);
                                 restore_console_focus = focus.gate_reader(id);
                                 reproject = true;
+                                if let Some(record) = saved_session.filter(|_| resume_sessions) {
+                                    match harness_resume::plan(&record, None, harness_resume::on_path) {
+                                        harness_resume::Plan::Missing(message) => {
+                                            console_notice = Some((message, Instant::now()));
+                                        }
+                                        harness_resume::Plan::Typed => {
+                                            harness_watch.queue_typed(id, &record, Instant::now());
+                                            console_notice = Some((record.notice(), Instant::now()));
+                                        }
+                                        harness_resume::Plan::Arguments(_) | harness_resume::Plan::Unsuitable => {}
+                                    }
+                                }
                             }
-                            Err(message) => console_notice = Some((message, Instant::now())),
+                            Err(message) => {
+                                if let Some(record) = saved_session {
+                                    harness_watch.put_back(id, record);
+                                }
+                                console_notice = Some((message, Instant::now()));
+                            }
                         }
                         continue;
                     }
@@ -7689,14 +7754,48 @@ pub(crate) fn run(
                             continue;
                         }
                     };
-                    if let Err(message) = begin_project_console!(
+                    // A pane restored with a coding session resumes it: as the
+                    // harness's own arguments when the project runs that
+                    // harness, typed into the shell otherwise.
+                    let saved_session = harness_watch.take_saved(id);
+                    let resume = saved_session.clone().filter(|_| resume_sessions).map(|record| {
+                        let plan = harness_resume::plan(&record, Some(harness), harness_resume::on_path);
+                        (record, plan)
+                    });
+                    let extra = match &resume {
+                        Some((_, harness_resume::Plan::Arguments(arguments))) => arguments.clone(),
+                        _ => Vec::new(),
+                    };
+                    match begin_project_console!(
                         folder,
                         Some(project),
                         harness,
                         launcher::Placement::Automatic,
-                        Some(id)
+                        Some(id),
+                        extra
                     ) {
-                        console_notice = Some((message, Instant::now()));
+                        Err(message) => {
+                            if let Some(record) = saved_session {
+                                harness_watch.put_back(id, record);
+                            }
+                            console_notice = Some((message, Instant::now()));
+                        }
+                        Ok(()) => {
+                            if let Some((record, plan)) = resume {
+                                let message = match plan {
+                                    harness_resume::Plan::Missing(message) => Some(message),
+                                    harness_resume::Plan::Typed => {
+                                        harness_watch.queue_typed(id, &record, Instant::now());
+                                        Some(record.notice())
+                                    }
+                                    harness_resume::Plan::Arguments(_) => Some(record.notice()),
+                                    harness_resume::Plan::Unsuitable => None,
+                                };
+                                if let Some(message) = message {
+                                    console_notice = Some((message, Instant::now()));
+                                }
+                            }
+                        }
                     }
                 }
                 Action::New => {
@@ -9205,6 +9304,13 @@ pub(crate) fn run(
                     &mut preference_request,
                 );
             }
+            // Coding harnesses: a probe at most every few seconds, on its own
+            // thread and only on a turn that runs anyway; a resume command is
+            // typed once its pane's shell has drawn its prompt.
+            harness_watch.tick(Instant::now(), || harness_resume::running_roots(&panes));
+            if harness_watch.has_typed() {
+                harness_resume::type_due(&mut harness_watch, &panes, Instant::now());
+            }
             let dark = theme::Theme::current() == theme::Theme::Dark;
             let settings_open = settings_panel
                 .as_ref()
@@ -9242,6 +9348,7 @@ pub(crate) fn run(
                         scrollback_limit,
                         pending_scrollback.is_some(),
                         reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                        resume_sessions,
                     ));
                     panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
                 }
@@ -9976,6 +10083,12 @@ pub(crate) fn run(
             &mut preference_request,
         );
     }
+    // The harness in each pane is asked once more before the shells end: what
+    // runs now is what the layout saves.
+    harness_watch.final_probe(harness_resume::running_roots(&panes));
+    if harness_watch.take_changed() {
+        layout_changes.mark_topology_changed();
+    }
     let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
     if let Some(pending) = pending_launch.take() {
         if let Some(Ok(mut session)) = pending.job.finish_on_exit(deadline) {
@@ -9995,12 +10108,13 @@ pub(crate) fn run(
         .then(|| layout_changes.revision_for_edit(focus.selected.get()))
         .flatten();
     let layout_edit = if let Some(expected_revision) = revision {
-        match registration::SavedLayout::capture_placed(
+        match registration::SavedLayout::capture_resumable(
             &layout,
             focus.selected.get(),
             |id| saved_console(panes.get(&id), &registry),
             |id| panes.get(&id).map(Pane::custom_title),
             |id| panes.get(&id).and_then(|pane| pane.start_dir.clone()),
+            |id| harness_watch.record(id).cloned(),
         ) {
             Ok(saved) => Some(registration::LayoutEdit {
                 expected_revision,

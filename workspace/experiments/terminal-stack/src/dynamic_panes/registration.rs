@@ -68,7 +68,7 @@ const AX_END: u64 = 1 << 61;
 const AX_SLOTS: u64 = 12;
 /// The harness choice's entries: the platform shell, the two agents, and a
 /// program named by its path.
-const HARNESS_OTHER: i32 = 3;
+const HARNESS_OTHER: i32 = 5;
 
 thread_local! {
     static ARGUMENT_DROP_GUARD: RefCell<Option<(Input, ArgumentRejection)>> = const { RefCell::new(None) };
@@ -263,6 +263,8 @@ fn harness_entry(kind: HarnessKind) -> i32 {
         HarnessKind::Shell => 0,
         HarnessKind::ClaudeCode => 1,
         HarnessKind::OpenCode => 2,
+        HarnessKind::Codex => 3,
+        HarnessKind::PrimeAgent => 4,
     }
 }
 
@@ -271,12 +273,14 @@ fn harness_at(entry: i32) -> Option<HarnessKind> {
         0 => Some(HarnessKind::Shell),
         1 => Some(HarnessKind::ClaudeCode),
         2 => Some(HarnessKind::OpenCode),
+        3 => Some(HarnessKind::Codex),
+        4 => Some(HarnessKind::PrimeAgent),
         _ => None,
     }
 }
 
 /// The dropdown's entries. The shell is named, not shown as a path.
-fn harness_entries() -> [String; 4] {
+fn harness_entries() -> [String; 6] {
     let shell = harness::user_shell();
     let name = shell
         .file_stem()
@@ -292,6 +296,8 @@ fn harness_entries() -> [String; 4] {
         format!("Shell ({name})"),
         "Claude Code".to_owned(),
         "OpenCode".to_owned(),
+        "Codex".to_owned(),
+        "Prime Agent".to_owned(),
         "Other executable\u{2026}".to_owned(),
     ]
 }

@@ -3556,3 +3556,46 @@ binary answers `--version` and `--help`; the aarch64 binary was not run here
 (no aarch64 emulation on this host) and rests on its CI run. Still carrying run
 47818585983: the two macOS binaries, whose jobs failed in run 47937745847.
 Still unverified: a window launched from any committed binary.
+
+### Coding harness detection and session resume — 2026-12-09
+
+The owner asked on 2026-12-09 that the workspace detect which coding harness was
+running in each pane and, when the restored workspace starts that pane
+again, resume that pane's own session, and only for a pane in which a harness
+really ran. Done as follows (the design and its limits are in
+`workspace/DEVELOPMENT.md`, "Coding harness detection and resume"; the user's
+view is in the guide's "Registered workspace").
+
+A probe lists the processes under each running pane's root (Linux `/proc`, macOS
+`libproc` and `sysctl`, Windows Toolhelp) at most every five seconds on its own
+thread, only on a UI pass that runs anyway, and once more at close. The nearest
+interactive Claude Code, OpenCode, Codex or Prime Agent is the pane's harness.
+Claude Code (`~/.claude/sessions/<pid>.json`) and Prime Agent (its session lease)
+give the exact session of the process; Codex gives it through the session file it
+holds open (Linux); OpenCode, and Codex elsewhere, are paired by time with the
+processes of the same harness in the same folder, read from `opencode.db` by a
+small read-only SQLite reader and from the first line of Codex's session files,
+and an ambiguous pairing gives no id. The record is saved as `layout.sessions`
+(no schema version change, damaged entries dropped one by one, ids checked
+before any command line). Start console resumes it, as arguments of a project
+console running that harness and typed into the shell everywhere else, behind
+the new Behaviour switch "Resume coding sessions when starting a restored pane"
+(on by default). Codex and Prime Agent are also choices of the project harness
+picker now.
+
+Evidence: unit tests for every reader against synthetic files (a Claude pid file,
+a Prime lease, Codex names and first lines, an SQLite database and write-ahead
+log written by SQLite itself with interior pages, overflow chains and a damaged
+log tail), the pairing of several processes in one folder, id validation, the
+resume command for each harness, layout round trip and size cap, the setting's
+persistence and the Settings row; 34 new tests, and 946 in all pass on Linux. End to end on a
+private Xvfb display with stand-in programs named `claude`, `opencode`, `codex`
+and `prime-agent` that write the same files as the real ones: four panes (a
+Claude Code project console, a Shell project console and two plain terminals)
+were detected with their exact ids, saved at close, and resumed on the next start
+with `--resume <id>` as a launch argument and `--session <id>`, `resume <id>` and
+`--resume <id>` typed into the shells; two OpenCode panes in one folder each kept
+its own session; a missing `codex` left its pane as before with a notice; the
+switch turned off started the harness without resuming. Not verified: the real
+harnesses resuming (none was run), and the macOS and Windows probes, which CI
+builds but which have not met a harness.

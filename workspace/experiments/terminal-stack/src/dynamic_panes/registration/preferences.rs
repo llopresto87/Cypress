@@ -306,6 +306,9 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     /// The terminal palette: which preset and the per-colour overrides. It is a
     /// separate setting from the interface theme above.
     pub(in crate::dynamic_panes) terminal: TerminalPrefs,
+    /// "Resume coding sessions when starting a restored pane". `None` is the
+    /// default, which is on; only `false` is ever written.
+    pub(in crate::dynamic_panes) resume_sessions: Option<bool>,
 }
 
 /// The saved terminal palette. The mode is optional so a file written before it
@@ -366,6 +369,8 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     Reader(super::reader_prefs::ReaderPrefs),
     /// Replaces the saved terminal palette (mode and every override at once).
     Terminal(TerminalPrefs),
+    /// Whether a restored pane resumes the coding session it had.
+    ResumeSessions(bool),
 }
 
 impl Preferences {
@@ -496,6 +501,7 @@ impl Preferences {
             sidebar: decode_sidebar(&value["appearance"]["sidebar"]),
             reader: super::reader_prefs::decode(&value["appearance"]["reader"]),
             terminal: decode_terminal(&value["appearance"]["terminal"]),
+            resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
         };
         Ok(SavedWorkspace {
             projects,
@@ -588,6 +594,9 @@ impl Preferences {
             AppearanceEdit::Sidebar(sidebar) => saved.appearance.sidebar = sidebar,
             AppearanceEdit::Reader(reader) => saved.appearance.reader = reader,
             AppearanceEdit::Terminal(terminal) => saved.appearance.terminal = terminal,
+            AppearanceEdit::ResumeSessions(enabled) => {
+                saved.appearance.resume_sessions = (!enabled).then_some(false);
+            }
         }
         self.write(&saved)
     }
@@ -777,6 +786,9 @@ impl Preferences {
             },
         });
         // Omitted, not null, when empty: an untouched file is what it was.
+        if saved.appearance.resume_sessions == Some(false) {
+            document["appearance"]["resume_sessions"] = json!(false);
+        }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);
         }
@@ -1205,6 +1217,7 @@ mod tests {
                 sidebar: SidebarPrefs::default(),
                 reader: Default::default(),
                 terminal: TerminalPrefs::default(),
+                resume_sessions: None,
             },
         );
         Ok(())
@@ -1247,6 +1260,58 @@ mod tests {
         let raw: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
         assert!(raw["layout"]["nodes"].is_array() && raw["layout"]["titles"].is_array());
         assert!(raw.to_string().len() < LIMIT);
+        Ok(())
+    }
+
+    #[test]
+    fn harness_sessions_and_the_resume_switch_survive_a_save_and_need_no_new_version(
+    ) -> io::Result<()> {
+        use super::super::topology::{SavedConsole, SavedLayout};
+        use crate::dynamic_panes::harness_resume::{Harness, Record};
+        use crate::pane_layout::{Axis, Layout};
+
+        let (_scratch, directory) = scratch_store("harness-sessions")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let before = store.load()?;
+        // The switch is on until it is turned off, and nothing is written for on.
+        assert_eq!(before.appearance.resume_sessions, None);
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        layout.split(first, Axis::Vertical).unwrap();
+        let record = Record::new(Harness::Codex, Some("01a251be-4b1a-7cf3-b945-0da31753a472"), false);
+        let saved = SavedLayout::capture_resumable(
+            &layout,
+            Some(first),
+            |_| SavedConsole::Project(None),
+            |_| None,
+            |_| None,
+            |id| (id == first).then(|| record.clone()),
+        )?;
+        store.save_window(
+            None,
+            Some(LayoutEdit {
+                expected_revision: before.layout.revision,
+                saved: saved.clone(),
+            }),
+        )?;
+        let after = store.load()?;
+        assert_eq!(after.schema_version, before.schema_version);
+        assert_eq!(after.layout.saved, saved);
+        assert_eq!(after.layout.saved.restore()?.sessions.len(), 1);
+        let raw: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert_eq!(raw["layout"]["sessions"][0][1]["harness"], "codex");
+        assert!(raw["appearance"].get("resume_sessions").is_none());
+        // Off is written as false; on again removes the key.
+        store.save_appearance(AppearanceEdit::ResumeSessions(false))?;
+        assert_eq!(store.load()?.appearance.resume_sessions, Some(false));
+        let raw: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert_eq!(raw["appearance"]["resume_sessions"], false);
+        assert_eq!(store.load()?.schema_version, before.schema_version);
+        store.save_appearance(AppearanceEdit::ResumeSessions(true))?;
+        assert_eq!(store.load()?.appearance.resume_sessions, None);
+        let raw: Value = serde_json::from_slice(&fs::read(directory.join(NAME))?)?;
+        assert!(raw["appearance"].get("resume_sessions").is_none());
         Ok(())
     }
 

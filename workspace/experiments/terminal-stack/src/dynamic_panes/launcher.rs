@@ -1438,6 +1438,8 @@ impl Shared {
                 let labels = [
                     HarnessKind::ClaudeCode.label(),
                     HarnessKind::OpenCode.label(),
+                    HarnessKind::Codex.label(),
+                    HarnessKind::PrimeAgent.label(),
                     HarnessKind::Shell.label(),
                     "Other executable…",
                 ];

@@ -1,8 +1,8 @@
 //! The programs the Projects launcher can start in a project folder.
 //!
 //! A project remembers only a harness *kind*, never an executable path. The
-//! executable is resolved when a console is launched: `claude` and `opencode`
-//! are searched for on `PATH` at that moment (no directory scan at startup, no
+//! executable is resolved when a console is launched: `claude`, `opencode`,
+//! `codex` and `prime-agent` are searched for on `PATH` at that moment (no directory scan at startup, no
 //! guess from a document's contents), and the shell is the platform default.
 //! Only absolute `PATH` entries count, so a relative entry such as `.` can never
 //! make a project folder supply its own `claude`.
@@ -18,18 +18,27 @@ use std::{
 pub(in crate::dynamic_panes) enum HarnessKind {
     ClaudeCode,
     OpenCode,
+    Codex,
+    PrimeAgent,
     Shell,
 }
 
 impl HarnessKind {
-    pub(in crate::dynamic_panes) const ALL: [HarnessKind; 3] =
-        [Self::ClaudeCode, Self::OpenCode, Self::Shell];
+    pub(in crate::dynamic_panes) const ALL: [HarnessKind; 5] = [
+        Self::ClaudeCode,
+        Self::OpenCode,
+        Self::Codex,
+        Self::PrimeAgent,
+        Self::Shell,
+    ];
 
     /// The name shown in the launcher and on the pane header.
     pub(in crate::dynamic_panes) fn label(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
+            Self::Codex => "Codex",
+            Self::PrimeAgent => "Prime Agent",
             Self::Shell => "Shell",
         }
     }
@@ -39,6 +48,8 @@ impl HarnessKind {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
+            Self::PrimeAgent => "prime-agent",
             Self::Shell => "shell",
         }
     }
@@ -52,6 +63,8 @@ impl HarnessKind {
         match self {
             Self::ClaudeCode => Some("claude"),
             Self::OpenCode => Some("opencode"),
+            Self::Codex => Some("codex"),
+            Self::PrimeAgent => Some("prime-agent"),
             Self::Shell => None,
         }
     }
@@ -334,7 +347,7 @@ mod tests {
         assert_eq!(HarnessKind::parse("Claude Code"), None);
         assert_eq!(HarnessKind::parse(""), None);
         let labels: Vec<_> = HarnessKind::ALL.iter().map(|kind| kind.label()).collect();
-        assert_eq!(labels, ["Claude Code", "OpenCode", "Shell"]);
+        assert_eq!(labels, ["Claude Code", "OpenCode", "Codex", "Prime Agent", "Shell"]);
     }
 
     #[cfg(unix)]

@@ -1,6 +1,7 @@
 //! Process-free projection of the retained pane tree into private preferences.
 
 use super::registry::SavedIdentity;
+use crate::dynamic_panes::harness_resume::{self, Record};
 use crate::pane_layout::{Axis, ConsoleId, Layout, NodeId};
 use serde_json::{json, Value};
 use std::io;
@@ -47,6 +48,11 @@ pub(in crate::dynamic_panes) struct SavedLayout {
     /// there is none, so a build that does not know the key reads the layout as
     /// before. Restoring uses it only when the folder still exists.
     cwds: Vec<(usize, String)>,
+    /// The coding harness that ran in a console when the layout was saved,
+    /// and its session, as (console index in saved order, record), ascending.
+    /// Stored beside the nodes (`"sessions"`) and omitted when there is none,
+    /// so a build that does not know the key reads the layout as before.
+    sessions: Vec<(usize, Record)>,
 }
 
 /// The longest folder path a saved layout keeps for one terminal, in bytes.
@@ -86,6 +92,8 @@ pub(in crate::dynamic_panes) struct RestoredLayout {
     pub terminals: Vec<ConsoleId>,
     /// The start folder of the plain terminals that had one saved.
     pub cwds: Vec<(ConsoleId, std::path::PathBuf)>,
+    /// The harness session each console had, for the consoles that had one.
+    pub sessions: Vec<(ConsoleId, Record)>,
     pub selected: Option<ConsoleId>,
 }
 
@@ -188,6 +196,7 @@ impl LayoutRevision {
             titles: decode_titles(&value["titles"], consoles),
             minimized: decode_minimized(&value["minimized"], consoles),
             cwds: decode_cwds(&value["cwds"], &terminal_leaves),
+            sessions: harness_resume::decode_saved(&value["sessions"], consoles),
         };
         // Validate tree shape and selected leaf before exposing preferences.
         saved.restore()?;
@@ -233,6 +242,14 @@ impl LayoutRevision {
                 .cwds
                 .iter()
                 .map(|(index, path)| json!([index, path]))
+                .collect();
+        }
+        if !self.saved.sessions.is_empty() {
+            layout["sessions"] = self
+                .saved
+                .sessions
+                .iter()
+                .map(|(index, record)| json!([index, record.encode()]))
                 .collect();
         }
         layout
@@ -329,12 +346,26 @@ impl SavedLayout {
 
     /// `capture_titled`, also saving the folder each plain terminal started in
     /// (kept only for a plain terminal, only when it is storable).
+    // Kept for the tests and as the narrower form of `capture_resumable`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::dynamic_panes) fn capture_placed(
+        layout: &Layout,
+        selected: Option<ConsoleId>,
+        console: impl FnMut(ConsoleId) -> SavedConsole,
+        title: impl FnMut(ConsoleId) -> Option<String>,
+        folder: impl FnMut(ConsoleId) -> Option<std::path::PathBuf>,
+    ) -> io::Result<Self> {
+        Self::capture_resumable(layout, selected, console, title, folder, |_| None)
+    }
+
+    /// `capture_placed`, also saving the harness session each console had.
+    pub(in crate::dynamic_panes) fn capture_resumable(
         layout: &Layout,
         selected: Option<ConsoleId>,
         mut console: impl FnMut(ConsoleId) -> SavedConsole,
         mut title: impl FnMut(ConsoleId) -> Option<String>,
         mut folder: impl FnMut(ConsoleId) -> Option<std::path::PathBuf>,
+        mut session: impl FnMut(ConsoleId) -> Option<Record>,
     ) -> io::Result<Self> {
         let mut saved = Self::default();
         let mut leaf = 0;
@@ -355,6 +386,9 @@ impl SavedLayout {
                         .filter(|title| !title.is_empty())
                     {
                         saved.titles.push((leaf, title));
+                    }
+                    if let Some(record) = session(id) {
+                        saved.sessions.push((leaf, record));
                     }
                     let kind = console(id);
                     if kind == SavedConsole::Terminal {
@@ -444,12 +478,18 @@ impl SavedLayout {
                 Some((consoles.get(*index)?.0, std::path::PathBuf::from(path)))
             })
             .collect();
+        let sessions = self
+            .sessions
+            .iter()
+            .filter_map(|(index, record)| Some((consoles.get(*index)?.0, record.clone())))
+            .collect();
         Ok(RestoredLayout {
             layout,
             consoles,
             titles,
             terminals,
             cwds,
+            sessions,
             selected,
         })
     }
@@ -763,6 +803,85 @@ mod tests {
         let bytes = LayoutRevision { revision: 1, saved }.encode().to_string().len();
         // 64 titles of 40 four-byte characters, plus the nodes, against 256 KiB.
         assert!(bytes < 32 * 1024, "{bytes}");
+    }
+
+    #[test]
+    fn harness_sessions_round_trip_with_their_consoles_and_old_files_still_load() {
+        use crate::dynamic_panes::harness_resume::Harness;
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        let (second, _) = layout.split(first, Axis::Vertical).unwrap();
+        let (third, _) = layout.split(second, Axis::Horizontal).unwrap();
+        let claude = Record::new(Harness::Claude, Some("3f2c8d4e-1b2a-4c5d-9e8f-0a1b2c3d4e5f"), false);
+        let opencode = Record::new(Harness::OpenCode, None, true);
+        let saved = SavedLayout::capture_resumable(
+            &layout,
+            Some(first),
+            |id| if id == first { SavedConsole::Project(None) } else { SavedConsole::Terminal },
+            |_| None,
+            |_| None,
+            |id| {
+                if id == first {
+                    Some(claude.clone())
+                } else if id == third {
+                    Some(opencode.clone())
+                } else {
+                    None
+                }
+            },
+        )
+        .unwrap();
+        let encoded = LayoutRevision { revision: 3, saved }.encode();
+        assert_eq!(encoded["sessions"].as_array().unwrap().len(), 2);
+        let restored = LayoutRevision::decode(&encoded).unwrap().saved.restore().unwrap();
+        assert_eq!(restored.sessions.len(), 2);
+        // Each record comes back on the console in the same place.
+        let leaves = restored.layout.consoles();
+        let by_place: Vec<Option<&Record>> = leaves
+            .iter()
+            .map(|id| restored.sessions.iter().find(|(console, _)| console == id).map(|(_, record)| record))
+            .collect();
+        assert_eq!(by_place.iter().filter(|record| record.is_some()).count(), 2);
+        assert!(by_place.contains(&Some(&claude)) && by_place.contains(&Some(&opencode)));
+        // No record: the key is absent, and a file without the key loads.
+        let plain = SavedLayout::capture_with(&layout, None, |_| SavedConsole::Terminal).unwrap();
+        let plain = LayoutRevision { revision: 1, saved: plain }.encode();
+        assert!(plain.get("sessions").is_none());
+        assert!(LayoutRevision::decode(&plain).unwrap().saved.restore().unwrap().sessions.is_empty());
+        // A damaged value or entry drops only itself, never the layout.
+        for damaged in [json!("x"), json!([[0, {"harness": "nope"}]]), json!([[7, {"harness": "codex"}]])] {
+            let mut value = encoded.clone();
+            value["sessions"] = damaged.clone();
+            let loaded = LayoutRevision::decode(&value).unwrap();
+            assert!(loaded.saved.restore().unwrap().sessions.is_empty(), "{damaged}");
+        }
+    }
+
+    #[test]
+    fn sixty_four_maximal_titles_folders_and_sessions_stay_inside_the_preferences_size_cap() {
+        use crate::dynamic_panes::harness_resume::Harness;
+        let mut layout = Layout::default();
+        let mut last = layout.open_first().unwrap();
+        for _ in 1..MAX_SAVED_CONSOLES {
+            last = layout.split(last, Axis::Vertical).unwrap().0;
+        }
+        let folder = std::path::PathBuf::from(super::super::bookmark_prefs::absolute_for_test("/x"))
+            .join("y".repeat(MAX_CWD_BYTES - 16));
+        let id = "a".repeat(128);
+        let saved = SavedLayout::capture_resumable(
+            &layout,
+            None,
+            |_| SavedConsole::Terminal,
+            |_| Some("😀".repeat(100)),
+            |_| Some(folder.clone()),
+            |_| Some(Record::new(Harness::Prime, Some(&id), false)),
+        )
+        .unwrap();
+        assert_eq!(saved.sessions.len(), MAX_SAVED_CONSOLES);
+        assert_eq!(saved.cwds.len(), MAX_SAVED_CONSOLES);
+        let bytes = LayoutRevision { revision: 1, saved }.encode().to_string().len();
+        // Every per-console record at its largest, far below 256 KiB.
+        assert!(bytes < 128 * 1024, "{bytes}");
     }
 
     #[test]
