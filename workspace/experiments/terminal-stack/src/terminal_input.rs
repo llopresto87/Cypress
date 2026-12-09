@@ -160,10 +160,31 @@ pub fn encode(key: Key, modifiers: Modifiers, text: &str, mode: TermMode) -> Opt
         }
         _ => return None,
     };
-    if modifiers.alt && bytes.is_ascii() {
+    if modifiers.alt && bytes.is_ascii() && !option_composed(key, text) {
         bytes.insert(0, 27);
     }
     Some(bytes)
+}
+
+/// macOS: Option is how a layout reaches characters its keys do not print, and
+/// some of them are ASCII (`@` is Option+ò on the Italian layout, `#`
+/// Option+à, `[` Option+è). When the composed text is not the key's own
+/// character the Option press was composition, not Meta, and the text goes
+/// through as typed; an Escape prefix would hand the shell `ESC @` instead of
+/// `@`. Elsewhere Alt+Shift legitimately changes the text, so the rule is
+/// macOS-only.
+fn option_composed(key: Key, text: &str) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    match key {
+        Key::Character(own) => {
+            let mut chars = text.chars();
+            !matches!((chars.next(), chars.next()), (Some(typed), None) if typed.eq_ignore_ascii_case(&own))
+        }
+        Key::Text => !text.is_empty(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -359,5 +380,25 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn option_composition_of_ascii_is_typed_and_option_on_the_key_itself_stays_meta() {
+        let option = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        // The Italian layout's ò key: FLTK reports the US keysym of its
+        // position (';'), and Option composes '@'.
+        let at = encode(Key::Character(';'), option, "@", TermMode::empty()).unwrap();
+        // Option+x typing x itself, and Option+Backspace, are Meta everywhere.
+        assert_eq!(encode(Key::Character('x'), option, "x", TermMode::empty()).unwrap(), b"\x1bx");
+        assert_eq!(encode(Key::Backspace, option, "", TermMode::empty()).unwrap(), b"\x1b\x7f");
+        if cfg!(target_os = "macos") {
+            assert_eq!(at, b"@");
+            assert_eq!(encode(Key::Character('\''), option, "#", TermMode::empty()).unwrap(), b"#");
+        } else {
+            assert_eq!(at, b"\x1b@");
+        }
     }
 }
