@@ -88,8 +88,11 @@ confirmation in a card whose default button keeps the console.
 running: press **Ctrl+Shift+D**, use the header button, or choose the menu entry.
 
 **Status bar and dock.** The status bar shows the recorded branch of the selected
-plant, the product name, one chip per minimized console, and the selected
-console's project, number and state. A chip shows the console's title, its state
+plant, the name of the active project, one chip per minimized console, and the selected
+console's project, number and state. A plain terminal keeps the
+last project's name, as the sidebar does, and the bar shows no name before any
+project was selected. The name is the first thing to shrink when the bar is
+narrow, and hovering it shows the full name. A chip shows the console's title, its state
 (Running, Stopped or Exited) and a dot when output arrived since it was minimized.
 Click a chip, or press Enter or Space on it, to restore the console to its own
 place; right-click it (or press the Menu key or Shift+F10) for its menu. When the

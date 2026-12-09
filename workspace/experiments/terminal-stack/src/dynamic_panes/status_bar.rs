@@ -1,13 +1,13 @@
 //! The reference's status bar, also the dock of minimized terminals: branch,
-//! product name, one chip per minimized terminal, and the selected console's
-//! plant, number and state.
+//! the active project's name, one chip per minimized terminal, and the selected
+//! console's plant, number and state.
 //!
 //! It shows only what the workspace already knows: the recorded HEAD branch the
 //! inspector read (never a Git run), and the selected console's status. Notices
 //! and wrapped status text keep their existing homes in the toolbar and footer
 //! rows; nothing is shown here that could hide one.
 //!
-//! The dock sits between the product name and the console state. Every chip is
+//! The dock sits between the project name and the console state. Every chip is
 //! a minimized terminal whose session keeps running; clicking it restores the
 //! terminal to its own place. When the chips do not fit, the rest collapse into
 //! a `+N` chip whose menu restores any of them. All of the geometry is pure
@@ -23,11 +23,6 @@ use fltk::widget::Widget;
 pub(super) const STATUS_BAR_HEIGHT: i32 = 34;
 
 const CHOOSE_NOTE: &str = "Open a project from Projects or start a New terminal";
-const PRODUCT: &str = "CYPRESS Workspace";
-/// What the product name's tooltip says: the meaning the bar's old centre note
-/// carried.
-const PRODUCT_TIP: &std::ffi::CStr =
-    c"Local workspace. The workspace only reads project files; it never writes to them.";
 
 /// A minimized terminal's chip, from the pane's own state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +79,9 @@ pub(super) struct State {
     pub(super) branch: Option<String>,
     /// `<plant> / <NN> · <state>` for the selected console, if one is selected.
     pub(super) console: Option<String>,
+    /// The name of the active project of the selected console; a plain terminal
+    /// keeps the last one. None before any project was selected.
+    pub(super) project: Option<String>,
     /// No console is open: the dock area asks for one (the retired toolbar's
     /// hint to open a project or start a terminal).
     pub(super) choose_console: bool,
@@ -141,8 +139,10 @@ const CHIP_FONT: i32 = 12;
 const TEXT_OFFSET: i32 = CHIP_PAD + DOT + DOT_GAP + CHIP_ICON + DOT_GAP;
 /// What a chip needs besides its text.
 const CHIP_CHROME: i32 = TEXT_OFFSET + CHIP_PAD;
-/// The least middle room worth keeping the product name for: one chip.
+/// The least middle room the project name leaves the dock: one chip.
 const MIN_DOCK_ROOM: i32 = CHIP_MIN;
+/// The narrowest the project name is drawn; narrower and it disappears.
+const MIN_PROJECT_W: i32 = 56;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct DockLayout {
@@ -208,8 +208,9 @@ fn capped(natural: &[i32], room: i32) -> Vec<i32> {
 /// Where the pieces of the bar go, bar-relative.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Geometry {
-    /// The product name's x, when it is drawn.
-    pub(super) product_x: Option<i32>,
+    /// The project name's x and width, when it is drawn.
+    pub(super) project_x: Option<i32>,
+    pub(super) project_w: i32,
     /// The middle's left edge and width: the dock's room.
     pub(super) dock_x: i32,
     pub(super) dock_w: i32,
@@ -219,22 +220,24 @@ pub(super) struct Geometry {
 
 /// Pure: the bar's pieces for a bar `w` wide. `left_end` is where the branch
 /// ends. The console text is capped at two fifths of the bar so it can never
-/// push the dock out; the product name goes first when the dock needs room.
+/// push the dock out; the project name takes what is left, never the room of
+/// one chip, and disappears below [`MIN_PROJECT_W`].
 pub(super) fn geometry(
     w: i32,
     left_end: i32,
-    product_w: i32,
+    project_w: i32,
     right_text_w: i32,
     chips: bool,
 ) -> Geometry {
     let right_w = right_text_w.min(w * 2 / 5);
     let dock_right = w - if right_w > 0 { right_w + 12 } else { 0 } - 12;
-    let after_product = left_end + product_w + 16;
-    let product_fits = after_product - 16 <= dock_right;
-    let keep_product = product_fits && (!chips || dock_right - after_product >= MIN_DOCK_ROOM);
-    let dock_x = if keep_product { after_product } else { left_end };
+    let room = dock_right - left_end - 16 - if chips { MIN_DOCK_ROOM } else { 0 };
+    let shown_w = project_w.min(room);
+    let keep = project_w > 0 && shown_w >= MIN_PROJECT_W.min(project_w);
+    let dock_x = if keep { left_end + shown_w + 16 } else { left_end };
     Geometry {
-        product_x: keep_product.then_some(left_end),
+        project_x: keep.then_some(left_end),
+        project_w: if keep { shown_w } else { 0 },
         dock_x,
         dock_w: (dock_right - dock_x).max(0),
         right_w,
@@ -311,7 +314,7 @@ struct Pointer {
     pressed: Option<Hit>,
     /// The chip the keyboard is on while the bar has focus.
     focus: Option<usize>,
-    product_hover: bool,
+    project_hover: bool,
 }
 
 pub(super) struct StatusBar {
@@ -330,7 +333,8 @@ fn layout_for(w: i32, h: i32, state: &State) -> (Geometry, DockLayout) {
     let branch = state.branch.as_deref().unwrap_or_default();
     let left_end = 12 + if branch.is_empty() { 0 } else { 20 + measure(branch, size) + 18 };
     let right_text = state.console.as_deref().map_or(0, |text| measure(text, size) + 12);
-    let geometry = geometry(w, left_end, measure(PRODUCT, size), right_text, !state.dock.is_empty());
+    let project = state.project.as_deref().map_or(0, |name| measure(name, size) + 2);
+    let geometry = geometry(w, left_end, project, right_text, !state.dock.is_empty());
     let texts: Vec<i32> = state
         .dock
         .iter()
@@ -366,7 +370,7 @@ impl StatusBar {
     }
 }
 
-/// Chip rectangles and the product name's rectangle in window coordinates.
+/// Chip rectangles and the project name's rectangle in window coordinates.
 fn handle(
     widget: &mut Widget,
     event: Event,
@@ -430,16 +434,16 @@ fn handle(
         }
         Event::Enter | Event::Move | Event::Drag => {
             let mut p = pointer.get();
-            let product_rect = layout_geometry.product_x.map(|x| Rect {
+            let product_rect = layout_geometry.project_x.map(|x| Rect {
                 x,
                 y: 0,
-                w: measure(PRODUCT, 13),
+                w: layout_geometry.project_w,
                 h: widget.h(),
             });
             let product = product_rect.is_some_and(|rect| rect.contains(ex, ey));
-            let changed = p.hover != over || p.product_hover != product;
+            let changed = p.hover != over || p.project_hover != product;
             p.hover = over;
-            p.product_hover = product;
+            p.project_hover = product;
             set_pointer(p);
             if changed {
                 widget.redraw();
@@ -469,14 +473,18 @@ fn handle(
                             );
                         }
                     }
-                    (None, Some(rect)) => fltk::misc::Tooltip::enter_area(
-                        widget,
-                        rect.x,
-                        rect.y,
-                        rect.w,
-                        rect.h,
-                        PRODUCT_TIP,
-                    ),
+                    (None, Some(rect)) => {
+                        if let Some(name) = state.project.as_deref() {
+                            fltk::misc::Tooltip::enter_area(
+                                widget,
+                                rect.x,
+                                rect.y,
+                                rect.w,
+                                rect.h,
+                                static_tip(name),
+                            );
+                        }
+                    }
                     (None, None) => fltk::misc::Tooltip::enter_area(widget, 0, 0, 1, 1, c""),
                 }
             }
@@ -486,7 +494,7 @@ fn handle(
             let mut p = pointer.get();
             p.hover = None;
             p.pressed = None;
-            p.product_hover = false;
+            p.project_hover = false;
             set_pointer(p);
             widget.redraw();
             true
@@ -658,10 +666,11 @@ fn paint(widget: &Widget, state: &State, pointer: Pointer) {
         draw::draw_text2(branch, x, y0, measure(branch, size) + 2, h, Align::Left);
     }
     let (geometry, dock) = layout_for(w, h, state);
-    if let Some(product_x) = geometry.product_x {
+    if let (Some(project_x), Some(name)) = (geometry.project_x, state.project.as_deref()) {
         draw::set_font(theme::fonts::chrome_font(), size);
-        draw::set_draw_color(theme::color(if pointer.product_hover { t.text } else { t.muted }));
-        draw::draw_text2(PRODUCT, x0 + product_x, y0, measure(PRODUCT, size) + 2, h, Align::Left);
+        draw::set_draw_color(theme::color(if pointer.project_hover { t.text } else { t.muted }));
+        let shown = super::reader::fit_heading(name, geometry.project_w, |value| measure(value, size));
+        draw::draw_text2(&shown, x0 + project_x, y0, geometry.project_w, h, Align::Left);
     }
     // The middle: a hint while a reference awaits Shift+click, otherwise the
     // dock; with no console and no chip, the note that asks for one.
@@ -834,31 +843,41 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_never_overlaps_the_label_or_the_console_state() {
+    fn the_dock_never_overlaps_the_project_or_the_console_state() {
         for w in [730, 900, 1280, 1920] {
             for (left_end, right) in [(12, 0), (90, 190), (140, 600), (90, 2000)] {
                 for chips in [false, true] {
                     let g = geometry(w, left_end, 125, right, chips);
-                    if let Some(x) = g.product_x {
-                        assert!(x + 125 <= g.dock_x, "label before the dock at {w}");
+                    if let Some(x) = g.project_x {
+                        assert!(x + g.project_w <= g.dock_x, "name before the dock at {w}");
+                        assert!(g.project_w <= 125);
                     }
                     assert!(g.dock_x >= left_end);
                     assert!(g.dock_x + g.dock_w <= w - g.right_w, "dock before the state at {w}");
                     assert!(g.right_w <= w * 2 / 5, "the state is capped at {w}");
+                    if chips && g.project_x.is_some() {
+                        assert!(g.dock_w >= MIN_DOCK_ROOM, "one chip keeps its room at {w}");
+                    }
                 }
             }
         }
     }
 
     #[test]
-    fn the_product_name_gives_way_to_the_dock_when_room_is_short() {
+    fn the_project_name_shrinks_then_gives_way_to_the_dock() {
         let roomy = geometry(1280, 90, 125, 190, true);
-        assert_eq!(roomy.product_x, Some(90));
-        let tight = geometry(500, 90, 125, 190, true);
-        assert_eq!(tight.product_x, None, "the dock needs the room more");
-        assert_eq!(tight.dock_x, 90);
-        // With no chip the name stays whenever it fits, as before.
-        assert_eq!(geometry(500, 90, 125, 190, false).product_x, Some(90));
+        assert_eq!((roomy.project_x, roomy.project_w), (Some(90), 125));
+        // Tight: the name is cut so one chip of room stays for the dock.
+        let tight = geometry(500, 90, 300, 190, true);
+        assert_eq!(tight.project_x, Some(90));
+        assert!(tight.project_w < 300 && tight.dock_w >= MIN_DOCK_ROOM);
+        // Short of room, it vanishes and the dock starts at the branch.
+        let gone = geometry(400, 90, 300, 190, true);
+        assert_eq!((gone.project_x, gone.dock_x), (None, 90));
+        // No name, no gap.
+        assert_eq!(geometry(1280, 90, 0, 190, true).dock_x, 90);
+        // With no chip the name may take the whole middle.
+        assert!(geometry(500, 90, 300, 190, false).project_w > tight.project_w);
     }
 
     #[test]
@@ -879,13 +898,5 @@ mod tests {
         };
         assert_eq!(chip(false).tip(), "01  fix login Alpha · Exited. Click to restore.");
         assert!(chip(true).tip().contains("New output"));
-    }
-
-    #[test]
-    fn the_product_tooltip_keeps_the_old_notes_meaning() {
-        assert_eq!(
-            PRODUCT_TIP.to_str().unwrap(),
-            "Local workspace. The workspace only reads project files; it never writes to them."
-        );
     }
 }

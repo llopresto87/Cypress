@@ -9473,7 +9473,22 @@ pub(crate) fn run(
                     })
                 })
                 .collect();
+            let project_name = context.map(|context| match context.project {
+                ProjectId::Registered(index) => registry.get(index).map_or_else(
+                    || context.project.label().to_owned(),
+                    |entry| {
+                        entry
+                            .path
+                            .file_name()
+                            .unwrap_or(entry.path.as_os_str())
+                            .to_string_lossy()
+                            .replace(char::is_control, " ")
+                    },
+                ),
+                other => other.label().to_owned(),
+            });
             status_bar.set(status_bar::State {
+                project: project_name.filter(|name| !name.is_empty()),
                 branch: inspector.as_ref().and_then(inspector::Inspector::status_head),
                 choose_console: console.is_none(),
                 console,
