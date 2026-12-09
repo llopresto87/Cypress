@@ -2,7 +2,7 @@
 
 use super::registry::SavedIdentity;
 use crate::dynamic_panes::harness_resume::{self, Record};
-use crate::pane_layout::{Axis, ConsoleId, Layout, NodeId};
+use crate::pane_layout::{default_workspace_name, Axis, ConsoleId, Layout, NodeId, MAX_WORKSPACES};
 use serde_json::{json, Value};
 use std::io;
 
@@ -53,6 +53,20 @@ pub(in crate::dynamic_panes) struct SavedLayout {
     /// Stored beside the nodes (`"sessions"`) and omitted when there is none,
     /// so a build that does not know the key reads the layout as before.
     sessions: Vec<(usize, Record)>,
+    /// The first workspace's name (`"name"`), kept only when it is not the
+    /// default "Workspace 1". Absent from every other workspace's own entry,
+    /// which always carries its name.
+    name: Option<String>,
+    /// The window's other workspaces, in order (`"workspaces"`), omitted when
+    /// the window has one. Each is a layout of its own beside its name: its
+    /// nodes, its selection and its titles, minimized panes, start folders and
+    /// harness sessions, all of whose console indexes count that workspace's own
+    /// leaves. The first workspace is the layout above, so a build that does not
+    /// know the key reads it exactly as before and ignores the rest.
+    workspaces: Vec<(String, SavedLayout)>,
+    /// Which workspace was showing (`"workspace"`): 0 is the first and is
+    /// omitted.
+    current: usize,
 }
 
 /// The longest folder path a saved layout keeps for one terminal, in bytes.
@@ -95,6 +109,14 @@ pub(in crate::dynamic_panes) struct RestoredLayout {
     /// The harness session each console had, for the consoles that had one.
     pub sessions: Vec<(ConsoleId, Record)>,
     pub selected: Option<ConsoleId>,
+    /// The first workspace's name, when one was saved.
+    pub name: Option<String>,
+    /// The other workspaces with their names (empty when the default one is
+    /// meant), in order. Their console ids continue after the first's, so no
+    /// two consoles of the window share an id.
+    pub workspaces: Vec<(String, RestoredLayout)>,
+    /// Which workspace was showing: 0 is the first.
+    pub current: usize,
 }
 
 #[derive(Default)]
@@ -164,93 +186,40 @@ impl LayoutRevision {
             return Ok(Self::default());
         }
         let revision = Self::decode_revision(&value["revision"]).ok_or_else(invalid)?;
-        let nodes = value["nodes"]
-            .as_array()
-            .filter(|nodes| nodes.len() <= MAX_NODES)
-            .ok_or_else(invalid)?
-            .iter()
-            .map(decode_node)
-            .collect::<io::Result<Vec<_>>>()?;
-        let selected = if value["selected"].is_null() {
-            None
-        } else {
-            Some(
-                value["selected"]
-                    .as_u64()
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or_else(invalid)?,
-            )
-        };
-        let consoles = nodes
-            .iter()
-            .filter(|node| !matches!(node, SavedNode::Split(..)))
-            .count();
-        let terminal_leaves: Vec<bool> = nodes
-            .iter()
-            .filter(|node| !matches!(node, SavedNode::Split(..)))
-            .map(|node| matches!(node, SavedNode::Terminal))
-            .collect();
-        let saved = SavedLayout {
-            nodes,
-            selected,
-            titles: decode_titles(&value["titles"], consoles),
-            minimized: decode_minimized(&value["minimized"], consoles),
-            cwds: decode_cwds(&value["cwds"], &terminal_leaves),
-            sessions: harness_resume::decode_saved(&value["sessions"], consoles),
-        };
+        let mut saved = SavedLayout::decode_fields(value)?;
         // Validate tree shape and selected leaf before exposing preferences.
         saved.restore()?;
+        saved.name = value["name"]
+            .as_str()
+            .map(sanitize_title)
+            .filter(|name| !name.is_empty());
+        let (workspaces, current) =
+            decode_workspaces(&value["workspaces"], &value["workspace"], saved.console_count());
+        saved.workspaces = workspaces;
+        saved.current = current;
         Ok(Self { revision, saved })
     }
 
     pub(super) fn encode(&self) -> Value {
-        let nodes: Vec<_> = self
-            .saved
-            .nodes
-            .iter()
-            .map(|node| match node {
-                SavedNode::Console(identity) => json!({ "project": identity }),
-                SavedNode::Terminal => json!({ "terminal": true }),
-                SavedNode::Split(axis, ratio) => json!({
-                    "split": match axis {
-                        Axis::Horizontal => "horizontal",
-                        Axis::Vertical => "vertical",
-                    },
-                    "ratio": ratio,
-                }),
-            })
-            .collect();
-        let mut layout = json!({
-            "revision": self.encode_revision(),
-            "nodes": nodes,
-            "selected": self.saved.selected,
-        });
-        if !self.saved.titles.is_empty() {
-            layout["titles"] = self
+        let mut layout = self.saved.encode_fields();
+        layout["revision"] = self.encode_revision();
+        if let Some(name) = &self.saved.name {
+            layout["name"] = json!(name);
+        }
+        if !self.saved.workspaces.is_empty() {
+            layout["workspaces"] = self
                 .saved
-                .titles
+                .workspaces
                 .iter()
-                .map(|(index, title)| json!([index, title]))
+                .map(|(name, saved)| {
+                    let mut entry = saved.encode_fields();
+                    entry["name"] = json!(name);
+                    entry
+                })
                 .collect();
         }
-        if !self.saved.minimized.is_empty() {
-            layout["minimized"] = json!(self.saved.minimized);
-        }
-        if !self.saved.cwds.is_empty() {
-            layout["cwds"] = self
-                .saved
-                .cwds
-                .iter()
-                .map(|(index, path)| json!([index, path]))
-                .collect();
-        }
-        if !self.saved.sessions.is_empty() {
-            layout["sessions"] = self
-                .saved
-                .sessions
-                .iter()
-                .map(|(index, record)| json!([index, record.encode()]))
-                .collect();
+        if self.saved.current != 0 {
+            layout["workspace"] = json!(self.saved.current);
         }
         layout
     }
@@ -301,14 +270,154 @@ impl LayoutRevision {
 }
 
 impl SavedLayout {
+    /// The fields one workspace's layout has, wherever it is stored: the nodes,
+    /// the selection and the per-console lists. Damage in a list drops only that
+    /// entry; damage in the nodes or the selection is an error.
+    fn decode_fields(value: &Value) -> io::Result<Self> {
+        let nodes = value["nodes"]
+            .as_array()
+            .filter(|nodes| nodes.len() <= MAX_NODES)
+            .ok_or_else(invalid)?
+            .iter()
+            .map(decode_node)
+            .collect::<io::Result<Vec<_>>>()?;
+        let selected = if value["selected"].is_null() {
+            None
+        } else {
+            Some(
+                value["selected"]
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or_else(invalid)?,
+            )
+        };
+        let consoles = nodes
+            .iter()
+            .filter(|node| !matches!(node, SavedNode::Split(..)))
+            .count();
+        let terminal_leaves: Vec<bool> = nodes
+            .iter()
+            .filter(|node| !matches!(node, SavedNode::Split(..)))
+            .map(|node| matches!(node, SavedNode::Terminal))
+            .collect();
+        Ok(Self {
+            nodes,
+            selected,
+            titles: decode_titles(&value["titles"], consoles),
+            minimized: decode_minimized(&value["minimized"], consoles),
+            cwds: decode_cwds(&value["cwds"], &terminal_leaves),
+            sessions: harness_resume::decode_saved(&value["sessions"], consoles),
+            ..Self::default()
+        })
+    }
+
+    fn encode_fields(&self) -> Value {
+        let nodes: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|node| match node {
+                SavedNode::Console(identity) => json!({ "project": identity }),
+                SavedNode::Terminal => json!({ "terminal": true }),
+                SavedNode::Split(axis, ratio) => json!({
+                    "split": match axis {
+                        Axis::Horizontal => "horizontal",
+                        Axis::Vertical => "vertical",
+                    },
+                    "ratio": ratio,
+                }),
+            })
+            .collect();
+        let mut layout = json!({
+            "nodes": nodes,
+            "selected": self.selected,
+        });
+        if !self.titles.is_empty() {
+            layout["titles"] = self
+                .titles
+                .iter()
+                .map(|(index, title)| json!([index, title]))
+                .collect();
+        }
+        if !self.minimized.is_empty() {
+            layout["minimized"] = json!(self.minimized);
+        }
+        if !self.cwds.is_empty() {
+            layout["cwds"] = self
+                .cwds
+                .iter()
+                .map(|(index, path)| json!([index, path]))
+                .collect();
+        }
+        if !self.sessions.is_empty() {
+            layout["sessions"] = self
+                .sessions
+                .iter()
+                .map(|(index, record)| json!([index, record.encode()]))
+                .collect();
+        }
+        layout
+    }
+
+    /// The consoles of this workspace alone.
+    fn console_count(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|node| !matches!(node, SavedNode::Split(..)))
+            .count()
+    }
+
+    /// Every workspace's layout, the first one first.
+    fn all(&self) -> impl Iterator<Item = &SavedLayout> {
+        std::iter::once(self).chain(self.workspaces.iter().map(|(_, saved)| saved))
+    }
+
     pub(super) fn contains_project(&self, identity: SavedIdentity) -> bool {
-        self.nodes.contains(&SavedNode::Console(Some(identity)))
+        self.all()
+            .any(|saved| saved.nodes.contains(&SavedNode::Console(Some(identity))))
     }
 
     /// Whether any saved console is a plain terminal. Only such a layout needs
     /// a file version that an older build refuses to read.
     pub(super) fn has_terminal(&self) -> bool {
-        self.nodes.contains(&SavedNode::Terminal)
+        self.all().any(|saved| saved.nodes.contains(&SavedNode::Terminal))
+    }
+
+    /// The window's workspaces as (name, layout, selection), the shown one at
+    /// `current`, with each console's kind, title, start folder and harness
+    /// session. A single workspace with the default name is saved exactly as a
+    /// window without workspaces was. All workspaces together keep the limit of
+    /// 64 panes.
+    pub(in crate::dynamic_panes) fn capture_workspaces(
+        spaces: &[(&str, &Layout, Option<ConsoleId>)],
+        current: usize,
+        mut console: impl FnMut(ConsoleId) -> SavedConsole,
+        mut title: impl FnMut(ConsoleId) -> Option<String>,
+        mut folder: impl FnMut(ConsoleId) -> Option<std::path::PathBuf>,
+        mut session: impl FnMut(ConsoleId) -> Option<Record>,
+    ) -> io::Result<Self> {
+        let mut captured = Vec::with_capacity(spaces.len());
+        let mut total = 0;
+        for (name, layout, selected) in spaces.iter().take(MAX_WORKSPACES) {
+            let saved = Self::capture_resumable(
+                layout,
+                *selected,
+                &mut console,
+                &mut title,
+                &mut folder,
+                &mut session,
+            )?;
+            total += saved.console_count();
+            if total > MAX_SAVED_CONSOLES {
+                return Err(io::Error::other("Up to 64 panes can be saved"));
+            }
+            captured.push((sanitize_title(name), saved));
+        }
+        let mut spaces = captured.into_iter();
+        let (name, mut first) = spaces.next().unwrap_or_default();
+        first.name = (!name.is_empty() && name != default_workspace_name(0)).then_some(name);
+        first.workspaces = spaces.collect();
+        first.current = current.min(first.workspaces.len());
+        Ok(first)
     }
 
     // Kept for the tests and as the narrower forms of `capture_placed`.
@@ -422,8 +531,24 @@ impl SavedLayout {
         Ok(saved)
     }
 
+    /// Every workspace's layout with fresh console ids, unique across the
+    /// window. A workspace that cannot be rebuilt was dropped when it was read.
     pub(in crate::dynamic_panes) fn restore(&self) -> io::Result<RestoredLayout> {
-        let mut layout = Layout::default();
+        let mut first = self.restore_after(0)?;
+        let mut last_id = first.layout.last_id();
+        for (name, saved) in &self.workspaces {
+            let restored = saved.restore_after(last_id)?;
+            last_id = restored.layout.last_id();
+            first.workspaces.push((name.clone(), restored));
+        }
+        first.name = self.name.clone();
+        first.current = self.current.min(first.workspaces.len());
+        Ok(first)
+    }
+
+    /// This workspace's own layout, its ids continuing after `last_id`.
+    fn restore_after(&self, last_id: u64) -> io::Result<RestoredLayout> {
+        let mut layout = Layout::starting_after(last_id);
         let mut consoles = Vec::new();
         let mut terminals = Vec::new();
         let mut pending = Vec::new();
@@ -491,8 +616,49 @@ impl SavedLayout {
             cwds,
             sessions,
             selected,
+            name: None,
+            workspaces: Vec::new(),
+            current: 0,
         })
     }
+}
+
+/// The window's other workspaces, tolerantly: a value that is not an array
+/// gives none, and an entry that is damaged (not an object, nodes or selection
+/// unreadable, a tree that does not rebuild) is dropped by itself, as is one
+/// that would take all workspaces past 64 panes or past the cap of workspaces.
+/// A missing or empty name is left empty (the window gives the default one).
+/// The shown index follows its entry; when that entry was dropped, or the index
+/// is damaged, the first workspace shows.
+fn decode_workspaces(value: &Value, shown: &Value, first: usize) -> (Vec<(String, SavedLayout)>, usize) {
+    let mut kept = Vec::new();
+    let mut current = 0;
+    let wanted = shown.as_u64().and_then(|index| usize::try_from(index).ok()).unwrap_or(0);
+    let mut total = first;
+    for (raw, entry) in value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_WORKSPACES - 1)
+        .enumerate()
+    {
+        if !entry.is_object() {
+            continue;
+        }
+        let Ok(saved) = SavedLayout::decode_fields(entry) else {
+            continue;
+        };
+        if saved.restore_after(0).is_err() || total + saved.console_count() > MAX_SAVED_CONSOLES {
+            continue;
+        }
+        total += saved.console_count();
+        let name = entry["name"].as_str().map(sanitize_title).unwrap_or_default();
+        kept.push((name, saved));
+        if wanted == raw + 1 {
+            current = kept.len();
+        }
+    }
+    (kept, current)
 }
 
 /// The saved titles, tolerantly: a value that is not an array of
@@ -1248,5 +1414,318 @@ mod tests {
         )
         .unwrap();
         assert!(saved.cwds.is_empty());
+    }
+
+    /// Three workspaces: the first with two project consoles, the second with
+    /// one terminal, the third with two terminals (one minimized). Ids continue
+    /// across them as the window keeps them.
+    fn three_workspaces() -> Vec<(String, Layout, Option<ConsoleId>)> {
+        let mut first = Layout::default();
+        let a = first.open_first().unwrap();
+        let (b, _) = first.split(a, Axis::Vertical).unwrap();
+        let mut second = Layout::starting_after(first.last_id());
+        let c = second.open_first().unwrap();
+        let mut third = Layout::starting_after(second.last_id());
+        let d = third.open_first().unwrap();
+        let (e, _) = third.split(d, Axis::Horizontal).unwrap();
+        third.minimize(d);
+        vec![
+            ("Workspace 1".to_owned(), first, Some(b)),
+            ("Build".to_owned(), second, Some(c)),
+            ("Logs".to_owned(), third, Some(e)),
+        ]
+    }
+
+    fn capture_three(
+        spaces: &[(String, Layout, Option<ConsoleId>)],
+        current: usize,
+    ) -> SavedLayout {
+        use crate::dynamic_panes::harness_resume::Harness;
+        let views: Vec<(&str, &Layout, Option<ConsoleId>)> = spaces
+            .iter()
+            .map(|(name, layout, selected)| (name.as_str(), layout, *selected))
+            .collect();
+        let first: Vec<ConsoleId> = spaces[0].1.consoles();
+        SavedLayout::capture_workspaces(
+            &views,
+            current,
+            |id| {
+                if first.contains(&id) {
+                    SavedConsole::Project(Some((3, 42, 100, 11)))
+                } else {
+                    SavedConsole::Terminal
+                }
+            },
+            |id| Some(format!("title {}", id.serial())),
+            |id| (!first.contains(&id)).then(|| std::path::PathBuf::from(abs(&format!("/w/{}", id.serial())))),
+            |id| (id.serial() % 2 == 1).then(|| Record::new(Harness::Codex, None, true)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn several_workspaces_round_trip_with_their_own_lists_names_and_the_shown_one() {
+        let spaces = three_workspaces();
+        let saved = capture_three(&spaces, 2);
+        let encoded = LayoutRevision { revision: 6, saved: saved.clone() }.encode();
+        // The first workspace is the layout a previous build reads; its default
+        // name is not written.
+        assert!(encoded.get("name").is_none());
+        assert_eq!(encoded["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(encoded["workspace"], json!(2));
+        let others = encoded["workspaces"].as_array().unwrap();
+        assert_eq!(others.len(), 2);
+        assert_eq!(others[0]["name"], json!("Build"));
+        assert_eq!(others[1]["minimized"], json!([0]));
+        let loaded = LayoutRevision::decode(&encoded).unwrap();
+        assert_eq!(loaded.saved, saved);
+        let restored = loaded.saved.restore().unwrap();
+        assert_eq!(restored.current, 2);
+        assert_eq!(restored.workspaces.len(), 2);
+        assert_eq!(restored.workspaces[1].0, "Logs");
+        // Every console of the window has its own id.
+        let mut ids: Vec<ConsoleId> = restored.consoles.iter().map(|(id, _)| *id).collect();
+        for (_, space) in &restored.workspaces {
+            ids.extend(space.consoles.iter().map(|(id, _)| *id));
+        }
+        let count = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!((count, ids.len()), (5, 5));
+        // Each list landed on its own workspace's consoles, in place.
+        let logs = &restored.workspaces[1].1;
+        assert_eq!(logs.layout.minimized(), [logs.consoles[0].0]);
+        assert_eq!(logs.selected, Some(logs.consoles[1].0));
+        assert_eq!(logs.terminals.len(), 2);
+        assert_eq!(logs.cwds.len(), 2);
+        assert!(restored.cwds.is_empty(), "project consoles keep no folder");
+        assert_eq!(restored.titles.len(), 2);
+    }
+
+    #[test]
+    fn a_harness_session_belongs_to_the_console_of_its_own_workspace() {
+        use crate::dynamic_panes::harness_resume::Harness;
+        let spaces = three_workspaces();
+        let target = spaces[1].1.consoles()[0];
+        let views: Vec<(&str, &Layout, Option<ConsoleId>)> =
+            spaces.iter().map(|(n, l, s)| (n.as_str(), l, *s)).collect();
+        let record = Record::new(Harness::Claude, Some("3f2c8d4e-1b2a-4c5d-9e8f-0a1b2c3d4e5f"), false);
+        let saved = SavedLayout::capture_workspaces(
+            &views,
+            0,
+            |_| SavedConsole::Terminal,
+            |_| None,
+            |_| None,
+            |id| (id == target).then(|| record.clone()),
+        )
+        .unwrap();
+        let encoded = LayoutRevision { revision: 1, saved }.encode();
+        // Index 0 of the second workspace, not of the first.
+        assert!(encoded.get("sessions").is_none());
+        assert_eq!(encoded["workspaces"][0]["sessions"][0][0], json!(0));
+        let restored = LayoutRevision::decode(&encoded).unwrap().saved.restore().unwrap();
+        assert!(restored.sessions.is_empty());
+        let build = &restored.workspaces[0].1;
+        assert_eq!(build.sessions, [(build.consoles[0].0, record)]);
+    }
+
+    #[test]
+    fn one_default_workspace_writes_the_file_of_before_and_an_old_file_is_one_workspace() {
+        let mut layout = Layout::default();
+        let first = layout.open_first().unwrap();
+        layout.split(first, Axis::Vertical).unwrap();
+        let single = SavedLayout::capture_workspaces(
+            &[("Workspace 1", &layout, Some(first))],
+            0,
+            |_| SavedConsole::Terminal,
+            |_| None,
+            |_| None,
+            |_| None,
+        )
+        .unwrap();
+        let plain = SavedLayout::capture_with(&layout, Some(first), |_| SavedConsole::Terminal).unwrap();
+        assert_eq!(single, plain);
+        let encoded = LayoutRevision { revision: 2, saved: single }.encode();
+        for key in ["name", "workspaces", "workspace"] {
+            assert!(encoded.get(key).is_none(), "{key}");
+        }
+        // A renamed single workspace keeps its name, and only that.
+        let named = SavedLayout::capture_workspaces(
+            &[("  Main\n", &layout, None)],
+            0,
+            |_| SavedConsole::Terminal,
+            |_| None,
+            |_| None,
+            |_| None,
+        )
+        .unwrap();
+        let encoded = LayoutRevision { revision: 2, saved: named }.encode();
+        assert_eq!(encoded["name"], json!("Main"));
+        assert!(encoded.get("workspaces").is_none());
+        // A file from before workspaces: one workspace, shown, without a name.
+        let old = json!({"revision": 4, "nodes": [{"project": null}], "selected": 0});
+        let restored = LayoutRevision::decode(&old).unwrap().saved.restore().unwrap();
+        assert!(restored.workspaces.is_empty());
+        assert_eq!((restored.current, restored.name), (0, None));
+        assert_eq!(restored.consoles.len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_workspace_entry_drops_itself_never_the_window() {
+        let good = |name: &str| json!({"name": name, "nodes": [{"terminal": true}], "selected": 0});
+        let base = |workspaces: Value, shown: Value| {
+            json!({
+                "revision": 1,
+                "nodes": [{"terminal": true}],
+                "selected": 0,
+                "workspaces": workspaces,
+                "workspace": shown,
+            })
+        };
+        for damaged in [json!("text"), json!(7), json!({"0": {}}), json!(null)] {
+            let loaded = LayoutRevision::decode(&base(damaged.clone(), json!(1))).unwrap();
+            let restored = loaded.saved.restore().unwrap();
+            assert!(restored.workspaces.is_empty(), "{damaged}");
+            assert_eq!(restored.current, 0, "{damaged}");
+        }
+        let entries = json!([
+            "not an object",
+            {"name": "bad nodes", "nodes": "x"},
+            {"name": "bad selection", "nodes": [{"terminal": true}], "selected": 4},
+            {"name": "unfinished tree", "nodes": [{"split": "vertical", "ratio": 5000}], "selected": null},
+            good("Kept"),
+            {"name": 5, "nodes": [], "selected": null, "titles": "junk"},
+            good(&"x".repeat(300)),
+        ]);
+        // The shown index names the raw entry: 5 is "Kept" (entry 4, plus one).
+        let loaded = LayoutRevision::decode(&base(entries.clone(), json!(5))).unwrap();
+        let names: Vec<_> = loaded.saved.workspaces.iter().map(|(name, _)| name.chars().count()).collect();
+        assert_eq!(names, [4, 0, MAX_TITLE_CHARS], "a damaged name is empty, a long one is cut");
+        assert_eq!(loaded.saved.current, 1);
+        let restored = loaded.saved.restore().unwrap();
+        assert_eq!(restored.workspaces.len(), 3);
+        assert!(restored.workspaces[1].1.consoles.is_empty(), "an empty workspace stays");
+        // Pointing at a dropped entry, or damaged, shows the first.
+        for shown in [json!(2), json!(-1), json!("1"), json!(99)] {
+            let loaded = LayoutRevision::decode(&base(entries.clone(), shown.clone())).unwrap();
+            assert_eq!(loaded.saved.current, 0, "{shown}");
+        }
+        // A damaged first workspace is still a damaged layout, as before.
+        let mut broken = base(json!([good("Kept")]), json!(1));
+        broken["nodes"] = json!("x");
+        assert!(LayoutRevision::decode(&broken).is_err());
+    }
+
+    #[test]
+    fn all_workspaces_together_keep_the_sixty_four_pane_limit_and_the_workspace_cap() {
+        // Capture: 64 panes spread over workspaces save; one more does not.
+        let mut layouts = Vec::new();
+        let mut last_id = 0;
+        for size in [30, 30, 4] {
+            let mut layout = Layout::starting_after(last_id);
+            let mut leaf = layout.open_first().unwrap();
+            for _ in 1..size {
+                leaf = layout.split(leaf, Axis::Vertical).unwrap().0;
+            }
+            last_id = layout.last_id();
+            layouts.push(layout);
+        }
+        let views: Vec<(&str, &Layout, Option<ConsoleId>)> =
+            layouts.iter().map(|layout| ("w", layout, None)).collect();
+        let capture = |views: &[(&str, &Layout, Option<ConsoleId>)]| {
+            SavedLayout::capture_workspaces(views, 0, |_| SavedConsole::Terminal, |_| None, |_| None, |_| None)
+        };
+        let saved = capture(&views).unwrap();
+        let encoded = LayoutRevision { revision: 1, saved }.encode();
+        let mut extra = Layout::starting_after(last_id);
+        extra.open_first().unwrap();
+        let mut over = views.clone();
+        over.push(("one more", &extra, None));
+        assert!(capture(&over).is_err());
+        // Read: a workspace that would pass 64 panes is dropped, the rest kept.
+        let mut value = encoded.clone();
+        value["workspaces"].as_array_mut().unwrap().push(json!({
+            "name": "too many", "nodes": [{"terminal": true}], "selected": null
+        }));
+        let loaded = LayoutRevision::decode(&value).unwrap();
+        assert_eq!(loaded.saved.workspaces.len(), 2);
+        // Read: entries past the cap of workspaces are dropped.
+        let mut value = json!({"revision": 1, "nodes": [], "selected": null});
+        value["workspaces"] = (0..20)
+            .map(|index| json!({"name": format!("w{index}"), "nodes": [], "selected": null}))
+            .collect();
+        let loaded = LayoutRevision::decode(&value).unwrap();
+        assert_eq!(loaded.saved.workspaces.len(), MAX_WORKSPACES - 1);
+    }
+
+    #[test]
+    fn nine_full_workspaces_at_their_largest_stay_inside_the_preferences_size_cap() {
+        use crate::dynamic_panes::harness_resume::Harness;
+        let mut layouts = Vec::new();
+        let mut last_id = 0;
+        // 64 panes over nine workspaces: seven of seven and two of eight.
+        for size in [7, 7, 7, 7, 7, 7, 7, 8, 7] {
+            let mut layout = Layout::starting_after(last_id);
+            let mut leaf = layout.open_first().unwrap();
+            for _ in 1..size {
+                leaf = layout.split(leaf, Axis::Vertical).unwrap().0;
+            }
+            for id in layout.consoles() {
+                layout.minimize(id);
+            }
+            last_id = layout.last_id();
+            layouts.push(layout);
+        }
+        let total: usize = layouts.iter().map(|layout| layout.consoles().len()).sum();
+        assert_eq!(total, MAX_SAVED_CONSOLES);
+        let name = "😀".repeat(100);
+        let views: Vec<(&str, &Layout, Option<ConsoleId>)> =
+            layouts.iter().map(|layout| (name.as_str(), layout, None)).collect();
+        let root = abs("/");
+        let folder = std::path::PathBuf::from(format!("{root}{}", "d".repeat(MAX_CWD_BYTES - root.len())));
+        let id = "a".repeat(128);
+        let saved = SavedLayout::capture_workspaces(
+            &views,
+            8,
+            |_| SavedConsole::Terminal,
+            |_| Some("😀".repeat(100)),
+            |_| Some(folder.clone()),
+            |_| Some(Record::new(Harness::Prime, Some(&id), false)),
+        )
+        .unwrap();
+        let text = LayoutRevision { revision: 1, saved }.encode().to_string();
+        assert!(text.len() < 160 * 1024, "{} bytes against 256 KiB", text.len());
+        let loaded = LayoutRevision::decode(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(loaded.saved.workspaces.len(), 8);
+        assert_eq!(loaded.saved.current, 8);
+    }
+
+    #[test]
+    fn a_project_or_terminal_in_a_hidden_workspace_counts_for_the_file() {
+        let spaces = three_workspaces();
+        let views: Vec<(&str, &Layout, Option<ConsoleId>)> =
+            spaces.iter().map(|(n, l, s)| (n.as_str(), l, *s)).collect();
+        let hidden = spaces[2].1.consoles()[0];
+        let identity = (9, 9, 9, 9);
+        let saved = SavedLayout::capture_workspaces(
+            &views,
+            0,
+            |id| {
+                if id == hidden {
+                    SavedConsole::Project(Some(identity))
+                } else if spaces[1].1.contains(id) {
+                    SavedConsole::Terminal
+                } else {
+                    SavedConsole::Project(None)
+                }
+            },
+            |_| None,
+            |_| None,
+            |_| None,
+        )
+        .unwrap();
+        assert!(saved.contains_project(identity));
+        assert!(saved.has_terminal());
+        assert!(!saved.nodes.contains(&SavedNode::Terminal), "the first workspace has none");
     }
 }

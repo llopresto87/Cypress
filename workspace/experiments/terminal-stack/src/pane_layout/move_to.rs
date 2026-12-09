@@ -100,6 +100,26 @@ impl Layout {
         Ok(true)
     }
 
+    /// Takes in a console that lives in another workspace's layout, keeping its
+    /// id: it fills an empty layout, or takes the right half beside the whole
+    /// tree. Zoom is cleared so the arrival is on screen. Fails, changing
+    /// nothing, when the id is already here or no split id is left.
+    pub fn adopt(&mut self, console: ConsoleId) -> Result<(), MoveError> {
+        let moved = NodeId::Console(console);
+        if self.nodes.contains_key(&moved) || console.0 > self.last_id {
+            return Err(MoveError::Unknown);
+        }
+        let mut next = self.clone();
+        next.restore();
+        next.nodes.insert(moved, Entry { parent: None, branch: None });
+        match next.root {
+            None => next.root = Some(moved),
+            Some(root) => next.dock(console, root, Edge::Right, 0.5)?,
+        }
+        *self = next;
+        Ok(())
+    }
+
     fn already_there(&self, console: ConsoleId, target: MoveTarget) -> bool {
         let moved = NodeId::Console(console);
         let Some(parent) = self.nodes[&moved].parent else {

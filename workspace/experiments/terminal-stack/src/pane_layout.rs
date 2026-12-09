@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 mod move_to;
-pub use move_to::{Edge, MoveTarget, DOCK_SHARE};
+mod workspaces;
+pub use move_to::{Edge, MoveError, MoveTarget, DOCK_SHARE};
+pub use workspaces::{default_name as default_workspace_name, Workspaces, MAX_WORKSPACES};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ConsoleId(u64);
@@ -108,6 +110,30 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// An empty layout whose ids continue after `last_id`, so the layouts of
+    /// several workspaces in one window never hand out the same console id.
+    pub fn starting_after(last_id: u64) -> Self {
+        Self {
+            last_id,
+            ..Self::default()
+        }
+    }
+
+    /// The highest id this layout has handed out (or was told about).
+    pub fn last_id(&self) -> u64 {
+        self.last_id
+    }
+
+    /// Makes the next id this layout hands out greater than `at_least`.
+    pub fn raise_ids(&mut self, at_least: u64) {
+        self.last_id = self.last_id.max(at_least);
+    }
+
+    /// Whether the console is in this layout (shown or minimized).
+    pub fn contains(&self, console: ConsoleId) -> bool {
+        self.nodes.contains_key(&NodeId::Console(console))
+    }
+
     pub fn root(&self) -> Option<NodeId> {
         self.root
     }
