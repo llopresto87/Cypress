@@ -118,7 +118,7 @@ pub(crate) fn png(size: usize) -> Vec<u8> {
 /// bare binary, and FLTK's Cocoa window takes no icon).
 #[cfg(target_os = "macos")]
 pub(crate) fn set_dock_icon() {
-    use objc2::rc::Retained;
+    use objc2::{rc::Retained, ClassType};
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{MainThreadMarker, NSData};
     let Some(mtm) = MainThreadMarker::new() else {
