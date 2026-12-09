@@ -28,6 +28,20 @@ cost. A partial run prints `PARTIAL GATE, not the release gate`. In CI
 `gate-complete` check, runs nightly and on demand. The unflagged
 `bash tests/run.sh` stays the gate a release owes.
 
+### Testing proportion for the Workspace (and for agents working on it)
+
+The workspace's unit tests run in seconds; what burns hours is running them,
+the repository gate and the Pi benchmarks over and over. The rule for people and
+agents alike: while iterating, run only the tests of the module you changed
+(`workspace/scripts/test-changed.sh`, or `workspace/scripts/test-changed.sh <module>`),
+and only the one benchmark row your change targets. Run the full
+`workspace/scripts/test-changed.sh --full` once, right before a push, and the
+fixture groups once. Never re-run a suite that nothing changed under. A
+workspace-only change needs no `tests/run.sh`: that gate checks the seed, not the
+app. A benchmark matrix is never a test of one change: pick the rows the change
+can move, run them interleaved against the base, and stop. A new test is owed only
+where `test-first.proportionate-checks` says so; the default is none.
+
 `tests/seed-lint.py` is one-home-per-fact for the seed's own meta-facts:
 roster/frontmatter/manifest/README consistency, the delegator invariant,
 numeric claims, the kernel size budget (`KERNEL_BUDGET`), stable §3.1–§3.8

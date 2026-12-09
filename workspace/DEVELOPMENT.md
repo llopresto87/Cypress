@@ -83,7 +83,18 @@ Known parity gaps outside macOS:
 - The pinned, sandboxed bootstrap and the package flow exist only on macOS Apple
   Silicon. Linux and Windows binaries come from the container builds below.
 
-### Committed binaries
+### Which tests to run
+
+Run the tests of the module you changed while you work, and the whole suite once
+before a push: `workspace/scripts/test-changed.sh` runs the modules changed since
+`origin/gui_beta`, `workspace/scripts/test-changed.sh <module>` runs the tests
+whose path contains the name, and `--full` runs everything. A workspace-only
+change needs no repository gate (`tests/run.sh` checks the seed). Benchmarks answer
+one question each: run the rows the change can move, interleaved against the base,
+and no more. CI runs the full suites on every push, so a local full run is only
+for finding a failure before CI does.
+
+## Committed binaries
 
 `workspace/bin/<os>-<cpu>/` holds a binary and its SHA-256 for `linux-x86_64`,
 `linux-aarch64`, `macos-aarch64`, `macos-x86_64` and `windows-x86_64`, each with a
