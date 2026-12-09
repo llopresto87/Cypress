@@ -4780,6 +4780,9 @@ pub(crate) fn run(
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
     let redraw_timer = Rc::new(Cell::new(false));
+    // A pass woken after a wait for the window's frame takes the output of
+    // every pane that has some (see `wait_ui`).
+    let mut frame_pass: bool;
     // In power saving mode the window is flushed here, before the wait would
     // flush it, so that the redraw gate knows what painting costs.
     while {
@@ -4788,7 +4791,10 @@ pub(crate) fn run(
             app::flush();
             redraw_gate.note_flush(started, started.elapsed());
         }
-        app.wait()
+        let shown;
+        (shown, frame_pass) =
+            crate::wait_ui(&app, crate::frame_pending_after_flush(&window));
+        shown
     } {
         if console_notice
             .as_ref()
@@ -9742,16 +9748,23 @@ pub(crate) fn run(
             let foreground = focus.observe_window();
             let selected = focus.selected.get();
             let now = Instant::now();
-            let (output_console, more_output) = output_turns.next(
-                panes.iter().filter_map(|(&id, pane)| {
+            let ready: Vec<ConsoleId> = panes
+                .iter()
+                .filter_map(|(&id, pane)| {
                     pane.session
                         .as_ref()
                         .filter(|session| session.borrow().output_turn_ready(now))
                         .map(|_| id)
-                }),
-                selected,
-            );
-            if more_output {
+                })
+                .collect();
+            let (output_console, more_output) =
+                output_turns.next(ready.iter().copied(), selected);
+            // After a wait for the window's frame, every pane with output
+            // takes its turn in this pass: readers left their output for it,
+            // and what is parsed now is painted in the flush that follows
+            // instead of a frame later.
+            let every_turn = frame_pass && more_output;
+            if more_output && !every_turn {
                 app::awake();
             }
             for (&id, pane) in &mut panes {
@@ -9778,8 +9791,8 @@ pub(crate) fn run(
                 // A pane back on screen takes what its reader queued while it
                 // was hidden (see `HIDDEN_OUTPUT_WAKE`) before it is painted.
                 let revealed = session.show_output(visible);
-                let output_changed =
-                    (output_console == Some(id) || revealed) && session.receive();
+                let turn = output_console == Some(id) || (every_turn && ready.contains(&id));
+                let output_changed = (turn || revealed) && session.receive();
                 if output_changed && !visible && layout.is_minimized(id) {
                     pane.dock_activity = true;
                 }

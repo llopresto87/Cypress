@@ -1452,9 +1452,71 @@ fn stop_unobserved_startup_child(child: &mut dyn Child) -> io::Result<()> {
     }
 }
 
+/// A thread has woken the UI thread and the loop has not yet started the pass
+/// that answers it. Further wakes until then are dropped: each `app::awake` is
+/// a write to FLTK's pipe and buys one pass of the loop, and a reader that
+/// reads several chunks while the UI is busy used to queue one pass per
+/// chunk. The flag is cleared when the wait returns (`wait_ui`), so output
+/// that arrives during a pass wakes the next one.
+static UI_SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// The UI thread is blocked while the window's last frame is with the
+/// compositor (Wayland): the frame callback will wake it, and that pass takes
+/// the output of every pane (`wait_ui`). A reader whose program keeps writing
+/// leaves its output queued for that pass instead of waking the UI for each
+/// chunk (see `FRAME_OUTPUT_HOLD`).
+static UI_FRAME_WAIT: AtomicBool = AtomicBool::new(false);
+
+fn wake_ui() {
+    if !UI_SIGNALLED.swap(true, Ordering::AcqRel) {
+        app::awake();
+    }
+}
+
 fn wake_terminal_output(ready: &AtomicBool) {
     ready.store(true, Ordering::Release);
-    app::awake();
+    wake_ui();
+}
+
+/// The wait of one pass of the UI loop. `frame_wait`: the window's last frame
+/// will still be with the compositor when the wait blocks, so its frame
+/// callback is sure to end the wait. Returns whether a window is still shown
+/// (as `App::wait`) and whether the wait was a frame wait, in which case the
+/// pass takes the output of every pane that has some.
+///
+/// A wake sent during the previous pass may have been taken by a nested event
+/// loop (a popup menu run from the pass); the pass then only polls, so the
+/// output that sent it is not left waiting for the next event.
+pub(crate) fn wait_ui(app: &app::App, frame_wait: bool) -> (bool, bool) {
+    UI_FRAME_WAIT.store(frame_wait, Ordering::SeqCst);
+    let shown = if UI_SIGNALLED.load(Ordering::Acquire) {
+        let _ = app::wait_for(0.0);
+        app::first_window().is_some()
+    } else {
+        app.wait()
+    };
+    let frame_pass = UI_FRAME_WAIT.swap(false, Ordering::SeqCst);
+    UI_SIGNALLED.store(false, Ordering::Release);
+    (shown, frame_pass)
+}
+
+/// Whether `window`'s frame will be with the compositor once the coming wait
+/// has flushed it: a frame already pending, or (Wayland) damage that the
+/// flush will commit and ask a frame callback for.
+pub(crate) fn frame_pending_after_flush(window: &impl WindowExt) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn Fl_using_wayland() -> std::os::raw::c_int;
+        }
+        redraw_gate::frame_pending(window)
+            || (window.shown() && window.damage() && unsafe { Fl_using_wayland() } != 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        false
+    }
 }
 
 struct ChildObserver {
@@ -1848,6 +1910,31 @@ fn reader_is_ready(
 /// comes back on screen takes everything that is queued before it is painted.
 #[cfg(unix)]
 const HIDDEN_OUTPUT_WAKE: Duration = Duration::from_millis(250);
+
+/// Output that follows earlier output by less than this, read while the UI
+/// waits for the window's frame callback (`UI_FRAME_WAIT`), is left queued
+/// for the pass that callback wakes instead of waking the UI on its own: that
+/// pass would paint it anyway, since output repaints wait for the frame
+/// (`redraw_gate`), and a pane that streams then costs one pass per frame
+/// instead of one per read. The first output after a quiet moment wakes the
+/// UI at once, as before, so an echo, a prompt or a reply the program waits
+/// for is not held. If the frame pass has not come this long after the
+/// output, the reader wakes the UI itself.
+#[cfg(unix)]
+const FRAME_OUTPUT_HOLD: Duration = Duration::from_millis(50);
+
+/// Whether output read at `now` is left for the UI's frame pass (see
+/// `FRAME_OUTPUT_HOLD`): only output that follows the last read closely, and
+/// only while `frame_wait` (asked only then) says the UI waits for its frame.
+#[cfg(unix)]
+fn leaves_output_for_frame(
+    last_read: Option<Instant>,
+    now: Instant,
+    frame_wait: impl FnOnce() -> bool,
+) -> bool {
+    last_read.is_some_and(|last| now.saturating_duration_since(last) < FRAME_OUTPUT_HOLD)
+        && frame_wait()
+}
 
 #[cfg(unix)]
 fn is_pty_hangup(error: &io::Error) -> bool {
@@ -2273,6 +2360,22 @@ mod terminal_limit_tests {
         assert!(!bad.receive());
         assert_eq!(bad.status_label(), label);
         assert!(bad.write(b"a").is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_streaming_output_waits_for_the_frame_pass() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // The first output, and output after a quiet moment, wake the UI at
+        // once whether or not it waits for a frame; the frame wait is not
+        // even asked.
+        assert!(!leaves_output_for_frame(None, t0, || panic!("asked")));
+        assert!(!leaves_output_for_frame(Some(t0), at(50), || panic!("asked")));
+        // Output that follows output is left for the frame pass, but only
+        // while the UI waits for its frame.
+        assert!(leaves_output_for_frame(Some(t0), at(16), || true));
+        assert!(!leaves_output_for_frame(Some(t0), at(16), || false));
     }
 
     #[test]
@@ -2917,15 +3020,41 @@ impl Session {
             // for a pane that is not on screen is due.
             let mut woken: Option<Instant> = None;
             let mut held: Option<Instant> = None;
+            // When output was last read, and when output left for the UI's
+            // frame pass must wake it anyway (see `FRAME_OUTPUT_HOLD`).
+            #[cfg(unix)]
+            let mut last_read: Option<Instant> = None;
+            #[cfg(unix)]
+            let mut frame_due: Option<Instant> = None;
+            #[cfg(unix)]
+            let mut frame_held = 0usize;
+            #[cfg(not(unix))]
+            let frame_due: Option<Instant> = None;
             loop {
-                let timeout = held.map(|due| due.saturating_duration_since(Instant::now()));
+                let due = match (held, frame_due) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                let timeout = due.map(|due| due.saturating_duration_since(Instant::now()));
                 match reader_is_ready(&reader, &reader_stop, timeout) {
                     Ok(Some(true)) => {}
                     Ok(Some(false)) => break,
                     Ok(None) => {
-                        held = None;
-                        woken = Some(Instant::now());
-                        wake_terminal_output(&reader_ready);
+                        let now = Instant::now();
+                        #[cfg(unix)]
+                        if frame_due.is_some_and(|due| due <= now) {
+                            frame_due = None;
+                            frame_held = 0;
+                            // The frame pass did not come: wake the UI for it.
+                            if reader_ready.load(Ordering::Acquire) {
+                                wake_ui();
+                            }
+                        }
+                        if held.is_some_and(|due| due <= now) {
+                            held = None;
+                            woken = Some(now);
+                            wake_terminal_output(&reader_ready);
+                        }
                         continue;
                     }
                     Err(error) => {
@@ -2995,6 +3124,32 @@ impl Session {
                                 woken.filter(|last| now.duration_since(*last) < HIDDEN_OUTPUT_WAKE)
                             {
                                 held.get_or_insert(last + HIDDEN_OUTPUT_WAKE);
+                                continue;
+                            }
+                        }
+                        #[cfg(unix)]
+                        {
+                            let streaming = last_read;
+                            last_read = Some(now);
+                            if frame_due.is_some() && !reader_ready.load(Ordering::Acquire) {
+                                // The UI took what was left for it.
+                                frame_due = None;
+                                frame_held = 0;
+                            }
+                            // A burst that would fill the queue before the
+                            // frame wakes the UI as before, instead of the
+                            // reader stalling on a full queue.
+                            if frame_held < OUTPUT_CHUNKS_PER_RECEIVE / 2
+                                && leaves_output_for_frame(streaming, now, || {
+                                // Mark the output first: a UI that stops
+                                // waiting for its frame between the two
+                                // steps finds it (`wait_ui`).
+                                reader_ready.store(true, Ordering::SeqCst);
+                                UI_FRAME_WAIT.load(Ordering::SeqCst)
+                            })
+                            {
+                                frame_held += 1;
+                                frame_due.get_or_insert(now + FRAME_OUTPUT_HOLD);
                                 continue;
                             }
                         }
@@ -5687,7 +5842,7 @@ fn fixed_terminal_fixture(
     window.show();
     theme::Theme::current().style_native_chrome(&window);
     let mut sync_wakeup = SyncWakeup::default();
-    while app.wait() {
+    while wait_ui(&app, false).0 {
         #[cfg(feature = "plant-link-check")]
         if let Some(demo) = &link_demo {
             if let Some(hit) = reader_activation.borrow_mut().take() {

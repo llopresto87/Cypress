@@ -249,6 +249,14 @@ Pending, in order:
    agent worktrees of the reboot are to be unlocked or removed
    (`git worktree unlock`, or `git worktree remove --force` once nothing unpushed is
    verified).
+1c. Done on 2026-12-09: fewer wake-ups on Wayland (`workspace/DEVELOPMENT.md`, "Fewer
+   wake-ups"): one UI wake at a time, and streaming output left for the frame-callback
+   pass. On the Pi, UI wake-ups of `stream@1/4/8` and `alt-redraw@4` fall by a fifth
+   to a half at equal paints and slightly lower CPU. The owner accepted two
+   regressions on 2026-12-09: `stream@1` echo p95 about 20 to 27-32 ms, and
+   `alt-redraw@1` reader wake-ups up about 27 a second (one run over its wake-up
+   budget, left as is). Open: the cause of the echo tail; X11 on the Pi and power
+   saving mode on were not re-measured.
 2. The same performance work on macOS and Windows (owner todo): the painter, row
    signatures, scroll blit, throttle and the Wayland frame-callback pacing are
    Linux-only today (the fallback is `draw_image` and full repaints), the `--bench`

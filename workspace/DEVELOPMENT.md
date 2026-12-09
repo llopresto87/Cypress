@@ -1179,7 +1179,7 @@ What wakes the app (the inventory, by source):
 | repaint throttle | UI (timeout) | one trailing repaint 16 ms (or 1.5 paint times, at most 100 ms) after held output | none | same | none (hidden panes are not painted) |
 | Wayland frame callback | UI (event) | one per committed frame; held output repaints wait for it | none | same | none |
 | resize retry, stop and exit output deadlines | UI (timeout) | one-shot, only during those operations | none | same | same |
-| PTY reader | one per pane | blocks in `poll` on the PTY and a stop socket; one read per burst the program writes, one UI wake per read | blocked | same | first output wakes the UI at once, then at most every 250 ms (`HIDDEN_OUTPUT_WAKE`) |
+| PTY reader | one per pane | blocks in `poll` on the PTY and a stop socket; one read per burst the program writes; at most one UI wake until the loop starts its next pass (`UI_SIGNALLED`); on Wayland, output that follows other output within 50 ms while the UI waits for its frame callback is left for the pass that callback wakes (`FRAME_OUTPUT_HOLD`) | blocked | same | first output wakes the UI at once, then at most every 250 ms (`HIDDEN_OUTPUT_WAKE`) |
 | PTY writer | one per pane | blocks on its channel; one write per input chunk, then wakes the UI | blocked | same | same (input is never delayed) |
 | child observer | one per pane | blocks in `waitid`; wakes once when the program exits | blocked | same | same |
 | project watcher | one (registered projects) | Linux: `poll` on inotify and an eventfd without a timeout; a change starts a 140 ms quiet period (700 ms at most) before one outcome; macOS kqueue, Windows `ReadDirectoryChangesW` the same way | blocked | same | same |
@@ -1599,6 +1599,79 @@ Budgets: the `pi4-1080p` rows `stream@4/6/8/16`, `mixed@1/4/6/8/16`,
 keeping the old value wherever the new one would be looser (CPU ceilings,
 paint floors and latency ceilings tightened; the wake-up ceilings that the
 head exceeds stay as they were). No `pi4-1080p-x11` row was changed.
+
+### Fewer wake-ups
+
+After the paint changes above, the UI thread sleeps between frames, so each
+read of a PTY reader woke it on its own. Traced on the development host (every
+wait of the UI thread, by what ended it), the sources were: on Wayland, one wake
+per read of every streaming pane plus one per frame callback, so two passes per
+frame where one would do (at `stream@8` about 470 reader wakes a second on top
+of 60 callbacks); on both backends, one loop pass per `app::awake`, so a reader
+that read several chunks while the UI was busy queued that many passes (750 to
+870 extra passes a second in `alt-redraw@4` and `mixed@16`; these cost CPU, not
+context switches); under X11, about two X events per paint, which are
+cairo-xlib's own MIT-SHM completion markers (it sends them to itself with
+`XSendEvent`), plus the redraw gate's timer.
+
+What changed (`main.rs`, `dynamic_panes.rs`): one UI wake at a time (a reader,
+writer or exit watcher that finds a wake already sent and its pass not yet
+started sends no other; a pass whose wake a nested loop such as a popup menu
+may have taken only polls, so no output waits for the next event), and on
+Wayland, output that follows other output within 50 ms while the UI is blocked
+waiting for its frame callback stays queued for the pass that callback wakes,
+which takes the output of every pane at once. The first output after a quiet
+moment still wakes the UI at once; at most eight chunks are held per frame, so
+a large burst does not stall the reader on a full queue; output not taken
+within 50 ms wakes the UI from the reader. In power saving mode the window is
+flushed before the wait as before, so the hold sees the frame that flush
+committed. Nothing drawn changes: the 15 fast-paint, 24 partial-repaint and 45
+header fixture cases are identical, and `repaint_mismatch_px` was 0 in every run.
+
+Measured on a Raspberry Pi 4 (aarch64) at 1920x1080 on a headless compositor,
+Wayland, power saving mode off, the gui_beta build before the change (base)
+against the change, interleaved, two runs of 5 s each per build (min / max where
+the runs differ):
+
+| row | wake-ups/s | UI wake-ups/s | CPU % | paints/s | pane paint p95 ms | echo p95 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| stream@1 | 170 → 136 | 99 → 65 | 43.2 → 37.8 / 38.8 | 55.8 → 56.0 / 56.4 | 5.5 → 4.6 / 5.3 | 19.5 → 27.0 / 30.1 (worse) |
+| stream@4 | 376 / 396 → 323 / 330 | 113 / 139 → 65 / 71 | 70.2 / 70.3 → 67.9 / 68.7 | 211 → 213 | 2.7 → 2.7 | 20.7 / 21.8 → 20.8 / 22.9 |
+| stream@8 | 636 / 640 → 610 / 614 | 119 / 131 → 99 / 100 | 89.2 / 90.4 → 85.6 | 413 / 415 → 413 / 414 | 1.48 → 1.51 / 1.52 | 21.7 / 29.2 → 8.2 / 20.9 |
+| alt-redraw@1 | 294 / 301 → 317 / 331 (worse) | 92 / 95 → 92 / 94 | 75.6 → 72.8 / 73.2 | 44.4 / 44.8 → 44.8 / 45.2 | 17.9 → 17.6 / 17.7 | 30.7 / 33.6 → 35.1 / 35.7 |
+| alt-redraw@4 | 328 / 352 → 281 / 301 | 114 / 129 → 63 / 67 | 69.4 → 67.8 / 68.6 | 122 → 122 / 123 | 4.3 → 4.4 / 4.5 | 12.8 / 18.9 → 16.2 / 20.0 |
+
+The build before the eight-chunk limit, otherwise the same, read `mixed@4`
+(wake-ups 176 / 182 → 178 / 186, UI 88 → 85 / 87), `mixed@16` (598 → 591 /
+608, UI 199 / 214 → 196 / 205), `typing@1` (45 / 48 → 47, echo p95 2.47 →
+2.45 ms), `trickle@1` (3.4 → 3.4) and `blink@1` (4.4 / 4.6 → 4.4 / 4.6):
+unchanged, as intended, since sporadic output still wakes the UI at once. The
+limit does not act on those rows, and they were not measured again.
+
+Two regressions, accepted by the owner on 2026-12-09. The echo of a probe typed
+into a pane that streams on its own (`stream@1`) is faster in the median (14.5
+→ 9.5 ms) but slower in the tail: p95 and the slowest echo rise from about 20
+to 27 to 32 ms, in three of the four runs of the change. The cause was not
+established; the likely ones are the 50 ms fallback wake or a frame callback the
+compositor did not send after a commit the hold predicted. And `alt-redraw@1`
+wakes more: its reader thread goes from about 200 to 226 wake-ups a second (the
+eight-chunk limit brought the rise from 45 down to 27 a second), while the UI
+thread's wake-ups stay the same and CPU falls 2.5 points. Against the
+`pi4-1080p` budgets, the `stream@1` echo stays under its 36.9 ms ceiling; one of
+the two `alt-redraw@1` runs exceeds its wake-up ceiling (330.9 against 325.1 a
+second) and one exceeds the UI wake-up ceiling (94.4 against 92.6, as one base
+run does too, at 94.6). Those budget rows were left as they are, and no row was
+tightened.
+
+Tried and dropped: painting a held repaint at once when it is due within 3 ms
+(keeping the cadence), which ended the gate's timer wakes of `stream@1` under X11
+on the host (65 → 4.5 a second) but cut its UI wake-ups only from 260 to 227 a
+second while CPU rose from 2.4 to 4.2 %, pane paint p95 from 0.36 to 0.91 ms
+and echo p95 from 15.7 to 18.8 ms. cairo-xlib's completion markers come from
+its shared-memory uploads and stay. Not re-measured: X11 on the Pi (on the host
+the change leaves X11 wake-ups as they were, `stream@1` UI 260 → 265 a second,
+at the same CPU, since only the one-wake-at-a-time part applies there), power
+saving mode on, and every row outside the table and list above.
 
 ## Native workspace CI
 
