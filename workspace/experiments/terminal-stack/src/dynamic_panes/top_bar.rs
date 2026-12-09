@@ -59,6 +59,9 @@ pub(super) enum Item {
     Space(u8),
     /// The switcher's "+": a new workspace.
     AddSpace,
+    /// The × beside the shown workspace's chip while there is more than one: close
+    /// it, after the confirmation card.
+    CloseSpace,
     /// The switcher folded into one chip where the bar is narrow: a menu of the
     /// workspaces.
     SpaceMenu,
@@ -111,6 +114,7 @@ impl Item {
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
             (Item::Space(index), _) => SPACE_TIPS[usize::from(index).min(SPACE_TIPS.len() - 1)],
             (Item::AddSpace, _) => c"New workspace: another arrangement of terminals",
+            (Item::CloseSpace, _) => c"Close this workspace (asks first)",
             (Item::SpaceMenu, _) => c"Workspaces: show another one or add one (Ctrl+Shift+1 to 9)",
         }
     }
@@ -201,14 +205,20 @@ fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
         .spaces
         .iter()
         .enumerate()
-        .map(|(index, (name, _))| {
+        .flat_map(|(index, (name, _))| {
             let item = Item::Space(index as u8);
             if index == switcher.current {
                 let number = (measure.text)(&format!("{}", index + 1), 13, true);
                 let name = (measure.text)(name, 13, false).min(CHIP_NAME_MAX);
-                (item, 10 + number + 8 + name + 12)
+                let shown = (item, 10 + number + 8 + name + 12);
+                // The last workspace cannot close, so it has no ×.
+                if switcher.spaces.len() > 1 {
+                    vec![shown, (Item::CloseSpace, CHIP)]
+                } else {
+                    vec![shown]
+                }
             } else {
-                (item, CHIP)
+                vec![(item, CHIP)]
             }
         })
         .collect();
@@ -378,10 +388,11 @@ pub(super) fn layout_with(
     // not come back below the width where they appear and go again above it.
     let mut left_end = left_end;
     let chips = switcher.map(|switcher| switcher_chips(switcher, measure));
-    // The pill makes way for the whole switcher first.
+    // The pill makes way for the whole switcher first: it keeps its place only
+    // when the switcher, lead and all, still fits after it.
     let reserve = chips
         .as_deref()
-        .map_or(0, |chips| SWITCHER_LEAD + chips_width(chips) - GAP);
+        .map_or(0, |chips| SWITCHER_LEAD + chips_width(chips));
     let bookmarks_w = 8 + ICON + 6 + (measure.text)("Bookmarks", 15, false) + 14;
     let hidden_chrome = if compact {
         (measure.text)("CYPRESS", 19, true) + 6 * 3 + 14
@@ -715,6 +726,7 @@ fn finish_click(state: &Rc<RefCell<State>>, links: &Rc<RefCell<Links>>, released
 fn enabled(item: Item, state: &State, switcher: &Switcher) -> bool {
     match item {
         Item::AddSpace => switcher.can_add,
+        Item::CloseSpace => switcher.spaces.len() > 1,
         Item::Search => state.search_enabled,
         Item::RightInspector => state.right_enabled,
         Item::LeftSidebar => state.left_enabled,
@@ -789,7 +801,7 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
         let hovered = live && state.hover == Some(*item);
         let pressed = live && state.pressed == Some(*item);
         match item {
-            Item::Space(_) | Item::AddSpace | Item::SpaceMenu => {
+            Item::Space(_) | Item::AddSpace | Item::CloseSpace | Item::SpaceMenu => {
                 paint_chip(*item, (rx, ry, rw, rh), switcher, hovered, pressed);
             }
             Item::Search => {
@@ -1041,6 +1053,10 @@ fn paint_chip(
         }
         Item::AddSpace => {
             icons::draw_in(Icon::Plus, x, y, w, h, 16, if hovered { t.text_strong } else { t.muted });
+            false
+        }
+        Item::CloseSpace => {
+            icons::draw_in(Icon::Close, x, y, w, h, 14, if hovered { t.text_strong } else { t.muted });
             false
         }
         _ => {
@@ -1762,5 +1778,19 @@ mod tests {
         }
         assert!(enabled(Item::AddSpace, &State::default(), &three));
         assert!(!enabled(Item::AddSpace, &State::default(), &switcher(9, 0)));
+    }
+
+    #[test]
+    fn the_shown_workspace_has_a_close_button_only_while_there_are_two() {
+        let two = switcher(2, 1);
+        let l = lay_with(1920, &two);
+        let shown = l.rect(Item::Space(1)).unwrap();
+        let close = l.rect(Item::CloseSpace).expect("a × beside the shown chip");
+        assert!(close.x >= shown.x + shown.w, "beside it, not over it");
+        assert_eq!(l.hit(close.x + close.w / 2, close.y + close.h / 2), Some(Item::CloseSpace));
+        assert!(enabled(Item::CloseSpace, &State::default(), &two));
+        let one = switcher(1, 0);
+        assert!(lay_with(1920, &one).rect(Item::CloseSpace).is_none(), "the last workspace cannot close");
+        assert!(!enabled(Item::CloseSpace, &State::default(), &one));
     }
 }

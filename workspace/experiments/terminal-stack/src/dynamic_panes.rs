@@ -4328,6 +4328,11 @@ pub(crate) fn run(
                 top_bar::Item::AddSpace => {
                     PaneCommand::Workspace(WorkspaceCommand::New).queue(&focus, send, false);
                 }
+                top_bar::Item::CloseSpace => {
+                    // The same command and gates as the menu's Close workspace,
+                    // which asks before closing.
+                    PaneCommand::Workspace(WorkspaceCommand::Close).queue(&focus, send, false);
+                }
                 top_bar::Item::SpaceMenu => {
                     if focus.observe_window() && focus.launch.get().is_none() {
                         send.send(Action::Workspace(WorkspaceAction::Menu(
