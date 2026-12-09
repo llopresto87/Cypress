@@ -563,6 +563,16 @@ impl Watch {
         }
     }
 
+    /// A console closed for good: nothing about it is kept (its record, a typed
+    /// resume still waiting, a direct resume being watched).
+    pub(super) fn forget(&mut self, console: ConsoleId) {
+        if self.slots.remove(&console).is_some() {
+            self.changed = true;
+        }
+        self.typed.remove(&console);
+        self.direct.remove(&console);
+    }
+
     /// A start that failed gives the record back to the stopped pane.
     pub(super) fn put_back(&mut self, console: ConsoleId, record: Record) {
         self.slots.insert(console, Slot::Saved(record));

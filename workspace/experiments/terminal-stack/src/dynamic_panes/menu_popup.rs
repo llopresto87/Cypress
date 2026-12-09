@@ -141,17 +141,46 @@ pub(super) fn popup_again(
     popup_shifted(entries, x, y, min_width, window_right, shift)
 }
 
-fn popup_shifted(
-    entries: &[Entry],
-    x: i32,
-    y: i32,
-    min_width: i32,
-    window_right: Option<i32>,
-    (shift_x, shift_y): (i32, i32),
-) -> Option<usize> {
-    if entries.is_empty() {
-        return None;
+/// How many distinct menus are kept built (see `cached_menu`).
+const MENU_CACHE_CAP: usize = 128;
+
+thread_local! {
+    static MENUS: std::cell::RefCell<std::collections::HashMap<String, (MenuItem, i32)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The built FLTK menu for these entries and its width. FLTK never frees what
+/// a menu item's strings and icons allocate (`MenuItem::new` keeps its strings
+/// for the program's life, and `add_image` leaves an image copy and a label
+/// object behind), so building a menu on every popup grew the process by tens
+/// of kilobytes per menu opened. A menu is built once per distinct content and
+/// kept; `MENU_CACHE_CAP` bounds the set (past it a menu is built for one use).
+fn cached_menu(entries: &[Entry], min_width: i32) -> (MenuItem, i32) {
+    let mut key = format!("{min_width}|{}", theme::Theme::current() == theme::Theme::Dark);
+    for entry in entries {
+        key.push_str(&format!(
+            "\u{1}{}\u{2}{:?}\u{2}{}{}{:?}",
+            entry.label,
+            entry.hint,
+            u8::from(entry.enabled),
+            u8::from(entry.divider_after),
+            entry.icon
+        ));
     }
+    if let Some(found) = MENUS.with(|menus| menus.borrow().get(&key).cloned()) {
+        return found;
+    }
+    let built = build_menu(entries, min_width);
+    MENUS.with(|menus| {
+        let mut menus = menus.borrow_mut();
+        if menus.len() < MENU_CACHE_CAP {
+            menus.insert(key, built.clone());
+        }
+    });
+    built
+}
+
+fn build_menu(entries: &[Entry], min_width: i32) -> (MenuItem, i32) {
     let (labels, width) = display_labels(entries, min_width);
     // `MenuItem::new` keeps its strings for the program's life either way.
     let leaked: Vec<&'static str> = labels
@@ -179,6 +208,21 @@ fn popup_shifted(
             }
         }
     }
+    (menu, width)
+}
+
+fn popup_shifted(
+    entries: &[Entry],
+    x: i32,
+    y: i32,
+    min_width: i32,
+    window_right: Option<i32>,
+    (shift_x, shift_y): (i32, i32),
+) -> Option<usize> {
+    if entries.is_empty() {
+        return None;
+    }
+    let (menu, width) = cached_menu(entries, min_width);
     let x = clamp_left(x, width, window_right);
     let picked = menu.popup(x + shift_x, y + shift_y)?;
     // SAFETY: both pointers come from the live item array just built.

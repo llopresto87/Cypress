@@ -3322,11 +3322,19 @@ impl Inspector {
         *self.row_heights.borrow_mut() = heights;
     }
 
+    /// Empties the record list. FLTK's `Browser::clear` frees the lines but not
+    /// the icon copy each line holds (`set_icon` stores a copy, replaced or
+    /// deleted only when the same line is given another icon), so every refill
+    /// leaked one image per row; each icon is cleared first.
+    fn clear_record_lines(&mut self) {
+        clear_browser(&mut self.records);
+    }
+
     /// The panel changed width (the sidebar's edge was dragged): fit the rows
     /// again, keeping the selected row and the scroll position.
     fn refit_record_lines(&mut self) {
         let (selected, position) = (self.records.value(), self.records.position());
-        self.records.clear();
+        self.clear_record_lines();
         self.fill_record_lines();
         if selected > 0 {
             self.records.select(selected);
@@ -3553,7 +3561,7 @@ impl Inspector {
         } else {
             Vec::new()
         };
-        self.records.clear();
+        clear_browser(&mut self.records);
         if section.is_some() && !rows.is_empty() {
             self.fill_record_lines();
             select_record_line(
@@ -5906,4 +5914,12 @@ mod tests {
         assert_eq!(state.sync_presentation(1280, 2), Placement::Sidebar);
         assert_ne!(before, state.presentation);
     }
+}
+
+/// Empties a browser, icons first (see `Inspector::clear_record_lines`).
+fn clear_browser<B: fltk::prelude::BrowserExt>(browser: &mut B) {
+    for line in 1..=browser.size() {
+        browser.set_icon(line, None::<fltk::image::RgbImage>);
+    }
+    browser.clear();
 }

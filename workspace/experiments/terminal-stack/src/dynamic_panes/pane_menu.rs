@@ -65,6 +65,8 @@ pub(super) enum Choice {
     Rename,
     /// Bookmark the plain terminal's current folder.
     Bookmark,
+    /// End the plain terminal's shell and start a new one in the same pane.
+    Restart,
     Zoom,
     Minimize,
     /// Move the console to another workspace or a new one: the main loop shows
@@ -80,6 +82,7 @@ const RESIZE_LABEL: &str = "Retry terminal resize";
 const LIVE_LABEL: &str = "Return to live output";
 const RENAME_LABEL: &str = "Rename";
 const BOOKMARK_LABEL: &str = "Bookmark this folder";
+const RESTART_LABEL: &str = "Restart terminal";
 const ZOOM_LABEL: &str = "Zoom console";
 const MINIMIZE_LABEL: &str = "Minimize";
 const MINIMIZE_HINT: &str = "Ctrl+Shift+D";
@@ -100,6 +103,9 @@ pub(super) fn entries(snapshot: &Snapshot) -> Vec<(Choice, &'static str, bool)> 
     entries.push((Choice::Rename, RENAME_LABEL, true));
     if let Some(enabled) = snapshot.bookmark {
         entries.push((Choice::Bookmark, BOOKMARK_LABEL, enabled));
+        // Only a plain terminal has a bookmark entry, and only it restarts in
+        // place (a project console stops and starts through Stop and Start).
+        entries.push((Choice::Restart, RESTART_LABEL, true));
     }
     if snapshot.zoom_in_menu {
         entries.push((Choice::Zoom, ZOOM_LABEL, true));
@@ -195,6 +201,11 @@ pub(super) fn apply(
         Choice::Bookmark => {
             if focus.observe_window() {
                 send.send(Action::BookmarkTerminal(snapshot.console));
+            }
+        }
+        Choice::Restart => {
+            if focus.observe_window() {
+                send.send(Action::RestartTerminal(snapshot.console));
             }
         }
         Choice::Zoom => PaneCommand::Zoom.queue(focus, send, false),

@@ -144,6 +144,21 @@ fn queue_bookmark_edit(
 }
 
 /// The folders of the registered projects: the ones Bookmarks never lists.
+/// Runs `work` inside its own Cocoa autorelease pool on macOS (a plain call
+/// elsewhere). FLTK empties its pool only inside `wait()`; the flush and the
+/// accessibility update run between waits, so what AppKit and Core Animation
+/// autorelease there (layer backing images included) was kept until the next
+/// wait, and for as long as the loop spun without one, for good.
+#[cfg(target_os = "macos")]
+fn pooled<R>(work: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| work())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pooled<R>(work: impl FnOnce() -> R) -> R {
+    work()
+}
+
 /// How many short event turns a popup menu lets through after it closes, for the
 /// system's focus report to arrive (see `Focus::with_popup_menu`).
 const POPUP_SETTLE_TURNS: usize = 8;
@@ -313,6 +328,9 @@ enum Action {
     /// The Settings panel asked for something.
     Settings(settings::Event),
     StartExisting(FocusStamp),
+    /// "Restart terminal" in a plain terminal's menu: a new shell in the same
+    /// pane, after a confirmation when the old one still runs.
+    RestartTerminal(ConsoleId),
     /// A console started with its harness resuming a saved session failed at
     /// once: it becomes a plain terminal in this folder.
     ResumeFallback(ConsoleId, PathBuf),
@@ -4870,7 +4888,7 @@ pub(crate) fn run(
     while {
         if redraw_gate.counts_flushes() {
             let started = Instant::now();
-            app::flush();
+            pooled(app::flush);
             redraw_gate.note_flush(started, started.elapsed());
         }
         let shown;
@@ -7811,7 +7829,12 @@ pub(crate) fn run(
                             let title = previous.title.clone();
                             let custom = previous.custom_title();
                             let start_dir = previous.start_dir.clone().or_else(|| remembered.clone());
-                            previous.remove_frame();
+                            // A shell that still runs is ended (a stopped or exited
+                            // pane has none to end).
+                            if let Some(old) = previous.remove_frame() {
+                                let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                                closing.extend(old.borrow_mut().begin_shutdown(deadline));
+                            }
                             let mut pane = new_pane(
                                 session,
                                 id,
@@ -7922,6 +7945,8 @@ pub(crate) fn run(
                                     }
                                 }
                             }
+                            redraw_gate.forget(id);
+                            harness_watch.forget(id);
                             #[cfg(feature = "plant-link-check")]
                             if let Some(reader) = &mut reader {
                                 reader.select(focus.reader_context(&panes));
@@ -7932,6 +7957,35 @@ pub(crate) fn run(
                     } else {
                         restore_console_focus = focus.gate_reader(id);
                     }
+                }
+                Action::RestartTerminal(id) => {
+                    let Some(pane) = panes.get_mut(&id).filter(|pane| pane.kind == PaneKind::Terminal) else {
+                        continue;
+                    };
+                    let running = pane.is_running();
+                    // Its folder now (the shell's own), else where it was started.
+                    let folder = read_terminal_folder(pane).or_else(|| pane.start_dir.clone());
+                    if running {
+                        focus.confirming_dialog.set(true);
+                        // The dialog takes the system's keyboard focus: held as the
+                        // window staying active, so the new shell gets the keyboard.
+                        let confirmed = focus.with_modal_dialog(
+                            || {
+                                confirm::ask(
+                                    "Restart this terminal? Its shell and anything running in it \
+                                     end. The pane keeps its place and size.",
+                                    "Keep running",
+                                    "Restart terminal",
+                                )
+                            },
+                            || {},
+                        );
+                        focus.confirming_dialog.set(false);
+                        if !confirmed {
+                            continue;
+                        }
+                    }
+                    restart_as_plain_terminal!(id, folder, None);
                 }
                 Action::ResumeFallback(id, folder) => {
                     if !panes.get(&id).is_some_and(|pane| pane.kind != PaneKind::Terminal) {
@@ -8079,6 +8133,14 @@ pub(crate) fn run(
                     {
                         layout_changes.mark_topology_changed();
                         reproject = true;
+                        // The drag ended and the tiles are rebuilt: the one
+                        // that showed the resize cursor is gone before it could
+                        // report the pointer leaving, which left the cursor
+                        // stuck (seen on macOS). The tile under the pointer
+                        // sets it again on the next move.
+                        if let Some(mut window) = app::first_window() {
+                            window.set_cursor(fltk::enums::Cursor::Default);
+                        }
                     }
                 }
                 Action::Zoom => {
@@ -8471,6 +8533,8 @@ pub(crate) fn run(
                             let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
                             closing.extend(session.borrow_mut().begin_shutdown(deadline));
                         }
+                        redraw_gate.forget(id);
+                        harness_watch.forget(id);
                         #[cfg(feature = "plant-link-check")]
                         if let Some(reader) = &mut reader {
                             reader.forget_console(id);
@@ -10581,14 +10645,16 @@ pub(crate) fn run(
             // Publish actions with the ownership epoch corresponding to the
             // key-window state of this accessibility snapshot.
             focus.observe_window();
-            accessibility.refresh(
-                &panes,
-                &focus,
-                reader.as_ref(),
-                inspector.as_ref(),
-                registration.as_ref(),
-                terminal_review.as_ref(),
-            );
+            pooled(|| {
+                accessibility.refresh(
+                    &panes,
+                    &focus,
+                    reader.as_ref(),
+                    inspector.as_ref(),
+                    registration.as_ref(),
+                    terminal_review.as_ref(),
+                )
+            });
         }
         {
             // A terminal repainted under an open panel must not stay painted

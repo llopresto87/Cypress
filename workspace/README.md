@@ -41,7 +41,7 @@ The launcher picks `workspace/bin/<os>-<cpu>/`, checks the binary's recorded SHA
 A first run:
 
 1. A window opens with a top bar and no panes. Press **Ctrl+Shift+T**, or the terminal button on the top bar, to open a terminal in your home folder. It runs your `SHELL`: zsh by default on macOS, bash on Linux, PowerShell on Windows.
-2. Type a command. The pane header shows a status dot, a title you can rename with **F2**, and buttons to split, minimize, zoom and close.
+2. Type a command. The pane header shows a status dot, a title you can rename with **F2**, and buttons to split, minimize, zoom and close. The **…** menu of a plain terminal has **Restart terminal**: after a confirmation it ends the shell and starts a new one in the same pane, in the folder the old shell was in, so the arrangement, the pane's title and its size stay as they were.
 3. Press **Ctrl+Shift+P**, choose **Open project directory...**, pick a folder and press **Open** on that folder's row in the list. A project console starts in the folder. If the folder holds a CYPRESS install (see [the install steps](../README.md#try-it)), the sidebar lists its specifications, decisions and runbooks, and a printed `ADR-0024` or a file path opens in the inspector when you click it in the console.
 
 ![The Projects panel open over the workspace, listing three registered projects, one pinned and two recent, with a shell selector and an Open button each.](../docs/assets/workspace/projects-dark.webp)

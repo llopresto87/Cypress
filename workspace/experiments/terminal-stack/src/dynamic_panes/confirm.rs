@@ -179,6 +179,8 @@ pub(super) fn ask(question: &str, keep: &str, confirm: &str) -> bool {
     while window.shown() {
         app::wait();
     }
+    // The card and its children are not reachable once it is hidden.
+    Window::delete(window);
     answer.get()
 }
 
