@@ -3732,7 +3732,7 @@ fn bench_step(
 /// between, so any difference is a row the partial repaint left stale.
 fn repaint_check(panes: &mut HashMap<ConsoleId, Pane>, window: &mut Window) -> Option<usize> {
     let mut capture = |window: &mut Window| {
-        app::flush();
+        pooled(app::flush);
         window.make_current();
         fltk::draw::capture_window(window).ok().map(|image| image.to_rgb_data())
     };
