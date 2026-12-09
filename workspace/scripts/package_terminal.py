@@ -100,6 +100,10 @@ def stage_application_sources(workspace, source):
         # Embedded by include_str! for the cycle readiness view (SPEC-0027).
         Path("tools/cycle-export.py"), Path("tools/cycle.py"),
         Path("templates/knowledge-graph/grill-lint.py"),
+        # The project logo is embedded by include_str! (the icon test) and the
+        # guide's Settings screenshot is linked from the staged guide.
+        Path("docs/assets/logo/cypress.svg"),
+        Path("docs/assets/workspace/settings-dark.webp"),
     ]
     for relative in entries:
         copy_relative(root, relative, source / relative)

@@ -62,6 +62,7 @@ class ArchiveTests(unittest.TestCase):
                 f"{native}/README.md",
                 f"{native}/vendor/vte/CYPRESS-PATCH.md",
                 f"{native}/notices/upstream/README.md",
+                "docs/assets/workspace/settings-dark.webp",
             )
         }
         packed_guides = self.releases / "guides.tar.gz"
