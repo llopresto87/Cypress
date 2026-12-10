@@ -13,6 +13,14 @@
 # permanent artifact: produced by the authoring session, consumed here, and
 # superseded (not explicitly deleted) the next time prepare-release.py
 # runs for the following version. See CLAUDE.md's Release section.
+#
+# After the notes are published, the same job attaches the CYPRESS Workspace
+# for every platform: workspace/scripts/package-release.sh packs what
+# workspace/bin/ holds at the tag (the binaries workspace-native.yml built and
+# a bot committed; the tag is placed after that refresh), the files are
+# uploaded, and a data-only `### Downloads` table (file, platform, size,
+# sha256) is appended after the staged notes, whose text stays a byte-identical
+# prefix. No prose is written here.
 name: release
 
 on:
@@ -26,7 +34,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify the tag matches manifest.json's version
         run: |
@@ -55,3 +66,55 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "${GITHUB_REF_NAME}" \
             --notes-file .github/RELEASE_NOTES.md
+
+      - name: Check the committed workspace binaries' recorded source commit
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/^source commit: *\([0-9a-f]\{7,40\}\).*/\1/p' workspace/bin/BUILT-FROM.txt | head -n 1)"
+          if [ -z "$commit" ] || ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+            echo "::error::workspace/bin/BUILT-FROM.txt records no source commit that exists in this checkout (got '${commit}'); refresh the binaries before tagging"
+            exit 1
+          fi
+          if ! git diff --quiet "$commit" HEAD -- workspace ':!workspace/bin'; then
+            echo "::warning::workspace/ source changed since ${commit}, the commit the committed binaries were built from; the release assets may not match the tag"
+          fi
+
+      - name: Fetch the pinned appimagetool and AppImage runtimes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/appimage"
+          cd "$RUNNER_TEMP/appimage"
+          tool=https://github.com/AppImage/appimagetool/releases/download/1.9.1
+          rt=https://github.com/AppImage/type2-runtime/releases/download/20251108
+          curl -fsSL -o appimagetool "$tool/appimagetool-x86_64.AppImage"
+          curl -fsSL -o runtime-x86_64 "$rt/runtime-x86_64"
+          curl -fsSL -o runtime-aarch64 "$rt/runtime-aarch64"
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime-aarch64
+          SUMS
+          chmod +x appimagetool
+
+      - name: Package the workspace for every platform
+        run: |
+          set -euo pipefail
+          workspace/scripts/package-release.sh \
+            --out "$RUNNER_TEMP/assets" \
+            --appimagetool "$RUNNER_TEMP/appimage/appimagetool" \
+            --runtime-x86_64 "$RUNNER_TEMP/appimage/runtime-x86_64" \
+            --runtime-aarch64 "$RUNNER_TEMP/appimage/runtime-aarch64"
+
+      - name: Upload the assets and append the Downloads table to the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/assets"
+          gh release upload "${GITHUB_REF_NAME}" "$assets"/*.zip "$assets"/*.AppImage "$assets/SHA256SUMS" --clobber
+          body="$RUNNER_TEMP/release-body.md"
+          cp .github/RELEASE_NOTES.md "$body"
+          printf '\n\n### Downloads\n\n' >> "$body"
+          workspace/scripts/package-release.sh --table "$assets" >> "$body"
+          cmp -n "$(wc -c < .github/RELEASE_NOTES.md)" .github/RELEASE_NOTES.md "$body"
+          gh release edit "${GITHUB_REF_NAME}" --notes-file "$body"

@@ -1780,3 +1780,14 @@ step blocks IP networking while preserving Unix-domain startup tests. The
 package build blocks networking entirely. The command checks the
 archive checksum and the presence of the executable, lockfile, build
 provenance and notice inventory under `workspace/.build/releases/`.
+
+## Release packaging
+
+When a seed release tag `vX.Y.Z` is pushed, `.github/workflows/release.yml` runs
+`scripts/package-release.sh`, which reads the version from
+`experiments/terminal-stack/Cargo.toml`, verifies every committed binary in `bin/`
+against its `.sha256`, and writes one zip per platform, a `.AppImage` for each
+Linux architecture and a `SHA256SUMS` file; the workflow uploads them to the
+release. It packages what is committed at the tag, so the tag goes after the
+`publish-binaries` refresh. To try it without appimagetool:
+`workspace/scripts/package-release.sh --no-appimage --out /tmp/assets`.

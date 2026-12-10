@@ -49,6 +49,8 @@ Run steps 1 to 6 from the seed tree being released: the round's worktree when th
 8. **Deliver** (`protocol.deliver`). List every decision that waits on the owner, and print the publish commands from step 5.
 9. **Publish only on the owner's explicit go-ahead for this version.** Run `git push`, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. Pushing is a publish (`vcs-posture.publish-authorization`). The tag push runs `.github/workflows/release.yml`: it checks the tag against `manifest.json` and runs `gh release create` with the staged file as the body, unedited; `check_workflows` in `tests/seed-lint.py` holds the workflow's shape. It writes no prose of its own, because CI has no access to the judgment `skills/humanizer` and `skill-corpus/change-review-report.md` require.
 
+   The same job then attaches the CYPRESS Workspace for every platform: `workspace/scripts/package-release.sh` packs the binaries committed under `workspace/bin/` at the tag (so the tag goes after the workspace-native refresh), appimagetool is pinned by version and checksum, the files are uploaded with `gh release upload`, and a data-only `### Downloads` table is appended after the staged notes, which stay a byte-identical prefix. It fails when `workspace/bin/BUILT-FROM.txt` names no known source commit and warns when `workspace/` changed since that commit.
+
 ## The surfaces (`seed-release.doc-surfaces`)
 
 Each surface is held by the check named here; the check is the home of what it matches. A row held by "this pass" is judgment that no lint can hold, and step 3 covers it.
