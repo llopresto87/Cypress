@@ -116,6 +116,12 @@ pub(super) fn dismissal(escape_pressed: bool) -> super::Event {
     }
 }
 
+/// Whether an event is the inspector's own layout change and needs no
+/// document ticket: collapsing or expanding the panel.
+pub(super) fn needs_no_document(event: &super::Event) -> bool {
+    matches!(event, super::Event::Collapse | super::Event::Expand)
+}
+
 /// Why a clicked reference did not open a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Failure {
@@ -322,6 +328,13 @@ mod tests {
     fn escape_dismisses_the_inspector_and_the_buttons_close_the_document() {
         assert!(matches!(dismissal(true), super::super::Event::Collapse));
         assert!(matches!(dismissal(false), super::super::Event::Close));
+    }
+
+    #[test]
+    fn collapsing_needs_no_open_document_but_closing_one_does() {
+        assert!(needs_no_document(&super::super::Event::Collapse));
+        assert!(needs_no_document(&super::super::Event::Expand));
+        assert!(!needs_no_document(&super::super::Event::Close));
     }
 
     #[test]

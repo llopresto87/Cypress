@@ -214,6 +214,9 @@ pub(super) struct Switcher {
     pub(super) spaces: Vec<(String, bool)>,
     pub(super) current: usize,
     pub(super) can_add: bool,
+    /// The workspace whose name is being edited in place: its chip grows so the
+    /// editor fits inside it. Set by the name editor, kept across updates.
+    pub(super) renaming: Option<usize>,
 }
 
 /// A number chip and the "+" chip, square.
@@ -221,25 +224,31 @@ const CHIP: i32 = 28;
 const CHIP_GAP: i32 = 4;
 /// The shown workspace's name is cut to this width in its chip.
 const CHIP_NAME_MAX: i32 = 120;
+/// While its name is edited the shown chip's name area is at least this wide,
+/// and when the bar is tight, no narrower than [`RENAME_NAME_MIN`] if it can help.
+pub(super) const RENAME_NAME_WIDTH: i32 = 160;
+const RENAME_NAME_MIN: i32 = 80;
 /// The folded switcher: the shown number and a chevron.
 const CHIP_FOLDED: i32 = 40;
 /// Space between the tabs and the switcher.
 const SWITCHER_LEAD: i32 = 10;
 
-/// The switcher's chips and their widths, in order.
-fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
+/// The switcher's chips and their widths, in order. `room` is the width the
+/// chips may take in all; the chip being renamed grows for the editor only as
+/// far as it fits (never below [`RENAME_NAME_MIN`] of name area).
+fn switcher_chips(switcher: &Switcher, measure: &Measure, room: i32) -> Vec<(Item, i32)> {
     let mut chips: Vec<(Item, i32)> = switcher
         .spaces
         .iter()
         .enumerate()
-        .flat_map(|(index, (name, _))| {
+        .map(|(index, (name, _))| {
             let item = Item::Space(index as u8);
             if index == switcher.current {
                 let number = (measure.text)(&format!("{}", index + 1), 13, true);
                 let name = (measure.text)(name, 13, false).min(CHIP_NAME_MAX);
-                vec![(item, 10 + number + 8 + name + 12)]
+                (item, 10 + number + 8 + name + 12)
             } else {
-                vec![(item, CHIP)]
+                (item, CHIP)
             }
         })
         .collect();
@@ -251,7 +260,24 @@ fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
     if switcher.spaces.len() > 1 {
         chips.push((Item::CloseSpace, CHIP));
     }
+    // The chip being renamed grows so the editor fits inside it: its name area
+    // becomes the editor width, or what the bar leaves, never narrower than the
+    // name it already had nor (when the room allows) the editor minimum.
+    if let Some(index) = switcher.renaming.filter(|index| *index == switcher.current) {
+        let spare = room - chips_width(&chips);
+        if let Some((_, width)) = chips.get_mut(index) {
+            let area = *width - 30 - measure_number(measure, index);
+            let wanted = area.max(RENAME_NAME_WIDTH);
+            let fits = (area + spare.max(0)).max(RENAME_NAME_MIN.min(wanted));
+            *width += wanted.min(fits) - area;
+        }
+    }
     chips
+}
+
+/// The width of a workspace number as the shown chip measures it.
+fn measure_number(measure: &Measure, index: usize) -> i32 {
+    (measure.text)(&format!("{}", index + 1), 13, true)
 }
 
 fn chips_width(chips: &[(Item, i32)]) -> i32 {
@@ -435,7 +461,10 @@ pub(super) fn layout_with(
     // It is judged as if the wordmark and the counter were showing, so it does
     // not come back below the width where they appear and go again above it.
     let mut left_end = left_end;
-    let chips = switcher.map(|switcher| switcher_chips(switcher, measure));
+    // The switcher ends where the search field still has an icon's room.
+    let limit = right_edge - 16 - BUTTON - 16;
+    let chips = switcher
+        .map(|switcher| switcher_chips(switcher, measure, limit - (left_end + SWITCHER_LEAD)));
     // The pill makes way for the whole switcher first: it keeps its place only
     // when the switcher, lead and all, still fits after it.
     let reserve = chips
@@ -454,10 +483,10 @@ pub(super) fn layout_with(
         ));
         left_end += GAP + bookmarks_w;
     }
-    if let Some(chips) = chips {
-        // The switcher ends where the search field still has an icon's room.
-        let limit = right_edge - 16 - BUTTON - 16;
+    if let (Some(switcher), Some(_)) = (switcher, chips) {
         let start = left_end + SWITCHER_LEAD;
+        // The Bookmarks pill may have taken room: the grown chip is sized again.
+        let chips = switcher_chips(switcher, measure, limit - start);
         let chip_y = (height - CHIP) / 2;
         if start + chips_width(&chips) <= limit {
             let mut x = start;
@@ -598,6 +627,7 @@ impl TopBar {
                     })
         };
         if !current {
+            let renaming = self.switcher.borrow().renaming;
             *self.switcher.borrow_mut() = Switcher {
                 spaces: spaces
                     .names()
@@ -606,6 +636,7 @@ impl TopBar {
                     .collect(),
                 current: spaces.current(),
                 can_add: spaces.can_add(),
+                renaming,
             };
             self.widget.redraw();
         }
@@ -1822,6 +1853,7 @@ mod tests {
                 .collect(),
             current,
             can_add: count < crate::pane_layout::MAX_WORKSPACES,
+            renaming: None,
         }
     }
 

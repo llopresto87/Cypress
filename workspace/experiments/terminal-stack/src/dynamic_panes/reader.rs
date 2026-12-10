@@ -508,7 +508,7 @@ impl Reader {
         expose_text: bool,
         _minimum_panel_width: i32,
         watch_focus: impl Fn() + 'static,
-        send: impl Fn(Ticket, Event) + 'static,
+        send: impl Fn(Option<Ticket>, Event) + 'static,
     ) -> Self {
         let watch_focus: Rc<dyn Fn()> = Rc::new(watch_focus);
         let shown = Rc::new(Cell::new(None));
@@ -522,8 +522,14 @@ impl Reader {
                 Event::Close => binding::dismissal(escape_is_being_dispatched()),
                 other => other,
             };
-            if let Some(ticket) = shown_for_events.get() {
-                send(ticket, event);
+            // The header's collapse control is the panel's own layout event:
+            // it works with no document open and whatever page ticket is
+            // shown (chooser, missing lookup), so it carries no ticket, as the
+            // top bar's toggle does.
+            if binding::needs_no_document(&event) {
+                send(None, event);
+            } else if let Some(ticket) = shown_for_events.get() {
+                send(Some(ticket), event);
             }
         });
         let palette = theme::selected();
@@ -1427,6 +1433,31 @@ impl Reader {
         }
         self.render();
         true
+    }
+
+    /// A workspace switch: a document opened from a console that is not in the
+    /// workspace now shown is not presented as live there. It is remembered
+    /// under its project and the page closed; the selection that follows shows
+    /// the project's own last document (this one again when the same project
+    /// is selected, as on switching back) or the empty state.
+    pub(super) fn leave_foreign_document(&mut self, in_view: impl Fn(ConsoleId) -> bool) {
+        let Some(ticket) = self.open_ticket() else {
+            return;
+        };
+        if in_view(ticket.context.console) {
+            return;
+        }
+        #[cfg(feature = "plant-link-check")]
+        {
+            self.remember_document();
+            if let Some((project, visit, caption)) = self.current_visit() {
+                self.project_documents.save(project, (visit, caption));
+            }
+        }
+        self.state.close();
+        self.clear_read();
+        self.clear_picker();
+        self.render();
     }
 
     #[cfg(feature = "plant-link-check")]
@@ -4707,6 +4738,16 @@ mod tests {
         reader.handle(Event::Close);
         assert!(!reader.is_open() && reader.panel_visible());
         assert!(reader.doc_header.state.borrow().chip.is_none());
+
+        // A workspace switch: a document from a console the shown workspace
+        // does not hold is closed, not presented as live; one from a console
+        // that is shown stays.
+        reader.handle(Event::Open("SPEC-0007".into()));
+        assert!(reader.is_open());
+        reader.leave_foreign_document(|console| console == second);
+        assert!(reader.is_open());
+        reader.leave_foreign_document(|console| console == first);
+        assert!(!reader.is_open());
         window.hide();
         eprintln!("reader-binding-ok");
     }

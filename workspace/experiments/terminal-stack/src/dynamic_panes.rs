@@ -2346,6 +2346,7 @@ fn new_pane(
             // A file dropped on a terminal pane is typed like a paste.
             Event::DndEnter | Event::DndDrag => {
                 let accept = drop_accepts(frame, id, &focus, &event_session);
+                if event == Event::DndEnter { eprintln!("DNDTRACE enter pane={} accept={accept}", id.serial()); }
                 let hover = accept.then_some(id.serial());
                 if (accept || crate::terminal_drop::hovering(id.serial()))
                     && crate::terminal_drop::set_hover(hover)
@@ -2363,6 +2364,7 @@ fn new_pane(
                 true
             }
             Event::DndRelease => {
+                eprintln!("DNDTRACE release pane={} accepts={} launch={} confirming={} reader={} review={} intent={} find={} ownership={} visible={} active={}", id.serial(), drop_accepts(frame, id, &focus, &event_session), focus.launch.get().is_some(), focus.confirming_dialog.get(), focus.reader_blocks_input.get(), focus.review_blocks_input.get(), focus.review_intent_blocks_input(), focus.find_blocks_new_input(id), focus.ownership.blocks_input(), frame.visible_r(), frame.active_r());
                 if crate::terminal_drop::hovering(id.serial()) {
                     crate::terminal_drop::set_hover(None);
                     frame.redraw();
@@ -2377,7 +2379,7 @@ fn new_pane(
                     false
                 }
             }
-            Event::Paste if crate::terminal_drop::take_armed(id.serial()) => {
+            Event::Paste if { let armed = crate::terminal_drop::take_armed(id.serial()); eprintln!("DNDTRACE paste pane={} armed={armed} len={} text={:?}", id.serial(), app::event_length(), app::event_text()); armed } => {
                 let length = usize::try_from(app::event_length()).unwrap_or(0);
                 let payload = (length <= crate::terminal_drop::MAX_PAYLOAD_BYTES)
                     .then(app::event_text)
@@ -4168,7 +4170,7 @@ pub(crate) fn run(
                 // updates the sidebar but must not drop the document's events.
                 // The input gate is still the console that holds the keyboard.
                 if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
-                    send.send(Action::Reader(stamp, Some(ticket), None, event));
+                    send.send(Action::Reader(stamp, ticket, None, event));
                 }
             },
         )
@@ -4550,7 +4552,12 @@ pub(crate) fn run(
         .map(|_| settings::Settings::new(&mut window, send));
     // The inline title editor, above everything else in the window.
     let mut renamer = pane_rename::Renamer::new(&mut window, send);
-    let mut workspace_editor = workspace_switch::NameEditor::new(&mut window, send);
+    let mut workspace_editor = workspace_switch::NameEditor::new(
+        &mut window,
+        send,
+        top_bar.switcher.clone(),
+        top_bar.widget.clone(),
+    );
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
     // The Bookmarks list (folders without a plant), as saved.
     let mut bookmark_records: Vec<registration::BookmarkRecord> = Vec::new();
@@ -6952,10 +6959,14 @@ pub(crate) fn run(
                     ) {
                         continue;
                     }
+                    let current = workspaces.current();
+                    // The chip grows for the editor first; the editor then
+                    // takes the grown chip's rectangle.
+                    workspace_editor.grow_chip(Some(current));
                     let Some(rect) = top_bar.workspace_rect() else {
+                        workspace_editor.grow_chip(None);
                         continue;
                     };
-                    let current = workspaces.current();
                     let name = workspaces.name(current).unwrap_or_default().to_owned();
                     workspace_editor.begin(current, (rect.x, rect.y, rect.w, rect.h), &name);
                     continue;
@@ -8534,6 +8545,11 @@ pub(crate) fn run(
                             restore_console_focus = focus.gate_reader(id);
                         }
                         None => focus.clear_selection(),
+                    }
+                    if let Some(reader) = &mut reader {
+                        // A document from a console of another workspace is
+                        // not shown as live here (see the reader's rule).
+                        reader.leave_foreign_document(|console| layout.contains(console));
                     }
                     #[cfg(feature = "plant-link-check")]
                     if let Some(reader) = &mut reader {
@@ -10680,10 +10696,14 @@ pub(crate) fn run(
         // The workspace name editor ends (keeping the text) when another
         // surface takes the input or the chip moves under it.
         if let Some((index, rect)) = workspace_editor.target() {
+            // The chip's width follows the bar (the editor grows it, a narrow
+            // bar trims it): only a chip that moved ends the edit.
+            let now = top_bar.workspace_rect();
             let in_place = index == workspaces.current()
-                && top_bar
-                    .workspace_rect()
-                    .is_some_and(|now| (now.x, now.y, now.w, now.h) == rect);
+                && now.is_some_and(|now| (now.x, now.y, now.h) == (rect.0, rect.1, rect.3));
+            if let Some(now) = now.filter(|now| in_place && now.w != rect.2) {
+                workspace_editor.fit((now.x, now.y, now.w, now.h));
+            }
             if !in_place
                 || !pane_rename::may_rename(
                     focus.observe_window(),
