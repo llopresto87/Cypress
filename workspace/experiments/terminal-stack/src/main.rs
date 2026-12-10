@@ -192,6 +192,7 @@ const PROTOCOL_REPLY_FAILURE: &str =
 const KEYBOARD_BACKPRESSURE_NOTICE: &str =
     "Terminal input was not sent. Press Ctrl+C to resume keyboard input.";
 const OUTPUT_CHUNKS_PER_RECEIVE: usize = 16;
+const CLIPBOARD_EMPTY_NOTICE: &str = "The clipboard has no text to paste";
 const PASTE_RETRY_NOTICE: &str =
     "Paste was not queued. Retry the paste or press Ctrl+C before submitting the line.";
 
@@ -3784,7 +3785,8 @@ impl Session {
                 }
                 Err(error) => Some(error),
             },
-            Ok(_) => None,
+            // Nothing was pasted: say so, or the key press looks dead.
+            Ok(_) => Some(CLIPBOARD_EMPTY_NOTICE.into()),
             Err(error) => Some(error.to_string()),
         };
         false

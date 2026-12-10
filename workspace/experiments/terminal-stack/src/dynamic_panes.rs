@@ -10168,6 +10168,11 @@ pub(crate) fn run(
                                     accepted = terminal.paste_clipboard(snapshot, rejection_epoch);
                                 }
                             }
+                        } else {
+                            // The pane lost the keyboard between the key press and the
+                            // read: tell the user the paste did not happen.
+                            session.borrow_mut().input_notice =
+                                Some("Paste ignored: this pane does not have the keyboard".into());
                         }
                         pane.frame.redraw();
                     }
