@@ -755,7 +755,7 @@ fn decode_node(value: &Value) -> io::Result<SavedNode> {
             if nanos >= 1_000_000_000 {
                 return Err(invalid());
             }
-            Some((device, inode, seconds, nanos))
+            Some((super::registry::durable_device(device), inode, seconds, nanos))
         };
         return Ok(SavedNode::Console(identity));
     }
@@ -792,7 +792,7 @@ mod tests {
         assert!(layout.resize(outer, 0.63));
         assert!(layout.resize(inner, 0.27));
         assert!(layout.zoom(last));
-        let identity = (3, 42, 100, 11);
+        let identity = (0, 42, 100, 11);
         let saved =
             SavedLayout::capture(&layout, Some(middle), |id| (id != last).then_some(identity))
                 .unwrap();
@@ -823,7 +823,7 @@ mod tests {
         let mut layout = Layout::default();
         let first = layout.open_first().unwrap();
         let (second, _) = layout.split(first, Axis::Vertical).unwrap();
-        let identity = (3, 42, 100, 11);
+        let identity = (0, 42, 100, 11);
         let saved = SavedLayout::capture_with(&layout, Some(second), |id| {
             if id == second {
                 SavedConsole::Terminal
@@ -877,7 +877,7 @@ mod tests {
                 if id == ids[2] {
                     SavedConsole::Terminal
                 } else {
-                    SavedConsole::Project(Some((3, 42, 100, 11)))
+                    SavedConsole::Project(Some((0, 42, 100, 11)))
                 }
             },
             |id| {
@@ -1306,7 +1306,7 @@ mod tests {
         let (layout, ids) = titled_layout();
         let kind = |id: ConsoleId| {
             if id == ids[0] {
-                SavedConsole::Project(Some((3, 42, 100, 11)))
+                SavedConsole::Project(Some((0, 42, 100, 11)))
             } else {
                 SavedConsole::Terminal
             }
@@ -1451,7 +1451,7 @@ mod tests {
             current,
             |id| {
                 if first.contains(&id) {
-                    SavedConsole::Project(Some((3, 42, 100, 11)))
+                    SavedConsole::Project(Some((0, 42, 100, 11)))
                 } else {
                     SavedConsole::Terminal
                 }

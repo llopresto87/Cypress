@@ -35,7 +35,23 @@ pub(super) fn saved_identity(
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    Some((device, inode, created.as_secs(), created.subsec_nanos()))
+    Some((
+        durable_device(device),
+        inode,
+        created.as_secs(),
+        created.subsec_nanos(),
+    ))
+}
+
+/// The device number as kept in a saved identity. macOS renumbers volumes
+/// across reboots and updates, so there the inode and creation time alone
+/// identify the folder and the device is stored as 0. Elsewhere it is kept.
+pub(super) fn durable_device(device: u64) -> u64 {
+    if cfg!(target_os = "macos") {
+        0
+    } else {
+        device
+    }
 }
 
 #[cfg(unix)]
@@ -105,6 +121,7 @@ impl Project {
     pub(super) fn restore(path: PathBuf, expected: SavedIdentity) -> io::Result<Self> {
         let (directory, identity) = open_directory(&path)?;
         let identity_now = (identity.device, identity.inode);
+        let expected = (durable_device(expected.0), expected.1, expected.2, expected.3);
         if saved_identity(&directory.metadata()?, identity_now) != Some(expected)
             || crate::fsid::canonicalize(&path)? != path
         {

@@ -1,7 +1,7 @@
 use super::{
     bookmark_prefs::{self, BookmarkEdit, BookmarkRecord},
     harness::HarnessKind,
-    registry::{saved_identity, Project, SavedIdentity},
+    registry::{durable_device, saved_identity, Project, SavedIdentity},
     topology::{LayoutEdit, LayoutRevision},
 };
 use crate::dynamic_panes::scrollback::Limit;
@@ -459,7 +459,7 @@ impl Preferences {
                         .as_u64()
                         .filter(|nanos| *nanos < 1_000_000_000)
                         .ok_or_else(invalid)?;
-                    Some((device, inode, seconds, nanos as u32))
+                    Some((durable_device(device), inode, seconds, nanos as u32))
                 };
                 Ok(SavedProject { path, identity })
             })
