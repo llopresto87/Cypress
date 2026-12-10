@@ -1,6 +1,6 @@
 # CYPRESS Workspace
 
-The workspace has an independent `0.1.0-alpha.1` version. Run
+The workspace has an independent `0.1.0` version. Run
 `cypress-workspace --version` to display it. This alpha designation does not
 indicate that the initial-release acceptance checks are complete.
 

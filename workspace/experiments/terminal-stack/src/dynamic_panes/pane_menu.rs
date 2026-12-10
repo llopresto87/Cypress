@@ -85,7 +85,6 @@ const BOOKMARK_LABEL: &str = "Bookmark this folder";
 const RESTART_LABEL: &str = "Restart terminal";
 const ZOOM_LABEL: &str = "Zoom console";
 const MINIMIZE_LABEL: &str = "Minimize";
-const MINIMIZE_HINT: &str = "Ctrl+Shift+D";
 const CLOSE_LABEL: &str = "Close console";
 const MOVE_WORKSPACE_LABEL: &str = "Move to workspace\u{2026}";
 
@@ -150,7 +149,9 @@ pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
         .map(|(index, (_, label, enabled))| {
             let mut entry = menu_popup::Entry::new(*label, *enabled);
             if *label == MINIMIZE_LABEL {
-                entry.hint = Some(MINIMIZE_HINT);
+                // The live chord; none when the user cleared it.
+                entry.hint = super::shortcuts::display(super::pane_controls::Command::Minimize)
+                    .map(super::shortcuts::intern);
             }
             // A separator sets Close console apart from the controls above it.
             entry.divider_after = index + 1 == last;
@@ -704,7 +705,12 @@ mod tests {
         let at = |choice| all.iter().position(|e| e.0 == choice).unwrap();
         assert!(at(Choice::Minimize) < at(Choice::Close));
         assert!(all.iter().any(|e| e.0 == Choice::Minimize && e.2));
-        assert_eq!(MINIMIZE_HINT, "Ctrl+Shift+D");
+        assert_eq!(
+            super::super::shortcuts::display(super::super::pane_controls::Command::Minimize)
+                .as_deref(),
+            Some("Ctrl+Shift+D"),
+            "the menu's hint is the live chord, Ctrl+Shift+D by default"
+        );
     }
 
     #[test]

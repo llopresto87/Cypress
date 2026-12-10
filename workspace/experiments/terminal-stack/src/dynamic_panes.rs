@@ -8,6 +8,7 @@ mod launcher;
 mod menu_popup;
 mod overlay;
 mod settings;
+mod shortcuts;
 mod pane_controls;
 mod pane_drag;
 mod pane_move_menu;
@@ -327,6 +328,10 @@ enum Action {
     OpenSettings,
     /// The Settings panel asked for something.
     Settings(settings::Event),
+    /// Turn power saving mode on or off: the Settings switch, the top bar's
+    /// battery button and its overflow entry all come here, so each shows what
+    /// the others set.
+    PowerSaving(bool),
     StartExisting(FocusStamp),
     /// "Restart terminal" in a plain terminal's menu: a new shell in the same
     /// pane, after a confirmation when the old one still runs.
@@ -2450,6 +2455,11 @@ fn new_pane(
                 event == Event::Unfocus
             }
             Event::KeyDown if focus.accepts_input(id) => {
+                // The Settings recorder owns every key while it listens: none
+                // reaches this terminal's program or runs a command.
+                if shortcuts::recording() {
+                    return true;
+                }
                 let Some(session) = event_session.upgrade() else {
                     return false;
                 };
@@ -4328,6 +4338,17 @@ pub(crate) fn run(
                         send.send(Action::OpenSettings);
                     }
                 }
+                top_bar::Item::Battery => {
+                    // Flips the mode the Settings switch shows; a forced mode
+                    // never gets here (the button takes no press then).
+                    let state = state.borrow();
+                    if !state.power_saving_forced
+                        && focus.observe_window()
+                        && focus.launch.get().is_none()
+                    {
+                        send.send(Action::PowerSaving(!state.power_saving));
+                    }
+                }
                 top_bar::Item::LeftSidebar => chrome::toggle_inspector(&focus, send),
                 top_bar::Item::RightInspector => {
                     // Collapse or expand the document inspector. The open
@@ -4588,6 +4609,11 @@ pub(crate) fn run(
     });
     window.handle(move |_, event| {
         if pane_drag::swallow_key(&shortcut_focus.pane_drag, event) {
+            return true;
+        }
+        // While the Settings recorder listens a key is its alone: no window
+        // shortcut runs (the recorder itself takes every KeyDown first).
+        if shortcuts::recording() && event == Event::Shortcut {
             return true;
         }
         // Control+Shift+F8 (terminal references) and Control+Shift+F9 (toggle the
@@ -4952,8 +4978,14 @@ pub(crate) fn run(
                         checking,
                         launcher: saved_launcher,
                         bookmarks: saved_bookmarks,
+                        shortcuts: saved_shortcuts,
                     } => {
                         launcher_records = saved_launcher;
+                        // A saved chord that is unknown, unreadable, refused by the
+                        // rules or now in conflict keeps that command's default.
+                        for ignored in shortcuts::install(&saved_shortcuts) {
+                            eprintln!("Ignored a saved shortcut: {ignored}");
+                        }
                         bookmark_records = saved_bookmarks;
                         resume_sessions = appearance.resume_sessions != Some(false);
                         if appearance_requests[0].is_none() {
@@ -5342,6 +5374,13 @@ pub(crate) fn run(
                             eprintln!("Could not forget unavailable projects: {error}");
                         }
                     }
+                    PreferenceResult::Shortcuts(request, Err(error)) => {
+                        let message = format!("Could not save the shortcuts: {error}");
+                        match settings_panel.as_mut().filter(|panel| panel.is_open()) {
+                            Some(panel) => panel.shortcuts_changed(Some(message)),
+                            None => eprintln!("{message} (preference write {request})"),
+                        }
+                    }
                     PreferenceResult::Bookmark(request, Err(error)) => {
                         let message = format!("Could not save the bookmarks: {error}");
                         match bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
@@ -5551,6 +5590,40 @@ pub(crate) fn run(
                     );
                     continue;
                 }
+                Action::PowerSaving(enabled) => {
+                    // Applied at once and saved; the environment switch keeps
+                    // the mode on whatever the saved choice is. The top bar and
+                    // an open Settings panel read `power_saving` every turn.
+                    power_saving = enabled || power_saving_forced;
+                    redraw_gate.set_power_saving(power_saving);
+                    if registered_mode {
+                        appearance_request = appearance_request.wrapping_add(1);
+                        appearance_requests[7] = Some(appearance_request);
+                        if preferences
+                            .submit(registration::PreferenceEdit::Appearance(
+                                appearance_request,
+                                registration::AppearanceEdit::PowerSaving(enabled),
+                            ))
+                            .is_ok()
+                        {
+                            appearance_pending[7] = true;
+                        } else {
+                            appearance_pending[7] = false;
+                            appearance_errors[7] = true;
+                        }
+                    }
+                    if let Some(panel) = settings_panel.as_mut().filter(|panel| panel.is_open()) {
+                        panel.set_values(settings_values(
+                            text_size,
+                            scrollback_limit,
+                            pending_scrollback.is_some(),
+                            reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                            resume_sessions,
+                            power_saving,
+                        ));
+                    }
+                    continue;
+                }
                 Action::Settings(event) => {
                     use settings::Event;
                     let Some(panel) = &mut settings_panel else {
@@ -5602,34 +5675,44 @@ pub(crate) fn run(
                             continue;
                         }
                         Event::PowerSaving(enabled) => {
-                            // Applied at once and saved; the environment switch
-                            // keeps the mode on whatever the saved choice is.
-                            power_saving = enabled || power_saving_forced;
-                            redraw_gate.set_power_saving(power_saving);
-                            if registered_mode {
-                                appearance_request = appearance_request.wrapping_add(1);
-                                appearance_requests[7] = Some(appearance_request);
-                                if preferences
-                                    .submit(registration::PreferenceEdit::Appearance(
-                                        appearance_request,
-                                        registration::AppearanceEdit::PowerSaving(enabled),
-                                    ))
-                                    .is_ok()
-                                {
-                                    appearance_pending[7] = true;
-                                } else {
-                                    appearance_pending[7] = false;
-                                    appearance_errors[7] = true;
+                            // The one path the top bar's battery button takes too.
+                            send.send(Action::PowerSaving(enabled));
+                            continue;
+                        }
+                        Event::Shortcut(edit) => {
+                            if edit == shortcuts::Edit::ResetAll {
+                                focus.confirming_dialog.set(true);
+                                let confirmed = confirm::ask(
+                                    "Put every shortcut back to its default? The shortcuts you changed or cleared are forgotten.",
+                                    "Keep my shortcuts",
+                                    "Reset all shortcuts",
+                                );
+                                focus.confirming_dialog.set(false);
+                                if !confirmed {
+                                    panel.shortcuts_changed(None);
+                                    continue;
                                 }
                             }
-                            panel.set_values(settings_values(
-                                text_size,
-                                scrollback_limit,
-                                pending_scrollback.is_some(),
-                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
-                                resume_sessions,
-                                power_saving,
-                            ));
+                            let note = match shortcuts::apply(edit) {
+                                Ok(()) => {
+                                    preference_request = preference_request.wrapping_add(1);
+                                    if registered_mode {
+                                        preferences
+                                            .submit(registration::PreferenceEdit::Shortcuts(
+                                                preference_request,
+                                                shortcuts::stored(),
+                                            ))
+                                            .err()
+                                            .map(|error| {
+                                                format!("Applied, but could not be saved: {error}")
+                                            })
+                                    } else {
+                                        None
+                                    }
+                                }
+                                Err(refusal) => Some(refusal.message()),
+                            };
+                            panel.shortcuts_changed(note);
                             continue;
                         }
                         Event::Dismiss => {
@@ -6044,9 +6127,12 @@ pub(crate) fn run(
                                     &mut preference_request,
                                     edit,
                                 ) {
-                                    Ok(()) => format!(
-                                        "Bookmarked {name}. Ctrl+Shift+B opens your bookmarks."
-                                    ),
+                                    Ok(()) => match shortcuts::display(PaneCommand::Bookmarks) {
+                                        Some(chord) => format!(
+                                            "Bookmarked {name}. {chord} opens your bookmarks."
+                                        ),
+                                        None => format!("Bookmarked {name}."),
+                                    },
                                     Err(message) => message,
                                 }
                             }
@@ -6936,6 +7022,8 @@ pub(crate) fn run(
                             attention: last_attention_count,
                             arrange: arrangement_enabled.then_some(shown > 1),
                             references: reader_enabled.then_some(references_ready),
+                            power_saving,
+                            power_saving_forced,
                         };
                         let switcher = top_bar.switcher.borrow().clone();
                         if let Some(choice) = top_bar::choose_more(availability, &switcher, x, y) {
@@ -7890,7 +7978,8 @@ pub(crate) fn run(
                 | Action::ConsoleNotice(_)
                 | Action::RegisterPicked(_)
                 | Action::OpenSettings
-                | Action::Settings(_) => {}
+                | Action::Settings(_)
+                | Action::PowerSaving(_) => {}
                 Action::CloseConsole(id) => {
                     let was_minimized = layout.is_minimized(id);
                     let question = if panes.get(&id).is_some_and(|pane| pane.session.is_some()) {
@@ -9868,8 +9957,12 @@ pub(crate) fn run(
                     attention: last_attention_count,
                     arrange: arrangement_enabled.then_some(consoles > 1),
                     references: reader_enabled.then_some(references_ready),
+                    power_saving,
+                    power_saving_forced,
                 }
                 .any();
+                state.power_saving = power_saving;
+                state.power_saving_forced = power_saving_forced;
             });
             // The switcher marks a hidden workspace whose console rang the bell
             // or exited; the mark goes when that console is looked at.

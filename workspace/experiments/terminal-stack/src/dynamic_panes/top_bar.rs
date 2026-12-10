@@ -1,6 +1,7 @@
 //! The reference's top bar: logo, Workspace and Projects tabs, the workspace
-//! switcher, a search field, the plants and consoles counter and three icon
-//! buttons.
+//! switcher, a search field, the plants and consoles counter and the icon
+//! buttons of the right cluster (among them battery saving, which folds into
+//! the overflow menu where the bar is narrow).
 //!
 //! One custom-drawn widget with its own hit testing, so it never takes keyboard
 //! focus (a click on the bar must not route keystrokes anywhere, and must not
@@ -47,6 +48,10 @@ pub(super) enum Item {
     LeftSidebar,
     RightInspector,
     Settings,
+    /// Battery saving (the power saving mode Settings also switches): a toggle,
+    /// shown on while the environment forces the mode on. It folds into the
+    /// overflow menu before the search field loses its icon.
+    Battery,
     /// New console in the project of the selected console, or the Projects
     /// launcher when there is none.
     NewConsole,
@@ -101,6 +106,8 @@ impl Item {
             },
             (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback (Ctrl+Shift+S)",
             (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback (Cmd+Shift+S)",
+            // The state-dependent text is `State::tooltip`'s; this is the fallback.
+            (Item::Battery, _) => c"Battery saving",
             (Item::LeftSidebar, _) => {
                 c"Show or hide the plant navigation (Ctrl+Shift+F9)"
             }
@@ -149,12 +156,32 @@ pub(super) struct State {
     /// The Settings panel is open.
     pub(super) settings_open: bool,
     pub(super) settings_enabled: bool,
+    /// Power saving mode is on (the value the Settings switch shows).
+    pub(super) power_saving: bool,
+    /// `CYPRESS_WORKSPACE_POWER_SAVING` forces the mode on: the button shows on
+    /// and a click does nothing.
+    pub(super) power_saving_forced: bool,
     /// At least one entry of the overflow menu can act now.
     pub(super) more_enabled: bool,
     /// Consoles with output waiting; a badge on the overflow button when above 0.
     pub(super) attention: usize,
     hover: Option<Item>,
     pressed: Option<Item>,
+}
+
+impl State {
+    /// The tooltip of `item` in this state: the battery button says what it is
+    /// and what a click does; every other item has static text.
+    pub(super) fn tooltip(&self, item: Item, mac: bool) -> &'static std::ffi::CStr {
+        match item {
+            Item::Battery if self.power_saving_forced => {
+                c"Battery saving: on (forced by the environment, CYPRESS_WORKSPACE_POWER_SAVING)"
+            }
+            Item::Battery if self.power_saving => c"Battery saving: on (click to turn off)",
+            Item::Battery => c"Battery saving: off (click to turn on)",
+            _ => item.tooltip(mac),
+        }
+    }
 }
 
 /// The text of the counter, with singular forms.
@@ -210,13 +237,7 @@ fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
             if index == switcher.current {
                 let number = (measure.text)(&format!("{}", index + 1), 13, true);
                 let name = (measure.text)(name, 13, false).min(CHIP_NAME_MAX);
-                let shown = (item, 10 + number + 8 + name + 12);
-                // The last workspace cannot close, so it has no ×.
-                if switcher.spaces.len() > 1 {
-                    vec![shown, (Item::CloseSpace, CHIP)]
-                } else {
-                    vec![shown]
-                }
+                vec![(item, 10 + number + 8 + name + 12)]
             } else {
                 vec![(item, CHIP)]
             }
@@ -224,6 +245,11 @@ fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
         .collect();
     if switcher.can_add {
         chips.push((Item::AddSpace, CHIP));
+    }
+    // The × comes last, after "+", so nothing a slip could miss sits beside it.
+    // The last workspace cannot close, so it has no ×.
+    if switcher.spaces.len() > 1 {
+        chips.push((Item::CloseSpace, CHIP));
     }
     chips
 }
@@ -336,26 +362,48 @@ pub(super) fn layout_with(
     x += projects_w;
     let left_end = x;
 
+    // The wordmark and the counter as if they were showing, for the elements
+    // that fold away as the bar narrows: judged this way, none of them comes
+    // back below the width where the two appear and goes again above it.
+    let counter_room = 10 + (12 + 8 + (measure.text)(counter, 13, false)) + 12;
+    let hidden_chrome = if compact {
+        (measure.text)("CYPRESS", 19, true) + 6 * 3 + 14 + counter_room
+    } else {
+        0
+    };
+
     // Right cluster, from the right edge inwards.
     let mut right = width - PAD;
-    let mut buttons = [
+    let all_buttons = [
         Item::RightInspector,
         Item::LeftSidebar,
         Item::Theme,
         Item::Settings,
+        Item::Battery,
         Item::More,
         Item::NewTerminal,
         Item::NewConsole,
     ];
-    // Reading order on screen: new console, new terminal, more, settings,
-    // theme, left, right. The two creation buttons are icons only at every
-    // width and sit inside the right cluster, which the counter and the search
-    // field are placed around, so the pair can never overlap either.
+    // Battery saving keeps its button only while the search field would still
+    // have an icon's room beside it (with the counter showing); below that the
+    // overflow menu is the way in. The other buttons stay at every width.
+    let cluster_w = all_buttons.len() as i32 * (BUTTON + GAP);
+    let counter_full = if compact { 0 } else { counter_room };
+    let battery_fits = (width - PAD - cluster_w - counter_full - hidden_chrome - 16)
+        - (left_end + 16)
+        >= BUTTON;
+    let buttons = all_buttons
+        .into_iter()
+        .filter(|item| battery_fits || *item != Item::Battery);
+    // Reading order on screen: new console, new terminal, more, battery saving,
+    // settings, theme, left, right. The two creation buttons are icons only at
+    // every width and sit inside the right cluster, which the counter and the
+    // search field are placed around, so the pair can never overlap either.
     let mut placed = Vec::new();
-    for item in buttons.iter_mut() {
+    for item in buttons {
         right -= BUTTON;
         placed.push((
-            *item,
+            item,
             Rect {
                 x: right,
                 y: (height - BUTTON) / 2,
@@ -394,14 +442,6 @@ pub(super) fn layout_with(
         .as_deref()
         .map_or(0, |chips| SWITCHER_LEAD + chips_width(chips));
     let bookmarks_w = 8 + ICON + 6 + (measure.text)("Bookmarks", 15, false) + 14;
-    let hidden_chrome = if compact {
-        (measure.text)("CYPRESS", 19, true) + 6 * 3 + 14
-            + (12 + 8 + (measure.text)(counter, 13, false))
-            + 10
-            + 12
-    } else {
-        0
-    };
     if (right_edge - hidden_chrome - 16) - (left_end + GAP + bookmarks_w + 16 + reserve.max(0)) >= BUTTON {
         out.items.push((
             Item::Bookmarks,
@@ -646,17 +686,22 @@ fn handle_event(
     event: Event,
 ) -> bool {
     let at = |widget: &Widget| (app::event_x() - widget.x(), app::event_y() - widget.y());
-    let item_at = |widget: &Widget, state: &State| {
+    // Hover reaches a forced battery button too, so its tooltip can say why a
+    // click does nothing; a press reaches only what can act.
+    let hover_at = |widget: &Widget, state: &State| {
         let (x, y) = at(widget);
         current_layout(widget.w(), state, &switcher.borrow())
             .hit(x, y)
-            .filter(|item| enabled(*item, state, &switcher.borrow()))
+            .filter(|item| hoverable(*item, state, &switcher.borrow()))
+    };
+    let item_at = |widget: &Widget, state: &State| {
+        hover_at(widget, state).filter(|item| enabled(*item, state, &switcher.borrow()))
     };
     match event {
         Event::Enter | Event::Move | Event::Drag => {
             // FLTK can deliver another event while `redraw` or the tooltip run, so
             // the state borrow ends before either is called.
-            let next = item_at(widget, &state.borrow());
+            let next = hover_at(widget, &state.borrow());
             let layout_rect = next.and_then(|item| {
                 current_layout(widget.w(), &state.borrow(), &switcher.borrow()).rect(item)
             });
@@ -671,14 +716,8 @@ fn handle_event(
             if changed {
                 widget.redraw();
                 if let (Some(item), Some(rect)) = (next, layout_rect) {
-                    fltk::misc::Tooltip::enter_area(
-                        widget,
-                        rect.x,
-                        rect.y,
-                        rect.w,
-                        rect.h,
-                        item.tooltip(mac()),
-                    );
+                    let tip = state.borrow().tooltip(item, mac());
+                    fltk::misc::Tooltip::enter_area(widget, rect.x, rect.y, rect.w, rect.h, tip);
                 }
             }
             true
@@ -732,10 +771,17 @@ fn enabled(item: Item, state: &State, switcher: &Switcher) -> bool {
         Item::LeftSidebar => state.left_enabled,
         Item::Theme => state.theme_enabled,
         Item::Settings => state.settings_enabled,
+        Item::Battery => !state.power_saving_forced,
         Item::More => state.more_enabled,
         Item::NewTerminal => state.terminal_enabled,
         _ => true,
     }
+}
+
+/// Whether the pointer reaches `item`: everything that can act, and the battery
+/// button while the environment forces the mode on (its tooltip says so).
+fn hoverable(item: Item, state: &State, switcher: &Switcher) -> bool {
+    item == Item::Battery || enabled(item, state, switcher)
 }
 
 fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
@@ -795,6 +841,7 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
             Item::LeftSidebar => state.left_open,
             Item::RightInspector => state.right_open,
             Item::Settings => state.settings_open,
+            Item::Battery => state.power_saving,
             _ => false,
         };
         let live = enabled(*item, state, switcher);
@@ -928,6 +975,7 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
             | Item::LeftSidebar
             | Item::RightInspector
             | Item::Settings
+            | Item::Battery
             | Item::NewConsole
             | Item::NewTerminal
             | Item::More => {
@@ -943,6 +991,8 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
                 let icon = match item {
                     Item::Theme => Icon::Sun,
                     Item::Settings => Icon::Gear,
+                    Item::Battery if state.power_saving => Icon::BatterySaving,
+                    Item::Battery => Icon::Battery,
                     Item::NewConsole => Icon::Plus,
                     Item::NewTerminal => Icon::Terminal,
                     Item::More => Icon::More,
@@ -955,7 +1005,11 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
                     }
                     _ => Icon::SidebarRight,
                 };
-                let ink = if !live {
+                // A forced battery button still reads as on: the accent says
+                // the mode's state; no hover answers, and its tooltip says why.
+                let ink = if active && matches!(item, Item::Battery) {
+                    t.link
+                } else if !live {
                     t.faint
                 } else if active {
                     t.link
@@ -1097,6 +1151,10 @@ pub(super) struct MoreAvailability {
     pub(super) arrange: Option<bool>,
     /// `None` when the workspace has no reader to open references in.
     pub(super) references: Option<bool>,
+    /// Power saving mode is on.
+    pub(super) power_saving: bool,
+    /// The environment forces it on: the entry says so and cannot act.
+    pub(super) power_saving_forced: bool,
 }
 
 impl MoreAvailability {
@@ -1129,6 +1187,8 @@ pub(super) enum MoreChoice {
     NextAttention,
     ArrangePanes,
     TerminalReferences,
+    /// Turn power saving mode on (`true`) or off: the battery button's toggle.
+    PowerSaving(bool),
     /// Show workspace N (from 0).
     ShowWorkspace(u8),
     NewWorkspace,
@@ -1260,6 +1320,19 @@ pub(super) fn more_entries(
             enabled,
         ));
     }
+    // Battery saving is listed at every width, like Bookmarks: the button folds
+    // away where the bar is narrow.
+    entries.push(if availability.power_saving_forced {
+        (
+            MoreChoice::PowerSaving(true),
+            "Battery saving: on (forced by the environment)",
+            false,
+        )
+    } else if availability.power_saving {
+        (MoreChoice::PowerSaving(false), "Turn battery saving off", true)
+    } else {
+        (MoreChoice::PowerSaving(true), "Turn battery saving on", true)
+    });
     entries
 }
 
@@ -1319,6 +1392,7 @@ pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sende
         }
         MoreChoice::NextAttention => PaneCommand::SelectAttention.queue(focus, send, false),
         MoreChoice::ArrangePanes => PaneCommand::ToggleArrange.queue(focus, send, false),
+        MoreChoice::PowerSaving(on) => send.send(Action::PowerSaving(on)),
         MoreChoice::ShowWorkspace(index) => {
             PaneCommand::Workspace(WorkspaceCommand::Show(index)).queue(focus, send, false);
         }
@@ -1615,6 +1689,66 @@ mod tests {
         });
         assert!(with_terminal[1].2);
         assert!(MoreAvailability::default().any());
+    }
+
+    #[test]
+    fn battery_saving_sits_left_of_settings_and_folds_into_the_menu_once() {
+        for width in [1440, 1920, 3440] {
+            let l = lay(width, 12, 24);
+            let battery = l.rect(Item::Battery).expect("the battery button when wide");
+            let settings = l.rect(Item::Settings).unwrap();
+            assert_eq!(battery.x + battery.w + GAP, settings.x, "left of Settings at {width}");
+            assert_eq!(l.rect(Item::More).unwrap().x + BUTTON + GAP, battery.x);
+        }
+        let narrow = lay(730, 12, 24);
+        assert!(narrow.rect(Item::Battery).is_none(), "folded at the minimum");
+        assert!(narrow.rect(Item::Search).is_some(), "the search keeps its icon");
+        // Once folded it stays folded as the bar narrows, and nothing overlaps.
+        let mut shown = true;
+        for width in (730..=3440).rev() {
+            let l = lay(width, 12, 24);
+            let has = l.rect(Item::Battery).is_some();
+            assert!(shown || !has, "the battery button came back at {width}");
+            shown = has;
+            no_overlap(&l, width);
+        }
+    }
+
+    #[test]
+    fn a_battery_click_acts_unless_the_environment_forces_the_mode() {
+        let (state, links, calls) = recorded();
+        assert!(enabled(Item::Battery, &state.borrow(), &Switcher::default()));
+        state.borrow_mut().pressed = Some(Item::Battery);
+        finish_click(&state, &links, Some(Item::Battery));
+        assert_eq!(*calls.borrow(), [Item::Battery]);
+        assert!(Item::Battery.tooltip(false).to_str().is_ok());
+        let tip = |state: &State| state.tooltip(Item::Battery, false).to_str().unwrap().to_owned();
+        assert_eq!(tip(&state.borrow()), "Battery saving: off (click to turn on)");
+        state.borrow_mut().power_saving = true;
+        assert_eq!(tip(&state.borrow()), "Battery saving: on (click to turn off)");
+        // Forced on: hovered for its tooltip, never pressed.
+        state.borrow_mut().power_saving_forced = true;
+        assert!(!enabled(Item::Battery, &state.borrow(), &Switcher::default()));
+        assert!(hoverable(Item::Battery, &state.borrow(), &Switcher::default()));
+        assert!(tip(&state.borrow()).contains("forced by the environment"));
+    }
+
+    #[test]
+    fn the_overflow_menu_toggles_battery_saving_at_every_width() {
+        let last = |availability| *more_entries(availability).last().unwrap();
+        let off = last(MoreAvailability::default());
+        assert_eq!((off.0, off.1, off.2), (MoreChoice::PowerSaving(true), "Turn battery saving on", true));
+        let on = last(MoreAvailability {
+            power_saving: true,
+            ..MoreAvailability::default()
+        });
+        assert_eq!((on.0, on.2), (MoreChoice::PowerSaving(false), true));
+        let forced = last(MoreAvailability {
+            power_saving: true,
+            power_saving_forced: true,
+            ..MoreAvailability::default()
+        });
+        assert!(!forced.2 && forced.1.contains("forced"));
     }
 
     #[test]

@@ -284,6 +284,9 @@ pub(in crate::dynamic_panes) struct SavedWorkspace {
     /// The Bookmarks list: folders without a plant that a plain terminal can
     /// reopen in. Optional in the file; never changes the schema version.
     pub(in crate::dynamic_panes) bookmarks: Vec<BookmarkRecord>,
+    /// The keyboard shortcut overrides, id and chord text (`shortcut_prefs`).
+    /// Optional in the file; never changes the schema version.
+    pub(in crate::dynamic_panes) shortcuts: Vec<(String, String)>,
     appearance: SavedAppearance,
     pub(in crate::dynamic_panes) layout: LayoutRevision,
     layout_damaged: bool,
@@ -514,6 +517,7 @@ impl Preferences {
             window,
             launcher: decode_launcher(&value["launcher"]),
             bookmarks: bookmark_prefs::decode(&value["bookmarks"]),
+            shortcuts: super::shortcut_prefs::decode(&value["shortcuts"]),
             appearance,
             layout,
             layout_damaged,
@@ -587,6 +591,15 @@ impl Preferences {
         }
         self.write(&saved)?;
         layout_result
+    }
+
+    /// Replace the stored shortcut overrides under the same lock and atomic
+    /// replace as every other edit.
+    pub(in crate::dynamic_panes) fn save_shortcuts(&self, overrides: Vec<(String, String)>) -> io::Result<()> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        saved.shortcuts = overrides;
+        self.write(&saved)
     }
 
     pub(in crate::dynamic_panes) fn save_appearance(&self, edit: AppearanceEdit) -> io::Result<()> {
@@ -799,6 +812,9 @@ impl Preferences {
         }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);
+        }
+        if let Some(shortcuts) = super::shortcut_prefs::encode(&saved.shortcuts) {
+            document["shortcuts"] = shortcuts;
         }
         let data = serde_json::to_vec(&document)?;
         if data.len() > LIMIT {
@@ -2716,6 +2732,36 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_overrides_round_trip_need_no_version_and_survive_other_edits() -> io::Result<()> {
+        let (_scratch, directory) = scratch_store("shortcuts")?;
+        let store = Preferences::open_at(&directory)?;
+        store.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+        let before = store.load()?;
+        assert!(before.shortcuts.is_empty());
+        let raw = || -> io::Result<Value> {
+            let bytes = std::fs::read(directory.join("workspace.json"))?;
+            serde_json::from_slice(&bytes).map_err(io::Error::other)
+        };
+        assert!(raw()?.get("shortcuts").is_none());
+        let overrides = vec![("console.close".to_owned(), "Ctrl+Shift+J".to_owned())];
+        store.save_shortcuts(overrides.clone())?;
+        let after = store.load()?;
+        assert_eq!(after.shortcuts, overrides);
+        assert_eq!(after.schema_version, before.schema_version);
+        assert_eq!(raw()?["shortcuts"]["console.close"], json!("Ctrl+Shift+J"));
+        store.save_appearance(AppearanceEdit::Text(TextSize::DEFAULT))?;
+        assert_eq!(store.load()?.shortcuts, overrides);
+        // A damaged value loads as no overrides, never as a failed load.
+        let mut value = raw()?;
+        value["shortcuts"] = json!(["Ctrl+Shift+J"]);
+        std::fs::write(directory.join("workspace.json"), serde_json::to_vec(&value)?)?;
+        assert!(store.load()?.shortcuts.is_empty());
+        store.save_shortcuts(Vec::new())?;
+        assert!(raw()?.get("shortcuts").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_damaged_bookmarks_value_drops_entries_never_the_file() -> io::Result<()> {
         let (_scratch, directory) = scratch_store("bookmarks-damaged")?;
         let store = Preferences::open_at(&directory)?;
@@ -2771,6 +2817,7 @@ pub(in crate::dynamic_panes) enum RestoreUpdate {
         checking: std::collections::HashSet<SavedIdentity>,
         launcher: Vec<LauncherRecord>,
         bookmarks: Vec<BookmarkRecord>,
+        shortcuts: Vec<(String, String)>,
     },
     Project(Project),
     /// The saved project could not be restored: its identity, and the path it was
@@ -2809,6 +2856,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 .collect();
             let launcher = launcher_with_saved_projects(&saved);
             let bookmarks = saved.bookmarks.clone();
+            let shortcuts = saved.shortcuts.clone();
             if !publish(RestoreUpdate::Opened {
                 store,
                 geometry: saved.window,
@@ -2818,6 +2866,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 checking,
                 launcher,
                 bookmarks,
+                shortcuts,
             }) {
                 return;
             }
@@ -2871,6 +2920,8 @@ pub(in crate::dynamic_panes) enum PreferenceEdit {
     Window(Option<(i32, i32)>, Option<LayoutEdit>),
     Launcher(u64, LauncherRecord),
     Bookmark(u64, BookmarkEdit),
+    /// Replace the shortcut overrides.
+    Shortcuts(u64, Vec<(String, String)>),
 }
 
 pub(in crate::dynamic_panes) enum PreferenceResult {
@@ -2882,6 +2933,7 @@ pub(in crate::dynamic_panes) enum PreferenceResult {
     Window(io::Result<()>),
     Launcher(u64, io::Result<()>),
     Bookmark(u64, io::Result<()>),
+    Shortcuts(u64, io::Result<()>),
 }
 
 fn suppress_committed_shutdown_layout(
@@ -2953,6 +3005,9 @@ impl Writes {
                         }
                         PreferenceEdit::Bookmark(request, edit) => {
                             PreferenceResult::Bookmark(request, store.save_bookmark(edit))
+                        }
+                        PreferenceEdit::Shortcuts(request, overrides) => {
+                            PreferenceResult::Shortcuts(request, store.save_shortcuts(overrides))
                         }
                     };
                     if result.send(outcome).is_err() {
@@ -3030,6 +3085,9 @@ impl Writes {
                             }
                             PreferenceEdit::Bookmark(request, _) => {
                                 PreferenceResult::Bookmark(request, Err(result))
+                            }
+                            PreferenceEdit::Shortcuts(request, _) => {
+                                PreferenceResult::Shortcuts(request, Err(result))
                             }
                         });
                         break;

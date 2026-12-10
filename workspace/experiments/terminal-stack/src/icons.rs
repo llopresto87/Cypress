@@ -3,7 +3,7 @@
 //! Every icon is a handful of stroked paths on FLTK-friendly 24-unit grid, in the
 //! same style as the visual reference (stroke 1.6, round caps and joins, drawn at
 //! 20 px in the mockups). Thirty-one come from the reference's own geometry; the
-//! gear and the warning triangle are drawn here. No icon pack is used, so there is
+//! gear, the warning triangle and the two batteries are drawn here. No icon pack is used, so there is
 //! no third-party licence involved.
 //!
 //! FLTK's built-in SVG support rasterises them (no new dependency). An icon is
@@ -78,10 +78,14 @@ pub(crate) enum Icon {
     ChevronsRight,
     /// A bar resting on the bottom edge: minimize a terminal to the dock.
     Minimize,
+    /// A battery outline: battery saving, off.
+    Battery,
+    /// The battery with a lightning bolt inside: battery saving, on.
+    BatterySaving,
 }
 
 impl Icon {
-    pub(crate) const ALL: [Icon; 44] = [
+    pub(crate) const ALL: [Icon; 46] = [
         Icon::Home,
         Icon::Development,
         Icon::Specification,
@@ -126,6 +130,8 @@ impl Icon {
         Icon::ChevronsLeft,
         Icon::ChevronsRight,
         Icon::Minimize,
+        Icon::Battery,
+        Icon::BatterySaving,
     ];
 
     /// A short, stable name for tooltips, tests and accessible names.
@@ -175,11 +181,13 @@ impl Icon {
             Icon::ChevronsLeft => "Previous table",
             Icon::ChevronsRight => "Next table",
             Icon::Minimize => "Minimize",
+            Icon::Battery => "Battery saving off",
+            Icon::BatterySaving => "Battery saving on",
         }
     }
 
     /// Path data on the 24-unit grid. Thirty-one are the reference's geometry;
-    /// `Gear` and `Warning` are drawn here.
+    /// `Gear`, `Warning`, `Battery` and `BatterySaving` are drawn here.
     fn paths(self) -> &'static str {
         match self {
             Icon::Home => "M3 11l9-8 9 8 M6 9v11h12V9 M10 20v-6h4v6",
@@ -229,6 +237,9 @@ impl Icon {
             Icon::ChevronsLeft => "M12 5l-7 7 7 7 M19 5l-7 7 7 7",
             Icon::ChevronsRight => "M12 5l7 7-7 7 M5 5l7 7-7 7",
             Icon::Minimize => "M5 18h14",
+            // A body on its side with the terminal nub at the right.
+            Icon::Battery => "M3 7h15v10H3z M21 10v4",
+            Icon::BatterySaving => "M3 7h15v10H3z M21 10v4 M11.5 9l-3 3.5h4l-3 3.5",
             Icon::Warning => "M12 3l10 18H2z M12 10v5 M11.4 18a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0",
         }
     }
@@ -330,7 +341,7 @@ mod tests {
             assert!(seen.insert(icon), "{icon:?} listed twice");
             assert!(!icon.name().is_empty());
         }
-        assert_eq!(Icon::ALL.len(), 44);
+        assert_eq!(Icon::ALL.len(), 46);
     }
 
     #[test]

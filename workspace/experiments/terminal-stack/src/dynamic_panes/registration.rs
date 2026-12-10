@@ -10,6 +10,7 @@ mod launch;
 pub(super) mod plant_loader;
 mod preferences;
 mod reader_prefs;
+mod shortcut_prefs;
 mod registry;
 #[cfg(unix)]
 mod startup;

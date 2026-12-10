@@ -74,57 +74,23 @@ pub(super) enum WorkspaceCommand {
 }
 
 impl Command {
+    /// The command a key event runs: the live shortcut table's answer (its
+    /// defaults are the chords this function always matched). See
+    /// [`super::shortcuts`] for the registry, the rules and the precedence.
     pub(super) fn from_shortcut(
         key: Key,
         state: Shortcut,
         arrangement_enabled: bool,
         arranging: bool,
     ) -> Option<Self> {
-        let modifiers = Shortcut::Ctrl | Shortcut::Shift | Shortcut::Alt | Shortcut::Meta;
-        if state & modifiers != Shortcut::Ctrl | Shortcut::Shift {
-            return None;
-        }
-        // FLTK's to_char truncates X11 keysyms to one byte. A non-ASCII
-        // key like Page Down would otherwise alias the V split shortcut.
-        let letter = match key.bits() {
-            32..=126 => (key.bits() as u8 as char).to_ascii_lowercase(),
-            _ => '\0',
-        };
-        Some(match (key, letter) {
-            (_, 'n') => Self::New,
-            (_, 't') => Self::NewTerminal,
-            (_, 'p') => Self::Projects,
-            (_, 'b') => Self::Bookmarks,
-            (_, 's') => Self::Settings,
-            (_, 'm') => Self::PaneMenu,
-            (_, 'r') => Self::Rename,
-            (_, 'e') => Self::Sidebar,
-            (_, 'h') => Self::Split(Axis::Horizontal),
-            (_, 'v') => Self::Split(Axis::Vertical),
-            (_, 'z') => Self::Zoom,
-            (_, 'd') => Self::Minimize,
-            (_, 'w') => Self::Close,
-            (Key::Left, _) => Self::SelectDirection(Direction::Left),
-            (Key::Right, _) => Self::SelectDirection(Direction::Right),
-            (Key::Up, _) => Self::SelectDirection(Direction::Up),
-            (Key::Down, _) => Self::SelectDirection(Direction::Down),
-            (Key::PageUp, _) => Self::SelectOrder(Order::Earlier),
-            (Key::PageDown, _) => Self::SelectOrder(Order::Later),
-            (Key::F5, _) => Self::SelectAttention,
-            (Key::F6, _) if arrangement_enabled => Self::ToggleArrange,
-            // Workspaces. X11 reports the unshifted key; the US shifted
-            // symbols are accepted too for a backend that reports those.
-            (_, digit @ '1'..='9') => Self::Workspace(WorkspaceCommand::Show(digit as u8 - b'1')),
-            (_, symbol @ ('!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(')) => {
-                let index = "!@#$%^&*(".find(symbol).unwrap_or(0) as u8;
-                Self::Workspace(WorkspaceCommand::Show(index))
-            }
-            (_, '.' | '>') => Self::Workspace(WorkspaceCommand::Next),
-            (_, ',' | '<') => Self::Workspace(WorkspaceCommand::Previous),
-            (_, '[' | '{') if arrangement_enabled && arranging => Self::Move(Order::Earlier),
-            (_, ']' | '}') if arrangement_enabled && arranging => Self::Move(Order::Later),
-            _ => return None,
-        })
+        super::shortcuts::resolve(
+            key,
+            state,
+            super::shortcuts::Context {
+                arrangement_enabled,
+                arranging,
+            },
+        )
     }
 
     pub(super) fn available(self, focus: &Focus) -> bool {
@@ -137,6 +103,7 @@ impl Command {
             && !focus.confirming_dialog.get()
             && !focus.review_blocks_input.get()
             && !focus.pane_drag.engaged()
+            && !super::shortcuts::recording()
         {
             let epoch = focus.ownership.begin_navigation_action();
             send.send(Action::PaneCommand(self, epoch, from_terminal));
@@ -183,10 +150,6 @@ impl Arrange {
             panel.fixed(button, width);
         }
         palette.style_primary_button(&mut done);
-        previous.set_tooltip("Ctrl+Shift+Page Up");
-        earlier.set_tooltip("Ctrl+Shift+[");
-        later.set_tooltip("Ctrl+Shift+]");
-        done.set_tooltip("Escape or Ctrl+Shift+F6");
         Command::SelectOrder(Order::Earlier).bind(&mut previous, focus, send);
         Command::Move(Order::Earlier).bind(&mut earlier, focus, send);
         Command::Move(Order::Later).bind(&mut later, focus, send);
@@ -203,17 +166,40 @@ impl Arrange {
         }
         panel.end();
         panel.hide();
-        Self {
+        let mut arrange = Self {
             panel,
             position,
             previous,
             earlier,
             later,
             done,
+        };
+        arrange.refresh_tooltips();
+        arrange
+    }
+
+    /// The buttons' tooltips name the live chords, read again whenever the bar
+    /// is updated, so a rebinding shows at once.
+    fn refresh_tooltips(&mut self) {
+        let chord = |command: Command| super::shortcuts::display(command).unwrap_or_default();
+        let done = match super::shortcuts::display(Command::ToggleArrange) {
+            Some(chord) => format!("Escape or {chord}"),
+            None => "Escape".to_owned(),
+        };
+        for (button, tip) in [
+            (&mut self.previous, chord(Command::SelectOrder(Order::Earlier))),
+            (&mut self.earlier, chord(Command::Move(Order::Earlier))),
+            (&mut self.later, chord(Command::Move(Order::Later))),
+            (&mut self.done, done),
+        ] {
+            if button.tooltip().as_deref() != Some(tip.as_str()) {
+                button.set_tooltip(&tip);
+            }
         }
     }
 
     pub(super) fn update(&mut self, position: Option<usize>, count: usize) {
+        self.refresh_tooltips();
         let label = match position {
             Some(index) => format!("Console {} of {count}", index + 1),
             None => "No console selected".into(),

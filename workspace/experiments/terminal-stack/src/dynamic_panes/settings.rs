@@ -29,6 +29,10 @@ use crate::theme::{
 };
 use fltk::{enums::Color, input::Input, widget::Widget};
 
+mod about_page;
+mod shortcuts_page;
+use shortcuts_page::Page;
+
 pub(super) const PANEL_W: i32 = 580;
 pub(super) const PANEL_H: i32 = 800;
 const MARGIN: i32 = 12;
@@ -107,6 +111,8 @@ pub(super) enum Scope {
     Text,
     /// The scrollback control.
     Scrollback,
+    /// A shortcut row (a refused chord, a save failure).
+    Shortcuts,
 }
 
 /// A colour row: an interface slot or a terminal token.
@@ -249,6 +255,9 @@ pub(super) enum Event {
     ResumeSessions(bool),
     /// Power saving mode on (true) or off (false).
     PowerSaving(bool),
+    /// Change, reset or clear a keyboard shortcut (already checked against the
+    /// rules here; `run()` applies it, asks before a reset of all, and saves).
+    Shortcut(super::shortcuts::Edit),
 }
 
 /// Values `run()` owns and the panel only shows.
@@ -332,6 +341,14 @@ enum Item {
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
+    /// A heading on the Shortcuts page.
+    ShortcutGroup(super::shortcuts::Group),
+    /// A shortcut row: its index in the registry.
+    Shortcut(usize),
+    /// "Reset all shortcuts".
+    ShortcutResetAll,
+    /// A row of the About page.
+    About(about_page::Line),
 }
 
 /// Which colours a reset puts back to the presets.
@@ -368,6 +385,10 @@ impl Item {
             }
             Item::PowerSaving => CONTROL_H + POWER_NOTE_H,
             Item::Gap => GAP_H,
+            Item::ShortcutGroup(_) => shortcuts_page::GROUP_H,
+            Item::Shortcut(_) => shortcuts_page::SHORTCUT_H,
+            Item::ShortcutResetAll => RESET_H,
+            Item::About(line) => about_page::height(line),
         }
     }
 }
@@ -407,6 +428,17 @@ enum Hit {
     ResumeSessions(bool),
     /// The On (true) or Off (false) segment of the power saving toggle.
     PowerSaving(bool),
+    /// A page tab in the header.
+    Page(Page),
+    /// A shortcut row: start recording its new chord.
+    ShortcutRow(usize),
+    ShortcutReset(usize),
+    ShortcutClear(usize),
+    ShortcutResetAll,
+    /// The About page's repository row: open it in the browser.
+    AboutRepository,
+    /// The About page's Copy button.
+    AboutCopy,
 }
 
 /// Something the keyboard can land on, in reading order. Every control the
@@ -428,11 +460,21 @@ enum Stop {
     HideInspector,
     ResumeSessions,
     PowerSaving,
+    /// A page tab in the header.
+    Page(Page),
+    /// A shortcut row (Enter records), its Reset and its Clear.
+    Shortcut(usize),
+    ShortcutReset(usize),
+    ShortcutClear(usize),
+    ShortcutResetAll,
+    /// The repository link row and the Copy button on the About page.
+    AboutRepository,
+    AboutCopy,
 }
 
 /// The stops for the rows shown now, in row order.
 fn stops(state: &State) -> Vec<Stop> {
-    let mut out = Vec::new();
+    let mut out: Vec<Stop> = Page::ALL.into_iter().map(Stop::Page).collect();
     for row in state.rows() {
         match row.item {
             Item::ThemeRow(theme) => out.push(Stop::Theme(theme)),
@@ -450,7 +492,9 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::HideInspector => out.push(Stop::HideInspector),
             Item::ResumeSessions => out.push(Stop::ResumeSessions),
             Item::PowerSaving => out.push(Stop::PowerSaving),
-            Item::Section(_) | Item::Message(_) | Item::Gap => {}
+            Item::Shortcut(_) | Item::ShortcutResetAll => shortcuts_page::push_stops(row.item, &mut out),
+            Item::About(_) => about_page::push_stops(row.item, &mut out),
+            Item::Section(_) | Item::Message(_) | Item::Gap | Item::ShortcutGroup(_) => {}
         }
     }
     out
@@ -499,6 +543,8 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
         (Item::Scrollback, Stop::Scrollback) => Some(dropdown_geometry(rect)),
+        (Item::Shortcut(_) | Item::ShortcutResetAll, _) => shortcuts_page::stop_rect(item, rect, stop),
+        (Item::About(_), _) => about_page::stop_rect(item, rect, stop),
         _ => None,
     }
 }
@@ -514,6 +560,11 @@ struct State {
     /// The stop the keyboard is on. `None` until a key moves it, and again after
     /// a click, so the ring only shows while the keyboard is in use.
     focus: Option<Stop>,
+    page: Page,
+    /// The shortcut whose new chord the recorder is listening for.
+    recording: Option<&'static str>,
+    /// The shortcut a Shortcuts-page note is about.
+    note_under: Option<&'static str>,
 }
 
 impl State {
@@ -527,10 +578,20 @@ impl State {
             editing: None,
             message: None,
             focus: None,
+            page: Page::General,
+            recording: None,
+            note_under: None,
         }
     }
 
     fn rows(&self) -> Vec<Row> {
+        if self.page == Page::About {
+            return about_page::rows();
+        }
+        if self.page == Page::Shortcuts {
+            let note = self.message.as_ref().is_some_and(|m| m.scope == Scope::Shortcuts);
+            return shortcuts_page::rows(self.note_under, note);
+        }
         rows(
             self.advanced,
             self.message.as_ref().map(|message| message.scope),
@@ -786,6 +847,9 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
     if close_rect(w).contains(x, y) {
         return Some(Hit::Close);
     }
+    if let Some(tab) = shortcuts_page::tab_hit(w, x, y) {
+        return Some(tab);
+    }
     if y < HEADER_H || y >= h {
         return None;
     }
@@ -856,6 +920,8 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     None
                 }
             }
+            Item::Shortcut(_) | Item::ShortcutResetAll => shortcuts_page::hit(row.item, rect, x, y),
+            Item::About(_) => about_page::hit(row.item, rect, x, y),
             _ => None,
         };
     }
@@ -1150,8 +1216,9 @@ fn paint_all(ox: i32, oy: i32, w: i32, h: i32, state: &State) {
         t.text_strong,
         Align::Left | Align::Inside,
     );
+    shortcuts_page::paint_tabs(w, ox, oy, state);
     text(
-        "Interface theme and terminal palette are separate settings.",
+        state.page.subtitle(),
         R {
             x: PAD + 2,
             y: 44,
@@ -1416,6 +1483,10 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             Hit::ResumeSessions,
         ),
         Item::PowerSaving => paint_power_saving(rect, ox, oy, state),
+        Item::ShortcutGroup(_) | Item::Shortcut(_) | Item::ShortcutResetAll => {
+            shortcuts_page::paint_row(item, rect, ox, oy, state)
+        }
+        Item::About(line) => about_page::paint_row(line, rect, ox, oy, state),
         Item::Gap => {}
     }
 }
@@ -2244,6 +2315,21 @@ impl Shared {
                 }
             }
             Hit::PowerSaving(value) => self.choose_power_saving(value),
+            Hit::Page(page) => self.show_page(canvas, page),
+            Hit::ShortcutRow(index) => self.start_recording(index),
+            Hit::ShortcutReset(index) => {
+                self.edit_row(index, super::shortcuts::Edit::Reset(super::shortcuts::SPECS[index].id))
+            }
+            Hit::ShortcutClear(index) => {
+                self.edit_row(index, super::shortcuts::Edit::Clear(super::shortcuts::SPECS[index].id))
+            }
+            Hit::AboutRepository => about_page::open_repository(),
+            Hit::AboutCopy => about_page::copy_report(),
+            Hit::ShortcutResetAll => {
+                self.stop_recording();
+                self.state.borrow_mut().note_under = None;
+                self.emit(Event::Shortcut(super::shortcuts::Edit::ResetAll));
+            }
             Hit::TextSmaller => self.emit(Event::TextStep(-1)),
             Hit::TextLarger => self.emit(Event::TextStep(1)),
             Hit::Scrollback => {
@@ -2364,6 +2450,10 @@ impl Shared {
             }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
+            other => match shortcuts_page::stop_hit(other).or_else(|| about_page::stop_hit(other)) {
+                Some(hit) => hit,
+                None => return,
+            },
         };
         self.activate(hit, canvas, anchor);
         // A reset or a toggle can remove the stop it was on.
@@ -2407,7 +2497,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
             c"Whether Start console on a restored pane takes up the Claude Code, OpenCode, Codex or Prime Agent session that ran in it",
         ),
         Hit::PowerSaving(_) => Some(c"Lower the redraw rate under heavy output to use less CPU"),
-        _ => None,
+        _ => shortcuts_page::tooltip(hit).or_else(|| about_page::tooltip(hit)),
     }
 }
 
@@ -2456,6 +2546,10 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
             true
         }
         fltk::enums::Event::Push => {
+            // A press anywhere ends a recording; the press then acts as usual.
+            if shared.state.borrow().recording.is_some() {
+                shared.stop_recording();
+            }
             // A press on the panel while a hex field is being edited commits it.
             let editing = shared.state.borrow().editing.is_some();
             if editing {
@@ -2508,12 +2602,34 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         }
         // The canvas holds the keyboard while the panel is open, so no key
         // can reach a terminal underneath.
-        fltk::enums::Event::Focus | fltk::enums::Event::Unfocus => true,
+        fltk::enums::Event::Focus => true,
+        fltk::enums::Event::Unfocus => {
+            if shared.state.borrow().recording.is_some() {
+                shared.stop_recording();
+                widget.redraw();
+            }
+            true
+        }
+        // The recorder takes every key while it listens, Escape included.
+        fltk::enums::Event::KeyDown if shared.state.borrow().recording.is_some() => {
+            shared.record_key(app::event_key(), app::event_state());
+            widget.redraw();
+            true
+        }
         fltk::enums::Event::KeyDown => {
             let state_keys = app::event_state();
             let ctrl_shift = state_keys.contains(Shortcut::Ctrl | Shortcut::Shift);
             let shift = state_keys.contains(Shortcut::Shift);
-            match key_action(app::event_key(), ctrl_shift, shift, viewport_height(widget.h())) {
+            // The live Settings shortcut closes the panel it opens.
+            let opener = super::shortcuts::live()
+                .resolve(app::event_key(), state_keys, super::shortcuts::Context::default())
+                == Some(super::pane_controls::Command::Settings);
+            let action = if opener {
+                KeyAction::Dismiss
+            } else {
+                key_action(app::event_key(), ctrl_shift, shift, viewport_height(widget.h()))
+            };
+            match action {
                 KeyAction::Dismiss => shared.emit(Event::Dismiss),
                 KeyAction::Scroll(delta) => scroll_by(widget, shared, delta),
                 KeyAction::Move(delta) => shared.move_focus(widget, delta),
@@ -2738,7 +2854,9 @@ impl Settings {
             state.editing = None;
             state.message = None;
             state.focus = None;
+            state.note_under = None;
         }
+        self.shared.stop_recording();
         self.editor.hide();
         self.window.set(window);
         let (area, panel) = Self::bounds(window, top);
@@ -2793,8 +2911,44 @@ impl Settings {
             state.editing = None;
             state.message = None;
         }
+        self.shared.stop_recording();
         self.editor.hide();
         self.overlay.hide();
+    }
+
+    /// The shortcut table changed (or an edit was refused, or could not be
+    /// saved): show `note` under the row it is about, or clear the old one, and
+    /// repaint. The keyboard stays with the panel.
+    pub(super) fn shortcuts_changed(&mut self, note: Option<String>) {
+        {
+            let mut state = self.shared.state.borrow_mut();
+            match note {
+                Some(text) => {
+                    state.message = Some(Message { scope: Scope::Shortcuts, applied: false, text })
+                }
+                None => {
+                    if state.message.as_ref().is_some_and(|m| m.scope == Scope::Shortcuts) {
+                        state.message = None;
+                    }
+                }
+            }
+            let list = stops(&state);
+            if state.focus.is_some_and(|stop| !list.contains(&stop)) {
+                // A Reset that vanished with its override: back to its row.
+                state.focus = match state.focus {
+                    Some(Stop::ShortcutReset(index) | Stop::ShortcutClear(index)) => {
+                        Some(Stop::Shortcut(index))
+                    }
+                    _ => list.first().copied(),
+                };
+            }
+            let content = content_height(&state.rows());
+            state.scroll = clamp_scroll(state.scroll, content, viewport_height(self.canvas.h()));
+        }
+        if self.is_open() {
+            let _ = self.canvas.take_focus();
+        }
+        self.canvas.redraw();
     }
 
     #[cfg(test)]

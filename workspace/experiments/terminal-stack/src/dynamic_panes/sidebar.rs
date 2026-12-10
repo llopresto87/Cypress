@@ -887,7 +887,10 @@ fn tooltip_for(hit: Hit, state: &State) -> &'static CStr {
         Hit::Toggle => c"Collapse the plant navigation (Ctrl+Shift+F9)",
         Hit::Destination(destination) => destination.tooltip(),
         Hit::Search => c"Search in active plant",
-        Hit::Settings => c"Settings: theme, palette, text size, scrollback (Ctrl+Shift+S)",
+        Hit::Settings => super::shortcuts::intern_c(super::shortcuts::with_chord(
+            "Settings: theme, palette, text size, scrollback, shortcuts",
+            super::pane_controls::Command::Settings,
+        )),
         Hit::Grip => EDGE_TIP,
     }
 }

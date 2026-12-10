@@ -141,6 +141,13 @@ pub fn encode(key: Key, modifiers: Modifiers, text: &str, mode: TermMode) -> Opt
     }
 
     let mut bytes = match key {
+        // Shift+Enter is "newline without submitting" for line editors that
+        // can tell it from Enter (Claude Code, many REPLs). Without an extended
+        // keyboard protocol the portable spelling is Escape + CR, the same bytes
+        // as Alt+Enter; a plain shell reads it as a harmless Meta-Return.
+        Key::Enter if modifiers.shift && !modifiers.alt && !modifiers.control => {
+            vec![27, b'\r']
+        }
         Key::Enter if !modifiers.control => vec![b'\r'],
         Key::Backspace => vec![if modifiers.control { 8 } else { 127 }],
         Key::Tab => vec![b'\t'],
@@ -190,6 +197,19 @@ fn option_composed(key: Key, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_enter_is_escape_return_so_line_editors_can_insert_a_newline() {
+        let shift = Modifiers { shift: true, ..Modifiers::default() };
+        assert_eq!(
+            encode(Key::Enter, shift, "", TermMode::empty()).as_deref(),
+            Some(b"\x1b\r".as_slice())
+        );
+        assert_eq!(
+            encode(Key::Enter, Modifiers::default(), "", TermMode::empty()).as_deref(),
+            Some(b"\r".as_slice())
+        );
+    }
 
     #[test]
     fn keypad_reports_application_codes_without_reclassifying_normal_keys() {
