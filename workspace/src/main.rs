@@ -5376,7 +5376,7 @@ mod live_plant_tests {
     use std::{fs, io::Read, path::Path};
 
     #[test]
-    #[ignore = "requires explicitly supplied read-only first-plant plant path"]
+    #[ignore = "requires explicitly supplied read-only plant path"]
     fn quick_default_plan_opens_in_authored_tables_reader() {
         let root = std::env::var_os("CYPRESS_READONLY_PLANT_QUICK")
             .expect("plant path must be explicitly supplied");
