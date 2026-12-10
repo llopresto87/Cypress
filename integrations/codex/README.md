@@ -100,7 +100,7 @@ Creates (copies by default; `--symlink` opts into live seed links):
   the user needs to add for skill registration (the installer
   does not modify global user config without consent).
 
-Both of those land after the current session began. Whether a running Codex
+The agent and skill files land after the current session began. Whether a running Codex
 session picks either up is not recorded in the
 [host capability matrix](../../documentation/host-capability-matrix.md#specialist-discoveryregistration),
 so check before relying on them.

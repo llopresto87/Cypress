@@ -3,7 +3,7 @@
 **Project-agnostic, durable, optional procedures**, the procedure mirror of
 `agent-corpus/` (roles) and `tool-corpus/` (artifacts), and of the reference
 corpora `library-corpus/` and `legal-corpus/`. A procedure here is withdrawn by `grow` and
-`toolcraft` when a project needs it, and every page carries node frontmatter
+`toolcraft` when a project needs it. Every page carries node frontmatter
 (below), so any of them can also be placed with
 `install.sh <host> --expertise <id>`. New pages enter through the **harvest**
 protocol (`protocols/harvest.md`).

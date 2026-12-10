@@ -8,7 +8,7 @@ through the **harvest** protocol (`protocols/harvest.md`).
 
 ## Purpose
 
-Verifying a legal citation is expensive, and most of that cost is paid
+Verifying a legal citation is expensive, and most of that cost goes to
 rediscovering the same **primary text** every time: finding the official
 publisher, getting past whatever blocks a non-browser client, reading the
 provision, and correctly dating the edition you actually read. That text is
@@ -42,8 +42,8 @@ the law says the same thing to every project subject to it.
 
 ## What stays OUT (application, project-bound)
 
-This is the agnosticism boundary, and it is the sharp one — because legal
-analysis *feels* portable and is not:
+This is the agnosticism boundary, and the sharp one: legal analysis *feels*
+portable and is not.
 
 - **Any application of the law to a system.** "How this project's architecture
   does or does not trigger this provision" is not a fact about the provision.
@@ -114,14 +114,14 @@ Entry shape is fixed by `_schema.md`; `index.md` is the router.
 ## The natural consumer
 
 `agents/14-legal.md`, the base-roster legal agent, is the specialist that
-reads a corpus like this one. Its whole discipline depends on exactly
-this kind of rigorously-graded external corpus existing to read from: it reasons
+reads a corpus like this one. Its discipline depends on a rigorously
+graded external corpus to read from: it reasons
 about externally-authored rules using the corpus as its **only** knowledge
 source, a corpus gap produces an explicit refusal rather than a reconstructed
 citation, and each of its findings keeps the verified fact, the cited rule, its
 own labelled assessment, and the human-authority boundary distinct. That
-refusal-on-gap behaviour is only safe when the corpus is honest about what it
-did and did not actually read — which is what `_schema.md` enforces.
+refusal-on-gap behaviour is safe only when the corpus is honest about what it
+did and did not actually read, which `_schema.md` enforces.
 
 ## The withdraw contract (consumed by `grow` / `graft`)
 

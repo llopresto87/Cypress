@@ -8,7 +8,7 @@ when `ingest-library` runs inside the seed. New pages enter through the
 
 ## Purpose
 
-Ingesting a dependency is expensive, and most of that cost is paid rediscovering
+Ingesting a dependency is expensive, and most of that cost goes to rediscovering
 the same **surface** every time: what the library is for, its core API, how it
 is idiomatically used. That surface barely moves between versions. This corpus holds
 it, so the next project starts from a page it can work from and then ingests
@@ -25,7 +25,7 @@ it against its own pin instead of rediscovering it.
 
 A page lands here only when a new plant could adopt it **instead of running a
 research-scout on that library's surface**. A page that only orients the reader
-and leaves the scout to run anyway is a thin slice, and it waits until it is
+and leaves the scout to run anyway is a thin slice; it waits until it is
 complete. A withdraw-ready page covers, under the library's own name:
 
 - its purpose and upstream home (the docs and the source repository);

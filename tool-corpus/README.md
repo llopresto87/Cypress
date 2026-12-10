@@ -11,11 +11,11 @@ catalog exactly as `library-corpus/` mirrors its library wiki and
 ## Purpose
 
 A plant builds durable tools during its life (kernel §3.8, `toolcraft`). Most of
-the value worth keeping is the **capability and the approach** (what the tool
+the value worth keeping lies in the **capability and the approach** (what the tool
 does, its interface shape, the algorithm behind it); the one project's wiring is
 the plant's. When that capability is genuinely stack-neutral, this corpus
 holds it, so the next plant starts from a working tool (or a clear blueprint) instead
-of reinventing the wheel.
+of rebuilding it.
 
 The next plant's `toolcraft` and `grow` **check this corpus first**: if a
 matching tool exists, it seeds the project's `docs/graph/tools/<name>.md` from

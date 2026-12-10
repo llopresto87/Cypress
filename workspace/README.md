@@ -78,7 +78,7 @@ On Linux the window draws on the CPU through Cairo and Pango, with no GPU path, 
 
 Dragging a file from your file manager onto a running terminal pane types its path at the prompt, quoted for the pane's shell and never run. It is how a screenshot goes to an agent: drop it, then press Enter yourself. A stopped pane, the sidebar and any open panel refuse the drop.
 
-Every screenshot here shows the Dark theme; the same layout exists in a [Light](../docs/assets/workspace/light.webp) and a [High contrast](../docs/assets/workspace/high-contrast.webp) theme; open the links for screenshots. [The guide](experiments/terminal-stack/README.md) covers the full interface, every shortcut and every setting.
+Every screenshot here shows the Dark theme. The same layout exists in a [Light](../docs/assets/workspace/light.webp) and a [High contrast](../docs/assets/workspace/high-contrast.webp) theme, and the links open screenshots. [The guide](experiments/terminal-stack/README.md) covers the full interface, every shortcut and every setting.
 
 ## Two workflows
 
