@@ -10123,13 +10123,31 @@ pub(crate) fn run(
                     {
                         // Review gates new input. A paste already in the FIFO can
                         // finish before review if its terminal still owns focus.
+                        let is_drop = dropped_text.is_some();
                         let owns_paste = || {
-                            focus.observe_window()
-                                && !session.borrow().keyboard_input_paused(keyboard_epoch)
-                                && focus.accepts_pointer_replay(id)
-                                && pane.frame.visible_r()
-                                && pane.frame.active_r()
-                                && pane.frame.has_focus()
+                            if is_drop {
+                                // A drop is the user's own gesture onto this pane. It
+                                // arrives while another application (the file manager)
+                                // is active, so the window is not the key window and
+                                // the pane does not hold the keyboard: neither is
+                                // asked for here, or the text is dropped silently.
+                                focus.launch.get().is_none()
+                                    && !focus.confirming_dialog.get()
+                                    && !focus.reader_blocks_input.get()
+                                    && !focus.review_blocks_input.get()
+                                    && !focus.ownership.blocks_input()
+                                    && focus.selected.get() == Some(id)
+                                    && !session.borrow().keyboard_input_paused(keyboard_epoch)
+                                    && pane.frame.visible_r()
+                                    && pane.frame.active_r()
+                            } else {
+                                focus.observe_window()
+                                    && !session.borrow().keyboard_input_paused(keyboard_epoch)
+                                    && focus.accepts_pointer_replay(id)
+                                    && pane.frame.visible_r()
+                                    && pane.frame.active_r()
+                                    && pane.frame.has_focus()
+                            }
                         };
                         let dropped = dropped_text.take();
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {

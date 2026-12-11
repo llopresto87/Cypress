@@ -3,6 +3,7 @@ pub(super) mod ax;
 pub(super) mod binding;
 mod doc_header;
 mod find;
+mod open_external;
 pub(super) mod grip;
 pub(crate) mod outline;
 mod tabs;
@@ -132,6 +133,8 @@ pub(super) enum Event {
     Expand,
     /// Copy the open document's plant-relative path.
     CopyPath,
+    /// Open the document's file with the system's default program.
+    OpenExternal,
     /// A missing reference's Refresh: the dispatcher forwards it to the
     /// inspector's own Refresh.
     RefreshProject,
@@ -546,6 +549,7 @@ impl Reader {
             doc_header.links.borrow_mut().activate = Box::new(move |hit| {
                 send_header(match hit {
                     doc_header::Hit::Copy => Event::CopyPath,
+                    doc_header::Hit::OpenExternal => Event::OpenExternal,
                     doc_header::Hit::Collapse => Event::Collapse,
                     doc_header::Hit::CloseDocument => Event::Close,
                     doc_header::Hit::Refresh => Event::RefreshProject,
@@ -2874,6 +2878,23 @@ impl Reader {
         }
     }
 
+    /// Hand the open document's file to the system's default program.
+    fn open_externally(&self) -> Result<(), String> {
+        #[cfg(feature = "plant-link-check")]
+        if let (Backend::ReadOnly(demo), Some(ticket)) = (&self.backend, self.open_ticket()) {
+            let relative = self
+                .doc_header
+                .state
+                .borrow()
+                .path
+                .clone()
+                .ok_or_else(|| "This document has no file to open".to_owned())?;
+            let root = demo.plant(ticket.context.project.reader_index()).root_path();
+            return open_external::open(&open_external::resolve(root, &relative)?);
+        }
+        Err("This document has no file to open".to_owned())
+    }
+
     fn open_ticket(&self) -> Option<Ticket> {
         match self.state.page {
             Page::Loading(ticket) | Page::Ready { ticket, .. } => Some(ticket),
@@ -3246,6 +3267,12 @@ impl Reader {
                 }
                 return FocusChange::Keep;
             }
+            Event::OpenExternal => {
+                if let Err(message) = self.open_externally() {
+                    self.status.set_label(&message);
+                }
+                return FocusChange::Keep;
+            }
             Event::Open(_) => {
                 self.origin = binding::Origin::Terminal;
                 self.reveal();
@@ -3380,6 +3407,7 @@ impl Reader {
             Event::Collapse
             | Event::Expand
             | Event::CopyPath
+            | Event::OpenExternal
             | Event::RefreshProject
             | Event::BrowseRecords => {}
             // Resolved at the top of `handle_document`.
