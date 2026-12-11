@@ -67,6 +67,19 @@ impl Reject {
 /// The text to insert for a drop payload. File URIs win: when any line is a
 /// `file:` URI only those become paths; otherwise the payload is plain text.
 pub fn prepare(payload: &str, shell: Shell, windows: bool) -> Result<String, Reject> {
+    prepare_with(payload, shell, windows, cfg!(target_os = "macos"))
+}
+
+/// Cocoa hands dropped files over as plain absolute paths, one per line, not as
+/// `file:` URIs (FLTK's `performDragOperation` writes `fileSystemRepresentation`
+/// of each URL). With `native_paths`, a payload whose every line is an absolute
+/// path is read that way, so the paths are quoted and joined like URIs are.
+pub fn prepare_with(
+    payload: &str,
+    shell: Shell,
+    windows: bool,
+    native_paths: bool,
+) -> Result<String, Reject> {
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Reject::TooLarge);
     }
@@ -79,6 +92,18 @@ pub fn prepare(payload: &str, shell: Shell, windows: bool) -> Result<String, Rej
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
     let uris: Vec<&str> = lines.iter().copied().filter(|line| is_file_uri(line)).collect();
+    if uris.is_empty() && native_paths {
+        let paths: Vec<&str> = payload.split(['\r', '\n']).filter(|line| !line.is_empty()).collect();
+        if !paths.is_empty() && paths.iter().all(|line| line.starts_with('/')) {
+            if paths.len() > MAX_PATHS {
+                return Err(Reject::TooManyPaths);
+            }
+            if paths.iter().any(|path| path.chars().any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')) {
+                return Err(Reject::Unsafe);
+            }
+            return Ok(paths.iter().map(|path| quote(path, shell)).collect::<Vec<_>>().join(" "));
+        }
+    }
     if uris.is_empty() {
         let text = payload.trim_end_matches(['\r', '\n']);
         return if text.is_empty() {
@@ -255,6 +280,21 @@ mod tests {
 
     fn unix(payload: &str) -> Result<String, Reject> {
         prepare(payload, Shell::Posix, false)
+    }
+
+    #[test]
+    fn cocoa_plain_paths_are_quoted_and_joined_like_uris() {
+        let mac = |payload| prepare_with(payload, Shell::Posix, false, true);
+        assert_eq!(
+            mac("/Users/me/My Shot.png\n/Users/me/b.png").unwrap(),
+            "'/Users/me/My Shot.png' /Users/me/b.png"
+        );
+        // Text that is not all absolute paths stays text; off macOS, always text.
+        assert_eq!(mac("echo /tmp").unwrap(), "echo /tmp");
+        assert_eq!(
+            prepare_with("/a b", Shell::Posix, false, false).unwrap(),
+            "/a b"
+        );
     }
 
     #[test]

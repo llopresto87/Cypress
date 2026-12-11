@@ -145,6 +145,34 @@ fn guides(rect: Rect) -> [Rect; 4] {
     ]
 }
 
+/// An RGB capture `have` pixels across, brought to `want` points across by
+/// taking the nearest pixel, when it holds a whole number of pixels per point.
+/// Anything else (a capture already in points, or one that does not match its
+/// size) is returned as it is, and `crop` refuses what does not fit.
+fn capture_in_points(pixels: Vec<u8>, have: (i32, i32), want: (i32, i32)) -> (Vec<u8>, (i32, i32)) {
+    let (hw, hh) = have;
+    let (ww, wh) = want;
+    if (hw, hh) == (ww, wh)
+        || ww <= 0
+        || wh <= 0
+        || hw % ww != 0
+        || hh % wh != 0
+        || hw / ww != hh / wh
+        || pixels.len() != (hw * hh * 3) as usize
+    {
+        return (pixels, have);
+    }
+    let factor = hw / ww;
+    let mut out = Vec::with_capacity((ww * wh * 3) as usize);
+    for y in 0..wh {
+        for x in 0..ww {
+            let at = (((y * factor) * hw + x * factor) * 3) as usize;
+            out.extend_from_slice(&pixels[at..at + 3]);
+        }
+    }
+    (out, want)
+}
+
 /// The `rect` part of an RGB image `size` big, or `None` when it does not fit.
 fn crop(pixels: &[u8], (width, height): (i32, i32), rect: Rect) -> Option<Vec<u8>> {
     let inside = rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0;
@@ -359,7 +387,14 @@ impl PaneDrag {
             self.cancel();
             return false;
         };
-        let Some(mut base) = crop(&image.to_rgb_data(), (image.w(), image.h()), work) else {
+        // On a Retina display the capture holds two pixels per point in each
+        // direction (`data_w` against `w`); the scene works in points.
+        let (pixels, size) = capture_in_points(
+            image.to_rgb_data(),
+            (image.data_w(), image.data_h()),
+            (image.w(), image.h()),
+        );
+        let Some(mut base) = crop(&pixels, size, work) else {
             self.cancel();
             return false;
         };
@@ -622,6 +657,19 @@ mod tests {
         assert!(!drag.engaged());
         assert_eq!(drag.motion((80, 0)), Motion::Ignored);
         assert_eq!(drag.release(), Release::Click);
+    }
+
+    #[test]
+    fn a_retina_capture_is_brought_back_to_points() {
+        // 2 x 2 points held as 4 x 4 pixels: the pixel at (2x, 2y) of each point.
+        let pixels: Vec<u8> = (0..4 * 4).flat_map(|n| [n as u8, 0, 0]).collect();
+        let (out, size) = capture_in_points(pixels.clone(), (4, 4), (2, 2));
+        assert_eq!(size, (2, 2));
+        assert_eq!(out, vec![0, 0, 0, 2, 0, 0, 8, 0, 0, 10, 0, 0]);
+        // Already in points, or a size that does not match: untouched.
+        assert_eq!(capture_in_points(pixels.clone(), (4, 4), (4, 4)).1, (4, 4));
+        assert_eq!(capture_in_points(pixels.clone(), (4, 4), (3, 3)).1, (4, 4));
+        assert_eq!(capture_in_points(pixels[..10].to_vec(), (4, 4), (2, 2)).1, (4, 4));
     }
 
     #[test]

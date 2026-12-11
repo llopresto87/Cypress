@@ -254,8 +254,22 @@ fn switcher_chips(switcher: &Switcher, measure: &Measure) -> Vec<(Item, i32)> {
     chips
 }
 
+/// The space left around the × that closes the shown workspace: wide, so that a
+/// click on the workspace's own chip or its neighbour does not land on it.
+const CLOSE_GAP: i32 = 18;
+
+/// The space between two neighbouring chips; the × is kept well apart.
+fn chip_gap(before: Item, after: Item) -> i32 {
+    if before == Item::CloseSpace || after == Item::CloseSpace {
+        CLOSE_GAP
+    } else {
+        CHIP_GAP
+    }
+}
+
 fn chips_width(chips: &[(Item, i32)]) -> i32 {
-    chips.iter().map(|(_, w)| *w).sum::<i32>() + CHIP_GAP * (chips.len() as i32 - 1).max(0)
+    chips.iter().map(|(_, w)| *w).sum::<i32>()
+        + chips.windows(2).map(|pair| chip_gap(pair[0].0, pair[1].0)).sum::<i32>()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -461,11 +475,16 @@ pub(super) fn layout_with(
         let chip_y = (height - CHIP) / 2;
         if start + chips_width(&chips) <= limit {
             let mut x = start;
+            let mut last = None;
             for (item, w) in chips {
+                if let Some(before) = last {
+                    x += chip_gap(before, item);
+                }
                 out.items.push((item, Rect { x, y: chip_y, w, h: CHIP }));
-                x += w + CHIP_GAP;
+                x += w;
+                last = Some(item);
             }
-            left_end = x - CHIP_GAP;
+            left_end = x;
         } else if start + CHIP_FOLDED <= limit {
             out.items.push((
                 Item::SpaceMenu,

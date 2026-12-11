@@ -83,6 +83,9 @@ pub(super) enum Hit {
     Refresh,
     /// Missing reference only: browse the plant's records.
     Browse,
+    /// Open the document's file with the system's default program (found
+    /// reference only; it takes the slot Browse has for a missing one).
+    OpenExternal,
 }
 
 impl Hit {
@@ -93,6 +96,7 @@ impl Hit {
             Hit::CloseDocument => c"Close this document",
             Hit::Refresh => c"Refresh the project records and look again",
             Hit::Browse => c"Browse this plant's records",
+            Hit::OpenExternal => c"Open this file with the default program",
         }
     }
 }
@@ -277,7 +281,7 @@ impl Layout {
     fn rect(&self, hit: Hit) -> Option<Rect> {
         match hit {
             Hit::Copy | Hit::Refresh => Some(self.copy),
-            Hit::Browse => Some(self.browse),
+            Hit::Browse | Hit::OpenExternal => Some(self.browse),
             Hit::Collapse => Some(self.collapse),
             Hit::CloseDocument => self.chip_close,
         }
@@ -351,7 +355,7 @@ fn handle_event(
         // document found there is no Browse button.
         match hit {
             Some(Hit::Copy) if state.missing => Some(Hit::Refresh),
-            Some(Hit::Browse) if !state.missing => None,
+            Some(Hit::Browse) if !state.missing => (state.chip.is_some() && state.path.is_some()).then_some(Hit::OpenExternal),
             other => other,
         }
     };
@@ -441,7 +445,7 @@ fn paint(widget: &Widget, state: &State) {
         cx += advance + 1;
     }
     for (hit, rect, icon) in [
-        (Hit::Browse, lay.browse, Icon::Folder),
+        (if state.missing { Hit::Browse } else { Hit::OpenExternal }, lay.browse, if state.missing { Icon::Folder } else { Icon::External }),
         (if state.missing { Hit::Refresh } else { Hit::Copy }, lay.copy, if state.missing { Icon::Refresh } else { Icon::Copy }),
         (Hit::Collapse, lay.collapse, Icon::InspectorToggle),
     ] {
@@ -450,7 +454,8 @@ fn paint(widget: &Widget, state: &State) {
         if hit == Hit::Copy && state.chip.is_none() {
             continue;
         }
-        if hit == Hit::Browse && !state.missing {
+        // Nothing to open until a document with a file is shown.
+        if hit == Hit::OpenExternal && (state.chip.is_none() || state.path.is_none()) {
             continue;
         }
         let hovered = state.hover == Some(hit);
