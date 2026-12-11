@@ -10123,8 +10123,11 @@ pub(crate) fn run(
                             }
                         }) {
                             let mut terminal = session.borrow_mut();
-                            let breaks =
-                                multiline_paste::confirmation_breaks(registered_mode, &snapshot);
+                            let breaks = multiline_paste::confirmation_breaks(
+                                registered_mode,
+                                terminal.bracketed_paste(),
+                                &snapshot,
+                            );
                             match (snapshot, breaks) {
                                 (Ok(Some(text)), 1..) => {
                                     paste_confirmation_serial =
