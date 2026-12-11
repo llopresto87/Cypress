@@ -672,8 +672,14 @@ case_prime_hook_scripts_placed() {
     cmp -s "$ROOT/integrations/claude-code/$h" "$hooks/$h" \
       || arm_fail "(a) .prime/agent/hooks/$h is missing or differs from integrations/claude-code/$h"
   done
-  bash -c 'source <(sed -n "/^adapter_dirs() {/,/^}/p" "$1"); adapter_dirs prime-agent' _ "$ROOT/install.sh" \
+  # The function text goes through a file and awk, not `source <(sed ...)`: bash 3.2
+  # (macOS) cannot source a process substitution, and its parser mangles the braces
+  # of a sed script inside `eval "$(...)"`.
+  fn_file="$(mktemp)"
+  awk '/^adapter_dirs\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$ROOT/install.sh" > "$fn_file"
+  bash -c '. "$1"; adapter_dirs prime-agent' _ "$fn_file" \
     | grep -qx '.prime/agent/hooks' || arm_fail "(b) adapter_dirs prime-agent does not name .prime/agent/hooks"
+  rm -f "$fn_file"
   [[ ! -e "$T/.claude" ]] || arm_fail "(d) a prime-agent run alone created .claude/"
   if [[ -f "$hooks/route-hook.py" && ! -L "$hooks/route-hook.py" ]]; then
     printf '# an older copy of the core\n' > "$hooks/route-hook.py"
