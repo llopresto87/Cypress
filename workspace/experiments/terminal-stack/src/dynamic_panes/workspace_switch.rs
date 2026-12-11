@@ -37,10 +37,27 @@ pub(super) struct NameEditor {
     /// The workspace being renamed and where the editor was put, so a switch
     /// or a bar that moved under it ends the edit.
     active: Rc<Cell<Option<(usize, (i32, i32, i32, i32))>>>,
+    /// The switcher the top bar lays out from, and the bar to redraw: while the
+    /// edit lasts the switcher's `renaming` grows the chip around the editor.
+    switcher: Rc<RefCell<top_bar::Switcher>>,
+    bar: fltk::widget::Widget,
+}
+
+/// Where the editor sits inside its chip `rect` (window coordinates): after the
+/// number, inside the rounded outline on every side.
+fn editor_rect(rect: (i32, i32, i32, i32), number_width: i32) -> (i32, i32, i32, i32) {
+    let lead = 10 + number_width + 8 - 2;
+    let width = (rect.2 - lead - 4).max(40);
+    (rect.0 + lead, rect.1 + 3, width, (rect.3 - 6).max(16))
 }
 
 impl NameEditor {
-    pub(super) fn new(window: &mut fltk::window::Window, send: app::Sender<Action>) -> Self {
+    pub(super) fn new(
+        window: &mut fltk::window::Window,
+        send: app::Sender<Action>,
+        switcher: Rc<RefCell<top_bar::Switcher>>,
+        bar: fltk::widget::Widget,
+    ) -> Self {
         let active: Rc<Cell<Option<(usize, (i32, i32, i32, i32))>>> = Rc::new(Cell::new(None));
         window.begin();
         let mut input = Input::new(0, 0, 10, 10, None);
@@ -80,7 +97,7 @@ impl NameEditor {
             }
             _ => false,
         });
-        Self { input, active }
+        Self { input, active, switcher, bar }
     }
 
     pub(super) fn is_active(&self) -> bool {
@@ -101,16 +118,9 @@ impl NameEditor {
         self.input.set_selection_color(theme::color(t.accent_border));
         self.input.set_text_font(theme::fonts::chrome_font());
         self.input.set_text_size(13);
-        // Over the name only: the chip's number and rounded outline stay visible
-        // around it, as the chip draws them (number at 10, name 8 after it).
-        draw::set_font(theme::fonts::chrome_bold_font(), 13);
-        let number_width = draw::measure(&format!("{}", workspace + 1), false).0;
-        let lead = 10 + number_width + 8 - 2;
-        let (y, height) = (rect.1 + 3, (rect.3 - 6).max(16));
-        // At least wide enough to type a name in, kept inside the window.
-        let width = (rect.2 - lead - 6).max(EDITOR_MIN_WIDTH);
-        let right = self.input.window().map_or(i32::MAX, |window| window.w() - 4);
-        let x = (rect.0 + lead).min(right - width).max(0);
+        // Over the name only, inside the grown chip: the number and the rounded
+        // outline stay visible around it.
+        let (x, y, width, height) = editor_rect(rect, self.number_width(workspace));
         self.input.resize(x, y, width, height);
         self.input.set_value(name);
         self.active.set(Some((workspace, rect)));
@@ -121,16 +131,46 @@ impl NameEditor {
         self.input.redraw();
     }
 
+    fn number_width(&self, workspace: usize) -> i32 {
+        draw::set_font(theme::fonts::chrome_bold_font(), 13);
+        draw::measure(&format!("{}", workspace + 1), false).0
+    }
+
+    /// Asks the top bar to grow (or restore) the shown chip for the edit; the
+    /// caller reads the chip's rectangle afterwards and passes it to `begin`.
+    pub(super) fn grow_chip(&mut self, workspace: Option<usize>) {
+        let changed = {
+            let mut switcher = self.switcher.borrow_mut();
+            let changed = switcher.renaming != workspace;
+            switcher.renaming = workspace;
+            changed
+        };
+        if changed {
+            self.bar.redraw();
+        }
+    }
+
+    /// The chip's width changed under the editor (the bar narrowed or widened):
+    /// the editor follows the chip and the edit goes on.
+    pub(super) fn fit(&mut self, rect: (i32, i32, i32, i32)) {
+        let Some((workspace, _)) = self.active.get() else {
+            return;
+        };
+        let (x, y, width, height) = editor_rect(rect, self.number_width(workspace));
+        self.input.resize(x, y, width, height);
+        self.active.set(Some((workspace, rect)));
+        self.input.redraw();
+    }
+
     /// Ends the edit: hides the editor and returns the workspace and the text.
     pub(super) fn finish(&mut self) -> Option<(usize, String)> {
         let (workspace, _) = self.active.replace(None)?;
         let text = self.input.value();
         self.input.hide();
+        self.grow_chip(None);
         Some((workspace, text))
     }
 }
-
-const EDITOR_MIN_WIDTH: i32 = 180;
 
 /// What the folded switcher's menu offers: every workspace (the shown one
 /// marked and inert), then a new one while there is room.
@@ -175,11 +215,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_editor_stays_inside_its_grown_chip() {
+        let fixed = |text: &str, _: i32, _: bool| text.chars().count() as i32 * 8;
+        let measure = top_bar::Measure { text: &fixed };
+        let lay = |renaming| {
+            let switcher = top_bar::Switcher {
+                spaces: vec![("Main".into(), false), ("Build".into(), false), ("Docs".into(), false)],
+                current: 0,
+                can_add: true,
+                renaming,
+            };
+            top_bar::layout_with(1600, "3 plants", Some(&switcher), &measure)
+        };
+        let (still, editing) = (lay(None), lay(Some(0)));
+        let (before, after) = (
+            still.rect(top_bar::Item::Space(0)).unwrap(),
+            editing.rect(top_bar::Item::Space(0)).unwrap(),
+        );
+        assert_eq!((before.x, before.y, before.h), (after.x, after.y, after.h));
+        assert!(after.w > before.w, "the chip grows while renaming");
+        assert_eq!(after.w, 10 + 8 + 8 + top_bar::RENAME_NAME_WIDTH + 12);
+        for item in [top_bar::Item::Space(1), top_bar::Item::AddSpace, top_bar::Item::CloseSpace] {
+            let (a, b) = (still.rect(item).unwrap(), editing.rect(item).unwrap());
+            assert_eq!(b.x - a.x, after.w - before.w, "neighbours shift right");
+        }
+        let search = editing.rect(top_bar::Item::Search).unwrap();
+        let close = editing.rect(top_bar::Item::CloseSpace).unwrap();
+        assert!(close.x + close.w < search.x, "never into the search field");
+        let (x, y, w, h) = editor_rect((after.x, after.y, after.w, after.h), 8);
+        let next = editing.rect(top_bar::Item::Space(1)).unwrap();
+        assert!(x >= after.x + 10 + 8 && x + w <= after.x + after.w - 4 && x + w < next.x);
+        assert!(y > after.y && y + h < after.y + after.h);
+        // Done editing, the chip is as it was.
+        assert_eq!(lay(None).rect(top_bar::Item::Space(0)), still.rect(top_bar::Item::Space(0)));
+    }
+
+    #[test]
+    fn a_tight_bar_shrinks_the_editor_instead_of_overflowing() {
+        let fixed = |text: &str, _: i32, _: bool| text.chars().count() as i32 * 8;
+        let measure = top_bar::Measure { text: &fixed };
+        for width in 700..1100 {
+            let switcher = top_bar::Switcher {
+                spaces: vec![("Main".into(), false), ("Build".into(), false)],
+                current: 0,
+                can_add: true,
+                renaming: Some(0),
+            };
+            let l = top_bar::layout_with(width, "3 plants", Some(&switcher), &measure);
+            let (Some(chip), Some(search)) =
+                (l.rect(top_bar::Item::Space(0)), l.rect(top_bar::Item::Search))
+            else {
+                continue;
+            };
+            let last = l.rect(top_bar::Item::CloseSpace).unwrap();
+            assert!(last.x + last.w <= search.x, "width {width}");
+            let (_, _, w, _) = editor_rect((chip.x, chip.y, chip.w, chip.h), 8);
+            assert!(w >= 40 && chip.w >= 30 + 8 + 4 * 8, "width {width}");
+        }
+    }
+
+    #[test]
     fn the_folded_menu_lists_every_workspace_and_a_new_one() {
         let switcher = top_bar::Switcher {
             spaces: vec![("Main".into(), false), ("Build".into(), true)],
             current: 0,
             can_add: true,
+            renaming: None,
         };
         let entries = folded_entries(&switcher);
         assert_eq!(

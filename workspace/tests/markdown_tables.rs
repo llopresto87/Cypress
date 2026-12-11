@@ -8,7 +8,7 @@ mod plant;
 
 #[cfg(unix)]
 #[test]
-#[ignore = "requires CYPRESS_READONLY_PLANT_QUICK to identify the first-plant plant"]
+#[ignore = "requires CYPRESS_READONLY_PLANT_QUICK to identify the plant"]
 fn quick_default_plan_contains_substantial_authored_table() {
     use std::{path::Path, sync::atomic::AtomicBool};
 
@@ -17,7 +17,7 @@ fn quick_default_plan_contains_substantial_authored_table() {
         .expect("plant path must be explicitly supplied");
     let root = Path::new(&root);
     assert!(root.is_absolute(), "plant path must be absolute");
-    let plant = plant::Plant::open(root).expect("open first-plant plant");
+    let plant = plant::Plant::open(root).expect("open read-only plant");
     let path = Path::new("docs/graph/plans/grill.md");
     let mut segment = plant.read(path).expect("open default plan through Plant");
     let version = segment.version;

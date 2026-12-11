@@ -10,6 +10,11 @@ PY="${PYTHON:-python3}"
 FX="$ROOT/tests/fixtures/cycle"
 EXPORT="$ROOT/tools/cycle-export.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# A commit can detach a background `git gc --auto` that repacks and deletes loose
+# objects while a later `cp -R` of the same plant is still copying them (seen on
+# macOS as "No such file" under .git/objects). Switch it off for every git call.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 fail=0; ok() { echo "  $1 — OK"; }; bad() { echo "  $1 — FAIL: $2"; fail=1; }
 G() { git -C "$1" -c user.name=cycle -c user.email=cycle@example.invalid "${@:2}"; }
 C() { local d="$1"; shift; (cd "$d" && "$PY" docs/graph/cycle.py "$@"); }

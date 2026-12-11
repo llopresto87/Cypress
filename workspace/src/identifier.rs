@@ -31,6 +31,11 @@ pub struct OwnerLookup {
     /// Multiple matching filenames prevent automatic owner selection, even if
     /// a bounded or unreadable scan only found text in one of them.
     pub ambiguous: bool,
+    /// The collection listing was bounded or partly unreadable, so a second
+    /// matching filename may exist unseen. `results.incomplete` covers only
+    /// reading the matching files, so a canonical filename hit found earlier is
+    /// never downgraded by an unrelated part of the collection.
+    pub listing_incomplete: bool,
 }
 pub fn filename_identifies(path: &std::path::Path, identifier: &str) -> bool {
     let needle = identifier.to_ascii_lowercase();
@@ -174,7 +179,7 @@ fn validate_identifier(identifier: &str) -> io::Result<()> {
 ///
 /// `None` means the identifier does not have a supported owner convention.
 /// Occurrences are drawn only from matching candidate filenames. Callers must
-/// check `ambiguous` and `results.incomplete` before claiming unique ownership;
+/// check `ambiguous`, `listing_incomplete` and `results.incomplete` before claiming unique ownership;
 /// bounded reads can prevent an occurrence from being found in a candidate.
 /// An absent owner collection yields an empty result for a supported identifier.
 /// This does not resolve other identifier kinds.
@@ -200,8 +205,12 @@ pub fn find_owner_cancellable(
         .filter(|path| filename_identifies(path, identifier))
         .collect();
     let ambiguous = paths.len() > 1;
-    let results = scan_paths(plant, &needle, paths, catalog.incomplete, cancel)?;
-    Ok(Some(OwnerLookup { results, ambiguous }))
+    let results = scan_paths(plant, &needle, paths, false, cancel)?;
+    Ok(Some(OwnerLookup {
+        results,
+        ambiguous,
+        listing_incomplete: catalog.incomplete,
+    }))
 }
 
 fn scan_paths(
@@ -418,6 +427,52 @@ mod tests {
                 .kind(),
             io::ErrorKind::Interrupted
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_collection_listing_does_not_hide_the_canonical_filename() {
+        let root = std::env::temp_dir().join(format!("cypress-owner-bound-{}", std::process::id()));
+        fs::create_dir_all(root.join(".cypress")).unwrap();
+        fs::create_dir_all(root.join("docs/graph/specs")).unwrap();
+        fs::write(
+            root.join(".cypress/seed.json"),
+            br#"{"seed":"cypress","version":"fixture"}"#,
+        )
+        .unwrap();
+        let spec = Path::new("docs/graph/specs/SPEC-0008-example-spec.md");
+        fs::write(root.join(spec), "# SPEC-0008: Example\n").unwrap();
+        for n in 0..70 {
+            fs::write(
+                root.join(format!("docs/graph/specs/SPEC-01{n:02}-other.md")),
+                "Mentions SPEC-0008.\n",
+            )
+            .unwrap();
+        }
+        // A symlink makes the listing incomplete, as an unreadable path would.
+        std::os::unix::fs::symlink("elsewhere", root.join("docs/graph/specs/link.md")).unwrap();
+        let plant = Plant::open(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(find(&plant, "SPEC-0008").unwrap().incomplete);
+        let owner = find_owner_cancellable(&plant, "SPEC-0008", &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(owner.listing_incomplete && !owner.ambiguous);
+        assert!(!owner.results.incomplete);
+        assert_eq!(owner.results.hits.len(), 1);
+        assert_eq!(primary_source(&owner.results, "SPEC-0008"), Some(0));
+        assert_eq!(owner.results.hits[0].path, spec);
+        // Two files carrying the id stay ambiguous.
+        fs::write(
+            root.join("docs/graph/specs/SPEC-0008-second.md"),
+            "# SPEC-0008: Second\n",
+        )
+        .unwrap();
+        let owner = find_owner_cancellable(&plant, "SPEC-0008", &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(owner.ambiguous);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -373,8 +373,11 @@ fn lookup_identifier(
 ) -> io::Result<Completed> {
     let scoped = identifier::find_owner_cancellable(plant, token, cancel)?;
     let known_owner_kind = scoped.is_some();
+    // A filename that carries the identifier is the canonical home. An
+    // incomplete listing or read elsewhere cannot hide it; only a second
+    // matching filename makes it ambiguous. The incompleteness stays disclosed.
     let trusted = scoped.as_ref().and_then(|owner| {
-        if owner.ambiguous || owner.results.incomplete {
+        if owner.ambiguous {
             None
         } else {
             identifier::primary_source(&owner.results, token)
@@ -382,11 +385,11 @@ fn lookup_identifier(
     });
     let owner_incomplete = scoped
         .as_ref()
-        .is_some_and(|owner| owner.results.incomplete);
+        .is_some_and(|owner| owner.results.incomplete || owner.listing_incomplete);
     let mut owner_notice = scoped.as_ref().and_then(|owner| {
         if owner.ambiguous {
             Some("More than one matching owner filename was found.")
-        } else if owner.results.incomplete {
+        } else if trusted.is_none() && owner_incomplete {
             Some("The owner collection could not be inspected completely.")
         } else if trusted.is_none() {
             Some("No matching owner record was established.")
@@ -395,7 +398,9 @@ fn lookup_identifier(
         }
     });
     let (mut results, mut primary) = if let (Some(owner), Some(primary)) = (scoped, trusted) {
-        (owner.results, Some(primary))
+        let mut results = owner.results;
+        results.incomplete |= owner_incomplete;
+        (results, Some(primary))
     } else {
         let mut results = identifier::find_cancellable(plant, token, cancel)?;
         results.incomplete |= owner_incomplete;
@@ -3157,6 +3162,39 @@ mod tests {
                 None => assert!(primary.is_none() && lookup.source.is_none(), "{token}"),
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_spec_opens_directly_when_the_collection_listing_is_incomplete() {
+        let root = std::env::temp_dir().join(format!("cypress-link-bound-{}", std::process::id()));
+        fs::create_dir_all(root.join(".cypress")).unwrap();
+        fs::create_dir_all(root.join("docs/graph/specs")).unwrap();
+        fs::write(root.join(".cypress/seed.json"), br#"{"seed":"cypress"}"#).unwrap();
+        fs::write(
+            root.join("docs/graph/specs/SPEC-0008-example-spec.md"),
+            "# SPEC-0008: Example\n\nBody.\n",
+        )
+        .unwrap();
+        for n in 0..70 {
+            fs::write(
+                root.join(format!("docs/graph/specs/SPEC-01{n:02}-other.md")),
+                "Mentions SPEC-0008.\n",
+            )
+            .unwrap();
+        }
+        std::os::unix::fs::symlink("elsewhere", root.join("docs/graph/specs/link.md")).unwrap();
+        let plant = plant::Plant::open(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let Completed::Search(lookup) =
+            lookup_identifier(&plant, "SPEC-0008", Some(90), true, &cancel).unwrap()
+        else {
+            panic!("expected lookup")
+        };
+        assert!(lookup.primary.is_some() && lookup.source.is_some_and(|s| s.is_ok()));
+        assert_eq!(lookup.results.hits.len(), 1);
+        assert!(lookup.results.incomplete, "the incomplete listing stays disclosed");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

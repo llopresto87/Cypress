@@ -26,10 +26,11 @@ and this is not a completed canonize or release.
   `docs/specs/SPEC-0006-release-documentation.md` belong to other work;
   preserve them. Other listed Git worktrees are not part of this task. Do not
   run blanket clean/reset operations or delete user files.
-- The owner said: “use third-plant and second-plant plants to test that the UI
+- The owner said: “use the sibling plants to test that the UI
   actually reads the plant surfaces correctly, but STRICT READONLY access to
   those folders”. The actual sibling roots are
-  `<home>/first-plant` and `<home>/second-plant`.
+  `<home>/<first-plant>` and `<home>/<second-plant>`
+  (called the first plant and the second plant in this record).
   Treat both as strictly read-only: no project scripts or shells there, no
   writes, private-content logs or captures. Use disposable synthetic roots and
   private HOME for processes and interface tests.
@@ -698,7 +699,7 @@ This establishes neither real PTY routing nor platform accessibility; the
 cross-surface interface gate remains open.
 
 Following explicit user authorization, a bounded source-preview slice reads the
-actual `first-plant` and `second-plant` plants strictly as data. Both identify
+actual first and second plants strictly as data. Both identify
 as CYPRESS 9.2.0. No project script is run or project file written. The UI can
 list and preview original Markdown from specifications, plans, decisions and
 nodes, with a 8 KiB preview limit and visible truncation; it does not yet
@@ -883,7 +884,7 @@ The Iced executor was enabled to avoid running bounded filesystem scans directly
 on the UI thread; its complete process/thread and idle cost has not been measured.
 
 On 2026-12-06, a comparison with the previous day's 22-file sample found three
-changed files: the plan in each plant and second-plant's decision README. Their
+changed files: the plan in each plant and the second plant's decision README. Their
 modification times were later than that earlier sample; other plant-associated
 processes were present, but this does not establish who changed the files. A
 fresh 22-file sample immediately before and after the read-only identifier test
@@ -1123,7 +1124,7 @@ incomplete status. A first real-plant check failed because a large backup tree
 exhausted the catalog before `docs` was reached; prioritizing documentation
 and excluding recognized backup and virtual-environment directories resolved
 that case. The repeated read-only UI check listed and opened `docs/README.md`
-in second-plant and `docs/security-model.md` in first-plant, comparing each
+in the second plant and `docs/security-model.md` in the first plant, comparing each
 preview with its source. The identifier lookup check also passed on both plants
 after expanding its catalog. Synthetic checks covered outside-graph project
 files, excluded directories, symlink escape and traversal. The standard fixture
@@ -1432,8 +1433,8 @@ was removed.
 
 Plan integration investigation used only the reviewed seed parser against
 the authorized plants as read-only data, with Python bytecode disabled. It
-observed 565 canonical increment rows in first-plant and no canonical §9
-increment rows in second-plant's default legacy plan. Authored status wording
+observed 565 canonical increment rows in the first plant and no canonical §9
+increment rows in the second plant's default legacy plan. Authored status wording
 must be presented as such, not reclassified into readiness or acceptance. The
 canonical plan parser's path-based file access can follow symlinks, and the
 cycle command can import or execute plant-local tooling, so neither is yet a
@@ -1477,7 +1478,7 @@ It limits input to 4 MiB, columns to 64 and parsed cells including padding to 65
 explicit incomplete flag; cancellation is checked between parser events.
 Synthetic checks cover a 565-row table after 2.5 MB, escaped pipes and Unicode,
 fences and limits. It is not connected to the reader or an increment table yet.
-An explicitly enabled check subsequently read first-plant's default plan
+An explicitly enabled check subsequently read the first plant's default plan
 through version-checked no-follow plant handles, located an authored table of
 more than 500 rows and reopened a cell at its recorded byte offset. It executed
 no plant code, made no status interpretation and wrote no plant files.
@@ -1488,7 +1489,7 @@ shows eight rows per page and returns to the original raw-source segment. It
 labels the result as a snapshot and never converts cell text into readiness or
 acceptance. Synthetic loading, error, empty, incomplete, pagination and focus
 states were rendered and exercised before live integration. An opt-in
-headless reader check opened first-plant's default plan and found a table
+headless reader check opened the first plant's default plan and found a table
 with at least 500 authored rows using no-follow plant handles. This is generic
 GFM table presentation, not yet a structured canonical increment view; native
 OS focus and the remaining inspection surfaces remain unverified.
@@ -3671,3 +3672,5 @@ jump, closing a workspace through the card (its shell ended), the folded
 switcher and its menu at 730 px, and after a restart both workspaces, their
 names and the shown one restored with stopped panes. Not verified: Wayland,
 macOS and Windows, and the Raspberry Pi.
+
+2026-12-10 (record recast, owner decision): the names of two sibling plants this record read as data were recast as "the first plant" and "the second plant"; every fact stays. The original text remains at the prior tag and in history, which was not rewritten.
