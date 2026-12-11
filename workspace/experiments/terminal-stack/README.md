@@ -26,7 +26,7 @@ workspace/scripts/dev.sh --use-local run -- --self-check
 ```
 
 On Linux the window uses Wayland and falls back to X11 (set `FLTK_BACKEND=x11`
-to force X11). Drawing is done by the CPU through Cairo and Pango; there is no
+to force X11). The CPU draws the window through Cairo and Pango; there is no
 GPU path. The Windows executable is a GUI-subsystem program and opens no console
 window; command-line modes print to the console that started them.
 

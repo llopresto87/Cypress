@@ -156,7 +156,7 @@ If any step fails, `recover` classifies the failure, makes one move per class an
 
 ## How the parts fit
 
-The seed places a kernel, a set of notes and a few engines in your project. The session reads the kernel, routes through the notes and briefs specialists, which read the notes the router names. The table says what each piece does.
+The seed places a kernel, a set of notes and a few engines in your project. The session reads the kernel, routes through the notes and briefs specialists, which read the notes the router names.
 
 ```mermaid
 flowchart TD
@@ -205,7 +205,7 @@ On the left are the project's specifications, in the middle an agent console bes
 
 The always-loaded figure leaves out the notes a session opens on demand, each worker it starts, the text the hooks add to each prompt, and the one-time pass that builds the graph. The [host capability matrix](documentation/host-capability-matrix.md) gives the figure for each other harness. No money figure exists.
 
-9.0 removes repeated work from routine tasks: a route computed once, a librarian only when there is something to file, a check not rerun on unchanged inputs. None of those savings has been measured yet. on Claude Code, `brief.py --tokens-all` records what each worker of a run used, so a comparison can be made, and the trial design is in the [9.0 owner notes](docs/plans/owner-decisions-9.0.0-execution-economy.md).
+9.0 removes repeated work from routine tasks: a route computed once, a librarian only when there is something to file, a check not rerun on unchanged inputs. None of those savings has been measured yet. On Claude Code, `brief.py --tokens-all` records what each worker of a run used, so a comparison can be made, and the trial design is in the [9.0 owner notes](docs/plans/owner-decisions-9.0.0-execution-economy.md).
 
 ## Why it is built this way
 

@@ -42,8 +42,8 @@ This seed system maps to Prime Agent as follows:
 
 ## Delegation: no static roster, so no registration lag
 
-This is the one place Prime Agent differs sharply from Claude Code and
-opencode, and the difference is in the seed's favour.
+Prime Agent differs sharply from Claude Code and opencode here, in the seed's
+favour.
 
 Prime Agent has **no static agent-roster directory that a session
 enumerates at start**. Delegation is a runtime primitive: the
@@ -66,8 +66,7 @@ Two consequences:
   written to disk — by an install, a graft, or a freshly commissioned
   expert — is usable by the very next `rlm.spawn()` call in the same session;
   no restart is needed. The recorded fallback in
-  `delegation.harness-registration` is therefore the *normal* path here,
-  not a workaround.
+  `delegation.harness-registration` is therefore the normal path here.
 
 If you want the roster reachable as reusable specs across sessions,
 persist the briefs as continual-harness subagent specifications

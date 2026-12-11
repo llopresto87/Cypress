@@ -4,17 +4,17 @@
 `skill-corpus/` (procedures) and `tool-corpus/` (artifacts), and of the
 reference corpora `library-corpus/` and `legal-corpus/`. A role here is
 withdrawn by `grow` and `graft` (or the orchestrator's commission step) when a specific project
-needs a role, and not the expertise node a knowledge gap closes as. New pages
+needs a role. A knowledge gap closes as an expertise node instead. New pages
 enter through the **harvest** protocol (`protocols/harvest.md`).
 
 ## Purpose
 
 The always-loaded team lives in `agents/`, is named in the kernel §1 table, and
-**every plant pays its per-session cost**. That economy is why an optional role
-lands here instead: this corpus is a **catalog of candidates**, roles a project
+**every plant pays its per-session cost**. That cost is why an optional role
+lands here instead. This corpus is a **catalog of candidates**: roles a project
 *may* select, none loaded by default, none named in the kernel. It gives the
 same role one stable home so it is not reinvented per project, and gives harvest
-somewhere to deposit a generic foreign role without touching the kernel budget
+a place to deposit a generic foreign role without touching the kernel budget
 or the one-home-per-fact roster. Each page is instantiated through the withdraw
 contract below; a page states only its role.
 

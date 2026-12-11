@@ -7,9 +7,9 @@ Claude Code picks them up. Claude Code reads these on every session:
 3. `.claude/skills/*/SKILL.md` (loadable skills, progressive disclosure).
 4. `.claude/commands/*.md` (custom slash commands).
 
-"On every session" is also the sharp edge. Agent files can be written while a
-session is running, by an install, a graft or a freshly commissioned expert,
-and when the host picks them up is host-dependent; the
+Agent files can be written while a session is running, by an install, a graft
+or a freshly commissioned expert, and when the host picks them up depends on
+the host; the
 [host capability matrix](../../documentation/host-capability-matrix.md) records
 it per host. A session rooted at the seed does not carry a plant's roster (the
 agents installed in your project) at all.
