@@ -26,6 +26,19 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+# A malformed --shard is a usage error, refused here before the seed digest
+# walks the tree: on a checkout holding a large build cache that walk takes
+# minutes. tools/gate-registry.py checks the same shape again when it selects.
+if [[ -n "$SEL_SHARD" ]]; then
+    if [[ ! "$SEL_SHARD" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+        echo "run.sh: --shard wants I/N with 1 <= I <= N, got '$SEL_SHARD'" >&2; exit 2
+    fi
+    shard_i=$((10#${BASH_REMATCH[1]})); shard_n=$((10#${BASH_REMATCH[2]}))
+    if (( shard_i < 1 || shard_i > shard_n )); then
+        echo "run.sh: --shard wants I/N with 1 <= I <= N, got '$SEL_SHARD'" >&2; exit 2
+    fi
+fi
+
 # One concurrency budget for the whole gate; tests/gate_pool.py owns it.
 # GATE_JOBS is clamped to [4, 64]; unset, the default is clamp(cpu*2, 8, 64).
 # The token pool under GATE_POOL_DIR caps the leaf subprocesses of every
@@ -36,6 +49,11 @@ done
 GATE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cypress-gate.XXXXXX")"
 mv "$GATE_TMP" "$GATE_TMP.noindex" && GATE_TMP="$GATE_TMP.noindex"
 export TMPDIR="$GATE_TMP"
+# A git read inside the seed (status, diff) may refresh and rewrite .git/index,
+# which the seed digest below would report as a suite writing into the seed.
+# Optional locks off makes such reads leave the index alone; a real write
+# (add, commit, stash) still takes its lock and is still caught.
+export GIT_OPTIONAL_LOCKS=0
 GATE_POOL_DIR="$(mktemp -d)"
 export GATE_POOL_DIR
 export GATE_JOBS="${GATE_JOBS:-}"
@@ -44,14 +62,17 @@ export GATE_JOBS="${GATE_JOBS:-}"
 # the EXIT trap, so a suite that writes back into the seed fails the gate.
 # Digested: type, mode and path of every entry, file bytes (sha256), symlink
 # targets, and .git minus objects/ and logs/. Excluded: __pycache__/*.pyc and
-# the __pycache__ directory entry. python3, not GNU find/sha256sum, for macOS.
+# the __pycache__ directory entry, and workspace/.build, the gitignored local
+# build cache of the native workspace (tens of GB, never shipped, rewritten by
+# any workspace build). python3, not GNU find/sha256sum, for macOS.
 _seed_digest() {
     SEED_ROOT_FOR_DIGEST="$ROOT" python3 - <<'PYEOF'
 import hashlib, os, sys
 
 root = os.environ["SEED_ROOT_FOR_DIGEST"]
 git = os.path.join(root, ".git")
-pruned = {os.path.join(git, "objects"), os.path.join(git, "logs")}
+pruned = {os.path.join(git, "objects"), os.path.join(git, "logs"),
+          os.path.join(root, "workspace", ".build")}
 out = hashlib.sha256()
 entries = []
 
