@@ -1,0 +1,572 @@
+{
+  "version": "1.1",
+  "split_access": "Only train text was selected, displayed, or close-read. Other records were inspected only by code to apply the split filter; no dev/test text was displayed or analyzed.",
+  "seed": 20261209,
+  "selection_algorithm": "Filter split=train. For the selected language, order records by SHA256 of UTF-8 string 20261209|language|text_sha256. Order genre labels by ascending train population then label. Traverse genre order repeatedly; at each genre take the first ranked record with an unused author_key. Stop at 12 per language. No replacement based on stylistic desirability. Any missing sample after QA is replaced by the next ranked eligible record of the same genre, preserving surviving sample hashes and author uniqueness.",
+  "sample_size": 12,
+  "unique_authors_by_language": {
+    "en": 12
+  },
+  "sampled_ids": [
+    "en-train-0107",
+    "en-train-0007",
+    "en-train-0063",
+    "en-train-0051",
+    "en-train-0142",
+    "en-train-0026",
+    "en-train-0263",
+    "en-train-0185",
+    "en-train-0035",
+    "en-train-0229",
+    "en-train-0141",
+    "en-train-0284"
+  ],
+  "sampled_text_sha256": [
+    "ce31e668ce225556b7032bf4ead0bba2532c134c7e746100e9992b1639a52dcd",
+    "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216",
+    "556783be8378bcd1c996ef683cbbe43acc497c0b5b56a388fd4e1c220bc08dd1",
+    "8bd32891324e3231690c5ef2a3e8c475b896d84ef916110b7ed40eab8d5bf073",
+    "ce169ad340800ab736e1311c0b9e1f0c9d988ac4ea202809b0c4b45e681a7a97",
+    "f123f5b5dd247fec0cf800ce839709eaba8db573b6dbf606ccbac51b68d164f5",
+    "6c2c0bcb7c9f9eefec7717a2321beac9cc4f7a45ec59786786d16637f169accf",
+    "25f92f2f91b208ea4748be7bee29e9aaa7d54092359259013caee0ad685c1395",
+    "dfaa232e3c7c98de99312ddea3c3433fa98f157f0d61cf2d2ac67ec96399abc3",
+    "daa10539beb404bd628e938846f649be9d5f051b681019ab3c00982aeb31ea08",
+    "09e84d51f8f8526d1d24e0a11b442a4eb8aa1d752f2be465353331fb1ae802cc",
+    "f4cab03ecfbe08afc901c8d9fec04e7da60aa6adfc969b2120cd65d07b913130"
+  ],
+  "sample_counts_by_language_genre": {
+    "en": {
+      "travel_nature": 1,
+      "expository": 1,
+      "essay_argument": 4,
+      "memoir_letters": 3,
+      "narrative": 3
+    }
+  },
+  "scope": "Qualitative observations in this language alone. Twelve training records. No frequency or causality estimates.",
+  "observations": [
+    {
+      "id": "O01",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0107"
+      ],
+      "claim": "Twain moves from an elevated farewell to specific travel discomforts, then qualifies the judgment of the road against local experience.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0107",
+          "text_sha256": "ce31e668ce225556b7032bf4ead0bba2532c134c7e746100e9992b1639a52dcd",
+          "excerpt": "For about four hours we traveled down hill constantly."
+        },
+        {
+          "sample_id": "en-train-0107",
+          "text_sha256": "ce31e668ce225556b7032bf4ead0bba2532c134c7e746100e9992b1639a52dcd",
+          "excerpt": "possibly even the best, and so there was not much grumbling"
+        }
+      ],
+      "function": "Time, terrain, collisions, and a fall supply the basis for the concluding comparison. The shift of tone follows a change from farewell to travel.",
+      "implication": "Let details support the evaluation. A relative judgment needs its actual comparison class; preserve it rather than turning a difficult road into an unqualified good road.",
+      "limits": "One travel anecdote illustrates a mechanism. It is not a representative estimate of how travel writers end paragraphs.",
+      "sources": [
+        {
+          "id": "en-train-0107",
+          "source_id": "pg-en-3176",
+          "author": "Twain, Mark",
+          "title": "The Innocents Abroad",
+          "genre": "travel_nature",
+          "source_url": "https://www.gutenberg.org/cache/epub/3176/pg3176.txt",
+          "source_char_start": 1018907,
+          "source_char_end": 1019985,
+          "source_sha256": "0c95100895426b22f0a377bd4783f3fbd621b958b8f602c2c55192182b394fe0",
+          "text_sha256": "ce31e668ce225556b7032bf4ead0bba2532c134c7e746100e9992b1639a52dcd"
+        }
+      ]
+    },
+    {
+      "id": "O02",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0007"
+      ],
+      "claim": "Darwin distinguishes a condition that would refute his theory from a gap in knowledge about intermediate forms.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0007",
+          "text_sha256": "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216",
+          "excerpt": "my theory would absolutely break down"
+        },
+        {
+          "sample_id": "en-train-0007",
+          "text_sha256": "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216",
+          "excerpt": "But I can find out no such case."
+        },
+        {
+          "sample_id": "en-train-0007",
+          "text_sha256": "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216",
+          "excerpt": "many organs exist of which we do not know the transitional grades"
+        }
+      ],
+      "function": "The condition, the author’s search result, and the admitted unknowns have different logical force.",
+      "implication": "Preserve epistemic distinctions and explicit limits. Replacing the passage with a more confident general claim would alter its argument.",
+      "limits": "This illustrates an inherited fidelity safeguard; it does not experimentally establish the safeguard or independently assess the biological theory.",
+      "sources": [
+        {
+          "id": "en-train-0007",
+          "source_id": "pg-en-1228",
+          "author": "Darwin, Charles",
+          "title": "On the Origin of Species By Means of Natural Selection Or, the Preservation of Favoured Races in the Struggle for Life",
+          "genre": "expository",
+          "source_url": "https://www.gutenberg.org/cache/epub/1228/pg1228.txt",
+          "source_char_start": 356761,
+          "source_char_end": 357590,
+          "source_sha256": "362142cb7c6f90850477520cfe2a62fe423ae92ea8eb6d9cd8b30ddb39de60b9",
+          "text_sha256": "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216"
+        }
+      ]
+    },
+    {
+      "id": "O03",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0063"
+      ],
+      "claim": "Bacon makes a concrete recommendation conditional, then uses a real contrast to limit what his garden plan supplies.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0063",
+          "text_sha256": "556783be8378bcd1c996ef683cbbe43acc497c0b5b56a388fd4e1c220bc08dd1",
+          "excerpt": "For aviaries, I like them not, except they be of that largeness"
+        },
+        {
+          "sample_id": "en-train-0063",
+          "text_sha256": "556783be8378bcd1c996ef683cbbe43acc497c0b5b56a388fd4e1c220bc08dd1",
+          "excerpt": "not a model, but some general lines of it"
+        }
+      ],
+      "function": "The exception governs acceptability of an aviary; the contrast distinguishes a sketch of principles from a complete design.",
+      "implication": "Preserve contrasts and exceptions that delimit an actual recommendation. Do not remove every “not X, but Y” construction as an AI-associated pattern.",
+      "limits": "Historical taste and resources differ from modern garden design. The observation concerns logical and rhetorical function, not adoption of the recommendation.",
+      "sources": [
+        {
+          "id": "en-train-0063",
+          "source_id": "pg-en-575",
+          "author": "Bacon, Francis",
+          "title": "The Essays or Counsels, Civil and Moral",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/575/pg575.txt",
+          "source_char_start": 243015,
+          "source_char_end": 243678,
+          "source_sha256": "4434aa015d325e65816eb0e694e7c573fa4b71523530e45adfeb23e7fcf63bf1",
+          "text_sha256": "556783be8378bcd1c996ef683cbbe43acc497c0b5b56a388fd4e1c220bc08dd1"
+        }
+      ]
+    },
+    {
+      "id": "O04",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0051",
+        "en-train-0026"
+      ],
+      "claim": "Equiano and Wollstonecraft use direct questions, charged images, and explicit judgment in sustained arguments.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0051",
+          "text_sha256": "8bd32891324e3231690c5ef2a3e8c475b896d84ef916110b7ed40eab8d5bf073",
+          "excerpt": "Pray, reader, are these sons and daughters of the French planter less his children"
+        },
+        {
+          "sample_id": "en-train-0026",
+          "text_sha256": "f123f5b5dd247fec0cf800ce839709eaba8db573b6dbf606ccbac51b68d164f5",
+          "excerpt": "She was created to be the toy of man, his rattle"
+        }
+      ],
+      "function": "Equiano exposes a moral inconsistency through a question; Wollstonecraft turns a conception of women into a critical image. The charged language carries their position.",
+      "implication": "Preserve a substantive authorial stance. Natural prose need not be neutral, reassuring, or evenly balanced, and rhetorical questions can advance an argument.",
+      "limits": "These passages address historical oppression; quote and contextualize their language rather than importing source claims or terms into unrelated writing.",
+      "sources": [
+        {
+          "id": "en-train-0051",
+          "source_id": "pg-en-15399",
+          "author": "Equiano, Olaudah",
+          "title": "The Interesting Narrative of the Life of Olaudah Equiano, Or Gustavus Vassa, The African Written By Himself",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/15399/pg15399.txt",
+          "source_char_start": 189188,
+          "source_char_end": 190307,
+          "source_sha256": "0bb6c55d53e1b4cd673e303bd8779bb22aad87b6e40eefa7a4d6e3aa52a1ca47",
+          "text_sha256": "8bd32891324e3231690c5ef2a3e8c475b896d84ef916110b7ed40eab8d5bf073"
+        },
+        {
+          "id": "en-train-0026",
+          "source_id": "pg-en-3420",
+          "author": "Wollstonecraft, Mary",
+          "title": "A Vindication of the Rights of Woman With Strictures on Political and Moral Subjects",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/3420/pg3420.txt",
+          "source_char_start": 89627,
+          "source_char_end": 90352,
+          "source_sha256": "7d79652f43541759d8ff0ce467372fa4a534d3f9dc32013e01ca99ea04b286a8",
+          "text_sha256": "f123f5b5dd247fec0cf800ce839709eaba8db573b6dbf606ccbac51b68d164f5"
+        }
+      ]
+    },
+    {
+      "id": "O05",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0142",
+        "en-train-0141"
+      ],
+      "claim": "Gilman and Gaskell retain tension between outward conduct, a narrator’s evaluation, and what the narrator cannot confidently know.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0142",
+          "text_sha256": "ce169ad340800ab736e1311c0b9e1f0c9d988ac4ea202809b0c4b45e681a7a97",
+          "excerpt": "Such a dear girl as she is, and so careful of me! I must not let her find me writing."
+        },
+        {
+          "sample_id": "en-train-0141",
+          "text_sha256": "09e84d51f8f8526d1d24e0a11b442a4eb8aa1d752f2be465353331fb1ae802cc",
+          "excerpt": "I could not tell how much of this was real or assumed"
+        }
+      ],
+      "function": "Juxtaposition and bounded inference preserve a gap between appearance and interpretation.",
+      "implication": "Keep meaningful ambivalence and uncertainty. A smoother, explicit verdict can destroy narrative voice or assert knowledge the speaker lacks.",
+      "limits": "The interpretation of subtext is close reading, not a measured reader response; fuller context can change the interpretation.",
+      "sources": [
+        {
+          "id": "en-train-0142",
+          "source_id": "pg-en-1952",
+          "author": "Gilman, Charlotte Perkins",
+          "title": "The Yellow Wallpaper",
+          "genre": "narrative",
+          "source_url": "https://www.gutenberg.org/cache/epub/1952/pg1952.txt",
+          "source_char_start": 11021,
+          "source_char_end": 11703,
+          "source_sha256": "20c7788eeae2fe3a0efd51a1f08b6723366a4be0778d65db219149a3522651d4",
+          "text_sha256": "ce169ad340800ab736e1311c0b9e1f0c9d988ac4ea202809b0c4b45e681a7a97"
+        },
+        {
+          "id": "en-train-0141",
+          "source_id": "pg-en-394",
+          "author": "Gaskell, Elizabeth Cleghorn",
+          "title": "Cranford",
+          "genre": "narrative",
+          "source_url": "https://www.gutenberg.org/cache/epub/394/pg394.txt",
+          "source_char_start": 303442,
+          "source_char_end": 304707,
+          "source_sha256": "3bb263075a97afd4058933534549f6176d881f7a9f74bb62eb52be26670e3cb0",
+          "text_sha256": "09e84d51f8f8526d1d24e0a11b442a4eb8aa1d752f2be465353331fb1ae802cc"
+        }
+      ]
+    },
+    {
+      "id": "O06",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0263",
+        "en-train-0035"
+      ],
+      "claim": "Adams and Hume use accumulation and repeated structures to develop different kinds of pressure in an extended paragraph.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0263",
+          "text_sha256": "6c2c0bcb7c9f9eefec7717a2321beac9cc4f7a45ec59786786d16637f169accf",
+          "excerpt": "or in Civil Law"
+        },
+        {
+          "sample_id": "en-train-0263",
+          "text_sha256": "6c2c0bcb7c9f9eefec7717a2321beac9cc4f7a45ec59786786d16637f169accf",
+          "excerpt": "or in coinage"
+        },
+        {
+          "sample_id": "en-train-0035",
+          "text_sha256": "dfaa232e3c7c98de99312ddea3c3433fa98f157f0d61cf2d2ac67ec96399abc3",
+          "excerpt": "When I look abroad"
+        },
+        {
+          "sample_id": "en-train-0035",
+          "text_sha256": "dfaa232e3c7c98de99312ddea3c3433fa98f157f0d61cf2d2ac67ec96399abc3",
+          "excerpt": "When I turn my eye inward"
+        }
+      ],
+      "function": "Adams accumulates historical categories under a conceptual claim; Hume sets outward opposition against inward doubt.",
+      "implication": "Before breaking a long sentence or eliminating parallel syntax, identify the relationship it sustains. Length and repetition can carry organization.",
+      "limits": "The historical claims and philosophical self-portrait are not independently validated; these are not universal sentence-length targets.",
+      "sources": [
+        {
+          "id": "en-train-0263",
+          "source_id": "pg-en-2044",
+          "author": "Adams, Henry",
+          "title": "The Education of Henry Adams",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/2044/pg2044.txt",
+          "source_char_start": 967332,
+          "source_char_end": 968544,
+          "source_sha256": "512eb06e74482bff4df27073501c0bca62a2ef49038999c3360a6b5553d3ca73",
+          "text_sha256": "6c2c0bcb7c9f9eefec7717a2321beac9cc4f7a45ec59786786d16637f169accf"
+        },
+        {
+          "id": "en-train-0035",
+          "source_id": "pg-en-4705",
+          "author": "Hume, David",
+          "title": "A Treatise of Human Nature",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/4705/pg4705.txt",
+          "source_char_start": 570287,
+          "source_char_end": 571635,
+          "source_sha256": "9ff6a457b5b72d6e32e6159c2a6b2bf830efa914b213630fac2bbaaaf045b979",
+          "text_sha256": "dfaa232e3c7c98de99312ddea3c3433fa98f157f0d61cf2d2ac67ec96399abc3"
+        }
+      ]
+    },
+    {
+      "id": "O07",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0185"
+      ],
+      "claim": "Brontë distinguishes spoken dialogue, a private narrated thought, and another speaker’s self-presentation.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0185",
+          "text_sha256": "25f92f2f91b208ea4748be7bee29e9aaa7d54092359259013caee0ad685c1395",
+          "excerpt": "This then, I thought, is Miss Oliver, the heiress"
+        },
+        {
+          "sample_id": "en-train-0185",
+          "text_sha256": "25f92f2f91b208ea4748be7bee29e9aaa7d54092359259013caee0ad685c1395",
+          "excerpt": "It will be a change for me to visit you now and then; and I like a change."
+        }
+      ],
+      "function": "The parenthetical thought keeps the narrator’s inference separate from speech, while the repetition in dialogue contributes to characterization.",
+      "implication": "Preserve voice and viewpoint by speaker. Do not impose one polished register across dialogue, private thought, and narration.",
+      "limits": "This is fictional characterization; it does not authorize attributing invented private thoughts to real people in factual prose.",
+      "sources": [
+        {
+          "id": "en-train-0185",
+          "source_id": "pg-en-1260",
+          "author": "Brontë, Charlotte",
+          "title": "Jane Eyre: An Autobiography",
+          "genre": "narrative",
+          "source_url": "https://www.gutenberg.org/cache/epub/1260/pg1260.txt",
+          "source_char_start": 821207,
+          "source_char_end": 821967,
+          "source_sha256": "13414dee2951c3ee731d76d2ffd822016b2479c892162760c5d0eb2aa5fa7631",
+          "text_sha256": "25f92f2f91b208ea4748be7bee29e9aaa7d54092359259013caee0ad685c1395"
+        }
+      ]
+    },
+    {
+      "id": "O08",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0229"
+      ],
+      "claim": "Keats’s letter links an immediate travel decision to a requested reply, then moves through publication and personal concern without a formal section template.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0229",
+          "text_sha256": "daa10539beb404bd628e938846f649be9d5f051b681019ab3c00982aeb31ea08",
+          "excerpt": "but I will wait till I have your answer to this"
+        },
+        {
+          "sample_id": "en-train-0229",
+          "text_sha256": "daa10539beb404bd628e938846f649be9d5f051b681019ab3c00982aeb31ea08",
+          "excerpt": "The sale of my book is very slow, though it has been very highly rated."
+        }
+      ],
+      "function": "The intended recipient and ongoing situation make changes of topic intelligible; qualifications preserve mixed circumstances.",
+      "implication": "Fit organization to the relationship and channel. Personal correspondence can use an associative progression when its links are recoverable.",
+      "limits": "The actual correspondent and circumstances supply coherence. Their presence cannot be simulated by inventing experiences or a shared history.",
+      "sources": [
+        {
+          "id": "en-train-0229",
+          "source_id": "pg-en-35698",
+          "author": "Keats, John",
+          "title": "Letters of John Keats to His Family and Friends",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/35698/pg35698.txt",
+          "source_char_start": 712671,
+          "source_char_end": 713523,
+          "source_sha256": "aa989e769576c4f1f136a72e711da0a4b3be0edb0236ca99b3f8b605328586b5",
+          "text_sha256": "daa10539beb404bd628e938846f649be9d5f051b681019ab3c00982aeb31ea08"
+        }
+      ]
+    },
+    {
+      "id": "O09",
+      "language": "en",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "en-train-0284"
+      ],
+      "claim": "Ruskin uses explicit navigation and a direct instruction to identify a specific comparison.",
+      "evidence": [
+        {
+          "sample_id": "en-train-0284",
+          "text_sha256": "f4cab03ecfbe08afc901c8d9fec04e7da60aa6adfc969b2120cd65d07b913130",
+          "excerpt": "Lastly, let us return to the lines respecting the power of the keys"
+        },
+        {
+          "sample_id": "en-train-0284",
+          "text_sha256": "f4cab03ecfbe08afc901c8d9fec04e7da60aa6adfc969b2120cd65d07b913130",
+          "excerpt": "Note the difference between Milton and Dante"
+        }
+      ],
+      "function": "The roadmap returns to a named textual problem and points the reader toward the relevant difference.",
+      "implication": "Retain explicit navigation when it directs attention to a concrete part of an argument. Remove a generic roadmap only when it has no comparable function.",
+      "limits": "The excerpt begins inside a longer discussion; its usefulness depends on that context, not on the connective word alone.",
+      "sources": [
+        {
+          "id": "en-train-0284",
+          "source_id": "pg-en-1293",
+          "author": "Ruskin, John",
+          "title": "Sesame and Lilies",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/1293/pg1293.txt",
+          "source_char_start": 76524,
+          "source_char_end": 77231,
+          "source_sha256": "b3c50ffec8f241eec071720a2f1c344d0b69de9ca02ec38bc36ffc1882ed453d",
+          "text_sha256": "f4cab03ecfbe08afc901c8d9fec04e7da60aa6adfc969b2120cd65d07b913130"
+        }
+      ]
+    }
+  ],
+  "quality_flags": [],
+  "selection_qa_replacements": [],
+  "sampled_records": [
+    {
+      "id": "en-train-0107",
+      "language": "en",
+      "genre": "travel_nature",
+      "author": "Twain, Mark",
+      "author_key": "twain-mark",
+      "source_id": "pg-en-3176",
+      "text_sha256": "ce31e668ce225556b7032bf4ead0bba2532c134c7e746100e9992b1639a52dcd",
+      "source_sha256": "0c95100895426b22f0a377bd4783f3fbd621b958b8f602c2c55192182b394fe0"
+    },
+    {
+      "id": "en-train-0007",
+      "language": "en",
+      "genre": "expository",
+      "author": "Darwin, Charles",
+      "author_key": "darwin-charles",
+      "source_id": "pg-en-1228",
+      "text_sha256": "4019ed63416d518ea6bc5ca33388150063181f07a81c991c0d3c616941472216",
+      "source_sha256": "362142cb7c6f90850477520cfe2a62fe423ae92ea8eb6d9cd8b30ddb39de60b9"
+    },
+    {
+      "id": "en-train-0063",
+      "language": "en",
+      "genre": "essay_argument",
+      "author": "Bacon, Francis",
+      "author_key": "bacon-francis",
+      "source_id": "pg-en-575",
+      "text_sha256": "556783be8378bcd1c996ef683cbbe43acc497c0b5b56a388fd4e1c220bc08dd1",
+      "source_sha256": "4434aa015d325e65816eb0e694e7c573fa4b71523530e45adfeb23e7fcf63bf1"
+    },
+    {
+      "id": "en-train-0051",
+      "language": "en",
+      "genre": "memoir_letters",
+      "author": "Equiano, Olaudah",
+      "author_key": "equiano-olaudah",
+      "source_id": "pg-en-15399",
+      "text_sha256": "8bd32891324e3231690c5ef2a3e8c475b896d84ef916110b7ed40eab8d5bf073",
+      "source_sha256": "0bb6c55d53e1b4cd673e303bd8779bb22aad87b6e40eefa7a4d6e3aa52a1ca47"
+    },
+    {
+      "id": "en-train-0142",
+      "language": "en",
+      "genre": "narrative",
+      "author": "Gilman, Charlotte Perkins",
+      "author_key": "gilman-charlotte-perkins",
+      "source_id": "pg-en-1952",
+      "text_sha256": "ce169ad340800ab736e1311c0b9e1f0c9d988ac4ea202809b0c4b45e681a7a97",
+      "source_sha256": "20c7788eeae2fe3a0efd51a1f08b6723366a4be0778d65db219149a3522651d4"
+    },
+    {
+      "id": "en-train-0026",
+      "language": "en",
+      "genre": "essay_argument",
+      "author": "Wollstonecraft, Mary",
+      "author_key": "wollstonecraft-mary",
+      "source_id": "pg-en-3420",
+      "text_sha256": "f123f5b5dd247fec0cf800ce839709eaba8db573b6dbf606ccbac51b68d164f5",
+      "source_sha256": "7d79652f43541759d8ff0ce467372fa4a534d3f9dc32013e01ca99ea04b286a8"
+    },
+    {
+      "id": "en-train-0263",
+      "language": "en",
+      "genre": "memoir_letters",
+      "author": "Adams, Henry",
+      "author_key": "adams-henry",
+      "source_id": "pg-en-2044",
+      "text_sha256": "6c2c0bcb7c9f9eefec7717a2321beac9cc4f7a45ec59786786d16637f169accf",
+      "source_sha256": "512eb06e74482bff4df27073501c0bca62a2ef49038999c3360a6b5553d3ca73"
+    },
+    {
+      "id": "en-train-0185",
+      "language": "en",
+      "genre": "narrative",
+      "author": "Brontë, Charlotte",
+      "author_key": "bronte-charlotte",
+      "source_id": "pg-en-1260",
+      "text_sha256": "25f92f2f91b208ea4748be7bee29e9aaa7d54092359259013caee0ad685c1395",
+      "source_sha256": "13414dee2951c3ee731d76d2ffd822016b2479c892162760c5d0eb2aa5fa7631"
+    },
+    {
+      "id": "en-train-0035",
+      "language": "en",
+      "genre": "essay_argument",
+      "author": "Hume, David",
+      "author_key": "hume-david",
+      "source_id": "pg-en-4705",
+      "text_sha256": "dfaa232e3c7c98de99312ddea3c3433fa98f157f0d61cf2d2ac67ec96399abc3",
+      "source_sha256": "9ff6a457b5b72d6e32e6159c2a6b2bf830efa914b213630fac2bbaaaf045b979"
+    },
+    {
+      "id": "en-train-0229",
+      "language": "en",
+      "genre": "memoir_letters",
+      "author": "Keats, John",
+      "author_key": "keats-john",
+      "source_id": "pg-en-35698",
+      "text_sha256": "daa10539beb404bd628e938846f649be9d5f051b681019ab3c00982aeb31ea08",
+      "source_sha256": "aa989e769576c4f1f136a72e711da0a4b3be0edb0236ca99b3f8b605328586b5"
+    },
+    {
+      "id": "en-train-0141",
+      "language": "en",
+      "genre": "narrative",
+      "author": "Gaskell, Elizabeth Cleghorn",
+      "author_key": "gaskell-elizabeth-cleghorn",
+      "source_id": "pg-en-394",
+      "text_sha256": "09e84d51f8f8526d1d24e0a11b442a4eb8aa1d752f2be465353331fb1ae802cc",
+      "source_sha256": "3bb263075a97afd4058933534549f6176d881f7a9f74bb62eb52be26670e3cb0"
+    },
+    {
+      "id": "en-train-0284",
+      "language": "en",
+      "genre": "essay_argument",
+      "author": "Ruskin, John",
+      "author_key": "ruskin-john",
+      "source_id": "pg-en-1293",
+      "text_sha256": "f4cab03ecfbe08afc901c8d9fec04e7da60aa6adfc969b2120cd65d07b913130",
+      "source_sha256": "b3c50ffec8f241eec071720a2f1c344d0b69de9ca02ec38bc36ffc1882ed453d"
+    }
+  ],
+  "training_file_sha256": "d7492906e47f771478e6d31de890d03653f0a80d140722134a1887ad650c3eba",
+  "source_collection_sha256": "1d78b6a09b19bc7301f6374e301ca91855a2ff56f903d29f054d0497b8e9fbbd"
+}

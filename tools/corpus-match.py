@@ -28,7 +28,9 @@ package, or a Maven group, whose only use is to drive it. The walk reads the pro
 manifests only: it skips scratch and copy directories, the agent hosts' own
 directories, a nested plant and a symlinked directory. A stack-keyed `skill-corpus/<key>/<name>` page, and a
 `tool-corpus/<category>/<name>` page, match when their `stack:` frontmatter
-names a library page that matched. A lockfile's transitive entries are not
+names a library page that matched. A flat skill page that declares `language:`
+matches when the plant's `deliverable_language` (docs/graph/index.md, the
+`plant:` block) has that primary subtag; its evidence is that line. A lockfile's transitive entries are not
 read. A manifest that does not parse is named on stderr with the reason and
 skipped (SPEC-0001 EXPERTISE_MANIFEST_UNREADABLE); the run still exits 0.
 
@@ -674,9 +676,57 @@ def corpus_pages(seed: Path, root: str):
     if not base.is_dir():
         return pages
     for key in sorted(p for p in base.iterdir() if p.is_dir()):
+        if (base / f"{key.name}.md").is_file():
+            continue                 # a flat page's companion folder, not a key
         for page in sorted(key.glob("*.md")):
             pages[f"{root}/{key.name}/{page.stem}"] = page
     return pages
+
+
+def frontmatter_scalar(path: Path, field: str) -> str:
+    """One top-level scalar of a page's leading frontmatter block, or ''."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    m = re.match(r"^---\n(.*?)\n---", text, re.S)
+    if not m:
+        return ""
+    f = re.search(rf"^{re.escape(field)}\s*:\s*(.*?)\s*$", m.group(1), re.M)
+    return f.group(1).strip("'\"") if f else ""
+
+
+def deliverable_language(project: Path) -> str:
+    """The primary subtag of the plant's declared `deliverable_language`
+    (docs/graph/index.md, the `plant:` block), lower-cased; '' when the plant
+    declares none or leaves the `<placeholder>` in place."""
+    idx = project / "docs" / "graph" / "index.md"
+    if idx.is_symlink() or not idx.is_file():
+        return ""
+    try:
+        text = idx.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    m = re.match(r"^---\n(.*?)\n---", text, re.S)
+    if not m:
+        return ""
+    f = re.search(r"^[ \t]+deliverable_language\s*:\s*([^#\n]*)", m.group(1), re.M)
+    value = f.group(1).strip().strip("'\"") if f else ""
+    if not value or value.startswith("<"):
+        return ""
+    return re.split(r"[-_]", value, maxsplit=1)[0].lower()
+
+
+def language_pages(seed: Path):
+    """id -> language of each flat skill page that declares `language:`."""
+    base = seed / "skill-corpus"
+    out = {}
+    if base.is_dir():
+        for page in sorted(base.glob("*.md")):
+            lang = frontmatter_scalar(page, "language").lower()
+            if page.name != "README.md" and lang:
+                out[f"skill-corpus/{page.stem}"] = lang
+    return out
 
 
 def declared_name(key: str, entry: str) -> str:
@@ -725,6 +775,11 @@ def propose(project: Path, seed: Path):
                 if lib in found and not found[lib].startswith("stack: "):
                     found.setdefault(cid, f"stack: {lib}")
                     break
+    lang = deliverable_language(project)
+    if lang:
+        for cid, page_lang in language_pages(seed).items():
+            if page_lang == lang:
+                found.setdefault(cid, f"docs/graph/index.md: deliverable_language: {lang}")
     return found, skipped
 
 

@@ -99,6 +99,40 @@ class CorpusMatch(unittest.TestCase):
                          r"^(requirements\.txt|pyproject\.toml): \(present\)$")
         self.assertEqual(tree_digest(self.plant), before, "the matcher wrote into the project")
 
+    def test_deliverable_language_proposes_its_corpus_skill(self):
+        """EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE: over the seed's own
+        corpus, a plant declaring `deliverable_language: it-IT` is offered the
+        Italian corpus skill with the index line as evidence and never the
+        English one; a placeholder or an absent value proposes neither; the
+        project is byte-identical afterwards."""
+        project = self.tmp / "writer"
+        graph = project / "docs" / "graph"
+        graph.mkdir(parents=True)
+        index = graph / "index.md"
+        proposals = self._humanizer_proposals
+        self.assertEqual(proposals(index, project, "it-IT"),
+                         {"skill-corpus/humanizer-corpus-it":
+                          "docs/graph/index.md: deliverable_language: it"})
+        # English is the seed's own skills/humanizer, placed in every plant,
+        # so an English plant is offered no humanizer corpus skill.
+        self.assertEqual(proposals(index, project, "en"), {})
+        self.assertEqual(proposals(index, project, "<bcp47>"), {})
+        self.assertEqual(proposals(index, project, None), {})
+
+    def _humanizer_proposals(self, index, project, value):
+        """The humanizer corpus lines proposed for one deliverable_language."""
+        if value is None:
+            index.unlink(missing_ok=True)
+        else:
+            index.write_text(f"---\nplant:\n  deliverable_language: {value}  # owner\n---\n",
+                             encoding="utf-8")
+        before = tree_digest(project)
+        res = run(project, SEED)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(tree_digest(project), before, "the matcher wrote into the project")
+        return {ln.split("  ", 1)[0]: ln.split("  ", 1)[1]
+                for ln in res.stdout.splitlines() if ln.startswith("skill-corpus/humanizer-corpus-")}
+
     def test_unreadable_manifest_is_named_and_skipped(self):
         """EXPERTISE_MANIFEST_UNREADABLE: a package.json that is not JSON and a
         pom.xml that is not UTF-8 are each named on one line with the reason;

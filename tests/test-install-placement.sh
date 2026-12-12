@@ -989,6 +989,75 @@ case_expertise_check() {
     echo "  M20 EXPERTISE_CHECK_NAMES_MISSING_OR_STALE: --check names a stale, a missing and an edited page, writing nothing — OK"
 }
 
+# M29, SPEC-0001 EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER: the seed's own
+# Italian corpus skill places its page and companion folder, never its
+# `seed_only:` excerpts file, records each file, projects the folder beside the
+# harness skill, and each companion file keeps the page's lifecycle.
+case_expertise_companion() {
+    local S="$WORK/xp-comp-seed" P="$WORK/xp-comp" C="EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER"
+    local id="skill-corpus/humanizer-corpus-it" d out rc f n
+    copy_seed "$S"; fresh_plant "$P"
+    cp -R "$ROOT/$id" "$ROOT/$id.md" "$S/skill-corpus/"
+    "$S/install.sh" claude-code --expertise "$id" --project-dir "$P" >/dev/null 2>&1 || fail "$C: the placing install failed"
+    d="$P/docs/graph/skills/humanizer-corpus-it"
+    [[ -f "$d.md" ]] || fail "$C: the page was not placed"
+    n=0
+    while IFS= read -r f; do
+        n=$((n + 1))
+        cmp -s "$S/$id/$f" "$d/$f" || fail "$C: companion file $f is not the seed's bytes"
+        cmp -s "$S/$id/$f" "$P/.claude/skills/humanizer-corpus-it/humanizer-corpus-it/$f" \
+            || fail "$C: companion file $f is not projected under .claude/skills/"
+    done < <(cd "$S/$id" && find . -type f ! -path ./assets/training-excerpts.jsonl | sed 's|^\./||' | sort)
+    [[ $n -gt 10 ]] || fail "$C: only $n companion files were compared"
+    [[ ! -e "$d/assets/training-excerpts.jsonl" ]] || fail "$C: the seed_only excerpts file was placed"
+    out="$(python3 - "$P/.cypress/seed.json" <<'PY'
+import json, sys
+e = json.load(open(sys.argv[1], encoding="utf-8"))["expertise"][0]
+paths = [x["path"] for x in e.get("files", [])]
+print(len(paths), paths == sorted(paths))
+PY
+)"
+    [[ "$out" == "$n True" ]] || fail "$C: the stamp does not record the $n companion files sorted by path: $out"
+    "$S/install.sh" claude-code --project-dir "$P" >/dev/null 2>&1 || fail "$C: the silent re-run failed"
+    [[ -z "$(find "$d" "$d.md" -name '*.bak-*')" ]] || fail "$C: a silent re-run backed up a companion file"
+    printf '\nUna modifica della pianta.\n' >> "$d/references/verbi.md"
+    out="$("$S/install.sh" claude-code --project-dir "$P" 2>&1)" || fail "$C: the re-run over an edit failed: $out"
+    grep -q "humanizer-corpus-it/references/verbi.md: the plant edited" <<<"$out" \
+        || fail "$C: the plant-edited companion file is not named: $out"
+    grep -q "Una modifica della pianta" "$d/references/verbi.md" || fail "$C: the plant edit was overwritten"
+    rc=0; out="$("$S/install.sh" claude-code --check --project-dir "$P" 2>&1)" || rc=$?
+    [[ $rc -eq 0 ]] && grep -q "references/verbi.md.*graft Phase 4" <<<"$out" \
+        || fail "$C: --check does not name the edited companion file for graft Phase 4 (exit $rc): $out"
+    echo "  M29 $C: the page, its folder less the seed_only file, the record, the projection and the edit — OK"
+}
+
+# M30, SPEC-0001 SEED_SKILL_PLACES_ITS_COMPANION_FOLDER: skills/humanizer
+# keeps the English corpus skill's folder at skills/humanizer/humanizer/; every
+# install places it beside the node, less its seed_only file, and projects it
+# one level down, so the node's humanizer/references/... links resolve.
+case_seed_skill_companion() {
+    local P="$WORK/seed-companion" C="SEED_SKILL_PLACES_ITS_COMPANION_FOLDER"
+    local src="$ROOT/skills/humanizer/humanizer" d f n=0
+    plant_base claude-code --copy || fail "$C: the install failed"
+    plant_copy "$P"
+    d="$P/docs/graph/skills/humanizer"
+    while IFS= read -r f; do
+        n=$((n + 1))
+        cmp -s "$src/$f" "$d/$f" || fail "$C: companion file $f is not the seed's bytes"
+        cmp -s "$src/$f" "$P/.claude/skills/humanizer/humanizer/$f" \
+            || fail "$C: companion file $f is not projected under .claude/skills/humanizer/humanizer/"
+    done < <(cd "$src" && find . -type f ! -path ./assets/training-excerpts.jsonl \
+                 ! -name '*.pyc' ! -name .DS_Store | sed 's|^\./||' | sort)
+    [[ $n -gt 10 ]] || fail "$C: only $n companion files were compared"
+    [[ ! -e "$d/assets/training-excerpts.jsonl" ]] || fail "$C: the seed_only excerpts file was placed"
+    grep -q '](humanizer/references/english.md)' "$P/docs/graph/skills/humanizer.md" \
+        || fail "$C: the node does not link into its companion folder"
+    [[ -f "$d/references/english.md" ]] || fail "$C: the node's link target is missing"
+    "$ROOT/install.sh" claude-code --copy --project-dir "$P" >/dev/null 2>&1 || fail "$C: the re-run failed"
+    [[ -z "$(find "$d" -name '*.bak-*')" ]] || fail "$C: a re-run backed up a companion file"
+    echo "  M30 $C: $n companion files placed and projected, the seed_only file kept in the seed — OK"
+}
+
 # M21, SPEC-0001 RETIRED_STAMP_KEYS_NAMED_AND_KEPT: the keys an earlier seed
 # wrote into the stamp by hand (`base`, `by`, `grafted`, `name`) are named on
 # every install and kept, like every key the installer does not own; a key the
@@ -1361,7 +1430,7 @@ export BASE BASECOPILOT ESEED
 SCN="$(mktemp)"
 for c in case_recover case_symchurn case_m2 case_m4 case_m10 case_hook_check case_retired_flag case_orphan_flag \
          case_expertise_propose case_expertise_place case_expertise_refused case_expertise_silence \
-         case_expertise_plant_edits case_expertise_check case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift; do
+         case_expertise_plant_edits case_expertise_check case_expertise_companion case_seed_skill_companion case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
 done
 rc=0

@@ -1,0 +1,394 @@
+{
+  "it": {
+    "essay_argument": {
+      "n": 53,
+      "authors": 5,
+      "works": 5,
+      "total_words": 9316,
+      "features": {
+        "words": {
+          "p10": 126.2,
+          "median": 172.0,
+          "p90": 237.4
+        },
+        "paragraphs": {
+          "p10": 1.0,
+          "median": 1.0,
+          "p90": 2.0
+        },
+        "sentences_approx": {
+          "p10": 3.0,
+          "median": 6.0,
+          "p90": 9.8
+        },
+        "sentence_mean": {
+          "p10": 18.8286,
+          "median": 29.1667,
+          "p90": 47.2667
+        },
+        "sentence_median": {
+          "p10": 13.0,
+          "median": 24.0,
+          "p90": 41.6
+        },
+        "sentence_cv": {
+          "p10": 0.2787,
+          "median": 0.6225,
+          "p90": 0.876
+        },
+        "sentence_max": {
+          "p10": 39.0,
+          "median": 58.0,
+          "p90": 80.8
+        },
+        "paragraph_mean_words": {
+          "p10": 77.2,
+          "median": 144.0,
+          "p90": 224.0
+        },
+        "mattr_50": {
+          "p10": 0.8049,
+          "median": 0.8573,
+          "p90": 0.8901
+        },
+        "semicolon_per_1000_words": {
+          "p10": 0.0,
+          "median": 6.25,
+          "p90": 22.4896
+        },
+        "colon_per_1000_words": {
+          "p10": 0.0,
+          "median": 5.7143,
+          "p90": 13.3098
+        },
+        "dash_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 15.7851
+        },
+        "question_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 7.4627
+        },
+        "exclamation_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 10.6667
+        }
+      }
+    },
+    "expository": {
+      "n": 66,
+      "authors": 6,
+      "works": 6,
+      "total_words": 12042,
+      "features": {
+        "words": {
+          "p10": 126.0,
+          "median": 177.0,
+          "p90": 244.5
+        },
+        "paragraphs": {
+          "p10": 1.0,
+          "median": 2.0,
+          "p90": 3.0
+        },
+        "sentences_approx": {
+          "p10": 3.5,
+          "median": 6.0,
+          "p90": 9.0
+        },
+        "sentence_mean": {
+          "p10": 18.9375,
+          "median": 30.9375,
+          "p90": 43.8333
+        },
+        "sentence_median": {
+          "p10": 17.0,
+          "median": 28.0,
+          "p90": 47.75
+        },
+        "sentence_cv": {
+          "p10": 0.2808,
+          "median": 0.5005,
+          "p90": 0.7209
+        },
+        "sentence_max": {
+          "p10": 40.5,
+          "median": 55.0,
+          "p90": 74.0
+        },
+        "paragraph_mean_words": {
+          "p10": 42.6667,
+          "median": 115.25,
+          "p90": 238.0
+        },
+        "mattr_50": {
+          "p10": 0.8204,
+          "median": 0.8668,
+          "p90": 0.8953
+        },
+        "semicolon_per_1000_words": {
+          "p10": 0.0,
+          "median": 7.921,
+          "p90": 26.6613
+        },
+        "colon_per_1000_words": {
+          "p10": 0.0,
+          "median": 5.4528,
+          "p90": 15.2752
+        },
+        "dash_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 7.0515
+        },
+        "question_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 5.7983
+        },
+        "exclamation_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 5.9532
+        }
+      }
+    },
+    "memoir_letters": {
+      "n": 50,
+      "authors": 5,
+      "works": 5,
+      "total_words": 8415,
+      "features": {
+        "words": {
+          "p10": 124.8,
+          "median": 152.5,
+          "p90": 234.7
+        },
+        "paragraphs": {
+          "p10": 1.0,
+          "median": 2.0,
+          "p90": 4.0
+        },
+        "sentences_approx": {
+          "p10": 4.0,
+          "median": 6.0,
+          "p90": 10.1
+        },
+        "sentence_mean": {
+          "p10": 16.025,
+          "median": 27.225,
+          "p90": 41.6667
+        },
+        "sentence_median": {
+          "p10": 14.45,
+          "median": 24.5,
+          "p90": 41.65
+        },
+        "sentence_cv": {
+          "p10": 0.3431,
+          "median": 0.5185,
+          "p90": 0.8038
+        },
+        "sentence_max": {
+          "p10": 29.9,
+          "median": 50.0,
+          "p90": 67.7
+        },
+        "paragraph_mean_words": {
+          "p10": 35.225,
+          "median": 93.25,
+          "p90": 221.6
+        },
+        "mattr_50": {
+          "p10": 0.8464,
+          "median": 0.8833,
+          "p90": 0.906
+        },
+        "semicolon_per_1000_words": {
+          "p10": 0.0,
+          "median": 6.689,
+          "p90": 16.676
+        },
+        "colon_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 9.2621
+        },
+        "dash_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 9.0622
+        },
+        "question_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 6.6803
+        },
+        "exclamation_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 15.2789
+        }
+      }
+    },
+    "narrative": {
+      "n": 148,
+      "authors": 13,
+      "works": 13,
+      "total_words": 23441,
+      "features": {
+        "words": {
+          "p10": 122.7,
+          "median": 146.5,
+          "p90": 214.3
+        },
+        "paragraphs": {
+          "p10": 1.0,
+          "median": 3.0,
+          "p90": 5.0
+        },
+        "sentences_approx": {
+          "p10": 4.0,
+          "median": 7.0,
+          "p90": 12.0
+        },
+        "sentence_mean": {
+          "p10": 14.1588,
+          "median": 22.4762,
+          "p90": 40.72
+        },
+        "sentence_median": {
+          "p10": 11.0,
+          "median": 20.25,
+          "p90": 39.3
+        },
+        "sentence_cv": {
+          "p10": 0.316,
+          "median": 0.5671,
+          "p90": 0.906
+        },
+        "sentence_max": {
+          "p10": 29.0,
+          "median": 46.0,
+          "p90": 73.6
+        },
+        "paragraph_mean_words": {
+          "p10": 27.95,
+          "median": 57.0,
+          "p90": 141.5
+        },
+        "mattr_50": {
+          "p10": 0.8168,
+          "median": 0.8652,
+          "p90": 0.9018
+        },
+        "semicolon_per_1000_words": {
+          "p10": 0.0,
+          "median": 4.8195,
+          "p90": 16.3822
+        },
+        "colon_per_1000_words": {
+          "p10": 0.0,
+          "median": 7.4078,
+          "p90": 23.9247
+        },
+        "dash_per_1000_words": {
+          "p10": 0.0,
+          "median": 6.7568,
+          "p90": 35.5721
+        },
+        "question_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 13.5135
+        },
+        "exclamation_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 17.4359
+        }
+      }
+    },
+    "travel_nature": {
+      "n": 33,
+      "authors": 3,
+      "works": 5,
+      "total_words": 6425,
+      "features": {
+        "words": {
+          "p10": 142.0,
+          "median": 189.0,
+          "p90": 246.6
+        },
+        "paragraphs": {
+          "p10": 1.0,
+          "median": 1.0,
+          "p90": 2.0
+        },
+        "sentences_approx": {
+          "p10": 4.0,
+          "median": 6.0,
+          "p90": 9.0
+        },
+        "sentence_mean": {
+          "p10": 20.32,
+          "median": 31.0,
+          "p90": 45.43
+        },
+        "sentence_median": {
+          "p10": 18.2,
+          "median": 27.5,
+          "p90": 39.6
+        },
+        "sentence_cv": {
+          "p10": 0.2796,
+          "median": 0.46,
+          "p90": 0.7512
+        },
+        "sentence_max": {
+          "p10": 39.2,
+          "median": 53.0,
+          "p90": 74.6
+        },
+        "paragraph_mean_words": {
+          "p10": 79.1,
+          "median": 163.0,
+          "p90": 234.6
+        },
+        "mattr_50": {
+          "p10": 0.8336,
+          "median": 0.8676,
+          "p90": 0.9112
+        },
+        "semicolon_per_1000_words": {
+          "p10": 0.8511,
+          "median": 10.7527,
+          "p90": 25.6642
+        },
+        "colon_per_1000_words": {
+          "p10": 0.0,
+          "median": 4.386,
+          "p90": 12.5441
+        },
+        "dash_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 9.1364
+        },
+        "question_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 0.0
+        },
+        "exclamation_per_1000_words": {
+          "p10": 0.0,
+          "median": 0.0,
+          "p90": 9.5806
+        }
+      }
+    }
+  }
+}

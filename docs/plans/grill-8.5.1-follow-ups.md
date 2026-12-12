@@ -502,6 +502,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 33
 
+### Increment 35: The humanizer corpus skills supersede the humanizer and reach a plant with their folders
+- Spec contracts: SPEC-0001/EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER, SPEC-0001/SEED_SKILL_PLACES_ITS_COMPANION_FOLDER, SPEC-0001/EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE
+- Files touched: `install.sh`, `tools/corpus-match.py`, `tools/graft-audit.py`, `tools/source_paths.py`, `templates/knowledge-graph/source_paths.py`, `tests/seed-lint.py`, `tests/test-install-placement.sh`, `tests/test_corpus_match.py`, `docs/specs/SPEC-0001-install-placement.md`, `skill-corpus/README.md`, `skill-corpus/humanizer-corpus-it.md`, `skills/humanizer/SKILL.md`, `skills/humanizer/humanizer/`, `documentation/corpora-and-integrations-reference.md`, `documentation/skills-and-templates-reference.md`, `core/method/prose-posture.md`, `CHANGELOG.md`, `manifest.json`
+- Tests to write (RED): M29 `case_expertise_companion` and M30 `case_seed_skill_companion` in `tests/test-install-placement.sh` (red on arrival: only the page or `SKILL.md` was placed) and `test_deliverable_language_proposes_its_corpus_skill` in `tests/test_corpus_match.py` (red on arrival: no language match)
+- Behavior added: the owner's two corpus skills, imported on 2026-12-12, supersede the earlier humanizer; the English one is merged into `skill.humanizer`, its text a section of the node and its folder `skills/humanizer/humanizer/`, placed on every install beside the node less the `seed_only:` excerpts file; the Italian one is placed by `--expertise` with its companion folder, each companion file recorded, refreshed, left when edited and checked like its page, and projected beside the harness skill; a page that declares `language:` is proposed to a plant whose `deliverable_language` has that subtag
+- Gate: `bash tests/test-install-placement.sh`, `python3 -m unittest tests/test_corpus_match.py`, `python3 tests/seed-lint.py`, `bash tests/run.sh`
+- Rollback path: revert the increment's change set
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 34
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -543,3 +554,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-04: increment 31 appended: execution economy (narrower design fingerprint, one-call token ledger, direct execution, close-out depth), by the owner's brief of 2026-12-04 (ADR-0037).
 - 2026-12-04: increment 32 appended: build sheets, quiet gate, precheck and per-increment records (plan 9.1).
 - 2026-12-04: increment 33 appended: the 9.2.0 consolidation of the 9.1 mechanisms, by the owner's brief of 2026-12-04.
+- 2026-12-12: increment 35 appended: the humanizer corpus skills and the companion-folder placement, by the owner's decisions of 2026-12-12 that they supersede the earlier humanizer (the English one merged into `skill.humanizer` and placed on every install, the Italian one through `--expertise`, proposed by language), whole folder, with the excerpts files kept in the seed.

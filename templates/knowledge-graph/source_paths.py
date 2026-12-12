@@ -96,6 +96,12 @@ SEED_PLACED = frozenset(
        ".opencode/hooks/route-hook.py", ".opencode/hooks/status-hook.py", ".opencode/hooks/bound-hook.py",
        ".opencode/plugins/cypress.ts",
        "AGENTS.md", "CLAUDE.md", "opencode.json", "EXPERT_SEED_INSTALL_PROMPT.md"])
+# A seed skill's companion folder, projected one level down as
+# <host>/skills/<name>/<name>/ (SPEC-0001 SEED_SKILL_PLACES_ITS_COMPANION_FOLDER).
+# The prefix is the projection's own: install.sh mirrors
+# docs/graph/skills/<name>/ there, so nothing under it is the plant's code.
+SEED_PLACED_DIRS = tuple(f"{d}/{s}/{s}/" for d in (".claude/skills", ".codex/skills", ".opencode/skills",
+                                                    ".prime/agent/skills") for s in _SKILLS)
 NOISE_DIR = "__pycache__"                       # build and backup files: never code
 NOISE_NAME = re.compile(r"\.(pyc|bak)$|\.bak-\d")   # *.bak-<digit>*: the installer's stamp
 DELETED = "deleted"
@@ -174,6 +180,7 @@ def is_code(repo: str, path: str) -> bool:
     rel = plant_path(repo, path.rstrip("/"))
     *dirs, name = rel.split("/")
     return not ((rel + "/").startswith(NOT_CODE) or rel in SEED_PLACED
+                or rel.startswith(SEED_PLACED_DIRS)
                 or NOISE_DIR in dirs or NOISE_NAME.search(name))
 
 

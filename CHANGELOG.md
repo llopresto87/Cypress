@@ -1,5 +1,22 @@
 # Changelog
 
+## 9.4.0 — the humanizer corpus skills supersede the humanizer (2026-12-12)
+
+The owner decided on 2026-12-12 to bring two writing skills of their own into the seed, one for English and one for Italian, and that they supersede the earlier humanizer. The English one is merged into `skills/humanizer` and reaches every plant; the Italian one ships through `--expertise`. The skill text is imported as written.
+
+### What changed
+
+- `skills/humanizer` gains the English corpus skill. Its text is a new section of the node, "Humanizer Corpus · English", with headings one level down and links pointed into its folder, `skills/humanizer/humanizer/`; the references, scripts and assets there are byte-identical to the owner's archive. The section composes the finished piece from a request, notes or a voice sample (stories, articles, essays, letters, email, messages) and covers correspondence, voice, cadence and punctuation, revision, editorial choice and historical prose. The node's seed rules stay: the scope that keeps graph text out of the pass, the output modes, and the `prose-lint.py --against` fact-preservation check that `deliver`, `canonize`, `harvest`, `adr-writer` and `spec-author` rely on. The one line that put fiction out of scope now points to the new section. The node owns `humanizer.compose` besides its earlier facts.
+- Every install places the folder beside the node at `docs/graph/skills/humanizer/`, and each harness projection carries it at `<host>/skills/humanizer/humanizer/`, so the node's links resolve there too. SPEC-0001 gains SEED_SKILL_PLACES_ITS_COMPANION_FOLDER, held by M30 in `tests/test-install-placement.sh`. `tools/graft-audit.py` maps each placed companion file back to its seed source, so a graft audit classifies it, and the source index (`source_paths.py`) does not count the projected folder as the plant's code.
+- `skill-corpus/humanizer-corpus-it`, the Italian skill, with tense, mood and agreement (`verbi.md`): its page is the skill's `SKILL.md` with node frontmatter added and links pointed into its folder, and `skill-corpus/humanizer-corpus-it/` is byte-identical to the owner's archive. `install.sh --expertise` places the folder at `docs/graph/skills/<name>/`, records each file with its own hash in the stamp's `files` list, and refreshes, leaves and checks each file as it does the page. SPEC-0001 gains EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER, held by M29.
+- A `seed_only:` frontmatter list keeps named files in the seed: the two 950 KB historical-excerpt files stay there, and the two scripts that read them already say how to work without them. Each skill's `attribution.md` carries its MIT notices.
+- Language proposal: a flat skill page may declare `language:`. `--expertise propose` offers it to a plant whose `deliverable_language` (the `plant:` block of `docs/graph/index.md`) has that primary subtag, so a plant writing in Italian is offered `humanizer-corpus-it`; an English plant already has the English skill. SPEC-0001 gains EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE, held by `test_deliverable_language_proposes_its_corpus_skill`.
+- Lint: `tests/seed-lint.py` reads a corpus companion folder as its page's, not as nested corpus pages.
+
+### What did not change
+
+No kernel, agent or protocol changed. The humanizer keeps its id, its name, its earlier owned facts and its place in `deliver`, `canonize`, `harvest`, `adr-writer`, `spec-author` and `brainstorm-socratic`. A corpus page or seed skill with no companion folder is placed and recorded exactly as before, and a stamp entry without `files` stays valid. The Italian skill reaches a plant only on the owner's `--expertise` list.
+
 ## 9.3.0 — the CYPRESS Workspace's first release, and the Rust corpus (2026-12-10)
 
 This release publishes the CYPRESS Workspace, the separate optional native app in `workspace/`, at its first versioned release, workspace 0.1.0. The Workspace has its own version, independent of the seed's 9.3.0; the owner decided this on 2026-12-10. The seed's version here moves because the seed gained files and tools outside `workspace/`, listed below.

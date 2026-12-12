@@ -464,6 +464,12 @@ def seed_source_for(rel: str, seed: Path):
         if sub.startswith("agents/"):
             return seed / "agents" / sub[len("agents/"):]
         if sub.startswith("skills/"):
+            parts = Path(sub).parts
+            if len(parts) > 2:
+                # a skill's companion folder: docs/graph/skills/<name>/<rel>
+                # comes from skills/<name>/<name>/<rel> (SPEC-0001
+                # SEED_SKILL_PLACES_ITS_COMPANION_FOLDER)
+                return seed / "skills" / parts[1] / parts[1] / Path(*parts[2:])
             # flattened in the plant: docs/graph/skills/<name>.md
             return seed / "skills" / Path(sub).stem / "SKILL.md"
         if sub.startswith("templates/"):

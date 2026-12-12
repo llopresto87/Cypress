@@ -1382,6 +1382,47 @@ its own record, and that slug stays as written in §12's history.
 - **And:** a plant with no `expertise` key gets no expertise line, so the
   output CHECK_WITHOUT_COPILOT_SAYS_SO holds is unchanged for it
 
+### Contract: EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER
+- **Given:** a skill page with a companion folder (§6) whose `seed_only:`
+  list names one of its files
+- **When:** `install.sh <host> --expertise <that id>` runs
+- **Then:** every other file of the folder is placed at the same relative
+  path under `docs/graph/skills/<name>/`, byte-identical to the seed's, and
+  the `seed_only:` file is not placed
+- **And:** the stamp's entry for the id carries `files`, one `{path, sha256}`
+  per companion file placed, sorted by path
+- **And:** each companion file follows the page's lifecycle on its own:
+  refreshed when unedited (EXPERTISE_SURVIVES_SILENCE), left and named when
+  the plant edited it (PLANT_EDITED_PAGE_IS_LEFT_AND_NAMED), and named by
+  `--check` when missing, stale or edited
+  (EXPERTISE_CHECK_NAMES_MISSING_OR_STALE)
+- **And:** the claude-code projection carries the folder at
+  `.claude/skills/<name>/<name>/`
+
+### Contract: SEED_SKILL_PLACES_ITS_COMPANION_FOLDER
+- **Given:** a seed skill `skills/<name>/` whose companion folder
+  `skills/<name>/<name>/` (§6) holds files, one of them named in the node's
+  `seed_only:` list
+- **When:** `install.sh <host>` runs
+- **Then:** every other file of the folder is placed at the same relative
+  path under `docs/graph/skills/<name>/`, byte-identical to the seed's, and
+  the `seed_only:` file is not placed
+- **And:** the claude-code projection carries the folder at
+  `.claude/skills/<name>/<name>/`
+- **And:** an identical re-run writes no backup beside a companion file
+
+### Contract: EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE
+- **Given:** a plant whose `docs/graph/index.md` declares
+  `deliverable_language` in its `plant:` block, and a flat skill page that
+  declares `language:`
+- **When:** `install.sh <host> --expertise propose` runs
+- **Then:** the page is proposed when the declared value's primary subtag
+  (`it` of `it-IT`) equals its `language:`, with the evidence
+  `docs/graph/index.md: deliverable_language: <subtag>`
+- **And:** a page in another language, and every page when the value is
+  absent or still a `<placeholder>`, is not proposed
+- **And:** nothing is written (EXPERTISE_PROPOSAL_WRITES_NOTHING)
+
 ### Contract: JURISDICTION_RESOLVED_ONCE
 - **Given:** a plant whose stamp records `legal_corpus: yes` and
   `legal_jurisdiction` as a two-letter code
@@ -1727,7 +1768,29 @@ expertise:
     id:     { type: string }   # corpus id, as above
     path:   { type: string }   # placed path, relative to the target
     sha256: { type: string }   # hex digest of the bytes the installer wrote
+    files:                     # only for a skill page with a companion folder
+      type: array
+      sorted_by: path
+      items:
+        path:   { type: string }   # placed path, under docs/graph/skills/<name>/
+        sha256: { type: string }   # hex digest of the bytes the installer wrote
 ```
+
+A skill page may carry a **companion folder**: the directory beside it with
+the page's own name, `skill-corpus/[<key>/]<name>/`, holding the files its
+body links to (references, scripts, small assets). The folder is placed with
+the page at `docs/graph/skills/<name>/`, every file under it in the same
+relative place, so a link from the page (`<name>/references/x.md`) resolves in
+the seed and in the plant alike. The page's `seed_only:` frontmatter list names
+files the seed keeps and never places; bytecode and links are never placed.
+Each harness projection carries the folder one level down,
+`<host>/skills/<name>/<name>/`, so the link also resolves from the projection.
+A seed skill carries one the same way, at `skills/<name>/<name>/`, placed
+on every install at `docs/graph/skills/<name>/` with the node
+(SEED_SKILL_PLACES_ITS_COMPANION_FOLDER): `skills/humanizer/humanizer/`, the
+English humanizer corpus skill merged into `skill.humanizer`, is the first.
+A flat skill page may declare `language: <bcp47 primary subtag>`; the matcher
+then proposes it to a plant whose `deliverable_language` has that subtag.
 
 | Corpus | Destination in the plant | Provenance |
 |---|---|---|
@@ -1748,6 +1811,7 @@ and graft Phase 4 folds the other into that page by hand.
 # one proposal line per match, on stdout of --expertise propose
 <corpus id>  <manifest path>: <entry>
 <corpus id>  stack: <library corpus id>
+<corpus id>  docs/graph/index.md: deliverable_language: <subtag>
 ```
 
 The matcher, `tools/corpus-match.py`, reads the direct dependencies each
@@ -2282,6 +2346,16 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
       after the plant writes its record and edits the form, `install.sh all`
       changes neither and writes no backup beside either; maps to
       HARVEST_CANDIDATE_FORM_IS_PLACED
+- [ ] AC-36: a corpus skill with a companion folder lands whole except its
+      `seed_only:` files, recorded file by file, refreshed, left when edited
+      and checked like its page, and projected beside its harness skill;
+      maps to EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER
+- [ ] AC-37: a plant writing in Italian is offered the Italian corpus skill,
+      and not the English one; maps to
+      EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE
+- [ ] AC-38: every install places `skills/humanizer`'s companion folder
+      beside its node and in the harness projection, less its `seed_only:`
+      file; maps to SEED_SKILL_PLACES_ITS_COMPANION_FOLDER
 ## 10. Test mapping
 
 | Contract / Failure | Test case | Test file | Level | Status |
@@ -2398,6 +2472,9 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | PLANT_EDITED_PAGE_IS_LEFT_AND_NAMED | M19 case_expertise_plant_edits: an edited placed page is byte-identical after a silent run and after a run listing its id, with no backup beside it, one line naming it and graft Phase 4, and its record entry unchanged | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | PLANT_OWNED_PAGE_IS_NEVER_REPLACED | M19 case_expertise_plant_edits: the plant's own `docs/graph/libraries/ripple.md` is left byte-identical with no backup and named for graft Phase 4, no entry is recorded for it, and the other listed id is placed and recorded | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | EXPERTISE_CHECK_NAMES_MISSING_OR_STALE | M20 case_expertise_check: a plant with no `expertise` key gets no expertise line; a current plant passes with the up-to-date line; a stale and a missing page fail `--check`, each named, with the plant byte-identical; a plant-edited page alone exits 0 and is named for graft Phase 4 | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
+| EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER | M29 case_expertise_companion: `skill-corpus/humanizer-corpus-it` places its page and companion folder without the `seed_only:` excerpts file, records each file, projects the folder under `.claude/skills/`, keeps the record on a silent re-run, and leaves and names a plant-edited companion file in the install log and in `--check` | tests/test-install-placement.sh | integration; red on arrival (only the page was placed) | green |
+| SEED_SKILL_PLACES_ITS_COMPANION_FOLDER | M30 case_seed_skill_companion: every file of `skills/humanizer/humanizer/` but the `seed_only:` excerpts file is placed under `docs/graph/skills/humanizer/` and `.claude/skills/humanizer/humanizer/` with the seed's bytes, the excerpts file is not, the node's link target exists, and a re-run backs up nothing | tests/test-install-placement.sh | integration; red on arrival (only `SKILL.md` was placed) | green |
+| EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE | test_deliverable_language_proposes_its_corpus_skill | tests/test_corpus_match.py | unit; red on arrival (no language match) | green |
 | EXPERTISE_MANIFEST_UNREADABLE | M15 case_expertise_propose: a `package.json` that is not JSON is named with its reason, the other manifests still match, exit 0, target byte-identical | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | EXPERTISE_MANIFEST_UNREADABLE | test_unreadable_manifest_is_named_and_skipped | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
 | RECORDED_EXPERTISE_PAGE_WITHDRAWN | M18 case_expertise_silence: with the seed's page removed, a plain install exits 0 with a `WARNING` naming the id and leaves the page and its entry; after the plant deletes the page the next run does not place it and keeps the entry; `--check` names the id and exits non-zero | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
@@ -3222,3 +3299,14 @@ only version surface it has, and it moves with each entry here.
   crate (cargo's `-`/`_` equivalence), and either file proposes
   `language/rust`. No existing contract changed; the cases are in
   `tests/test_corpus_match.py` (`test_cargo_manifests_propose_their_crates`).
+- 2026-12-12 — added EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER,
+  SEED_SKILL_PLACES_ITS_COMPANION_FOLDER and
+  EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE, with AC-36 to AC-38 (AC-30 to
+  AC-35 now live in SPEC-0026), for the owner's two humanizer corpus skills:
+  the owner decided on 2026-12-12 that they supersede the earlier humanizer,
+  so the English one is merged into `skill.humanizer` and placed on every
+  install with its folder, and the Italian one ships through `--expertise`,
+  proposed by language, whole folder; the excerpts files stay in the seed.
+  §6 gained the companion folder, the `files` list of a stamp entry, the
+  `language:` field and its proposal line. No existing contract changed; a
+  page or skill with no companion folder is placed and recorded as before.

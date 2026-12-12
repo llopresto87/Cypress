@@ -57,6 +57,7 @@ rediscovering it.
 ```
 skill-corpus/<name>.md          a generic procedure
 skill-corpus/<key>/<name>.md    a stack-keyed procedure
+skill-corpus/<name>/            its companion folder, when it has one
 ```
 
 One page per suggested procedure, kebab-case id, describing the skill in
@@ -99,6 +100,10 @@ Currently populated:
   - Data for review and rendering: `seed-demo-world-for-manual-ui-review`,
     `review-rendered-ui`.
   - Agents and process: `evolve-agent-charter`, `unit-of-work-retrospective`.
+  - Writing in a language: `humanizer-corpus-it` (the owner's corpus
+    skill for composing and revising Italian prose, imported on 2026-12-12
+    with its companion folder; its English counterpart is merged into
+    `skills/humanizer`, which every plant gets).
 - Stack-keyed:
   - `maven`: `spring-boot-major-line-upgrade`, `offline-legacy-build-harness`.
   - `npm`: `angular-major-upgrade`.
@@ -151,6 +156,31 @@ est_tokens: <measured: the file's bytes over four>
 
 The page carries no `origin:`; the installer writes `origin: corpus@<seed
 version>` when it places the page, generic or keyed.
+
+- `language:` (optional, flat pages only) is the primary subtag of the
+  language the procedure writes in (`en`, `it`). `--expertise propose` offers
+  the page to a plant whose `deliverable_language` has that subtag.
+- `seed_only:` (optional) lists companion files, by their path inside the
+  folder, that the seed keeps and never places.
+
+## Companion folder
+
+A page whose body links to material a single page cannot hold, such as
+references and scripts, keeps it in the directory beside it with the page's
+own name:
+`skill-corpus/<name>/` for `skill-corpus/<name>.md`. The page links into it by
+that relative path (`<name>/references/x.md`), so the link resolves in the
+seed and, after placement, in the plant: `--expertise` places the folder at
+`docs/graph/skills/<name>/`, each file recorded with its own hash and kept
+through the same refresh, edit and `--check` rules as the page, and each
+harness projection carries it one level down, at `<host>/skills/<name>/<name>/`
+(SPEC-0001 EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER). A file listed in
+`seed_only:` stays in the seed: `humanizer-corpus-it` keeps its 950 KB
+historical excerpts file there, and the two scripts that read it say how
+they fall back without it. A seed skill keeps its companion folder the same
+way, at `skills/<name>/<name>/`, placed on every install
+(SEED_SKILL_PLACES_ITS_COMPANION_FOLDER). No `.md` inside the folder is a corpus page;
+`python3 tests/seed-lint.py` reads the folder as the page's.
 
 ## Stack-keyed pages
 

@@ -1,0 +1,14 @@
+interface:
+  display_name: Humanizer Corpus · Italiano
+  short_description: Scrivi testi originali in italiano a partire da una richiesta
+  default_prompt: Usa $humanizer-corpus-it per scrivere un testo originale in italiano
+    a partire dalla mia richiesta, nella voce indicata.
+  icon_large: assets/icon.svg
+  icon_small: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

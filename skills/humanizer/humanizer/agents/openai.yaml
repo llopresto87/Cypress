@@ -1,0 +1,14 @@
+interface:
+  display_name: Humanizer Corpus · English
+  short_description: Write idiomatic English prose from an idea or request
+  default_prompt: Use $humanizer-corpus-en to write a new piece in English from this
+    request.
+  icon_large: assets/icon.svg
+  icon_small: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

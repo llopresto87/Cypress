@@ -1,0 +1,594 @@
+{
+  "version": "1.1",
+  "split_access": "Only train text was selected, displayed, or close-read. Other records were inspected only by code to apply the split filter; no dev/test text was displayed or analyzed.",
+  "seed": 20261209,
+  "selection_algorithm": "Filter split=train. For the selected language, order records by SHA256 of UTF-8 string 20261209|language|text_sha256. Order genre labels by ascending train population then label. Traverse genre order repeatedly; at each genre take the first ranked record with an unused author_key. Stop at 12 per language. No replacement based on stylistic desirability. Any missing sample after QA is replaced by the next ranked eligible record of the same genre, preserving surviving sample hashes and author uniqueness.",
+  "sample_size": 12,
+  "unique_authors_by_language": {
+    "it": 12
+  },
+  "sampled_ids": [
+    "it-train-0253",
+    "it-train-0231",
+    "it-train-0120",
+    "it-train-0080",
+    "it-train-0243",
+    "it-train-0206",
+    "it-train-0210",
+    "it-train-0059",
+    "it-train-0219",
+    "it-train-0289",
+    "it-train-0251",
+    "it-train-0082"
+  ],
+  "sampled_text_sha256": [
+    "b657000e180beb80a616622d227727de51e275977ddb677a74b163990e58a0e8",
+    "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e",
+    "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+    "da957f78bac7b3c4072af93d74452c2f05b0eab92c7917aeb76be151d3a8e839",
+    "dedef1e48df52ec1b859e475c55d7d603495e63bc46a7986ee1dcf48be4eae47",
+    "c1a7c079bb57f8f45a3c0673bef20f90203031f4344dcc7e030457c0e5cd7db2",
+    "9fb30f49c6ba41d5be4fedc0206226a0b956ad0dd51e1cf21285aaebd276de94",
+    "8817210e406f75602e5bea0df3428409f4331c77dec889a3af3d34e2cb327515",
+    "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd",
+    "ddd5d8d06c559dbaabac6aad6c1d40f0d9e06d954ac8c53b00dff7c0f39efb69",
+    "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af",
+    "cf70fbb1601d0f3730ab53d1ae43c75d71a5a89fd8f6c8c3519556a93e8e1f5a"
+  ],
+  "sample_counts_by_language_genre": {
+    "it": {
+      "travel_nature": 3,
+      "memoir_letters": 3,
+      "essay_argument": 2,
+      "expository": 2,
+      "narrative": 2
+    }
+  },
+  "scope": "Qualitative observations in this language alone. Twelve training records. No frequency or causality estimates.",
+  "observations": [
+    {
+      "id": "O10",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0253"
+      ],
+      "claim": "De Amicis labels an interpretation as his own and ends the episode by correcting a possible romantic reading of a gesture.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0253",
+          "text_sha256": "b657000e180beb80a616622d227727de51e275977ddb677a74b163990e58a0e8",
+          "excerpt": "qualcosa che interpretai per"
+        },
+        {
+          "sample_id": "it-train-0253",
+          "text_sha256": "b657000e180beb80a616622d227727de51e275977ddb677a74b163990e58a0e8",
+          "excerpt": "Potrei lasciar credere che fosse un bacio; ma era un pugno."
+        }
+      ],
+      "function": "The attribution limits the narrator’s knowledge; the final contrast produces humor by correcting a specific expectation.",
+      "implication": "Keep inference separate from fact and preserve a contrast that changes the reader’s interpretation. Humor can depend on exact information order.",
+      "limits": "The narrator’s historical cultural judgments are not endorsed as present-day descriptions; the observation is about the narrated mechanism.",
+      "sources": [
+        {
+          "id": "it-train-0253",
+          "source_id": "pg-it-30725",
+          "author": "De Amicis, Edmondo, 1846-1908",
+          "title": "Marocco",
+          "genre": "travel_nature",
+          "source_url": "https://www.gutenberg.org/cache/epub/30725/pg30725.txt",
+          "source_char_start": 49776,
+          "source_char_end": 51251,
+          "source_sha256": "be59d2cb1cfd37156cceb47eb00f885d1d2a025aeb23c0fcf24f8d47aa67f077",
+          "text_sha256": "b657000e180beb80a616622d227727de51e275977ddb677a74b163990e58a0e8"
+        }
+      ]
+    },
+    {
+      "id": "O11",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0231"
+      ],
+      "claim": "Mazzini repeats and changes the name of a publication’s form as commercial notices become articles and political activity.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0231",
+          "text_sha256": "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e",
+          "excerpt": "A poco a poco gli annunzî impinguarono e diventarono articoli."
+        },
+        {
+          "sample_id": "it-train-0231",
+          "text_sha256": "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e",
+          "excerpt": "La controversia letteraria si convertiva in politica"
+        },
+        {
+          "sample_id": "it-train-0231",
+          "text_sha256": "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e",
+          "excerpt": "un divieto governativo lo spense."
+        }
+      ],
+      "function": "The repeated institutional referent makes a transformation traceable; the closing action supplies a consequence rather than a restated moral.",
+      "implication": "Let paragraph progression follow a real change in state. Repeat a stable referent when it helps the reader follow that change.",
+      "limits": "This is a historical memoir’s account; its reported motives and government response were not independently fact-checked in this audit.",
+      "sources": [
+        {
+          "id": "it-train-0231",
+          "source_id": "pg-it-29082",
+          "author": "Mazzini, Giuseppe, 1805-1872",
+          "title": "Scritti di Giuseppe Mazzini, Politica ed Economia, Vol. I",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/29082/pg29082.txt",
+          "source_char_start": 36026,
+          "source_char_end": 37706,
+          "source_sha256": "5802846109dcca2977d51ddf2e37b4aa6f0ed67c097f4391c6cb098d31b74bf6",
+          "text_sha256": "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e"
+        }
+      ]
+    },
+    {
+      "id": "O12",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0120"
+      ],
+      "claim": "Pascoli repeats prepositional openings while assigning different groups distinct relations to Garibaldi.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0120",
+          "text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+          "excerpt": "nei lavoratori, dei quali egli conobbe la vita"
+        },
+        {
+          "sample_id": "it-train-0120",
+          "text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+          "excerpt": "nell'esercito, che l'ebbe generale a Varese"
+        },
+        {
+          "sample_id": "it-train-0120",
+          "text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+          "excerpt": "nei preti... anche nei preti, sì"
+        }
+      ],
+      "function": "The repeated frame supports an accumulating ceremonial argument; each group contributes different reported history, and the interruption marks a potentially unexpected inclusion.",
+      "implication": "Keep parallelism when its parts have distinct content and a rhetorical purpose. Repetition becomes a defect when it duplicates function without adding relevant information.",
+      "limits": "This is historical commemorative rhetoric, not a neutral survey or a universal modern writing template. The scope and reported historical claims were not independently verified in this audit.",
+      "sources": [
+        {
+          "id": "it-train-0120",
+          "source_id": "pg-it-58579",
+          "author": "Pascoli, Giovanni, 1855-1912",
+          "title": "Miei Pensieri di varia Umanità",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/58579/pg58579.txt",
+          "source_char_start": 298857,
+          "source_char_end": 300201,
+          "source_sha256": "cd2cd807e68d73a48cb65f404b2d539a71aaf255b205bae1d80032c8508332fc",
+          "text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec"
+        }
+      ]
+    },
+    {
+      "id": "O13",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0080",
+        "it-train-0251"
+      ],
+      "claim": "Mosso and Gozzano make historical episodes immediate through dated or counted events, concrete actions, and shifts in sentence pace.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0080",
+          "text_sha256": "da957f78bac7b3c4072af93d74452c2f05b0eab92c7917aeb76be151d3a8e839",
+          "excerpt": "A mezzogiorno del 12 novembre 1793"
+        },
+        {
+          "sample_id": "it-train-0251",
+          "text_sha256": "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af",
+          "excerpt": "resiste una settimana, due, tre"
+        },
+        {
+          "sample_id": "it-train-0251",
+          "text_sha256": "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af",
+          "excerpt": "mancano le munizioni, mancano i viveri"
+        }
+      ],
+      "function": "Anchors situate the scene; repeated actions and shortages accumulate pressure. The sequence carries emotional force before any general conclusion.",
+      "implication": "Use supplied time, quantities, and actions to structure a scene. Preserve their provenance; do not fabricate historical precision to increase vividness.",
+      "limits": "These are historically situated interpretations containing evaluative language. A vivid account is not proof of factual accuracy or neutrality; Gozzano’s work-level travel label does not fully describe this historical episode.",
+      "sources": [
+        {
+          "id": "it-train-0080",
+          "source_id": "pg-it-43179",
+          "author": "Mosso, A. (Angelo), 1846-1910",
+          "title": "Mesmer e il magnetismo La vita italiana durante la Rivoluzione francese e l'Impero",
+          "genre": "expository",
+          "source_url": "https://www.gutenberg.org/cache/epub/43179/pg43179.txt",
+          "source_char_start": 42365,
+          "source_char_end": 43199,
+          "source_sha256": "590994349534d29a06545e0a6741f3c8b99492b60852e74860d608f3788af532",
+          "text_sha256": "da957f78bac7b3c4072af93d74452c2f05b0eab92c7917aeb76be151d3a8e839"
+        },
+        {
+          "id": "it-train-0251",
+          "source_id": "pg-it-50996",
+          "author": "Gozzano, Guido, 1883-1916",
+          "title": "Verso la cuna del mondo: Lettere dall'India",
+          "genre": "travel_nature",
+          "source_url": "https://www.gutenberg.org/cache/epub/50996/pg50996.txt",
+          "source_char_start": 212622,
+          "source_char_end": 213536,
+          "source_sha256": "32adf33c49e5395bf3b6ea54772b22a0b0ecdbf84a6b32cb7a46eff3d6fe48b2",
+          "text_sha256": "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af"
+        }
+      ]
+    },
+    {
+      "id": "O14",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0243",
+        "it-train-0206"
+      ],
+      "claim": "Tarchetti and Mantegazza rely on particular geographic comparisons or language references, rather than a uniform simple vocabulary.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0243",
+          "text_sha256": "dedef1e48df52ec1b859e475c55d7d603495e63bc46a7986ee1dcf48be4eae47",
+          "excerpt": "ciò che è la Marinella a Napoli, ciò che è il Temple a Parigi"
+        },
+        {
+          "sample_id": "it-train-0206",
+          "text_sha256": "c1a7c079bb57f8f45a3c0673bef20f90203031f4344dcc7e030457c0e5cd7db2",
+          "excerpt": "wunderschön, wundergross, wunderhübsch"
+        }
+      ],
+      "function": "The references position an unfamiliar place or a speaker’s response through a presumed cultural repertoire.",
+      "implication": "Choose vocabulary and comparison for the reader and purpose. Naturalness does not mean replacing every specialist, foreign, or culturally specific expression with a generic alternative.",
+      "limits": "The references may be opaque to modern readers and can require explanation. Mantegazza’s historical generalizations about people and language are not validated or transferable advice.",
+      "sources": [
+        {
+          "id": "it-train-0243",
+          "source_id": "pg-it-28867",
+          "author": "Tarchetti, Iginio Ugo, 1841-1869",
+          "title": "Racconti fantastici",
+          "genre": "narrative",
+          "source_url": "https://www.gutenberg.org/cache/epub/28867/pg28867.txt",
+          "source_char_start": 33109,
+          "source_char_end": 33962,
+          "source_sha256": "818b262038d76ee7da26f60082d46c8b72c0dc71481a3e168ff604474da09f08",
+          "text_sha256": "dedef1e48df52ec1b859e475c55d7d603495e63bc46a7986ee1dcf48be4eae47"
+        },
+        {
+          "id": "it-train-0206",
+          "source_id": "pg-it-73650",
+          "author": "Mantegazza, Paolo, 1831-1910",
+          "title": "Un viaggio in Lapponia coll'amico Stephen Sommier",
+          "genre": "travel_nature",
+          "source_url": "https://www.gutenberg.org/cache/epub/73650/pg73650.txt",
+          "source_char_start": 11540,
+          "source_char_end": 12424,
+          "source_sha256": "5e4a708f5af55d801dbf62b394e2617316ec755f620ca8343394368746e7245a",
+          "text_sha256": "c1a7c079bb57f8f45a3c0673bef20f90203031f4344dcc7e030457c0e5cd7db2"
+        }
+      ]
+    },
+    {
+      "id": "O15",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0210",
+        "it-train-0082"
+      ],
+      "claim": "Colombi and Neera place emotional dissatisfaction inside a network of practical circumstances and relationships.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0210",
+          "text_sha256": "9fb30f49c6ba41d5be4fedc0206226a0b956ad0dd51e1cf21285aaebd276de94",
+          "excerpt": "le giornate erano molto lunghe per le nostre occupazioni da massaie"
+        },
+        {
+          "sample_id": "it-train-0082",
+          "text_sha256": "cf70fbb1601d0f3730ab53d1ae43c75d71a5a89fd8f6c8c3519556a93e8e1f5a",
+          "excerpt": "persone tutte buone che senza volerlo, senza saperlo, si facevano reciprocamente soffrire"
+        }
+      ],
+      "function": "The passage gives reasons for boredom or mutual suffering without reducing the people involved to a simple villain or an easy resolution.",
+      "implication": "Preserve complexity when it is supported by the text. Do not add a motivational conclusion or erase mixed feelings to make a narrative sound tidy.",
+      "limits": "These autobiographical interpretations are authorial positions, not independently established psychological diagnoses.",
+      "sources": [
+        {
+          "id": "it-train-0210",
+          "source_id": "pg-it-73094",
+          "author": "Colombi, marchesa, 1840-1920",
+          "title": "I ragazzi d'una volta e i ragazzi d'adesso",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/73094/pg73094.txt",
+          "source_char_start": 109306,
+          "source_char_end": 110268,
+          "source_sha256": "7db12933e3c21d7ec071918d8648c47c2a447338789d7fd28f3117462bb50a9e",
+          "text_sha256": "9fb30f49c6ba41d5be4fedc0206226a0b956ad0dd51e1cf21285aaebd276de94"
+        },
+        {
+          "id": "it-train-0082",
+          "source_id": "pg-it-60292",
+          "author": "Neera, 1846-1918",
+          "title": "Una giovinezza del secolo XIX",
+          "genre": "memoir_letters",
+          "source_url": "https://www.gutenberg.org/cache/epub/60292/pg60292.txt",
+          "source_char_start": 224270,
+          "source_char_end": 225048,
+          "source_sha256": "fcb56201880a0b6eecae48db4413ae222b8e6824fd27b932eedb13edcd05315c",
+          "text_sha256": "cf70fbb1601d0f3730ab53d1ae43c75d71a5a89fd8f6c8c3519556a93e8e1f5a"
+        }
+      ]
+    },
+    {
+      "id": "O16",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0059"
+      ],
+      "claim": "Carducci names prior contributions to an edition, then turns a supposedly unnecessary preface into a self-deprecating performance.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0059",
+          "text_sha256": "8817210e406f75602e5bea0df3428409f4331c77dec889a3af3d34e2cb327515",
+          "excerpt": "Dopo ciò una mia prefazione è da vero inutile."
+        },
+        {
+          "sample_id": "it-train-0059",
+          "text_sha256": "8817210e406f75602e5bea0df3428409f4331c77dec889a3af3d34e2cb327515",
+          "excerpt": "Ma la prefazione di un terzo qualunque a un libro non suo può ella essere mai altro che inutile?"
+        }
+      ],
+      "function": "The question and self-commentary arise from named editorial circumstances rather than an interchangeable introductory formula.",
+      "implication": "Diagnose prefacing and self-reference by their specific function and audience relationship. A blanket ban would remove part of this author’s chosen voice.",
+      "limits": "This is a literary preface with an established rhetorical posture; it does not justify adding performed candor to an ordinary status message.",
+      "sources": [
+        {
+          "id": "it-train-0059",
+          "source_id": "pg-it-46843",
+          "author": "Carducci, Giosuè, 1835-1907",
+          "title": "Conversazioni critiche",
+          "genre": "essay_argument",
+          "source_url": "https://www.gutenberg.org/cache/epub/46843/pg46843.txt",
+          "source_char_start": 121662,
+          "source_char_end": 122528,
+          "source_sha256": "aa5124af05229fedded44d7f8fd6087ef62b50f3f168abc93cdcfeb01147942c",
+          "text_sha256": "8817210e406f75602e5bea0df3428409f4331c77dec889a3af3d34e2cb327515"
+        }
+      ]
+    },
+    {
+      "id": "O17",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0219"
+      ],
+      "claim": "Artusi combines direct instruction with a personal animal anecdote and a strongly expressed opinion.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0219",
+          "text_sha256": "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd",
+          "excerpt": "il mio carissimo amico Sibillone"
+        },
+        {
+          "sample_id": "it-train-0219",
+          "text_sha256": "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd",
+          "excerpt": "Sono quindi da deplorare quelle pietose mamme"
+        }
+      ],
+      "function": "The personal reference and direct evaluation make the speaker visible and support the argument as he presents it.",
+      "implication": "Distinguish preserving an existing authorial voice from fabricating personality. A source may legitimately contain anecdotes and strong judgments that should not be invented for a new factual draft.",
+      "limits": "This passage contains historical medical advice, which this corpus does not validate. It must not be used as evidence for current health guidance or generalized parenting claims.",
+      "sources": [
+        {
+          "id": "it-train-0219",
+          "source_id": "pg-it-59047",
+          "author": "Artusi, Pellegrino, 1820-1911",
+          "title": "La scienza in cucina e l'arte di mangiar bene Manuale pratico per le famiglie",
+          "genre": "expository",
+          "source_url": "https://www.gutenberg.org/cache/epub/59047/pg59047.txt",
+          "source_char_start": 26986,
+          "source_char_end": 28057,
+          "source_sha256": "4b49e6e754b3f7c90e394d00b421f60061bffb39b9c212d2f956efad70901e47",
+          "text_sha256": "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd"
+        }
+      ]
+    },
+    {
+      "id": "O18",
+      "language": "it",
+      "evidence_type": "qualitative observation from training passages; implication is an editorial inference",
+      "sample_ids": [
+        "it-train-0289"
+      ],
+      "claim": "Collodi lets a moral instruction arise inside a concrete exchange involving a remembered injury and a present request for help.",
+      "evidence": [
+        {
+          "sample_id": "it-train-0289",
+          "text_sha256": "ddd5d8d06c559dbaabac6aad6c1d40f0d9e06d954ac8c53b00dff7c0f39efb69",
+          "excerpt": "Ma ti rammenti di quando, per cacciarmi di casa tua, mi tirasti un manico di martello?"
+        },
+        {
+          "sample_id": "it-train-0289",
+          "text_sha256": "ddd5d8d06c559dbaabac6aad6c1d40f0d9e06d954ac8c53b00dff7c0f39efb69",
+          "excerpt": "Hai ragione, Grillino, hai ragione da vendere"
+        }
+      ],
+      "function": "The repeated acknowledgement and explicit lesson are connected to the relationship and action of the scene.",
+      "implication": "Preserve repetition and explicit lessons when genre and established action support them. Do not mechanically delete every moral conclusion or force one onto an unrelated task.",
+      "limits": "This is didactic fiction and dialogue, not a default template for adult professional explanations.",
+      "sources": [
+        {
+          "id": "it-train-0289",
+          "source_id": "pg-it-52484",
+          "author": "Collodi, Carlo, 1826-1890",
+          "title": "Le avventure di Pinocchio: Storia di un burattino",
+          "genre": "narrative",
+          "source_url": "https://www.gutenberg.org/cache/epub/52484/pg52484.txt",
+          "source_char_start": 238425,
+          "source_char_end": 239220,
+          "source_sha256": "b51a398da257709bfd2c0007e42980935751276cdca4178d738fa4c92f799ae6",
+          "text_sha256": "ddd5d8d06c559dbaabac6aad6c1d40f0d9e06d954ac8c53b00dff7c0f39efb69"
+        }
+      ]
+    }
+  ],
+  "quality_flags": [
+    {
+      "sample_id": "it-train-0219",
+      "text_sha256": "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd",
+      "type": "historical_medical_content",
+      "detail": "Historical advice is not a source for present-day health recommendations."
+    },
+    {
+      "sample_id": "it-train-0251",
+      "text_sha256": "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af",
+      "type": "genre_granularity",
+      "detail": "Work-level travel genre contains a passage of historical battle narration. Work label alone does not determine passage function."
+    }
+  ],
+  "selection_qa_replacements": [
+    {
+      "removed_text_sha256": "c457bf898735938c28acfbe84f3363320540c94807743f1521b16340bba40df9",
+      "removed_source_id": "pg-it-48682",
+      "reason": "Substantial unmarked quotation of another author confirmed during attribution QA.",
+      "replacement_text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+      "replacement_sample_id": "it-train-0120",
+      "replacement_rule": "Next stable-hash-ranked Italian train essay_argument passage by an unused author; all other selected text hashes preserved."
+    }
+  ],
+  "sampled_records": [
+    {
+      "id": "it-train-0253",
+      "language": "it",
+      "genre": "travel_nature",
+      "author": "De Amicis, Edmondo, 1846-1908",
+      "author_key": "de-amicis-edmondo",
+      "source_id": "pg-it-30725",
+      "text_sha256": "b657000e180beb80a616622d227727de51e275977ddb677a74b163990e58a0e8",
+      "source_sha256": "be59d2cb1cfd37156cceb47eb00f885d1d2a025aeb23c0fcf24f8d47aa67f077"
+    },
+    {
+      "id": "it-train-0231",
+      "language": "it",
+      "genre": "memoir_letters",
+      "author": "Mazzini, Giuseppe, 1805-1872",
+      "author_key": "mazzini-giuseppe",
+      "source_id": "pg-it-29082",
+      "text_sha256": "201f76cb2b905853c36bad9f0d369047d4ed5eab564eaf44dc9dd84e4995779e",
+      "source_sha256": "5802846109dcca2977d51ddf2e37b4aa6f0ed67c097f4391c6cb098d31b74bf6"
+    },
+    {
+      "id": "it-train-0120",
+      "language": "it",
+      "genre": "essay_argument",
+      "author": "Pascoli, Giovanni, 1855-1912",
+      "author_key": "pascoli-giovanni",
+      "source_id": "pg-it-58579",
+      "text_sha256": "0e22b2a98a260f94735209ab317b5e49daf41351380b3f66d6507bc0f01c16ec",
+      "source_sha256": "cd2cd807e68d73a48cb65f404b2d539a71aaf255b205bae1d80032c8508332fc"
+    },
+    {
+      "id": "it-train-0080",
+      "language": "it",
+      "genre": "expository",
+      "author": "Mosso, A. (Angelo), 1846-1910",
+      "author_key": "mosso-a-angelo",
+      "source_id": "pg-it-43179",
+      "text_sha256": "da957f78bac7b3c4072af93d74452c2f05b0eab92c7917aeb76be151d3a8e839",
+      "source_sha256": "590994349534d29a06545e0a6741f3c8b99492b60852e74860d608f3788af532"
+    },
+    {
+      "id": "it-train-0243",
+      "language": "it",
+      "genre": "narrative",
+      "author": "Tarchetti, Iginio Ugo, 1841-1869",
+      "author_key": "tarchetti-iginio-ugo",
+      "source_id": "pg-it-28867",
+      "text_sha256": "dedef1e48df52ec1b859e475c55d7d603495e63bc46a7986ee1dcf48be4eae47",
+      "source_sha256": "818b262038d76ee7da26f60082d46c8b72c0dc71481a3e168ff604474da09f08"
+    },
+    {
+      "id": "it-train-0206",
+      "language": "it",
+      "genre": "travel_nature",
+      "author": "Mantegazza, Paolo, 1831-1910",
+      "author_key": "mantegazza-paolo",
+      "source_id": "pg-it-73650",
+      "text_sha256": "c1a7c079bb57f8f45a3c0673bef20f90203031f4344dcc7e030457c0e5cd7db2",
+      "source_sha256": "5e4a708f5af55d801dbf62b394e2617316ec755f620ca8343394368746e7245a"
+    },
+    {
+      "id": "it-train-0210",
+      "language": "it",
+      "genre": "memoir_letters",
+      "author": "Colombi, marchesa, 1840-1920",
+      "author_key": "colombi-marchesa",
+      "source_id": "pg-it-73094",
+      "text_sha256": "9fb30f49c6ba41d5be4fedc0206226a0b956ad0dd51e1cf21285aaebd276de94",
+      "source_sha256": "7db12933e3c21d7ec071918d8648c47c2a447338789d7fd28f3117462bb50a9e"
+    },
+    {
+      "id": "it-train-0059",
+      "language": "it",
+      "genre": "essay_argument",
+      "author": "Carducci, Giosuè, 1835-1907",
+      "author_key": "carducci-giosue",
+      "source_id": "pg-it-46843",
+      "text_sha256": "8817210e406f75602e5bea0df3428409f4331c77dec889a3af3d34e2cb327515",
+      "source_sha256": "aa5124af05229fedded44d7f8fd6087ef62b50f3f168abc93cdcfeb01147942c"
+    },
+    {
+      "id": "it-train-0219",
+      "language": "it",
+      "genre": "expository",
+      "author": "Artusi, Pellegrino, 1820-1911",
+      "author_key": "artusi-pellegrino",
+      "source_id": "pg-it-59047",
+      "text_sha256": "2313f2630b390713a07c92c8cd1d32e76dcd02d55b71b16c13856ea5e4ad6efd",
+      "source_sha256": "4b49e6e754b3f7c90e394d00b421f60061bffb39b9c212d2f956efad70901e47"
+    },
+    {
+      "id": "it-train-0289",
+      "language": "it",
+      "genre": "narrative",
+      "author": "Collodi, Carlo, 1826-1890",
+      "author_key": "collodi-carlo",
+      "source_id": "pg-it-52484",
+      "text_sha256": "ddd5d8d06c559dbaabac6aad6c1d40f0d9e06d954ac8c53b00dff7c0f39efb69",
+      "source_sha256": "b51a398da257709bfd2c0007e42980935751276cdca4178d738fa4c92f799ae6"
+    },
+    {
+      "id": "it-train-0251",
+      "language": "it",
+      "genre": "travel_nature",
+      "author": "Gozzano, Guido, 1883-1916",
+      "author_key": "gozzano-guido",
+      "source_id": "pg-it-50996",
+      "text_sha256": "840aa3c7011f13f748d30b565d2c63ec9480bf73363c42fda210e5bd2ce6f2af",
+      "source_sha256": "32adf33c49e5395bf3b6ea54772b22a0b0ecdbf84a6b32cb7a46eff3d6fe48b2"
+    },
+    {
+      "id": "it-train-0082",
+      "language": "it",
+      "genre": "memoir_letters",
+      "author": "Neera, 1846-1918",
+      "author_key": "neera",
+      "source_id": "pg-it-60292",
+      "text_sha256": "cf70fbb1601d0f3730ab53d1ae43c75d71a5a89fd8f6c8c3519556a93e8e1f5a",
+      "source_sha256": "fcb56201880a0b6eecae48db4413ae222b8e6824fd27b932eedb13edcd05315c"
+    }
+  ],
+  "training_file_sha256": "fa9949af8f982e632a22c05f1bf20afc81271c1b49e7ec9e74b47554937d397b",
+  "source_collection_sha256": "1d78b6a09b19bc7301f6374e301ca91855a2ff56f903d29f054d0497b8e9fbbd"
+}

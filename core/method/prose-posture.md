@@ -309,8 +309,9 @@ two are reconciled: recognizable voice, usable document.
 ## Neighbours
 
 - `docs/graph/skills/humanizer.md`: the procedure (document contract,
-  progressive execution, the rewriting passes, verification, output modes)
-  and the tool that floors it.
+  progressive execution, the rewriting passes, verification, output modes,
+  composing in English with its companion folder) and the tool that floors
+  it.
 - `method.engineering-posture` §8: instruction economy and the voice rule
   for model-facing text; `method.decision-economy`: when to stop
   explaining, and reading a request literally.

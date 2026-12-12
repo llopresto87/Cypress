@@ -365,7 +365,16 @@ holds the keyed-page rules).
   `Reference files`. Examples: `change-review-report.md` (the report a
   reviewer accepts or rejects a substantial change from without reading the
   diff), `dead-hostname-audit.md`, `review-rendered-ui.md`.
-- **Withdraw:** no manifest proposes a generic page. Grow and graft place one
+- A page may keep a **companion folder** beside it, `skill-corpus/<name>/`,
+  for references and scripts its body links to; it is placed and projected
+  with the page, and its `seed_only:` files stay in the seed
+  (`skill-corpus/README.md`, "Companion folder"). The Italian humanizer
+  corpus skill, `humanizer-corpus-it`, is the first: it composes and revises
+  Italian prose and declares `language: it`. Its English counterpart is
+  merged into the seed skill `skills/humanizer`, which every plant gets.
+- **Withdraw:** no manifest proposes a generic page; a page that declares
+  `language:` is proposed to a plant whose `deliverable_language` has that
+  primary subtag. Grow and graft place one
   when the plant's work needs the procedure, by its id
   (`install.sh <host> --expertise skill-corpus/<name>`; a keyed page is
   `skill-corpus/<key>/<name>`). It lands as the routable node

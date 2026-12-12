@@ -58,7 +58,7 @@ skill frontmatter carries:
 | brainstorm-socratic | `skill.brainstorm-socratic` | `brainstorm-socratic.method` | (none) | `protocol.brainstorm`, `skill.brainstorm-internal`, `skill.humanizer`, `skill.spec-author` | 1100 |
 | context-router | `skill.context-router` | `rule.knowledge`, `context-router.method`, `context-router.declaration`, `context-router.residency`, `context-router.menu`, `context-router.graph-over-harness` | `skill.knowledge-graph` | `skill.validate-knowledge` | 4048 |
 | holistic-editing | `skill.holistic-editing` | `holistic-editing.method`, `holistic-editing.forbidden-moves`, `holistic-editing.class-sweep` | (none) | `skill.context-router`, `protocol.test-first` | 2720 |
-| humanizer | `skill.humanizer` | `humanizer.method`, `humanizer.document-contract`, `humanizer.progressive-execution`, `humanizer.fact-preservation`, `humanizer.modes`, `humanizer.scope` | `method.prose-posture` | `skill.holistic-editing`, `skill.adr-writer`, `skill.spec-author`, `agent.docs-librarian`, `protocol.deliver` | 8355 |
+| humanizer | `skill.humanizer` | `humanizer.method`, `humanizer.document-contract`, `humanizer.progressive-execution`, `humanizer.fact-preservation`, `humanizer.modes`, `humanizer.scope`, `humanizer.compose` | `method.prose-posture` | `skill.holistic-editing`, `skill.adr-writer`, `skill.spec-author`, `agent.docs-librarian`, `protocol.deliver` | 9622 |
 | knowledge-graph | `skill.knowledge-graph` | `knowledge-graph.method`, `knowledge-graph.node-contract`, `knowledge-graph.linter`, `knowledge-graph.branch-shape` | (none) | `skill.context-router`, `skill.library-wiki`, `skill.validate-knowledge` | 2925 |
 | library-wiki | `skill.library-wiki` | `library-wiki.method`, `library-wiki.version-pinning` | (none) | `skill.research-and-ingest`, `protocol.ingest-library` | 1310 |
 | research-and-ingest | `skill.research-and-ingest` | `research-and-ingest.method`, `research-and-ingest.source-ranking` | (none) | `skill.library-wiki`, `agent.research-scout` | 1540 |
@@ -444,7 +444,8 @@ Source: `skills/humanizer/SKILL.md`
 
 **id:** `skill.humanizer` · **owns:** `humanizer.method`,
 `humanizer.document-contract`, `humanizer.progressive-execution`,
-`humanizer.fact-preservation`, `humanizer.modes`, `humanizer.scope` ·
+`humanizer.fact-preservation`, `humanizer.modes`, `humanizer.scope`,
+`humanizer.compose` ·
 **requires:** `method.prose-posture` · **peers:** `skill.holistic-editing`,
 `skill.adr-writer`, `skill.spec-author`, `agent.docs-librarian`,
 `protocol.deliver`
@@ -454,7 +455,9 @@ documentation so it reads naturally · draft the report or memo from these
 notes · empty contrast, one-line closer, forced triad, too many em dashes,
 bold labels on every bullet · polish the pull-request description or commit
 message before hand-off · did the rewrite drop a fact · audit this document
-for prose quality without rewriting it.
+for prose quality without rewriting it · write this in English from the
+notes, a letter, an email, an article or a story · match the writer's voice
+from an English sample.
 
 **What it does.** Drafts or revises prose whose value depends on the reader
 understanding and trusting it: documentation, README text, ADR and spec
@@ -466,6 +469,18 @@ what the voice is); the tool `docs/graph/prose-lint.py` (seed home
 `tools/prose-lint.py`) is the floor under it, reporting the tells a pattern
 can catch and proving under `--against <rev>` that a rewrite added and
 dropped nothing.
+
+**Composing in English** (`humanizer.compose`). The section "Humanizer
+Corpus · English" is the owner's English corpus skill, merged on 2026-12-12
+because it supersedes the earlier procedure for new writing: it composes the
+finished piece from a request, notes or a voice sample (stories, articles,
+essays, letters, email, messages) and routes correspondence, voice, cadence,
+revision, editorial choice and historical prose to the references in the
+companion folder `docs/graph/skills/humanizer/`, which every install places
+beside the node. The training excerpts two of its scripts read stay in the
+seed. The Italian counterpart is the corpus skill
+`skill-corpus/humanizer-corpus-it`, proposed by `--expertise propose` to a
+plant whose `deliverable_language` is Italian.
 
 **When to apply it** (`humanizer.scope`). A document, README, or runbook is
 written or refreshed for people; extensive code comments are written for
@@ -539,7 +554,9 @@ beside `agnosticism-lint.py` on every changed file.
 **Source and license.** Adapted from two MIT-licensed sources, the humanizer
 skill by Siqi Chen (2025) and the human-prose doctrine (4.0.0, whose holder
 is Luigi Lopresto); upstream notices are kept at
-`skills/humanizer/LICENSE.upstream`.
+`skills/humanizer/LICENSE.upstream`. The English corpus section and its
+folder carry their own MIT notices in
+`skills/humanizer/humanizer/references/attribution.md`.
 
 ---
 

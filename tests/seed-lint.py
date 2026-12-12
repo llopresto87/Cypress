@@ -2055,6 +2055,9 @@ def check_corpus_stack() -> None:
             parts = p.relative_to(base).parts
             if parts == ("README.md",):
                 continue
+            if corpus == "skill-corpus" and len(parts) > 1 \
+                    and (base / f"{parts[0]}.md").is_file():
+                continue          # a flat page's companion folder (skill-corpus/README.md)
             rel = p.relative_to(ROOT).as_posix()
             text = p.read_text(encoding="utf-8")
             meta = {}

@@ -1155,6 +1155,12 @@ project_skills() {
         name="${f##*/}"; name="${name%.md}"
         case "$name" in _*|index|README) continue ;; esac
         place_file "$f" "$dest/$name/SKILL.md"
+        # A corpus skill's companion folder (docs/graph/skills/<name>/, placed
+        # by --expertise) rides one level down, so the node's relative links
+        # (<name>/references/...) resolve from the projection as from the graph.
+        if [[ -d "$home/$name" && ! -L "$home/$name" ]]; then
+            place_tree "$home/$name" "$dest/$name/$name"
+        fi
     done
 }
 
@@ -1750,6 +1756,30 @@ place_docs_skeleton() {
     done < <(find "$src" -type f -print0)
 }
 
+# place_companion SRC_DIR DEST_DIR NODE_FILE
+# place_tree for a skill's companion folder, less the files the node lists
+# under `seed_only:` (paths relative to the folder): data the seed keeps for
+# its own tools, which no plant session reads. The list is read from the
+# node's frontmatter, one `  - path` item per line, as tools/frontmatter.py
+# reads it.
+place_companion() {
+    local src="$1" dest="$2" node="$3" f rel
+    local -a skip=()
+    while IFS= read -r rel; do
+        [[ -n "$rel" ]] && skip+=("$rel")
+    done < <(awk 'NR==1 && $0=="---" {fm=1; next}
+                  fm && $0=="---" {exit}
+                  fm && /^[A-Za-z_]+:/ {key=$1; next}
+                  fm && key=="seed_only:" && /^  - / {sub(/^  - /, ""); print}' "$node")
+    ensure_dir "$dest"
+    while IFS= read -r -d '' f; do
+        rel="${f#"$src"/}"
+        [[ ${#skip[@]} -gt 0 ]] && [[ " ${skip[*]} " == *" $rel "* ]] && continue
+        place_file "$f" "$dest/$rel"
+    done < <(find "$src" \( -type f -o -type l \) -not -name '*.pyc' \
+                  -not -name '.DS_Store' -not -path '*/__pycache__/*' -print0)
+}
+
 # place_graph_machinery: the seed's method surface — protocols, skills
 # (flattened <name>.md), agents, method/posture nodes, and the Tier-3
 # template artifacts — lives INSIDE the graph as seed-owned routable
@@ -1774,6 +1804,13 @@ place_graph_machinery() {
     for d in "$SEED_ROOT/skills"/*/; do
         name="${d%/}"; name="${name##*/}"
         place_file "${d%/}/SKILL.md" "$g/skills/$name.md"
+        # A skill's companion folder (skills/<name>/<name>/) lands beside its
+        # node as docs/graph/skills/<name>/, so the node's relative links
+        # (<name>/references/...) resolve in the seed, the graph and every
+        # projection alike (project_skills carries it one level down).
+        if [[ -d "${d%/}/$name" ]]; then
+            place_companion "${d%/}/$name" "$g/skills/$name" "${d%/}/SKILL.md"
+        fi
     done
     place_tree "$SEED_ROOT/templates" "$g/templates"
     TRACK_RECREATION=0
@@ -1986,6 +2023,64 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+COMPANION_PATH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
+
+
+def seed_only(cid):
+    """The `seed_only:` list of a skill page's frontmatter: companion files the
+    seed keeps and never places (skill-corpus/README.md, "Companion folder")."""
+    m = FRONTMATTER.match(source(cid).read_text(encoding="utf-8", errors="replace"))
+    out, inside = [], False
+    for line in (m.group(1) if m else "").splitlines():
+        if re.match(r"^seed_only\s*:", line):
+            inside = True
+            continue
+        if inside:
+            item = re.match(r"^\s+-\s+(.+?)\s*$", line)
+            if not item:
+                break
+            out.append(item.group(1).strip("'\""))
+    return out
+
+
+def companion(cid):
+    """(path inside the folder, seed file) of each file a skill page's companion
+    folder places, sorted. The folder is the directory beside the page with
+    the page's own name; its `seed_only:` files, bytecode and links are left
+    out. [] when there is none."""
+    if not cid.startswith("skill-corpus/"):
+        return []
+    d = seed / cid
+    if d.is_symlink() or not d.is_dir():
+        return []
+    skip = set(seed_only(cid))
+    out = []
+    for f in sorted(d.rglob("*")):
+        r = f.relative_to(d).as_posix()
+        if f.is_symlink() or not f.is_file() or r in skip or f.name == ".DS_Store" \
+                or f.suffix == ".pyc" or "__pycache__" in r.split("/"):
+            continue
+        out.append((r, f))
+    return out
+
+
+def units(cid):
+    """(placed path, renderer) of everything an id places: its page first, then
+    each companion file in the folder named after the page, beside it."""
+    page = dest(cid)
+    out = [(page, lambda: render(cid))]
+    for r, f in companion(cid):
+        out.append((f"{page[:-3]}/{r}", (lambda f=f: f.read_bytes())))
+    return out
+
+
+def render_unit(cid, rel):
+    for path, make in units(cid):
+        if path == rel:
+            return make()
+    raise Refused(f"{cid}: places nothing at {rel}")
+
+
 def on_disk(rel):
     """The bytes at the placed path, or None when it is absent, a link or not
     a regular file: a link is never read through."""
@@ -2016,6 +2111,9 @@ def why_not(cid):
             return f"{cid}: the page carries no node frontmatter, so it cannot be placed as a skill node"
         if (seed / "skills" / name / "SKILL.md").is_file():
             return f"{cid}: places at {dest(cid)}, a seed-owned skill node"
+        for r, _ in companion(cid):
+            if not COMPANION_PATH.match(r):
+                return f"{cid}: its companion folder holds {r!r}, a path outside the plain alphabet the record allows"
     if (seed / "templates" / "docs" / dest(cid)[len("docs/graph/"):]).is_file():
         return f"{cid}: places at {dest(cid)}, a scaffold leaf the seed places"
     return None
@@ -2043,6 +2141,14 @@ def recorded_entries():
         if not ok:
             raise Refused(f".cypress/seed.json holds an expertise entry that is not "
                           f"{{id, path, sha256}} with the path its id places at, or repeats an id: {json.dumps(e)}")
+        files = e.get("files", [])
+        folder = e["path"][:-3] + "/"
+        if not isinstance(files, list) or not all(
+                isinstance(x, dict) and isinstance(x.get("path"), str) and isinstance(x.get("sha256"), str)
+                and x["path"].startswith(folder) and COMPANION_PATH.match(x["path"][len(folder):])
+                and HEX.match(x["sha256"]) for x in files):
+            raise Refused(f".cypress/seed.json holds an expertise entry whose 'files' is not a list of "
+                          f"{{path, sha256}} under {folder}: {json.dumps(e)}")
         seen.add(e["id"])
         out.append(e)
     return out
@@ -2080,26 +2186,43 @@ def plan():
             print(f"WITHDRAWN\t{cid}\t{rel}")
             entries[cid] = rec
             continue
-        new = render(cid)
-        disk = on_disk(rel)
-        if rec is None:
-            if present(rel):
-                print(f"OWNED\t{cid}\t{rel}")
-                continue
-            how = "new"
-        elif not present(rel):
-            how = "recreate"
-        elif disk is None or digest(disk) != rec["sha256"]:
-            print(f"EDITED\t{cid}\t{rel}")
-            entries[cid] = rec
+        if rec is None and present(rel):
+            print(f"OWNED\t{cid}\t{rel}")
             continue
-        else:
-            how = "same" if disk == new else "refresh"
-        print(f"PLACE\t{cid}\t{rel}\t{digest(new)}\t{how}")
-        entries[cid] = {"id": cid, "path": rel, "sha256": digest(new)}
+        recorded_sha = {rel: rec["sha256"]} if rec else {}
+        for x in (rec or {}).get("files", []):
+            recorded_sha[x["path"]] = x["sha256"]
+        kept = {}
+        placed = set()
+        for path, make in units(cid):
+            placed.add(path)
+            part = "page" if path == rel else "companion"
+            new, disk, was = make(), on_disk(path), recorded_sha.get(path)
+            if was is None:
+                if present(path):
+                    print(f"OWNED\t{cid}\t{path}")
+                    continue
+                how = "new"
+            elif not present(path):
+                how = "recreate"
+            elif disk is None or digest(disk) != was:
+                print(f"EDITED\t{cid}\t{path}")
+                kept[path] = was
+                continue
+            else:
+                how = "same" if disk == new else "refresh"
+            print(f"PLACE\t{cid}\t{path}\t{digest(new)}\t{how}\t{part}")
+            kept[path] = digest(new)
+        for path, was in sorted(recorded_sha.items()):
+            if path not in placed:
+                print(f"WITHDRAWN\t{cid}\t{path}")
+                kept[path] = was
+        entries[cid] = {"id": cid, "path": rel, "sha256": kept[rel],
+                        "files": [{"path": k, "sha256": v} for k, v in sorted(kept.items()) if k != rel]}
     for cid in sorted(entries):
         e = entries[cid]
-        print(f"ENTRY\t{e['id']}\t{e['path']}\t{e['sha256']}")
+        files = ";".join(f"{x['path']}={x['sha256']}" for x in e.get("files", []))
+        print(f"ENTRY\t{e['id']}\t{e['path']}\t{e['sha256']}\t{files}")
 
 
 def check():
@@ -2118,18 +2241,31 @@ def check():
                   f"carries it; {rel} and its record entry are left as they are, and graft Phase 4 decides "
                   f"whether the plant keeps the page", file=sys.stderr)
             bad = 1
-        elif not present(rel):
-            print(f"[seed] WARNING: --check: expertise page {rel} ({cid}) is missing; re-run install.sh "
-                  f"to place it again", file=sys.stderr)
-            bad = 1
-        elif on_disk(rel) is None or digest(on_disk(rel)) != e["sha256"]:
-            print(f"[seed] --check: expertise page {rel} ({cid}) was edited by the plant; left for graft "
-                  f"Phase 4 to merge the corpus's newer layer into it")
-            edited += 1
-        elif digest(render(cid)) != e["sha256"]:
-            print(f"[seed] WARNING: --check: expertise page {rel} ({cid}) is stale: the running seed would "
-                  f"place newer bytes; re-run install.sh to refresh it", file=sys.stderr)
-            bad = 1
+        else:
+            current = dict(units(cid))
+            for path, was in [(rel, e["sha256"])] + [(x["path"], x["sha256"]) for x in e.get("files", [])]:
+                if path not in current:
+                    print(f"[seed] WARNING: --check: expertise file {path} ({cid}) is recorded but the running "
+                          f"seed no longer places it; left as it is", file=sys.stderr)
+                    bad = 1
+                elif not present(path):
+                    print(f"[seed] WARNING: --check: expertise page {path} ({cid}) is missing; re-run install.sh "
+                          f"to place it again", file=sys.stderr)
+                    bad = 1
+                elif on_disk(path) is None or digest(on_disk(path)) != was:
+                    print(f"[seed] --check: expertise page {path} ({cid}) was edited by the plant; left for graft "
+                          f"Phase 4 to merge the corpus's newer layer into it")
+                    edited += 1
+                elif digest(current[path]()) != was:
+                    print(f"[seed] WARNING: --check: expertise page {path} ({cid}) is stale: the running seed would "
+                          f"place newer bytes; re-run install.sh to refresh it", file=sys.stderr)
+                    bad = 1
+            recorded = {rel} | {x["path"] for x in e.get("files", [])}
+            for path in sorted(set(current) - recorded):
+                if not present(path):
+                    print(f"[seed] WARNING: --check: expertise file {path} ({cid}) is missing; re-run install.sh "
+                          f"to place it", file=sys.stderr)
+                    bad = 1
     if not bad and not edited:
         print(f"[seed] --check: the expertise pages are up to date ({len(record)} recorded).")
     elif not bad:
@@ -2144,7 +2280,8 @@ try:
     elif mode == "check":
         sys.exit(check())
     elif mode == "render":
-        sys.stdout.buffer.write(render(sys.argv[2]))
+        cid = sys.argv[2]
+        sys.stdout.buffer.write(render_unit(cid, sys.argv[3]) if len(sys.argv) > 3 else render(cid))
 except Refused as exc:
     print("ERR\t" + str(exc))
     if mode != "plan":
@@ -2189,15 +2326,18 @@ place_expertise() {
     [[ $EXPERTISE_DONE -eq 0 ]] || return 0
     EXPERTISE_DONE=1
     [[ ${#EXPERTISE_PLAN[@]} -gt 0 ]] || return 0
-    local line kind cid rel sha how staged
+    local line kind cid rel sha how part staged
     log "placing the corpus pages recorded or listed for this plant (--expertise)"
     for line in "${EXPERTISE_PLAN[@]}"; do
-        IFS='	' read -r kind cid rel sha how <<<"$line"
+        IFS='	' read -r kind cid rel sha how part <<<"$line"
         case "$kind" in
             PLACE)
                 staged="$STAGE/expertise/$rel"
-                place_state <(expertise_py render "$cid") "$staged"
+                place_state <(expertise_py render "$cid" "$rel") "$staged"
                 place_generated "$staged" "$PROJECT_DIR/$rel"
+                # a companion file is named only when it was re-placed; its
+                # page's line already says where the folder came from
+                [[ "$part" != "companion" || "$how" == "recreate" ]] || continue
                 case "$how" in
                     new)      log "  $rel  ($cid, corpus@$SEED_VERSION)" ;;
                     refresh)  log "  $rel  refreshed from the running seed ($cid, corpus@$SEED_VERSION)" ;;
@@ -4142,12 +4282,23 @@ PYEOF
         # the ENTRY lines of this run's plan, sorted by id, and no key at all when
         # nothing is recorded. Ids and paths are validated to a plain path
         # alphabet by the plan, so they need no JSON escaping.
-        local entry kind eid epath esha esep=""
+        local entry kind eid epath esha efiles efile fsep esep=""
         for entry in ${EXPERTISE_PLAN[@]+"${EXPERTISE_PLAN[@]}"}; do
-            IFS='	' read -r kind eid epath esha <<<"$entry"
+            IFS='	' read -r kind eid epath esha efiles <<<"$entry"
             [[ "$kind" == "ENTRY" ]] || continue
             [[ -n "$esep" ]] || printf ',\n  "expertise": [\n'
-            printf '%s    {"id": "%s", "path": "%s", "sha256": "%s"}' "$esep" "$eid" "$epath" "$esha"
+            printf '%s    {"id": "%s", "path": "%s", "sha256": "%s"' "$esep" "$eid" "$epath" "$esha"
+            # a corpus skill's companion files, each with the hash it was placed with
+            if [[ -n "$efiles" ]]; then
+                printf ', "files": ['
+                fsep=""
+                while IFS= read -r -d ';' efile; do
+                    printf '%s{"path": "%s", "sha256": "%s"}' "$fsep" "${efile%=*}" "${efile##*=}"
+                    fsep=", "
+                done <<<"$efiles;"
+                printf ']'
+            fi
+            printf '}'
             esep=$',\n'
         done
         [[ -z "$esep" ]] || printf '\n  ]'
