@@ -6,7 +6,12 @@
 > `install.sh all github-copilot`), prints a `DEPRECATED` notice, and gets no
 > new features. `install.sh all` no longer includes it. Copilot reads
 > `.claude/settings.json`, so the Claude Code route and status hooks still
-> reach it there and fail open.
+> reach it there and fail open. A plant's role adaptation
+> (`docs/graph/_schema.md`, "Role adaptations") is outside Copilot's support
+> boundary: `.github/agents/` carries the charter as it is, the status hook runs
+> without `--role-context` and prints what it printed before, and the
+> adaptation reaches its role on Claude Code, opencode and Prime Agent
+> ([ADR-0039](../../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
 
 This page says which Copilot file each seed file becomes. GitHub Copilot reads
 several customization layers, each with its own file format:

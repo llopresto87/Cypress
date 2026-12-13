@@ -97,7 +97,7 @@ fact, and it stands on its own.
   the code reveals. Record ONLY rationale the source shows; mark the
   rest `not recorded`. A candidate list, not an authored ADR.
 
-## 9 — Expertise and specialist signals  → expertise.* nodes + project-specific expert agents
+## 9 — Expertise, role and specialist signals  → expertise.* nodes, role adaptations + project-specific expert agents
 
 - **Expertise (the usual outcome).** For each core or significant stack
   element in §5/§0: the libraries and platform pieces it is used *with*
@@ -113,9 +113,27 @@ fact, and it stands on its own.
   task shape, the collections or expertise nodes it would read, and the
   `needs` it satisfies. The author decides; the scout only supplies
   grounded evidence.
-- `none found` is a real answer for either half and a common one for the
-  second; say it explicitly, because an unrecorded decision reads exactly
-  like a section nobody opened.
+- **Existing roles (behavioral signals).** Evidence that an existing role
+  should work differently in this boundary: a review rule the history
+  enforces, an obligation an incident record or the owner's dated words
+  impose, a hook or charter in the agent-operations system that changes a
+  role's steps. Per signal: the role it concerns, the source (`path:line`
+  or the dated record), the task shape, and one class:
+  - *missing knowledge* → an expertise or topic node;
+  - *routing failure* → a sharper `load_when` on the owner that exists;
+  - *shared project rule* → the topic's node, or `crosscut.operator` for a
+    rule about working with the owner;
+  - *reusable procedure* → a project skill;
+  - *role-specific behavioral requirement* → that role's adaptation
+    (`docs/graph/_schema.md`, "Role adaptations"), with the scenario where
+    the adapted role acts differently;
+  - *separate execution context* → the agents half above.
+  A technology's presence alone is knowledge, never an adaptation. Record
+  every role you assessed, including "assessed, no change: <evidence>" and
+  "deferred: <the evidence it needs>"; both are results.
+- `none found` is a real answer for each part and a common one for the
+  last two; say it explicitly, because an unrecorded decision reads
+  exactly like a section nobody opened.
 
 ## 10 — Operational evidence  → runbooks/ + verification (discovered)
 

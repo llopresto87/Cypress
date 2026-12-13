@@ -197,6 +197,24 @@ STOPWORDS = frozenset(
 # --- end canonical stopwords -----------------------------------------------
 
 
+# A role adaptation (a `kind: method`, `origin: project` node that carries
+# `adapts: <agent id>`) is delivered only through its role's composition
+# (agent_compose.py beside this file, the one home of its rules), so routing
+# never selects it and a malformed candidate never falls through as an ordinary
+# method. agent_compose.py carries this block byte for byte; seed-lint keeps
+# the two equal.
+# --- canonical role-adaptation candidate ---
+ADAPTATION_FORMAT_FAMILY = "cypress.role-adaptation/"
+
+
+def is_adaptation_candidate(meta) -> bool:
+    fmt = meta.get("format")
+    fmts = fmt if isinstance(fmt, list) else [fmt]
+    return "adapts" in meta or any(isinstance(f, str) and f.startswith(ADAPTATION_FORMAT_FAMILY)
+                                   for f in fmts)
+# --- end canonical role-adaptation candidate ---
+
+
 class LintError(Exception):
     pass
 
@@ -494,6 +512,37 @@ def check_unique_ownership(nodes: list, errs: list) -> None:
                 )
             else:
                 home[fact] = n.id
+
+
+def _adaptation_helper():
+    """agent_compose.py, loaded by file path from beside this file the first
+    time a role adaptation has to be validated; None when it is absent or
+    cannot load."""
+    try:
+        spec = _ilu.spec_from_file_location(
+            "cypress_agent_compose", _Path(__file__).resolve().parent / "agent_compose.py")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception:
+        return None
+    return mod if callable(getattr(mod, "adaptations", None)) else None
+
+
+def check_role_adaptations(nodes: list, errs: list) -> None:
+    """Every role adaptation candidate is valid, binds one existing agent, is the
+    only one that does, and no `requires`, `composes` or `always_loads` reaches
+    it (_schema.md "Role adaptations", rule 22). The rules live in
+    agent_compose.py; this passes it the graph's nodes."""
+    if not any(is_adaptation_candidate(n.meta) for n in nodes):
+        return
+    helper = _adaptation_helper()
+    if helper is None:
+        errs.append("role adaptations are present but docs/graph/agent_compose.py is missing or "
+                    "unreadable, so none can be validated; re-run install.sh to place it")
+        return
+    records = [{"path": "docs/graph/" + n.path.relative_to(HERE).as_posix(),
+                "dir": n.path.parent.name, "meta": n.meta, "body": n.body} for n in nodes]
+    errs.extend(helper.adaptations(records)[1])
 
 
 def check_unique_ids(nodes: list, errs: list) -> None:
@@ -1559,6 +1608,7 @@ def resolve(nodes: list, task: str):
     How, `not_loaded` pairs each node with its Skip, and `notices` holds
     (code, text) pairs.
     """
+    nodes = [n for n in nodes if not is_adaptation_candidate(n.meta)]   # a role adaptation is no route entry
     by_id = {n.id: n for n in nodes}
     written = _written_words(task)
     seq = [w for w, _raw in written]
@@ -1818,6 +1868,9 @@ def show_view(n) -> str:
     origin = [f"{key}: {n.meta[key]}" for key in SHOW_ORIGIN if key in n.meta]
     if origin:
         head.append(" ".join(origin))
+    if is_adaptation_candidate(n.meta):
+        head.append("role-adaptation: inspection only; this text reaches a role through "
+                    "agent_compose.py, never through this view")
     shown = {"id", "title", *SHOW_EDGES, *SHOW_LEAVES, *SHOW_ORIGIN} | SHOW_DROPS
     head += [f"{key}: {joined(value)}" for key, value in n.meta.items() if key not in shown]
     return "\n".join(head) + "\n\n" + n.body.removeprefix("\n")
@@ -2145,6 +2198,7 @@ def main() -> int:
     check_unique_ids(nodes, errs)
     check_unique_ownership(nodes, errs)
     check_edges(nodes, errs)
+    check_role_adaptations(nodes, errs)
     check_acyclic(nodes, errs)
     check_acyclic(nodes, errs, "composes", " ~> ")
     check_composition_triggers(nodes, warns)

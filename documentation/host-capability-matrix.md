@@ -101,7 +101,7 @@ hosts and targets no frozen host.
 | Per-session injection dedup | mechanically enforced | unsupported⁸ | unsupported | degraded³ | mechanically enforced⁵ |
 | Pre-tool guard | mechanically enforced | mechanically enforced | unsupported | unsupported | unsupported |
 | Slash commands | mechanically enforced | mechanically enforced | unsupported | mechanically enforced | mechanically enforced |
-| Always-applied instructions | mechanically enforced (66 949 B, recorded exemption) | mechanically enforced (66 949 B, recorded exemption) | mechanically enforced (≤ 24 328 B)⁴ | mechanically enforced (29 972 B) | mechanically enforced (18 601 B) |
+| Always-applied instructions | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (≤ 24 328 B)⁴ | mechanically enforced (29 972 B) | mechanically enforced (18 601 B) |
 
 ¹ The leaf/coordinator split (who holds the spawn tool at all: `Agent` on Claude Code, `Task` accepted) is read by the
 harness from each agent's `tools:` line, and ADR-0003 classes that read
@@ -593,8 +593,8 @@ function's own computation against current sources:
 
 | Harness | Formula | Measured |
 |---|---|---|
-| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 66 949 B (recorded exemption) |
-| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 66 949 B (recorded exemption) |
+| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 063 B (recorded exemption) |
+| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 063 B (recorded exemption) |
 | Codex CLI | kernel + agent descriptions + skill descriptions⁴ | ≤ 24 328 B |
 | Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 18 601 B |
 | GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 29 972 B |
@@ -617,6 +617,37 @@ the orchestrator is the default agent, so its charter and always-loaded nodes
 are the main session's system prompt on every session, a second recorded debt
 (owner decision, 2026-11-10); the host's own coding prompt does not apply to
 that agent, and a user can switch to the host's `build` agent.
+In 10.0.0 the Claude Code and opencode figures rose by 114 bytes, which are the `delegation.gap-remedy` text in `method.delegation`, which
+the orchestrator always loads. A plant's own orchestrator adaptation adds its
+body to the same surface in that plant; the seed's figure carries none.
+
+### Role adaptation (10.0.0)
+
+A plant's role adaptation (`docs/graph/_schema.md`, "Role adaptations";
+[ADR-0039](../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md))
+reaches its role through the role's composed prompt, which
+`docs/graph/agent_compose.py` builds on every host that composes one. This
+section is not a matrix row: no host's delivery has been observed on a live
+session yet, and the cells rise only on an observation.
+
+- **Claude Code: projected.** `install.sh claude-code` composes the adaptation
+  into `.claude/agents/<name>.md`, and an orchestrator adaptation into
+  `.claude/output-styles/orchestrator.md`. A finding stops the install before
+  it publishes, and `--check` names a stale projection.
+- **opencode: projected.** `install.sh opencode` composes it into the agent's
+  body in `.opencode/agents/`, the same bytes as Claude Code's body.
+- **Prime Agent: brief-enforced.** A child receives its role's composition in
+  the `## Your charter` section of `brief.py --charter`. The parent receives
+  the orchestrator's composition through `status-hook.py
+  --role-context=orchestrator`, which only `status-extension.ts` passes, for a
+  session that reported depth 0, at every reset event the status text follows.
+- **Codex CLI and GitHub Copilot: unsupported.** Both are frozen hosts
+  (ADR-0009) and keep their established behavior; the adaptation is outside
+  their support boundary. GitHub Copilot's status hook runs without
+  `--role-context`, so its output is unchanged.
+
+A running session keeps the prompt it loaded on every host: start a new
+session after a recompose (Prime re-injects at its reset events).
 
 ## Defects to close
 

@@ -35,7 +35,7 @@ status_evidence: tests/test_agent_lint.py (CorpusHonestyTests, CompoundFragmentT
 - **Date:** 2026-09-13
 - **Last reviewed:** 2026-10-07
 - **Related grill section:** docs/plans/grill-7.15.0-remediation.md §0.3, §5 slice 7; docs/plans/grill-7.37.0-routing-context.md §9 (the node router, 7.37.0); docs/plans/grill-8.1.2-tool-surfacing.md §12 question 12 (a path route adds the seed skills whose phrase the task holds, 8.1.2)
-- **Related ADRs:** adr-0001-mechanical-agent-router, adr-0003-enforcement-layering-honesty, adr-0026-node-router-ladder-and-gated-corpus (accepted; its "Amendment, 8.1.2" ratified by the owner 2026-10-07, commit af0bbb0), adr-0030-a-seed-tool-is-surfaced-by-a-seed-skill
+- **Related ADRs:** adr-0001-mechanical-agent-router, adr-0003-enforcement-layering-honesty, adr-0026-node-router-ladder-and-gated-corpus (accepted; its "Amendment, 8.1.2" ratified by the owner 2026-10-07, commit af0bbb0), adr-0030-a-seed-tool-is-surfaced-by-a-seed-skill, adr-0039-role-adaptation-is-a-plant-owned-method-node (accepted; a role adaptation is never routed)
 - **Supersedes:** —
 - **Superseded by:** —
 
@@ -644,6 +644,34 @@ loaded node always loads with it. Tiers, phrases and constants are §6's.
   finding F4). The same fail-open trade as the agent router: a pre-growth
   plant routing the seed graph alone takes the measured key
 
+### Contract: ROLE_ADAPTATION_IS_NEVER_ROUTED
+- **Given:** a graph holding a role adaptation candidate, valid or malformed
+  (a node carrying `adapts`, or a `format` of the `cypress.role-adaptation/`
+  family), whose `load_when` and body share words with a task, and a task
+  that names its id, its path, or those words
+- **When:** `graph-lint.py --plan`, `--plan-json` and `--plan --role <name>`
+  run on that task
+- **Then:** the candidate is absent from LOAD and from the skip block, wins no
+  tier, enters no dependency closure, and every other node's entry is what
+  the same graph without the candidate gives: `resolve()` filters every
+  candidate out before any tier runs
+- **And:** `graph-lint.py` (lint mode) reports each malformed candidate as an
+  error, with the findings `agent_compose.py` beside it names
+- **And:** `graph-lint.py --show <id>` still prints the node, with a
+  `role-adaptation:` line saying the view is inspection only and the text
+  reaches its role through `agent_compose.py`
+
+### Contract: PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE
+- **Given:** a charter whose `always_loads` names one node whole and a second
+  node by `#` selector (one or more of its sections), and a task whose words
+  load both nodes by routing
+- **When:** `graph-lint.py --plan <task> --role <name>` runs
+- **Then:** the whole-node entry is left out of LOAD, because the role's
+  system prompt carries it, and the node named by selector stays in LOAD,
+  because the prompt carries only the selected sections and the remainder
+  is the router's to load
+- **And:** without `--role` both nodes load as routing gives them
+
 ## 5. Non-functional requirements
 
 - **Compatibility:** stdlib `python3` only; the router runs on every harness.
@@ -946,6 +974,11 @@ ROUTE (ranked, confidence: HIGH)     # the compound itself still routes
 - [x] AC-13 (2026-11-30): each task of the representative set ranks its own
       agent first under `--route`, row by row and whatever the band — maps to
       A_CONTRACT_ROW_RANKS_ITS_AGENT_FIRST
+- [ ] AC-14 (10.0.0): a role adaptation, valid or malformed, never enters a
+      route by any tier, and a charter's selector-only `always_loads` entry
+      leaves the rest of its node routable — maps to
+      ROLE_ADAPTATION_IS_NEVER_ROUTED,
+      PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE
 
 ## 10. Test mapping
 
@@ -1009,6 +1042,13 @@ ROUTE (ranked, confidence: HIGH)     # the compound itself still routes
 | RARITY_AMPLIFIES_ONLY_A_CONFIDENT_MATCH | test_rarity_amplifies_only_a_confident_match (node router) | tests/test_graph_lint.py | integration | green |
 | COMPOUND_FRAGMENT_IS_WEAK_EVIDENCE | test_compound_fragment_is_weak_evidence (node router) | tests/test_graph_lint.py | integration | green |
 | A_WORD_EVERY_TASK_WRITES_CANNOT_SELECT_AN_AGENT | test_a_word_every_task_writes_cannot_select_an_agent (node router) | tests/test_graph_lint.py | integration; a characterization of both routers, green on arrival (the shared stopword block already held it) | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_role_adaptation_is_never_routed_and_routes_as_if_absent | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests; `--plan`, `--plan-json`, `--role`, named id and path, and `--show`'s inspection line | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_role_adaptation_never_enters_a_closure | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_incoming_edges_to_an_adaptation_are_lint_errors | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_malformed_candidate_is_an_error_and_never_routed | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_ordinary_method_routes_as_before | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests; the boundary: a method node with no candidate field routes as before | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_candidate_block_is_the_composers | tests/test_graph_lint.py | unit, RoleAdaptationRoutingTests; the router's candidate block is the composer's byte for byte | green |
+| PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE | test_partial_always_loads_keeps_the_remainder_routable | tests/test_graph_lint.py | integration, PartialAlwaysLoadsTests | green |
 
 ## 11. Open questions
 
@@ -1253,3 +1293,16 @@ moves with each entry here.
   contract, and `spec-lint`'s coverage count, both report this contract.
   `status_date` moves to this entry, as this section's preface says it does.
   The status stays `back-written`.
+- 2026-12-13 — ROLE_ADAPTATION_IS_NEVER_ROUTED and
+  PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE added with AC-14, for
+  round 10.0.0's plant-owned role adaptation
+  ([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+  The first is new behavior: `resolve()` filters every role adaptation
+  candidate out before any tier runs, and `--show` adds an inspection-only
+  line. The second states the existing `--role` rule, which this round keeps:
+  only a whole-node entry leaves LOAD. The §10 rows are `pending` until the
+  round's gate records their tests passing. The status stays `back-written`.
+- 2026-12-13 — The §10 rows of ROLE_ADAPTATION_IS_NEVER_ROUTED and
+  PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE turn `green`: their tests
+  passed in the round's full gate run of 2026-12-13. The status stays `back-
+  written`.

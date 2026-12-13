@@ -73,6 +73,17 @@ each section is keyed to the deliverable it feeds. Also load
     expertise nodes it draws on), and a `motivated_by` citation, and is
     projected into every harness directory the plant carries — unprojected,
     it is on disk and unspawnable;
+  - role adaptation (`docs/graph/method/<name>.md`) → §9's existing-role
+    signals classed *role-specific behavioral requirement*, and only those:
+    each other class goes to the owner §9 names for it. One node per role,
+    in the contract of `docs/graph/_schema.md` "Role adaptations"
+    (`docs/graph/templates/role-adaptation.template.md` is an optional
+    form), its body carrying the requirement, the evidence, what the role
+    does differently, why the charter and routed guidance are insufficient,
+    and the distinguishing scenario. Check the binding with
+    `python3 docs/graph/agent_compose.py --role <role> --inspect`. A role
+    §9 assessed with no change, or deferred, is reported as such; no role
+    owes an adaptation;
   - `runbooks/` + verification → §10, labeled **discovered, not
     executed**;
   - `libraries/` → §5 **plus** the research-scout's normalized upstream

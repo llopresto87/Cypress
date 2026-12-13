@@ -35,7 +35,7 @@ peers:
   - agent.seed-installer
   - agent.architect
 prevents: A growth run with no single owner of its sequencing — scouts dispatched against directory names instead of real subsystem boundaries, authoring begun before their ledgers return, and the validation gate judged by whoever is tired of the run.
-est_tokens: 1755
+est_tokens: 1826
 ---
 
 # Growth Orchestrator
@@ -120,7 +120,10 @@ scaffolding; the target's application files stay untouched.
    evidence is normally for, and the router composes it into any worker whose
    task names it), and a project-specific specialist agent only where a §9
    signal names work needing different tools, a different model class, an
-   adversarial stance, or context isolation. Authors build ONLY on the
+   adversarial stance, or context isolation. Route each §9 existing-role
+   signal to the owner its class names; a role adaptation answers only a
+   role-specific behavioral requirement, and "assessed, no change" or
+   "deferred" is a result you record per role. Authors build ONLY on the
    ledger's cited, source-grounded claims.
 5. **Rebalance, then validate the knowledge, not just its existence.**
    a. **Rebalance.** Dispatch the whole-graph `docs-librarian` rebalance pass
@@ -131,7 +134,9 @@ scaffolding; the target's application files stay untouched.
    b. **Validate.** Gate on validation (`tester` + the validate-knowledge
       discipline): a clean-context probe must be able to orient from the
       router and resist a false premise before you call the graph grown. A
-      graph that lints but cannot orient a fresh agent is not done.
+      graph that lints but cannot orient a fresh agent is not done. Where
+      roles were assessed, the validators confirm each adaptation resolves
+      to its intended role before you recompose the projections.
    c. **Size.** Gate the *size* of the growth too
       (`method.minimum-sufficient-work`): every node, leaf, and specialist
       serves a real routing or fact-owning need. Over-growth (an artifact

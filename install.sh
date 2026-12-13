@@ -1201,7 +1201,7 @@ import contextlib, importlib.util, io, json, os, re, sys
 from pathlib import Path
 graph, dest, tools, table_path, lint_path = sys.argv[1:6]
 sys.path.insert(0, tools)
-from agent_compose import ComposeError, node_bodies, sections
+from agent_compose import ComposeError, adaptation_parts, load_adaptations, node_bodies, sections
 from frontmatter import parse, scalar, FrontmatterError
 
 MAP = "docs/graph/models.md"
@@ -1284,6 +1284,11 @@ if os.path.isfile(path):
 
 TABLE = json.load(open(table_path, encoding="utf-8"))
 home_nodes = node_bodies(graph)
+try:
+    adapted = load_adaptations(graph)
+except ComposeError as e:
+    sys.stderr.write(f"ERROR: {e}\n  Fix the named node and re-run; the opencode projections are unchanged.\n")
+    sys.exit(1)
 agents_dir = os.path.join(graph, "agents")
 names = sorted(n for n in os.listdir(agents_dir)
                if n.endswith(".md") and not n.startswith(("_", "."))
@@ -1433,7 +1438,7 @@ for name in names:
     head.extend("  " + rule(r) for r in permissions(name, meta))
     head.append("---")
     try:
-        parts = [body.strip("\n")] + sections(meta, name, home_nodes)
+        parts = [body.strip("\n")] + sections(meta, name, home_nodes) + adaptation_parts(meta, adapted)
     except ComposeError as e:
         fail(str(e))
     target = os.path.join(dest, callable_name + ".md")
@@ -1467,13 +1472,22 @@ render_claude_agents() {
 import os, sys
 graph, dest, tools = sys.argv[1:4]
 sys.path.insert(0, tools)
-from agent_compose import ComposeError, node_bodies, sections
+from agent_compose import ComposeError, adaptation_parts, load_adaptations, node_bodies, sections
 from frontmatter import parse, FrontmatterError
 
 home = node_bodies(graph)
+try:
+    adapted = load_adaptations(graph)
+except ComposeError as e:
+    sys.stderr.write(f"ERROR: {e}\n  Fix the named node and re-run; the Claude Code agents are unchanged.\n")
+    sys.exit(1)
 
 agents = os.path.join(graph, "agents")
 STYLE = "_output-style-orchestrator.md"   # placed as .claude/output-styles/orchestrator.md
+# A placed style is refreshed even when the orchestrator now composes nothing
+# (an adaptation retired from a charter with no always_loads), so it cannot keep
+# the retired text.
+PLACED_STYLE = os.path.join(os.path.dirname(os.path.dirname(graph)), ".claude", "output-styles", "orchestrator.md")
 out = {}
 for name in sorted(os.listdir(agents)) if os.path.isdir(agents) else []:
     f = os.path.join(agents, name)
@@ -1486,14 +1500,16 @@ for name in sorted(os.listdir(agents)) if os.path.isdir(agents) else []:
     except FrontmatterError:
         continue
     try:
-        parts = [text.rstrip("\n")] + sections(meta, name, home)
+        parts = [text.rstrip("\n")] + sections(meta, name, home) + adaptation_parts(meta, adapted)
     except ComposeError as e:
         sys.stderr.write(f"ERROR: {e} Fix the charter and re-run; the Claude Code agents are unchanged.\n")
         sys.exit(1)
-    if len(parts) == 1:
+    orchestrator = meta.get("name") == "orchestrator"
+    if len(parts) == 1 and not (orchestrator and os.path.isfile(PLACED_STYLE)):
         continue
-    out[name] = "\n\n".join(parts) + "\n"
-    if meta.get("name") == "orchestrator":
+    if len(parts) > 1:
+        out[name] = "\n\n".join(parts) + "\n"
+    if orchestrator:
         # The main session is no subagent: it plays the orchestrator through
         # the project output style, which keeps Claude Code's own prompt.
         parts[0] = ("---\nname: orchestrator\ndescription: The session plays the CYPRESS "
@@ -1513,6 +1529,28 @@ place_orchestrator_style() {
     [[ -f "$1/_output-style-orchestrator.md" ]] && \
         place_generated "$1/_output-style-orchestrator.md" "$PROJECT_DIR/.claude/output-styles/orchestrator.md"
     return 0
+}
+
+# annotate_stale GRAPH NAME... — each stale projection name, followed by
+# "(adaptation <node path>)" when its role has a bound role adaptation, from the
+# seed's composer (the same binding the render used). A charter file name
+# (04-tester.md), a callable name (tester.md) and the orchestrator output style
+# all resolve to their charter. Prints the names space-separated.
+annotate_stale() {
+    run_python -B - "$SEED_ROOT/tools" "$@" <<'PY' 2>/dev/null || { shift; printf '%s' "$*"; }
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from agent_compose import _charters, load_adaptations
+graph, names = sys.argv[2], sys.argv[3:]
+found = load_adaptations(graph)
+out = []
+for n in names:
+    stem = "orchestrator" if n.endswith("output-styles/orchestrator.md") else n[:-3] if n.endswith(".md") else n
+    rec = next((found.get(m.get("id")) for f, _t, m, _b in _charters(graph)
+                if f == n or m.get("name") == stem), None)
+    out.append(f"{n} (adaptation {rec['path']})" if rec else n)
+print(" ".join(out), end="")
+PY
 }
 
 # check_claude_projections: --check for the Claude Code agents
@@ -1539,7 +1577,7 @@ check_claude_projections() {
         if [[ ${#stale[@]} -eq 0 ]]; then
             log "claude-code agents up to date."
         else
-            warn "claude-code agents are STALE: ${stale[*]}. Recompose them from the nodes on disk: install.sh claude-code --recompose-agents (it writes .claude/agents/ and .claude/output-styles/orchestrator.md only)"
+            warn "claude-code agents are STALE: $(annotate_stale "$PROJECT_DIR/docs/graph" "${stale[@]}"). Their sources are the charter, the always_loads nodes and any role adaptation (python3 docs/graph/agent_compose.py --role <name> --inspect lists them). Recompose them from the nodes on disk: install.sh claude-code --recompose-agents (it writes .claude/agents/ and .claude/output-styles/orchestrator.md only); a session already running keeps the prompt it loaded, so start a new session to use the recomposed files"
             rc=1
         fi
     fi
@@ -1667,7 +1705,7 @@ check_opencode_projections() {
         log "opencode projections up to date."
         return $rc
     fi
-    warn "opencode projections are STALE: ${stale[*]}. Recompose them from the nodes on disk: install.sh opencode --recompose-agents (it writes .opencode/agents/ and .opencode/skills/ only; a file in the earlier shape is moved to a backup beside it)"
+    warn "opencode projections are STALE: $(annotate_stale "$PROJECT_DIR/docs/graph" "${stale[@]}"). Their sources are the charter, the always_loads nodes and any role adaptation (python3 docs/graph/agent_compose.py --role <name> --inspect lists them). Recompose them from the nodes on disk: install.sh opencode --recompose-agents (it writes .opencode/agents/ and .opencode/skills/ only; a file in the earlier shape is moved to a backup beside it); a session already running keeps the prompt it loaded, so start a new session to use the recomposed files"
     return 1
 }
 
@@ -2402,6 +2440,12 @@ place_graph_scaffold() {
     # the brief composer: a delegation brief from the canonical templates, so
     # the bootstrap blocks are verbatim by construction (delegation.briefs).
     place_file "$SEED_ROOT/tools/brief.py" "$g/brief.py"
+    # the role composer: the one composition of a role's charter, always-loaded
+    # nodes and plant adaptation (SPEC-0001 ROLE_ADAPTATION_IS_COMPOSED_ONCE).
+    # It sits beside brief.py, status-hook's plant and graph-lint.py, which load
+    # it by path, and beside frontmatter.py, which it reads. Config-free, so it
+    # fast-forwards like the router.
+    place_file "$SEED_ROOT/tools/agent_compose.py" "$g/agent_compose.py"
     # the cycle driver (SPEC-0005): one read of the plan, the spawn log, the
     # batch record, the question files and git prints the build cycle's state;
     # it loads grill-lint.py beside it. Config-free, so it fast-forwards like
@@ -3924,7 +3968,7 @@ if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
         project_agents "$PROJECT_DIR/.claude/agents" "$_rendered"
         place_orchestrator_style "$_rendered"
         project_skills "$PROJECT_DIR/.claude/skills"
-        log "recomposed .claude/agents/, .claude/output-styles/orchestrator.md and .claude/skills/ from docs/graph/; nothing else was written."
+        log "recomposed .claude/agents/, .claude/output-styles/orchestrator.md and .claude/skills/ from docs/graph/; nothing else was written. A session already running keeps the prompt it loaded: start a new session to use them."
     fi
     if [[ " ${expanded[*]} " == *" opencode "* ]]; then
         _rendered="$(stage opencode/agents)"
@@ -3932,7 +3976,7 @@ if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
         project_opencode_agents "$_rendered"
         log_lead_list "$_report"
         project_skills "$PROJECT_DIR/.opencode/skills"
-        log "recomposed .opencode/agents/ and .opencode/skills/ from docs/graph/; nothing else was written."
+        log "recomposed .opencode/agents/ and .opencode/skills/ from docs/graph/; nothing else was written. A session already running keeps the prompt it loaded: start a new session to use them."
     fi
     exit 0
 fi
@@ -4046,6 +4090,27 @@ $out"
         [[ -f "$PROJECT_DIR/$rel" ]] && printf '%s %s\n' "$cls" "$rel"
     done)"
 }
+# The plant's role adaptations are validated before anything is placed
+# (SPEC-0001 ROLE_ADAPTATION_BINDING_IS_VALIDATED): a run that would fast-forward
+# the graph machinery and then refuse to render the projections would leave the
+# plant half-upgraded. The seed's composer reads the plant's graph as it stands;
+# a plant with no graph yet, or no adaptation, passes through unchanged.
+validate_role_adaptations() {
+    [[ -d "$PROJECT_DIR/docs/graph/agents" ]] || return 0
+    local out rc=0
+    out="$(run_python -B -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from agent_compose import ComposeError, load_adaptations
+try:
+    load_adaptations(sys.argv[2])
+except ComposeError as e:
+    print(e)
+    sys.exit(1)' "$SEED_ROOT/tools" "$PROJECT_DIR/docs/graph" 2>&1)" || rc=$?
+    [[ $rc -eq 0 ]] || die "$out
+  Fix the named node (python3 docs/graph/agent_compose.py --role <name> --inspect names it) and re-run. Nothing has been written."
+}
+validate_role_adaptations
+
 if [[ $KEEP_DIVERGED -eq 1 && $PRIOR_INSTALL -eq 1 ]]; then
     keep_diverged_paths
 fi

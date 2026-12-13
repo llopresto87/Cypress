@@ -132,7 +132,7 @@ status_evidence: tests/test-install-placement.sh, tests/test-plant-state.sh, tes
 - **Date:** 2026-09-13
 - **Last reviewed:** 2026-10-09
 - **Related grill section:** docs/plans/grill-7.15.0-remediation.md §3, §5; docs/plans/grill-8.0.0-wave-a.md §9 (the 8.0.0 contracts); the matcher increment of 2026-10-05 is its increment 17; docs/plans/grill-8.1.2-tool-surfacing.md increment 2 (the source-index build) and increments 11 and 12 (the retired seed graph nodes)
-- **Related ADRs:** adr-0003-enforcement-layering-honesty, adr-0009-host-support-tiers, adr-0013-harness-memory-is-not-a-home, adr-0014-graft-reconciles-every-graph-engine, adr-0016-stamp-carries-keys-it-does-not-own, adr-0017-pre-growth-pointers-leave-the-kernel, adr-0018-code-fact-freshness-anchor (the last three proposed), adr-0021-seed-only-procedures-stay-home, adr-0022-the-plant-model-map (both proposed), adr-0024-one-hook-core-per-session-residency (proposed), adr-0029-source-index-is-derived-scratch (its 8.1.2 amendment: the install runs the build)
+- **Related ADRs:** adr-0003-enforcement-layering-honesty, adr-0009-host-support-tiers, adr-0013-harness-memory-is-not-a-home, adr-0014-graft-reconciles-every-graph-engine, adr-0016-stamp-carries-keys-it-does-not-own, adr-0017-pre-growth-pointers-leave-the-kernel, adr-0018-code-fact-freshness-anchor (the last three proposed), adr-0021-seed-only-procedures-stay-home, adr-0022-the-plant-model-map (both proposed), adr-0024-one-hook-core-per-session-residency (proposed), adr-0029-source-index-is-derived-scratch (its 8.1.2 amendment: the install runs the build), adr-0039-role-adaptation-is-a-plant-owned-method-node (accepted; the role adaptation contracts)
 - **Supersedes:** —
 - **Superseded by:** —
 
@@ -1646,6 +1646,92 @@ its own record, and that slug stays as written in §12's history.
 - **And:** a node the base carried and the plant deleted is still named, and
   the row still BLOCKs on it
 
+### Contract: ROLE_ADAPTATION_IS_COMPOSED_ONCE
+- **Given:** a plant with one valid role adaptation, a `kind: method`,
+  `origin: project` node under `docs/graph/method/` carrying
+  `format: cypress.role-adaptation/1` and `adapts: <agent id>` (the
+  `_schema.md` role adaptation rule), bound to a role whose charter names
+  `always_loads:` and, in a second arm, to the orchestrator and to a role
+  whose charter names none
+- **When:** `install.sh claude-code` and `install.sh opencode` render the
+  agents, and `python3 docs/graph/agent_compose.py --role <name> --text` runs
+- **Then:** the role's composition is its charter body, then each
+  `always_loads` entry in declared order under `## Always loaded: <id>`, then
+  the adaptation's body once under
+  `## Plant adaptation of <agent id> (<node id>)`; the Claude Code agent file,
+  the opencode agent body and `--text` carry those bytes, and for the
+  orchestrator `.claude/output-styles/orchestrator.md` carries them too
+- **And:** every other role's output carries no adaptation section, and the
+  composition holds no timestamp, absolute path, spawn id or task text, so
+  two runs are byte-identical
+- **And:** with zero adaptations the Claude Code and opencode outputs are
+  byte-identical to the composition the earlier seed produced (charter plus
+  `always_loads` only)
+
+### Contract: ROLE_ADAPTATION_BINDING_IS_VALIDATED
+- **Given:** a plant holding, in turn, one candidate node (a node carrying
+  `adapts`, or a `format` of the `cypress.role-adaptation/` family) in each
+  invalid state: one of the two fields alone; an unsupported format version;
+  an `adapts` naming no agent id, or naming one loosely (a bare name, other
+  case); a near-miss key standing in for `adapts`; an agent or capability
+  field (`tools`, `model`, `permissions` and the rest of the composer's
+  prohibited list) or `status`; a non-empty `requires` or any `composes`; an
+  empty body; a node outside `docs/graph/method/`, of another kind or another
+  origin; two adaptations of one role; and another node whose `requires`,
+  `composes` or `always_loads` names the adaptation, by its base id or with a
+  `#` selector
+- **When:** `agent_compose.py --role <name> --inspect` runs, and
+  `install.sh claude-code` and `install.sh opencode` run
+- **Then:** each state is a named finding that names the node, and the
+  composer exits 1 with nothing on stdout for `--text`
+- **And:** each installer run stops before it publishes a projection, says
+  the projections are unchanged, and leaves `.claude/agents/`,
+  `.claude/output-styles/` and `.opencode/agents/` byte-identical
+- **And:** a near-miss key is named in the finding as the key it is, and is
+  never read as a binding
+- **And:** the install's early validation checks every adaptation against
+  the plant's current agents before anything is placed; a finding exits 1
+  with nothing written, so a full `install.sh` of an upgrade whose adaptation
+  targets an agent the plant does not yet have is refused until that agent
+  exists
+
+### Contract: ROLE_PROJECTION_STALENESS_IS_NAMED
+- **Given:** a plant whose projections were composed, and then an adaptation
+  created, edited, rebound to another role, or deleted on disk
+- **When:** `install.sh claude-code --check` and `install.sh opencode --check`
+  run
+- **Then:** each names the stale projection, names the charter, the
+  `always_loads` nodes and the role adaptation as its sources with the
+  `agent_compose.py --role <name> --inspect` command that lists them, gives
+  the `--recompose-agents` remedy, and says a running session keeps the
+  prompt it loaded, so a new session picks up the recomposed files
+- **And:** `install.sh <host> --recompose-agents` writes only the host's agent
+  and skill projections (and on Claude Code the orchestrator output style),
+  backs up a replaced file through the installer's usual backup, and a second
+  run changes nothing
+
+### Contract: ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION
+- **Given:** a plant whose projections carry an adaptation, including one
+  bound to the orchestrator or to a role with no `always_loads`
+- **When:** the adaptation node is deleted with its index row and
+  `install.sh <host> --recompose-agents` runs
+- **Then:** every projection is byte-identical to the projection of the same
+  plant with no adaptation, the orchestrator output style included
+- **And:** re-homing the node (removing both `format` and `adapts`) has the
+  same result, and removing one of the two is a ROLE_ADAPTATION_BINDING_IS_VALIDATED
+  finding
+
+### Contract: ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS
+- **Given:** a fresh target directory
+- **When:** `install.sh <host>` runs for any host
+- **Then:** `docs/graph/agent_compose.py` is placed with the seed's bytes,
+  beside `frontmatter.py`, `brief.py` and `graph-lint.py`, and fast-forwarded
+  on every install like the router
+- **And:** with the seed checkout moved away, the plant's own
+  `python3 docs/graph/agent_compose.py --role <name> --inspect` and `--text`
+  run, and `--inspect` writes nothing: the plant tree, bytecode and caches
+  included, is byte-identical after it
+
 ## 5. Non-functional requirements
 
 - **Compatibility:** bash and Python at the seed's floor only (SPEC-0005 §5
@@ -2356,6 +2442,17 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 - [ ] AC-38: every install places `skills/humanizer`'s companion folder
       beside its node and in the harness projection, less its `seed_only:`
       file; maps to SEED_SKILL_PLACES_ITS_COMPANION_FOLDER
+- [ ] AC-39: a plant's role adaptation reaches its one role, once, after the
+      charter and its `always_loads` nodes, on Claude Code and opencode, and
+      a plant with none gets the earlier composition byte for byte; maps to
+      ROLE_ADAPTATION_IS_COMPOSED_ONCE, ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS
+- [ ] AC-40: every malformed, ambiguous, dangling or authority-changing
+      adaptation is a named finding and publishes nothing; maps to
+      ROLE_ADAPTATION_BINDING_IS_VALIDATED
+- [ ] AC-41: a changed or retired adaptation is named stale by `--check`,
+      with its sources and the new-session boundary, and recomposition
+      restores the plain projection; maps to ROLE_PROJECTION_STALENESS_IS_NAMED,
+      ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION
 ## 10. Test mapping
 
 | Contract / Failure | Test case | Test file | Level | Status |
@@ -2475,6 +2572,13 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER | M29 case_expertise_companion: `skill-corpus/humanizer-corpus-it` places its page and companion folder without the `seed_only:` excerpts file, records each file, projects the folder under `.claude/skills/`, keeps the record on a silent re-run, and leaves and names a plant-edited companion file in the install log and in `--check` | tests/test-install-placement.sh | integration; red on arrival (only the page was placed) | green |
 | SEED_SKILL_PLACES_ITS_COMPANION_FOLDER | M30 case_seed_skill_companion: every file of `skills/humanizer/humanizer/` but the `seed_only:` excerpts file is placed under `docs/graph/skills/humanizer/` and `.claude/skills/humanizer/humanizer/` with the seed's bytes, the excerpts file is not, the node's link target exists, and a re-run backs up nothing | tests/test-install-placement.sh | integration; red on arrival (only `SKILL.md` was placed) | green |
 | EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE | test_deliverable_language_proposes_its_corpus_skill | tests/test_corpus_match.py | unit; red on arrival (no language match) | green |
+| ROLE_ADAPTATION_IS_COMPOSED_ONCE | M33; synthetic adaptations of roles with and without `always_loads` and of the orchestrator: each Claude Code agent, the output style and each opencode body carry the adaptation once, after the always-loaded sections, and no other role does; zero adaptations equal the earlier composition byte for byte | tests/test-install-placement.sh | integration | green |
+| ROLE_ADAPTATION_IS_COMPOSED_ONCE | M34; two plants adapt one base role with different deltas, and each composes its own | tests/test-install-placement.sh | integration | green |
+| ROLE_ADAPTATION_BINDING_IS_VALIDATED | M35; an unknown role, a malformed and a list-valued format, a duplicate binding, an empty target, a prohibited field and an incoming `always_loads`: each a named finding, and each install stops with the projections unchanged | tests/test-install-placement.sh | integration | green |
+| ROLE_PROJECTION_STALENESS_IS_NAMED | M33; create, edit and delete an adaptation: `--check` names the stale file, its sources and the new-session boundary; `--recompose-agents` clears it, and a second run makes no new backup | tests/test-install-placement.sh | integration | green |
+| ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION | M33; after retirement and recomposition the projections equal the pre-adaptation projections | tests/test-install-placement.sh | integration | green |
+| ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS | M36; the plant's own `docs/graph/agent_compose.py` inspects and composes without the seed, writes nothing, and matches the Claude Code projection | tests/test-install-placement.sh | integration | green |
+| ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS | E24; a full install places `docs/graph/agent_compose.py` beside the graph tools | tests/test-full-install.sh | integration | green |
 | EXPERTISE_MANIFEST_UNREADABLE | M15 case_expertise_propose: a `package.json` that is not JSON is named with its reason, the other manifests still match, exit 0, target byte-identical | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | EXPERTISE_MANIFEST_UNREADABLE | test_unreadable_manifest_is_named_and_skipped | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
 | RECORDED_EXPERTISE_PAGE_WITHDRAWN | M18 case_expertise_silence: with the seed's page removed, a plain install exits 0 with a `WARNING` naming the id and leaves the page and its entry; after the plant deletes the page the next run does not place it and keeps the entry; `--check` names the id and exits non-zero | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
@@ -3310,3 +3414,21 @@ only version surface it has, and it moves with each entry here.
   §6 gained the companion folder, the `files` list of a stamp entry, the
   `language:` field and its proposal line. No existing contract changed; a
   page or skill with no companion folder is placed and recorded as before.
+- 2026-12-13 — added ROLE_ADAPTATION_IS_COMPOSED_ONCE,
+  ROLE_ADAPTATION_BINDING_IS_VALIDATED, ROLE_PROJECTION_STALENESS_IS_NAMED,
+  ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION and
+  ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS, with AC-39 to AC-41, for
+  round 10.0.0's plant-owned role adaptation
+  ([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md),
+  `docs/plans/grill-8.5.1-follow-ups.md` increment 36). `tools/agent_compose.py` is
+  placed as `docs/graph/agent_compose.py` and both projections call its
+  validator before they publish. No existing contract changed: with zero
+  adaptations the projections are the earlier bytes. The §10 rows stay
+  `pending` until the round's gate records each case passing.
+- 2026-12-13 — The §10 rows of the 2026-12-13 contracts turn `green`: their
+  cases M33 to M36 passed in the round's full gate run of 2026-12-13, and E24,
+  a pipe race in its matching that lane T1 fixed, is held to the next gate
+  run.
+- 2026-12-13 — E24 (ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS in
+  `tests/test-full-install.sh`), held to the next gate run in the entry above,
+  passed in the round's second full gate run of 2026-12-13.

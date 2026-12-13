@@ -101,6 +101,17 @@ the summary line and left out of the exit code, and so is a language's missing
 `status: ABSENT` and `reason`, a note in either mode. No tool a plant runs day
 to day reads a need.
 
+ROLE ADAPTATIONS (docs/graph/method/, `format: cypress.role-adaptation/1`,
+`adapts: <agent id>`) are plant graph knowledge and open no row: the record
+keeps its `cypress.coverage/1` shape, a roster agent with no row may carry one,
+and an agent row's `artifacts` may cite one like any graph file. Both modes
+validate each candidate with the seed's tools/agent_compose.py, beside this
+tool, read against the plant's graph (no plant code runs here, so a plant
+without a placed docs/graph/agent_compose.py is audited the same way), and
+report each finding as CONTRADICTED. That is structure and resolution only; whether a delta
+suits its role is a review question no check here answers. --json appends
+{"role_adaptations": {...}} when the graph carries a candidate.
+
 VERDICTS (a row fails the gate unless noted)
 
   MISSING      a required row is absent from the record entirely
@@ -124,7 +135,8 @@ VERDICTS (a row fails the gate unless noted)
                `.unfilled.md` markers — the plant's own files disagree; an
                agent or expert row claimed ABSENT whose searched paths include
                a filled leaf of this plant's graph — something to read, found,
-               then called absent
+               then called absent; a role adaptation whose structure does not
+               hold the binding it declares (named by the seed's composer)
   UNSTAFFED    a surface that has to answer the staffing question records no
                decision, answers it with something other than a boolean,
                gives no reason, or names a project-specific expert the plant
@@ -1819,15 +1831,73 @@ def lint_experts(plant, seed, rec, templates, findings):
                                         f"home; re-project it"))
 
 
+# A role adaptation (docs/graph/method/, `format: cypress.role-adaptation/1`,
+# `adapts: <agent id>`) is plant graph knowledge, not a coverage row: it owes no
+# agent or expert row, it is never counted as expertise, and an agent row's
+# `artifacts` may cite it like any other graph file. The audit checks its
+# STRUCTURE and RESOLUTION only, through the SEED's composer beside this file
+# (the same validation install.sh and graph-lint.py run), read against the
+# plant's graph: like the source-index report, no plant code runs in this
+# process. Whether the delta suits its role is the reviewer's judgment, which
+# no mechanical check here stands in for.
+COMPOSER = Path(__file__).resolve().parent / "agent_compose.py"
+# The repair command a finding names: the plant's placed copy of the composer.
+COMPOSER_REL = f"{GRAPH_HOME}/agent_compose.py"
+ADAPTATION_SCOPE = ("structure and resolution only (binding, format, fields, "
+                    "references); whether a delta suits its role is a review "
+                    "question this audit does not answer")
+
+
+def _load_composer():
+    """The seed's tools/agent_compose.py as a module, loaded by file path the
+    way frontmatter.py is. It ships beside this tool, so a failure to load it
+    is a broken seed checkout, named and exit 2."""
+    try:
+        spec = _ilu.spec_from_file_location("cypress_agent_compose", COMPOSER)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:  # noqa: BLE001 — name the seed defect, never a traceback
+        die(f"{COMPOSER} could not be loaded ({type(e).__name__}: {e}); the seed "
+            f"checkout is incomplete — restore tools/agent_compose.py")
+    return mod
+
+
+def lint_adaptations(plant, findings):
+    """The number of role-adaptation candidates in the plant's graph, each
+    validated by the seed's composer whether or not the plant carries a placed
+    copy. Each structural finding is CONTRADICTED (the node declares a binding
+    its structure does not hold), never a verdict on the delta's content."""
+    mod = _load_composer()
+    records, problems = mod.load_records(str(plant / GRAPH_HOME))
+    _found, errors = mod.adaptations(records)
+    cands = [r for r in records if mod.is_adaptation_candidate(r["meta"])]
+    for err in list(problems) + list(errors):
+        head, sep, rest = err.partition(": ")
+        row, detail = (head, rest) if sep else (COMPOSER_REL, err)
+        if detail.startswith("role adaptation: "):
+            detail = detail[len("role adaptation: "):]
+        findings.append(Finding(
+            "CONTRADICTED", f"role adaptation {row}",
+            f"{detail} — a structural finding: the binding cannot be composed, "
+            f"so no host carries it; python3 {COMPOSER_REL} --role <name> "
+            f"--inspect names the repair"))
+    return len(cands) + len(problems)
+
+
 def projects_verbatim(projected: bytes, home: bytes) -> bool:
     """A verbatim projection is its home's bytes, or, for a charter that names
     `always_loads:`, the Claude Code composition that begins with them
     (SPEC-0005 ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES); `install.sh
-    claude-code --check` compares the whole composition."""
+    claude-code --check` compares the whole composition. A charter a role
+    adaptation binds is composed the same way, its adaptation section following
+    the home (SPEC-0001 ROLE_ADAPTATION_IS_COMPOSED_ONCE)."""
     if projected == home:
         return True
+    head = home.rstrip(b"\n") + b"\n\n## "
+    if projected.startswith(head + b"Plant adaptation of "):
+        return True
     return (b"\nalways_loads:" in home.split(b"\n---\n", 1)[0]
-            and projected.startswith(home.rstrip(b"\n") + b"\n\n## Always loaded: "))
+            and projected.startswith(head + b"Always loaded: "))
 
 
 def lint_inventory(plant, rec, templates, findings):
@@ -2265,6 +2335,9 @@ def do_lint(plant, seed, opt):
         lint_experts(plant, seed, rec, templates, findings)
         lint_inventory(plant, rec, templates, findings)
         lint_disclosure(plant, rec, findings)
+    # Both modes: an adaptation changes how a roster agent works, so the agent
+    # audit answers for its structure too. It opens no coverage row.
+    adapted = lint_adaptations(plant, findings)
 
     # The full lint only: --agents is a partial audit and runs no build.
     report, why = source_index_report(plant, seed) if not opt.get("agents") else (None, None)
@@ -2291,6 +2364,9 @@ def do_lint(plant, seed, opt):
                                          "declined": dec or ""} for n, d, dec in needs]})
         if report is not None:
             doc.append({"source_index_report": report})
+        if adapted:
+            doc.append({"role_adaptations": {"candidates": adapted,
+                                             "scope": ADAPTATION_SCOPE}})
         print(json.dumps(doc, indent=2))
     else:
         for f in findings:
@@ -2306,6 +2382,9 @@ def do_lint(plant, seed, opt):
                 print(f"  {line}")
             if why is not None:
                 print(GROWTH_REPORT_FAILED.format(why=why))
+        if adapted:
+            print(f"  role adaptations: {adapted} candidate(s) checked for "
+                  f"{ADAPTATION_SCOPE}")
         fatal = [f for f in findings if f.fatal()]
         unknown = [f for f in findings if not f.fatal()]
         scope = ("agent and expert coverage" if opt.get("agents")

@@ -540,6 +540,19 @@ def check_canonical_plant_root_boundary() -> None:
         "place or none of them does",
         names=("plant-root boundary",))
 
+def check_canonical_role_adaptation_candidate() -> None:
+    """One predicate for what a role adaptation candidate is, held by the
+    composer and the router (SPEC-0002 ROLE_ADAPTATION_IS_NEVER_ROUTED)."""
+    _canonical_blocks_must_match(
+        ("tools/agent_compose.py",
+         "templates/knowledge-graph/graph-lint.py"),
+        "role-adaptation candidate",
+        "a node the composer binds to a role and the router still loads as "
+        "ordinary knowledge would reach the role twice, and a candidate the "
+        "router drops but the composer ignores would reach it never; copy one "
+        "over the other deliberately",
+        names=("role-adaptation candidate",))
+
 def hook_text_bytes() -> int | None:
     """Bytes of route-hook.py's `# --- injected text` block, to the next `# --- `."""
     path = ROOT / HOOK_TEXT
@@ -2569,7 +2582,8 @@ CHECKS = (check, check_corpus_stack, check_agent_spawn_grants, check_body_ceilin
           check_frontmatter_is_portable_yaml,
           check_install_write_sites, check_seed_only_stays_home, check_host_tiers,
           check_reference_tables, check_decision_index, check_gate_single_home, check_canonical_router_blocks,
-          check_canonical_plant_root_boundary, check_hook_text_restates_no_kernel_rule,
+          check_canonical_plant_root_boundary, check_canonical_role_adaptation_candidate,
+          check_hook_text_restates_no_kernel_rule,
           check_published_figures, check_workflows, check_run_sh_shell_contract,
           front_door_checks)
 

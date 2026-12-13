@@ -41,7 +41,7 @@ load_when:
   - "file the session record, which harness memory entries can be retired"
   - "a lesson flagged as a harvest candidate: add its row to the plant's record"
 prevents: Knowledge that dies with the session that produced it, and durable tools reinvented as throwaway scripts because nothing cataloged the last one.
-est_tokens: 4272
+est_tokens: 4429
 command: true
 ---
 
@@ -195,6 +195,17 @@ multi-step procedure the work walked that a future session will walk
 again, named in `skills_built` on a handback, or the same sequence now
 appearing a third time in grill/changelog. The brief forwards the
 candidates; the librarian authors them.
+
+**Role adaptation candidates** (`delegation.gap-remedy`): an obligation the
+work showed one existing role carries in this plant, with its evidence and
+the scenario where the role acts differently. The librarian places each part
+with its owner first: an operator rule in `crosscut.operator`, a fact in its
+topic's node, a procedure in a project skill. What remains is the
+role-specific implication alone, and the librarian authors it as that role's
+adaptation (`docs/graph/_schema.md`, "Role adaptations"), or updates the
+role's existing adaptation in place, keeping its provenance. It joins this
+same spawn and its one lint pass; the handback names the role so the session
+recomposes the projections (`install.sh <host> --check` names them).
 
 **Harvest candidates** (`canonize.harvest-candidates`): a lesson the owner, a
 session record, a handback or a retrospective flags as possibly belonging in the
@@ -369,7 +380,8 @@ harvest-candidate row, and `harvest`'s agnosticism gate decides the rest).
      tool per prompt or per tool call.
 4. **Confirm or record-empty.** The librarian hands back nodes/fact-keys
    touched, tool cards written, status items moved (id → new status +
-   evidence), deviation nodes written, and harvest-candidate rows added,
+   evidence), deviation nodes written, role adaptations authored or updated
+   (node → role), and harvest-candidate rows added,
    or an explicit "nothing of interest, because …" / "no durable tool,
    because …" / "no status moved" / "no deviation". For each session
    record it hands back the items placed (item → home), the items not

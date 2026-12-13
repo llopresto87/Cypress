@@ -56,8 +56,8 @@ It also flags any backup over PLANT-AUTHORED docs/graph/ content (a knowledge
 overwrite — should be none; knowledge is add-if-missing). The seed-owned graph
 subtrees docs/graph/{protocols,skills,agents,method,templates}/ and the shared
 scripts (graph-lint.py, spec-lint.py, grill-lint.py, agent-lint.py, agnosticism-lint.py,
-prose-lint.py, brief.py, cycle.py, status-register.py, session-metrics.py, code-anchor.py, source_paths.py,
-source-index.py, plant_walk.py, worth-check.py) are machinery, expected to be fast-forwarded — but only
+prose-lint.py, brief.py, agent_compose.py, cycle.py, status-register.py, session-metrics.py, code-anchor.py,
+source_paths.py, source-index.py, plant_walk.py, worth-check.py) are machinery, expected to be fast-forwarded — but only
 where a seed source actually backs the path: a plant-authored project skill
 under docs/graph/skills/ is plant knowledge. _schema.md and index.md are
 project-instantiated and always the plant's own, like everything else under
@@ -148,6 +148,24 @@ CHECK_FLAGS_RETIRED_GRAPH_NODE):
 
 Both are flags, never failures, and nothing is deleted: deleting one is the
 owner's act, and relocating an ORPHAN into docs/graph/ is graft migration (c).
+
+The same walk reads the plant's role adaptations (`format:
+cypress.role-adaptation/1`, `adapts: <agent id>` on a plant-owned method node;
+the rules are tools/agent_compose.py's) and names each one the running seed
+cannot compose, one line each:
+
+  ADAPTATION  <node>: <class>: <finding>, where the class is `orphaned target`
+              (the agent it adapts is gone, or is an `origin: seed` agent the
+              running seed no longer ships because it removed or renamed it),
+              `collision` (two nodes adapt one role), `broken reference`
+              (a `requires`, `composes` or `always_loads` names the adaptation),
+              `unsupported format`, or `malformed` (any other finding)
+
+An adaptation is plant knowledge: graft keeps its body, id, binding and
+references as the plant wrote them and never retargets, merges or deletes
+one. The line names the owner's repair (retarget `adapts:`, merge, or re-home
+the text and remove both `format` and `adapts`, then recompose the hosts).
+graft-run.py's routes row blocks on an ADAPTATION line.
 The backup audit prints the same lines after its verdicts; `install.sh
 --check` runs this mode and prefixes each line with `[seed] --check: `. Exit 0,
 with one line saying every harness entry has a graph home when none is flagged.
@@ -296,6 +314,9 @@ DELIVERED_TOOLS = {
     "agnosticism-lint.py": "tools/agnosticism-lint.py",
     "prose-lint.py": "tools/prose-lint.py",
     "brief.py": "tools/brief.py",
+    # the role composer beside it (SPEC-0001 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS):
+    # brief.py, status-hook.py and graph-lint.py load it by path
+    "agent_compose.py": "tools/agent_compose.py",
     "cycle.py": "tools/cycle.py",
     "status-register.py": "tools/status-register.py",
     "session-metrics.py": "tools/session-metrics.py",
@@ -682,14 +703,91 @@ def flag_line(verdict: str, rel: str, home: str) -> str:
             f"graph, graft migration (c)")
 
 
+def _agent_compose():
+    """tools/agent_compose.py, the one home of the role-adaptation rules,
+    loaded by path from beside this file; None when it cannot load."""
+    try:
+        spec = _ilu.spec_from_file_location(
+            "cypress_agent_compose", Path(__file__).resolve().parent / "agent_compose.py")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception:  # noqa: BLE001 — any load failure is reported as one line
+        return None
+    return mod if callable(getattr(mod, "adaptations", None)) else None
+
+
+# agent_compose.py's finding, read for its class; the finding itself is printed whole
+ADAPTATION_CLASSES = (
+    ("orphaned target", re.compile(r"names no agent node")),
+    ("collision", re.compile(r"adapted by \d+ nodes")),
+    ("broken reference", re.compile(r"`(requires|composes|always_loads)` names .*a role adaptation")),
+    ("unsupported format", re.compile(r"is not supported by this tool")),
+)
+ADAPTATION_REPAIR = ("graft keeps the node as the plant wrote it; the owner retargets `adapts:`, "
+                     "merges, or re-homes the text and removes both `format` and `adapts`, then "
+                     "recomposes (install.sh <host> --recompose-agents)")
+
+
+def adaptation_flags(plant: Path, seed: Path) -> list:
+    """(node, class, finding) for every role adaptation of the plant the
+    running seed cannot compose: each finding of agent_compose.py over the
+    plant's graph, and each adaptation bound to an `origin: seed` agent the
+    seed no longer ships. Reads only; nothing is retargeted or removed."""
+    graph = plant / GRAPH_HOME
+    ac = _agent_compose()
+    if ac is None:
+        return [(f"{GRAPH_HOME}/method/", "malformed",
+                 "tools/agent_compose.py could not load, so no role adaptation was read")]
+    records, problems = ac.load_records(str(graph))
+    _, errors = ac.adaptations(records)
+    out = []
+    for e in problems + errors:
+        where, _, finding = e.partition(": ")
+        finding = finding.removeprefix("role adaptation: ")
+        cls = next((c for c, rx in ADAPTATION_CLASSES if rx.search(finding)), "malformed")
+        out.append((where, cls, finding))
+    agents = {r["meta"].get("id"): r for r in records
+              if r["dir"] == "agents" and isinstance(r["meta"].get("id"), str)}
+    for r in records:
+        if not ac.is_adaptation_candidate(r["meta"]):
+            continue
+        target = r["meta"].get("adapts")
+        node = agents.get(target) if isinstance(target, str) else None
+        if node is not None and node["meta"].get("origin") == "seed" \
+                and not seed_ships("agents", Path(node["path"]).stem, seed):
+            out.append((r["path"], "orphaned target",
+                        f"`adapts: {target}` binds {node['path']}, an origin: seed agent the "
+                        f"running seed no longer ships (removed or renamed)"))
+    return out
+
+
+def adaptation_texts(plant: Path) -> list:
+    """The section each plant role adaptation adds to a composed role prompt
+    (its heading and its body). Those lines live in the plant's own node, which
+    graft keeps, so a projection backup that carries them buried nothing."""
+    ac = _agent_compose()
+    if ac is None:
+        return []
+    records, _ = ac.load_records(str(plant / GRAPH_HOME))
+    return [f"## Plant adaptation of {r['meta'].get('adapts')} ({r['meta'].get('id')})\n{r['body']}"
+            for r in records if ac.is_adaptation_candidate(r["meta"])]
+
+
+def adaptation_line(rel: str, cls: str, finding: str) -> str:
+    return f"ADAPTATION {rel}: {cls}: {finding}; {ADAPTATION_REPAIR}"
+
+
 def audit_harness(plant: Path, seed: Path) -> int:
     """--harness: name every RETIRED and ORPHAN entry, one line each, or say
-    there is none. A flag, never a failure, and nothing is written."""
+    there is none; then every role adaptation the seed cannot compose. A flag,
+    never a failure, and nothing is written."""
     flags = harness_flags(plant, seed)
     for verdict, rel, home in flags:
         print(flag_line(verdict, rel, home))
     if not flags:
         print("every harness entry has a graph home.")
+    for rel, cls, finding in adaptation_flags(plant, seed):
+        print(adaptation_line(rel, cls, finding))
     return 0
 
 
@@ -1016,6 +1114,8 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
     flags = harness_flags(plant, seed)
     flagged = {rel: verdict for verdict, rel, _ in flags}
     customized, knowledge_hits, unmapped = [], [], []
+    # a composed role prompt carries the plant's adaptation section; read once
+    adapted = adaptation_texts(plant)
     for b in baks:
         rel = plant_rel(b, plant)
         # A corpus-placed page is neither the seed's machinery nor the plant's
@@ -1038,8 +1138,11 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
         # a seed source ACTUALLY backs it: a plant-authored project skill
         # lives at docs/graph/skills/<name>.md too, and exempting the
         # subtree wholesale hid exactly those overwrites.
-        if rel.startswith("docs/graph/") and not (
-                is_seed_owned_graph_path(rel) and seed_backed):
+        # A node the plant authored (`origin: project`, a role adaptation
+        # among them) is plant knowledge wherever it sits, even at a path a
+        # seed node of the same name now backs.
+        if rel.startswith("docs/graph/") and (not (is_seed_owned_graph_path(rel) and seed_backed)
+                                              or _fm_value(_frontmatter(b), "origin") == "project"):
             knowledge_hits.append(b.relative_to(plant).as_posix())
         if not seed_backed:
             # A generated harness view has a seed GENERATOR rather than a seed
@@ -1051,8 +1154,10 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             gen = generator_for(rel, seed)
             if gen is not None and gen.exists():
                 gen_text = gen.read_text(errors="replace")
-                hit = signals(b.read_text(errors="replace"),
-                              [gen_text] + _always_loaded_texts(gen_text, seed))
+                body = b.read_text(errors="replace")
+                if adapted:
+                    body = "\n".join(_added_lines(body, adapted))
+                hit = signals(body, [gen_text] + _always_loaded_texts(gen_text, seed))
                 if hit:
                     counts["CUSTOMIZED"] += 1
                     customized.append((b.relative_to(plant).as_posix(), hit))
@@ -1081,7 +1186,7 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             # charter (SPEC-0005 ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES):
             # those lines are the seed's too
             seed_texts += _always_loaded_texts(st, seed)
-        kept = list(seed_texts)
+        kept = list(seed_texts) + adapted
         if rel in ENGINE_PATHS and (plant / rel).is_file():
             kept.append((plant / rel).read_text(errors="replace"))
         hit = signals("\n".join(_added_lines(bt, kept)), seed_texts)
@@ -1099,6 +1204,8 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             print(f"       {u}")
     for verdict, rel, home in flags:
         print("  " + flag_line(verdict, rel, home))
+    for rel, cls, finding in adaptation_flags(plant, seed):
+        print("  " + adaptation_line(rel, cls, finding))
     if not baks:
         # Idempotent installs make zero-backup grafts the NORMAL no-op
         # case — but only when no backups exist at all. Backups under

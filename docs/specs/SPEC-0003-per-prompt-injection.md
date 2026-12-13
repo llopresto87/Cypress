@@ -53,7 +53,7 @@ status_evidence: tests/test-prompt-hooks.sh, tests/test-code-anchor.sh, tests/te
 - **Date:** 2026-09-23
 - **Last reviewed:** 2026-10-04
 - **Related grill section:** docs/plans/grill-7.28.0-context-residency.md §3, §4, §5, §8, §16, §17; docs/plans/grill-7.37.0-routing-context.md §9 (the 7.37.0 amendment)
-- **Related ADRs:** adr-0003-enforcement-layering-honesty (the enforcement classes); adr-0009-host-support-tiers; adr-0010-context-residency (the Residency Rule and this spec's threat model; superseded in part by adr-0024); adr-0024-one-hook-core-per-session-residency; adr-0025-compact-route-lines-json-between-programs; adr-0027-first-move-runs-the-router (`PLAN_PRINTS_PLANT_BLOCK`)
+- **Related ADRs:** adr-0003-enforcement-layering-honesty (the enforcement classes); adr-0009-host-support-tiers; adr-0010-context-residency (the Residency Rule and this spec's threat model; superseded in part by adr-0024); adr-0024-one-hook-core-per-session-residency; adr-0025-compact-route-lines-json-between-programs; adr-0027-first-move-runs-the-router (`PLAN_PRINTS_PLANT_BLOCK`); adr-0039-role-adaptation-is-a-plant-owned-method-node (accepted; Prime's effective charter and its opt-in parent role context)
 - **Supersedes:** —
 - **Superseded by:** —
 
@@ -753,6 +753,71 @@ host facts); a probe is evidence, not a gate row.
   overlay bytes) is at most `EAGER_BUDGET`, and
   `check_published_figures` passes, so the prime-agent figures in
   `documentation/host-capability-matrix.md` equal the new computation
+
+### Prime role context and the effective charter (10.0.0)
+
+A Prime Agent session has no agent type to carry a role's system prompt, so
+the seed delivers it as text: `brief.py --charter` for a child, and the status
+hook's opt-in `--role-context=orchestrator` for the parent. Both carry the
+effective prompt `docs/graph/agent_compose.py` composes (charter body,
+`always_loads` nodes, the plant's role adaptation; SPEC-0001
+ROLE_ADAPTATION_IS_COMPOSED_ONCE). Until 9.4.0 the child brief carried the
+raw charter body only; carrying the effective prompt is a declared baseline
+correction
+([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+The cases run the core through its argv envelope and read
+`status-extension.ts` as text: the gate executes no TypeScript. A one-off run
+of the extension under Node against a mocked host on 2026-12-13 is evidence,
+not a gate row. The depth identity these contracts rest on is the existing
+live probe (§6 host facts: `rlmDepth` 0 in a parent and 1 in a child, Prime
+Agent 0.9.8, 2026-10-01); the role-context path itself has had no live Prime
+run.
+
+### Contract: PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET
+- **Given:** a plant with a role adaptation bound to the orchestrator, and
+  the argv envelope `status-hook.py <source> --session-id=<id> --depth=0
+  --role-context=orchestrator`
+- **When:** the core runs once for each reset event's source
+  (`session_start` of any reason, compact, tree, `refine_complete`)
+- **Then:** its context leads with one header line naming the orchestrator,
+  followed by the orchestrator's effective prompt, the adaptation section
+  included, exactly once, and the status lines follow it; the exit status is 0
+- **And:** with `--depth` absent the context carries a line saying the role
+  context was not delivered (the depth was not reported, so the session is
+  not treated as the orchestrator) and the status lines; with `--depth` above
+  0 it emits nothing, as CHILD_SESSION_GETS_NO_INJECTION states
+- **And:** with an adaptation that does not compose, or the composer missing,
+  the context carries a line saying the role context is unavailable and the
+  session is not adapted, with the repair to run, then the status lines; the
+  exit status is 0
+- **And:** a `--role-context` naming any role other than `orchestrator` is
+  refused on stderr and injects nothing
+- **And:** `status-extension.ts`, read as text, passes
+  `--role-context=orchestrator` on the same `pi.exec` that runs the core on
+  each reset event, so the role context follows every reset the status text
+  follows
+
+### Contract: PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER
+- **Given:** a plant whose role names `always_loads` and carries a role
+  adaptation
+- **When:** `python3 docs/graph/brief.py --role <name> --charter ...` composes
+  a brief
+- **Then:** the brief's `## Your charter` section is the role's effective
+  prompt as `agent_compose.py --role <name> --text` prints it: the charter
+  body, each always-loaded section and the adaptation section, each once
+- **And:** an adaptation or an `always_loads` entry that cannot be composed
+  stops the brief with exit 2, naming the role and the finding, so no
+  base-only brief is composed
+- **And:** for a role with no `always_loads` and no adaptation the section is
+  the charter body, as before
+
+### Contract: UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED
+- **Given:** a plant with a role adaptation bound to the orchestrator
+- **When:** `status-hook.py` runs on the stdin envelope (Claude Code, GitHub
+  Copilot) or on the argv envelope without `--role-context`
+- **Then:** its output is byte-identical to the output of the same run in the
+  same plant without the adaptation: no role context, no header line, the
+  status lines and the anchor line as before
 
 ### Router output: compact grammar, `--plan-json` and `--show` (7.32.0, 7.37.0)
 
@@ -1882,6 +1947,13 @@ contracts it maps to.)
       session sees it, and on Copilot and Prime Agent the gap is named by
       `install.sh --check`, not in the session. Maps to
       MISSING_HOOK_SCRIPT_WARNS_AND_PASSES
+- [ ] AC-21 (10.0.0): a Prime parent that reported depth 0 carries the
+      orchestrator's effective prompt after every reset, a Prime child brief
+      carries its role's effective prompt, and every run that did not opt in
+      prints what it printed before. Maps to
+      PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET,
+      PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER,
+      UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED
 
 ## 10. Test mapping
 
@@ -2051,6 +2123,12 @@ Techniques the cases rely on:
 | PLAN_PRINTS_PLANT_BLOCK, the unfilled-or-partial And | test_plan_prints_plant_block, subtests `placeholder` (`<ephemeral-test \| staging>`), `placeholder-commented` (`<ephemeral-test \| staging>  # x`) and `partial` (`comment_language` dropped) | tests/test_graph_lint.py | integration; added at increment 4 review FIX-2; `placeholder-commented` red on arrival (`--plan` printed `plant: environment_class=<ephemeral-test \| staging>  # x ...`: plant_block keeps the comment tail, so _unfilled sees no closing `>`); `placeholder` and `partial` green on arrival, guards; green since the FIX-2 GREEN (plant_block drops an inline `# comment` tail) | green |
 | PLAN_PRINTS_PLANT_BLOCK, the reminder And | X178; the `planted` fixture plant: the full injection carries PLANT_LINE, the second prompt's reminder carries no `plant:` line | tests/test-prompt-hooks.sh | integration; added at increment 4 review N4; green on arrival, a characterization of an untested clause (route-hook.py reminder_text never reads the plan's `plant`) | green |
 | MISSING_HOOK_SCRIPT_WARNS_AND_PASSES | X179; the four wired commands (`settings.json` `UserPromptSubmit` and `SessionStart`, the Copilot `route.json` and `status.json`) run through `sh -c` with `CLAUDE_PROJECT_DIR` set: with the script absent each exits 0 and prints exactly the missing-script line naming the expanded path; with it present each prints the script's output and no missing-script line | tests/test-prompt-hooks.sh | integration; red on arrival (each absent-script command printed nothing) | green |
+| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X182; a plant whose orchestrator carries a synthetic adaptation: the argv envelope with `--depth=0 --role-context=orchestrator`, once per reset source, leads with the header line and the effective prompt once, then the status lines, exit 0 | tests/test-prompt-hooks.sh | unit | green |
+| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X183, its depth and role-value Ands; a child depth gets nothing, an absent depth gets the not-delivered line and the status lines, a role other than `orchestrator` is refused on stderr | tests/test-prompt-hooks.sh | unit | green |
+| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X184, its failure And; an adaptation that does not compose, and the composer missing: the unavailable line with its repair, the status lines, exit 0 | tests/test-prompt-hooks.sh | unit | green |
+| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X186, the extension And; `status-extension.ts` read as text: one `pi.exec`, `--role-context=orchestrator` last on it, reached only through the reset path; no TypeScript runs in the gate | tests/test-prompt-hooks.sh | unit; structural | green |
+| UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED | X185; the stdin envelope and the argv envelope without `--role-context`, in a plant with and without an orchestrator adaptation: byte-identical output | tests/test-prompt-hooks.sh | unit | green |
+| PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER | X990; a synthetic plant whose role names `always_loads` and carries an adaptation: `brief.py --charter` carries the charter body, the always-loaded sections and the adaptation once, no other role's; an invalid adaptation exits 2 naming the role | tests/test-brief.sh | integration | green |
 
 Existing tests that must change in the same commit as the RED cases (plan §9):
 `tests/test-tier-lanes.sh` drops `route-hook.py` and `route-extension.ts` from
@@ -2596,3 +2674,19 @@ Every row is resolved, a residual, or an Unknown. None blocks the move to
   BLOCKING_HOOK_WIRING_FAILS_OPEN_ON_A_MISSING_SCRIPT (M27, three mutants killed by it
   alone); the OPENCODE_PLUGIN_IS_A_THIN_ENVELOPE row reads P2-P8 (P1, the file-exists
   check, removed: P2 reads the file). No contract changed.
+- 2026-12-13 — PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET,
+  PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER and
+  UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED added under §4 "Prime role context
+  and the effective charter (10.0.0)", with AC-21, for round 10.0.0's
+  plant-owned role adaptation
+  ([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+  `brief.py --charter` now carries the effective prompt in place of the raw
+  charter body, a declared baseline correction for every Prime child whose
+  role names `always_loads`. The parent delivery is opt-in: only
+  `status-extension.ts` passes `--role-context=orchestrator`, and every other
+  run of the core is unchanged. No live Prime session was run for these
+  contracts. The §10 rows are `pending` until the round's gate records their
+  cases passing.
+- 2026-12-13 — The §10 rows of the 2026-12-13 contracts turn `green`: X182 to
+  X186 and X990 passed in the round's full gate run of 2026-12-13. No live
+  Prime session was run.

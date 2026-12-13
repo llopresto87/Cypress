@@ -70,6 +70,15 @@ which is exactly how "grafted is not grown" becomes visible:
   artifacts, its own grounding obligation, and, where it is a dominant domain
   or a core part of the stack, its own staffing decision.
 
+A role adaptation (`docs/graph/_schema.md`, "Role adaptations") is plant graph
+knowledge and opens no row of any kind. An existing `agents[]` row may cite
+its node in `artifacts`. The audit checks every adaptation candidate for
+structure and resolution only, and prints one line saying so. Behavioral
+suitability, and each role assessed with no change, is recorded in the growth
+validation and the delivery's `changelog.md` entry. A knowledge row's
+`status: ABSENT` speaks of that collection alone and says nothing about
+whether a role needs an adaptation.
+
 ## Status vocabulary
 
 Exactly one of, on every collection, agent, and expert row:

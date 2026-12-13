@@ -24,7 +24,7 @@ peers:
   - agent.docs-librarian
   - agent.research-scout
 prevents: A graph authored from what a repository says about itself rather than from its executable source, and scouts writing graph nodes directly with no evidence ledger to check them against.
-est_tokens: 1294
+est_tokens: 1314
 ---
 
 # Growth Scout
@@ -100,7 +100,9 @@ keyed to the growth deliverables your evidence feeds: graph nodes/wiki, specs, A
 every core or significant stack element owes (what it is used *with*, the task
 shapes it is in play for in the words a developer would type, what goes wrong
 without it, and whether the manifests show more than one major) and the rarer
-signal that some sub-work needs a specialist agent of its own, so what you
+signal that some sub-work needs a specialist agent of its own, plus each
+behavioral signal that an existing role works differently here, classed as §9
+says, so what you
 gather is exactly what the authors need and nothing they need is left
 ungathered. Every claim is a one-line fact + `path:line` + symbol; an
 empty section is `none found`; an unestablished fact is `not recorded` with the

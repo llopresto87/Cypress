@@ -32,7 +32,7 @@ load_when:
   - "propose promoting a plant-commissioned expert into the base roster"
   - "a harvested page is in the seed but no plant can reach it"
 prevents: A lesson learned in one plant and re-learned in every other, because fixes stay project-local and the next plant starts exactly where the last one did.
-est_tokens: 15890
+est_tokens: 15977
 ---
 
 # Protocol: harvest
@@ -385,6 +385,12 @@ not a reject (§Phase 2). Candidate donor surfaces, each mined that way:
   procedure) whose steps generalize, mined for the agnostic procedure only;
 - protocols the plant found insufficient or missing a step;
 - agent/expert definitions authored to fill a roster gap;
+- **role adaptations** (`docs/graph/method/` nodes carrying `adapts:`,
+  `docs/graph/_schema.md` "Role adaptations"): the plant-bound obligation
+  stays in the plant, and only a portable procedure or rule inside one is
+  mined, into the existing skill, protocol or charter that owns its subject.
+  An adaptation is a change to how a base role works, never a new expert
+  for `agent-corpus/`, and the seed keeps no corpus of adaptations;
 - an **agent-operations system older than the graft**: charters and
   instruction files under the agent hosts' own directories (`.github/` and
   kin), hooks, and lesson or memory logs. Lesson logs are dated incident

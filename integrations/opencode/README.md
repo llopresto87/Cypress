@@ -105,6 +105,17 @@ contracts):
   Claude Code's projection uses: the two bodies are byte-identical. After an
   edit to one of those nodes, `install.sh opencode --recompose-agents` rewrites
   `.opencode/agents/` and `.opencode/skills/` only.
+- **Role adaptation.** A plant's role adaptation (a `docs/graph/method/` node
+  bound to one role by `adapts:`; `docs/graph/_schema.md`, "Role adaptations")
+  follows the always-loaded sections in that role's body, once, and in the
+  orchestrator's body for an orchestrator adaptation, the same bytes Claude
+  Code composes. A malformed one stops the install before any agent file is
+  published. `--check` names a stale agent with its sources
+  (`docs/graph/agent_compose.py --role <name> --inspect` lists them), and a
+  running session keeps the prompt it loaded until a new one starts
+  ([ADR-0039](../../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+  No live OpenCode 2 session carrying an adaptation has been recorded, so the
+  cells of the host capability matrix are unchanged.
 - **Model.** The `model:` line comes from the plant's model map,
   `docs/graph/models.md`, at the agent's class and effort
   ([ADR-0022](../../docs/decisions/adr-0022-the-plant-model-map.md)): `opus`

@@ -536,7 +536,13 @@ SKILL.md`), extensions (`.prime/agent/extensions/*.ts`), and settings
   `status-hook.py` on `session_start`, `session_compact`, `session_tree` and
   `refine_complete`, and injects `status-register.py --summary` and the
   code-anchor line on the next prompt of that session, once; that is the parity
-  of Claude Code's `SessionStart` hook. Both are fail-open and auto-discovered
+  of Claude Code's `SessionStart` hook. It passes `--role-context=orchestrator`,
+  so a parent session that reported depth 0 also receives the orchestrator's
+  effective prompt (its charter, `always_loads` nodes and the plant's role
+  adaptation) at the head of that text after every reset, and `brief.py
+  --charter` gives a child the same composition of its own role (10.0.0,
+  [ADR-0039](../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+  Both are fail-open and auto-discovered
   from `.prime/agent/extensions/` (`settings.json` also lists them for
   locked-down configs). Without the extensions, the kernel's FIRST MOVE is the
   floor: the session runs `graph-lint.py --plan` itself.
@@ -595,7 +601,8 @@ three hook cores → `.opencode/hooks/`; `cypress-plugin.ts` →
 - **Agents:** each carries only the host's fields (`description`, `mode`,
   `model`, `permissions`). Its `tools:` become host permissions through
   `tool-permissions.json`, its `delegates_to:` become `subagent` rules, its
-  body is composed from `always_loads:` as on Claude Code, and its `model:`
+  body is composed from `always_loads:` and the plant's role adaptation as on
+  Claude Code, and its `model:`
   comes from the plant's model map, a cell optionally ending in `#<variant>`
   ([ADR-0022](../docs/decisions/adr-0022-the-plant-model-map.md)).
 - **Enforcement:** the plugin runs the same route, status and bound cores as

@@ -1946,6 +1946,239 @@ collect_case X645 case_grafted_engines_lint_as_a_fresh_install "GRAFTED_ENGINES_
 collect_case X646 case_new_engines_lint_existing_records_unchanged "NEW_ENGINES_LINT_EXISTING_RECORDS_UNCHANGED: the seed's legacy specs and every grill plan lint under the new engines as under v8.4.0's"
 collect_case X647 case_run_records_the_first_worth_baseline "GRAFT_RECORDS_THE_FIRST_WORTH_BASELINE: the graft that brings the worth check records the baseline once, reports its size, removes no test; a new read-back test then fails"
 collect_case X648 case_run_leaves_a_present_baseline "GRAFT_RECORDS_THE_FIRST_WORTH_BASELINE: a plant whose baseline is present keeps it byte for byte, and its new flags are one judgment item proposing nothing"
+# ---- round 10.0.0: plant-owned role adaptations through a graft (SPEC-0012) ----
+# A role adaptation is a plant `origin: project` method node carrying
+# `format: cypress.role-adaptation/1` and `adapts: <agent id>`. Both cases build
+# disposable plants under $RW and use synthetic text only. graft-run.py's stage
+# is its rehearsal copy: the run writes the copy (install, engine reconcile,
+# baseline) and leaves the plant itself byte-identical.
+RA="$RW/ra"; mkdir -p "$RA"
+RA_TASK="quokka ledger reconciliation"
+ra_node() {  # ra_node <file> <id> <agent id> <marker>: a valid adaptation, and its index row
+  local g; g="$(dirname "$(dirname "$1")")"
+  cat > "$1" <<MD
+---
+id: $2
+tier: 2
+kind: method
+origin: project
+format: cypress.role-adaptation/1
+adapts: $3
+title: a synthetic fixture adaptation of $3
+owns:
+  - ${2#method.}.role-delta
+requires:
+load_when:
+  - "$RA_TASK"
+est_tokens: 40
+prevents: a synthetic fixture rule left out of the role
+---
+# A synthetic fixture adaptation
+
+$4: reconcile the quokka ledger before every commit.
+MD
+  printf '| Plant role adaptation (synthetic fixture) | `%s` |\n' "$2" >> "$g/index.md"
+}
+ra_old_rev() {  # the seed revision before role adaptations: v9.4.0 (HEAD while the round is open)
+  local rev
+  for rev in v9.4.0 HEAD; do
+    git -C "$ROOT" show "$rev:templates/knowledge-graph/graph-lint.py" 2>/dev/null | grep -q 'is_adaptation_candidate' \
+      || { git -C "$ROOT" rev-parse -q --verify "$rev^{commit}" >/dev/null && { echo "$rev"; return 0; }; }
+  done
+  echo "harness: neither v9.4.0 nor HEAD carries a graph-lint.py that predates role adaptations (the gate reads tags)" >&2
+  return 1
+}
+ra_host_text() {  # the files a host loads as a role prompt; backups are no host's input
+  find "$1/.claude/agents" "$1/.claude/output-styles" "$1/.opencode/agents" -type f -name '*.md' 2>/dev/null
+}
+
+# GRAFT_PRESERVES_ROLE_ADAPTATIONS. The base is GK's seed copy at its tag; the
+# plant adds two adaptations (of agent.implementer and agent.data-ml), a direct
+# edit to a method node and one to the implementer's charter, and carries the
+# graph engine the seed shipped before role adaptations, configured. The seed
+# then advances a whole always-loaded node (method.design-posture) and drops
+# agent.data-ml, which orphans the second adaptation.
+case_graft_preserves_role_adaptations() {
+  local d="$RA/keep" s p c v n row f rev
+  gr_need || return 1; gk_fixture || return 1; rev="$(ra_old_rev)" || return 1
+  rm -rf "$d"; mkdir -p "$d"; s="$d/seed"; p="$d/zephyrkeep"; mkdir -p "$p"
+  v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$GK_SEED/manifest.json")"
+  sgit clone -q --branch "v$v" "$GK_SEED" "$s" 2>/dev/null && sgit -C "$s" switch -q -c advance \
+    || { echo "fixture: the GK seed could not be cloned at v$v"; return 1; }
+  bash "$s/install.sh" claude-code --project-dir "$p" >"$d/install.log" 2>&1 \
+    || { echo "fixture: install.sh into the plant failed: $(tail -3 "$d/install.log" | tr '\n' ' ')"; return 1; }
+  printf '\nA plant vcs rule kept here.\n' >> "$p/docs/graph/method/vcs-posture.md"
+  printf '\nA plant charter line.\n' >> "$p/docs/graph/agents/02-implementer.md"
+  # the plant's name in the adaptation's text: a token graft-audit scans backups for
+  ra_node "$p/docs/graph/method/implementer-local.md" method.implementer-local agent.implementer "RA-IMPL-MARKER (zephyrkeep)"
+  ra_node "$p/docs/graph/method/data-ml-local.md" method.data-ml-local agent.data-ml RA-DATA-MARKER
+  git -C "$ROOT" show "$rev:templates/knowledge-graph/graph-lint.py" \
+    | sed -e 's/^KIND_PREFIX = {}$/KIND_PREFIX = {"operator": "op."}/' > "$p/docs/graph/graph-lint.py"
+  grep -qx 'KIND_PREFIX = {"operator": "op."}' "$p/docs/graph/graph-lint.py" \
+    || { echo "fixture: the older graph-lint.py carries no KIND_PREFIX = {} to configure"; return 1; }
+  grep -q 'is_adaptation_candidate' "$p/docs/graph/graph-lint.py" \
+    && { echo "fixture: $rev's graph-lint.py already knows role adaptations, so it stands for no older engine"; return 1; }
+  bash "$s/install.sh" claude-code --recompose-agents --project-dir "$p" >"$d/recompose.log" 2>&1 \
+    || { echo "fixture: recomposing the plant failed: $(tail -3 "$d/recompose.log" | tr '\n' ' ')"; return 1; }
+  sgit -C "$p" init -q && sgit -C "$p" add -A && sgit -C "$p" commit -q -m plant \
+    || { echo "fixture: the plant could not be committed"; return 1; }
+  printf 'A seed design line.\n' >> "$s/core/method/design-posture.md"
+  sgit -C "$s" rm -q agents/07-data-ml.md && sgit -C "$s" add -A && sgit -C "$s" commit -q -m advance \
+    || { echo "fixture: the seed's advance could not be committed"; return 1; }
+  gr_sum "$p" > "$d/sum.before"
+  python3 "$RUN" "$p" "$s" --stage "$d/stage" >"$d/run.out" 2>"$d/run.err" || true
+  gr_sum "$p" > "$d/sum.after"
+  [ "$(cat "$d/sum.before")" = "$(cat "$d/sum.after")" ] || { echo "the run wrote into the plant"; return 1; }
+  c="$d/stage/zephyrkeep"
+  [ -d "$c/docs/graph" ] || { echo "no stage copy at $c: $(flat "$d/run.err") $(tail -5 "$d/run.out" | tr '\n' ' ')"; return 1; }
+  # the plant's text survives: both adaptations, the method edit, the charter edit
+  for n in method/implementer-local.md method/data-ml-local.md method/vcs-posture.md agents/02-implementer.md; do
+    cmp -s "$p/docs/graph/$n" "$c/docs/graph/$n" || { echo "the graft changed the plant's docs/graph/$n"; return 1; }
+  done
+  # the new base content reconciles: the advanced node arrives, and so does the engine body, config kept
+  cmp -s "$s/core/method/design-posture.md" "$c/docs/graph/method/design-posture.md" \
+    || { echo "the seed's advanced method/design-posture.md was not placed"; return 1; }
+  grep -q '^# --- canonical role-adaptation candidate ---$' "$c/docs/graph/graph-lint.py" \
+    && grep -q '^def check_role_adaptations' "$c/docs/graph/graph-lint.py" \
+    && grep -q 'if not is_adaptation_candidate(n.meta)\]' "$c/docs/graph/graph-lint.py" \
+    || { echo "the reconciled graph-lint.py lacks the candidate block, check_role_adaptations or the resolve filter"; return 1; }
+  grep -qx 'KIND_PREFIX = {"operator": "op."}' "$c/docs/graph/graph-lint.py" \
+    || { echo "the engine reconcile dropped the plant's KIND_PREFIX"; return 1; }
+  ( cd "$c" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/plan.out" 2>&1 || true
+  grep -q 'implementer-local\|data-ml-local' "$d/plan.out" \
+    && { echo "the reconciled engine routes a role adaptation: $(flat "$d/plan.out")"; return 1; }
+  # the recomposed implementer: the kept charter line, the seed's new line, the adaptation once
+  f="$c/.claude/agents/02-implementer.md"
+  grep -qx 'A plant charter line\.' "$f" || { echo "the recomposed implementer lost the plant's charter line"; return 1; }
+  grep -qx 'A seed design line\.' "$f" || { echo "the recomposed implementer lacks the seed's new design-posture line"; return 1; }
+  [ "$(grep -c '^## Plant adaptation of agent.implementer (method.implementer-local)$' "$f")" -eq 1 ] \
+    && [ "$(grep -c 'RA-IMPL-MARKER' "$f")" -eq 1 ] \
+    || { echo "the implementer does not carry its adaptation exactly once: $(grep -c RA-IMPL-MARKER "$f") marker(s)"; return 1; }
+  [ "$(grep -l 'RA-IMPL-MARKER' $(ra_host_text "$c") | wc -l | tr -d ' ')" -eq 1 ] \
+    || { echo "the implementer's adaptation reached another role: $(grep -l RA-IMPL-MARKER $(ra_host_text "$c") | tr '\n' ' ')"; return 1; }
+  # the adaptation section in the replaced projection is the plant's kept node, not a buried customization
+  grep -A20 'FF-overwritten plant customization' "$d/stage/graft-run-logs/audit.txt" | grep -q '\.claude/agents/02-implementer\.md' \
+    && { echo "the audit reads the implementer's adaptation section as a buried customization: $(flat "$d/stage/graft-run-logs/audit.txt")"; return 1; }
+  # the orphaned target is exposed by name, and it blocks the routes row
+  row="$(grep -E '^graft\.gate\.routes:' "$d/run.out" || true)"
+  echo "$row" | grep -Eq '^graft\.gate\.routes: BLOCK' \
+    && echo "$row" | grep -q 'docs/graph/method/data-ml-local\.md orphaned target' \
+    && echo "$row" | grep -q 'agent\.data-ml' \
+    || { echo "the routes row does not block on the orphaned adaptation by name: $row"; return 1; }
+  echo "$row" | grep -q 'implementer-local' && { echo "the routes row flags the valid adaptation: $row"; return 1; }
+  # the recovery: the owner retargets the orphan, then recomposes; nothing is left to flag
+  sed -i.tmp -e 's/^adapts: agent\.data-ml$/adapts: agent.reviewer/' "$c/docs/graph/method/data-ml-local.md" \
+    && rm -f "$c/docs/graph/method/data-ml-local.md.tmp"
+  bash "$s/install.sh" claude-code --recompose-agents --project-dir "$c" >"$d/recover.log" 2>&1 \
+    || { echo "recomposing after the retarget failed: $(tail -3 "$d/recover.log" | tr '\n' ' ')"; return 1; }
+  python3 "$AUDIT" "$c" "$s" --harness >"$d/harness.out" 2>&1 \
+    || { echo "graft-audit --harness failed after the recovery: $(flat "$d/harness.out")"; return 1; }
+  grep -q '^ADAPTATION ' "$d/harness.out" && { echo "an adaptation is still flagged after the recovery: $(flat "$d/harness.out")"; return 1; }
+  [ "$(grep -c '^## Plant adaptation of agent.reviewer (method.data-ml-local)$' "$c/.claude/agents/03-reviewer.md")" -eq 1 ] \
+    || { echo "the retargeted adaptation is not composed once into the reviewer"; return 1; }
+  grep -q 'RA-DATA-MARKER' "$c/.claude/agents/07-data-ml.md" 2>/dev/null \
+    && { echo "the retired data-ml projection still carries the retargeted text"; return 1; }
+  ( cd "$c" && python3 docs/graph/agent_compose.py --role reviewer --inspect ) >"$d/inspect.out" 2>&1 \
+    || { echo "agent_compose --inspect fails after the recovery: $(flat "$d/inspect.out")"; return 1; }
+  return 0
+}
+
+# ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED. A plant installed from the seed as
+# it stood before role adaptations (v9.4.0; ra_old_rev) is committed, grafted to this seed
+# (install, then the engine reconcile), given an adaptation, recomposed and
+# committed again. That revision's graph engine stands for the older tooling.
+case_role_adaptation_downgrade_is_coordinated() {
+  local d="$RA/down" old="$RA/down/oldseed" p="$RA/down/plant" x n rev
+  gr_need || return 1; rev="$(ra_old_rev)" || return 1
+  rm -rf "$d"; mkdir -p "$old" "$p"
+  git -C "$ROOT" archive "$rev" -- . ':(exclude)workspace' | tar -x -C "$old" \
+    || { echo "harness: git archive $rev failed"; return 1; }
+  cp "$old/templates/knowledge-graph/graph-lint.py" "$d/older-engine.py"
+  grep -q 'is_adaptation_candidate' "$d/older-engine.py" \
+    && { echo "fixture: $rev's graph-lint.py already knows role adaptations, so it stands for no older engine"; return 1; }
+  sgit -C "$p" init -q
+  bash "$old/install.sh" claude-code opencode --project-dir "$p" >"$d/old-install.log" 2>&1 \
+    || { echo "fixture: the HEAD seed's install failed: $(tail -3 "$d/old-install.log" | tr '\n' ' ')"; return 1; }
+  sed -i.tmp -e 's/^KIND_PREFIX = {}$/KIND_PREFIX = {"operator": "op."}/' "$p/docs/graph/graph-lint.py" && rm -f "$p/docs/graph/graph-lint.py.tmp"
+  sgit -C "$p" add -A && sgit -C "$p" commit -q -m before || { echo "fixture: the plant could not be committed"; return 1; }
+  cp "$p/docs/graph/graph-lint.py" "$d/before-engine.py"
+  # the graft: install this seed, then reconcile the plant's engine (graft Phase 7)
+  bash "$ROOT/install.sh" claude-code opencode --project-dir "$p" >"$d/install.log" 2>&1 \
+    || { echo "fixture: installing this seed over the plant failed: $(tail -3 "$d/install.log" | tr '\n' ' ')"; return 1; }
+  python3 "$ENGINE" "$p/docs/graph/graph-lint.py" "$KG/graph-lint.py" >"$d/engine.out" 2>&1 \
+    || { echo "the engine reconcile failed: $(flat "$d/engine.out")"; return 1; }
+  grep -q '^def check_role_adaptations' "$p/docs/graph/graph-lint.py" \
+    && grep -qx 'KIND_PREFIX = {"operator": "op."}' "$p/docs/graph/graph-lint.py" \
+    || { echo "the reconciled engine lacks check_role_adaptations or the plant's KIND_PREFIX"; return 1; }
+  ra_node "$p/docs/graph/method/implementer-local.md" method.implementer-local agent.implementer RA-DOWN-MARKER
+  for x in claude-code opencode; do
+    bash "$ROOT/install.sh" "$x" --recompose-agents --project-dir "$p" >>"$d/recompose.log" 2>&1 \
+      || { echo "fixture: recomposing $x failed: $(tail -3 "$d/recompose.log" | tr '\n' ' ')"; return 1; }
+  done
+  grep -q 'RA-DOWN-MARKER' "$p/.claude/agents/02-implementer.md" && grep -q 'RA-DOWN-MARKER' "$p/.opencode/agents/implementer.md" \
+    || { echo "fixture: the adaptation was not composed into both hosts' implementer"; return 1; }
+  rm -f $(find "$p" -name '*.bak-*' -not -path '*/.git/*')
+  sgit -C "$p" add -A && sgit -C "$p" commit -q -m after || { echo "fixture: the adapted plant could not be committed"; return 1; }
+  ( cd "$p" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/new-plan.out" 2>&1 || true
+  grep -q 'method.implementer-local' "$d/new-plan.out" && { echo "the current engine routes the adaptation: $(flat "$d/new-plan.out")"; return 1; }
+
+  # the hazard: the older engine over a left-behind bound node routes it as an ordinary method
+  cp -R "$p" "$d/hazard"; cp "$d/older-engine.py" "$d/hazard/docs/graph/graph-lint.py"
+  ( cd "$d/hazard" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/hazard.out" 2>&1 || true
+  grep -Eq '^LOAD [1-9]' "$d/hazard.out" && grep -q '^method.implementer-local ' "$d/hazard.out" \
+    || { echo "the older engine does not route the left-behind node, so the hazard is not shown: $(flat "$d/hazard.out")"; return 1; }
+
+  # recovery 1: retire the node (its file and index row), record it, recompose, then the older tooling
+  x="$d/retire"; cp -R "$p" "$x"
+  rm "$x/docs/graph/method/implementer-local.md"
+  grep -v 'method.implementer-local' "$x/docs/graph/index.md" > "$x/index.tmp" && mv "$x/index.tmp" "$x/docs/graph/index.md"
+  printf '\n## Canonize (synthetic fixture): retired the role adaptation method.implementer-local\n' >> "$x/docs/graph/changelog.md"
+  for n in claude-code opencode; do
+    bash "$ROOT/install.sh" "$n" --recompose-agents --project-dir "$x" >>"$d/retire.log" 2>&1 \
+      || { echo "recomposing $n after the retirement failed: $(tail -3 "$d/retire.log" | tr '\n' ' ')"; return 1; }
+  done
+  cp "$d/older-engine.py" "$x/docs/graph/graph-lint.py"
+  ( cd "$x" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/retire-plan.out" 2>&1 || true
+  grep -q 'implementer-local' "$d/retire-plan.out" && { echo "the older engine still routes the retired node"; return 1; }
+  grep -rl 'RA-DOWN-MARKER' "$x" --exclude-dir=.git --exclude='*.bak-*' >"$d/retire-left.out" 2>/dev/null \
+    && { echo "the retired role text is still readable outside backups: $(flat "$d/retire-left.out")"; return 1; }
+
+  # recovery 2: re-home the text, then remove both fields; removing one alone is a named failure
+  x="$d/rehome"; cp -R "$p" "$x"
+  grep -v '^adapts:' "$x/docs/graph/method/implementer-local.md" > "$x/n.tmp" && mv "$x/n.tmp" "$x/docs/graph/method/implementer-local.md"
+  ( cd "$x" && python3 docs/graph/graph-lint.py ) >"$d/half.out" 2>&1 && { echo "graph-lint passes a node with format and no adapts"; return 1; }
+  grep -q 'implementer-local.md: role adaptation' "$d/half.out" || { echo "the half-removed binding is not named: $(flat "$d/half.out")"; return 1; }
+  grep -v '^format:' "$x/docs/graph/method/implementer-local.md" > "$x/n.tmp" && mv "$x/n.tmp" "$x/docs/graph/method/implementer-local.md"
+  ( cd "$x" && python3 docs/graph/graph-lint.py ) >"$d/rehome-lint.out" 2>&1 \
+    || { echo "graph-lint fails on the re-homed node: $(flat "$d/rehome-lint.out")"; return 1; }
+  for n in claude-code opencode; do
+    bash "$ROOT/install.sh" "$n" --recompose-agents --project-dir "$x" >>"$d/rehome.log" 2>&1 \
+      || { echo "recomposing $n after the re-home failed: $(tail -3 "$d/rehome.log" | tr '\n' ' ')"; return 1; }
+  done
+  grep -l 'RA-DOWN-MARKER\|^## Plant adaptation of' $(ra_host_text "$x") >"$d/rehome-left.out" 2>/dev/null \
+    && { echo "a host role prompt still carries the re-homed text: $(flat "$d/rehome-left.out")"; return 1; }
+  ( cd "$x" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/rehome-new.out" 2>&1 || true
+  cp "$d/older-engine.py" "$x/docs/graph/graph-lint.py"
+  ( cd "$x" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/rehome-old.out" 2>&1 || true
+  grep -q '^method.implementer-local ' "$d/rehome-new.out" && grep -q '^method.implementer-local ' "$d/rehome-old.out" \
+    || { echo "the re-homed node does not route alike under both engines: $(flat "$d/rehome-new.out") || $(flat "$d/rehome-old.out")"; return 1; }
+
+  # recovery 3: restore the earlier machinery together with the graph sources and projections
+  x="$d/restore"; cp -R "$p" "$x"
+  sgit -C "$x" restore --source=HEAD~1 --staged --worktree -- . \
+    || { echo "harness: git restore of the plant's earlier commit failed"; return 1; }
+  [ -e "$x/docs/graph/method/implementer-local.md" ] && { echo "the restore left the adaptation node"; return 1; }
+  [ -e "$x/docs/graph/agent_compose.py" ] && { echo "the restore left the newer composer"; return 1; }
+  cmp -s "$x/docs/graph/graph-lint.py" "$d/before-engine.py" || { echo "the restore did not bring back the earlier engine"; return 1; }
+  grep -rl 'RA-DOWN-MARKER' "$x" --exclude-dir=.git >"$d/restore-left.out" 2>/dev/null \
+    && { echo "the restored plant still carries the role text: $(flat "$d/restore-left.out")"; return 1; }
+  ( cd "$x" && python3 docs/graph/graph-lint.py --plan "$RA_TASK" ) >"$d/restore-plan.out" 2>&1 || true
+  grep -q 'implementer-local' "$d/restore-plan.out" && { echo "the restored engine routes the adaptation"; return 1; }
+  return 0
+}
+
+collect_case RA-G1 case_graft_preserves_role_adaptations "GRAFT_PRESERVES_ROLE_ADAPTATIONS: a graft rehearsal keeps the plant's adaptations and direct edits, places the advanced base and engine, composes the adaptation once, blocks on an orphaned target by name, and clears after the owner retargets and recomposes"
+collect_case RA-G2 case_role_adaptation_downgrade_is_coordinated "ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED: an older engine routes a left-behind bound node; retiring it, or re-homing it with both fields removed, then recomposing leaves no host or older tool reading the role text; restoring machinery, graph and projections together does too"
 [ "$CASE_FAILED" -eq 0 ] \
   || { echo "test-graft-tools: FAIL — failing cases (above)" >&2; exit 1; }
 

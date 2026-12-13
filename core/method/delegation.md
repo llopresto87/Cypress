@@ -8,6 +8,7 @@ owns:
   - delegation.roster
   - delegation.routing
   - delegation.spec-authoring
+  - delegation.gap-remedy
 requires:
 peers:
   - method.delegation-model-classes
@@ -22,8 +23,9 @@ peers:
 load_when:
   - "who should do this, which specialist, which agent"
   - "route the task, agent routing, roster"
+  - "expertise node, role adaptation or a new agent, which remedy"
 prevents: Specialists picked by whoever is asking, with no ranked route, no named knowledge-or-judgment gap, and no shared sign-off on a spec.
-est_tokens: 1233
+est_tokens: 1261
 ---
 
 # Delegation — the team and routing
@@ -79,26 +81,28 @@ workers (one review divided by surface, say) is routed area by area,
 each with its own task statement, because one run over the whole picks
 for the whole.
 
-**On LOW/NONE, ask what the gap *is* before you fill it.** The band says
-no specialist matched; it does not say what was missing.
+**On LOW/NONE, ask what the gap *is* before you fill it**
+(`delegation.gap-remedy`); the band says no specialist matched, not what
+was missing, and the same question settles a role that matched yet works
+wrongly here. The remedies, in order:
 
 - **Knowledge** — a language, runtime, framework, library, or platform
-  nobody on the roster is written for. The answer is an `expertise.*`
-  node, authored or extended from
+  nobody on the roster is written for: an `expertise.*` node from
   `docs/graph/nodes/_expertise.template.md`, which the router composes
-  into whichever worker's task names it: the specialist you already have
-  does the work knowing the domain. No spawn, no roster row, no
-  registration. This is the common gap and the default answer.
-- **Judgment that needs its own context** — different `tools`, a
-  different `model` class, an adversarial `stance`, or `isolation` from
-  the caller's context. Those four are what a node cannot be, and they
-  are the whole warrant for an agent. Check `agent-corpus/` for the role
-  first — where present, harvested on demand — before authoring from
-  scratch, then spawn an authoring-class agent-definition author to
-  create the missing expert from `docs/graph/templates/agent.template.md`,
-  grounded in the project's version-pinned facts (the `stack.*` node,
-  its `expertise.*` node, the library wiki), because a remembered
-  version may not be the one the project uses.
+  into whichever worker's task names it. No spawn, no roster row. It is
+  the common gap and the default answer; a fact, owner rule or procedure
+  goes to its owner likewise (its node, `crosscut.operator`, a skill).
+- **How an existing role works here** — an evidenced obligation its
+  charter and routed knowledge leave out: one role adaptation
+  (`docs/graph/_schema.md`, "Role adaptations"). A technology's presence
+  alone is knowledge.
+- **Judgment that needs its own context** — different `tools`, another
+  `model` class, an adversarial `stance`, or context
+  `isolation`: what a node cannot be, and the whole warrant for
+  an agent. Check `agent-corpus/` first, then spawn an authoring-class
+  definition author on `docs/graph/templates/agent.template.md`, grounded
+  in the project's version-pinned facts (the `stack.*` and `expertise.*`
+  nodes, the library wiki), because memory may lag the project's pins.
 
 The *new expert's* `model:` frontmatter is `sonnet` (the investigation
 class) if it only investigates, `opus` (the authoring class) if it

@@ -45,7 +45,7 @@ load_when:
   - "which gates must pass before a growth can be called done"
   - "the growth audit reported UNGROWN, HOLLOW, UNSTAFFED, STALE — what now"
 prevents: An installed seed that never becomes a graph — the method is present, the project knowledge it routes to is not, and every session reads source from scratch.
-est_tokens: 13096
+est_tokens: 13395
 ---
 
 # Protocol: grow
@@ -155,7 +155,10 @@ fallback, from `docs/graph/method/delegation-bounds.md`
   installer's `.cypress/seed.json` stamp. The Phase 1 placement run is an
   installer run, and it adds one more: the harness projection of each corpus
   skill page it places (`.claude/skills/<name>/SKILL.md` and its sibling in
-  every other harness the stamp records), which its log names. Application
+  every other harness the stamp records), which its log names. The agent
+  projections `install.sh <host> --recompose-agents` regenerates from the
+  graph, after a project agent or a role adaptation is authored, are
+  generated harness files of the same kind. Application
   code, manifests, CI, infrastructure and tests are target-owned and stay as
   growth found them.
   Anything else growth leaves outside `docs/graph/` is a stray, and
@@ -386,7 +389,7 @@ from the plant root.
 
 | id | What it asserts | Command | On failure | Class |
 |---|---|---|---|---|
-| `grow.gate.write-scope` | growth wrote only under `docs/graph/`, `.cypress/coverage.json` and the gitignored `.cypress/growth/`, plus the installer's stamp and the harness projection of each corpus skill page the Phase 1 placement run placed, which that run's log names; no application code, manifest, CI, infrastructure or test file changed; the branch is still the one Phase 1 recorded, and every commit since the baseline is a growth checkpoint | per phase, before its checkpoint: `git -C <plant> status --porcelain --ignored -uall` and `git -C <plant> rev-parse --abbrev-ref HEAD HEAD`, diffed against the listing and HEAD recorded at the commit that opened that phase, so the diff is exactly that phase's writes, never the run's accumulated ones. At close, `git -C <plant> log --name-status <baseline>..HEAD` lists every path the checkpoints committed, each of which is in scope. Both flags are load-bearing and `-uall` is the one that makes this a file-level diff. Plain `--porcelain` is silent about every ignored path, the half of the tree a stray write is most likely to land in; `--ignored` on its own then names the shallowest ignored parent and nothing inside it (`!! .cypress/`), which is not an operand a stray file can be found in. With `-uall` the same command prints `!! .cypress/growth/boundaries.md`, and it un-collapses new untracked directories too, which the default reports as a bare `src/` | revert the stray write; knowledge found outside the graph is re-homed into it, never deleted and never left | detective |
+| `grow.gate.write-scope` | growth wrote only under `docs/graph/`, `.cypress/coverage.json` and the gitignored `.cypress/growth/`, plus the installer's stamp, the harness projection of each corpus skill page the Phase 1 placement run placed, which that run's log names, and the agent projections `--recompose-agents` regenerated from the graph; no application code, manifest, CI, infrastructure or test file changed; the branch is still the one Phase 1 recorded, and every commit since the baseline is a growth checkpoint | per phase, before its checkpoint: `git -C <plant> status --porcelain --ignored -uall` and `git -C <plant> rev-parse --abbrev-ref HEAD HEAD`, diffed against the listing and HEAD recorded at the commit that opened that phase, so the diff is exactly that phase's writes, never the run's accumulated ones. At close, `git -C <plant> log --name-status <baseline>..HEAD` lists every path the checkpoints committed, each of which is in scope. Both flags are load-bearing and `-uall` is the one that makes this a file-level diff. Plain `--porcelain` is silent about every ignored path, the half of the tree a stray write is most likely to land in; `--ignored` on its own then names the shallowest ignored parent and nothing inside it (`!! .cypress/`), which is not an operand a stray file can be found in. With `-uall` the same command prints `!! .cypress/growth/boundaries.md`, and it un-collapses new untracked directories too, which the default reports as a bare `src/` | revert the stray write; knowledge found outside the graph is re-homed into it, never deleted and never left | detective |
 | `grow.gate.graph-integrity` | every node carries its required keys, `owns` is unique, `requires` resolves and stays acyclic, every `artifacts:`/`libraries:` edge resolves, `est_tokens` is honest, and a grown plant declares its `plant:` block | `python3 docs/graph/graph-lint.py` | route to the node's owning author; never weaken the linter to make a defective graph pass | soft |
 | `grow.gate.routing` | a representative task loads a small, relevant closure, and descent is as narrow as the graph claims: a task specific to one library loads the parent expertise node and that library's child and none of its siblings, and the run accounts for every child left out | `python3 docs/graph/graph-lint.py --plan "<representative task>"` prints the closure and the reason each node was left out, then a Phase 6 validator reads the two lists. `--plan` runs no check and exits 0 whatever it printed, so the command supplies the evidence and never the verdict. Judge: a Phase 6 validator, reading the closure the command prints | sharpen the child's own triggers, or lift the family word to the parent; Phase 5 owns the move | judgment |
 | `grow.gate.roster-routable` | every agent this growth authored is reachable and consistent: `routing_triggers` present, delegation matching its actual tool grant. It reads the graph homes, so it holds every host's projection of them, opencode's included | `python3 docs/graph/agent-lint.py --lint` | give the expert its own triggers, or delete it; an unroutable agent is a file, not a specialist | soft |
@@ -1062,6 +1065,18 @@ unprojected it is on disk and unspawnable
 (`delegation.harness-registration`), and on most harnesses spawnable only in
 the next session; say so in the delivery.
 
+**Adapt an existing role only where the evidence demands it.** The ledgers'
+§9 existing-role signals arrive classed; each class goes to its owner, and
+only a *role-specific behavioral requirement* becomes a role adaptation
+(`delegation.gap-remedy`; the contract is `docs/graph/_schema.md`, "Role
+adaptations"; the author brief maps the body). A technology's presence is
+knowledge, never an adaptation, and no role owes one: "assessed, no change"
+with its evidence, and "deferred" with the evidence it needs, are recorded
+results. The `changelog.md` entry names each role assessed and its result.
+After Phase 6 confirms each binding, recompose the projections
+(`install.sh <host> --recompose-agents`); the delivery says a running
+session keeps the prompt it loaded.
+
 **Place the corpus knowledge this project needs, where it needs it.** The
 reusable-tool and suggested-skill corpora reach a new plant at growth time and
 not only through a later graft, and they reach it by need. Phase 1's proposal
@@ -1209,6 +1224,15 @@ paths by hand**, because a linter proves a file exists and says something, never
 that what it says is true, and **read *What these gates cannot see* before
 believing a green**, because the rows that pass most easily are the ones whose
 input set the run itself supplied.
+
+Where the growth assessed existing roles, the validators also run the roles
+section of `docs/graph/templates/prompts/clean-context-validation-brief.md`:
+each authored adaptation resolves to the role its evidence intends, before
+any projection is recomposed, and each role is judged for missing and for
+unjustified behavior. That judgment, with each "assessed, no change" finding,
+lives in the validation and delivery records: `growth-audit.py` checks
+adaptations for structure and resolution only, says so in one line, and opens
+no coverage row for them (`docs/graph/templates/prompts/growth-coverage-record.md`).
 
 Route findings to bounded authoring-class authors and repeat independent
 validation, **bounded by the recover discipline**

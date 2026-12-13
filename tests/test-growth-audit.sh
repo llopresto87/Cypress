@@ -1474,6 +1474,119 @@ readers="$(cd "$d" && grep -rlE "coverage\.json" --include='*.py' --include='*.s
 echo "  X724 NEED_BLOCKS_NO_DAILY_WORK — OK"
 }
 
+# GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY: a role adaptation (a synthetic
+# plant-owned delta in docs/graph/method/) is graph knowledge that opens no
+# coverage row; the audit checks its structure and resolution through the
+# plant's own composer and says so, and a structural defect is a named finding,
+# never a verdict on whether the delta suits its role. Note: `--plan` WRITES
+# .cypress/coverage.json; every --plan below runs on a disposable copy.
+adaptation_node() {   # $1 plant, $2 file stem, $3 adapts, [$4 extra frontmatter]
+  patch_record "$1" 'stem, target, extra = sys.argv[3], sys.argv[4], sys.argv[5]
+write(f"method/{stem}.md", f"---\nid: method.{stem}\ntier: 2\nkind: method\norigin: project\n"
+      f"format: cypress.role-adaptation/1\nadapts: {target}\n{extra}requires:\n"
+      f"load_when:\n  - \"synthetic fixture\"\nest_tokens: 60\n---\n\n## Synthetic delta\n"
+      + body("Synthetic fixture text: state the acceptance criteria before drafting.", 3))' \
+    "$2" "$3" "${4:-}"
+}
+scn_role_adaptation() {
+local p="$TMP/ra" q="$TMP/ra-plan0" q1="$TMP/ra-plan1" n="GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY"
+fixture renamed "$p"
+# no adaptation: the green plant says nothing about adaptations
+ga "$p"; rc_is 0 "$n: setup: the green plant without an adaptation failed"
+lacks "role adaptation" "$n: a plant with no adaptation printed an adaptation line"
+# one valid adaptation on a role that HAS a coverage row (product), cited by
+# that row's artifacts, and a product row made COVERED so artifacts resolve
+adaptation_node "$p" product-delta agent.product
+patch_record "$p" 'write("product/vision.md", "# vision" + body("The synthetic product vision and who it serves."))
+write("best-practices/product.md", "# product" + body("The synthetic product standard this fixture keeps."))
+cover("product/", "docs/graph/product/vision.md")
+cover("best-practices/", "docs/graph/best-practices/product.md")
+by("agents", "product").update(status="COVERED", evidence=["docs/graph/product/vision.md"],
+    reason="", searched=[], artifacts=["docs/graph/method/product-delta.md"])'
+ga "$p"; rc_is 0 "$n: a valid adaptation cited by an agent row's artifacts broke coverage"
+has "role adaptations: 1 candidate(s) checked for structure and resolution only" \
+  "$n: the summary did not state that it checks structure and resolution only"
+has "whether a delta suits its role is a review question this audit does not answer" \
+  "$n: the summary did not disclaim suitability"
+lacks "product-delta" "$n: a valid adaptation drew a finding or was counted as a row"
+lacks "expertise" "$n: a valid adaptation was read as an expertise node"
+tail -1 <<<"$out" | grep -q '^  coverage complete' \
+  || { printf '%s\n' "$out" >&2; fail "$n: the coverage summary stopped being the last line"; }
+ga "$p" --agents; rc_is 0 "$n: --agents failed on a valid adaptation"
+has "role adaptations: 1 candidate(s) checked" "$n: --agents did not report the adaptation check"
+ga "$p" --json
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); ra=[x for x in d if isinstance(x,dict) and "role_adaptations" in x]
+assert ra and ra[0]["role_adaptations"]["candidates"] == 1 and "structure and resolution only" in ra[0]["role_adaptations"]["scope"], d
+assert not [x for x in d if isinstance(x,dict) and "verdict" in x], d' "$out" \
+  || fail "$n: --json did not carry the adaptation scope, or carried a verdict"
+# the artifacts reference resolves for real: a misspelled one is DANGLING
+patch_record "$p" 'by("agents", "product")["artifacts"] = ["docs/graph/method/product-deltaa.md"]'
+ga "$p"; rc_is 1 "$n: an artifacts entry naming no adaptation node passed"
+has "DANGLING     agent product" "$n: a dangling artifacts entry was not DANGLING"
+patch_record "$p" 'by("agents", "product")["artifacts"] = ["docs/graph/method/product-delta.md"]'
+# an adaptation on a role with no coverage row (the orchestrator declares no
+# plant_knowledge): no row is required, and the record gains none
+adaptation_node "$p" orchestrator-delta agent.orchestrator
+ga "$p"; rc_is 0 "$n: an adaptation of a role with no coverage row failed the gate"
+has "role adaptations: 2 candidate(s) checked" "$n: the second adaptation was not checked"
+lacks "MISSING" "$n: an adaptation of a row-less role demanded a row"
+# --plan (it WRITES the record) on two disposable copies: the adaptations add
+# no row, no field, and no ABSENT meaning "no adaptation needed"
+fixture renamed "$q"; cp -a "$p" "$q1"
+plan "$q"; plan "$q1"
+python3 - "$q/.cypress/coverage.json" "$q1/.cypress/coverage.json" <<'PY' || fail "$n: --plan changed the record's shape for an adaptation"
+import json, sys
+a, b = (json.load(open(x)) for x in sys.argv[1:3])
+assert b["schema"] == "cypress.coverage/1"
+for key in ("collections", "agents", "experts"):
+    assert [r["name"] for r in a[key]] == [r["name"] for r in b[key]], key
+    assert [sorted(r) for r in a[key]] == [sorted(r) for r in b[key]], key
+assert sorted(a) == sorted(b), (sorted(a), sorted(b))
+assert "delta" not in json.dumps(b["collections"] + b["experts"])
+PY
+# an invalid candidate: a named structural finding, never a suitability verdict
+adaptation_node "$p" stray-delta agent.nobody $'tools: Read\n'
+ga "$p"; rc_is 1 "$n: a structurally invalid adaptation passed the gate"
+has "CONTRADICTED role adaptation docs/graph/method/stray-delta.md" "$n: the invalid candidate was not named in the audit's vocabulary"
+has "names no agent node" "$n: the dangling binding was not named"
+has "\`tools\` is an agent or lifecycle field" "$n: the authority-changing field was not named"
+has "a structural finding" "$n: the finding did not say it is structural"
+lacks "unsuitable\|not suitable\|is suitable" "$n: a mechanical finding claimed a verdict on suitability"
+# a near-miss key is named and never read as a binding
+rm "$p/docs/graph/method/stray-delta.md"
+patch_record "$p" 'write("method/near-miss.md", "---\nid: method.near-miss\nkind: method\norigin: project\n"
+      "format: cypress.role-adaptation/1\nadapt: agent.product\nrequires:\n---\n\n## Synthetic\n" + body("Synthetic near miss."))'
+ga "$p"; rc_is 1 "$n: a near-miss binding key passed"
+has "CONTRADICTED role adaptation docs/graph/method/near-miss.md" "$n: the near-miss candidate was not named"
+has "is not read as a binding" "$n: the near-miss key was read rather than named"
+# a plant without a placed docs/graph/agent_compose.py is audited all the same:
+# the seed's composer validates its graph, so the invalid candidate still fails
+rm "$p/docs/graph/agent_compose.py"
+ga "$p"; rc_is 1 "$n: a plant without a placed composer let an invalid candidate pass"
+has "CONTRADICTED role adaptation docs/graph/method/near-miss.md" "$n: without a placed composer the invalid candidate was not named"
+has "role adaptations: 3 candidate(s) checked" "$n: without a placed composer the candidates were not all checked"
+lacks "not checked" "$n: the audit skipped candidates for want of a plant-side composer"
+# a plant expert a valid adaptation binds: its projection is the home followed
+# by the adaptation section, which is a copy of its home, not a drift
+p="$TMP/ra-expert"; fixture installed "$p"
+patch_record "$p" 't = ("---\nname: claims-expert\nid: agent.claims-expert\norigin: project\nplant_knowledge:\n  - architecture/\n"
+     "---\n# Claims expert\n\n## Charter" + body("It owns synthetic claims adjudication.", 12))
+write("agents/claims-expert.md", t)
+(plant/"src").mkdir(exist_ok=True); (plant/"src/A.cs").write_text("class A {}\n")
+write("architecture/claims.md", "# claims" + body("The synthetic adjudication pipeline and its stages."))'
+adaptation_node "$p" claims-delta agent.claims-expert
+plan "$p"
+patch_record "$p" 'for e in r["experts"]:
+    e.update(status="COVERED", motivated_by=["src/A.cs:1"])
+home = (g/"agents/claims-expert.md").read_text()
+(plant/".claude/agents/claims-expert.md").write_text(home.rstrip("\n")
+    + "\n\n## Plant adaptation of agent.claims-expert (method.claims-delta)\n\nSynthetic delta.\n")'
+ga "$p" --agents
+lacks "expert claims-expert" "$n: an expert's projection carrying its adaptation section was called a drift"
+has "role adaptations: 1 candidate(s) checked" "$n: the expert's adaptation was not checked"
+echo "  $n — OK"
+}
+
 # --- dispatch: `__case scn_<name>` runs ONE scenario; bases come from the parent ---
 if [ -z "${GA_BASES:-}" ]; then
   export GA_BASES="$TMP/bases"
@@ -1491,7 +1604,7 @@ for s in scn_shared scn_s9 scn_absent scn_staff scn_nostaff scn_dflt scn_rows \
          scn_x39 scn_x40 scn_x41 scn_x42 scn_x43 scn_x44 scn_x45 scn_rawbase \
          scn_x58 scn_x61 scn_x62x63 scn_x64 scn_x65 scn_x68 scn_x382 scn_walk \
          scn_model_map_disclosed scn_x69 scn_x70 scn_x468 scn_x665 scn_x671 \
-         scn_x720 scn_x723 scn_x724; do
+         scn_x720 scn_x723 scn_x724 scn_role_adaptation; do
   printf '%s\t%s\n' "$s" "bash \"$SELF\" __case $s" >> "$SCN"
 done
 rc=0

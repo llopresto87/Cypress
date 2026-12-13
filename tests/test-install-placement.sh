@@ -1272,6 +1272,287 @@ case_prompt_cache_ttl() {
     echo "  M26 LEAD_CACHE_TTL_IS_PLACED_ONLY_ON_OPT_IN: the default writes no setting; 1h writes and records it, a silent re-run keeps it, default removes it, 2h is refused; --check clean throughout — OK"
 }
 
+# --- role adaptations (SPEC-0001) ------------------------------------------
+# A synthetic plant: claude-code and opencode, plus a plant-authored expert
+# (agent.ledger-expert) composed once so the pre-adaptation projections exist.
+RA_HOSTS="claude-code opencode"
+ra_plant() {  # ra_plant DIR: the install, the plant expert, recomposed; DIR.s0 keeps its projections
+    plant_base $RA_HOSTS --copy || fail "role adaptation: the install failed"
+    plant_copy "$1"
+    cat > "$1/docs/graph/agents/ledger-expert.md" <<'MD'
+---
+name: ledger-expert
+description: Synthetic plant-authored specialist for the ledger fixture. Use to review ledger reconciliation changes in this synthetic plant.
+tools: [Read, Glob, Grep]
+model: sonnet
+effort: medium
+routing_triggers:
+  - "review the synthetic ledger reconciliation"
+can_delegate: false
+id: agent.ledger-expert
+tier: 2
+kind: agent
+origin: project
+title: ledger-expert, a synthetic plant-authored specialist
+owns:
+  - ledger-expert.charter
+requires:
+prevents: Ledger reconciliation reviewed by a generalist in this synthetic plant.
+load_when:
+  - "synthetic ledger reconciliation review"
+est_tokens: 200
+---
+
+You are the synthetic ledger expert. You read the ledger fixture and report what does not reconcile.
+MD
+    printf -- '- agent.ledger-expert\n' >> "$1/docs/graph/index.md"
+    ra_recompose "$1" >/dev/null || fail "role adaptation: the plant expert did not compose"
+    ra_save "$1" "$1.s0"
+}
+ra_recompose() { "$ROOT/install.sh" $RA_HOSTS --recompose-agents --project-dir "$1" 2>&1; }
+ra_save() {  # ra_save PLANT DEST: a copy of the Claude and opencode projections, backups left out
+    rm -rf "$2"; mkdir -p "$2/.claude" "$2/.opencode/agents"
+    cp -R "$1/.claude/agents" "$1/.claude/output-styles" "$2/.claude/"
+    cp "$1"/.opencode/agents/*.md "$2/.opencode/agents/"
+    find "$2" -name '*.bak-*' -exec rm -f {} +
+}
+ra_node() {  # ra_node PLANT NAME ADAPTS TEXT [frontmatter line...]: a synthetic adaptation, listed in index.md
+    local P="$1" name="$2" adapts="$3" text="$4"; shift 4
+    { printf -- '---\nid: method.%s\ntier: 2\nkind: method\norigin: project\nformat: cypress.role-adaptation/1\n' "$name"
+      [[ -n "$adapts" ]] && printf 'adapts: %s\n' "$adapts"
+      for l in "$@"; do printf '%s\n' "$l"; done
+      printf 'title: a synthetic role adaptation\nowns:\n  - %s.role-delta\nrequires:\n' "$name"
+      printf 'load_when:\n  - "synthetic %s"\nest_tokens: 50\n---\n\n%s\n' "$name" "$text"
+    } > "$P/docs/graph/method/$name.md"
+    grep -qx -- "- method.$name" "$P/docs/graph/index.md" || printf -- '- method.%s\n' "$name" >> "$P/docs/graph/index.md"
+}
+ra_retire() {  # ra_retire PLANT NAME: the node and its index row go
+    rm -f "$1/docs/graph/method/$2.md"
+    grep -vx -- "- method.$2" "$1/docs/graph/index.md" > "$1/idx.tmp"; mv "$1/idx.tmp" "$1/docs/graph/index.md"
+}
+ra_baks() { find "$1/.claude" "$1/.opencode" -name '*.bak-*' | wc -l | tr -d ' '; }
+# ra_expect PLANT BASE ROLE=NODE...: each projection of each ROLE equals its BASE
+# copy followed by exactly one "## Plant adaptation of agent.ROLE (method.NODE)"
+# section carrying the node body; every other projection equals its BASE copy
+# byte for byte (the identity, tools, model and delegation lines included).
+ra_expect() {
+    python3 - "$@" <<'PY'
+import os, re, sys
+from pathlib import Path
+p, base, binds = Path(sys.argv[1]), Path(sys.argv[2]), dict(a.split("=") for a in sys.argv[3:])
+g = p / "docs/graph"
+def charters():
+    for f in sorted((g / "agents").glob("*.md")):
+        if f.name.startswith("_"):
+            continue
+        t = f.read_text()
+        name = re.search(r"^name: (\S+)$", t, re.M).group(1)
+        yield f.name, name, re.search(r"^id: (\S+)$", t, re.M).group(1)
+want = {}
+for fname, name, aid in charters():
+    files = [f".claude/agents/{fname}", f".opencode/agents/{name}.md"]
+    if name == "orchestrator":
+        files.append(".claude/output-styles/orchestrator.md")
+    for rel in files:
+        old = (base / rel).read_text() if (base / rel).exists() else None
+        if name in binds:
+            nid = f"method.{binds[name]}"
+            body = (g / "method" / f"{binds[name]}.md").read_text().split("\n---\n", 1)[1].strip("\n")
+            if old is None:   # a Claude charter with no always_loads was placed as is
+                old = (g / "agents" / fname).read_text()
+            want[rel] = old.rstrip("\n") + f"\n\n## Plant adaptation of {aid} ({nid})\n\n{body}\n"
+        elif old is not None:
+            want[rel] = old
+bad = []
+for rel, text in want.items():
+    got = (p / rel).read_text() if (p / rel).exists() else None
+    if got != text:
+        bad.append(rel)
+heads = {}
+for rel in want:
+    t = (p / rel).read_text() if (p / rel).exists() else ""
+    for h in re.findall(r"^## Plant adaptation of .*$", t, re.M):
+        heads.setdefault(h, []).append(rel)
+for h, rels in heads.items():
+    if not any(h.endswith(f"(method.{n})") for n in binds.values()):
+        bad.append(f"{h} in {rels}")
+if bad:
+    sys.exit("  projections not as composed: " + ", ".join(bad))
+PY
+}
+
+# M33 ROLE_ADAPTATION_IS_COMPOSED_ONCE, ROLE_PROJECTION_STALENESS_IS_NAMED and
+# ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION: adaptations of the
+# implementer (always_loads), the orchestrator (output style), pentest (no
+# always_loads) and a plant-authored expert each append one section to that
+# role's Claude and opencode projections and touch no other; each add, edit,
+# rebind and delete is stale to --check, named with its node; a recompose
+# clears it and a second makes no backup; retiring them all restores the
+# pre-adaptation projections byte for byte.
+case_role_adaptation_compose() {
+    local P="$WORK/ra-compose" out rc n
+    ra_plant "$P"
+    chk_stale() {  # chk_stale WHY NEEDLE...
+        local why="$1"; shift
+        rc=0; out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || rc=$?
+        [[ $rc -ne 0 ]] || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: $why is not stale to --check: $out"
+        for n in "$@"; do grep -qF -- "$n" <<<"$out" || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: $why: --check does not name '$n': $out"; done
+        grep -q "a session already running keeps the prompt it loaded" <<<"$out" \
+            || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: $why: the activation boundary is not named: $out"
+    }
+    chk_fresh() {
+        rc=0; out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || rc=$?
+        grep -q "claude-code agents up to date." <<<"$out" && grep -q "opencode projections up to date." <<<"$out" \
+            || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: $1: still stale after --recompose-agents: $out"
+    }
+    recompose_once() {  # a recompose, then a second that backs nothing up
+        out="$(ra_recompose "$P")" || fail "$1: --recompose-agents failed: $out"
+        n="$(ra_baks "$P")"
+        out="$(ra_recompose "$P")" || fail "$1: the second --recompose-agents failed: $out"
+        [[ "$(ra_baks "$P")" == "$n" ]] || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: $1: a second --recompose-agents made a backup"
+    }
+    ra_node "$P" implementer-delta agent.implementer "Synthetic delta: the implementer names the quokka ledger in each handback."
+    ra_node "$P" orchestrator-delta agent.orchestrator "Synthetic delta: the orchestrator asks for the marigold ledger before routing."
+    ra_node "$P" pentest-delta agent.pentest "Synthetic delta: the pentest scope names the heron fixture."
+    ra_node "$P" ledger-delta agent.ledger-expert "Synthetic delta: the ledger expert reconciles the walrus column first."
+    chk_stale "an added adaptation" "02-implementer.md (adaptation docs/graph/method/implementer-delta.md)" \
+        "11-pentest.md (adaptation docs/graph/method/pentest-delta.md)" \
+        "ledger-expert.md (adaptation docs/graph/method/ledger-delta.md)" \
+        ".claude/output-styles/orchestrator.md (adaptation docs/graph/method/orchestrator-delta.md)" \
+        "orchestrator.md (adaptation docs/graph/method/orchestrator-delta.md)" \
+        "implementer.md (adaptation docs/graph/method/implementer-delta.md)"
+    recompose_once "ROLE_ADAPTATION_IS_COMPOSED_ONCE"
+    ra_expect "$P" "$P.s0" implementer=implementer-delta orchestrator=orchestrator-delta \
+        pentest=pentest-delta ledger-expert=ledger-delta || fail "ROLE_ADAPTATION_IS_COMPOSED_ONCE (above)"
+    chk_fresh "added"
+    ra_node "$P" pentest-delta agent.pentest "Synthetic delta, edited: the pentest scope names the egret fixture."
+    chk_stale "an edited adaptation" "11-pentest.md (adaptation docs/graph/method/pentest-delta.md)"
+    recompose_once "edited"; chk_fresh "edited"
+    grep -q "egret fixture" "$P/.claude/agents/11-pentest.md" || fail "ROLE_PROJECTION_STALENESS_IS_NAMED: the edit was not recomposed"
+    ra_node "$P" implementer-delta agent.tester "Synthetic delta: the implementer names the quokka ledger in each handback."
+    chk_stale "a rebound adaptation" "04-tester.md (adaptation docs/graph/method/implementer-delta.md)" "02-implementer.md"
+    recompose_once "rebound"; chk_fresh "rebound"
+    ra_expect "$P" "$P.s0" tester=implementer-delta orchestrator=orchestrator-delta \
+        pentest=pentest-delta ledger-expert=ledger-delta || fail "ROLE_ADAPTATION_IS_COMPOSED_ONCE: rebind (above)"
+    for n in implementer-delta orchestrator-delta pentest-delta ledger-delta; do ra_retire "$P" "$n"; done
+    chk_stale "a deleted adaptation" "04-tester.md" "11-pentest.md" "ledger-expert.md" ".claude/output-styles/orchestrator.md"
+    recompose_once "retired"; chk_fresh "retired"
+    ra_save "$P" "$P.after"
+    diff -r "$P.s0" "$P.after" >/dev/null \
+        || fail "ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION: the retired projections differ from the pre-adaptation ones: $(diff -rq "$P.s0" "$P.after")"
+    echo "  M33 ROLE_ADAPTATION_IS_COMPOSED_ONCE / ROLE_PROJECTION_STALENESS_IS_NAMED / ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION: four adapted roles (always_loads, orchestrator, none, plant expert) gain one section on both hosts and nothing else moves; add, edit, rebind and delete are stale and named; recompose is idempotent; retirement restores the projections byte for byte — OK"
+}
+
+# M34 ROLE_ADAPTATION_IS_COMPOSED_ONCE, two plants: one base role, two plants'
+# different deltas; each plant's projection carries its own delta only.
+case_role_adaptation_two_plants() {
+    local A="$WORK/ra-plant-a" B="$WORK/ra-plant-b"
+    ra_plant "$A"; ra_plant "$B"
+    ra_node "$A" implementer-delta agent.implementer "Synthetic delta A: the implementer cites the osprey fixture."
+    ra_node "$B" implementer-delta agent.implementer "Synthetic delta B: the implementer cites the bittern fixture."
+    ra_recompose "$A" >/dev/null && ra_recompose "$B" >/dev/null || fail "ROLE_ADAPTATION_IS_COMPOSED_ONCE: two plants: recompose failed"
+    ra_expect "$A" "$A.s0" implementer=implementer-delta && ra_expect "$B" "$B.s0" implementer=implementer-delta \
+        || fail "ROLE_ADAPTATION_IS_COMPOSED_ONCE: two plants (above)"
+    ! grep -rq "bittern" "$A/.claude" "$A/.opencode" && ! grep -rq "osprey" "$B/.claude" "$B/.opencode" \
+        || fail "ROLE_ADAPTATION_IS_COMPOSED_ONCE: one plant's delta reached the other"
+    echo "  M34 ROLE_ADAPTATION_IS_COMPOSED_ONCE: two plants adapt one base role with different deltas, each composes its own — OK"
+}
+
+# M35 ROLE_ADAPTATION_BINDING_IS_VALIDATED: each invalid state is a named
+# failure of --recompose-agents (both hosts) and of a plain install, and the
+# plant is byte-identical afterwards, backups included.
+case_role_adaptation_invalid() {
+    local P="$WORK/ra-invalid" out rc label needle sig why="ROLE_ADAPTATION_BINDING_IS_VALIDATED"
+    ra_plant "$P"
+    sig_of() { ( cd "$P" && find . | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}" ) | "${SHA256[@]}"; }
+    reset() { rm -f "$P"/docs/graph/method/ra-*.md; cp "$P.s0.idx" "$P/docs/graph/index.md"; cp "$P.s0.charter" "$P/docs/graph/agents/02-implementer.md"; }
+    cp "$P/docs/graph/index.md" "$P.s0.idx"; cp "$P/docs/graph/agents/02-implementer.md" "$P.s0.charter"
+    while IFS='|' read -r label needle; do
+        reset
+        case "$label" in
+            "unknown role") ra_node "$P" ra-x agent.nobody "Synthetic delta." ;;
+            "malformed metadata") ra_node "$P" ra-x "" "Synthetic delta." ;;
+            "list format") ra_node "$P" ra-x "" "Synthetic delta."
+                sed -i.o 's|^format: .*|format: [cypress.role-adaptation/1]|' "$P/docs/graph/method/ra-x.md"; rm -f "$P/docs/graph/method/ra-x.md.o" ;;
+            "duplicate binding") ra_node "$P" ra-x agent.implementer "Synthetic delta one."
+                ra_node "$P" ra-y agent.implementer "Synthetic delta two." ;;
+            "missing target") ra_node "$P" ra-x "''" "Synthetic delta." ;;
+            "prohibited field") ra_node "$P" ra-x agent.implementer "Synthetic delta." "model: opus" ;;
+            "incoming requires") ra_node "$P" ra-x agent.tester "Synthetic delta."
+                python3 - "$P/docs/graph/agents/02-implementer.md" <<'PY'
+import re, sys
+f = sys.argv[1]; t = open(f).read()
+open(f, "w").write(re.sub(r"(?m)^always_loads:\n", "always_loads:\n  - method.ra-x#1\n", t, count=1))
+PY
+            ;;
+        esac
+        sig="$(sig_of)"
+        for host in claude-code opencode; do
+            rc=0; out="$("$ROOT/install.sh" $host --recompose-agents --project-dir "$P" 2>&1)" || rc=$?
+            [[ $rc -ne 0 ]] && grep -qF -- "$needle" <<<"$out" && grep -q "unchanged" <<<"$out" \
+                || fail "$why: $label: $host --recompose-agents (rc $rc) does not name '$needle': $out"
+            [[ "$(sig_of)" == "$sig" ]] || fail "$why: $label: $host --recompose-agents wrote into the plant"
+        done
+        rc=0; out="$("$ROOT/install.sh" $RA_HOSTS --project-dir "$P" --copy 2>&1)" || rc=$?
+        [[ $rc -eq 1 ]] && grep -qF -- "$needle" <<<"$out" && grep -q "Nothing has been written" <<<"$out" \
+            || fail "$why: $label: a plain install (rc $rc) does not stop on '$needle': $out"
+        [[ "$(sig_of)" == "$sig" ]] || fail "$why: $label: a plain install wrote into the plant (backups included)"
+    done <<'ROWS'
+unknown role|names no agent node
+malformed metadata|but no `adapts: <agent id>`
+list format|format is a list
+duplicate binding|adapted by 2 nodes
+missing target|`adapts` is one agent id
+prohibited field|`model` is an agent or lifecycle field
+incoming requires|`always_loads` names 'method.ra-x#1', a role adaptation
+ROWS
+    reset
+    out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || true
+    grep -q "claude-code agents up to date." <<<"$out" || fail "$why: the plant is not clean after the invalid states: $out"
+    echo "  M35 ROLE_ADAPTATION_BINDING_IS_VALIDATED: unknown role, malformed and list-valued format, duplicate binding, empty target, a prohibited field and an incoming always_loads each stop --recompose-agents and a plain install by name, and the plant is byte-identical — OK"
+}
+
+# M36 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS: the plant's own
+# docs/graph/agent_compose.py inspects and composes with the seed checkout off
+# every path and writes nothing (no __pycache__); --text is the body the Claude
+# projection carries; an unknown role is a usage error (2) even when an
+# adaptation is invalid, and an invalid adaptation is 1.
+case_role_composer_placed() {
+    local P="$WORK/ra-composer" Q="$WORK/ra-composer-moved" before after out rc why="ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS"
+    ra_plant "$P"
+    cmp -s "$P/docs/graph/agent_compose.py" "$ROOT/tools/agent_compose.py" || fail "$why: docs/graph/agent_compose.py is not the seed's composer"
+    ra_node "$P" implementer-delta agent.implementer "Synthetic delta: the implementer names the quokka ledger in each handback."
+    ra_recompose "$P" >/dev/null || fail "$why: recompose failed"
+    mv "$P" "$Q"
+    listing() { ( cd "$Q" && find . | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}" ); }
+    before="$(listing)"
+    out="$(cd "$Q" && env -i PATH="$PATH" HOME="$Q" python3 -I docs/graph/agent_compose.py --role implementer --inspect)" \
+        || fail "$why: --inspect failed from the plant"
+    grep -q "^adaptation: method.implementer-delta | docs/graph/method/implementer-delta.md" <<<"$out" \
+        && grep -q "^base: docs/graph/agents/02-implementer.md" <<<"$out" || fail "$why: --inspect report: $out"
+    out="$(cd "$Q" && env -i PATH="$PATH" HOME="$Q" python3 -I docs/graph/agent_compose.py --role agent.implementer --text)" \
+        || fail "$why: --text failed from the plant"
+    python3 - "$Q/.claude/agents/02-implementer.md" "$out" <<'PY' || fail "$why: --text is not the body the Claude projection carries"
+import sys
+proj, text = open(sys.argv[1]).read(), sys.argv[2]
+assert proj.endswith("\n---\n\n" + text.strip("\n") + "\n") or proj.endswith("\n---\n" + text.strip("\n") + "\n"), "mismatch"
+PY
+    (cd "$Q" && python3 docs/graph/graph-lint.py >/dev/null 2>&1) || fail "$why: graph-lint rejects a valid adaptation in the plant"
+    after="$(listing)"
+    [[ "$before" == "$after" ]] || fail "$why: inspection wrote into the plant: $(diff <(echo "$before") <(echo "$after") || true)"
+    [[ -z "$(find "$Q" -name __pycache__)" ]] || fail "$why: a __pycache__ was written"
+    sed -i.o 's|^format: .*|format: cypress.role-adaptation/2|' "$Q/docs/graph/method/implementer-delta.md"; rm -f "$Q/docs/graph/method/implementer-delta.md.o"
+    rc=0; out="$(cd "$Q" && python3 docs/graph/agent_compose.py --role implementer --text 2>/dev/null)" || rc=$?
+    [[ $rc -eq 1 && -z "$out" ]] || fail "$why: an invalid adaptation: --text rc $rc, stdout '$out'"
+    rc=0; (cd "$Q" && python3 docs/graph/agent_compose.py --role implementer --inspect >/dev/null 2>&1) || rc=$?
+    [[ $rc -eq 1 ]] || fail "$why: an invalid adaptation: --inspect rc $rc"
+    for mode in --text --inspect; do
+        rc=0; (cd "$Q" && python3 docs/graph/agent_compose.py --role nosuch $mode >/dev/null 2>&1) || rc=$?
+        [[ $rc -eq 2 ]] || fail "$why: an unknown role beside an invalid adaptation: $mode rc $rc, want 2"
+    done
+    echo "  M36 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS: docs/graph/agent_compose.py inspects and composes from the plant alone, writes nothing, matches the Claude projection; invalid is 1, an unknown role 2 — OK"
+}
+
 # --- one-case subcommand, run by the parallel dispatcher ---------------------
 if [ "${1:-}" = "__case" ]; then
     "$2"
@@ -1430,7 +1711,8 @@ export BASE BASECOPILOT ESEED
 SCN="$(mktemp)"
 for c in case_recover case_symchurn case_m2 case_m4 case_m10 case_hook_check case_retired_flag case_orphan_flag \
          case_expertise_propose case_expertise_place case_expertise_refused case_expertise_silence \
-         case_expertise_plant_edits case_expertise_check case_expertise_companion case_seed_skill_companion case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift; do
+         case_expertise_plant_edits case_expertise_check case_expertise_companion case_seed_skill_companion case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift \
+         case_role_adaptation_compose case_role_adaptation_two_plants case_role_adaptation_invalid case_role_composer_placed; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
 done
 rc=0

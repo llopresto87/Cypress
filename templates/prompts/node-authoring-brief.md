@@ -98,6 +98,10 @@ Write: {{list the exact file paths; each filename is the id plus `.md`}}.
    off by >2×.
 8. Every `artifacts:` path is relative to `docs/graph/`, resolves there,
    and points to source-backed depth owned by this node.
+9. A role adaptation (a node carrying `adapts:`) meets
+   `docs/graph/_schema.md` "Role adaptations" (rule 22): it lives in
+   `docs/graph/method/`, binds one existing agent, keeps `requires:` empty,
+   and is reached by its binding alone.
 
 ## FACTS (verbatim: the complete set you write from)
 

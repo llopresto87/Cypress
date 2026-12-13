@@ -12,7 +12,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 FO="$(mktemp -d)"
 trap 'rm -rf "$FO"' EXIT
 
-# --- route-hook.py and status-hook.py (X101-X134, X142-X149, X151, X161-X162, X167-X172, X177-X178, X471), OC1 (opencode)
+# --- route-hook.py and status-hook.py (X101-X134, X142-X149, X151, X161-X162, X167-X172, X177-X178, X182-X185, X471), OC1 (opencode)
 # One case per SPEC-0003 §4 contract and §7 failure, bound by the §10 labels.
 # Each case prints `X1NN <SLUG>: … — OK`. The shipped hooks are copied into
 # `.claude/` of a temp plant (`.git/`, `.cypress/`, a stub
@@ -1677,6 +1677,264 @@ def x179(base):
     return "four wired commands: absent script prints the missing-script line and exits 0; present script prints alone"
 
 
+# ---------------------------------------------------------------- 10.0.0: the Prime parent's role context
+# A synthetic plant laid out as `install.sh prime-agent` places the core
+# (`.prime/agent/hooks/`), with docs/graph/agent_compose.py and frontmatter.py
+# beside a two-charter graph: the orchestrator always_loads one whole node and
+# one section of another, and each charter has a plant adaptation. Every body
+# carries a sentinel, so a part that is missing, doubled or misattributed shows.
+ROLE_HEADER = ("CYPRESS role context: orchestrator. This is the effective prompt for this session, composed by "
+               "docs/graph/agent_compose.py from the charter, its always_loads nodes and the plant's role "
+               "adaptation; it replaces any earlier copy in this conversation.")
+NOT_DELIVERED = ("Role context: not delivered. This session did not report depth 0, so it is not "
+                 "treated as the orchestrator; its role prompt is whatever the host loaded.")
+NO_COMPOSER = ("Role context: unavailable. docs/graph/agent_compose.py is missing, so the orchestrator prompt "
+               "was not composed and this session is not adapted. Re-run install.sh prime-agent, "
+               "then start a new session.")
+COMPOSE_FAILED_HEAD = "Role context: unavailable. The orchestrator prompt could not be composed ("
+COMPOSE_REPAIR = ("Run python3 docs/graph/agent_compose.py --role orchestrator --inspect, repair what it names, "
+                  "then start a new session.")
+ROLE_OPT = "--role-context=orchestrator"
+ORCH_SENTINELS = ("zq-sentinel-charter", "zq-sentinel-whole", "zq-sentinel-part-two",
+                  "## Plant adaptation of agent.orchestrator (method.orch-adapt)", "zq-sentinel-orch-adapt")
+OTHER_ROLE = ("zq-sentinel-impl-adapt", "zq-sentinel-impl-charter", "zq-sentinel-part-one")
+ADAPTATION = """---
+id: method.{nid}-adapt
+kind: method
+origin: project
+format: cypress.role-adaptation/1
+adapts: {target}
+requires: []
+{extra}---
+{sentinel} a synthetic plant adaptation.
+"""
+
+
+def role_plant(base, name="plant", adapt=True):
+    p = Plant(base, name=name, hooks=(), register=True)
+    hooks = p.dir / ".prime" / "agent" / "hooks"
+    hooks.mkdir(parents=True)
+    for h in ("route-hook.py", "status-hook.py"):
+        shutil.copy(HOOKS / h, hooks / h)
+    g = p.dir / "docs" / "graph"
+    for t in ("agent_compose.py", "frontmatter.py"):
+        shutil.copy(SEED / "tools" / t, g / t)
+    (g / "agents").mkdir()
+    (g / "method").mkdir()
+    (g / "agents" / "00-orchestrator.md").write_text(
+        "---\nid: agent.orchestrator\nname: orchestrator\nkind: agent\n"
+        "always_loads: [method.zq-whole, method.zq-part#2]\n---\n"
+        "zq-sentinel-charter the orchestrator's synthetic charter body.\n")
+    (g / "agents" / "02-implementer.md").write_text(
+        "---\nid: agent.implementer\nname: implementer\nkind: agent\n---\n"
+        "zq-sentinel-impl-charter the implementer's synthetic charter body.\n")
+    (g / "method" / "zq-whole.md").write_text(
+        "---\nid: method.zq-whole\nkind: method\norigin: project\n---\nzq-sentinel-whole the whole node.\n")
+    (g / "method" / "zq-part.md").write_text(
+        "---\nid: method.zq-part\nkind: method\norigin: project\n---\n"
+        "## 1. First\nzq-sentinel-part-one\n## 2. Second\nzq-sentinel-part-two\n")
+    if adapt:
+        adaptation(p, "orch", "agent.orchestrator", "zq-sentinel-orch-adapt")
+        adaptation(p, "impl", "agent.implementer", "zq-sentinel-impl-adapt")
+    return p
+
+
+def adaptation(p, nid, target, sentinel, extra=""):
+    (p.dir / "docs" / "graph" / "method" / f"{nid}-adapt.md").write_text(
+        ADAPTATION.format(nid=nid, target=target, sentinel=sentinel, extra=extra))
+
+
+def prime_status(p, *args, hook=None, stdin=""):
+    """The core as status-extension.ts runs it: `python3 -S <core> <args>` from the plant root."""
+    hook = hook or p.dir / ".prime" / "agent" / "hooks" / "status-hook.py"
+    r = subprocess.run([sys.executable, "-S", str(hook), *args], input=stdin, capture_output=True,
+                       text=True, timeout=30, cwd=str(p.dir))
+    run = Run(r.returncode, r.stdout, r.stderr)
+    check(r.returncode == 0, f"status-hook must exit 0 for {list(args)} — {run.ctx()}")
+    check(r.stdout == "" or run.envelope_ok, f"{list(args)}: stdout is not one hook envelope — {run.ctx()}")
+    no_traceback(run, f"{list(args)}")
+    return run
+
+
+def composer_text(p):
+    c = subprocess.run([sys.executable, "docs/graph/agent_compose.py", "--role", "orchestrator", "--text"],
+                       capture_output=True, text=True, timeout=30, cwd=str(p.dir))
+    check(c.returncode == 0, f"agent_compose.py --role orchestrator --text exited {c.returncode}: {c.stderr!r}")
+    return c.stdout
+
+
+def graph_bytecode(p):
+    return sorted(str(q.relative_to(p.dir)) for q in (p.dir / "docs").rglob("*")
+                  if q.name == "__pycache__" or q.suffix == ".pyc")
+
+
+PRIME_SOURCES = ("startup", "resume", "clear", "compact", "session_compact", "session_tree", "refine_complete")
+
+
+@case("X182", "PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET")
+def x182(base):
+    p = role_plant(base)
+    want_role = ROLE_HEADER + "\n\n" + composer_text(p)
+    plain = prime_status(p, "--source=startup", "--session-id=" + SID, "--depth=0")
+    problems = []
+    texts = set()
+    for src in PRIME_SOURCES:
+        def one():
+            write_ledger(p, prompt_count=3)
+            r = prime_status(p, f"--source={src}", "--session-id=" + SID, "--depth=0", ROLE_OPT)
+            check(r.inj == want_role + plain.inj,
+                  f"--source={src}: additionalContext is not the header line, a blank line, "
+                  f"`agent_compose.py --role orchestrator --text` byte for byte, then the unopted status "
+                  f"lines — {r.ctx()}")
+            for s in ORCH_SENTINELS + (ROLE_HEADER,):
+                check(r.inj.count(s) == 1, f"--source={src}: {s!r} appears {r.inj.count(s)} times, not once")
+            leaked = [s for s in OTHER_ROLE if s in r.inj]
+            check(not leaked, f"--source={src}: another role's text reached the orchestrator: {leaked}")
+            check(r.err == "", f"--source={src}: expected no stderr — {r.ctx()}")
+            expect_reset(p, src, f"--source={src}")
+            texts.add(r.inj)
+        collect(problems, one)
+    check(not problems, " || ".join(problems))
+    check(len(texts) == 1, f"the reset sources produced {len(texts)} different texts, not one")
+    bc = graph_bytecode(p)
+    check(not bc, f"composing the role context wrote bytecode into the plant's docs/: {bc}")
+    return (f"{len(PRIME_SOURCES)} reset sources: one identical text, header + the composer's --text "
+            f"byte for byte + the status lines; each part once; no other role; ledger reset; no bytecode")
+
+
+@case("X183", "PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET; children and unknown depths get no orchestrator prompt")
+def x183(base):
+    problems = []
+    for depth in ("1", "2"):
+        def child():
+            p = role_plant(base, name=f"child{depth}")
+            write_ledger(p, prompt_count=3)
+            before = snapshot(p.dir / ".cypress")
+            r = prime_status(p, "--source=startup", "--session-id=" + SID, f"--depth={depth}", ROLE_OPT)
+            emits_nothing(r, before, p, f"--depth={depth} {ROLE_OPT}")
+            check(read_ledger(p)["prompt_count"] == 3, f"--depth={depth}: the parent's ledger was reset")
+        collect(problems, child)
+    for i, depth in enumerate((MISSING, "x", "")):
+        what = "no --depth" if depth is MISSING else f"--depth={depth!r}"
+
+        def unknown():
+            p = role_plant(base, name=f"unknown{i}")
+            write_ledger(p, prompt_count=3)
+            opts = ["--source=startup", "--session-id=" + SID] + ([] if depth is MISSING else [f"--depth={depth}"])
+            plain = prime_status(p, *opts)
+            r = prime_status(p, *opts, ROLE_OPT)
+            check(r.inj == NOT_DELIVERED + "\n" + (plain.inj or ""),
+                  f"{what}: expected the not-delivered line, then the unopted status lines — {r.ctx()}")
+            leaked = [s for s in ORCH_SENTINELS + OTHER_ROLE + (ROLE_HEADER,) if s in r.inj]
+            check(not leaked, f"{what}: role text was delivered to a session of unknown depth: {leaked}")
+            expect_reset(p, "startup", what)
+        collect(problems, unknown)
+    for value in ("implementer", "", "Orchestrator"):
+        def bad_role():
+            p = role_plant(base, name=f"role-{value or 'empty'}")
+            write_ledger(p, prompt_count=3)
+            before = snapshot(p.dir / ".cypress")
+            r = prime_status(p, "--source=startup", "--session-id=" + SID, "--depth=0", f"--role-context={value}")
+            check(r.out == "" and one_err_line(r) and "--role-context" in r.err,
+                  f"--role-context={value!r}: expected no stdout and one stderr line naming the option — {r.ctx()}")
+            check(not snap_diff(before, snapshot(p.dir / ".cypress")),
+                  f"--role-context={value!r}: something under .cypress/ changed")
+        collect(problems, bad_role)
+    check(not problems, " || ".join(problems))
+    return ("--depth=1/2: nothing, ledger kept; depth absent, `x` or empty: the not-delivered line, then the "
+            "status lines; an unknown --role-context: one stderr line, nothing injected")
+
+
+@case("X184", "PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET; failure: a composition that fails is named")
+def x184(base):
+    problems = []
+    variants = (("invalid", "an adaptation carrying `model:`"),
+                ("missing", "docs/graph/agent_compose.py absent"),
+                ("broken", "an agent_compose.py that raises on import"))
+    for kind, what in variants:
+        def one():
+            p = role_plant(base, name=kind)
+            plain = prime_status(p, "--source=startup", "--session-id=" + SID, "--depth=0")
+            if kind == "invalid":
+                adaptation(p, "orch", "agent.orchestrator", "zq-sentinel-orch-adapt", extra="model: opus\n")
+            elif kind == "missing":
+                (p.dir / "docs" / "graph" / "agent_compose.py").unlink()
+            else:
+                (p.dir / "docs" / "graph" / "agent_compose.py").write_text("raise RuntimeError('zq-sentinel-0184')\n")
+            write_ledger(p, prompt_count=3)
+            r = prime_status(p, "--source=startup", "--session-id=" + SID, "--depth=0", ROLE_OPT)
+            head, _, rest = (r.inj or "").partition("\n")
+            check(rest == plain.inj, f"{what}: the status lines do not follow the named line unchanged — {r.ctx()}")
+            if kind == "missing":
+                check(head == NO_COMPOSER, f"{what}: expected the missing-composer line — {r.ctx()}")
+            else:
+                check(head.startswith(COMPOSE_FAILED_HEAD) and head.endswith(COMPOSE_REPAIR),
+                      f"{what}: expected the unavailable line with its repair — {r.ctx()}")
+            if kind == "invalid":
+                check("method.orch-adapt" in head or "orch-adapt.md" in head,
+                      f"{what}: the line does not name the invalid node — {r.ctx()}")
+            if kind == "broken":
+                check("RuntimeError" in head and "zq-sentinel-0184" not in head,
+                      f"{what}: expected the exception's type alone — {r.ctx()}")
+            leaked = [s for s in ORCH_SENTINELS + OTHER_ROLE + (ROLE_HEADER,) if s in r.inj]
+            check(not leaked, f"{what}: a partial composition was delivered: {leaked}")
+            check(r.err == "", f"{what}: expected no stderr — {r.ctx()}")
+            expect_reset(p, "startup", what)
+        collect(problems, one)
+    check(not problems, " || ".join(problems))
+    return "invalid adaptation, missing and raising composer: one named line with its repair, status lines follow, exit 0"
+
+
+@case("X185", "UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED")
+def x185(base):
+    # The exact pre-10.0.0 text of this plant (register summary, then the
+    # not-checked anchor line), for both envelopes, with and without the
+    # composer, adaptations and charters: the unopted hook never reads them.
+    want = ("Status register (lifecycle debt in this plant, read from frontmatter; use these counts as "
+            f"settled): {SUMMARY}\n{NOT_CHECKED}")
+    problems = []
+    outs = set()
+    for adapt in (True, False):
+        for composer in (True, False):
+            what = f"adaptations {'present' if adapt else 'absent'}, composer {'present' if composer else 'absent'}"
+
+            def one():
+                p = role_plant(base, name=f"p{int(adapt)}{int(composer)}", adapt=adapt)
+                if not composer:
+                    (p.dir / "docs" / "graph" / "agent_compose.py").unlink()
+                hook = p.dir / ".prime" / "agent" / "hooks" / "status-hook.py"
+                stdin = json.dumps({"hook_event_name": "SessionStart", "session_id": SID,
+                                    "source": "startup", "cwd": str(p.dir)})
+                for env, args, data in (("stdin", (), stdin),
+                                        ("argv", ("--source=startup", "--session-id=" + SID), ""),
+                                        ("argv depth 0", ("--source=startup", "--session-id=" + SID, "--depth=0"), "")):
+                    write_ledger(p, prompt_count=3)
+                    r = prime_status(p, *args, hook=hook, stdin=data)
+                    check(r.inj == want, f"{what}, {env}: the unopted text changed — {r.ctx()}")
+                    leaked = [s for s in ORCH_SENTINELS + OTHER_ROLE + ("Role context", "CYPRESS role context")
+                              if s in r.out]
+                    check(not leaked, f"{what}, {env}: role text in an unopted run: {leaked}")
+                    check(r.err == "", f"{what}, {env}: expected no stderr — {r.ctx()}")
+                    outs.add(r.out)
+                check(not graph_bytecode(p), f"{what}: an unopted run wrote under docs/")
+
+                # The opt-in is argv alone: stdin keys named like it change nothing.
+                pair = []
+                for extra in ({}, {"role_context": "orchestrator", "depth": "0"}):
+                    write_ledger(p, prompt_count=3)
+                    data = json.dumps(dict({"session_id": "abc", "source": "compact"}, **extra))
+                    r = prime_status(p, hook=hook, stdin=data)
+                    pair.append((r.rc, r.out, r.err))
+                check(pair[0] == pair[1], f"{what}: stdin keys role_context/depth changed the output:"
+                                          f"\n  without {pair[0]!r}\n  with    {pair[1]!r}")
+                check("Role context" not in pair[1][1] and "role context" not in pair[1][1],
+                      f"{what}: a stdin envelope switched on the role context — {pair[1]!r}")
+            collect(problems, one)
+    check(not problems, " || ".join(problems))
+    check(len(outs) == 1, f"the unopted runs printed {len(outs)} different outputs, not one")
+    return "stdin and argv (depth absent and 0), adaptations and composer present or absent: one byte-equal pre-10.0.0 text"
+
+
 failed = []
 for label, slug, fn in CASES:
     if ONLY and label not in ONLY:
@@ -1698,7 +1956,7 @@ PY
 
 
 
-# --- Prime Agent extensions, structural (X136, X164-X165, X173-X175)
+# --- Prime Agent extensions, structural (X136, X164-X165, X173-X175, X186)
 # No TypeScript runtime and no model in the gate, so these read the sources as
 # text and prove wording and shape, never what a model does (SPEC-0003 §10).
 PRIME_RC=0
@@ -1824,6 +2082,31 @@ def x165():
                           f"{waits} + ANCHOR_TIMEOUT {anchor_s:g} = {core_s:g} s")
     return (f"ANCHOR_TIMEOUT {anchor_s:g} s, one literal, used by the anchor run; no anchor in the extension; "
             f"its timeout {ext_s:g} s > core waits {core_s:g} s")
+
+
+@case("X186", "PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET; the extension asks on every run, injects once")
+def x186():
+    # Source-level: the core's behaviour for each argv is held by X182-X184;
+    # this holds that every core run the extension makes carries the opt-in.
+    consts = re.findall(r"""^const ROLE_CONTEXT\s*=\s*["']([^"']*)["'];""", STATUS_EXT, re.M)
+    check(consts == ["--role-context=orchestrator"], f"status-extension.ts ROLE_CONTEXT constants: {consts}")
+    execs = re.findall(r"pi\.exec\(\s*PYTHON,\s*\[([^\]]*)\]", STATUS_EXT)
+    check(len(execs) == 1 and re.fullmatch(r'"-S",\s*script,\s*source,\s*\.\.\.sessionOptions\(ctx\),\s*ROLE_CONTEXT',
+                                           execs[0].strip()),
+          f"the one pi.exec argv is {execs}, not [-S, script, source, ...sessionOptions(ctx), ROLE_CONTEXT]")
+    check(STATUS_EXT.count("runCore(") == 2 and "const pending = runCore(pi, ctx, source);" in STATUS_EXT,
+          "runCore must be defined once and called from reset() alone, so every run carries ROLE_CONTEXT")
+    resets = re.findall(r"""reset\(pi, ctx, ([^)]*)\)""", STATUS_EXT)
+    want = ['`--source=${event.reason ?? "unknown"}`', '"--source=session_compact"', '"--source=session_tree"',
+            '"--source=refine_complete"', '"--source=startup"']
+    check(resets == want, f"reset call sites {resets}, expected the four events and the fallback startup {want}")
+    check(STATUS_EXT.count("held.delete(key)") == 1 and STATUS_EXT.count("return { message:") == 1,
+          "the pending text must be dropped once and injected from one place")
+    check("Number.isInteger(depth)" in STATUS_EXT and "`--depth=${depth}`" in STATUS_EXT,
+          "the extension must pass the host's integer rlmDepth as --depth= so a child gets nothing from the core")
+    check(re.search(r'^ARGV_OPTIONS\s*=\s*\([^)]*"role-context"', STATUS_HOOK, re.M),
+          "status-hook.py's ARGV_OPTIONS does not accept role-context")
+    return "one pi.exec, ROLE_CONTEXT last on it; reached only through reset() from the four events and fallback startup; one inject, one delete; depth passed"
 
 
 failed = []

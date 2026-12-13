@@ -17,7 +17,10 @@ own config:
                    worth-check.py and source-index.py read from it too)
   * grill-lint.py  none
 A config knob the plant predates (an older engine that never had it) adopts
-the seed's default.
+the seed's default. Everything else is engine body and arrives whole: the
+role-adaptation candidate block, the routing filter and its lint
+(check_role_adaptations), which loads agent_compose.py from beside the engine;
+install.sh fast-forwards that composer as a delivered tool in the same graft.
 
 A config knob is reconciled by shape, not blindly kept wholesale:
   * a SET literal the seed has EXTENDED (e.g. KINDS gaining the machinery kinds

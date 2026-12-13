@@ -55,6 +55,58 @@ mkdir -p "$T/.prime/agent"
 out2="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id s.1 --task t --route r --charter --part part.txt)"
 grep -q 'You are the test engineer' <<<"$out2" && ! grep -q '^routing_triggers:' <<<"$out2" \
   && ok "--charter carries the body without frontmatter" || bad "--charter" "body missing or frontmatter kept"
+# X990 PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER (SPEC-0003): a Prime child's
+# --charter carries the role's effective prompt, agent_compose.py's composition:
+# the charter body, then its always_loads sections (the 9.4.0 brief carried the
+# raw charter body only; this is the declared baseline correction), then the
+# plant's adaptation of that role, once, and no other role's.
+P3="$(mktemp -d)"; cp -R "$T2/." "$P3/"; mkdir -p "$P3/.prime/agent"
+pb() { (cd "$P3" && "$PY" docs/graph/brief.py --spawn-id "$2" --task t --route r --charter --part "$T/part.txt" --role "$1"); }
+x_eff=0; why=""
+tb="$(pb tester p3.t.1)" || { x_eff=1; why="tester brief exit $?"; }
+"$PY" - "$P3" "$tb" <<'PY' || { x_eff=1; why="${why} always_loads not carried"; }
+import subprocess, sys
+plant, brief = sys.argv[1], sys.argv[2]
+eff = subprocess.run([sys.executable, "docs/graph/agent_compose.py", "--role", "tester", "--text"],
+                     cwd=plant, capture_output=True, text=True, check=True).stdout.rstrip("\n")
+assert "## Always loaded: method.contract-posture" in eff, eff[:300]
+assert brief.count(eff) == 1, "the brief's charter is not the composed effective text"
+PY
+cat > "$P3/docs/graph/method/tester-delta.md" <<'MD'
+---
+id: method.tester-delta
+tier: 2
+kind: method
+origin: project
+format: cypress.role-adaptation/1
+adapts: agent.tester
+title: tester in this plant, the synthetic ledger fixture
+owns:
+  - tester-delta.role-delta
+requires:
+load_when:
+  - "synthetic tester delta"
+est_tokens: 110
+---
+
+Synthetic fixture: the tester names the quokka-ledger fixture in every RED report.
+MD
+printf -- '- method.tester-delta\n' >> "$P3/docs/graph/index.md"
+tb="$(pb tester p3.t.2)" || { x_eff=1; why="${why} adapted tester brief exit $?"; }
+ib="$(pb implementer p3.i.1)" || { x_eff=1; why="${why} implementer brief exit $?"; }
+[[ $(grep -c '^## Plant adaptation of agent.tester (method.tester-delta)$' <<<"$tb") == 1 ]] \
+  && [[ $(grep -c 'quokka-ledger fixture' <<<"$tb") == 1 ]] || { x_eff=1; why="${why} adaptation not carried once"; }
+grep -q 'quokka-ledger\|Plant adaptation' <<<"$ib" && { x_eff=1; why="${why} implementer carries the tester's adaptation"; }
+"$PY" - "$P3/docs/graph/method/tester-delta.md" <<'PY'
+import sys; p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(t.replace("cypress.role-adaptation/1", "cypress.role-adaptation/2"))
+PY
+rc=0; so="$(cd "$P3" && "$PY" docs/graph/brief.py --spawn-id p3.t.3 --task t --route r --charter --part "$T/part.txt" --role tester 2>"$P3/err")" || rc=$?
+[[ $rc -eq 2 && -z "$so" ]] && grep -q 'method/tester-delta.md: role adaptation' "$P3/err" \
+  || { x_eff=1; why="${why} invalid adaptation: rc $rc, stdout ${#so} bytes, $(head -c 300 "$P3/err")"; }
+rm -rf "$P3"
+[[ $x_eff == 0 ]] && ok "X990 PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER: --charter carries the charter, its always_loads and the role's adaptation once, no other role's; an invalid adaptation exits 2 with nothing on stdout" \
+  || bad "X990 PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER" "$why"
 ptr="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id orchestrator.3.tester.1 \
       --task "write the RED tests for SPEC-0001 increment 2" --route "protocol.test-first RED names tester" \
       --part part.txt --out docs/graph/plans/u/briefs/orchestrator.3.tester.1.md)"

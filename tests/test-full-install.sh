@@ -406,6 +406,24 @@ case_code_anchor_tool() {
   rm -rf "$D"
 }
 
+# E24 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS (SPEC-0001): a full
+# install places the role composer byte-identical beside frontmatter.py, it
+# composes a role from the plant, and an identical re-install neither rewrites
+# nor backs it up.
+case_role_composer_placed() {
+  local D; D="$(mktemp -d)"; fresh_copy "$D" all --copy
+  cmp -s "$ROOT/tools/agent_compose.py" "$D/docs/graph/agent_compose.py" \
+    || die "E24 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS: docs/graph/agent_compose.py is missing or differs from tools/agent_compose.py"
+  local out; out="$(cd "$D" && python3 docs/graph/agent_compose.py --role implementer --inspect)" \
+    || die "E24: the placed composer exited non-zero inspecting a role in the plant"
+  grep -q '^adaptation: none' <<<"$out" || die "E24: the placed composer does not inspect a role in the plant: ${out:0:300}"
+  bash "$ROOT/install.sh" all --project-dir "$D" --copy >/dev/null 2>&1 || die "E24: the identical re-install failed"
+  [[ -z "$(find "$D/docs/graph" -maxdepth 1 -name 'agent_compose.py.bak-*')" ]] \
+    || die "E24: an identical re-install backed up docs/graph/agent_compose.py"
+  cmp -s "$ROOT/tools/agent_compose.py" "$D/docs/graph/agent_compose.py" || die "E24: the re-install changed the composer"
+  rm -rf "$D"
+}
+
 # E14 METRICS_READER_RUNS_IN_A_FRESH_PLANT (SPEC-0006): the placed session-metrics
 # reader runs from the plant root with no argument but --labels, and reads the
 # plant's own placed deliver node.
@@ -1222,7 +1240,7 @@ main() {
     case_reinstall_engine_serves_hooks case_interpreter_floor case_stamp_tracking_lines \
     case_backups_listed case_opencode_native_agent case_opencode_reinstall_old_shape \
     case_reinstall_names_dropped_settings_keys case_opencode_lead_list_from_roster \
-    case_opencode_plant_unknown_tool case_roster_launchable_lint; do
+    case_opencode_plant_unknown_tool case_roster_launchable_lint case_role_composer_placed; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
   done
   python3 "$ROOT/tests/gate_pool.py" run "$SCN" || rc=$?

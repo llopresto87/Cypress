@@ -42,7 +42,7 @@ plant_knowledge:
   - sources/
   - tools/
 prevents: Knowledge that lands with no provenance and no owner of the close-out — nothing recording which source or symbol grounds a claim, so a later reader cannot tell a transcribed fact from a remembered one.
-est_tokens: 2097
+est_tokens: 2114
 ---
 
 # Docs Librarian
@@ -163,7 +163,8 @@ each step in the project's real gates and tools. Dedupe against the
 skills already in `docs/graph/skills/` and refresh a match in place.
 
 All three parts end under one `graph-lint` pass; the skill part also
-leaves its harness projections.
+leaves its harness projections. A role adaptation candidate is placed as
+`canonize.close-out-flow` states, in this same pass.
 
 A tool, skill or lesson that may belong in the seed beyond this project
 (a project-agnostic tool for `tool-corpus/`, a procedure for

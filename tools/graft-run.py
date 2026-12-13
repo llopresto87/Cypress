@@ -34,7 +34,10 @@ WHAT IT DOES, IN ORDER
      --lint and --eval, and status-register.py, where each is installed; then
      install.sh <host> --check once per adapter, which runs each wired context
      hook and names each harness entry with no graph home (RETIRED, ORPHAN)
-     and each retired seed graph node; the routes row ties the graph-lint
+     and each retired seed graph node, and each plant role adaptation the
+     running seed cannot compose (ADAPTATION: an orphaned target, a collision,
+     a broken reference, an unsupported format), which blocks the routes row
+     and is left as the plant wrote it for the owner to repair; the routes row ties the graph-lint
      errors a RETIRED node causes to it, and still blocks on them; then, in the
      graft that brings the worth check to a plant with no baseline, the copy's
      worth-check.py --write-baseline once, printed as `worth: baseline holds N
@@ -605,6 +608,12 @@ def main() -> int:
         "before": before, "after": after, "agents_before": agents_before,
         "install": (install_rc, install_out), "engines": engines, "ledger": ledger, "diverged": diverged,
     }
+    # an installer that stopped on a role adaptation it cannot compose names
+    # each finding; the row carries them, so the steward reads which node
+    findings = [l.strip() for l in install_out.splitlines()
+                if re.match(r"\s+docs/graph/\S+: role adaptation", l) or "adapted by" in l]
+    install_cause = (f"; it stopped on {len(findings)} role adaptation finding(s): "
+                     + "; ".join(findings[:3]) + (" ..." if len(findings) > 3 else "")) if findings else ""
     table = []
     for gid, cls, judge in gates:
         if cls == "judgment":
@@ -612,7 +621,7 @@ def main() -> int:
             continue
         if install_rc != 0:
             table.append((gid, "BLOCK", f"not checked: install.sh exited {install_rc} "
-                                        f"({run.logs / 'install.log'})"))
+                                        f"({run.logs / 'install.log'}){install_cause}"))
             continue
         check = CHECKS.get(gid)
         verdict, why = check(run, evidence) if check else (
@@ -813,6 +822,9 @@ HOOK_RAN = re.compile(r"--check: hook \S+ \S+ ran and printed its context")
 HOOK_FAILED = re.compile(r"WARNING: --check: (hook \S+ \S+ (is wired but|failed|printed nothing)"
                          r"|\S+ is not a readable hook config|could not classify the harness)")
 HARNESS_FLAG = re.compile(r"--check: (RETIRED|ORPHAN) (\S+):")
+# graft-audit.py --harness's role-adaptation line: `ADAPTATION <node>: <class>: <finding>; <repair>`
+ADAPTATION_FLAG = re.compile(r"--check: ADAPTATION (\S+): (orphaned target|collision|broken reference"
+                             r"|unsupported format|malformed): ([^;]*)")
 FLAG_NOUN = {"RETIRED": "entr", "ORPHAN": "harness entr"}
 RETIRED_LINT_CLAUSE = ("{n} graph-lint error(s) name a RETIRED node ({ids}): each clears when "
                        "the steward deletes that node by name, migration (d)")
@@ -850,13 +862,22 @@ def check_routes(run, ev):
     # the hook half gates on the hook lines alone: a drifted view also fails
     # --check, and that is graft.gate.projection-drift's finding, not this row's.
     # A RETIRED or ORPHAN entry is named for migration (c) and (d), never gated.
-    flags = {}
+    flags, adapted = {}, {}
     for host, rc, out in ev.get("hook_checks", []):
         ran, failed = len(HOOK_RAN.findall(out)), len(HOOK_FAILED.findall(out))
         parts.append(f"{host} --check exit {rc}, {ran} hook(s) ran, {failed} failed")
         ok = ok and failed == 0
         for verdict, path in HARNESS_FLAG.findall(out):
             flags.setdefault(path, verdict)
+        for path, cls, finding in ADAPTATION_FLAG.findall(out):
+            adapted.setdefault((path, cls, finding.strip()), None)
+    # a role adaptation the running seed cannot compose blocks the row: it is
+    # plant knowledge, so graft names it and the owner repairs it; nothing
+    # retargets, merges or removes it on the owner's behalf
+    if adapted:
+        ok = False
+        parts.append(f"{len(adapted)} role adaptation finding(s) the owner repairs, then recomposes: "
+                     + "; ".join(f"{p} {c}: {f}" for p, c, f in adapted))
     for verdict in ("RETIRED", "ORPHAN"):
         named = sorted(p for p, v in flags.items() if v == verdict)
         if named:

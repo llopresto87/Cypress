@@ -7,8 +7,9 @@ canonical blocks of templates/prompts/graph-session-bootstrap.md and the
 HANDBACK block of templates/prompts/handback-payload.md are copied byte for
 byte, with their slots filled, so a brief carries them verbatim by
 construction and neither the caller nor the worker reads the templates.
-`--charter` prepends the role's charter body (frontmatter dropped) for a host
-whose spawn has no agent type to carry it (Prime Agent); Claude Code and
+`--charter` prepends the role's effective prompt (the charter body, frontmatter dropped, then
+each always_loads node and the plant's role adaptation, as agent_compose.py composes them)
+for a host whose spawn has no agent type to carry it (Prime Agent); Claude Code and
 opencode agent types carry it, and the flag is refused there. Step 1 routes with
 `--role`, so the worker's route leaves out what its system prompt carries, and
 a task line whose route loads no expertise.* or subsystem.* node is named on
@@ -135,6 +136,26 @@ def charter_parts(role: str) -> tuple[str, str]:
 
 def charter(role: str) -> str:
     return charter_parts(role)[1]
+
+
+def effective_charter(role: str) -> str:
+    """The role's whole system prompt for a host whose spawn has no agent type
+    (Prime Agent): its charter body, each node its `always_loads:` names, and its
+    plant adaptation, from agent_compose.py beside this file, the one composer
+    Claude Code's and opencode's projections call. A composition that cannot be
+    made (an id no node carries, an invalid adaptation) stops the brief, because a
+    base-only prompt would not carry what the plant bound to this role."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("cypress_agent_compose", GRAPH / "agent_compose.py")
+    try:
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError, AttributeError) as e:
+        raise SystemExit(f"brief: --charter needs docs/graph/agent_compose.py beside this file ({e}); re-run install.sh")
+    try:
+        return mod.effective_text(str(GRAPH), role)
+    except mod.ComposeError as e:
+        raise SystemExit(f"brief: the {role} prompt cannot be composed: {e}")
 
 
 def charter_head(role: str) -> str:
@@ -1153,6 +1174,11 @@ def main() -> int:
         print("brief: --charter is for Prime Agent, whose spawn has no agent type; on Claude Code "
               "and opencode the agent type carries the charter in its system prompt", file=sys.stderr)
         return 2
+    try:
+        effective = effective_charter(a.role) if a.charter else ""
+    except SystemExit as e:
+        print(e, file=sys.stderr)
+        return 2
     if "{{" in graph + comp:
         print("brief: a bootstrap slot this tool does not fill is left in the template", file=sys.stderr)
         return 2
@@ -1241,7 +1267,7 @@ def main() -> int:
     if model:
         out.append(f"Model: {model}")
     if a.charter:
-        out += ["", "## Your charter", "", body]
+        out += ["", "## Your charter", "", effective]
     out += ["", "```", graph.rstrip("\n"), "```", "", "```", comp.rstrip("\n"), "```"]
     routed = precompute_route(a.task, a.role)
     if routed:

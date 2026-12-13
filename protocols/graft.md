@@ -35,7 +35,7 @@ load_when:
   - "does this upgraded plant carry the legal corpus, under which national jurisdiction"
   - "switch a symlinked plant back to copies before upgrading it"
 prevents: An enriched seed that reaches no existing plant — improvements pile up in the seed while every grown project stays at the version it was installed at — and, when carried by hand instead, a plant's own customizations overwritten with no backup and no record.
-est_tokens: 22017
+est_tokens: 22698
 ---
 
 # Protocol: graft
@@ -864,6 +864,32 @@ recorded fallback in `docs/graph/method/delegation-bounds.md`
 (`delegation.harness-registration`). Carry the delta forward as a named list;
 Phase 7 reports it.
 
+**A plant's role adaptations are rootstock.** Each node carrying `adapts:`
+(`docs/graph/_schema.md`, "Role adaptations") keeps its body, id, `format`,
+`adapts` and every reference to it as the plant wrote them, while the seed
+machinery around it updates. Once the charters and method nodes are
+reconciled, run `python3 docs/graph/agent_compose.py --role <role> --inspect`
+for each adapted role, so it composes against the reconciled charter and
+methods, and put every finding to the steward as a numbered decision: a target
+agent the seed removed or renamed, two adaptations on one role, a broken
+reference, a body that contradicts the reconciled charter. `install.sh <host>
+--check` (through `tools/graft-audit.py --harness`) prints one line per
+mechanical finding, `[seed] --check: ADAPTATION <node>: <class>: ...`, the
+class being orphaned target (an `adapts` naming an agent the plant lacks,
+or an `origin: seed` agent the running seed no longer ships), collision,
+broken reference, unsupported format or malformed. These lines BLOCK
+`graft.gate.routes`. Each stays as found until the steward decides: the
+steward retargets `adapts:`, merges the two, or re-homes the text and
+removes both `format` and `adapts`, and the session then runs `install.sh
+<host> --recompose-agents`; the graft itself retargets, merges and deletes
+nothing, and a green result reached that way is a buried finding. The backup
+audit counts a replaced `origin: project` file under `docs/graph/` as a
+knowledge overwrite, and reads a composed projection's adaptation section as
+the plant's composition, never as a customization of the charter. A charter or
+method node the plant edited by hand keeps its KEEP-PLANT or MERGE treatment
+above, its edits staying in that file; moving them into an adaptation is a
+proposal the steward may take, never a step the graft runs on its own.
+
 **The graph engines are machinery too, and the installer does not fast-forward
 them.** The installer drops the knowledge-graph scaffold (`graph-lint.py`,
 `spec-lint.py`, `grill-lint.py`, `_schema.md`, `index.md`) *only if absent*, so
@@ -1272,11 +1298,14 @@ Run the apply install, and every remedy that re-runs it, with
 `--keep-diverged`: each file the plant edited that the ledger classes
 KEEP-PLANT or MERGE stays the plant's, so Phase 3's reconciliation is what
 the plant carries.
-On Claude Code a role's agent file is composed from its charter and the nodes
-its `always_loads:` names; when `install.sh claude-code --check` names one
-STALE because a node was kept, merged or restored, run
-`install.sh claude-code --recompose-agents`, which writes `.claude/agents/`
-and `.claude/skills/` only. The install also wires `.claude/resume-hook.py` on `SendMessage`: a
+On Claude Code and OpenCode a role's agent file is composed from its charter,
+the nodes its `always_loads:` names and the role's adaptation; when
+`install.sh <host> --check` names one STALE because a node was kept, merged,
+restored or adapted, run `install.sh <host> --recompose-agents`, which writes
+that host's agent and skill projections (and, on Claude Code, the orchestrator
+output style) only. An adaptation finding stops the
+install before it publishes anything, and the remedy is the steward's decision
+from Phase 3. The install also wires `.claude/resume-hook.py` on `SendMessage`: a
 message to a worker idle past its prompt cache is refused unless it starts
 `continuation: <reason>` (`delegation.continuation`), and `--check` does not
 run it. The plant's spawn log, `docs/graph/plans/spawns.jsonl`, is the plant's
@@ -1329,7 +1358,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.engine` | the plant runs the seed's current graph engines, each with its own config preserved | the same audit's engine-currency check, via the three `--engine=<plant>:<seed>` pairs `graft.gate.customization` passes, each reported on its own line naming its plant file. Each value is a **pair**; a single path is malformed and the audit refuses it rather than skipping the check | report: the audit prints `graph engine STALE` without gating the exit code, as `graft.gate.schema` does, so read the line: ratify only when every engine is current, or is a superset recorded as KEEP-PLANT. Reconcile a stale engine with `tools/graft-graph-engine.py`. The one thing here that gates is a malformed or unreadable `--engine` pair, and it gates because the check did not run | detective |
 | `graft.gate.scaffolds` | no `docs/graph/` leaf is still byte-identical to its `templates/docs/**` template; an unfilled model map, `docs/graph/models.md`, is a `DISCLOSED` line and passes (every agent inherits its caller's model) | `tools/graft-audit.py <plant> <seed> --unfilled` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.coverage` | every capability this graft carried was grown, or is answered | `python3 <seed>/tools/growth-audit.py <plant> <seed> --after-graft`; non-zero blocks | BLOCK: see *When a gate blocks* | soft |
-| `graft.gate.routes` | the upgraded graph routes, the agent router is clean, and every context hook the plant wires runs and prints its context | `python3 docs/graph/graph-lint.py`, a representative `--plan`, `python3 docs/graph/agent-lint.py --lint` and `--eval` where installed, the eval gated on the plant's own adversarial baseline: a graft that brings the routing corpus, or changes the plant's roster, records it first with `--eval --record-baseline`, because the seed's budget was measured over the seed's roster and a plant's extra specialists change the number (SPEC-0002); then `install.sh <host> --check --project-dir <plant>` once for each host in the stamp's `tools`. That check runs each wired `UserPromptSubmit` and `SessionStart` hook once, on an envelope with no session id, writes nothing in the plant, and fails naming any hook whose script is missing, exits non-zero or prints nothing (SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK). The hooks are fail-open in a session, so this is the step that finds a dead one before a session runs without its route. The same check names each agent or skill in a harness directory with no graph home: `RETIRED` for an `origin: seed` one the running seed does not ship, `ORPHAN` for one the plant authored there (SPEC-0001 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY), and each `origin: seed` protocol or method node the seed no longer ships `RETIRED` (CHECK_FLAGS_RETIRED_GRAPH_NODE). Those lines do not gate this row; they feed migration steps (c) and (d). `tools/graft-run.py`'s rehearsal runs this second half once per host on the stage copy and reports, in this row, the hooks that ran, the hooks that failed and the flagged entries, then `RETIRED_LINT_CLAUSE`: how many graph-lint errors name a RETIRED node's `id`, which ids, and that each clears with that node's deletion by name, migration (d); the row still takes graph-lint's verdict (SPEC-0001 GRAFT_RUN_TIES_LINT_ERRORS_TO_RETIRED_NODES) | BLOCK: fix the node, not the linter. A failed hook is restored by re-running the installer for its host, which is an apply with its own backup date, as under `graft.gate.projection-drift` | soft |
+| `graft.gate.routes` | the upgraded graph routes, the agent router is clean, and every context hook the plant wires runs and prints its context | `python3 docs/graph/graph-lint.py`, a representative `--plan`, `python3 docs/graph/agent-lint.py --lint` and `--eval` where installed, the eval gated on the plant's own adversarial baseline: a graft that brings the routing corpus, or changes the plant's roster, records it first with `--eval --record-baseline`, because the seed's budget was measured over the seed's roster and a plant's extra specialists change the number (SPEC-0002); then `install.sh <host> --check --project-dir <plant>` once for each host in the stamp's `tools`. That check runs each wired `UserPromptSubmit` and `SessionStart` hook once, on an envelope with no session id, writes nothing in the plant, and fails naming any hook whose script is missing, exits non-zero or prints nothing (SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK). The hooks are fail-open in a session, so this is the step that finds a dead one before a session runs without its route. The same check names each agent or skill in a harness directory with no graph home: `RETIRED` for an `origin: seed` one the running seed does not ship, `ORPHAN` for one the plant authored there (SPEC-0001 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY), and each `origin: seed` protocol or method node the seed no longer ships `RETIRED` (CHECK_FLAGS_RETIRED_GRAPH_NODE). Those lines do not gate this row; they feed migration steps (c) and (d). Its `ADAPTATION` lines do gate it (Phase 3, "A plant's role adaptations are rootstock"). `tools/graft-run.py`'s rehearsal runs this second half once per host on the stage copy and reports, in this row, the hooks that ran, the hooks that failed and the flagged entries, then `RETIRED_LINT_CLAUSE`: how many graph-lint errors name a RETIRED node's `id`, which ids, and that each clears with that node's deletion by name, migration (d); the row still takes graph-lint's verdict (SPEC-0001 GRAFT_RUN_TIES_LINT_ERRORS_TO_RETIRED_NODES) | BLOCK: fix the node, not the linter. A failed hook is restored by re-running the installer for its host, which is an apply with its own backup date, as under `graft.gate.projection-drift` | soft |
 | `graft.gate.status-register` | a migrated plant's lifecycle status is queryable and agrees with its index rows | `python3 docs/graph/status-register.py --root docs/graph` | BLOCK, or N-A where no status migration was ratified | soft |
 | `graft.gate.plans` | the upgraded engines raise no new defect over the plans the plant already has, so the next work session starts on a green plan | `python3 docs/graph/grill-lint.py` and `python3 docs/graph/spec-lint.py` on the plant before the graft and again after it; `tools/graft-run.py` runs both on the stage copy and names each defect present only after the upgrade (a new rule over an existing §6 row, for example an unpressed `expensive` decision); defects the plans already had are counted, not gated | BLOCK: put each raised defect to the owner as a numbered decision (Phase 8) with its remedy, for a press verdict the pass or `waived by owner <date>`, and record the answer in the plan before the next work session; a work session that meets the defect at its gate is doing a graft's unfinished work | soft |
 | `graft.gate.prose` | the prose this graft authored into the plant meets the plant's own prose floor | `python3 docs/graph/prose-lint.py --file <node>` for each node Phases 4–6 wrote or re-wove (`--against <rev>` where the plant's Git state names one) | BLOCK the item: re-author; never lower the linter | soft |
@@ -1668,6 +1697,24 @@ separate authorization. Record the baseline commit and every checkpoint in the
 graft record. A steward who refuses the baseline is grafted only on the
 steward's acceptance that the unwind is file-by-file from backups, with the
 dirty paths named, and the record says so.
+
+**(e) Moving back to an earlier seed with role adaptations.** An engine older
+than the role-adaptation contract reads `adapts` as nothing and routes the
+body as an ordinary method, and a host projection composed by it carries the
+plant's delta nowhere. So a plant that carries role adaptations
+(`docs/graph/_schema.md`, "Role adaptations") moves back in one of two
+coordinated ways, chosen before any older tooling runs on it:
+
+1. **Together.** Restore the machinery, the graph sources and the projections
+   as one unit from the same point (graft back to the earlier seed tag, or
+   unwind this graft by (a)), so every adaptation the restored graph still
+   carries is one its restored machinery reads.
+2. **Retire first.** Retire or re-home each adaptation (delete the node, its
+   index row and its references, or move its text to its owner and remove both
+   `format` and `adapts`), record the decision in the plant's history, recompose
+   the projections, and only then bring the older machinery in.
+
+The record names which of the two was taken and each adaptation it touched.
 
 ## Output format
 

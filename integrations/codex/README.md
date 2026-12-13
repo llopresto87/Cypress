@@ -4,7 +4,10 @@
 > ([ADR-0009](../../docs/decisions/adr-0009-host-support-tiers.md)). It still
 > installs when named (`install.sh codex`, or `install.sh all codex`), prints a
 > `DEPRECATED` notice, and gets no new features. `install.sh all` no longer
-> includes it.
+> includes it. A plant's role adaptation (`docs/graph/_schema.md`, "Role
+> adaptations") is outside Codex's support boundary: the `.codex/agents/` copies
+> carry the charter as it is, and the adaptation reaches its role on Claude Code,
+> opencode and Prime Agent ([ADR-0039](../../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
 
 This page says where an install puts the seed's files for Codex and what you
 merge by hand. Codex reads:

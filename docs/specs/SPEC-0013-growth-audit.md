@@ -19,7 +19,8 @@ status_evidence: tests/test-growth-audit.sh (the scn_* scenarios named in each c
   detective check the grow and graft protocols run); adr-0022-the-plant-model-map
   (an unfilled model map means inherit, disclosed and passed);
   adr-0013-harness-memory-is-not-a-home (the session-record form the audit
-  reads as a form)
+  reads as a form); adr-0039-role-adaptation-is-a-plant-owned-method-node (accepted; the audit
+  claims an adaptation's structure, never its suitability)
 - **Related specs:** SPEC-0005-cycle-economy
   (SESSION_RECORD_FORM_IS_NOT_A_SCAFFOLD, the session-record form in an ABSENT
   `plans/` row); SPEC-0007-source-index (GROWTH_AUDIT_PRINTS_THE_BUILD_REPORT
@@ -637,6 +638,37 @@ it is the case comment inside that function.
   named blocker(s) carried)`
 - **Check:** covered — tests/test-growth-audit.sh::scn_absent (case 50)
 
+### Role adaptations
+
+### Contract: GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY
+- **Given:** a green plant, then the same plant carrying a synthetic role
+  adaptation (a `kind: method`, `origin: project` node under
+  `docs/graph/method/` with `format: cypress.role-adaptation/1` and
+  `adapts: <agent id>`) bound to a role with a coverage row and cited by that
+  row's `artifacts`, a second bound to a role with no coverage row, then an
+  invalid candidate (an `adapts` naming no agent, an agent field) and a
+  near-miss binding key
+- **When:** the lint runs, with `--agents`, with `--json`, and `--plan` on a
+  disposable copy
+- **Then:** with zero candidates the output is what it was before; a valid
+  adaptation opens no row and leaves the record's `cypress.coverage/1` shape
+  unchanged, and an `agents[].artifacts` entry citing it resolves
+- **And:** the summary prints one line before `audited ...`, reading
+  `role adaptations: N candidate(s) checked for structure and resolution
+  only ...` and saying that whether a delta suits its role is a review
+  question; `--json` carries `role_adaptations: {candidates, scope}` only
+  when a candidate exists, and no verdict
+- **And:** a structural finding on a candidate (binding, format, fields,
+  references) is verdict `CONTRADICTED role adaptation <path>` with the
+  composer's finding; there is no new verdict and no line on suitability, and
+  a near-miss key is named and never read as a binding
+- **And:** the audit validates with the seed's own `tools/agent_compose.py`,
+  so no plant code runs in the audit process (the SPEC-0007 stance), and a
+  plant with or without a placed `docs/graph/agent_compose.py` is audited the
+  same way; an expert's projection that is its
+  home followed by `## Plant adaptation of ...` is a verbatim copy, not a drift
+- **Check:** test — tests/test-growth-audit.sh::scn_role_adaptation
+
 ## 5. Non-functional requirements
 
 - **Compatibility:** stdlib Python 3. The tool runs from the seed against a
@@ -732,11 +764,19 @@ exit 1
   reasoned boolean naming its trigger; maps to GROWTH_UNPROJECTED_EXPERT_IS_UNGROWN, GROWTH_PROJECTION_IS_A_VERBATIM_COPY, GROWTH_PAPER_STAFFING_IS_UNSTAFFED, GROWTH_EXPERT_IS_A_PLANT_NODE, GROWTH_EXPERT_ROW_KEEPS_ITS_PROMISES, GROWTH_STAFFING_DECISION_IS_A_REASONED_BOOLEAN, GROWTH_WARRANTED_AGENT_NAMES_ITS_SPAWN_TRIGGER, GROWTH_TEMPLATE_OR_SEED_COPY_IS_NOT_AN_EXPERT, GROWTH_SEED_ORIGIN_IS_DERIVED_NOT_DECLARED, GROWTH_EXPERT_NAME_MATCHES_ITS_FILE, GROWTH_EXPERT_DECLARED_READS_MUST_RESOLVE
 - [x] AC-9: an UNKNOWN row passes only when the changelog names it, and the
   summary counts what it carries; maps to GROWTH_UNDISCLOSED_UNKNOWN_IS_SILENT, GROWTH_DISCLOSED_UNKNOWN_IS_CARRIED_AND_COUNTED
+- [ ] AC-10: a role adaptation is checked for structure and resolution only, opens no row, and the audit says suitability is a review question; maps to GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY
 
 ## 10. Test design
 
-None: every contract is `covered` by an existing scenario of
-`tests/test-growth-audit.sh`, read for what it asserts. No new test is owed.
+Every contract of the 2026-11-30 back-writing is `covered` by an existing
+scenario of `tests/test-growth-audit.sh`, read for what it asserts.
+GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY (2026-12-13) is kind `test`,
+held by the new scenario `scn_role_adaptation`, whose label carries the
+contract's name; it passed in the round's full gate runs of 2026-12-13.
+
+| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
+|---|---|---|---|---|
+| the audit opens a row for an adaptation, or reads a structural pass as a verdict that the delta suits its role | tests/test-growth-audit.sh::scn_role_adaptation | GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY | design | green |
 
 Setup sharing: the suite builds four bases once per run (`installed`,
 `planned`, `absent`, `renamed`) and copies one per scenario; each scenario runs
@@ -765,3 +805,15 @@ bases.
   characterization pinned before the citation reader moved into
   `tools/source_paths.py`. `scn_x382`, `scn_x468` and the needs scenarios are
   left to SPEC-0005, SPEC-0007 and SPEC-0011, which own them.
+- 2026-12-13 — GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY added under §4
+  "Role adaptations", with AC-10, for round 10.0.0's plant-owned role
+  adaptation
+  ([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
+  Validity is mechanical and suitability is judgment: the audit names a
+  structural finding as CONTRADICTED and leaves the suitability of a delta to
+  review. The contract is kind `test`, held by the new `scn_role_adaptation`;
+  it is not recorded passing yet. The status stays `back-written` for the
+  earlier contracts.
+- 2026-12-13 — The §10 risk row of
+  GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY turns `green`:
+  `scn_role_adaptation` passed in the round's full gate run of 2026-12-13.

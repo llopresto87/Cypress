@@ -73,8 +73,9 @@ From the seed system directory:
 names, `CLAUDE.md` and `AGENTS.md`: the first one placed holds it, and the
 other is a symlink to it.
 - `claude-code`: drops `CLAUDE.md` + `.claude/`. A charter that names
-  `always_loads:` is composed into `.claude/agents/` with those nodes; after
-  editing one of them, `install.sh claude-code --recompose-agents` rewrites
+  `always_loads:` is composed into `.claude/agents/` with those nodes, and
+  with the plant's [role adaptation](DOCUMENTATION.md#term-role-adaptation)
+  of that role where one exists; after editing one of them, `install.sh claude-code --recompose-agents` rewrites
   `.claude/agents/` and `.claude/skills/` from the nodes on disk and no node. The hooks include `.claude/resume-hook.py`, and
   delegated work is logged to `docs/graph/plans/spawns.jsonl`
   ([Claude Code integration](integrations/claude-code/README.md#hooks)).

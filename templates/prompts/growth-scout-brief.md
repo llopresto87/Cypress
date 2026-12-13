@@ -25,7 +25,9 @@ Scout the boundary **{{subsystem / repo / path}}** and return one
 - `docs/graph/` nodes and source-backed wiki depth (product,
   architecture, api, data, libraries, prompts, evaluations);
 - `specs/` candidates and `decisions/` (ADR) candidates;
-- any **project-specific specialist agent** this plant needs;
+- any **project-specific specialist agent** this plant needs, and the
+  behavioral signals that an **existing role** works differently here,
+  each classed as the ledger's §9 says;
 - the **design surface** — screens/views inventory, component
   inventory, styling / design-token system, interaction states
   (loading/empty/error/success), and the current accessibility state —
@@ -109,8 +111,10 @@ COMPANION:
   hooks, instruction files and lesson or memory logs already in the tree
   are inventoried, not waved off as stale or as a bulk read: each hook
   with the event it fires on and what it blocks, each log entry with its
-  date and the paths it names. Outside your boundary, name the system in
-  the cross-boundary notes so the orchestrator assigns it a scout.
+  date and the paths it names. A rule in it that changes how an existing
+  role works is a §9 behavioral signal. Outside your boundary, name the
+  system in the cross-boundary notes so the orchestrator assigns it a
+  scout.
 - **Sample the load-bearing files.** Resolve the boundary (entry points,
   public surface, data owned, dependencies) and start from {{which
   manifests, entry points, config files}}; confirm a path with

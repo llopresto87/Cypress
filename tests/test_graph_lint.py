@@ -3193,5 +3193,246 @@ class PlanRoleTests(unittest.TestCase):
         self.assertTrue(r.stdout.startswith(f"LOAD {len(load)} "), r.stdout)
 
 
+
+# --------------------------------------------------------------------------
+# Role adaptations (SPEC-0002 ROLE_ADAPTATION_IS_NEVER_ROUTED,
+# PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE)
+# --------------------------------------------------------------------------
+
+AGENT_COMPOSE = SEED / "tools" / "agent_compose.py"
+CANDIDATE_BLOCK = re.compile(r"# --- canonical role-adaptation candidate ---\n.*?"
+                             r"# --- end canonical role-adaptation candidate ---\n", re.S)
+ADAPTATION_ID = "method.tester-delta"
+# Every routing surface the adaptation could win on, each also a surface an
+# ordinary node of the ladder already owns: a phrase (`pipeline yaml`, held by
+# expertise.ci-config), a lexical word set, its own id, its own file path and
+# its unique basename.
+ENTICING_TASKS = (
+    "edit the pipeline yaml",
+    "tester delta checklist marigold quokka",
+    f"apply {ADAPTATION_ID} to the gauge",
+    "edit docs/graph/method/tester-delta.md",
+    "rename tester-delta.md",
+    "pipeline yaml tester delta marigold quokka ledger reconciliation",
+)
+
+
+def frontmatter_with(text: str, *lines: str, drop=()) -> str:
+    """`node_md` text with `lines` added after `tier: 2` and the keys in
+    `drop` removed, its `est_tokens` re-measured on the result."""
+    for key in drop:
+        text = re.sub(rf"(?m)^{key}:[^\n]*\n(?:  - [^\n]*\n)*", "", text, count=1)
+    text = text.replace("\ntier: 2\n", "\ntier: 2\n" + "".join(l + "\n" for l in lines), 1)
+    text = re.sub(r"(?m)^est_tokens: \d+$", "est_tokens: 0", text, count=1)
+    return text.replace("est_tokens: 0", f"est_tokens: {int(len(text.split()) * 1.35)}", 1)
+
+
+def adaptation_md(nid: str = ADAPTATION_ID, *, adapts: str | None = "agent.tester",
+                  fmt: str | None = "cypress.role-adaptation/1", origin: str = "project",
+                  kind: str = "method", extra=(), requires=()) -> str:
+    """A role adaptation node whose triggers entice every tier (synthetic)."""
+    text = node_md(nid, kind, requires=requires, owns=[f"{nid}.role-delta"],
+                   load_when=["pipeline yaml", "tester delta checklist marigold quokka"])
+    lines = [f"origin: {origin}"]
+    if fmt is not None:
+        lines.append(f"format: {fmt}")
+    if adapts is not None:
+        lines.append(f"adapts: {adapts}")
+    return frontmatter_with(text, *lines, *extra)
+
+
+class RoleAdaptationRoutingTests(_TmpCase):
+    """SPEC-0002 ROLE_ADAPTATION_IS_NEVER_ROUTED: an adaptation, valid or not,
+    is absent from every route; its findings are lint errors; ordinary method
+    nodes route as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.plant = ladder_plant(self.tmp)
+        self.graph = self.plant / "docs" / "graph"
+        shutil.copy(AGENT_COMPOSE, self.graph / "agent_compose.py")
+        (self.graph / "method").mkdir(exist_ok=True)
+
+    def put(self, sub: str, name: str, text: str, listed: bool = True):
+        (self.graph / sub).mkdir(exist_ok=True)
+        (self.graph / sub / name).write_text(text, encoding="utf-8")
+        if listed:
+            nid = re.search(r"^id: (.+)$", text, re.M).group(1)
+            with (self.graph / "index.md").open("a", encoding="utf-8") as f:
+                f.write(f"- {nid}\n")
+
+    def routes(self) -> dict:
+        """{task: (--plan stdout, --plan-json document)} over ENTICING_TASKS."""
+        out = {}
+        for task in ENTICING_TASKS:
+            text = run_plant_tool(self.plant, "--plan", task)
+            doc = run_plant_tool(self.plant, f"--plan-json={task}")
+            self.assertEqual((text.returncode, doc.returncode), (0, 0),
+                             f"{task!r}:\n{text.stdout}{text.stderr}\n{doc.stderr}")
+            out[task] = (text.stdout, json.loads(doc.stdout))
+        return out
+
+    def lint_errors(self) -> str:
+        r = run_plant_tool(self.plant)
+        self.assertNotEqual(r.returncode, 0, f"lint passed:\n{r.stdout}\n{r.stderr}")
+        return r.stdout + r.stderr
+
+    def assertAbsentFromRoutes(self, routes: dict, nid: str = ADAPTATION_ID):
+        for task, (text, doc) in routes.items():
+            self.assertNotIn(nid, load_section(text), f"{task!r}:\n{text}")
+            self.assertNotIn(nid, skipped(text), f"{task!r}:\n{text}")
+            self.assertNotIn(nid, text, f"{task!r}: the route names the adaptation:\n{text}")
+            self.assertNotIn(nid, json.dumps(doc), f"{task!r}: {doc!r}")
+
+    def test_role_adaptation_is_never_routed_and_routes_as_if_absent(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: with a valid adaptation whose phrase,
+        words, id, path and basename are all in the tasks, `--plan` and
+        `--plan-json` print exactly what they print without it, and
+        expertise.ci-config still wins its phrase."""
+        before = self.routes()
+        self.assertIn("expertise.ci-config", load_section(before[ENTICING_TASKS[0]][0]))
+        self.put("method", "tester-delta.md", adaptation_md())
+        lint = run_plant_tool(self.plant)
+        self.assertEqual(lint.returncode, 0,
+                         f"a valid adaptation fails the lint:\n{lint.stdout}\n{lint.stderr}")
+        after = self.routes()
+        self.assertAbsentFromRoutes(after)
+        for task in ENTICING_TASKS:
+            with self.subTest(task):
+                self.assertEqual(after[task][0], before[task][0], f"--plan {task!r} changed")
+                self.assertEqual(after[task][1], before[task][1], f"--plan-json {task!r} changed")
+        role = run_plant_tool(self.plant, "--plan", ENTICING_TASKS[1], "--role", "tester")
+        self.assertEqual(role.returncode, 0, role.stderr)
+        self.assertNotIn(ADAPTATION_ID, role.stdout)
+        show = run_plant_tool(self.plant, "--show", ADAPTATION_ID)
+        self.assertEqual(show.returncode, 0, show.stderr)
+        self.assertIn("role-adaptation: inspection only", show.stdout)
+
+    def test_role_adaptation_never_enters_a_closure(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: a node that `requires` or `composes`
+        the adaptation is a lint error, and its route still leaves it out."""
+        self.put("method", "tester-delta.md", adaptation_md())
+        self.put("nodes", "subsystem.ledger.md", node_md(
+            "subsystem.ledger", "subsystem", requires=[ADAPTATION_ID],
+            load_when=["ledger reconciliation, nightly posting"]), listed=False)
+        out = self.lint_errors()
+        self.assertIn(f"`requires` names '{ADAPTATION_ID}', a role adaptation", out)
+        routes = self.routes()
+        self.assertIn("subsystem.ledger", load_section(routes[ENTICING_TASKS[-1]][0]))
+        self.assertAbsentFromRoutes(routes)
+
+    def test_incoming_edges_to_an_adaptation_are_lint_errors(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: `requires`, `composes` and an agent's
+        `always_loads` naming the adaptation, whole or by `#3` / `#slug`, are
+        each a named error; `peers` and the index row stay valid."""
+        self.put("method", "tester-delta.md", adaptation_md())
+        cases = {
+            "requires #3": ("nodes", "subsystem.ledger.md", node_md(
+                "subsystem.ledger", "subsystem", requires=[f"{ADAPTATION_ID}#3"],
+                load_when=["ledger reconciliation, nightly posting"]), "requires"),
+            "composes": ("nodes", "expertise.dotnet.md", node_md(
+                "expertise.dotnet", "expertise", composes=[ADAPTATION_ID],
+                libraries=["dotnet"], owns=["dotnet.applicability"],
+                load_when=["dotnet, csharp"]), "composes"),
+            "always_loads #slug": ("agents", "04-tester.md", frontmatter_with(
+                node_md("agent.tester", "agent", load_when=["widget gauge tests"]),
+                "name: tester", "always_loads:", f"  - {ADAPTATION_ID}#role-delta"), "always_loads"),
+        }
+        originals = {}
+        for label, (sub, name, text, key) in cases.items():
+            with self.subTest(label):
+                f = self.graph / sub / name
+                originals.setdefault(f, f.read_text(encoding="utf-8"))
+                f.write_text(text, encoding="utf-8")
+                try:
+                    out = self.lint_errors()
+                    self.assertRegex(out, rf"`{key}` names '{re.escape(ADAPTATION_ID)}[^']*', a role adaptation")
+                finally:
+                    f.write_text(originals[f], encoding="utf-8")
+        self.put("nodes", "subsystem.payroll.md", node_md(
+            "subsystem.payroll", "subsystem", peers=[ADAPTATION_ID],
+            load_when=["payroll batch, salary slips"]), listed=False)
+        lint = run_plant_tool(self.plant)
+        self.assertEqual(lint.returncode, 0, f"a peer edge to an adaptation fails:\n{lint.stdout}")
+        self.assertAbsentFromRoutes(self.routes())
+        peer = run_plant_tool(self.plant, "--plan", "payroll batch")
+        self.assertIn("subsystem.payroll", load_section(peer.stdout), peer.stdout)
+        self.assertNotIn(ADAPTATION_ID, peer.stdout, "a peer adaptation is offered in skip")
+
+    def test_malformed_candidate_is_an_error_and_never_routed(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: each malformed candidate is a lint
+        error naming its file, and is absent from every route rather than
+        falling through as an ordinary method."""
+        bad = {
+            "format without adapts": (adaptation_md(adapts=None), "no `adapts"),
+            "adapts without format": (adaptation_md(fmt=None), "no `format: cypress.role-adaptation/1`"),
+            "unknown format version": (adaptation_md(fmt="cypress.role-adaptation/2"), "is not supported"),
+            "origin seed": (adaptation_md(origin="seed"), "origin is 'seed'"),
+            "kind expertise": (adaptation_md(kind="expertise"), "kind is 'expertise'"),
+            "prohibited capability field": (adaptation_md(extra=("tools: [Read, Bash]",)), "`tools` is an agent"),
+            "non-empty requires": (adaptation_md(requires=["root"]), "`requires` must be empty"),
+            "composes": (adaptation_md(extra=("composes:", "  - expertise.ci-config")), "`composes` is not allowed"),
+            "unknown agent": (adaptation_md(adapts="agent.nobody"), "names no agent node"),
+            "list-valued format": (adaptation_md(adapts=None, fmt="[cypress.role-adaptation/1]"), "format is a list"),
+        }
+        f = self.graph / "method" / "tester-delta.md"
+        with (self.graph / "index.md").open("a", encoding="utf-8") as idx:
+            idx.write(f"- {ADAPTATION_ID}\n")
+        for label, (text, needle) in bad.items():
+            with self.subTest(label):
+                f.write_text(text, encoding="utf-8")
+                out = self.lint_errors()
+                self.assertIn("docs/graph/method/tester-delta.md: role adaptation:", out)
+                self.assertIn(needle, out)
+                self.assertAbsentFromRoutes(self.routes())
+
+    def test_ordinary_method_routes_as_before(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED, its boundary: a method node with
+        neither `format` nor `adapts` lints and loads on its phrase."""
+        text = frontmatter_with(node_md("method.marigold", "method", owns=["marigold.fact"],
+                                        load_when=["marigold quokka checklist"]),
+                                "origin: project")
+        self.put("method", "marigold.md", text)
+        lint = run_plant_tool(self.plant)
+        self.assertEqual(lint.returncode, 0, f"{lint.stdout}\n{lint.stderr}")
+        r = run_plant_tool(self.plant, "--plan", "marigold quokka checklist")
+        self.assertIn("method.marigold", load_section(r.stdout), r.stdout)
+
+    def test_candidate_block_is_the_composers(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: the router and the composer hold one
+        candidate predicate, byte for byte (seed-lint holds it too)."""
+        blocks = [CANDIDATE_BLOCK.findall(p.read_text(encoding="utf-8"))
+                  for p in (GRAPH_LINT, AGENT_COMPOSE)]
+        self.assertEqual([len(b) for b in blocks], [1, 1], blocks)
+        self.assertEqual(blocks[0], blocks[1])
+
+
+class PartialAlwaysLoadsTests(_TmpCase):
+    """SPEC-0002 PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE: `--plan
+    --role` leaves out a node its role's `always_loads:` names whole, and
+    keeps a node it names only by `#sections` routable."""
+
+    def test_partial_always_loads_keeps_the_remainder_routable(self):
+        """PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE: with `--role`, a
+        whole-node `always_loads` entry leaves LOAD and a `#sections` entry's
+        node stays in it, in `--plan` and `--plan-json` alike."""
+        plant = ladder_plant(self.tmp)
+        charter = frontmatter_with(
+            node_md("agent.tester", "agent", load_when=["widget gauge tests"]),
+            "name: tester", "always_loads:", "  - skill.review", "  - protocol.verify#2")
+        (plant / "docs" / "graph" / "agents" / "04-tester.md").write_text(charter, encoding="utf-8")
+        task = "review checklist technique, gates before done"
+        plain = load_section(run_plant_tool(plant, "--plan", task).stdout)
+        self.assertTrue({"skill.review", "protocol.verify"} <= set(plain), plain)
+        for args in (("--plan", task, "--role", "tester"), (f"--plan-json={task}", "--role", "tester")):
+            with self.subTest(args[0][:11]):
+                r = run_plant_tool(plant, *args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                ids = (set(load_section(r.stdout)) if args[0] == "--plan"
+                       else {e["id"] for e in json.loads(r.stdout)["load"]})
+                self.assertNotIn("skill.review", ids, "a whole-node entry is the prompt's")
+                self.assertIn("protocol.verify", ids, "a sections entry leaves the rest routable")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

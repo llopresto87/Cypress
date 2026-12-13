@@ -311,6 +311,103 @@ owns `<slug>.menu`: which leaf answers which need. The doctrine, and
 the leaf rule it pairs with, is `knowledge-graph.branch-shape`
 (`docs/graph/skills/knowledge-graph.md` §4).
 
+## Role adaptations
+
+A role adaptation is a plant-owned method node that carries this plant's
+behavioral delta for ONE existing agent role: how that role works here,
+delivered inside the role's own prompt. It changes no roster identity, no
+charter, and no capability. Whether an adaptation is the right remedy at all,
+rather than knowledge or a new agent, is `delegation.gap-remedy`
+(`docs/graph/method/delegation.md`); `docs/graph/templates/role-adaptation.template.md`
+is an optional authoring form.
+
+```yaml
+---
+id: method.{{name}}                   # file: docs/graph/method/{{name}}.md
+tier: 2
+kind: method
+origin: project
+format: cypress.role-adaptation/1
+adapts: agent.{{role}}                 # one existing agent id, exactly
+title: {{role}} in this plant, one line
+owns:
+  - {{name}}.role-delta
+requires:                              # empty
+load_when:                             # documentation only; activation is the binding
+  - "{{the work this delta concerns}}"
+est_tokens: {{honest-estimate}}
+---
+```
+
+- **Candidate.** A node is a candidate when it carries `adapts`, or a
+  `format` that starts with `cypress.role-adaptation/`. Every candidate is held
+  to every rule here, and a malformed one is a lint error: it is never read as
+  an ordinary method and never as an absent adaptation.
+- **Required.** It lives in `docs/graph/method/` with `kind: method`,
+  `origin: project`, the exact supported `format` (`cypress.role-adaptation/1`;
+  another version in the family names the machinery that reads it), an
+  `adapts` that is one existing agent id spelled exactly, a unique id, and a
+  non-empty body.
+- **The binding is `adapts`, alone.** Every other key on a candidate is
+  ordinary metadata (an `owner`, a `motivated_by` citation) that carries no
+  authority. A near-miss key (`adapt`, `adapts_to`) is named in the finding and
+  never read as a binding.
+- **Agent and lifecycle fields stay the charter's.** A candidate carries none
+  of `name`, `description`, `tools`, `model`, `effort`, `can_delegate`,
+  `delegates_to`, `max_spawn_depth`, `routing_triggers`, `always_loads`,
+  `plant_knowledge`, `permissions`, `permissionMode`, `disallowedTools`,
+  `skills`, `mcpServers`, `hooks`, `status`: an adaptation changes how a role
+  works, while what the role may do, which model runs it, and whom it spawns
+  stay where the charter sets them.
+- **No edges of its own.** `requires:` stays empty and `composes` is absent.
+- **One per role.** A role has at most one adaptation; two nodes adapting one
+  role are merged into one.
+- **Reached by its binding only.** No other node's `requires`, `composes` or
+  `always_loads` names it. The match is on the base id, so `method.x`,
+  `method.x#3` and `method.x#slug` all name it. `peers`, an `index.md` row
+  and a prose link stay valid.
+- **Listed in `index.md`**, so it is reachable like any node (rule 7).
+- **Never routed.** `adapts` is not a traversal edge, and the router sets every
+  candidate aside before any tier runs: `--plan`, a named id, a named path and
+  a lexical match all behave as if it were absent, so it never enters a
+  dependency closure. `load_when` describes the work it concerns and controls
+  nothing. `graph-lint.py --show <id>` prints it for inspection.
+- **Composition.** The role's prompt is its charter body, then each
+  `always_loads` node in order, then the adaptation under
+  `## Plant adaptation of <agent id> (<node id>)`.
+  `python3 docs/graph/agent_compose.py --role <role> --inspect` shows the
+  resolved role, its sources, the adaptation (absent, bound or invalid) and
+  the effective text, and writes nothing. Claude Code, OpenCode and Prime
+  compose it; Codex and GitHub Copilot keep their established projection and
+  carry no adaptation.
+- **Its life is its presence.** It carries no `status:`: present and valid
+  means active. To retire one, delete the node, its `index.md` row and every
+  reference to it, record the decision in the plant's own history (the
+  `changelog.md` close-out entry, the commit), and recompose the hosts. To
+  re-home its text, move it to its proper owner (a knowledge node,
+  `crosscut.operator`, a project skill) and remove BOTH `format` and `adapts`;
+  removing one of the two leaves a malformed candidate.
+
+Three facts answer "is this adaptation in effect", each with its own check:
+
+1. **Canonical validity**: the node binds as written. `agent_compose.py
+   --inspect` and `graph-lint.py` (rule 22) say so.
+2. **Projection freshness**: each host's generated agent file matches a fresh
+   composition. `install.sh <host> --check` names a stale projection and its
+   sources; `install.sh <host> --recompose-agents` refreshes it (Claude Code
+   and OpenCode).
+3. **Session activation**: a running session keeps the prompt it loaded, so a
+   new session carries the change; a Prime parent re-receives its role context
+   at each reset event.
+
+Binding validity is mechanical, and these checks establish it. Whether the
+delta makes the role behave better in this plant is a judgment made on
+evidence (the requirement, the evidence and the distinguishing scenario the
+body records), and no check claims it. An older graph engine reads `adapts`
+as nothing and would route the body as an ordinary method: moving a plant
+back to an earlier seed is the coordinated recovery in `graft.reversibility`
+(`docs/graph/protocols/graft.md`).
+
 ## The rules the linter enforces
 
 1. Frontmatter parses and has every required key.
@@ -364,6 +461,13 @@ the leaf rule it pairs with, is `knowledge-graph.branch-shape`
     nothing: counting it would make the check green on precisely the omission
     it exists to catch. Those words are the contract; `graph-lint.py`
     reads every other section and skips these.
+22. A role adaptation candidate meets the contract of "Role adaptations"
+    above: required fields, one exact existing agent in `adapts`, none of the
+    agent or lifecycle fields, empty `requires`, no `composes`, a body, one
+    adaptation per role, and no `requires`, `composes` or `always_loads`
+    reaching it by base id. `graph-lint.py` reads the rules from
+    `docs/graph/agent_compose.py` beside it, and names a missing composer as
+    a finding.
 
 A machinery upgrade can install a rule this graph has never been linted
 against, and a plant that was green the day before goes red on work nobody

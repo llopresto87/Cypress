@@ -23,6 +23,16 @@ Prime Agent's `status-extension.ts` runs the same file from
 begins `--` selects it, and stdin is not read). A child session (`--depth`
 above 0) gets nothing and its parent's ledger is not reset.
 
+`--role-context=orchestrator` is Prime Agent's opt-in to its role prompt: the
+envelope run then leads its context with the orchestrator's effective prompt as
+docs/graph/agent_compose.py composes it (charter, always_loads nodes, the plant's
+role adaptation), so a Prime parent session carries what Claude Code's output
+style and opencode's primary agent carry. It is delivered only for a session
+whose `--depth=0` was reported: a missing depth is an unknown identity, named in
+the context and never read as the orchestrator. A composition that fails is named
+in the context with its repair, the status lines still follow, and the session
+is not reported adapted. Without the option the output is what it always was.
+
 The reset runs on every source (startup, resume, clear, compact, fork, and
 anything else), because each one can leave the model without context the
 ledger says it was shown. The ledger has one owner: `reset_ledger` is loaded
@@ -51,7 +61,9 @@ ANCHOR_CANDIDATES = (Path("docs") / "graph" / "code-anchor.py",)
 ANCHOR_TIMEOUT = 5                                # s; the hook's wait for code-anchor.py (SPEC-0003 §6)
 ANCHOR_NOT_CHECKED = ("Code anchor: not checked this session (the comparison did not run). "
                       "Facts about code in the graph are unverified.")
-ARGV_OPTIONS = ("session-id", "source", "depth")
+ARGV_OPTIONS = ("session-id", "source", "depth", "role-context")
+ROLE_CONTEXTS = ("orchestrator",)                 # the roles an envelope may ask for
+COMPOSER_CANDIDATES = (Path("docs") / "graph" / "agent_compose.py",)
 CHILD_DEPTH = re.compile(r"^0*[1-9][0-9]*$")      # a decimal integer above 0, as in route-hook.py
 
 
@@ -182,6 +194,45 @@ def code_anchor() -> str:
     return line
 
 
+# The argv envelope's `--role-context=` and `--depth=`, set by read_envelope's
+# argv path alone: a stdin envelope never reaches it, so no stdin key opts in.
+ROLE_REQUEST = {}
+
+
+def role_context() -> str:
+    """The effective prompt of the role the argv envelope asked for, led by one
+    header line; "" when it asked for none. Only a session reported at depth 0 is
+    the orchestrator: an unknown depth is named, not assumed. A composer that is
+    missing or fails is named with its repair, and never raises."""
+    role = ROLE_REQUEST.get("role")
+    if not role:
+        return ""
+    if not re.fullmatch(r"0+", ROLE_REQUEST.get("depth") or ""):
+        return (f"Role context: not delivered. This session did not report depth 0, so it is not "
+                f"treated as the {role}; its role prompt is whatever the host loaded.")
+    tool, root = find_tool(COMPOSER_CANDIDATES)
+    repair = (f"Run python3 docs/graph/agent_compose.py --role {role} --inspect, repair what it names, "
+              f"then start a new session.")
+    if tool is None:
+        return (f"Role context: unavailable. docs/graph/agent_compose.py is missing, so the {role} prompt "
+                f"was not composed and this session is not adapted. Re-run install.sh prime-agent, "
+                f"then start a new session.")
+    try:
+        sys.dont_write_bytecode = True            # the composer writes nothing into the plant's graph
+        spec = importlib.util.spec_from_file_location("cypress_agent_compose", tool)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        text = module.effective_text(str(root / "docs" / "graph"), role)
+    except Exception as e:                        # noqa: BLE001 — a failed composition is named, never fatal
+        why = " ".join(str(e).split())[:400] if hasattr(e, "args") and type(e).__name__ in (
+            "ComposeError", "RoleError") else type(e).__name__
+        return (f"Role context: unavailable. The {role} prompt could not be composed ({why}); this "
+                f"session is not adapted and a base-only prompt would miss what the plant bound to it. {repair}")
+    return (f"CYPRESS role context: {role}. This is the effective prompt for this session, composed by "
+            f"docs/graph/agent_compose.py from the charter, its always_loads nodes and the plant's role "
+            f"adaptation; it replaces any earlier copy in this conversation.\n\n{text}")
+
+
 def read_envelope():
     """The session start as a stdin-shaped dict (`session_id`, `source`,
     `hook_event_name`), or None when nothing at all is owed: a child session,
@@ -198,8 +249,15 @@ def read_envelope():
             options[name[2:]] = value
         if CHILD_DEPTH.fullmatch(options.get("depth", "")):
             return None
-        return {key: options[opt] for key, opt in (("session_id", "session-id"), ("source", "source"))
-                if opt in options}
+        if options.get("role-context", ROLE_CONTEXTS[0]) not in ROLE_CONTEXTS:
+            print(f"status-hook: --role-context names a role outside {ROLE_CONTEXTS}; nothing injected",
+                  file=sys.stderr)
+            return None
+        envelope = {key: options[opt] for key, opt in (("session_id", "session-id"), ("source", "source"))
+                    if opt in options}
+        if "role-context" in options:
+            ROLE_REQUEST.update(role=options["role-context"], depth=options.get("depth"))
+        return envelope
     try:
         route_hook = load_route_hook()
     except Exception:                             # noqa: BLE001 — the reset names it; the parser guards alone
@@ -227,7 +285,7 @@ def main() -> int:
         return 0
     event = data.get("hook_event_name") or data.get("hookEventName") or "SessionStart"
     reset_session_ledger(data)
-    parts = [p for p in (status_summary(), code_anchor()) if p]
+    parts = [p for p in (role_context(), status_summary(), code_anchor()) if p]
     emit("\n".join(parts), event)
     return 0
 

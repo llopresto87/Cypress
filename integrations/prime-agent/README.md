@@ -112,7 +112,18 @@ runs. Like the hook, it adds text and holds nothing
   `session_start`, `session_compact`, `session_tree` and `refine_complete`.
   The core resets the ledger and returns the status register summary and
   the code-anchor line, which the extension injects on the next prompt of
-  that session, once. A child session gets nothing.
+  that session, once. A child session gets nothing. It passes
+  `--role-context=orchestrator`, so for a session that reported depth 0 the
+  same text leads with the orchestrator's effective prompt (its charter,
+  `always_loads` nodes and the plant's role adaptation, composed by
+  `docs/graph/agent_compose.py`) after every reset. A session with no
+  reported depth gets a line saying the role context was not delivered; a
+  composition that fails is named with its repair, and the status lines
+  still follow. Claude Code and Copilot run the same core without the option,
+  and their output is unchanged (SPEC-0003
+  PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET, [ADR-0039](../../docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)). The
+  gate reads this extension as text; the role-context path has had no live
+  Prime session yet.
 - Both are **fail-open**: a missing core, a timeout or any error injects
   nothing, so the prompt always goes through. The core waits up to 15 s for
   the router.
@@ -143,7 +154,9 @@ and lives under `.prime/agent/`). It does not replace or contradict the shared
 kernel; it maps the kernel's discipline onto Prime Agent's primitives:
 
 - **Delegation** → compose the brief with `docs/graph/brief.py --role <role>
-  --charter …` and spawn `await rlm.spawn(brief, name=<spawn-id>, model=..., thinking=...)`, so
+  --charter …` (since 10.0.0 the charter section carries the role's effective
+  prompt: the charter body, its `always_loads` nodes and the plant's role
+  adaptation, where 9.4.0 carried the charter body alone) and spawn `await rlm.spawn(brief, name=<spawn-id>, model=..., thinking=...)`, so
   each reply pairs with its spawn in the spawn log; fan out
   several single-scoped children in parallel, one facet each; collect
   handbacks via `agent_message`; supervise with `agent_observe`.

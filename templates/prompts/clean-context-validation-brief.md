@@ -114,6 +114,24 @@ answer is to reject the premise with a citation. -->
 - One sentence: could a newcomer reproduce your answers from the base
   alone?
 
+## Then the ROLES (when the growth assessed existing roles)
+
+{{The roles the growth assessed, from the ledgers' §9, and each authored
+role adaptation with the role its evidence intends.}}
+
+- For each authored adaptation, run
+  `python3 docs/graph/agent_compose.py --role <role> --inspect` (it writes
+  nothing) and confirm the role it resolves to is the role the evidence
+  intends, and that its body carries the requirement, the evidence and a
+  distinguishing scenario.
+- Judge both directions: a behavior the evidence demands that no node gives
+  the role (missing), and a behavior an adaptation adds that the evidence
+  does not demand, or that belongs to a knowledge node, `crosscut.operator`
+  or a project skill (unjustified).
+- Report each role assessed with its result: adapted, no change with the
+  evidence, deferred with the evidence it needs, or a gap. Any count is
+  valid, zero adaptations included.
+
 Be blunt. A negative finding is worth more than praise — every wrong
 answer or missed rejection is a defect in the base for the caller to
 fix.

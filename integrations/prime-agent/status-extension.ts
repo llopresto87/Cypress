@@ -9,8 +9,9 @@
 // and injects it on the next prompt of that session, once. A session with no
 // event seen (a missed `session_start`) runs the core as `startup` first. A
 // child session (`rlmDepth` above 0) gets nothing, because the core emits
-// nothing for it (SPEC-0003, ADR-0024). This file composes no text and writes
-// no file.
+// nothing for it (SPEC-0003, ADR-0024). The same run carries the orchestrator's
+// effective role prompt for a parent (depth 0) session, so it follows every
+// reset the status text does. This file composes no text and writes no file.
 //
 // Installed to `.prime/agent/extensions/status-extension.ts` by
 // `install.sh prime-agent`, beside the core at `.prime/agent/hooks/`, and
@@ -24,6 +25,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // The interpreter the core runs on. install.sh writes here the Python it found
 // at the seed's floor (SPEC-0001 HOOKS_RUN_ON_THE_FLOOR_INTERPRETER).
 const PYTHON = "python3";
+
+// Prime's opt-in to its role prompt: the core leads its context with the
+// orchestrator's effective prompt (charter, always_loads nodes and the plant's
+// role adaptation, composed by docs/graph/agent_compose.py) for a session whose
+// depth the host reports as 0. A session with no reported depth is named by the
+// core and not treated as the orchestrator; a child gets nothing. A Claude Code
+// or Copilot run of the same core passes no such option and is unchanged.
+const ROLE_CONTEXT = "--role-context=orchestrator";
 
 type Session = {
   cwd: string;
@@ -51,7 +60,8 @@ function sessionId(ctx: Session): string | undefined {
 }
 
 // `--session-id=` and `--depth=` for this session, each left out when the host
-// does not give it: no session id resets nothing, no depth is a parent.
+// does not give it: no session id resets nothing, and no depth keeps the status
+// lines (a parent's) while the core withholds the role prompt it cannot attribute.
 function sessionOptions(ctx: Session): string[] {
   const options: string[] = [];
   const id = sessionId(ctx);
@@ -60,7 +70,7 @@ function sessionOptions(ctx: Session): string[] {
     const depth = ctx.sessionManager.getHeader()?.rlmDepth;
     if (Number.isInteger(depth)) options.push(`--depth=${depth}`);
   } catch {
-    // no depth: the core treats the session as a parent
+    // no depth: the core keeps the status lines and withholds the role prompt
   }
   return options;
 }
@@ -80,7 +90,7 @@ async function runCore(pi: ExtensionAPI, ctx: Session, source: string): Promise<
   try {
     const script = corePath(ctx);
     if (!script) return undefined;
-    const r = await pi.exec(PYTHON, ["-S", script, source, ...sessionOptions(ctx)],
+    const r = await pi.exec(PYTHON, ["-S", script, source, ...sessionOptions(ctx), ROLE_CONTEXT],
       { timeout: 25_000, cwd: ctx.cwd });
     return additionalContext(r.stdout);
   } catch {
