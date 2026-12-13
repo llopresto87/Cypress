@@ -533,7 +533,8 @@ Every contract also requires exit code 0. Tests run with umask 022.
 
 ### Contract: BRIEF_TEMPLATES_BYTE_IDENTICAL
 - **Given:** `templates/prompts/graph-session-bootstrap.md` and
-  `templates/prompts/handback-payload.md`, and the baseline revision: the
+  `templates/prompts/handback-payload.md`, and the 11.0.0
+  baseline in §12. Its predecessor was the
   8.3.0 commit that rewrites both canonical blocks and the `HANDBACK` block
   compactly (the owner decided on 2026-11-03 that the brief blocks are
   rewritten compactly and that a worker echoes nothing its caller already
@@ -544,8 +545,8 @@ Every contract also requires exit code 0. Tests run with umask 022.
   it was the 7.32.0 commit that put owner rule R5's two sentences into step 4
   of the canonical `GRAPH DISCIPLINE` block, and before that the 7.27.0
   release commit (§12)
-- **When:** `git diff --quiet <baseline> -- templates/prompts/graph-session-bootstrap.md templates/prompts/handback-payload.md`
-  runs at verify
+- **When:** the verifier compares both files against the §12 baseline
+  (SHA-256 before release, `git diff --quiet` against the release thereafter)
 - **Then:** it exits 0, and `tests/seed-lint.py`'s canonical-block identity
   check passes across the five embedding templates for both fenced blocks of
   `graph-session-bootstrap.md`, `GRAPH DISCIPLINE` and `COMPANION`
@@ -2772,3 +2773,12 @@ Every row is resolved, a residual, or an Unknown. None blocks the move to
   is green on Node 26 with type stripping and unverified under Bun. No live
   Prime session was run, so the identity guarantees stay those of the
   2026-10-01 depth probe.
+- 2026-12-13. Version 11.0.0 shortens the bootstrap and
+  precomputed route. X517 changes only by canonical block substitution.
+  Existing sign-offs predate this edit. These SHA-256 values identify the
+  files at the release baseline.
+
+```text
+4899af350747924469183a17dcd617dfe3147aa7b799614dfbc387042e561a80  templates/prompts/graph-session-bootstrap.md
+acae09968cf2bef3e58e06b302c8f7a7d3f3a1d6466978a8ac91edd3358eff00  templates/prompts/handback-payload.md
+```

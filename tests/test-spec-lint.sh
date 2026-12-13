@@ -325,6 +325,57 @@ has -F "SPEC-9999-slice.md:$b-$((b + 1))	BETA_BREAKS failure block"
 [[ "$(grep -c -F '§10 row' <<<"$out")" -eq 3 ]] || fail "--lines: want 3 '§10 row' ranges"
 hasnt -F 'Alpha body'
 
+# Multiple contracts need every mapping, but only one copy of a shared
+# section, test or criterion per source file in a single body read.
+cat > "$SL/docs/graph/specs/SPEC-9995-joint.md" <<'MD'
+---
+status: draft
+---
+# Joint
+## 4. Contracts
+### Contract: FIRST
+First uses §6.1.
+### Contract: SECOND
+Second uses §6.1 and §6.2.
+## 6. Shapes
+### 6.1 Shared
+Both need this text.
+### 6.2 Second
+Only the second needs this.
+## 9. Acceptance
+- AC-1 FIRST and SECOND agree.
+## 10. Tests
+| Risk | Test | Covers |
+|---|---|---|
+| common | shared.py | FIRST, SECOND |
+| extra | second.py | SECOND |
+| other | unrelated.py | OTHER |
+MD
+run_rc 0 slice --refs --body FIRST SECOND FIRST
+for text in '### Contract: FIRST' '### Contract: SECOND' 'Both need this text.' 'Only the second needs this.' \
+    '- AC-1 FIRST and SECOND agree.' '| common | shared.py | FIRST, SECOND |' '| extra | second.py | SECOND |' '| Risk | Test | Covers |'; do
+    [[ $(grep -Fxc -- "$text" <<<"$out") == 1 ]] || fail "expected exactly one $text"
+done
+hasnt -F 'unrelated.py'
+run_rc 0 slice --refs --body SECOND
+has -F 'Both need this text.'
+has -F 'Only the second needs this.'
+run_rc 0 slice --lines FIRST SECOND
+has -F 'FIRST §10 row'
+has -F 'SECOND §10 row'
+# Identical positions in distinct source files are independent evidence.
+sed -e 's/FIRST/THIRD/g' -e 's/SECOND/FOURTH/g' -e 's/Both need/Other roles need/' \
+    "$SL/docs/graph/specs/SPEC-9995-joint.md" > "$SL/docs/graph/specs/SPEC-9994-other.md"
+run_rc 0 slice --refs --body FIRST THIRD
+for pair in 'FIRST, SECOND' 'THIRD, FOURTH'; do
+    has -F "| common | shared.py | $pair |"
+done
+has -F 'AC-1 FIRST and SECOND agree.'
+has -F 'AC-1 THIRD and FOURTH agree.'
+has -F 'Both need this text.'
+has -F 'Other roles need this text.'
+rm "$SL/docs/graph/specs/SPEC-9995-joint.md" "$SL/docs/graph/specs/SPEC-9994-other.md"
+
 # Exit codes and stderr (slice_unknown_slug_exits_one_and_prints_the_known_ones,
 # slice_fenced_heading_is_not_a_slug,
 # slice_slug_in_two_specs_notes_both_files, slice_without_slugs_is_a_usage_error).

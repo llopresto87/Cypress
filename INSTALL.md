@@ -119,6 +119,10 @@ other is a symlink to it.
 
 ## What the installer does
 
+Keep this seed checkout available through the final growth checks. After
+placement open a fresh session in the project. Its installed entry prompt
+guides growth, including the final installed workflow check.
+
 For each tool:
 1. Drops the bootstrap kernel (see above). The kernel is small by design,
    and everything else activates progressively through the graph.
@@ -328,22 +332,23 @@ without consent.
 
 ## Upgrading
 
-If you copied (the default), re-run the installer to pull seed updates:
+For an established plant, start with the new seed's
+[`GRAFT_PROMPT.md`](GRAFT_PROMPT.md). A reinstall can replace local edits
+and leaves configured engines in place. A symlink updates only linked files.
+Neither proves the plant can use the new workflow.
+
+Rehearse with `python3 tools/graft-run.py "$PLANT" . --stage "$STAGE"`
+from the seed. Keep the pre-install ledger base. After the owner ratifies
+the proposal, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates)
+for placement with `--keep-diverged`, engine adoption and the remaining gates.
+On the applied plant, as on a new plant at the end of growth, check
 
 ```sh
-./install.sh <tool> --force
+python3 tools/graft-ready.py "$PLANT" .
 ```
 
-A re-run replaces every seed-owned file you edited, keeping a backup. Add
-`--keep-diverged` to leave as yours each one `tools/graft-ledger.py` classes
-KEEP-PLANT or MERGE (you edited it; a graft's apply runs this way).
-
-If you used `--symlink`, edits to the seed propagate automatically:
-`git pull` or otherwise update the seed source, and no re-install is needed.
-
-For a grown plant, the reconciled upgrade is `graft`, through
-[`GRAFT_PROMPT.md`](GRAFT_PROMPT.md): it adopts what the seed advanced,
-keeps the plant's own divergences, and reports what it cannot reconcile.
+A failure leaves the handoff open. Once the gates pass, start a new session
+rooted at the plant. A running session may still have the old instructions.
 
 ## Uninstalling
 

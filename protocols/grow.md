@@ -149,24 +149,20 @@ fallback, from `docs/graph/method/delegation-bounds.md`
   the project runs in, so web retrieval of upstream docs is in scope for
   growth.
 - Plant **knowledge** writes stay under `docs/graph/`. Outside it, growth
-  writes ONLY three seed-organ places, all owned by Phase 1: the gitignored
-  run scratch `.cypress/growth/` (the Phase 1 boundary plan and the evidence
-  ledgers), the tracked coverage record `.cypress/coverage.json`, and the
-  installer's `.cypress/seed.json` stamp. The Phase 1 placement run is an
-  installer run, and it adds one more: the harness projection of each corpus
-  skill page it places (`.claude/skills/<name>/SKILL.md` and its sibling in
-  every other harness the stamp records), which its log names. The agent
-  projections `install.sh <host> --recompose-agents` regenerates from the
-  graph, after a project agent or a role adaptation is authored, are
-  generated harness files of the same kind. Application
-  code, manifests, CI, infrastructure and tests are target-owned and stay as
-  growth found them.
+  records coverage in `.cypress/coverage.json` beside the installer's
+  `.cypress/seed.json` stamp. Keep the run scratch `.cypress/growth/`
+  (boundary plan and evidence ledgers) and the source index's own cache
+  under `.cypress/source-index/` ignored and unstaged. The Phase 1 installer
+  log names the harness projections of each corpus skill it places
+  (`.claude/skills/<name>/SKILL.md` and its sibling in each installed host).
+  Staffing, model selection or role adaptation can also require regenerating
+  harness projections from the graph. Application code, manifests, CI,
+  infrastructure and tests stay as growth found them.
   Anything else growth leaves outside `docs/graph/` is a stray, and
   `grow.gate.write-scope` looks for one by re-reading the working tree
   against the commit that opened the phase that wrote it.
-- Growth runs ONLY knowledge checks: lint, link, route, and generated-view
-  drift. Application builds and application test suites stay with the
-  target.
+- Growth runs only knowledge and installed workflow checks. Application
+  builds and application test suites stay with the target.
 - Record each repository's branch and commit as provenance. The orchestrating
   session, never a worker, commits the plant's own repository, and only there:
   the baseline before its first write, and a checkpoint at the close of every
@@ -389,7 +385,7 @@ from the plant root.
 
 | id | What it asserts | Command | On failure | Class |
 |---|---|---|---|---|
-| `grow.gate.write-scope` | growth wrote only under `docs/graph/`, `.cypress/coverage.json` and the gitignored `.cypress/growth/`, plus the installer's stamp, the harness projection of each corpus skill page the Phase 1 placement run placed, which that run's log names, and the agent projections `--recompose-agents` regenerated from the graph; no application code, manifest, CI, infrastructure or test file changed; the branch is still the one Phase 1 recorded, and every commit since the baseline is a growth checkpoint | per phase, before its checkpoint: `git -C <plant> status --porcelain --ignored -uall` and `git -C <plant> rev-parse --abbrev-ref HEAD HEAD`, diffed against the listing and HEAD recorded at the commit that opened that phase, so the diff is exactly that phase's writes, never the run's accumulated ones. At close, `git -C <plant> log --name-status <baseline>..HEAD` lists every path the checkpoints committed, each of which is in scope. Both flags are load-bearing and `-uall` is the one that makes this a file-level diff. Plain `--porcelain` is silent about every ignored path, the half of the tree a stray write is most likely to land in; `--ignored` on its own then names the shallowest ignored parent and nothing inside it (`!! .cypress/`), which is not an operand a stray file can be found in. With `-uall` the same command prints `!! .cypress/growth/boundaries.md`, and it un-collapses new untracked directories too, which the default reports as a bare `src/` | revert the stray write; knowledge found outside the graph is re-homed into it, never deleted and never left | detective |
+| `grow.gate.write-scope` | growth wrote only under `docs/graph/`, `.cypress/coverage.json` and the gitignored `.cypress/growth/`, plus the source index's own cache under `.cypress/source-index/`, the installer's stamp, the harness projection of each corpus skill page the Phase 1 placement run placed, which that run's log names, and the harness projections regenerated from the graph for staffing, model selection or role adaptation; no application code, manifest, CI, infrastructure or test file changed; the branch is still the one Phase 1 recorded, and every commit since the baseline is a growth checkpoint | per phase, before its checkpoint: `git -C <plant> status --porcelain --ignored -uall` and `git -C <plant> rev-parse --abbrev-ref HEAD HEAD`, diffed against the listing and HEAD recorded at the commit that opened that phase, so the diff is exactly that phase's writes, never the run's accumulated ones. At close, `git -C <plant> log --name-status <baseline>..HEAD` lists every path the checkpoints committed, each of which is in scope. Both flags are load-bearing and `-uall` is the one that makes this a file-level diff. Plain `--porcelain` is silent about every ignored path, the half of the tree a stray write is most likely to land in; `--ignored` on its own then names the shallowest ignored parent and nothing inside it (`!! .cypress/`), which is not an operand a stray file can be found in. With `-uall` the same command prints `!! .cypress/growth/boundaries.md`, and it un-collapses new untracked directories too, which the default reports as a bare `src/` | revert the stray write; knowledge found outside the graph is re-homed into it, never deleted and never left | detective |
 | `grow.gate.graph-integrity` | every node carries its required keys, `owns` is unique, `requires` resolves and stays acyclic, every `artifacts:`/`libraries:` edge resolves, `est_tokens` is honest, and a grown plant declares its `plant:` block | `python3 docs/graph/graph-lint.py` | route to the node's owning author; never weaken the linter to make a defective graph pass | soft |
 | `grow.gate.routing` | a representative task loads a small, relevant closure, and descent is as narrow as the graph claims: a task specific to one library loads the parent expertise node and that library's child and none of its siblings, and the run accounts for every child left out | `python3 docs/graph/graph-lint.py --plan "<representative task>"` prints the closure and the reason each node was left out, then a Phase 6 validator reads the two lists. `--plan` runs no check and exits 0 whatever it printed, so the command supplies the evidence and never the verdict. Judge: a Phase 6 validator, reading the closure the command prints | sharpen the child's own triggers, or lift the family word to the parent; Phase 5 owns the move | judgment |
 | `grow.gate.roster-routable` | every agent this growth authored is reachable and consistent: `routing_triggers` present, delegation matching its actual tool grant. It reads the graph homes, so it holds every host's projection of them, opencode's included | `python3 docs/graph/agent-lint.py --lint` | give the expert its own triggers, or delete it; an unroutable agent is a file, not a specialist | soft |
@@ -414,6 +410,7 @@ from the plant root.
 | `grow.gate.harness-homes` | every agent and skill a harness directory carries has a home in the graph: no `RETIRED` entry (an `origin: seed` node, or a projection of one, the running seed does not ship) and no `ORPHAN` entry (one the plant authored straight into a harness directory, which the router and every other harness cannot see) | `<seed>/install.sh <host> --check --project-dir <plant>` once for each host in the stamp's `tools`, which writes nothing and prints one `RETIRED` or `ORPHAN` line per entry (SPEC-0001 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY), or says every harness entry has a graph home. On opencode the same run compares each composed agent with its composition, reads the must-reach rules in it, and names a missing plugin envelope `.opencode/plugins/cypress.ts` or hook core under `.opencode/hooks/` | name each entry in the delivery and the plant's `changelog.md`. An `ORPHAN` is relocated into `docs/graph/{agents,skills}/` as a node the plant owns, inside growth's write scope, and its harness copy is left for the owner; a `RETIRED` entry is put to the owner as a numbered decision. Growth deletes neither: the deletion is the owner's act | detective |
 | `grow.gate.plant-needs` | each fact a landed capability reads from the plant is supplied, or the owner decided the plant goes without it (`grow.plant-needs`) | `python3 <seed>/tools/growth-audit.py <plant> <seed>` — verdict `UNGROWN plant need <id>`; a declined need is a `note: plant need` line, listed on its summary line | supply the fact; or put it to the owner as a numbered decision and record the answer in the need's row; name each declined one in the delivery and the changelog | soft |
 | `grow.gate.view-drift` | generated tool views still match what generates them | the read-only regenerate-and-diff command the plant's own `docs/graph/tools/` page records for that view | regenerate, or record the drift as a finding. Where the plant generates no view the row reads `none available`, never blank | soft |
+| `grow.gate.readiness` | the plant carries the seed's workflow tools, engines with plant configuration preserved, brief templates and instructions, and passes the installed host checks | `python3 <seed>/tools/graft-ready.py <plant> <seed>` — read-only, exit 0 required after canonize | A missing check or nonzero exit blocks completion even with green coverage. Report the failing component and remedy, preserve plant configuration and rerun after repair. Only the owner can initiate a graft | soft |
 
 ### What the coverage gate reports
 
@@ -472,9 +469,11 @@ proves, and so the reviewer knows where to spend judgment.
   `data/` and every dependency `UNKNOWN` exits 0 and prints coverage complete.
   `grow.gate.disclosure` forces the row to be named; it does not force work, and
   a reviewer who sees a wall of honest unknowns is looking at an ungrown plant.
-- **`grown: true` is set by the same party that decided validation passed**,
-  and `graph-lint.py` reads that marker to decide how strictly to judge the
-  plant from then on.
+- **Readiness checks the installation on disk.** It cannot establish what
+  a running host has already loaded. Registration still needs the preflight
+  in `delegation.harness-registration`.
+- **The run marks its own graph `grown: true`.** The coverage record alone
+  already makes `graph-lint.py` enforce the plant facts.
 - **`grow.gate.spec-wired` has no tool behind it**, which is why it is a
   `judgment` row. The resolved file list proves the globs match something, not
   that they match this project's tests, and nothing re-checks the config when
@@ -1058,12 +1057,10 @@ nobody opened. Where an agent is warranted, check the seed's
 `agent-corpus/<name>.md` first, author from `docs/graph/templates/agent.template.md` and the cited
 evidence, mark it `origin: project`, declare its `plant_knowledge:`
 (collections or the expertise nodes it draws on), cite what motivated it, and
-project it to every path this plant's `.cypress/seed.json` records (on
-Claude Code a charter that names `always_loads:` is composed with those nodes;
-`install.sh claude-code --recompose-agents` rewrites `.claude/agents/` and `.claude/skills/` from the nodes);
-unprojected it is on disk and unspawnable
-(`delegation.harness-registration`), and on most harnesses spawnable only in
-the next session; say so in the delivery.
+project it to every path this plant's `.cypress/seed.json` records. Claude
+Code composes a charter with its `always_loads:` nodes. Phase 6 covers
+recomposition. An unprojected expert is unspawnable. Report when the host
+can register it (`delegation.harness-registration`).
 
 **Adapt an existing role only where the evidence demands it.** The ledgers'
 §9 existing-role signals arrive classed; each class goes to its owner, and
@@ -1073,9 +1070,7 @@ adaptations"; the author brief maps the body). A technology's presence is
 knowledge, never an adaptation, and no role owes one: "assessed, no change"
 with its evidence, and "deferred" with the evidence it needs, are recorded
 results. The `changelog.md` entry names each role assessed and its result.
-After Phase 6 confirms each binding, recompose the projections
-(`install.sh <host> --recompose-agents`); the delivery says a running
-session keeps the prompt it loaded.
+Phase 6 confirms each binding before recomposition.
 
 **Place the corpus knowledge this project needs, where it needs it.** The
 reusable-tool and suggested-skill corpora reach a new plant at growth time and
@@ -1212,12 +1207,18 @@ is checked for.
 
 ## Phase 6 — Independent validation
 
-Dispatch separate authoring-class reviewers and clean-context validators. Their work is
-the gate table: every row, in order, reported with its command and its result,
+Before running the gates, set only `TEST_GLOBS` in `docs/graph/spec-lint.py`
+to the test layout the owner confirmed (`grow.plant-facts`). Preserve the
+other configuration. Never substitute a scout's guess for the owner's
+answer. Leave an unanswered layout open. The coverage and
+`grow.gate.spec-wired` checks must read the resulting configuration.
+
+Dispatch separate authoring-class reviewers and clean-context validators.
+They report every gate table row in order with its command and result,
 including the `judgment` rows, where the result is the named judge's finding
 and the evidence they read. A row reported without a command and a result is a
-row that did not run. They run knowledge checks only, within the Boundaries
-above.
+row that did not run. Stay within `grow.write-boundaries`. Reserve the final
+row, `grow.gate.readiness`, for after close-out.
 
 Two things the table cannot do for them. **Spot-audit a sample of the cited
 paths by hand**, because a linter proves a file exists and says something, never
@@ -1234,6 +1235,13 @@ lives in the validation and delivery records: `growth-audit.py` checks
 adaptations for structure and resolution only, says so in one line, and opens
 no coverage row for them (`docs/graph/templates/prompts/growth-coverage-record.md`).
 
+After validating bindings and before checking staffing or harnesses, refresh
+any projections affected by new agents, model choices or role changes.
+Run `<seed>/install.sh <hosts> --recompose-agents --project-dir <plant>`
+once for the installed subset of `claude-code` and `opencode`, skipping it
+if neither is installed. Prime Agent reads role adaptations from the graph
+and takes no recomposition flag.
+
 Route findings to bounded authoring-class authors and repeat independent
 validation, **bounded by the recover discipline**
 (`docs/graph/protocols/recover.md`): the authoring pass and two author-fix →
@@ -1242,23 +1250,8 @@ record a finding that survives them as an honest unknown or a defect in the
 delivery, and hand the decision to the user. The linter stays as written
 (`grow.gate.graph-integrity`).
 
-When validation passes, set `grown: true` in the frontmatter of
-`docs/graph/index.md`: the marker `graph-lint.py` reads to hold this plant
-to the grown standard (a missing `plant:` block fails, not warns, from here
-on). Set it only then; a plant stamped grown while half-grown lies to every
-later lint. In the same edit, remove the pre-growth block: the lines from
-`<!-- pre-growth: grow removes this block -->` through `<!-- /pre-growth -->`.
-A grown plant has no reader for it.
-
-Configure the spec-coverage gate while the stack evidence is fresh: set
-`TEST_GLOBS` in `docs/graph/spec-lint.py` to the project's real test layout,
-as the owner confirmed it in the plant-facts ask (`grow.plant-facts`), never
-as a scout or the seed's default guessed it. `grow.gate.spec-wired` is where a
-validator reads that edit.
-
-## Delivery and maturity
-
-Before reporting, close the growth session itself through
+Once the preceding rows pass or their named judges accept them, close the
+growth session through
 `docs/graph/protocols/canonize.md` (§3.7): its single librarian close-out
 spawn records what the growth learned (sharp edges met, contradictions
 resolved, tools discovered), so the plant's first working session inherits
@@ -1266,6 +1259,25 @@ it. Growth that ends without canonize leaks its own lessons. The growth session
 keeps its own session record in `docs/graph/plans/sessions/` from Phase 1,
 listing any memories the host already holds for this project so that close-out
 can file them (`stewardship-posture.session-record`).
+
+Revalidate anything changed by close-out, then run `grow.gate.readiness`
+against the plant. Record its command, exit status and findings separately
+from coverage. A failed or skipped readiness check leaves first growth
+incomplete. Keep the pre-growth notice and report the blocker. An owner
+waiver of a plant need cannot waive readiness.
+
+Only after that final pass set `grown: true` in `docs/graph/index.md` and
+remove the lines from `<!-- pre-growth: grow removes this block -->` through
+`<!-- /pre-growth -->` in the same edit. Run `graph-lint.py` again.
+Either the marker or the coverage record makes a missing `plant:` block
+an error. If the check fails,
+restore the notice and the original marker before reporting the blocker.
+
+## Delivery and maturity
+
+Advise the owner to restart in a fresh session rooted at the plant before
+the next task. A running session keeps the prompt it loaded. This advice
+also applies when the host can already spawn new specialists.
 
 The orchestration chat reports target boundary/revisions, worker assignments,
 evidence inspected, artifacts created/refreshed, the Phase 5 librarian

@@ -175,6 +175,10 @@ when a plant need is not configured.
 Exit 0 when every required row is answered and every planned artifact is
 present and substantive; 1 on any failing verdict; 2 on a malformed command
 line or an unreadable record. Dependency-free.
+
+Exit 0 establishes coverage only. Before handing off a grown plant, follow
+grow.gate.readiness in docs/graph/protocols/grow.md for the separate check
+of the installed workflow.
 """
 import json
 import re

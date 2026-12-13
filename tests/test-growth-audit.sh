@@ -153,6 +153,29 @@ ga "$p"; rc_is 1 "a record planned against an older seed still passed"
 has "STALE" "a stale record was not reported STALE"
 }
 
+# GROWTH_HANDOFF_REQUIRES_READINESS: a project can answer every coverage
+# row with its cycle driver missing. Follow the installed protocol's gate table
+# to the independent check the orchestrator must run last.
+scn_handoff() {
+  local p="$TMP/handoff" protocol last
+  fixture renamed "$p"
+  mv "$p/docs/graph/cycle.py" "$TMP/cycle.py"
+  ga "$p"; rc_is 0 "workflow readiness leaked into the coverage verdict"
+  has "coverage complete" "the independent coverage summary changed"
+  protocol="$p/docs/graph/protocols/grow.md"
+  last="$(awk -F'|' '/^\| `grow[.]gate[.]/ { row=$2 $4 } END { print row }' "$protocol")"
+  [[ "$last" == *'`grow.gate.readiness`'*'`python3 <seed>/tools/graft-ready.py <plant> <seed>`'* ]] \
+    || fail "the installed growth protocol lacks the final readiness command"
+  grep -Fq 'grow.gate.readiness' "$p/EXPERT_SEED_INSTALL_PROMPT.md" \
+    || fail "the installed entry prompt bypasses the readiness gate"
+  out="$(python3 "$ROOT/tools/graft-ready.py" "$p" "$ROOT" 2>&1)" && rc=0 || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing cycle driver passed final readiness"
+  has 'cycle[.]py' "readiness did not name the missing cycle driver"
+  mv "$TMP/cycle.py" "$p/docs/graph/cycle.py"
+  python3 "$ROOT/tools/graft-ready.py" "$p" "$ROOT" >/dev/null \
+    || fail "restoring the cycle driver did not clear readiness"
+}
+
 # --- 10-13: every bypass the first cut allowed, on one ungrown plant ---
 scn_s9() {
 local p="$TMP/s9"
@@ -1604,7 +1627,7 @@ fi
 
 # --- main: one scenario per line, run under the gate pool ---
 SCN="$TMP/scenarios"
-for s in scn_shared scn_s9 scn_absent scn_staff scn_nostaff scn_dflt scn_rows \
+for s in scn_shared scn_handoff scn_s9 scn_absent scn_staff scn_nostaff scn_dflt scn_rows \
          scn_copy scn_x28 scn_x31 scn_x32 scn_x33 scn_x34 scn_x35 scn_x38 \
          scn_x39 scn_x40 scn_x41 scn_x42 scn_x43 scn_x44 scn_x45 scn_rawbase \
          scn_x58 scn_x61 scn_x62x63 scn_x64 scn_x65 scn_x68 scn_x382 scn_walk \

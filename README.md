@@ -148,7 +148,7 @@ This is T3, because it adds behavior and touches a contract.
 2. If the request is vague, `brainstorm` narrows it to a problem statement and a first slice.
 3. `specify` produces `docs/graph/specs/SPEC-NNNN-<slug>.md`. The `product` specialist writes the behavior and acceptance, the `architect` writes the contracts as Given/When/Then, and each contract names how it will be checked: a test, a run, a review or an existing check.
 4. `grill`, the planning protocol, extends `docs/graph/plans/grill.md` with increments mapped to those contracts. A new dependency, such as a CSV library, first goes through `ingest-library`, which writes a page in `docs/graph/libraries/`.
-5. `test-first` runs per increment. The `tester` writes a failing test only where the specification's evidence row justifies a new one, because the default is no new test. The `implementer` makes it pass and the `reviewer` reads the result. The `security` specialist joins on trust paths.
+5. `test-first` runs per increment. The `tester` writes a failing test only where the specification's evidence row justifies a new one, because the default is no new test. The `implementer` makes it pass and the `reviewer` reads the result. The `security` specialist joins on trust paths. The session collects the findings on the tested revision before asking for a fix. Changed files need fresh verdicts. See [the review handoff](DOCUMENTATION.md#the-cycle-driver-reads-the-cycles-state).
 6. `verify` records each gate as executed, discovered or absent in `docs/graph/runbooks/verification.md`.
 7. `canonize`, the close-out, files what was learned into the graph, and `deliver` writes one `docs/graph/changelog.md` entry that ends with a single next step.
 

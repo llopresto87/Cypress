@@ -2246,6 +2246,19 @@ the work tree (`.git/info/exclude`, the user's `core.excludesFile`): an edit
 there changes the inventory without a rebuild until the next key change or a
 `build` (ADR-0029, accepted gap).
 
+### Private change maps for a single brief
+
+The cycle driver sends `source-index.py --brief-maps` a nonempty JSON
+array on stdin. Each item is one increment's nonempty array of file paths.
+A bad shape or invalid JSON exits 2. A valid request exits 0 and returns
+one object per row in input order. Each object has the ordinary `impact`
+answer's `dependents` and `incomplete` at depth one, and the ordinary
+`affected-tests` answer's `tests` and `incomplete` at the default depth,
+under the two query names. Both queries share the current inventory for
+this invocation only. This projection supplies orientation. It grants no
+permission to omit tests or reuse verification. The ordinary query schema
+and the on-disk cache contract stay unchanged.
+
 ### Query answer
 
 ```yaml
@@ -3803,3 +3816,5 @@ flagged assumption in grill.md §12. Sign-off keeps the status `draft`;
   the `found` values `same-package` and `view-name`, `RUNNABLE`, and the
   `UNDEFINED_LINE` text, which names the Java and SQL definitions it now reads.
   §2 and §10 follow.
+- 2026-12-13. Added the private batch map projection to §6. The parity and
+  fallback checks in `tests/test-brief.sh` compare it with both queries.

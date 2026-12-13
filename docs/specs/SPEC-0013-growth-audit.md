@@ -13,7 +13,7 @@ status_evidence: tests/test-growth-audit.sh (the scn_* scenarios named in each c
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-11-30
-- **Last reviewed:** 2026-11-30
+- **Last reviewed:** 2026-12-13
 - **Related grill section:** none; back-written over shipped behaviour
 - **Related ADRs:** adr-0003-enforcement-layering-honesty (the gate is a
   detective check the grow and graft protocols run); adr-0022-the-plant-model-map
@@ -50,13 +50,15 @@ SILENT, STALE), reports an UNKNOWN row without failing, and exits 1 on any
 failing verdict. Its last line is a number it reports about the plant: `coverage
 complete`, followed by ` (N named blocker(s) carried)` when N UNKNOWN rows are
 carried. This spec holds what the existing scenarios of
-`tests/test-growth-audit.sh` assert about that gate and that record. Each
-scenario but one reproduces a false "grown", or an unpassable gate, that
-shipped; `scn_x70` is a characterization.
+`tests/test-growth-audit.sh` assert about that gate and that record. A
+successful audit establishes coverage. Grow checks the installed workflow
+separately before handing the plant to its owner.
 
 ## 2. Scope
 
 - **In scope:**
+  - the separation between coverage and the final readiness check in grow,
+    whose implementation belongs to `tools/graft-ready.py`;
   - the lint (the default mode) and `--agents`: every verdict above, the exit
     code, and the summary line with its carried-blocker count;
   - `--plan`: the rows it derives from the seed and from the plant's graph, the
@@ -676,6 +678,17 @@ it is the case comment inside that function.
   home followed by `## Plant adaptation of ...` is a verbatim copy, not a drift
 - **Check:** test — tests/test-growth-audit.sh::scn_role_adaptation
 
+### Handoff
+
+### Contract: GROWTH_HANDOFF_REQUIRES_READINESS
+- **Given:** an installed plant with all coverage rows answered
+- **When:** its `docs/graph/cycle.py` goes missing
+- **Then:** the audit still exits 0 with `coverage complete`. The installed
+  entry prompt points to `grow.gate.readiness`, the last gate in grow.
+  Its separate read-only command fails and names the missing driver.
+- **And:** restoring the driver clears readiness on that plant.
+- **Check:** test — tests/test-growth-audit.sh::scn_handoff
+
 ## 5. Non-functional requirements
 
 - **Compatibility:** stdlib Python 3. The tool runs from the seed against a
@@ -772,6 +785,7 @@ exit 1
 - [x] AC-9: an UNKNOWN row passes only when the changelog names it, and the
   summary counts what it carries; maps to GROWTH_UNDISCLOSED_UNKNOWN_IS_SILENT, GROWTH_DISCLOSED_UNKNOWN_IS_CARRIED_AND_COUNTED
 - [ ] AC-10: a role adaptation is checked for structure and resolution only, opens no row, and the audit says suitability is a review question; maps to GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY
+- [x] AC-11: the installed growth flow requires a separate readiness pass even when coverage is complete. This maps to GROWTH_HANDOFF_REQUIRES_READINESS
 
 ## 10. Test design
 
@@ -784,6 +798,7 @@ contract's name; it passed in the round's full gate runs of 2026-12-13.
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
 | the audit opens a row for an adaptation, or reads a structural pass as a verdict that the delta suits its role | tests/test-growth-audit.sh::scn_role_adaptation | GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY | design | green |
+| An owner receives a plant without a working cycle driver. A coverage-only fixture misses this, so the installed handoff is checked with the driver removed and restored | tests/test-growth-audit.sh::scn_handoff | GROWTH_HANDOFF_REQUIRES_READINESS | design | green |
 
 Setup sharing: the suite builds four bases once per run (`installed`,
 `planned`, `absent`, `renamed`) and copies one per scenario; each scenario runs
@@ -824,3 +839,6 @@ bases.
 - 2026-12-13 — The §10 risk row of
   GROWTH_AUDIT_CLAIMS_STRUCTURE_NOT_SUITABILITY turns `green`:
   `scn_role_adaptation` passed in the round's full gate run of 2026-12-13.
+- 2026-12-13 — Added GROWTH_HANDOFF_REQUIRES_READINESS and AC-11. The
+  installed protocol requires readiness after canonize and advises a new
+  plant session. The audit keeps its existing verdicts and record format.

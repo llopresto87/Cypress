@@ -135,6 +135,9 @@ jobs:
       BUN_SHA256: "951ee2aee855f08595aeec6225226a298d3fea83a3dcd6465c09cbccdf7e848f"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # X177 reads the pre-JSON engine from the v7.36.0 tag.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

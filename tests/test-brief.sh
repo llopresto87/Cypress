@@ -386,6 +386,27 @@ rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 r = [x for x in rows if x["spawn_id"] == "o.9.tester.70"][0]
 assert len(r["route_fp"]) == 16 and "protocol.test-first" in r["route_load"]
 PY
+# A nested plan writes beside itself. Follow the emitted route-check, not
+# a guessed default log. A graph change must still invalidate the route.
+"$PY" - "$T" <<'PY' || x953=1
+import json, pathlib, re, shlex, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+plan = "docs/graph/plans/team one's/grill.md"
+task = "write a python test for retry backoff in retry/backoff.py"
+def invoke(*args):
+    return subprocess.run([sys.executable, *args], cwd=root, capture_output=True, text=True)
+p = invoke("docs/graph/brief.py", "--role", "tester", "--spawn-id", "nested", "--task", task,
+           "--route", "r", "--effort", "low (x)", "--part", "part.txt", "--plan", plan)
+assert p.returncode == 0, p.stderr
+line = next(line for line in p.stdout.splitlines() if "brief.py --route-check" in line)
+args = shlex.split(line.split("`")[1].replace("<exact task line>", task))
+assert args[:2] == ["python3", "docs/graph/brief.py"]
+assert "--plan" in args and args[args.index("--plan")+1] == plan, line
+assert invoke(*args[1:]).stdout.strip() == "route ok"
+with (root/"docs/graph/protocols/test-first.md").open("a") as f:
+    f.write("\nChange after composition.\n")
+assert invoke(*args[1:]).stdout.startswith("route stale: the graph changed")
+PY
 [[ $x953 == 0 ]] && ok "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE: the brief carries one fingerprinted route; a changed task line, role or graph is named and sends the worker back to its own route" \
   || bad "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE" "$fp"
 # X950 TOKEN_LEDGER_READS_A_REAL_SUBAGENT_TRANSCRIPT: the reader's sums over a
@@ -493,6 +514,31 @@ grep -qF -- "- increment 7 is reviewed for the guide's wording: confirm it, or n
   || { bad "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES" "review: $(tail -4 <<<"$got")"; x545=1; }
 ! grep -q 'Evidence this hand-back owes' <<<"$(ev tester 1)" || { bad "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES" "a RED increment got the section"; x545=1; }
 [[ $x545 == 0 ]] && ok "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES: a Run: or Review: increment's brief names the evidence its hand-back owes; a RED increment's does not"
+# A shared contract gets one read per worker. The row-specific obligations
+# and independent review remain visible, including non-spec work in a batch.
+"$PY" - "$d/grill.md" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("SPEC-0001/BETA", "SPEC-0001/ALPHA, SPEC-0001/BETA"))
+PY
+for role in implementer tester reviewer security; do
+    case "$role" in tester) nums=1,2;; *) nums=3,4;; esac
+    got="$(ev "$role" "$nums")"
+    [[ $(grep -c 'spec-lint.py --slice --refs --body ' <<<"$got") == 1 ]] \
+        && grep -q 'spec-lint.py --slice --refs --body ALPHA BETA$' <<<"$got" \
+        && ! grep -q 'spec-lint.py --slice .*GAMMA' <<<"$got" \
+        || bad "batch contracts $role" "$(grep 'contracts:' <<<"$got")"
+    case "$role" in
+      reviewer|security) ! grep -q '^authored part:' <<<"$got" || bad "review independence" "$role" ;;
+      *) [[ $(grep -c '^build sheet: increment' <<<"$got") == 2 && $(grep -c '^gate:' <<<"$got") == 2 ]] \
+        || bad "batch retains both gates" "$role" ;;
+    esac
+done
+got="$(ev reviewer 3,7)"
+grep -q 'contracts: .*--body ALPHA$' <<<"$got" && grep -q 'increment 7.*none' <<<"$got" \
+    && grep -q "is reviewed for the guide's wording" <<<"$got" || bad "mixed batch" "$(tail -12 <<<"$got")"
+
 # X517 BRIEF_DERIVES_THE_MODEL_CLASS: the class table beside the effort table
 # reproduces each role's `model:`, so every role and kind composes the brief it
 # composed before the table existed (hashes captured from the prior tip); a row
@@ -831,4 +877,78 @@ pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/gri
 grep -q -- '^- u 4: .*input unavailable, cache write unavailable.*1 of 1 spawn(s) with no ledger row' <<<"$pi" || x959=1
 [[ $x959 == 0 ]] && ok "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS: a governed brief without increments is refused unless its kind spans a cycle or a reason is given; --per-increment sums spawns and tokens by increment" \
   || bad "X959 GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS" "$err / $pi"
+# The brief gets both views of each row from one index snapshot. Compare
+# against ordinary CLI queries, including an unresolved input and a change.
+"$PY" - "$T2" <<'PY' || { bad "batch map parity" "source-index.py"; }
+import json, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+def git(*args):
+    subprocess.run(["git", *args], cwd=root, check=True)
+git("init", "-q")
+(root/"src").mkdir(exist_ok=True)
+(root/"src/a.py").write_text("value = 1\n")
+(root/"src/b.py").write_text("from a import value\n")
+(root/"src/test_flow.py").write_text("from b import value\n")
+git("add", "src/a.py", "src/b.py", "src/test_flow.py")
+def answer(*args, groups=None):
+    p = subprocess.run([sys.executable, "docs/graph/source-index.py", *args], cwd=root,
+                       input=json.dumps(groups), text=True, capture_output=True)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout)
+groups = [["src/a.py"], ["src/b.py"], ["missing.py"], ["src/a.py", "src/b.py"]]
+def maps():
+    actual = answer("--brief-maps", groups=groups)
+    assert len(actual) == len(groups)
+    for paths, result in zip(groups, actual):
+        for query, options, key in [("impact", ["--depth", "1"], "dependents"), ("affected-tests", [], "tests")]:
+            reference = answer(query, *options, "--json", *paths)
+            assert result[query] == {k:reference[k] for k in (key, "incomplete")}, (result, reference)
+    return actual
+prior = maps()
+assert any(t["path"] == "src/test_flow.py" for t in prior[0]["affected-tests"]["tests"])
+assert prior[2]["impact"]["incomplete"]
+(root/"src/b.py").write_text("value = 2\n")
+assert prior != maps()
+# Check the consumer, too. Count launches at the process boundary, then
+# substitute an older reader and a truncated response. Keep each row's map.
+import importlib.util
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location("cycle", root/"docs/graph/cycle.py")
+cycle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cycle)
+plan = root/"docs/graph/plans/team one/order.md"
+plan.parent.mkdir(parents=True, exist_ok=True)
+plan.write_text("## 9. Implementation Plan\n" + "".join(f"""
+### Increment {n} — GREEN owner
+- Files touched: `{path}`
+- Spec contracts: none
+- Tests to write (RED): none — covered
+- Effort: medium
+- Phase: GREEN
+- Depends on: none
+- Rollback path: revert
+""" for n, path in enumerate(["src/a.py", "src/b.py"], 1)))
+c = cycle.Cycle(plan, "u")
+run = subprocess.run
+def collect(mode):
+    calls = []
+    def trace(cmd, *args, **kw):
+        if len(cmd) >= 3 and str(cmd[1]).endswith("source-index.py"):
+            calls.append(cmd[2])
+            if cmd[2] == "--brief-maps":
+                if mode == "old":
+                    raise subprocess.CalledProcessError(2, cmd)
+                if mode == "partial":
+                    return subprocess.CompletedProcess(cmd, 0, "[]")
+        return run(cmd, *args, **kw)
+    with patch.object(subprocess, "run", trace):
+        maps = c.brief_maps([1, 2])
+        rows = [c.projection(n, batch=True, maps=maps) for n in (1, 2)]
+    assert calls == ["--brief-maps"] + (["impact", "affected-tests"] * 2 if mode else []), calls
+    assert all(any(line.startswith("gate:") and "--plan 'docs/graph/plans/team one/order.md'" in line
+                   for line in row) for row in rows)
+    return rows
+assert collect("") == collect("old") == collect("partial")
+assert any("--plan 'docs/graph/plans/team one/order.md'" in l for l in c.next_actions() if "compose:" in l)
+PY
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

@@ -147,9 +147,7 @@ with its own floor.
 sheet for every consequential row and every RED/GREEN pair whose test an
 independent tester writes (`cycle.py` reads that from the one test-owner
 determination, `tiers.execution-paths`); a routine or contained row owes none,
-and a merged or no-test pair owes none for having a RED row and a GREEN row. The sheet makes the increment's
-design concrete before its test or code, so the tester and the implementer build
-from one reading instead of meeting at review. It stores only what is authored:
+and a merged or no-test pair owes none for having a RED row and a GREEN row. The sheet stores only authored material,
 the interfaces the spec or §6 fixes; each shared value with its owner and its
 class (fixed by the contract, so the test pins it from the spec's §8 cases;
 free, so the test asserts the behavior it drives; external, citing its
@@ -166,8 +164,10 @@ value, or a decision that resolves to no §6 row or filed ADR holds the
 increment and refuses `record-design`. The authored part joins the design
 fingerprint, and a design-v1 digest, which never hashed a sheet, no longer
 authorizes a row that owes or holds one. The tool checks form and resolution;
-the architect judges that the design is right. Questions found during implementation still go to the
-question file (`delegation.question-file`).
+the architect judges that the design is right. On the first dispatch of one
+ready GREEN that owes a sheet, the lead can point the implementer to a settled
+boundary before editing (`brief.py --first-case N`, the Nth Acceptance bullet).
+Open questions go to `delegation.question-file`.
 
 ## Neighbours
 

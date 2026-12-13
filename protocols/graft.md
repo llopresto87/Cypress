@@ -423,7 +423,7 @@ and files nothing, and the notice prints nothing.
   flag re-applies the record. `--expertise propose` writes nothing and is safe
   on any plant at any time. Phase 4 owns both uses.
 
-The stamp the run writes is the last additive step of a successful upgrade:
+The stamp records placement. Configured engines and workflow checks still follow.
 `write_seed_stamp` runs after every adapter, after the re-created notice and
 after the orphaned-backup sweep. So a stamp at the new version is evidence the
 run reached the end, and `graft.gate.stamp` reads it that way. How to read the
@@ -451,7 +451,8 @@ itself and that any query rebuilds, so nothing it replaces needs a backup and
 it is no writer of the plant (ADR-0029); a graft rebuilds the cache through
 its key and never carries one over. The report is advice: a build that fails
 or times out prints one line and leaves the install's exit code as it was, so
-no gate row reads it. A graft runs nothing extra for it. It reads the report
+no gate row grades its findings. Phase 7 refreshes the index with the final
+engine configuration. Read the installer report
 where the install printed it: in a `graft-run.py` rehearsal, on the stage in
 `graft-run-logs/install.log`, and again after growth-audit's verdicts in
 `coverage.txt`. Phase 6 corrects the `repo:` values it names, and Phase 7
@@ -1334,6 +1335,49 @@ the apply install's report and, for each line, what was done: a `repo:`
 value corrected in Phase 6, or a fix or hint put to the owner as a next step
 (`TEST_GLOBS`, the plant config, a repository no `repo:` names).
 
+#### Put the upgraded workflow into service
+
+Use the **new seed's** tools and protocol throughout. Before placement, save
+the ledger's base revision, adapter list and decisions on every local edit.
+Use a trusted, quiet plant and a pinned seed with its tags. Rehearse on a copy
+first. Compare the proposed diff, especially any changes to test discovery.
+The rehearsal may show a speculative engine merge even when automatic
+adoption blocks. Get the steward's ratification before applying anything.
+
+Immediately after the ratified `--keep-diverged` install, from the seed run
+
+```sh
+python3 tools/graft-ready.py "$PLANT" . --adopt-engines-from "$BASE"
+```
+
+`BASE` is the recorded pre-install ledger revision. Keep the output with
+the install log. This checks the workflow files and prepares all three
+engines in scratch. Only a recognized base or current body with supported
+literal project settings can advance automatically. The tool checks the
+merged settings, backs up each replacement, refreshes the derived source
+index and runs the recorded host checks. Review the build advice as above.
+A failure can leave completed writes. Keep every backup date, inspect the
+checkpoint and rerun from the same base after repair. If the base is unknown,
+a link needs conversion or local code differs, stop for Phase 3. Preserve
+the delta, agree its home with the steward and rehearse again. Never replace
+a configured reader with a template to get a pass.
+
+After all remedies run the read-only workflow check on the **applied plant**
+again. Record it separately from the rehearsal. Its exact comparisons cover
+the implementation brief, cycle, source inventory and helpers, workflow
+instructions and brief templates. A kept edit to those files needs a reviewed
+resolution before claiming full adoption. Keep project facts in the graph
+and local role behavior in its validated adaptation.
+
+In Phase 8 hand off to a **new plant session**. Retire old worker contexts.
+Re-derive the next step from the active plan with `cycle.py --next`, preserving
+the unit and plan selection. Leave history and evidence intact. Run a gate
+again when its old pass lacks execution proof. Use the batch contract read
+for the actual assignment, and `brief.py --first-case` only for an eligible
+settled example. Gather the required independent verdicts on the same
+revision before a joint repair. An unresolved ruling stays with its owner.
+Report live registration and prompt use as unverified until observed.
+
 Then prove the plant is left more capable and no less itself. Every gate is one
 row of the table below: that table is the single home for what a graft asserts,
 and the record's integrity-gate block is its result column.
@@ -1363,6 +1407,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.kernel` | every kernel destination this plant carries holds the seed's `core/AGENTS.md` body | the same audit's kernel-currency check gates the exit code, but it reads exactly two files, `<plant>/AGENTS.md` and `<plant>/CLAUDE.md`. In compose mode (the stamp's `kernel_mode: compose`) AGENTS.md is the plant's hub and is not compared, and CLAUDE.md is compared after its `@AGENTS.md` line and the blank line. A plant whose stamp lists `github-copilot` has a third, and the audit is silent on it: add `cmp <plant>/.github/copilot-instructions.md <seed>/core/AGENTS.md` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.schema` | the plant's `_schema.md` still describes the machinery this graft installed | the same audit's node-schema line | report: it does **not** gate the exit code, so read the line; the remedy is a ratified MERGE (Phase 3) | detective |
 | `graft.gate.engine` | the plant runs the seed's current graph engines, each with its own config preserved | the same audit's engine-currency check, via the three `--engine=<plant>:<seed>` pairs `graft.gate.customization` passes, each reported on its own line naming its plant file. Each value is a **pair**; a single path is malformed and the audit refuses it rather than skipping the check | report: the audit prints `graph engine STALE` without gating the exit code, as `graft.gate.schema` does, so read the line: ratify only when every engine is current, or is a superset recorded as KEEP-PLANT. Reconcile a stale engine with `tools/graft-graph-engine.py`. The one thing here that gates is a malformed or unreadable `--engine` pair, and it gates because the check did not run | detective |
+| `graft.gate.workflow` | installed workflow and configured engines agree with the new seed, recorded hosts pass their checks | `python3 <seed>/tools/graft-ready.py <plant> <seed>` after adoption and any later remedy. The rehearsal checks the staged files and host results only | BLOCK on a missing or divergent component or failed check. Follow the Phase 7 adoption steps and verify the applied plant again | hard |
 | `graft.gate.scaffolds` | no `docs/graph/` leaf is still byte-identical to its `templates/docs/**` template; an unfilled model map, `docs/graph/models.md`, is a `DISCLOSED` line and passes (every agent inherits its caller's model) | `tools/graft-audit.py <plant> <seed> --unfilled` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.coverage` | every capability this graft carried was grown, or is answered | `python3 <seed>/tools/growth-audit.py <plant> <seed> --after-graft`; non-zero blocks | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.routes` | the upgraded graph routes, the agent router is clean, and every context hook the plant wires runs and prints its context | `python3 docs/graph/graph-lint.py`, a representative `--plan`, `python3 docs/graph/agent-lint.py --lint` and `--eval` where installed, the eval gated on the plant's own adversarial baseline: a graft that brings the routing corpus, or changes the plant's roster, records it first with `--eval --record-baseline`, because the seed's budget was measured over the seed's roster and a plant's extra specialists change the number (SPEC-0002); then `install.sh <host> --check --project-dir <plant>` once for each host in the stamp's `tools`. That check runs each wired `UserPromptSubmit` and `SessionStart` hook once, on an envelope with no session id, writes nothing in the plant, and fails naming any hook whose script is missing, exits non-zero or prints nothing (SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK). The hooks are fail-open in a session, so this is the step that finds a dead one before a session runs without its route. The same check names each agent or skill in a harness directory with no graph home: `RETIRED` for an `origin: seed` one the running seed does not ship, `ORPHAN` for one the plant authored there (SPEC-0001 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY), and each `origin: seed` protocol or method node the seed no longer ships `RETIRED` (CHECK_FLAGS_RETIRED_GRAPH_NODE). Those lines do not gate this row; they feed migration steps (c) and (d). Its `ADAPTATION` lines do gate it (Phase 3, "A plant's role adaptations are rootstock"); `tools/graft-run.py` reads them from the stage copy's graph with the seed's own composer, so they stay on the row even when the installer stopped on them, and then the row says that placement and recomposition did not run and that its other findings describe the copy as it stands. `tools/graft-run.py`'s rehearsal runs this second half once per host on the stage copy and reports, in this row, the hooks that ran, the hooks that failed and the flagged entries, then `RETIRED_LINT_CLAUSE`: how many graph-lint errors name a RETIRED node's `id`, which ids, and that each clears with that node's deletion by name, migration (d); the row still takes graph-lint's verdict (SPEC-0001 GRAFT_RUN_TIES_LINT_ERRORS_TO_RETIRED_NODES) | BLOCK: fix the node, not the linter. A failed hook is restored by re-running the installer for its host, which is an apply with its own backup date, as under `graft.gate.projection-drift` | soft |

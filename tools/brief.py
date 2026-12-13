@@ -68,6 +68,10 @@ hand-back owes` section after the handback block: the run command with its
 result, or the review confirmation (`grill.increment-shape`). Without the
 flags nothing changes.
 
+`--first-case ITEM` points the first `--role implementer --kind increment`
+dispatch for one ready GREEN to a settled check in its required build sheet.
+ITEM counts Acceptance bullets from one. The caller chooses the case.
+
 `--role implementer --kind merged --increments N[,N] --unit U` composes the one
 implementer brief of the merged path (`tiers.execution-paths`): the briefed
 increments, with each cited RED's own GREEN, must sit inside the low-risk band
@@ -102,6 +106,7 @@ import datetime
 import importlib.util
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -118,8 +123,10 @@ PICKED = [""]  # the one kind derive_effort read, for derive_class
 LIGHT = ("fix", "mechanical", "amend")  # win over trust and red-trust when several kinds fit
 
 
-def fenced(path: Path, head: str) -> str:
-    m = re.search(r"```\n(" + re.escape(head) + r".*?)```", path.read_text(encoding="utf-8"), re.S)
+def fenced(path: Path, head: str, text: str | None = None) -> str:
+    if text is None:
+        text = path.read_text(encoding="utf-8")
+    m = re.search(r"```\n(" + re.escape(head) + r".*?)```", text, re.S)
     if not m:
         raise SystemExit(f"brief: no fenced {head} block in {path}")
     return m.group(1)
@@ -194,17 +201,19 @@ def class_rows() -> dict:
     return table_rows(" ")
 
 
-def derive_class(role: str, kind: str) -> str:
+def derive_class(role: str, kind: str, header: dict | None = None) -> str:
     """`<class> (<role> <kind>, definition default <model>)` for the one kind the
     effort derivation picked, when its class row differs from the role's `model:`; else ""."""
     want = class_rows().get((role, kind))
-    default = str(charter_head(role).get("model") or "")
+    meta = header if header is not None else charter_head(role)
+    default = str(meta.get("model") or "")
     if not want or want == default:
         return ""
     return f"{want} ({role} {kind}, definition default {default or 'none'})"
 
 
-def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: list) -> str:
+def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: list,
+                  header: dict | None = None) -> str:
     """`<value> (<reason>)` by `delegation.effort`'s three rules; exit 2 on an unknown kind or label.
     A tester's RED for the security pass's findings (`findings`) takes its row, not rule 1."""
     if role == "implementer" and security_path:
@@ -253,23 +262,9 @@ def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: 
                 return f"{cap} ({role} {kind}, label {label}, capped at {cap})"
             return f"{got} ({role} {kind}, label {label})"
         return f"{value} ({role} {kind}{over})"
-    head = re.search(r"^(\w+)$", str(charter_head(role).get("effort") or ""))
+    meta = header if header is not None else charter_head(role)
+    head = re.search(r"^(\w+)$", str(meta.get("effort") or ""))
     return f"{head.group(1)} ({role} definition default)" if head else ""
-
-
-def routes_expertise(task: str, role: str, load_ids: list | None = None) -> bool:
-    """Whether the worker's own route of `task` loads an expertise or subsystem
-    node, read from the route the brief already computed when there is one. A
-    route that cannot run counts as routing one: the warning is advice."""
-    if load_ids is not None:
-        return any(i.startswith(("expertise.", "subsystem.")) for i in load_ids)
-    try:
-        r = subprocess.run([sys.executable, str(GRAPH / "graph-lint.py"), f"--plan-json={task}",
-                            "--role", role], capture_output=True, text=True, timeout=60)
-        load = json.loads(r.stdout)["load"]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return True
-    return any(e["id"].startswith(("expertise.", "subsystem.")) for e in load)
 
 
 def changed_paths(plant: Path, part: str) -> list[str]:
@@ -527,22 +522,24 @@ def route_fingerprint(task: str, role: str, state: str, load: list) -> str:
 
 
 def precompute_route(task: str, role: str):
-    """(fingerprint, load ids) from one run of the router, or None when it cannot
-    be run or read: the brief then carries no ROUTE block and the worker routes
-    itself, which is the fail-closed answer."""
+    """One router call supplies both the route and the separate coverage warning.
+    A notice still forces the worker to route. Unreadable advice never grants a route."""
     lint = GRAPH / "graph-lint.py"
     if not lint.is_file():
-        return None
+        return None, False
     try:
         r = subprocess.run([sys.executable, str(lint), f"--plan-json={task}", "--role", role],
                            capture_output=True, text=True, timeout=60, cwd=str(GRAPH.parent.parent))
         doc = json.loads(r.stdout)
         load = [n["id"] for n in doc["load"]]
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        return None
+        return None, False
+    if not all(isinstance(i, str) for i in load):
+        return None, False
+    warn = not any(i.startswith(("expertise.", "subsystem.")) for i in load)
     if r.returncode != 0 or doc.get("notices"):   # a notice (unresolved term, truncation) means the router had a caveat
-        return None
-    return route_fingerprint(task, role, graph_state(), load), load
+        return None, warn
+    return (route_fingerprint(task, role, graph_state(), load), load), warn
 
 
 def route_check(argv: list) -> int:
@@ -703,17 +700,13 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
     return out
 
 
-def batch_notice(plan: Path, unit: str, increments: str) -> str:
+def batch_notice(plan: Path, unit: str, increments: str, cycle=None) -> str:
     """One notice when the briefed increments are fewer than the batch the
     table gives them while more of the same phase are ready to join
     (`delegation.effort-scale`), else ""; read through cycle.py's own state
     and grill-lint.py's own `pack`. Never a refusal: a problem is a skip line."""
     try:
-        sys.dont_write_bytecode = True
-        spec = importlib.util.spec_from_file_location("cypress_cycle", GRAPH / "cycle.py")
-        cy = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cy)
-        c = cy.Cycle(plan, unit)
+        c = cycle or _load("cypress_cycle", "cycle.py").Cycle(plan, unit)
         nums = [int(x) for x in increments.split(",") if x.strip()]
         unknown = [n for n in nums if n not in c.order]
         if not nums or unknown:
@@ -736,20 +729,22 @@ def batch_notice(plan: Path, unit: str, increments: str) -> str:
         return f"batch notice skipped — {e}"
 
 
-def evidence_owed(plan: Path, increments: str) -> list[str]:
+def evidence_owed(plan: Path, increments: str, cycle=None) -> list[str]:
     """The evidence the briefed increments' hand-back owes, from their §9 `Run:`
     and `Review:` fields (`grill.increment-shape`): one line per field, read
     through grill-lint.py's own field reader. An increment with neither, or a
     plan it cannot read, owes nothing here; the brief is composed either way."""
     try:
-        sys.dont_write_bytecode = True
-        spec = importlib.util.spec_from_file_location("cypress_grill_lint", GRAPH / "grill-lint.py")
-        gl = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gl)
-        text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
+        if cycle is not None and cycle.gl.ENGINE_PATH == GRAPH / "grill-lint.py":
+            gl = cycle.gl
+            rows = ((n, title, block) for n, (title, block) in cycle.inc_blocks.items())
+        else:
+            gl = _load("cypress_grill_lint", "grill-lint.py")
+            text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
+            rows = gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())
         wanted = {int(x) for x in increments.split(",") if x.strip()}
         out = []
-        for n, _title, block in gl.increments(gl.sections(text).get(9, ""), None, plan.resolve()):
+        for n, _title, block in rows:
             if n not in wanted:
                 continue
             f = {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()}
@@ -945,30 +940,36 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
     return owed, hardest, cites
 
 
-def build_sheet_section(plan: Path, unit: str, increments: str, role: str) -> list[str]:
+def build_sheet_section(plan: Path, unit: str, increments: str, role: str,
+                        cycle=None, first_case: int | None = None) -> list[str]:
     """The build sheet of each briefed increment, projected now (plan 9.1): the tester
     and implementer get the projection and the authored part's path; the reviewer and
     security get only the spec slice to read, so they judge from the spec itself and
     not from the sheet both authors worked from. Advisory: an unreadable plan adds nothing."""
     try:
-        cy = _load("cypress_cycle", "cycle.py")
-        c = cy.Cycle(plan, unit)
+        c = cycle or _load("cypress_cycle", "cycle.py").Cycle(plan, unit)
         nums = [int(x) for x in increments.split(",") if x.strip() and int(x) in c.order]
     except Exception:
         return []
     if not nums:
         return []
     if role in ("reviewer", "security"):
-        cmds = [line for n in nums for line in c.projection(n) if line.startswith("contracts: ")]
-        return ["", "## Read the contracts from the spec", "",
-                "Judge the change against the spec's own text, read by contract; the build sheet is the authors' "
-                "plan and is itself checked: say whether it was faithful to the spec.", ""] + [f"- {x}" for x in cmds]
+        out = ["", "## Read the contracts from the spec", "",
+               "Judge the diff against the spec. Check the authors’ sheet for fidelity to it.",
+               "- " + c.contract_read(nums)]
+        if len(nums) > 1:
+            out += [f"- increment {n}: {c.contract_label(n)}" for n in nums]
+        return out
     out = ["", "## Build sheet (read it first)", ""]
+    if len(nums) > 1:
+        out.append(c.contract_read(nums))
+    if first_case:
+        out.append(f"Before editing, work through Acceptance item {first_case} in the approved sheet. Check every item at handback.")
+    maps = c.brief_maps(nums)
     for n in nums:
-        out += c.projection(n) + [""]
-    out.append("Reads: this map is where to start, not where to stop. A file you already read stays current until "
-               "`git status --short` or `git diff --name-only HEAD` names it; read it again for a different region, "
-               "an edit, a change another lane made, or after compaction, not to reconfirm the same bytes.")
+        out += c.projection(n, batch=len(nums) > 1, maps=maps) + [""]
+    out.append("Read beyond the map as needed. Check `git status --short` and `git diff --name-only HEAD`. "
+               "Reread for edits, new regions, changes (including other lanes) or compaction. Skip unchanged repeats.")
     return out
 
 
@@ -1038,19 +1039,19 @@ def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
 
 
 def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: str,
-                      alone: str, security_path: bool):
-    """(approved rows, consequential, trust reasons), read from the cycle state
+                      alone: str, security_path: bool, first_case: int | None = None):
+    """(approved rows, consequential, trust reasons, cycle), read from the cycle state
     `cycle.py` schedules from. Only a brief that names plan increments is plan
     work: a contained-lane defect or a mechanical fix names none and needs only
     its cause, boundary and evidence (`specify.implementation-readiness`)."""
     if role not in ("implementer", "tester") or not increments or not plan.is_file():
-        return [], False, []
+        return [], False, [], None
     try:
         cy = _load("cypress_cycle", "cycle.py")
         gl, _ = cy.grill_lint()
         secs = gl.sections(gl.strip_comments(plan.read_text(encoding="utf-8")))
         if cy.design_floor(gl, secs) is None:
-            return [], False, []  # legacy plan, until next planning pass
+            return [], False, [], None  # legacy plan, until next planning pass
         if "/" in unit or unit in (".", ".."):
             raise ValueError("--unit must be a single directory name")
         c = cy.Cycle(plan, unit)
@@ -1064,12 +1065,13 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
             nums = sorted(set(nums) | greens, key=c.order.get)
         governed = [n for n in nums if c.governed(n)]
         if not governed:
-            return [], False, []
+            return [], False, [], None
         affected = {n: c.tokens[n] for n in set(governed) | greens}
         trust = [reason for reason in trust_reasons(affected)
                  if reason != "the plant marks no trust path, so the doubt is read as one"]
         consequential = bool(trust or security_path or alone or "trust" in kind.split(","))
-        holds = c.state()[0]
+        state = c.state()
+        holds = state[0]
         out = []
         for n in governed:
             why = c.design_hold(n) or (holds.get(n, "") if holds.get(n, "").startswith("design readiness:") else "")
@@ -1081,7 +1083,9 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
             row = c.design[n]
             leaves = ", ".join(c.rel(p) for p in c.visual_design(n))
             out.append((n, risk, digest, basis, row["evidence"], row["challenge"], leaves))
-        return out, consequential or any(r[1] == "consequential" for r in out), trust
+        if first_case is not None:
+            c.check_first_case(governed[0], first_case, state)
+        return out, consequential or any(r[1] == "consequential" for r in out), trust, c
     except Exception as e:
         raise SystemExit(f"brief: design readiness refused: {e}") from None
 
@@ -1150,7 +1154,12 @@ def main() -> int:
     ap.add_argument("--tester-reason", default="",
                     help="why a tester spawn is briefed for increments that owe none (the merged path is the default)")
     ap.add_argument("--revision", default="", help="exact reviewed commit or tree fingerprint; post-implementation review")
+    ap.add_argument("--first-case", type=int, metavar="ITEM",
+                    help="before editing, trace this settled Acceptance bullet (1-based) on one ready GREEN")
     a = ap.parse_args()
+    if a.first_case is not None and (a.role != "implementer" or a.kind != "increment"
+                                     or not re.fullmatch(r"[1-9][0-9]*", a.increments) or a.no_increment):
+        ap.error("--first-case needs --role implementer --kind increment and one --increments N --unit U")
     if a.revision and (a.role not in ("reviewer", "security") or not a.increments
                        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", a.revision)):
         print("brief: --revision needs an independent review role, increments/unit and a 40/64 hex fingerprint", file=sys.stderr)
@@ -1169,11 +1178,12 @@ def main() -> int:
               file=sys.stderr)
         return 2
     try:
-        body = charter(a.role)
+        header, _ = charter_parts(a.role)
+        bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
         part = sys.stdin.read() if a.part == "-" else Path(a.part).read_text(encoding="utf-8")
-        graph = (fenced(BOOTSTRAP, "GRAPH DISCIPLINE").replace("{{exact delegated task}}", a.task)
+        graph = (fenced(BOOTSTRAP, "GRAPH DISCIPLINE", bootstrap).replace("{{exact delegated task}}", a.task)
                  .replace("{{role}}", a.role))
-        comp = fenced(BOOTSTRAP, "COMPANION")
+        comp = fenced(BOOTSTRAP, "COMPANION", bootstrap)
         comp = re.sub(r"\{\{the protocol phase.*?\}\}", a.route, comp, flags=re.S)
         payload = fenced(HANDBACK, "HANDBACK")
         security = (fenced(CONTROLS, "SECURITY PATH")
@@ -1207,11 +1217,13 @@ def main() -> int:
         print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(trust)}", file=sys.stderr)
     merged = []
     try:
-        design, consequential, design_trust = governed_dispatch(Path(a.plan), a.unit, a.increments,
-                                                                  a.role, a.kind, a.alone, a.security_path)
+        design, consequential, design_trust, cycle = governed_dispatch(
+            Path(a.plan), a.unit, a.increments, a.role, a.kind, a.alone, a.security_path, a.first_case)
+        if a.first_case is not None and not design:
+            raise SystemExit("brief: --first-case requires a governed plan increment")
         if design_trust:
             a.security_path = True
-            security = fenced(CONTROLS, "SECURITY PATH")
+            security = security or fenced(CONTROLS, "SECURITY PATH")
         if a.kind == "merged":
             if a.role != "implementer" or not a.increments:
                 raise SystemExit("brief: --kind merged reads --increments and --unit, for --role implementer "
@@ -1231,7 +1243,7 @@ def main() -> int:
                                  f"{'; '.join(owed)}; compose --role tester (delegation.effort-scale)")
             merged = [int(x) for x in a.increments.split(",") if x.strip()]
             if not a.effort:
-                a.effort = derive_effort(a.role, "increment", a.label or hardest, False, []) \
+                a.effort = derive_effort(a.role, "increment", a.label or hardest, False, [], header) \
                     .replace(f"{a.role} increment", f"{a.role} merged", 1)
         elif a.role == "tester" and a.increments:
             try:
@@ -1251,7 +1263,7 @@ def main() -> int:
                     raise SystemExit(f"brief: {msg}; to brief a tester anyway, give --tester-reason")
                 print(f"brief: {msg}; tester briefed because: {a.tester_reason.strip()}", file=sys.stderr)
         if not a.effort:
-            a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust)
+            a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust, header)
         if consequential and a.role == "implementer":
             # This floor applies even when the caller supplied a low label or
             # a light repair kind. Keep the existing medium implementer cap.
@@ -1270,7 +1282,7 @@ def main() -> int:
             cheaper_ok = bool(reviewed) and not trust_reasons({0: reviewed})
         except Exception:
             cheaper_ok = False
-    model = derive_class(a.role, PICKED[0]) if PICKED[0] and cheaper_ok else ""
+    model = derive_class(a.role, PICKED[0], header) if PICKED[0] and cheaper_ok else ""
     if model:
         print(f"model: {model} — pass it as this spawn's model", file=sys.stderr)
     out = [f"You are `{a.role}`, a CYPRESS specialist. spawn_id: {a.spawn_id}",
@@ -1282,10 +1294,19 @@ def main() -> int:
     if a.charter:
         out += ["", "## Your charter", "", effective]
     out += ["", "```", graph.rstrip("\n"), "```", "", "```", comp.rstrip("\n"), "```"]
-    routed = precompute_route(a.task, a.role)
+    routed, warn_coverage = precompute_route(a.task, a.role)
+    # The log lives beside the plan. A worker using the default log for a nested
+    # plan would discard a current route. Never interpolate a multiline/code fence.
+    plan = Path(a.plan)
+    plan_arg = ""
+    if spawn_log(plan).absolute() != spawn_log(GRAPH / "plans" / "grill.md"):
+        if any(c in a.plan for c in "\r\n`"):
+            routed = None
+        else:
+            plan_arg = " --plan " + shlex.quote(a.plan)
     if routed:
-        route_block = (fenced(BOOTSTRAP, "ROUTE").replace("{{fingerprint}}", routed[0])
-                       .replace("{{load}}", ", ".join(routed[1])).replace("{{role}}", a.role))
+        route_block = (fenced(BOOTSTRAP, "ROUTE", bootstrap).replace("{{fingerprint}}", routed[0])
+                       .replace("{{load}}", ", ".join(routed[1])).replace("{{role}}", a.role + plan_arg))
         out += ["", "```", route_block.rstrip("\n"), "```"]
     if security:
         out += ["", "```", security.rstrip("\n"), "```"]
@@ -1299,10 +1320,8 @@ def main() -> int:
                 "- then write the code that turns it green; the reviewer stays a separate spawn",
                 "- in the report body, record both observations: the failing run and the passing run"]
     if a.revision:
-        out += ["", f"Review the exact revision {a.revision}; record any later change as a new review, not this one.",
-                "The session records your verdict, which is what accepts the increment (a spawn alone accepts nothing): "
-                f"`python3 docs/graph/cycle.py record-review N --unit {a.unit} --spawn {a.spawn_id} --revision {a.revision} "
-                "--verdict accepted|blocked [--cause ORIGIN:KEY]...`; state your verdict and each blocking finding's cause plainly in the handback."]
+        out += ["", f"Review only {a.revision}. Return accepted or blocked per increment with each blocking "
+                "cause (ORIGIN:KEY). The session runs `cycle.py record-review`. Recheck later changes separately."]
     if design:
         out += ["", "## Reconciled design basis (verify against actual paths before editing)", ""]
         for n, risk, digest, basis, evidence, challenge, leaves in design:
@@ -1312,24 +1331,26 @@ def main() -> int:
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
         out += ["", "## Check reuse", "",
-                "`cycle.py gate N` and `precheck N` already consult this ledger and record what they run. To ask directly, "
-                f"run `python3 docs/graph/cycle.py evidence check --unit {a.unit} --command <the gate, exactly as it ran> "
-                "--tree --not-by implementer`. It answers `reuse` only when no file git sees has changed since that run, "
-                "on this interpreter and platform, inside its freshness; then cite that result under `gates:`. "
-                "On `run`, run the gate. "
-                "A result you produced never stands in for a check that must be independent."]
+                "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "
+                f"Other checks: `python3 docs/graph/cycle.py evidence check --unit {a.unit} --command CMD "
+                "--tree --not-by implementer`. Cite only `reuse`. Exclude the actual author for independent checks."]
     if a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security"):
-        out += build_sheet_section(Path(a.plan), a.unit, a.increments, a.role)
-    owed = evidence_owed(Path(a.plan), a.increments) if a.increments else []
+        if cycle is None:
+            try:
+                cycle = _load("cypress_cycle", "cycle.py").Cycle(Path(a.plan), a.unit)
+            except Exception:
+                pass  # Advisory projection and batch notice keep their existing fallbacks.
+        out += build_sheet_section(Path(a.plan), a.unit, a.increments, a.role, cycle, a.first_case)
+    owed = evidence_owed(Path(a.plan), a.increments, cycle) if a.increments else []
     if owed:
         out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""] + owed
-    if not routes_expertise(a.task, a.role, routed[1] if routed else None):
+    if warn_coverage:
         print("brief: the task line routes no expertise.* or subsystem.* node; name the files it "
               "touches or their stack in --task, so the worker loads that expertise "
               "(graph-session-bootstrap.md, Stack expertise)", file=sys.stderr)
     notice = ""
     if a.increments and not (a.alone or a.security_path or a.role == "security"):
-        notice = batch_notice(Path(a.plan), a.unit, a.increments)
+        notice = batch_notice(Path(a.plan), a.unit, a.increments, cycle)
         if notice:
             print(f"brief: {notice}", file=sys.stderr)
         if notice.startswith("batch notice skipped"):
@@ -1351,6 +1372,10 @@ def main() -> int:
                 pass
     if a.revision:
         rec["review_revision"] = a.revision
+    if a.first_case:
+        rec["first_case"] = a.first_case
+    if a.security_path:
+        rec["security_path"] = True
     if design:
         rec["design"] = {str(n): digest for n, _risk, digest, *_ in design}
     if notice:

@@ -548,6 +548,28 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 36
 
+### Increment 38: Share contract reads and coordinate repairs
+- Spec contracts: SPEC-0003/BRIEF_TEMPLATES_BYTE_IDENTICAL, SPEC-0005/BRIEF_BINDS_A_PRECOMPUTED_ROUTE, SPEC-0005/CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET, SPEC-0005/CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS, SPEC-0005/CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION, SPEC-0005/CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME
+- Files touched: `tools/brief.py`, `tools/cycle.py`, `tools/source-index.py`, `templates/knowledge-graph/spec-lint.py`, `templates/prompts/`, `core/method/delegation-cycle-economy.md`, `core/method/delegation-wave-integrity.md`, `protocols/specify-joint-pass.md`, corresponding specs and tests including the existing reader contract `SPEC_LINT_SLICE_PRINTS_THE_ROWS_AND_POINTERS` in SPEC-0023 and the private change maps in SPEC-0007
+- Tests to write (RED): batch reads, approved examples, stale reviews, interrupted checks and missing execution proof in `tests/test-brief.sh`, `tests/test-cycle.sh` and `tests/test-spec-lint.sh`
+- Behavior added: give authors the settled example and one batch inventory. Collect the required independent assessments on one revision before repairing shared findings. Recheck after changes.
+- Gate: the named suites and `bash tests/run.sh`
+- Rollback path: revert the coordinated changes to readers and instructions and refresh the host projections
+- Effort: high
+- Phase: GREEN
+- Depends on: increment 37
+
+### Increment 39: Verify the installed workflow before handoff
+- Spec contracts: SPEC-0012/GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW, SPEC-0013/GROWTH_HANDOFF_REQUIRES_READINESS
+- Files touched: `tools/graft-ready.py`, `tools/graft-run.py`, `tools/growth-audit.py`, `install.sh`, `GRAFT_PROMPT.md`, `INSTALL_PROMPT.md`, `protocols/graft.md`, `protocols/grow.md`, corresponding specs and tests
+- Tests to write (RED): GR-ready in `tests/test-graft-tools.sh::case_graft_adopts_workflow` and `tests/test-growth-audit.sh::scn_handoff` cover a current stamp over an old reader and green coverage with a missing cycle driver
+- Behavior added: reconcile configured engines against the pre-install base. Check the applied plant separately from rehearsal and coverage. Keep the handoff open on drift.
+- Gate: the named suites and `bash tests/run.sh`
+- Rollback path: revert the adoption changes together and restore any affected plant from its own baseline and dated backups under the graft protocol's reversibility rules
+- Effort: high
+- Phase: GREEN
+- Depends on: increment 38
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -593,3 +615,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-13: increment 36 appended: plant-owned role adaptation (ADR-0039, accepted), with its ledger above the increments. It is the first increment of this plan to cite SPEC-0002, SPEC-0012 and SPEC-0013, so it also carries their other contracts unchanged. Every row reads "written; gate not run" until the round's gate passes; no live-host session was run.
 - 2026-12-13: increment 36's ledger records gate run 2: `bash tests/run.sh` passed on the remote host (58 steps, 57 ok and 1 partial: the fixture half of `test-opencode-plugin.sh` skipped because `bun` is absent there; no lane changed that plugin). Live-host runs stay `not run`, agent-behavior outcomes are unmeasured, and no gate step executes the Prime extension.
 - 2026-12-13: increment 37 appended: the 10.0.1 repair round for role adaptation. It carries the contracts the round added or widened. Live-host runs stay `not run` and agent-behavior outcomes are unmeasured.
+- 2026-12-13: increments 38 and 39 appended for the shared reads, review sequence and installation checks. Synthetic fixtures exercise the handoff. Live prompt use, quality, elapsed work and billing remain unmeasured.

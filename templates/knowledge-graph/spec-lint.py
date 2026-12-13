@@ -714,6 +714,11 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
     counted by the gate and is unsliceable here.
     A slug declared in more than one spec is sliced from each, and stderr
     names the slug and every file, so no one block is taken for the only one."""
+    # Only the worker's body read is a set. Line reports retain a separate
+    # binding for each slug, even when two slugs share a mapping row.
+    if refs and body and not as_lines:
+        slugs = list(dict.fromkeys(slugs))
+    batch = refs and body and not as_lines and len(slugs) > 1
     out: list[str] = []
     missing = set(slugs)
     found_in: dict[str, list[str]] = {slug: [] for slug in slugs}
@@ -731,6 +736,11 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
             for kind, rx in (("contract", CONTRACT_RE), ("failure", FAILURE_RE)):
                 if m := rx.match(head_line):
                     declared.setdefault(m.group(1), (kind, h))
+        # Key by source positions within this spec, never by similar text
+        # across contracts or by a line number from a different spec.
+        tables: dict[int, set[int]] = {}
+        shown_sections: set[int] = set()
+        criteria: set[int] = set()
         for slug in slugs:
             if slug not in declared:
                 continue
@@ -752,24 +762,38 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
                 out.append(f"<!-- {name}:{h[0]}-{end} -->")
                 out += lines[h[0] - 1:end]
                 for header, ns in rows:
-                    out += ["", f"<!-- §10 {name}:{header} -->", lines[header - 1], lines[header]]
-                    out += [lines[n - 1] for n in ns]
+                    if batch:
+                        tables.setdefault(header, set()).update(ns)
+                    else:
+                        out += ["", f"<!-- §10 {name}:{header} -->", lines[header - 1], lines[header]]
+                        out += [lines[n - 1] for n in ns]
             if not rows:
                 out.append(f"# note: {slug} has no §10 test-mapping row in {name}")
             if refs:
                 for n, level, text in cited_refs("\n".join(lines[h[0] - 1:end]), nums):
                     out.append(f"{name}:{n}\t{'#' * level} {text}")
                     if body and not as_lines:   # the cited section itself, bounded, so no second lookup is owed
+                        if n in shown_sections:
+                            out.append("# body shown above")
+                            continue
+                        shown_sections.add(n)
                         last = section_end(heads, (n, level, text), len(lines))
                         shown = min(last, n + BODY_CAP - 1)
                         out += lines[n:shown]
                         if shown < last:
                             out.append(f"# … {last - shown} more line(s) of this section: {name}:{shown + 1}-{last}")
             if body and not as_lines and nums.get("9"):
-                crit = [lines[i] for i in range(nums["9"][0], section_end(heads, nums["9"], len(lines)))
+                crit = [i for i in range(nums["9"][0], section_end(heads, nums["9"], len(lines)))
                         if slug in lines[i]]
-                if crit:
-                    out += ["", f"<!-- §9 acceptance criteria naming {slug} -->"] + crit
+                if batch:
+                    criteria.update(crit)
+                elif crit:
+                    out += ["", f"<!-- §9 acceptance criteria naming {slug} -->"] + [lines[i] for i in crit]
+        if criteria:
+            out += ["", f"<!-- §9 {name} -->"] + [lines[i] for i in sorted(criteria)]
+        for header, ns in sorted(tables.items()):
+            out += ["", f"<!-- §10 {name}:{header} -->", lines[header - 1], lines[header]]
+            out += [lines[n - 1] for n in sorted(ns)]
     for slug in slugs:
         if slug in missing:
             print(f"spec lint: no `### Contract: {slug}` or `### Failure: {slug}` "

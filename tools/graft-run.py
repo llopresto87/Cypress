@@ -86,6 +86,7 @@ import json
 import os
 import re
 import shutil
+import runpy
 import stat
 import subprocess
 import sys
@@ -525,6 +526,17 @@ def main() -> int:
     print(f"install: install.sh {' '.join(adapters)}{' --symlink' if symlinked else ''} "
           f"--keep-diverged exited {install_rc}")
 
+    # Rehearse the same bounded adoption the steward can run after placement.
+    # A speculative merge on this disposable copy can still teach us which
+    # plans the new engine rejects. Never call that a safe live migration.
+    inspect = runpy.run_path(str(Path(__file__).with_name("graft-ready.py")))["inspect"]
+    adoption = ""
+    if not install_rc:
+        try:
+            inspect(copy, seed, base_rev or None)
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as e:
+            adoption = str(e)
+
     # 4. the three engines, each keeping its config
     engines = {}
     for e in ENGINE_FILES:
@@ -536,6 +548,12 @@ def main() -> int:
                              seed / "templates/knowledge-graph" / e)
         engines[e] = f"exit {erc}: {eout.strip().splitlines()[-1] if eout.strip() else ''}"
     print("engines: " + "; ".join(f"{e} {v}" for e, v in engines.items()))
+
+    if not install_rc and not adoption:
+        try:
+            inspect(copy, seed)
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as e:
+            adoption = str(e)
 
     # 5. the audit, over this run's backups only
     stamps_after = bak_stamps(copy)
@@ -604,7 +622,7 @@ def main() -> int:
         "shared": shared, "tokens": tokens, "base_line": base_line, "base_rev": base_rev,
         "audit": (audit_rc, audit), "unfilled": (unf_rc, unfilled),
         "coverage": (plan_rc, cov_rc, coverage), "routes": routes, "register": reg,
-        "hook_checks": hook_checks,
+        "hook_checks": hook_checks, "adoption": adoption,
         # read from the copy's graph by the seed's own composer, so a failed
         # installer or a failed --check cannot hide a finding the graph holds
         "adaptation_flags": graft_audit.adaptation_flags(copy, seed),
@@ -814,6 +832,15 @@ def check_engine(run, ev):
     if stale:
         why += "; " + stale[0]
     return ("PASS" if ok else "BLOCK"), why
+
+
+def check_workflow(run, ev):
+    if ev["adoption"]:
+        return "BLOCK", ev["adoption"]
+    failed = [host for host, rc, _ in ev["hook_checks"] if rc]
+    if failed:
+        return "BLOCK", "repair and recheck " + ", ".join(failed) + " (hook-check.txt)"
+    return "PASS", "workflow files and configured engines current on stage. Verify the applied plant separately"
 
 
 def check_scaffolds(run, ev):
@@ -1153,6 +1180,7 @@ CHECKS = {
     "graft.gate.kernel": check_kernel,
     "graft.gate.schema": check_schema,
     "graft.gate.engine": check_engine,
+    "graft.gate.workflow": check_workflow,
     "graft.gate.scaffolds": check_scaffolds,
     "graft.gate.coverage": check_coverage,
     "graft.gate.routes": check_routes,

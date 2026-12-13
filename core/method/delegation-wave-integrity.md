@@ -92,13 +92,12 @@ what it leaves out (installed dependencies, env files, generated code) goes into
 `--env`, with the runtime and dependency versions. The interpreter and platform
 are bound to the identity by the tool, and a commit hash is never part of it.
 
-Before it repeats such a check (the batch-tip run, the final run), the session
-asks `evidence check` with the same command and `--tree` and skips the run on
-`reuse`. A worker's brief names the same check for a gate the session already
-ran. `cycle.py gate N` and `precheck N` use the same ledger: they reuse a
-recorded pass for the same command, tree and environment, and record only a run
-they could interpret (never a timeout, an interruption or an unreadable
-result), under `--by` the running role. A check with no `--env` tries the environments
+For a repeated suite, ask `evidence check` with that command and `--tree`.
+Skip only on `reuse`. For gates use `cycle.py gate N` or `precheck N` directly
+with `--by` the running role. Both consult that ledger and record interpreted
+runs, never a timeout, interruption or unreadable result. Behavioral reuse
+requires a pass showing test execution. Use `--rerun` if ignored inputs or
+installed dependencies changed. A check with no `--env` tries the environments
 recorded for that command against this interpreter and platform. Any recorded
 failure or external result on the identity, a stale or unknown-author record,
 or a malformed ledger answers `run`.

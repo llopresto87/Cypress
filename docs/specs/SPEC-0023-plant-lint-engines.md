@@ -480,6 +480,11 @@ file the `TEST_GLOBS` read carries its slug in code.
   header; `--refs` prints `file:line` pointers to the §6 and §7 headings the
   block cites, never their text; `--lines` prints `file:start-end` ranges for
   each block and each §10 row, and no text
+- **And:** in a multi-slug `--refs --body` read, each file supplies each
+  requested block once. Show shared §9 lines and §10 rows once by source
+  position under their own file and table. Each citation keeps its pointer.
+  The first citation supplies the bounded body and any continuation range.
+  Another read starts fresh.
 - **Check:** covered — tests/test-spec-lint.sh::slice-rows
 
 ### Contract: SPEC_LINT_SLICE_EXIT_NAMES_WHAT_IT_FOUND
@@ -1057,3 +1062,5 @@ case that needs an installed plant shares the module's single install
   test_substring_of_a_longer_sibling_row_is_not_a_row and
   test_plant_commented_placeholder_is_not_declared; each contract states the
   corrected behavior.
+- 2026-12-13. Extended slice-rows to cover repeated slugs and shared
+  evidence within a batch. The line report still binds each slug to its rows.

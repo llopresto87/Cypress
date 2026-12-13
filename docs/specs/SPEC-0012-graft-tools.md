@@ -512,6 +512,22 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   `seed` value
 - **Check:** covered — tests/test-graft-tools.sh::case_run_derives_tokens_from_plant (GR-e)
 
+### Contract: GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW
+- **Given:** a trusted plant after placement with the new stamp, an old
+  spec reader and a project-specific test layout
+- **When:** the steward runs the new seed's `tools/graft-ready.py` on that
+  plant, first read-only and then after ratification with
+  `--adopt-engines-from` and the saved ledger base
+- **Then:** the first check blocks. The second verifies every proposed
+  engine before replacing any, keeps the layout and backups, refreshes the
+  source index and checks the recorded hosts. A second adoption of the same
+  engines writes no further engine backup.
+- **And:** unrecognized engine logic, a stale helper or a stale projection
+  blocks handoff. A failed write or host check can follow earlier writes.
+  Inspect the checkpoint and repeat the check on the applied plant.
+  Rehearsal and live activation are separate evidence.
+- **Check:** test — tests/test-graft-tools.sh::case_graft_adopts_workflow (GR-ready)
+
 ### Contract: GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE
 - **Given:** that run, and the Phase 7 table of the seed's `protocols/graft.md`
   (at least ten rows)
@@ -789,6 +805,8 @@ base: v1.1.0 (from the tag of the stamped version 1.1.0)
 - [x] AC-8: a rehearsal runs on a stage, leaves the plant as it was, and ends in the gate table that sets its exit code; maps to GRAFT_RUN_REFUSES_A_STAGE_INSIDE_THE_PLANT, GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL, GRAFT_RUN_INSTALLS_INTO_A_STAGE_COPY_AND_KEEPS_THE_LOG, GRAFT_RUN_RECONCILES_THE_THREE_ENGINES, GRAFT_RUN_DERIVES_TOKENS_FROM_THE_PLANT, GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE, GRAFT_RUN_EXITS_1_ON_A_BLOCK, GRAFT_RUN_PASSES_THE_INFERRED_BASE_TO_THE_AUDIT, GRAFT_RUN_INFERS_ADAPTERS_FOR_A_STAMP_WITHOUT_TOOLS, GRAFT_RUN_ROUTES_ROW_REPORTS_THE_HOOK_CHECK
 - [ ] AC-9: a graft keeps every role adaptation as the plant wrote it, names the ones the running seed cannot compose with the owner's repair, finds a lost source line at its owner whatever an adaptation says, and a move back to an earlier seed is coordinated; maps to GRAFT_PRESERVES_ROLE_ADAPTATIONS, GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER, GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR, ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
 
+- [x] AC-10: the applied plant must pass GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW before handoff.
+
 ## 10. Test design
 
 Every contract of the 2026-11-30 back-writing is `covered` by an existing case
@@ -803,6 +821,7 @@ on the state earlier cases leave in the same temporary directory.
 
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
+| the version advances while the installed workflow stays behind or replacement loses plant test settings | tests/test-graft-tools.sh::case_graft_adopts_workflow | GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW | design | green |
 | a graft rewrites, retargets or drops a plant's role adaptation, or passes one the running seed cannot compose | tests/test-graft-tools.sh::case_graft_preserves_role_adaptations | GRAFT_PRESERVES_ROLE_ADAPTATIONS | design | green |
 | a lost line in a graph source's backup is hidden by an adaptation that carries the same words, or a derived file's changes hide behind its generated section | tests/test-graft-tools.sh::case_audit_source_loss_is_found_at_its_owner | GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER | design | green |
 | a rehearsal over a plant with an uncomposable adaptation passes, or reports checks a stopped installer never ran | tests/test-graft-tools.sh::case_run_names_each_adaptation_defect_and_clears_on_repair | GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR | design | green |
@@ -824,6 +843,9 @@ on the state earlier cases leave in the same temporary directory.
 | The comment above the GA cases in `tests/test-graft-tools.sh` (near line 862) says the GA cases other than GA-C3 are contained and no spec owns them | this spec now owns GA-C1, GA-C2, GA-C4 and GA-C5 | the comment is stale; the session that lands this spec fixes it | architect | the session landing this spec |
 
 ## 12. Changelog
+
+- 2026-12-13 — Added applied workflow readiness and bounded engine adoption
+  (GR-ready). A current stamp alone cannot close a graft.
 
 - 2026-11-30 — created back-written from the existing tests by the owner's
   decision of 2026-11-30 to pay the spec debt found by the evidence-first

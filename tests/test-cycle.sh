@@ -463,6 +463,23 @@ rc=0; E check --command "x" --input tests/in.txt --env " " >/dev/null 2>&1 || rc
 E record --command "make all" --tree --env py --by session --result pass --fresh-for 600 >/dev/null || x=1
 grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --env py)" || x=1
 grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --not-by implementer)" || x=1   # a worker's check, no --env
+# A future or timezone-less timestamp and a non-positive or non-integer TTL cannot authorize reuse.
+"$PY" -B - "$P/docs/graph" <<'PY' || x=1
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import cycle
+ledger = Path(sys.argv[1]) / "plans/u/evidence.jsonl"
+row = cycle.ledger_rows(ledger)[-1]
+now = datetime.now(timezone.utc)
+cases = [dict(at=(now + timedelta(days=1)).isoformat()), dict(at=now.replace(tzinfo=None).isoformat())]
+cases += [dict(at=now.isoformat(), fresh_for=t) for t in (0, -1, True, 600.5, "600", None)]
+for change in cases:
+    verdict, why = cycle.ledger_verdict(ledger, {row["id"]}, [], [row | change])
+    if verdict != "run":
+        sys.exit(f"invalid freshness {change} allowed reuse: {why}")
+PY
 rc=0; E record --command "y" --input tests/in.txt --by session --result pass --fresh-for 9 >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1
 echo 'new' > "$P/README.extra"
 grep -q '^run: no recorded result' <<<"$(E check --command "make all" --tree --env py || true)" || x=1
@@ -587,6 +604,52 @@ edit "$PL" "- Tests to write (RED): beta.case_one" "- Tests to write (RED): none
 [[ $x == 0 ]] && ok "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE: a sheet is owed for an independent tester and not for a merged or no-test pair; a legacy digest does not bypass a sheet; no RED writer for a row with no test" \
   || bad "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE" "$(C "$P" --unit u 2>&1 | grep -E 'held|ready')"
 
+# X984 A pointer is an opt-in for one ready GREEN with an approved authored
+# sheet. It cannot grant dispatch, copy acceptance text or steer a reviewer.
+x=0; P="$T/cue"; cp -R "$T/split" "$P"; PL="$P/docs/graph/plans/grill.md"
+cp "$T/governed.md" "$PL"; echo task > "$P/part.txt"
+edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
+edit "$PL" '- Files touched: `src/alpha.py`' $'- Design: consequential — preserve boundaries\n- Files touched: `src/alpha.py`'
+S="$P/docs/graph/plans/u/build/increment-3.md"
+sheet "$P/docs/graph/plans/u/build/increment-1.md" "$NA" "$NA" "$NA" "$OK_ACC"
+sheet "$S" "$NA" "$NA" "$NA" 'explicit zero disables retries'
+C "$P" record-design 1 3 --unit u --evidence settled --challenge c >/dev/null || x=1
+cue() { Bf "$1" --first-case 1 --role implementer --kind increment --increments 3 --unit u "${@:2}"; }
+refused() {
+  local ret=0
+  "$@" >"$T/cue.out" 2>"$T/cue.err" || ret=$?
+  [[ $ret == 2 && ! -s "$T/cue.out" ]] || { x=1; echo "expected refusal: $*" >&2; }
+}
+refused cue pending
+C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null || x=1
+refused cue wrong --role reviewer
+refused cue repair --kind fix
+refused cue batch --increments 1,3
+refused cue red --increments 1
+echo changed >> "$S"; refused cue stale
+sheet "$S" "$NA" "$NA" "$NA" 'explicit zero disables retries'
+echo changed >> "$P/tests/test_alpha.sh"; refused cue mismatch
+cp "$FX/files/tests/test_alpha.sh" "$P/tests/test_alpha.sh"
+log="$P/docs/graph/plans/spawns.jsonl"; [[ ! -s "$log" ]] || x=1
+refused cue nonexistent --first-case 9
+printf '%s\n' '{"role":"implementer","unit":"u","increments":[1],"kind":"merged"}' > "$log"
+refused cue merged
+rm "$log"
+b="$(cue early 2>"$T/cue.err")" || x=1
+grep -q 'Before editing, work' <<<"$b" && ! grep -q 'explicit zero' <<<"$b" && grep -q '"first_case": 1' "$log" || x=1
+refused cue duplicate
+b="$(Bf plain --role implementer --kind increment --increments 3 --unit u 2>/dev/null)" || x=1
+! grep -q 'Before editing, work' <<<"$b" || x=1
+# A reviewer still gets the contract command, without computing the author map.
+echo 'open("unexpected-map", "w").close()' > "$P/docs/graph/source-index.py"
+for role in reviewer security; do
+  b="$(Bf "$role" --role "$role" --unit u --increments 3 2>/dev/null)" || x=1
+  grep -q 'contracts: .*--body ALPHA' <<<"$b" && ! grep -Eq 'Before editing, work|authored part:' <<<"$b" || x=1
+done
+[[ ! -e "$P/unexpected-map" ]] || x=1
+[[ $x == 0 ]] && ok "X984 early acceptance pointer and independent contract reads" \
+  || bad "X984 early acceptance pointer" "$(cat "$T/cue.err")"
+
 # X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: a run that
 # executed only skips, an unrecognized format and a timeout are not passes; a
 # declared non-test gate is; omitted failures are counted; a pass is reused through
@@ -603,6 +666,7 @@ gate(4, "`echo built` non-test")
 gate(5, "`for i in $(seq 1 25); do echo \"FAILED t.py::t$i - AssertionError: x\"; done; exit 1`")
 gate(6, "`sleep 5`")
 gate(7, "`printf '%s\\n' 'ERROR t.py::a - ImportError: x' '== 1 error =='; exit 1`")
+gate(8, "`echo non-test`")
 open(p, "w").write("### Increment ".join(b))
 PY
 G "$P" add -A; G "$P" commit -qm gates
@@ -613,6 +677,14 @@ rc=0; o="$(C "$P" gate 5 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q '… 5 
 rc=0; o="$(C "$P" gate 6 --unit u --timeout 1)" || rc=$?; [[ $rc -eq 1 ]] && grep -q '^FAIL: `sleep 5` exit .*killed at the timeout' <<<"$o" || x=1
 rc=0; o="$(C "$P" gate 7 --unit u)" || rc=$?; [[ $rc -eq 1 ]] && grep -q 'every failure is an error and none an assertion' <<<"$o" || x=1   # a RED that never reached the contract
 ! grep -q 'sleep 5' "$P/docs/graph/plans/u/evidence.jsonl" || x=1                                                 # a timeout records nothing
+# Command text cannot exempt itself. An interrupted child is incomplete,
+# so a subsequent complete run on the same inputs can be reused.
+ledger="$P/docs/graph/plans/u/evidence.jsonl"; before="$(sha "$ledger")"
+rc=0; o="$(C "$P" gate 8 --unit u)" || rc=$?
+[[ $rc == 1 && "$o" == "NOT ESTABLISHED:"* && "$(sha "$ledger")" == "$before" ]] || x=1
+edit "$PL" '`echo non-test`' '`echo KeyboardInterrupt; exit 130`'
+rc=0; o="$(C "$P" gate 8 --unit u)" || rc=$?
+[[ $rc == 1 && "$o" == *"interrupted or incomplete"* && "$(sha "$ledger")" == "$before" ]] || x=1
 grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u)" || x=1
 grep -q '^reused: ' <<<"$(C "$P" gate 1 --unit u)" || x=1                                                      # same tree: no second run
 grep -q '^pass: ' <<<"$(C "$P" gate 1 --unit u --rerun)" || x=1
@@ -625,6 +697,43 @@ grep -q '^reused: ' <<<"$(C "$P" gate 1 --unit u --not-by security)" || x=1
 [[ $(ls "$P/docs/graph/plans/u/gates" | sort | uniq -d | wc -l) -eq 0 ]] || x=1                                   # no log was overwritten
 [[ $x == 0 ]] && ok "X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: skips-only, an unreadable format and a timeout are not passes, a non-test gate is, omitted failures are counted, and a pass is reused until an input changes" \
   || bad "X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION" "$o"
+
+# X987 Same command and tree, stricter proof. Changing only the excluded plan
+# must leave the identity and veto history intact across gate and precheck.
+x=0; ledger="$P/docs/graph/plans/u/evidence.jsonl"
+rm "$P/tests/stray.txt"   # restore the tree on which gate 4 passed
+before="$(sha "$ledger")"
+edit "$PL" '`echo built` non-test' '`echo built`'
+rc=0; o="$(C "$P" precheck 4 --unit u)" || rc=$?
+[[ $rc -eq 1 && "$o" == "NOT ESTABLISHED:"* && "$(sha "$ledger")" == "$before" ]] || x=1
+edit "$PL" '`echo built`' '`echo built` non-test'
+grep -q '^reused: ' <<<"$(C "$P" gate 4 --unit u)" || x=1
+[[ $x == 0 ]] && ok "X987 removing non-test requires execution and restoring it permits reuse" \
+  || bad "X987 non-test exemption" "$o"
+
+# An explicit pass is still usable by evidence check. Only a demonstrated
+# execution by an eligible role can satisfy an automatic behavioral check.
+x=0; cmd="echo '== 1 passed in 0.1s =='"
+edit "$PL" '`echo built` non-test' "\`$cmd\`"
+gate_env="$(cd "$P/docs/graph" && "$PY" -B -c 'import cycle; print(cycle.GATE_ENV)')"
+E record --command "$cmd" --tree --env "$gate_env" --by reviewer --result pass --fresh-for 600 >/dev/null || x=1
+grep -q '^reuse: pass by reviewer' <<<"$(E check --command "$cmd" --tree)" || x=1
+grep -q '^pass: ' <<<"$(C "$P" gate 4 --unit u --by implementer)" || x=1
+grep -q '^pass: ' <<<"$(C "$P" precheck 4 --unit u --not-by implementer --not-by session --by reviewer)" || x=1
+grep -q '^reused: .*pass by reviewer' <<<"$(C "$P" gate 4 --unit u --not-by implementer --not-by session)" || x=1
+edit "$PL" "\`$cmd\`" "\`$cmd\` non-test"
+grep -q '^reused: .*pass by implementer' <<<"$(C "$P" gate 4 --unit u --not-by reviewer)" || x=1
+edit "$PL" "\`$cmd\` non-test" "\`$cmd\`"
+for veto in "--result fail --fresh-for 600" "--result pass --external"; do
+  cp "$ledger" "$T/before-veto"
+  E record --command "$cmd" --tree --env "$gate_env" --by session $veto >/dev/null || x=1
+  for attempt in 1 2; do
+    grep -q '^pass: ' <<<"$(C "$P" gate 4 --unit u --not-by session --by security)" || x=1
+  done
+  mv "$T/before-veto" "$ledger"
+done
+[[ $x == 0 ]] && ok "X987 behavioral reuse requires independent proof and respects all same-identity vetoes" \
+  || bad "X987 gate proof, roles and vetoes" "$(tail -3 "$ledger")"
 
 # X988 CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE: the files changed since the brief's
 # recorded HEAD, committed or not, are the worker's; a file dirty before the brief
@@ -647,6 +756,7 @@ rc=0; o="$(cd "$P" && mv .git ../p988.git && "$PY" docs/graph/cycle.py precheck 
 x=0; P="$T/p989"; cp -R "$T/split" "$P"; PL="$P/docs/graph/plans/grill.md"
 cp "$T/governed.md" "$PL"; edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
 mkdir -p "$P/src"; echo a > "$P/src/alpha.py"; G "$P" add -A; G "$P" commit -qm "feat(core): ALPHA — implements SPEC-0001"
+cp -R "$P" "$T/trust-review"    # independent history for the joint fix below
 rev="$(git -C "$P" rev-parse HEAD)"
 printf '{"spawn_id":"r1","role":"reviewer","unit":"u","increments":[3],"review_revision":"%s"}\n' "$rev" > "$P/docs/graph/plans/spawns.jsonl"
 rc=0; C "$P" --unit u --accepted >/dev/null || rc=$?; [[ $rc -eq 1 ]] || x=1                                         # a reviewer spawn is not an outcome
@@ -656,12 +766,54 @@ grep -q 'acceptance held: increment 3: the last recorded reviewer pass (r1) is b
 printf '{"spawn_id":"r2","role":"reviewer","unit":"u","increments":[3],"review_revision":"%s"}\n' "$rev" >> "$P/docs/graph/plans/spawns.jsonl"
 C "$P" record-review 3 --unit u --spawn r2 --revision "$rev" --verdict accepted >/dev/null || x=1
 grep -q 'acceptance held: increment 3' <<<"$(C "$P" --unit u)" && x=1
+printf '%s\n' '{"role":"tester","unit":"u","increments":[1],"security_path":true}' >> "$P/docs/graph/plans/spawns.jsonl"
+grep -q 'acceptance held: increment 3: no recorded security outcome' <<<"$(C "$P" --unit u)" || x=1
+sed -i.bak '/"security_path"/d' "$P/docs/graph/plans/spawns.jsonl"
 echo b > "$P/src/alpha.py"; G "$P" commit -qam "later change"
 grep -q 'acceptance held: increment 3: the reviewer accepted .*src/alpha.py has changed since' <<<"$(C "$P" --unit u)" || x=1
 printf -- '---\nid: crosscut.src\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: src\nowns:\n  - src.menu\nload_when:\n  - "src/**"\nest_tokens: 100\n---\n\nSrc.\n' > "$P/docs/graph/nodes/crosscut.src.md"
 grep -q 'acceptance held: increment 3: no recorded security outcome' <<<"$(C "$P" --unit u)" || x=1          # a trust-path row owes a security outcome
 [[ $x == 0 ]] && ok "X989 CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME: no outcome, a blocked pass and a stale accepted revision each hold a landed GREEN; a current accepted outcome releases it" \
   || bad "X989 CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME" "$(C "$P" --unit u 2>&1 | grep -E 'accept|review')"
+
+# X989 Both roles assess the same change before one correction. A stale
+# block is a recheck, and no advice here certifies the tip.
+x=0
+cp "$P/docs/graph/nodes/crosscut.src.md" "$T/trust-review/docs/graph/nodes/"
+P="$T/trust-review"
+review_move() { grep -q "^handoff: increment 3 — $1" <<<"$(C "$P" --unit u --next)" || { echo "missing move $1" >&2; x=1; }; }
+outcome() {
+  printf '{"spawn_id":"%s","role":"%s","unit":"u","increments":[3],"review_revision":"%s"}\n' "$1" "$2" "$rev" >> "$P/docs/graph/plans/spawns.jsonl"
+  C "$P" record-review 3 --unit u --spawn "$1" --revision "$rev" --verdict "${@:3}" >/dev/null || x=1
+}
+review_move 'reviewer'
+rev="$(git -C "$P" rev-parse HEAD)"
+outcome early security accepted
+outcome rb reviewer blocked --cause implementation:boundary
+review_move 'security.*before fixing'
+outcome sb security blocked --cause implementation:boundary --cause implementation:policy
+review_move 'one fix round.*implementation:boundary, implementation:policy'
+! grep -q '^cause after a fix: increment 3' <<<"$(C "$P" --unit u)" || x=1
+echo c > "$P/src/alpha.py"; G "$P" commit -qam 'one correction'
+review_move 'reviewer'
+rev="$(git -C "$P" rev-parse HEAD)"
+outcome premature security accepted
+outcome ra reviewer accepted
+review_move 'security'
+rc=0; C "$P" --unit u --accepted >/dev/null || rc=$?; [[ $rc == 1 ]] || x=1
+outcome sa security accepted
+! grep -q '^handoff: increment 3 ' <<<"$(C "$P" --unit u --next)" || x=1
+C "$P" --unit u --accepted >/dev/null || x=1
+# Explicitly assigned security remains owed if a claim disappears.
+rm "$P/docs/graph/nodes/crosscut.src.md"
+echo d > "$P/src/alpha.py"; G "$P" commit -qam 'second revision'
+rev="$(git -C "$P" rev-parse HEAD)"
+outcome ra2 reviewer accepted
+review_move 'security'
+outcome again reviewer blocked --cause implementation:boundary
+review_move 'resolve'
+[[ $x == 0 ]] && ok "X989 one trust fix round, both rechecks, recurring cause goes upstream" \
+  || bad "X989 trust handoff" "$(C "$P" --unit u --next | grep -E 'handoff|acceptance held')"
 
 # X663 CYCLE_DRIVER_NAMES_A_PLAN_WITHOUT_INCREMENTS: a plant's untouched plan
 # (the template's one comment line) has no §9 increments; the driver says so

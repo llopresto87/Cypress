@@ -1782,6 +1782,59 @@ collect_case X499 case_run_recreated_excludes_seed_new "GRAFT_RUN_RECREATED_LEAV
 collect_case X500 case_run_keeps_diverged_machinery "INSTALL_KEEPS_DIVERGED_MACHINERY: a graft rehearsal leaves each KEEP-PLANT and MERGE file the plant's, composes from the kept node, and blocks on a MERGE that lacks the seed's lines"
 collect_case GL-f case_ledger_new_adapter_file_is_seed_new "an adapter file the seed added, in a directory the plant carries, is SEED-NEW; an adapter directory the plant lacks gets no row"
 
+case_graft_adopts_workflow() {
+  set -e
+  local p="$TMP/ready" g="$TMP/ready/docs/graph" ready="$ROOT/tools/graft-ready.py"
+  local old=v10.0.0
+  mkdir -p "$p"
+  sgit -C "$p" init -q
+  bash "$ROOT/install.sh" claude-code --project-dir "$p" >"$TMP/first.log" 2>&1
+  grep -q 'GROW IN FULL' "$TMP/first.log"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  # Reproduce the gap after placement from an older plant. Keep a custom
+  # layout, a project node, an execution record and the installation stamp.
+  git -C "$ROOT" show "$old:templates/knowledge-graph/spec-lint.py" >"$g/spec-lint.py"
+  python3 - "$g/spec-lint.py" <<'PY'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s, n = re.subn(r"(?ms)^TEST_GLOBS = \[.*?^\]", 'TEST_GLOBS = ["checks/**/*.py"]', p.read_text())
+assert n == 1
+p.write_text(s)
+PY
+  cp "$g/spec-lint.py" "$TMP/old-reader"
+  mkdir -p "$g/plans" "$g/nodes"
+  echo '# Plant fact' >"$g/nodes/project.md"
+  echo '{"id":"earlier"}' >"$g/plans/spawns.jsonl"
+  bash "$ROOT/install.sh" claude-code --keep-diverged --project-dir "$p" >"$TMP/again.log" 2>&1
+  grep -q 'Graft placement only' "$TMP/again.log"
+  if grep -q 'GROW IN FULL' "$TMP/again.log"; then fail 'graft told to regrow'; fi
+  cmp "$g/spec-lint.py" "$TMP/old-reader"
+  expect_rc 1 'spec-lint.py' -- python3 "$ready" "$p" "$ROOT"
+  # A local edit in the last engine must block the whole batch before writes.
+  echo 'LOCAL = True' >>"$g/grill-lint.py"
+  expect_rc 1 'local logic' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
+  cmp "$g/spec-lint.py" "$TMP/old-reader"
+  grep -q '^LOCAL = True' "$g/grill-lint.py"
+  cp "$KG/grill-lint.py" "$g/grill-lint.py"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
+  cmp "$g"/spec-lint.py.bak-* "$TMP/old-reader"
+  grep -Fxq 'TEST_GLOBS = ["checks/**/*.py"]' "$g/spec-lint.py"
+  grep -Fxq '# Plant fact' "$g/nodes/project.md"
+  grep -Fxq '{"id":"earlier"}' "$g/plans/spawns.jsonl"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
+  cmp "$g"/spec-lint.py.bak-* "$TMP/old-reader"
+  echo '# stale' >>"$g/source-index.py"
+  expect_rc 1 'source-index.py' -- python3 "$ready" "$p" "$ROOT"
+  cp "$ROOT/tools/source-index.py" "$g/source-index.py"
+  echo '# stale' >>"$p/.claude/agents/02-implementer.md"
+  expect_rc 1 'workflow BLOCK' -- python3 "$ready" "$p" "$ROOT"
+  return 0
+}
+
+collect_case GR-ready case_graft_adopts_workflow "GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW: reconcile configured engines before handoff, refuse unknown logic, stale helpers and stale projections"
+
 # ---- round 8.5.0: engines arrive by graft; the first worth baseline (SPEC-0010)
 # X644 to X646 reconcile the engines v8.4.0 shipped onto a plant with its own
 # test layout (tests/fixtures/spec-convert/plant and configure.py there); X647

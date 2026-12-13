@@ -16,30 +16,20 @@ GRAPH DISCIPLINE — execute before reading any source:
    Everything else a loaded node lists (leaves, children, links,
    neighbours) is a menu: open an item only when its one-line
    "load when" serves your task, and list the rest as skipped.
-3. Before reading the files you will touch, check that each stack
-   element they use (extension, path, manifest, lockfile) and their
-   area has an `expertise.*` node, owning node or `libraries/` page in
-   the route; for each one missing, run `--plan "<that element>"` and
-   load what it reports. Declare in `graph_route:` what you loaded,
-   skipped, and widened (with the reason).
-4. Link to the node that owns a fact; do not restate it. The graph
-   outranks your memory of APIs and versions. A fact the graph states
-   is settled: use it as stated; re-deriving or re-checking it spends
-   what the graph saves. Facts about code are current only where your
-   brief carries a code-anchor line saying no code changed; otherwise
-   check the code facts you rely on against the code. An unknown fact
-   is "not recorded": never invent a version, URL or identifier.
-5. Every read, search and tool call serves the deliverable; stop when
-   it is complete and trusted. Read a spec by contract:
-   `python3 docs/graph/spec-lint.py --slice --refs SLUG...`, then open
-   only the §6/§7 headings it cites. Return only what your parent
-   needs (`method.minimum-sufficient-work`).
-6. Leave shared git state alone: `git stash`, `checkout`, `restore`,
-   `reset` and `clean` move other writers' uncommitted files. Take a
-   baseline by copying the file or `git show HEAD:<path>`
-   (`delegation.wave-baseline`).
-7. No graph nodes yet (bootstrap pass): report the failed probe and
-   stay inside the paths this brief names.
+3. Before source reads, check route coverage for the area and stack
+   (extensions, paths, manifests, lockfiles). For each missing owner,
+   `expertise.*` or `libraries/` page, run `--plan "<element>"` and load
+   results. Report loads, skips and widening with reasons.
+4. Link to the owning node. Use recorded facts over memory without
+   re-deriving them. Verify code facts you rely on against source unless
+   the brief's code anchor says unchanged. Never invent missing facts.
+5. Read specs once per scope with the brief's slice command or, if absent,
+   `python3 docs/graph/spec-lint.py --slice --refs SLUG...`. Read only
+   cited §6/§7 sections, fetching missing ranges. Recheck after changes
+   or context loss. Stop when verified. Return only what the parent needs.
+6. Protect shared git state. No stash, checkout, restore, reset or clean.
+   Copy files or use `git show HEAD:<path>` for the wave baseline.
+7. No graph nodes yet? Report the failed probe and stay in briefed paths.
 ```
 
 ## Companion requirements (also carried by every brief)
@@ -50,13 +40,12 @@ its slot and logs the spawn (`delegation.tracing`).
 ```
 COMPANION:
 - Routed by: {{the protocol phase, the agent-lint --route line and band,
-  or the override rationale}}. brief.py logged it with your spawn_id, role
-  and effort, so your handback starts at `status:`. At a LOW/NONE band,
-  name the gap in `out_of_domain_needed`: the fitting specialist, or the
-  expertise the graph still needs.
-- End your turn with the HANDBACK payload; at an out-of-domain boundary
-  name the specialist in `recommended_next`. Past the soft target, write
-  the overflow note as you work and name it (handback-payload.md, Rules).
+  or the override rationale}}. Logged with spawn_id, role and effort.
+  LOW/NONE requires the gap in `out_of_domain_needed`. At a boundary
+  name the specialist in `recommended_next`.
+- Return HANDBACK from `status:`. On clean completion omit empty gap,
+  tool and skill fields per handback-payload.md. Keep all caveats.
+  Past the soft target write and name the overflow note as you work.
 ```
 
 Where `brief.py` ran the router for this exact task line and role, it adds a
@@ -64,17 +53,13 @@ third block, bound by a fingerprint to the task line, the role and the state of
 the graph, so the worker does not run the same calculation again:
 
 ```
-ROUTE (precomputed by brief.py for this task line and role):
+ROUTE (check before step 1):
 - fingerprint: {{fingerprint}}
 - load: {{load}}
-Run `python3 docs/graph/brief.py --route-check {{fingerprint}} --task "<the
-task line above>" --role {{role}}` once. `route ok` means the router already
-ran for this task line and role against this graph: load these nodes whole
-with their `requires:` closure, skip step 1, and report `graph_route: as
-routed` plus whatever you load beyond it or skip (the spawn log holds the ids). Any
-other answer (stale, mismatch, an error) means run step 1 as written. Steps 3
-and 4 still apply to the files you touch: a stack element the route lacks gets
-its own `--plan`, and a dependency you discover widens the route.
+Run `python3 docs/graph/brief.py --route-check {{fingerprint}} --task "<exact task line>" --role {{role}}` once.
+Only `route ok` replaces step 1. Load these nodes whole with their
+`requires:` closure. Report `graph_route: as routed` plus skips and
+widening. On any other result run step 1. Always follow steps 2–7.
 ```
 
 The caller also owes these, around the blocks:

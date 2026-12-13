@@ -30,14 +30,13 @@ est_tokens: 1700
 A funnel worker (`tester`, `implementer`, `reviewer`) brief names **one**
 well-defined step and its inputs (the contract slugs, the test paths, the
 diff), so the worker spends its tokens on the work, not on rediscovering
-context. From a spec the brief names only the slugs the step touches and
-copies no spec text: the worker reads them with `python3
-docs/graph/spec-lint.py --slice --refs --body SLUG...` (bootstrap step 2), which
-prints the block, its §10 rows, the §6/§7 sections it cites (each bounded, with a
-pointer to the rest) and the §9 criteria naming it; without `--body` the cited
-sections are headings only. The orchestrator re-slices an
-oversized step *before* spawning, per `docs/graph/plans/grill.md` §9
-(increment shape).
+context. Each worker reads its assigned contracts together with
+`python3 docs/graph/spec-lint.py --slice --refs --body SLUG...` (step 5). The brief maps rows to slugs without copying spec text. Keep each
+row's gate and evidence separate. Read the blocks, matching §10 tests, named
+§9 criteria and cited §6/§7 sections, following pointers beyond the cap.
+Refresh on changes, wider scope or lost context. Reviewers read independently.
+Re-slice oversized steps *before* spawning per
+`docs/graph/plans/grill.md` §9 (increment shape).
 
 **At the boundary, stop.** A step may be a batch of increments, sized by
 the tables in `delegation.effort-scale`. A worker that discovers

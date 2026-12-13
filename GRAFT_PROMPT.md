@@ -82,6 +82,12 @@ an owner rule in the graft's session record, beside the value it became.
 
 ## Run the graft
 
+Work from the **new seed**. The plant's installed protocol may predate the
+upgrade. Save the original ledger base, rehearse on a copy, and show the
+diff before seeking ratification. After authorized placement follow Phase 7's
+engine adoption and run `tools/graft-ready.py` against the applied plant.
+Keep the results separate. Hand off in a fresh plant session.
+
 Now **execute the graft protocol — `protocols/graft.md` — in full**: read it,
 then drive every phase and every gate it defines, in order, including its
 three-way reconciliation, the **pure-graph rebalance (Phase 6)**, and its

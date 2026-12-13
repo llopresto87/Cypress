@@ -4089,7 +4089,7 @@ if [[ ${CHECK:-0} -eq 1 ]]; then
         log "--check: no generated views are in scope. The github-copilot views are"
         log "  checked when the run names github-copilot, and the opencode projections"
         log "  when it names opencode and the plant's record carries it. This run has"
-        log "  neither, so nothing was checked."
+        log "  neither. The hook and harness results above still apply."
         exit $hooks_rc
     fi
     stale=$hooks_rc
@@ -4674,16 +4674,27 @@ fi
 
 log "done. FILES ARE PLACED — the project is NOT grown yet."
 log ""
-log "Next step (the HAND OFF phase): open a NEW agent-capable chat ROOTED AT the"
-log "target directory (never the seed — a first install's roster may not be"
-log "registered until then, see delegation.harness-registration) and paste the"
-log "one entry prompt from:"
-log ""
-log "    $PROJECT_DIR/EXPERT_SEED_INSTALL_PROMPT.md"
-log ""
-log "That prompt drives the GROW IN FULL phase: Sonnet-class scouts and"
-log "Opus-class authors execute docs/graph/protocols/grow.md end to end under"
-log "its completeness contract (grow.completeness-contract) — every"
-log "evidence-backed node and leaf, not a skeleton. /initialize is only a"
-log "coding-tool adapter to the entry fork: grow when there is source to"
+if [[ $KEEP_DIVERGED -eq 1 ]]; then
+    log "Graft placement only. Keep the pre-install ledger base and the backup dates."
+    log "Complete Phase 7 of the new seed's protocols/graft.md before handing off."
+    log "Use tools/graft-ready.py to reconcile the engines and verify the installed workflow."
+    log "Start a new plant session after the gates pass."
+elif [[ $PRIOR_INSTALL -eq 1 ]]; then
+    log "Existing installation. A re-install preserves configured engines and does not complete a graft."
+    log "For an established plant use the new seed's GRAFT_PROMPT.md. For unfinished growth resume grow."
+    log "Verify with tools/graft-ready.py and start a new plant session after the gates pass."
+else
+    log "Next step (the HAND OFF phase): open a NEW agent-capable chat ROOTED AT the"
+    log "target directory (never the seed — a first install's roster may not be"
+    log "registered until then, see delegation.harness-registration) and paste the"
+    log "one entry prompt from:"
+    log ""
+    log "    $PROJECT_DIR/EXPERT_SEED_INSTALL_PROMPT.md"
+    log ""
+    log "That prompt drives the GROW IN FULL phase: Sonnet-class scouts and"
+    log "Opus-class authors execute docs/graph/protocols/grow.md end to end under"
+    log "its completeness contract (grow.completeness-contract) — every"
+    log "evidence-backed node and leaf, not a skeleton. /initialize is only a"
+    log "coding-tool adapter to the entry fork: grow when there is source to"
     log "scout, from-scratch when the repository is empty."
+fi

@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 10.0.1
+- Version documented: 11.0.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -601,17 +601,65 @@ and its own GREEN always go to separate spawns. `brief.py --increments N[,N]
 allows, and `--alone <reason>` records a GREEN batched alone on purpose. The
 notice never refuses a brief.
 
+#### One spec read per worker and batch
+
+For a batch of related increments, give `brief.py` the assigned numbers
+together with `--increments 3,4 --unit U`. It builds one
+`spec-lint.py --slice --refs --body` command for their contract slugs.
+Each row keeps its own scope, evidence and gate. Each reviewer and security
+worker reads the spec independently. Reread affected material after changes,
+scope expansion or context loss.
+
+The current spec reader prints shared test rows, acceptance lines and cited
+section bodies once per file in that read. It keeps both files if two specs
+declare the same slug. Older plants can still use the combined command
+when their reader supports the flags. A plain reinstall preserves an existing
+`docs/graph/spec-lint.py`. Graft Phase 7 adopts the current reader while
+retaining project test settings. The project's specs stay as written.
+
+For the author and tester, each brief asks the source index once for
+the batch. Each increment still gets its own direct dependents, covering
+tests and unresolved paths. The index checks its inputs again on the next
+brief. An older reader falls back to the separate queries. The map guides
+the first read and never replaces an independent check.
+
+Keep the plan with the task. The proposed spawn and gate commands carry a
+non-default plan. For a plan in another directory the brief's route check
+uses the log beside that plan. A route notice, a changed fingerprint or
+missing evidence still sends the worker to the router. A coverage warning
+uses the result already computed for that brief.
+
 #### The cycle driver reads the cycle's state
 
 `cycle.py --next` adds, for each ready batch, the spawn it authorizes with every
 parameter a tool decides (role, kind, label, effort, model class, shared files
 and specs, evidence owed, the record command after the handback, the states the
 batch moves through, and whether the session could make the change itself), and
-names what stays the lead's judgment. `cycle.py evidence record|check` keeps the
-results of suite and gate runs, so a run is skipped only when its command, its
-environment and every file it reads are unchanged, the result is fresh, no
-failure or outside dependency was recorded on those inputs, and the check need
-not be independent of its author (`delegation.evidence-reuse`).
+names what stays the lead's judgment.
+
+For the first implementation of a single ready GREEN that owes a build sheet,
+the lead can add `--first-case 2` to the proposed `brief.py --role implementer
+--kind increment` command. Choose the one-based bullet in the approved
+`## Acceptance` section that exercises a settled boundary, such as explicit zero.
+Leave the flag off when there is no such case. Return an open decision to its
+owner. A changed sheet needs a new approval. The spawn log records the selected
+number and design hash. It cannot tell whether the worker used the cue.
+
+Keep the first diff separate from corrections during `precheck`. The session
+briefs the reviewer on the tested revision and records the verdict with
+`record-review`. On a security path, pass all reviewer findings to security
+before fixing the covered files. For a governed GREEN with a recorded verdict
+or a matching commit, `--next` shows the pending handoff. Group findings by
+cause and apply [the recovery rules](protocols/recover.md). Recheck changed
+files with the required roles. `--accepted` checks recorded outcomes on landed
+work. The session still owes the tip run and final verification.
+
+`cycle.py evidence record|check` compares the command, environment, inputs,
+freshness and author against the unit's ledger. For gates, use `cycle.py gate`
+or `precheck` directly. Both require evidence of test execution for a behavioral
+pass. A build-only or older unmarked pass requires a fresh run. Rerun when
+ignored inputs or installed dependencies change. Keep independent checks
+independent ([delegation.evidence-reuse](core/method/delegation-wave-integrity.md)).
 
 `docs/graph/cycle.py --unit <unit>` prints the state of a build cycle in one
 read: ready batches, held increments with their condition, the expected-red
@@ -1029,7 +1077,8 @@ steps run from the seed, and none of these tools is placed into a plant:
 `tools/graft-ledger.py` prints the base and each machinery file's three-way
 class, `tools/graft-run.py` rehearses the install, engines, audits and lints on
 a copy outside the plant and prints the gate table, `tools/graft-graph-engine.py`
-reconciles the engines, `tools/graft-audit.py` classifies the backups, and
+reconciles the engines, `tools/graft-ready.py` checks the applied workflow
+and hosts after graft or growth, `tools/graft-audit.py` classifies the backups, and
 `tools/spec-convert.py` writes the mechanical part of a spec's move to the kinds
 form once the steward has ratified it ([spec conversion](#enf-spec-convert)).
 
@@ -1505,7 +1554,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 821 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 866 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
 
 ## 15. Glossary
 <a id="glossary"></a>

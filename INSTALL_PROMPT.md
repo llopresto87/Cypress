@@ -34,48 +34,47 @@ empty one it does not. Paste this whole file into an agent-capable chat and foll
 ## How it runs — one flow, three phases
 
 You may **start this chat rooted at the seed** (it is the source you copy from)
-or already rooted at the target. Either way the flow is the same.
+or already rooted at the target. Keep the seed checkout available through
+growth. On re-entry from the installed `EXPERT_SEED_INSTALL_PROMPT.md` after
+successful placement, resume at Phase 2 in the fresh target session. Skip
+Phases 0 and 1.
 
 **Phase 0 — PLACE (may run from the seed).** Install CYPRESS from
 `{{seed path; locate this repository if already in scope}}` into
-`{{target project or umbrella; default: current working directory}}` by invoking
-the placement mechanism — normally `./install.sh <tool> --project-dir <target>`
+`{{target project or umbrella; use the current directory only if it is the target}}`
+with `<seed>/install.sh <tool> --project-dir <target>`
 (or `all`), additive, preserving every target-owned file. Install only the host
 adapters actually used. This step places files; it does not grow anything.
 
-**Phase 1 — HAND OFF (the registration boundary).** Growth dispatches specialists
-by name, and a host registers its agent roster when a session *starts* — so the
-session that just placed the roster (and any session rooted at the seed) cannot
-spawn it yet. **Re-enter this prompt in a fresh session rooted at the target**
-before growth dispatches anything; this is expected and is not a failure. The
-target now carries `EXPERT_SEED_INSTALL_PROMPT.md`, a copy of this prompt, for
-exactly this re-entry and for later refreshes. If a restart is truly impossible,
-use the recorded role-emulation fallback and report it in the delivery.
-`docs/graph/method/delegation-bounds.md` (`delegation.harness-registration`) is the
-single home for both the remedy and the fallback. Restart or the recorded
-fallback are the two responses; a generic worker silently standing in for a
-named specialist is not one.
+**Phase 1 — HAND OFF (the registration boundary).** Give the owner the seed
+and target paths. **Re-enter this prompt in a fresh session rooted at the
+target** so the host loads the installed instructions. A session that placed
+the roster may still lack its specialists. Follow
+`docs/graph/method/delegation-bounds.md` (`delegation.harness-registration`)
+for the preflight, host differences and remedies. Use its recorded role-emulation
+fallback only when the remedies are unavailable, and disclose it in delivery.
 
 **Phase 2 — GROW IN FULL.** From the target-rooted session, **execute the
 complete `grow` protocol — `docs/graph/protocols/grow.md` — in full**: read it,
 then drive every phase it defines, in order (detect scope → scout internal
 evidence → retrieve external upstream evidence via `research-scout` → model and
 author → grow source-backed leaves → the `docs-librarian` rebalance pass
-(connect and fertilize) → independent validation → canonize → delivery and
-maturity). Honor its
+(connect and fertilize) → independent validation → canonize → final readiness
+check → delivery and maturity). Honor its
 **completeness contract in full**. That contract is mechanical, not a promise
 you make about your own work: reconcile the scouts' findings into the stack
 inventory, run
 `python3 <seed>/tools/growth-audit.py <plant> <seed> --plan` to turn each item
-into the artifacts growth owes it, author them, then run
-`python3 <seed>/tools/growth-audit.py <plant> <seed>` and route every finding
-back to an author. Repeat until it exits 0: every row is covered to evidence,
-absent with a reason and the paths you searched, or a named blocker
+into the artifacts growth owes it, author them, then follow Phase 6 of
+`grow` to configure the confirmed test layout and validate coverage with
+`python3 <seed>/tools/growth-audit.py <plant> <seed>`. Route findings back
+to authors within the protocol's recovery limit. Require exit 0. Every row
+must be covered to evidence, absent with a reason and paths searched, or
+carry a named blocker
 (`docs/graph/templates/prompts/growth-coverage-record.md` defines each). Phase 6
-validation then passes against the graph rather than the file tree. Work from
-the node itself, not a summary. If the target has no executable evidence,
-`grow` is the wrong protocol for it:
-`protocol.initialize` owns the entry fork and hands an empty repository to
+also requires the other gate rows, including `grow.gate.readiness` after
+canonize. If the target has no executable evidence, follow the entry fork in
+`protocol.initialize` instead. It hands an empty repository to
 `from-scratch`, a nine-phase workflow that authors the project and its graph
 and ends at `deliver`. It does not return here.
 
@@ -152,8 +151,9 @@ grown, the librarian rebalance report, the **coverage record**
 (`.cypress/coverage.json`, and the `growth-audit.py` run that passed over it),
 checks and results, excluded/untrusted evidence, honest unknowns, and one
 highest-leverage next action with its task tier (kernel §0), so the next session
-starts classified. Run the `canonize` close-out before delivering. Call the
-plant mature when the graph proves it and the coverage gate is green; template
-files alone prove nothing. Commit the coverage record with the graph —
-it is how the next session, and the next graft, can tell what this growth
-covered from what it never looked at.
+starts classified. Report the final `grow.gate.readiness` command and result
+separately from coverage. A failed or skipped check blocks handoff as grown.
+Advise the owner to restart in a fresh session rooted at the target before
+the next task. Commit the coverage record with the graph so the next
+session and the next graft can see what growth covered and what it
+never looked at.

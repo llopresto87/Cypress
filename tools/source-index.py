@@ -2240,6 +2240,28 @@ def hints(plant: Plant, inventory: list) -> list:
     return found
 
 
+def brief_maps(groups: list[list[str]], root: Path) -> list[dict]:
+    """Private cycle.py request. Share the inventory for this brief only.
+    Keep each row's reach, depth, test policy and incomplete records independent."""
+    plant, body, _, issues = load_index(root, force=False)
+    usable = not any(p["reason"] in ("git-unavailable", "no-repository") for p in issues)
+    index = Index(plant, body, usable)
+    results = []
+    for paths in groups:
+        pair = {}
+        for query, depth, key in (("impact", 1, "dependents"), ("affected-tests", DEFAULT_DEPTH, "tests")):
+            args = argparse.Namespace(paths=paths, depth=depth, history=False)
+            doc = {"query": query, "incomplete": list(issues)}
+            query_answer(doc, args, root, plant, body, usable, index=index)
+            pair[query] = {key: doc[key], "incomplete": sorted(doc["incomplete"], key=problem_order)}
+        results.append(pair)
+    return results
+
+
+def problem_order(r):
+    return r["reason"], r["subject"], r["candidates"], r["detail"] or ""
+
+
 def answer(query: str, args, root: Path) -> dict:
     started = time.perf_counter()
     plant, body, cache, problems = load_index(root, force=query == "build")
@@ -2255,15 +2277,16 @@ def answer(query: str, args, root: Path) -> dict:
         doc["seconds"] = time.perf_counter() - started
     else:
         query_answer(doc, args, root, plant, body, usable)
-    problems.sort(key=lambda r: (r["reason"], r["subject"], r["candidates"], r["detail"] or ""))
+    problems.sort(key=problem_order)
     return doc
 
 
-def query_answer(doc: dict, args, root: Path, plant: Plant, body: dict, usable: bool):
+def query_answer(doc: dict, args, root: Path, plant: Plant, body: dict, usable: bool, *, index=None):
     """The answer of a query, added to `doc`: the inputs, the walk or the
     citation join or the definitions, and their incomplete records."""
     query, problems = doc["query"], doc["incomplete"]
-    index = Index(plant, body, usable)
+    if index is None:
+        index = Index(plant, body, usable)
     if query == "symbols":
         doc["not_read"] = list(source_paths.NOT_CODE)   # the code-path rule bounds definitions
         doc["names"], more = index.definitions(args.names)
@@ -2429,7 +2452,19 @@ def parse(argv):
 
 def main(argv=None) -> int:
     try:
-        args = parse(sys.argv[1:] if argv is None else argv)
+        argv = sys.argv[1:] if argv is None else argv
+        if argv == ["--brief-maps"]:
+            try:
+                groups = json.load(sys.stdin)
+            except ValueError:
+                raise Usage("invalid brief map request")
+            if not isinstance(groups, list) or not groups or not all(
+                    isinstance(row, list) and row and all(isinstance(p, str) and p for p in row)
+                    for row in groups):
+                raise Usage("expected nonempty groups of paths")
+            print(json.dumps(brief_maps(groups, Path.cwd())))
+            return 0
+        args = parse(argv)
     except Usage as e:
         print(f"usage: source-index.py {{build|impact|affected-tests|anchors|symbols}} ...: {safe(e)}",
               file=sys.stderr)

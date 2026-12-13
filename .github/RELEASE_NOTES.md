@@ -1,20 +1,26 @@
-## 10.0.1 — role adaptation repaired: ambiguous bindings, Prime isolation, host checks, graft recovery (2026-12-13)
+## 11.0.0 — fewer repeated reads and one repair round for related findings (2026-12-13)
 
-A review of 10.0.0 found that the role-adaptation mechanism could deliver the wrong text, publish half a refresh, report a Prime plant ready when it was not, and lose a local edit through graft. This round repairs each of those and adds no mechanism: one optional plant-owned node, one binding, one composer, as ADR-0039 decided. The version is a patch because no contract that worked before changes; a plant with no adaptation sees the same bytes as 10.0.0.
+CYPRESS now carries a settled acceptance example into implementation and shows which review comes next. A worker assigned several increments can read their shared contracts together. Each increment keeps its own gate and evidence.
 
-### What changed
+### Implementation and review
 
-- A binding field written twice is refused. The frontmatter reader (`frontmatter.py`, its three copies) keeps the last value as before and now also records every top-level occurrence on the parsed mapping. The composer and the router read it, so a node that writes `adapts` anywhere, or the role format on any `format` line, stays a candidate even when a later `format: ordinary` would have hidden it. A repeated `adapts`, `format`, `id`, `kind`, `origin` or `name` is a lint error naming each line and value, in either order. No role receives text from it and it never enters a route.
-- The target of `adapts` must be carried by exactly one `kind: agent` charter in `docs/graph/agents/`. Two charters claiming one id, a wrong-kind holder and a repeated `id` line are named with every competing path; no name, file name or order breaks the tie.
-- An adaptation whose body renders to no instruction (only headings, comments or a `## Neighbours` list) is refused. Any real line of text passes; no length or suitability is judged.
-- Prime Agent: `status-extension.ts` no longer shares an empty-key slot between sessions. Each event reads its session id and depth once; a child runs nothing and keeps nothing; one session's resets run in order; delivery rechecks id and depth after the await. A session with no readable id gets at most one derived run per plant and no ledger reset, never another session's text; unknown depth gets the "not delivered" line and no parent instructions. `brief.py --charter` now reads the charter through the composer's parser, so `name: "tester"` resolves the same in the brief and in the composer. A new Node harness (`tests/helpers/prime-status-extension.mjs`) runs the real extension against a simulated host; CI runs it under Node 24 with the runtime required.
-- `install.sh <hosts> --recompose-agents` renders and validates every selected host in the run's stage before it places anything. A model-map error on one host leaves the plant byte-identical, in either argument order. A write failure after validation says what was written, that `docs/graph/` is untouched, and to re-run the same command.
-- `install.sh prime-agent --check` and `all --check` now fail with a specific repair when the Prime extension, hook core or composer is missing, or when the installed hook's startup response does not lead with the orchestrator prompt the composer produces. The check runs the installed hook with the extension's own interpreter and flags, writes nothing, and recommends no Prime recomposition. A plant with no Prime installation is not failed for lacking it.
-- `growth-audit.py` keeps its `CONTRADICTED` verdict and replaces "no host carries it" with the source problem, its scope and the repair. It says an old generated file may carry the earlier text and a running session keeps its prompt; it claims no hot reload.
-- `graft-audit.py` no longer subtracts every adaptation line from every backup. It removes only the exact rendered section of the right role and node, composed by the seed's own composer over the plant's data, and only where it ends a derived file. A line lost from a charter or method is found as `CUSTOMIZED` whether or not the same words sit in an adaptation.
-- `graft-run.py` names each adaptation defect class on the routes row when the installer stops, says what did not run, and clears the row after the owner's repair in a second rehearsal. The downgrade test separates a reusable fact from an obsolete obligation, keeps "strip both fields" as a negative control, and checks the three recoveries against the real v9.4.0 engine. `protocols/graft.md` states the retire-first and re-home steps.
-- Records: SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0012 and SPEC-0013 carry the new contracts and test mappings.
+- For the first dispatch of a single ready GREEN that requires a build sheet, the lead can add `--first-case 2` to `brief.py`. This asks the implementer to work through the second approved Acceptance item before editing. The full checklist still applies at handback. An open product decision goes back to its owner.
+- `cycle.py --next` shows pending reviewer and security work. On a trust path, collect both assessments of the tested revision before fixing related findings together. Changed files need fresh verdicts. The session still decides when to dispatch and when to escalate.
+- Reviewers read the spec independently. Their briefs omit the authors' source map. The shorter shared instructions keep route checks, source verification, lane protection and handback requirements.
 
-### What is not verified
+### Repeated reads and verification
 
-No live Claude Code, OpenCode or Prime session ran. Whether live Prime evaluates the extension once per session, orders callbacks as the harness simulates, or keeps session objects stable is not established. Whether an adaptation improves a role's work is unmeasured: no model comparison ran. The graft audit is signal-based and cannot prove that arbitrary text survived.
+- The tester or implementer gets one contract command per batch and one source inventory for the assigned rows. Each row keeps its own impact and test results. A routing warning uses the existing router response. A nested plan keeps its own spawn log, and proposed dispatch and gate commands preserve the selected plan.
+- A behavioral gate can reuse a pass only when the record shows tests ran. An interrupted run leaves a log and no reusable result. Standalone `evidence check` still checks identity and freshness.
+
+### Compatibility checks
+
+The CI job that runs the OpenCode and Prime fixtures now fetches the historical tag needed to test an older graph reader.
+
+### Upgrading a plant
+
+Use the new seed's `GRAFT_PROMPT.md` for an existing plant. Phase 7 now reconciles the configured engines from the original ledger base and checks the applied workflow with `tools/graft-ready.py`. A stale reader, missing template or failed host check blocks handoff. Growth runs the same final check. Start a fresh plant session once the gates pass.
+
+Expect a fresh behavioral run for older passes without proof of execution. A plain reinstall preserves the old spec reader. The cycle driver falls back to separate queries when the installed source index lacks batch support.
+
+The checks use synthetic projects and scripted review outcomes. They do not establish live model quality, fewer repairs or lower bills.
