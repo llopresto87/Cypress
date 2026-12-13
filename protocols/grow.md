@@ -589,8 +589,9 @@ place and says so, and `grow.gate.spec-wired` reports it open, not wired.
 **The same ask carries the facts the seed's tools read (`grow.plant-needs`).**
 On Claude Code: the billing mode and the cache lifetime the owner wants for
 the lead and for the workers. On opencode: the `provider/model` for each map
-row, with the `#<variant>` its effort calls for where the model has one. On
-any host other than Claude Code: where the host reports a spawn's token usage.
+row, with the `#<variant>` its effort calls for where the model has one.
+On Codex, record model IDs per class and effort in the Codex section of
+`docs/graph/models.md`. On any host other than Claude Code: where the host reports a spawn's token usage.
 On every plant: whether it marks trust paths (yes names the crosscuts; no is
 recorded, and every increment is then read as on a trust path).
 

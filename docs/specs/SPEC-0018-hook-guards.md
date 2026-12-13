@@ -17,7 +17,8 @@ status_evidence: tests/test-bound-hook.sh, tests/test-nested-checkout.sh and tes
 - **Related grill section:** none (back-written over shipped behavior)
 - **Related ADRs:** adr-0003-enforcement-layering-honesty (each guard is
   preventive and fails open on its own bug); adr-0024-one-hook-core-per-session-residency
-  (one `bound-hook.py` core serves Claude Code and the OpenCode plugin);
+  (one `bound-hook.py` core serves Claude Code, OpenCode and Codex CLI);
+  [ADR-0040](../decisions/adr-0040-codex-cli-first-class.md);
   adr-0035-evidence-authorizes-a-change
 - **Related specs:** SPEC-0001-install-placement (it places the hooks, wires
   them, and owns BLOCKING_HOOK_WIRING_FAILS_OPEN_ON_A_MISSING_SCRIPT and
@@ -38,8 +39,8 @@ status_evidence: tests/test-bound-hook.sh, tests/test-nested-checkout.sh and tes
 
 Three guards ship into every Claude Code plant and run on input the seed does
 not control. `bound-hook.py` (`integrations/claude-code/bound-hook.py`,
-placed at `.claude/bound-hook.py`, the PreToolUse guard on Bash and the core
-the OpenCode plugin calls) refuses a blocking-prone shell command that carries
+placed at `.claude/bound-hook.py` and `.codex/bound-hook.py` for the
+PreToolUse Bash guard and called by the OpenCode plugin) refuses a blocking-prone shell command that carries
 neither a bound nor a detached launch. The plant-root boundary
 (`_is_plant_root`, held byte-identical in `route-hook.py`, `status-hook.py` and
 `agent-lint.py` by `tests/seed-lint.py`) stops each upward walk for a plant
@@ -50,13 +51,15 @@ ancestor's script or roster. `resume-hook.py`
 SendMessage) refuses new work sent to a worker whose prompt cache is cold.
 Each is a security control: it refuses an input class, and fails open on input
 it cannot read. This spec states the classes each refuses and allows exactly
-as the existing cases assert them. It is back-written: no behavior changed.
+as the existing cases assert them. The original spec was back-written over
+the guard core. Codex CLI uses the same decision contract.
 
 ## 2. Scope
 
 - **In scope:**
   - `bound-hook.py`: every label group of `tests/test-bound-hook.sh`, its five
-    `opencode:` cases (the core's side of the OpenCode envelope) among them
+    `opencode:` cases (the core's side of the OpenCode envelope) among them.
+    Codex CLI submits the same `Bash` command shape and uses exit 2 to refuse
   - the plant-root boundary of the upward walks: `tests/test-nested-checkout.sh`,
     the ancestor-denied cases, the own-root cases and the status-hook reset case
   - `resume-hook.py`: every case of `tests/test-resume-hook.sh` except X507,
@@ -88,7 +91,8 @@ as the existing cases assert them. It is back-written: no behavior changed.
 A model in a plant issues `npm install`. The host does not run it; the model
 reads `[bound-hook] BLOCKED:` with the command quoted and two forms it can
 re-issue: bounded with `timeout`, or detached with `setsid nohup`, a log and a
-recorded pid. A plant checked out inside another repository routes, lints and
+recorded pid. Codex CLI wires the Bash guard with `^Bash$` after hook
+trust. The worker cache and continuation guard applies on Claude Code. A plant checked out inside another repository routes, lints and
 resets against its own files only. A lead that sends new work to a worker that
 handed back long ago is refused, told to brief a fresh worker, and told how to
 declare a small follow-up with `continuation:`.
@@ -485,3 +489,8 @@ session directory of worker transcripts aged once with `os.utime`.
   `--route` arm had asserted nothing, `--route` exiting 2 there); the bound-hook
   docstring and README now say what the code does (exit 0, empty stderr), so
   BOUND_HOOK_FAILS_OPEN_ON_INPUT_IT_DOES_NOT_GUARD states it.
+
+- 2026-12-13 — Codex places the shared guard and dispatches its native
+  `PreToolUse` Bash payload to it under ADR-0040. The guard keeps its
+  exit-2 refusal contract. Codex wiring and hook trust are separate from
+  the core's decision.

@@ -82,23 +82,17 @@ impl HeaderButton {
     /// The tooltip text, in the form `Tooltip::enter_area` takes.
     pub(super) fn tooltip(self) -> &'static std::ffi::CStr {
         match self {
-            HeaderButton::More => c"More console actions",
+            HeaderButton::More => shortcuts::tooltip("More console actions", PaneCommand::PaneMenu),
             HeaderButton::Split => c"Split or move this console",
-            HeaderButton::Minimize => c"Minimize (Ctrl+Shift+D)",
-            HeaderButton::Zoom => c"Zoom this console (Ctrl+Shift+Z)",
-            HeaderButton::Close => c"Close this console (Ctrl+Shift+W)",
+            HeaderButton::Minimize => shortcuts::tooltip("Minimize", PaneCommand::Minimize),
+            HeaderButton::Zoom => shortcuts::tooltip("Zoom this console", PaneCommand::Zoom),
+            HeaderButton::Close => shortcuts::tooltip("Close this console", PaneCommand::Close),
         }
     }
 
     /// The accessible-style name, also the tooltip.
     pub(super) fn name(self) -> &'static str {
-        match self {
-            HeaderButton::More => "More console actions",
-            HeaderButton::Split => "Split or move this console",
-            HeaderButton::Minimize => "Minimize (Ctrl+Shift+D)",
-            HeaderButton::Zoom => "Zoom this console (Ctrl+Shift+Z)",
-            HeaderButton::Close => "Close this console (Ctrl+Shift+W)",
-        }
+        self.tooltip().to_str().expect("header tooltips are UTF-8")
     }
 }
 
@@ -789,6 +783,27 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_names_and_tooltips_follow_remaps_and_clears() {
+        std::thread::spawn(|| {
+            let original = HeaderButton::Close.tooltip();
+            let ignored = shortcuts::install(&[
+                ("console.close".into(), "Ctrl+Shift+Z".into()),
+                ("console.zoom".into(), "None".into()),
+                ("console.minimize".into(), "Shift+F3".into()),
+                ("console.menu".into(), "None".into()),
+            ]);
+            assert!(ignored.is_empty(), "{ignored:?}");
+            assert_eq!(HeaderButton::Close.name(), "Close this console (Ctrl+Shift+Z)");
+            assert_eq!(HeaderButton::Zoom.name(), "Zoom this console");
+            assert_eq!(HeaderButton::Minimize.name(), "Minimize (Shift+F3)");
+            assert_eq!(HeaderButton::More.name(), "More console actions");
+            assert_eq!(original.to_str().unwrap(), "Close this console (Ctrl+Shift+W)");
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn viewport_offsets_are_derived_from_the_header_constants() {

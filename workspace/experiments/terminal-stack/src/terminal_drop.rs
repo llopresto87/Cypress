@@ -237,7 +237,7 @@ pub fn quote(path: &str, shell: Shell) -> String {
 // and now expects the `Paste` that carries the data.
 thread_local! {
     static HOVER: Cell<Option<u64>> = const { Cell::new(None) };
-    static ARMED: Cell<Option<u64>> = const { Cell::new(None) };
+    static ARMED: Cell<Option<(u64, std::time::Instant)>> = const { Cell::new(None) };
     static PANEL_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -253,7 +253,7 @@ pub fn set_hover(id: Option<u64>) -> bool {
 
 /// The pane that accepted the release now expects the dropped text.
 pub fn arm(id: u64) {
-    ARMED.with(|armed| armed.set(Some(id)));
+    ARMED.set(Some((id, std::time::Instant::now())));
 }
 
 pub fn disarm() {
@@ -262,7 +262,16 @@ pub fn disarm() {
 
 /// True once for the pane that accepted the release.
 pub fn take_armed(id: u64) -> bool {
-    ARMED.with(|armed| (armed.get() == Some(id)).then(|| armed.take()).is_some())
+    take_at(id, std::time::Instant::now())
+}
+
+fn take_at(id: u64, now: std::time::Instant) -> bool {
+    let Some((owner, started)) = ARMED.get() else { return false };
+    if now.saturating_duration_since(started) >= std::time::Duration::from_secs(2) {
+        disarm();
+        return false;
+    }
+    owner == id && ARMED.take().is_some()
 }
 
 /// A panel (Settings, Projects, Bookmarks, registration) is open over panes.
@@ -460,6 +469,9 @@ mod tests {
         arm(3);
         assert!(!take_armed(4));
         assert!(take_armed(3));
+        assert!(!take_armed(3));
+        arm(3);
+        assert!(!take_at(3, std::time::Instant::now() + std::time::Duration::from_secs(2)));
         assert!(!take_armed(3));
         arm(3);
         disarm();

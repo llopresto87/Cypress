@@ -1652,6 +1652,9 @@ def x179(base):
 
         def one():
             cmds = wired_commands(rel, event)
+            if sub == ".claude" and event == "SessionStart":
+                check(len(cmds) == 2, f"{what}: expected status and compact recovery")
+                cmds = [cmd for cmd in cmds if script in cmd]
             check(len(cmds) == 1, f"{what}: {len(cmds)} commands wired, expected one")
             envelope = json.dumps({"hook_event_name": event, "prompt": "route this widget task",
                                    "source": "startup"})
@@ -2168,4 +2171,7 @@ PY
 [[ "$SPEC3_RC" == 0 && "$PRIME_RC" == 0 ]] \
   || fail "SPEC-0003 per-prompt injection: the case(s) named above failed"
 
+if [[ -z "${SPEC0003_ONLY:-}" || -n "${GATE_PARENT:-}" ]]; then
+    python3 "$ROOT/tests/helpers/compact.py"
+fi
 echo "test-prompt-hooks: PASS"

@@ -2074,9 +2074,11 @@ Claude Code reads `effort` from subagent frontmatter with the values `low`,
 when omitted the subagent inherits the session's (Claude Code sub-agents page,
 https://code.claude.com/docs/en/sub-agents, retrieved 2026-09-26; available
 levels depend on the model). The seed ships the three lower values only.
-Whether that host offers a per-spawn override: not recorded. Whether opencode,
-Codex or GitHub Copilot read the key: not recorded. No install transform drops
-the key.
+Claude Code's per-spawn override and GitHub Copilot's handling of the key
+are unverified. opencode carries the model map's variant. Codex CLI carries
+the derived effort in the brief and leaves the standalone role TOML free of
+an effort pin. The caller uses the spawn argument where available, with
+host defaults when omitted. See the [host capability matrix](../../documentation/host-capability-matrix.md#effort-override).
 
 Default per agent definition: the `effort:` key in each agent's frontmatter
 (`agents/*.md`) is the one home. It follows the step kind the agent mostly

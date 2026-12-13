@@ -60,7 +60,7 @@ if you brought it the wrong target.
 
 ## The adapter's own hard edges (`initialize.adapter-edges`)
 
-`/initialize` is a convenience adapter for Claude Code, Prime Agent, Codex,
+`/initialize` is a convenience adapter for Claude Code, Prime Agent, Codex (as `$cypress-initialize`),
 opencode, Copilot, and similar coding tools. The primary tool-neutral entry
 point is `INSTALL_PROMPT.md`. When invoked, take the fork above, then enter the
 chosen protocol and execute it as written: orchestration, model-class, routing

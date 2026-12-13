@@ -168,6 +168,18 @@ class BootstrapTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "auxiliary metadata exceeds"):
                     bootstrap.unpack(blob, destination, artifact)
 
+    def test_rejects_chained_long_names_before_recursing_past_limit(self):
+        control = tarfile.TarInfo("metadata")
+        control.type = tarfile.GNUTYPE_LONGNAME
+        control.size = 2
+        blob = self.root / "chain.tar"
+        blob.write_bytes((control.tobuf() + b"x\0".ljust(512, b"\0")) * 17)
+        destination = self.root / "chain"
+        destination.mkdir()
+        artifact = bootstrap.Artifact("Rust", "upstream", "https://example.test/chain.tar", "", 0, 100, 32768)
+        with self.assertRaisesRegex(ValueError, "Too many consecutive tar auxiliary headers"):
+            bootstrap.unpack(blob, destination, artifact)
+
     def test_rejects_small_global_pax_before_it_can_persist_across_members(self):
         blob = self.root / "global.tar"
         with tarfile.open(blob, "w", format=tarfile.PAX_FORMAT, pax_headers={"comment": "global"}) as archive:

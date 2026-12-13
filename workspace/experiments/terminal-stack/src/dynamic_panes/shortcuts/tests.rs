@@ -221,6 +221,41 @@ fn edits_rebind_clear_reset_and_refuse_without_changing_anything() {
 }
 
 #[test]
+fn released_defaults_and_swaps_survive_reload_in_either_order() {
+    let mut table = Table::default();
+    table.apply(Edit::Clear("console.zoom")).unwrap();
+    table.apply(Edit::Set("console.close", chord('z', Mods::CTRL_SHIFT))).unwrap();
+
+    let check = |table: &Table| {
+        let mut saved = table.stored();
+        for _ in 0..2 {
+            let (loaded, ignored) = Table::install(&saved);
+            assert!(ignored.is_empty(), "{ignored:?}");
+            assert_eq!(&loaded, table);
+            saved.reverse();
+        }
+    };
+    check(&table);
+    table.apply(Edit::Set("console.zoom", chord('w', Mods::CTRL_SHIFT))).unwrap();
+    check(&table);
+}
+
+#[test]
+fn rejected_remaps_restore_defaults_through_a_chain_of_claims() {
+    let saved = [
+        ("console.close".into(), "Ctrl+Shift+Z".into()),
+        ("console.zoom".into(), "Ctrl+Shift+D".into()),
+        ("console.minimize".into(), "Ctrl+Shift+F11".into()),
+        ("console.rename".into(), "Ctrl+Shift+J".into()),
+    ];
+    let (loaded, ignored) = Table::install(&saved);
+    assert_eq!(ignored.len(), 3, "{ignored:?}");
+    let mut expected = Table::default();
+    expected.apply(Edit::Set("console.rename", chord('j', Mods::CTRL_SHIFT))).unwrap();
+    assert_eq!(loaded, expected);
+}
+
+#[test]
 fn stored_overrides_round_trip_and_bad_entries_fall_back_to_the_default() {
     let mut table = Table::default();
     table.apply(Edit::Set("console.close", chord('j', Mods::CTRL_SHIFT))).unwrap();

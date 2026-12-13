@@ -9,7 +9,7 @@ byte, with their slots filled, so a brief carries them verbatim by
 construction and neither the caller nor the worker reads the templates.
 `--charter` prepends the role's effective prompt (the charter body, frontmatter dropped, then
 each always_loads node and the plant's role adaptation, as agent_compose.py composes them)
-for a host whose spawn has no agent type to carry it (Prime Agent); Claude Code and
+for a host whose spawn has no agent type to carry it (Prime Agent); Claude Code, Codex and
 opencode agent types carry it, and the flag is refused there. Step 1 routes with
 `--role`, so the worker's route leaves out what its system prompt carries, and
 a task line whose route loads no expertise.* or subsystem.* node is named on
@@ -169,7 +169,7 @@ def effective_charter(role: str) -> str:
     """The role's whole system prompt for a host whose spawn has no agent type
     (Prime Agent): its charter body, each node its `always_loads:` names, and its
     plant adaptation, from agent_compose.py beside this file, the one composer
-    Claude Code's and opencode's projections call. A composition that cannot be
+    the Claude Code, Codex and opencode projections call. A composition that cannot be
     made (an id no node carries, an invalid adaptation) stops the brief, because a
     base-only prompt would not carry what the plant bound to this role."""
     mod = composer()
@@ -1138,7 +1138,7 @@ def main() -> int:
     ap.add_argument("--kind", default="", help="the task kind of the role's effort row (delegation.effort)")
     ap.add_argument("--label", default="", help="the hardest increment effort label, for a `by label` row")
     ap.add_argument("--charter", action="store_true",
-                    help="prepend the role's charter body; Prime Agent only, whose spawn has no agent type (Claude Code and opencode agent types carry it)")
+                    help="prepend the role's charter body; Prime Agent only, whose spawn has no agent type (Claude Code, Codex and opencode agent types carry it)")
     ap.add_argument("--part", required=True, help="file holding the task part, or - for stdin")
     ap.add_argument("--out", default="", help="write the brief here and print only a pointer prompt")
     ap.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
@@ -1193,9 +1193,10 @@ def main() -> int:
         return 2
     plant = GRAPH.parent.parent
     if a.charter and not (plant / ".prime" / "agent").is_dir() \
-            and any(any((plant / d / "agents").glob("*.md")) for d in (".claude", ".opencode")):
-        print("brief: --charter is for Prime Agent, whose spawn has no agent type; on Claude Code "
-              "and opencode the agent type carries the charter in its system prompt", file=sys.stderr)
+            and (any((plant / ".codex/agents").glob("*.toml"))
+                 or any(any((plant / d / "agents").glob("*.md")) for d in (".claude", ".opencode"))):
+        print("brief: --charter is for Prime Agent, whose spawn has no agent type; on Claude Code, "
+              "Codex and opencode the agent type carries the charter in its system prompt", file=sys.stderr)
         return 2
     try:
         effective = effective_charter(a.role) if a.charter else ""

@@ -285,6 +285,7 @@ impl Table {
     pub(super) fn install(saved: &[(String, String)]) -> (Table, Vec<String>) {
         let mut table = Table::default();
         let mut ignored = Vec::new();
+        let mut candidates = Vec::new();
         for (id, text) in saved {
             let Some(row) = spec(id).filter(|row| customizable(row)) else {
                 ignored.push(format!("unknown shortcut \"{id}\""));
@@ -302,9 +303,31 @@ impl Table {
                 ignored.push(format!("\"{id}\": unreadable chord \"{text}\""));
                 continue;
             };
-            match validate(binding, row.id, &table) {
-                Ok(()) => table.set(row.id, Some(binding)),
-                Err(reason) => ignored.push(format!("\"{id}\": {}", reason.message(binding, MAC))),
+            // Release every replaced default before checking conflicts. A saved
+            // map can contain swaps or refer to a key cleared later in the file.
+            if binding != row.default {
+                table.set(row.id, None);
+                candidates.push((row, binding));
+            }
+        }
+        // The first claimant keeps a disputed chord. Restoring a rejected
+        // row's default can invalidate an earlier claim, even along a chain.
+        // Each repeat removes at least one candidate.
+        loop {
+            let before = candidates.len();
+            candidates.retain(|&(row, binding)| {
+                if let Err(reason) = validate(binding, row.id, &table) {
+                    ignored.push(format!("\"{}\": {}", row.id, reason.message(binding, MAC)));
+                    table.set(row.id, Some(row.default));
+                    return false;
+                }
+                if table.binding(row) != Some(binding) {
+                    table.set(row.id, Some(binding));
+                }
+                true
+            });
+            if candidates.len() == before {
+                break;
             }
         }
         (table, ignored)
@@ -389,6 +412,11 @@ pub(super) fn with_chord(text: &str, command: Command) -> String {
         Some(chord) => format!("{text} ({chord})"),
         None => text.to_owned(),
     }
+}
+
+/// FLTK keeps the tooltip pointer after the hover callback returns.
+pub(super) fn tooltip(text: &str, command: Command) -> &'static std::ffi::CStr {
+    intern_c(with_chord(text, command))
 }
 
 /// A `'static` copy of `text`, kept once per distinct text, for the APIs that

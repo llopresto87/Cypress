@@ -75,7 +75,7 @@ impl Bar {
         let dispatch = send.clone();
         input.set_trigger(fltk::enums::CallbackTrigger::Changed);
         input.set_callback(move |_| dispatch(Command::Edit, None));
-        input.handle(move |input, event| {
+        super::text_edit_menu::install(&mut input, move |input, event| {
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 observe_window();
             }

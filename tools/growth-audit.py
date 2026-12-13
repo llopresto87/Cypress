@@ -858,8 +858,7 @@ def plant_projections(plant):
 
 
 # An ordering prefix on a roster filename is presentation, not identity, and
-# `install.sh`'s Copilot transform strips exactly this much when it writes the
-# harness file.
+# `install.sh` strips this prefix when it writes projections by callable name.
 ORDER_PREFIX_RE = re.compile(r"^\d+-")
 
 
@@ -1059,9 +1058,17 @@ def need_model_map(plant, seed, tools):
     cols = [c.strip() for c in header.strip().strip("|").split("|")][2:]
     rows = [[c.strip() for c in m.group(3).split("|")] for m in MAP_ROW.finditer(map_text)]
     filled = lambda cell: bool(cell) and "<" not in cell
-    if not any(filled(c) for row in rows for c in row):
+    codex = {(m[1], m[2]): m[3].strip() for m in MAP_ROW.finditer(_section(text, "Codex") or "")}
+    if not any(filled(c) for row in rows for c in row) and not any(filled(c) for c in codex.values()):
         return f"{GRAPH_HOME}/{MODEL_MAP} is unfilled, {inherit}"
     gaps = []
+    if "codex" in tools:
+        pairs = (("authoring", "high"), ("authoring", "medium"), ("authoring", "low"),
+                 ("investigation", "medium"), ("investigation", "low"))
+        empty = sum(not filled(codex.get(pair)) for pair in pairs)
+        if empty:
+            gaps.append(f"its Codex section lacks a choice in {empty} of {len(pairs)} rows, "
+                        "so those spawns inherit the caller's model")
     for host, col in MAP_COLUMNS.items():
         if host not in tools or col not in cols:
             continue
@@ -1814,9 +1821,12 @@ def lint_experts(plant, seed, rec, templates, findings):
                                         f"the source that earned this expert; "
                                         f"a roster cannot be its own evidence"))
         for tool, pattern, verbatim in (projections or []):
-            # a transformed projection (opencode's, Copilot's) is named by the
-            # callable name; a verbatim one by the file stem
-            projected = pattern.replace("{name}", name if verbatim else spawn_name(name))
+            # A transformed projection uses the callable name, a verbatim one
+            # the file stem. The host's --check validates transformed content.
+            key = name if verbatim else spawn_name(name)
+            if tool == "codex" and not verbatim:
+                key = info["declared_name"] or key
+            projected = pattern.replace("{name}", key)
             proj = plant / projected
             if Path(projected).is_absolute() or ".." in Path(projected).parts:
                 continue          # a stamp is plant-written; never follow it out
@@ -1888,7 +1898,7 @@ def lint_adaptations(plant, findings):
             f"Native files generated before the fault may still carry the earlier text, and a "
             f"running session keeps the prompt it loaded; both are old output, not a "
             f"composition. Repair: fix {row} (python3 {COMPOSER_REL} --role <name> --inspect "
-            f"names it), recompose Claude Code and opencode with install.sh <host> "
+            f"names it), recompose Claude Code, opencode and Codex with install.sh <host> "
             f"--recompose-agents, and start a new session (Prime reads the graph again at a "
             f"session start or reset)"))
     return len(cands) + len(problems)

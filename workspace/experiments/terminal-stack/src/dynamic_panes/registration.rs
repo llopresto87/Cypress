@@ -548,7 +548,11 @@ impl Form {
         escape(&mut browse, send, &focus);
         escape(&mut projects, send, &focus);
         escape(&mut cwd, send, &focus);
-        escape(&mut executable, send, &focus);
+        let executable_focus = focus.clone();
+        super::text_edit_menu::install(&mut executable, move |input, event| {
+            theme::outlined::hover(input, event);
+            handle_form_event(event, send, &executable_focus)
+        });
         escape(&mut launch, send, &focus);
         escape(&mut cancel, send, &focus);
         escape(&mut close, send, &focus);
@@ -569,7 +573,7 @@ impl Form {
             *guard = Some((arguments.clone(), paste_rejection.clone()));
         });
         let paste_focus = focus.clone();
-        let mut paste_feedback = feedback.clone();
+        arguments.super_handle_first(false);
         arguments.handle(move |input, event| {
             let keyboard_paste = matches!(event, Event::KeyDown | Event::Shortcut)
                 && input.has_focus()
@@ -579,14 +583,9 @@ impl Form {
                 paste_rejection.reject(arguments::PASTE_REJECTED);
                 return true;
             }
-            if event == Event::Push && app::event_button() == 3 {
-                // The native context menu has a Paste action that bypasses
-                // the key handler and requests clipboard data immediately.
-                paste_feedback.set_label(arguments::PASTE_REJECTED);
-                paste_feedback.set_tooltip(arguments::PASTE_REJECTED);
-                return true;
-            }
-            handle_form_event(event, send, &paste_focus)
+            // Keep the other editing commands, but never request clipboard data.
+            super::text_edit_menu::handle_input(input, event, false)
+                || handle_form_event(event, send, &paste_focus)
         });
         let arguments_generation = generation.clone();
         let edited_paste = rejected_argument_paste.clone();
@@ -619,7 +618,7 @@ impl Form {
             }
         });
         let path_focus = focus.clone();
-        path.handle(move |_, event| {
+        super::text_edit_menu::install(&mut path, move |_, event| {
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 path_focus.observe_window();
             }

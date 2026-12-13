@@ -2323,7 +2323,7 @@ Two territories, and graft writes to exactly one:
   seed-owned graph subtrees
   `docs/graph/{protocols,skills,agents,method,templates}/` (every node
   marked `origin: seed`); the harness projections (`.claude/agents/`,
-  `.claude/skills/`, and the `.prime/agent/`, `.opencode/`, `.codex/`,
+  `.claude/skills/`, and the `.prime/agent/`, `.opencode/`, `.codex/`, `.agents/skills/`,
   `.github/` equivalents); tool-specific commands/settings/hooks; the
   shared router script `docs/graph/agent-lint.py`; the config-free scripts
   that fast-forward with it, now including `docs/graph/prose-lint.py`; and
@@ -2582,8 +2582,9 @@ each remedy that re-runs the installer, and once the authored writes and
 the record entry are in. A plant whose team keeps its rules in its own
 `AGENTS.md` is offered compose mode before the apply
 (`--kernel-mode compose`): the hub is never written and `CLAUDE.md`
-imports it, at the cost that hosts reading only `AGENTS.md` never see the
-kernel. `python3 <seed>/tools/graft-run.py <plant> <seed> --stage
+imports it. Codex and OpenCode 2 deliver the compose-mode seed kernel
+through their parent startup hooks. See the [placement guide](../INSTALL.md#an-instruction-hub-your-team-already-keeps).
+`python3 <seed>/tools/graft-run.py <plant> <seed> --stage
 <dir>` rehearses the mechanical half on a copy outside the plant (the
 ledger, the install with its log, the engines, the audits and the
 lints) and prints the gate table's result column, with each judgment

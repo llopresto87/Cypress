@@ -37,7 +37,7 @@ impl Renamer {
         // commit; this only bounds what a paste can put here.
         input.set_maximum_size(4 * registration::MAX_TITLE_CHARS as i32);
         let live = active.clone();
-        input.handle(move |input, event| match event {
+        super::text_edit_menu::install(&mut input, move |input, event| match event {
             Event::KeyDown => match app::event_key() {
                 Key::Enter | Key::KPEnter => {
                     send.send(Action::RenameEnd(true, true));

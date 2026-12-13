@@ -216,15 +216,16 @@ carries a label and the slug (§11).
 
 ### Contract: COMMAND_ROSTER_IS_THE_COMMAND_PROTOCOLS
 - **Given:** the seed's protocols whose frontmatter reads `command: true`
-- **When:** a fresh install of claude-code, prime-agent or github-copilot
-  completes
+- **When:** a fresh install of claude-code, prime-agent, codex or
+  github-copilot completes
 - **Then:** the files in the host's command directory
   (`.claude/commands/*.md`, `.prime/agent/prompts/*.md`,
   `.github/prompts/*.prompt.md`), named without their suffix, are exactly
-  those protocols
+  those protocols. Codex represents the same roster as
+  `.agents/skills/cypress-<name>/SKILL.md` (SPEC-0001 §6).
 - **And:** none is `graft`, `grow` or `harvest`, the user-sovereign flows
 - **Check:** covered — tests/test-full-install.sh::case_claude_code (the Prime Agent arm is
-  `case_prime_agent`, the Copilot arm `case_github_copilot`)
+  `case_prime_agent`, the Codex arm `case_codex`, the Copilot arm `case_github_copilot`)
 
 ### Contract: PRIME_AGENT_SETTINGS_NAME_BARE_RESOURCES
 - **Given:** an empty target

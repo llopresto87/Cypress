@@ -96,6 +96,11 @@ SEED_TREES = (
 )
 LEGAL_TREE = ("legal-corpus", "legal/corpus", "*")
 LEGAL_TOOL = "legal-lint.py"
+# The cores predate the Codex wiring. Their seed blobs alone do not prove
+# the Codex destinations existed at the base.
+CODEX_SHARED_HOOKS = {rel for rel, src in graft_audit.ADAPTER_MACHINERY.items()
+                      if rel.startswith(".codex/") and src.startswith("integrations/claude-code/")}
+CODEX_HOOK_CONFIG = graft_audit.ADAPTER_MACHINERY[graft_audit.CODEX_HOOKS]
 
 
 def parse_args(argv):
@@ -153,6 +158,9 @@ class Blobs:
             data = path.read_bytes()
         except OSError:
             return None
+        return self.of_bytes(data)
+
+    def of_bytes(self, data: bytes) -> str:
         return hashlib.new(self.algo, b"blob %d\0" % len(data) + data).hexdigest()
 
     def tree(self, commit: str) -> dict:
@@ -231,7 +239,13 @@ def machinery(plant: Path, seed: Path, stamp: dict) -> dict:
     # the kernel and the adapter files: placed per harness, so only the ones
     # the plant carries, or whose directory it carries (a file the seed added
     # to a harness the plant runs is SEED-NEW; a harness it did not choose is not)
+    codex = ("codex" in str(stamp.get("tools") or "").split()
+             or next(graft_audit.codex_agent_files(plant), None) is not None)
     for rel in KERNEL_FILES + tuple(graft_audit.ADAPTER_MACHINERY):
+        if rel.endswith("/cypress-kernel.md") and stamp.get("kernel_mode") != "compose":
+            continue
+        if rel.startswith(".codex/") and not codex:
+            continue
         home = Path(rel).parent
         placed = (plant / rel).is_file() or (
             home != Path(".") and (plant / home).is_dir() and not (plant / home).is_symlink())
@@ -251,8 +265,54 @@ def find_tag(seed: Path, version: str):
     return None
 
 
-def manifest_version(blobs: Blobs, commit: str) -> str:
-    oid = blobs.tree(commit).get("manifest.json")
+def lineage_trees(blobs: Blobs, commits: list[str], paths: set[str]):
+    """Yield the relevant blob IDs in rev-list order, including empty commits.
+
+    Neighbours need not be parent and child. Give diff-tree both endpoints
+    explicitly, even across a merge. With renames off, moves are ordinary
+    deletes and adds. Bound the raw output to one chunk of history at a time.
+    """
+    if not commits:
+        return
+    tree = {k: v for k, v in blobs.tree(commits[0]).items() if k in paths}
+    yield tree.copy()
+    for start in range(1, len(commits), 128):
+        chunk = commits[start:start + 128]
+        pairs = "".join(f"{c} {prev}\n" for c, prev in zip(chunk, commits[start - 1:]))
+        try:
+            raw = subprocess.check_output(
+                ["git", "-C", blobs.seed, "diff-tree", "--stdin", "--always", "--no-renames",
+                 "--no-abbrev", "--ignore-submodules=none", "-r", "--raw", "-z"],
+                input=pairs.encode(), stderr=subprocess.PIPE)
+            fields = iter(raw.split(b"\0"))
+            snapshots = []
+            header = next(fields)
+            for commit in chunk:
+                if header != commit.encode():
+                    raise ValueError("unexpected diff-tree header")
+                header = next(fields)
+                while header.startswith(b":"):
+                    _, mode, _, oid, status = header.split()
+                    path = next(fields).decode()
+                    if path in paths:
+                        if status == b"D" or mode == b"160000":  # missing or submodule
+                            tree.pop(path, None)
+                        else:
+                            tree[path] = oid.decode()
+                    header = next(fields)
+                snapshots.append(tree.copy())
+            if header or next(fields, None) is not None:
+                raise ValueError("trailing diff-tree data")
+        except (OSError, subprocess.CalledProcessError, StopIteration, ValueError):
+            # A Git without the required output format still gets the full
+            # original comparison. Never score a partially decoded chunk.
+            for c in commits[start:]:
+                yield {k: v for k, v in blobs.tree(c).items() if k in paths}
+            return
+        yield from snapshots
+
+
+def manifest_version(blobs: Blobs, oid) -> str:
     try:
         return str(json.loads(blobs.text(oid)).get("version", "")) if oid else ""
     except (ValueError, AttributeError):
@@ -267,16 +327,18 @@ def infer_base(plant: Path, pairs: dict, blobs: Blobs, version: str):
     here = {s: blobs.of_file(plant / p) for p, s in pairs.items() if (plant / p).is_file()}
     commits = (git(blobs.seed, "rev-list", "HEAD") or "").split()
     scored = []
-    for c in commits:  # newest first
-        tree = blobs.tree(c)
-        scored.append((sum(1 for s, oid in here.items() if tree.get(s) == oid), c))
-    best = max((n for n, _ in scored), default=0)
+    trees = lineage_trees(blobs, commits, set(here) | {"manifest.json"})
+    for c, tree in zip(commits, trees, strict=True):
+        matches = sum(tree.get(s) == oid for s, oid in here.items())
+        scored.append((matches, c, tree.get("manifest.json")))
+    best = max((n for n, _, _ in scored), default=0)
     if best == 0:
         return None
-    tied = [c for n, c in scored if n == best]
-    stamped = [c for c in tied if version and manifest_version(blobs, c) == version]
-    in_history = bool(version) and any(manifest_version(blobs, c) == version for _, c in scored)
-    return (stamped or tied)[0], best, len(here), len(tied), bool(stamped), in_history
+    tied = [(c, oid) for n, c, oid in scored if n == best]
+    stamped = next((c for c, oid in tied if version and manifest_version(blobs, oid) == version), None)
+    in_history = bool(stamped) or (bool(version) and any(
+        manifest_version(blobs, oid) == version for _, _, oid in scored))
+    return stamped or tied[0][0], best, len(here), len(tied), bool(stamped), in_history
 
 
 def dir_tree(base_dir: Path, pairs: dict, blobs: Blobs) -> dict:
@@ -379,8 +441,15 @@ def main() -> int:
         pf, sf = plant / rel, seed / src
         p_oid = blobs.of_file(pf) if pf.is_file() else None
         s_oid, b_oid = blobs.of_file(sf), tree.get(src)
+        if rel in CODEX_SHARED_HOOKS and CODEX_HOOK_CONFIG not in tree:
+            b_oid = None
+        plant_text = lambda: pf.read_text(errors="replace") if p_oid else ""
+        if rel == graft_audit.CODEX_HOOKS and p_oid:
+            canonical = graft_audit.canonical_codex_hooks(plant_text())
+            p_oid = blobs.of_bytes(canonical.encode())
+            plant_text = lambda: canonical
         texts = (lambda: (base_text(src) if base_text else blobs.text(b_oid)) if b_oid else "",
-                 lambda: pf.read_text(errors="replace") if p_oid else "",
+                 plant_text,
                  lambda: sf.read_text(errors="replace"))
         cls = classify(p_oid, s_oid, b_oid, texts)
         counts[cls] += 1

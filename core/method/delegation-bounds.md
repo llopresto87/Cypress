@@ -55,7 +55,11 @@ frontmatter invariants.
 `docs/graph/agents/` is the home; a *spawnable* specialist is the host's
 **projection** of it (`.claude/agents/`, `.opencode/agents/`,
 `.codex/agents/`, `.github/agents/`), and when a host sees a file
-written there mid-session is host-dependent. Claude Code watches its
+written there mid-session is host-dependent. On Codex use the registered
+role name from the trusted project's `.codex/agents/<role>.toml`. After
+recomposition start a fresh session and confirm the role is available.
+Use a fresh worker context, pass the bounded brief and keep delegation
+depth and tool limits explicit. Claude Code watches its
 project and user agent directories and uses a file added or edited
 mid-session for the next delegation, with no restart, except in three
 cases its sub-agents page names: the first file written into an

@@ -1408,6 +1408,23 @@ fn paint_row(
 
 // --- Events ----------------------------------------------------------------
 
+/// Resolve before list navigation so a remapped Home or Page key works in
+/// the search field too. The active panel dismisses itself. Opening a sibling
+/// leaves the switch and its focus checks to the main loop.
+pub(super) fn panel_shortcut(current: PaneCommand, key: Key, state: Shortcut) -> Option<Action> {
+    use PaneCommand::{Bookmarks, Projects, Settings};
+    let command = shortcuts::resolve(key, state, shortcuts::Context::default())?;
+    match command {
+        Projects if current == Projects => Some(Action::Launcher(Event::Dismiss)),
+        Bookmarks if current == Bookmarks => Some(Action::Bookmarks(bookmarks::Event::Dismiss)),
+        Settings if current == Settings => Some(Action::Settings(settings::Event::Dismiss)),
+        Projects => Some(Action::OpenLauncher),
+        Bookmarks => Some(Action::OpenBookmarks),
+        Settings => Some(Action::OpenSettings),
+        _ => None,
+    }
+}
+
 struct Shared {
     state: RefCell<State>,
     send: app::Sender<Action>,
@@ -1718,14 +1735,18 @@ impl Launcher {
                 canvas.clone().redraw();
             }
         });
-        search.handle({
+        super::text_edit_menu::install(&mut search, {
             let shared = shared.clone();
             let canvas = canvas.clone();
             move |_, event| match event {
                 fltk::enums::Event::KeyDown => {
                     let key = app::event_key();
-                    let state_keys = app::event_state();
-                    let ctrl_shift = state_keys.contains(Shortcut::Ctrl | Shortcut::Shift);
+                    if let Some(action) =
+                        panel_shortcut(PaneCommand::Projects, key, app::event_state())
+                    {
+                        shared.send.send(action);
+                        return true;
+                    }
                     let (w, h) = (canvas.w(), canvas.h());
                     let step = |delta: i32| {
                         let mut state = shared.state.borrow_mut();
@@ -1751,19 +1772,6 @@ impl Launcher {
                         }
                         // Tab would move focus out of the panel.
                         Key::Tab => true,
-                        _ if ctrl_shift
-                            && (key == Key::from_char('p') || key == Key::from_char('P')) =>
-                        {
-                            shared.emit(Event::Dismiss);
-                            true
-                        }
-                        // The Bookmarks panel replaces this one.
-                        _ if ctrl_shift
-                            && (key == Key::from_char('b') || key == Key::from_char('B')) =>
-                        {
-                            shared.send.send(Action::OpenBookmarks);
-                            true
-                        }
                         _ => false,
                     }
                 }
@@ -2004,6 +2012,66 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_shortcuts_follow_live_remaps_and_only_exact_modifiers() {
+        // The live table and recorder belong to this thread alone.
+        std::thread::spawn(|| {
+            use PaneCommand::{Bookmarks, Projects, Settings};
+            let chord = Shortcut::Ctrl | Shortcut::Shift;
+            let defaults = [(Projects, 'p'), (Bookmarks, 'b'), (Settings, 's')];
+            for (panel, letter) in defaults {
+                let key = Key::from_char(letter);
+                assert!(panel_shortcut(panel, key, chord).is_some());
+                for extra in [Shortcut::Alt, Shortcut::Meta] {
+                    assert!(panel_shortcut(panel, key, chord | extra).is_none());
+                }
+            }
+
+            let ignored = shortcuts::install(&[
+                ("panel.projects".into(), "Ctrl+Shift+Y".into()),
+                ("panel.bookmarks".into(), "Ctrl+F3".into()),
+                ("panel.settings".into(), "Ctrl+Shift+Home".into()),
+            ]);
+            assert!(ignored.is_empty(), "{ignored:?}");
+            for (panel, letter) in defaults {
+                assert!(panel_shortcut(panel, Key::from_char(letter), chord).is_none());
+            }
+            assert!(matches!(
+                panel_shortcut(Projects, Key::from_char('Y'), chord),
+                Some(Action::Launcher(Event::Dismiss))
+            ));
+            assert!(matches!(
+                panel_shortcut(Bookmarks, Key::F3, Shortcut::Ctrl),
+                Some(Action::Bookmarks(bookmarks::Event::Dismiss))
+            ));
+            assert!(matches!(
+                panel_shortcut(Settings, Key::Home, chord),
+                Some(Action::Settings(settings::Event::Dismiss))
+            ));
+            assert!(matches!(
+                panel_shortcut(Projects, Key::F3, Shortcut::Ctrl),
+                Some(Action::OpenBookmarks)
+            ));
+            assert!(matches!(
+                panel_shortcut(Bookmarks, Key::Home, chord),
+                Some(Action::OpenSettings)
+            ));
+            assert!(matches!(
+                panel_shortcut(Settings, Key::from_char('y'), chord),
+                Some(Action::OpenLauncher)
+            ));
+            // A console command must never be dispatched by a panel.
+            assert!(panel_shortcut(Projects, Key::from_char('w'), chord).is_none());
+            shortcuts::apply(shortcuts::Edit::Clear("panel.bookmarks")).unwrap();
+            assert!(panel_shortcut(Projects, Key::F3, Shortcut::Ctrl).is_none());
+            assert!(panel_shortcut(Bookmarks, Key::from_char('b'), chord).is_none());
+            shortcuts::set_recording(true);
+            assert!(panel_shortcut(Settings, Key::Home, chord).is_none());
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn new_console_continues_in_the_selected_project_with_its_stored_harness() {

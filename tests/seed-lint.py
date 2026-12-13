@@ -864,6 +864,8 @@ INSTALL_WRITE_EXCEPTIONS = {
     ("place_kernel", "cp"): (1, "target", "the no-symlink fallback kernel copy"),
     ("fill_plant_facts", "embedded"): (1, "target",
         "merges the plant's facts into docs/graph/index.md in place"),
+    ("retire_codex_skills", "mv"): (1, "target",
+        "retires a duplicate frozen Codex skill beside itself after native placement"),
     ("retire_copilot_hook_duplicates", "mv"): (1, "target",
         "moves a superseded .github/hooks/ file to a timestamped backup"),
     ("ensure_dir", "mkdir"): (1, "target", "creates a destination directory for a placer"),
@@ -1030,7 +1032,7 @@ def _case_arms(src: str, header: str) -> list | None:
 
 def check_host_tiers() -> None:
     """SPEC-0001 HOST_TIERS_AGREE: the tier arrays in install.sh are the one home;
-    each host has one tier, `all` is the maintained two, the dispatch, the
+    each host has one tier, `all` is the maintained set, the dispatch, the
     argument parser and each EVERY_HOST suite name exactly the tiered hosts."""
     install = ROOT / "install.sh"
     if not install.is_file():

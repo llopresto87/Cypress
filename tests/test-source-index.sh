@@ -2870,30 +2870,39 @@ def x483(base):
 def x484(base):
     """Every file the installer places is machinery, not the plant's code; a file
     the plant authored in the same directories is still the plant's."""
-    t = git_target(base, "placed", {"app.py": "def run():\n    return 1\n",
-                                    "lib/util.py": "def helper():\n    return 2\n",
-                                    "tests/test_app.py": "import app\n\ndef test_run():\n    assert app.run() == 1\n"})
+    t = base / "placed"
+    t.mkdir()
+    git(t, "init", "-q")
+    code = {"app.py": "def run():\n    return 1\n", "lib/util.py": "def helper():\n    return 2\n",
+            "tests/test_app.py": "import app\n\ndef test_run():\n    assert app.run() == 1\n"}
     mine = {".claude/hooks/custom.py": "def custom_hook():\n    return 3\n",
-            ".claude/agents/my-agent.md": "# my agent\n", ".github/agents/mine.agent.md": "# mine\n"}
-    for rel, text in mine.items():
+            ".claude/agents/my-agent.md": "# my agent\n", ".github/agents/mine.agent.md": "# mine\n",
+            ".codex/agents/my-agent.toml": 'name = "my-agent"\n',
+            ".agents/skills/my-skill/SKILL.md": "# My skill\n"}
+    for rel, text in (code | mine).items():
         write(t, rel, text)
-    r = subprocess.run(["bash", str(SEED / "install.sh"), "claude-code", "opencode", "prime-agent", "github-copilot",
-                        "codex", "--project-dir", str(t)], capture_output=True, timeout=600, env=ENV)
+    r = subprocess.run(["bash", str(SEED / "install.sh"), "all", "github-copilot",
+                        "--project-dir", str(t)], capture_output=True, timeout=600, env=ENV)
     check(r.returncode == 0, f"the five-host install exited {r.returncode}: {r.stderr[-400:]!r}")
+    for projection in (".codex/agents/implementer.toml", ".agents/skills/test-first/SKILL.md",
+                       ".agents/skills/cypress-test-first/SKILL.md", ".codex/hooks.json",
+                       ".codex/bound-hook.py", ".codex/compact-hook.py"):
+        check((t / projection).is_file(), f"the installer did not place {projection}")
 
     class P:
         dir = t
     d = query(P, "build")
     got = sorted(r_["path"] for r_ in d.get("inventory", []))
-    want = sorted(["app.py", "lib/util.py", "tests/test_app.py", *mine])
+    want = sorted(code | mine)
     check(got == want, f"inventory: missing {sorted(set(want) - set(got))}, "
                        f"placed files listed {sorted(set(got) - set(want))[:8]} ({len(set(got) - set(want))} in all)")
     imp = query(P, "impact", "app.py")
-    seeded = [p_ for p_ in json.dumps(imp).split('"') if p_.startswith((".claude/", ".prime/", ".opencode/", ".codex/", ".github/"))
+    hosts = (".claude/", ".prime/", ".opencode/", ".codex/", ".agents/", ".github/")
+    seeded = [p_ for p_ in json.dumps(imp).split('"') if p_.startswith(hosts)
               and p_ not in mine]
     check(not seeded, f"impact of app.py returned placed files {seeded[:5]}")
     sym = query(P, "symbols", "custom_hook", "route_prompt", "main")
-    where = [p_ for p_ in json.dumps(sym).split('"') if p_.startswith((".claude/", ".prime/")) and p_ not in mine]
+    where = [p_ for p_ in json.dumps(sym).split('"') if p_.startswith(hosts) and p_ not in mine]
     check(not where, f"symbols found definitions in placed files {where[:5]}")
     return "five hosts installed: the inventory is the plant's files and its own files under host directories, impact and symbols agree"
 

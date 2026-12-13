@@ -41,6 +41,77 @@ impl Changes {
     }
 }
 
+/// Keep even a quiet rearm available to poll. An unrelated change under
+/// .git can reinstall the watches without changing HEAD or any displayed
+/// state. Only skip the wake after the UI has seen a healthy subscription.
+#[derive(Default)]
+struct Outcomes {
+    pending: Option<(u64, Changes)>,
+    healthy: Option<u64>,
+}
+
+impl Outcomes {
+    fn push(&mut self, generation: u64, changes: Changes) -> bool {
+        let wake = self.healthy != Some(generation)
+            || changes.metadata
+            || changes.catalog
+            || changes.catalog_attached
+            || changes.document
+            || changes.image
+            || changes.unavailable
+            || changes.git_unavailable;
+        if let Some((_, existing)) = self.pending.as_mut().filter(|(id, _)| *id == generation) {
+            existing.metadata |= changes.metadata;
+            existing.catalog |= changes.catalog;
+            existing.catalog_attached |= changes.catalog_attached;
+            existing.document |= changes.document;
+            existing.image |= changes.image;
+            existing.unavailable |= changes.unavailable;
+            if changes.armed || changes.git_unavailable {
+                existing.git_unavailable = changes.git_unavailable;
+            }
+            existing.armed |= changes.armed;
+        } else {
+            self.pending = Some((generation, changes));
+        }
+        wake
+    }
+
+    fn take(&mut self) -> Option<(u64, Changes)> {
+        let (generation, changes) = self.pending.take()?;
+        if changes.unavailable || changes.git_unavailable {
+            self.healthy = None;
+        } else if changes.armed {
+            self.healthy = Some(generation);
+        }
+        Some((generation, changes))
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    #[test]
+    fn quiet_rearms_skip_wakes_but_changes_recovery_and_new_targets_wake() {
+        let mut outcomes = Outcomes::default();
+        let armed = || Changes { armed: true, ..Changes::default() };
+        assert!(outcomes.push(1, armed()));
+        assert!(outcomes.take().unwrap().1.armed);
+        assert!(!outcomes.push(1, armed()));
+        assert!(outcomes.push(1, Changes { document: true, ..Changes::default() }));
+        let (_, merged) = outcomes.take().unwrap();
+        assert!(merged.armed && merged.document);
+        assert!(outcomes.push(1, Changes { git_unavailable: true, ..armed() }));
+        assert!(outcomes.take().unwrap().1.git_unavailable);
+        assert!(outcomes.push(1, armed()));
+        assert!(outcomes.take().unwrap().1.armed);
+        assert!(!outcomes.push(1, armed()));
+        assert!(outcomes.push(2, armed()));
+        assert_eq!(outcomes.take().unwrap().0, 2);
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
@@ -75,7 +146,7 @@ mod macos {
     struct Shared {
         queue: OwnedFd,
         command: Mutex<Option<Command>>,
-        outcome: Mutex<Option<(u64, Changes)>>,
+        outcome: Mutex<Outcomes>,
         alive: AtomicBool,
     }
 
@@ -102,7 +173,7 @@ mod macos {
             let shared = Arc::new(Shared {
                 queue,
                 command: Mutex::new(None),
-                outcome: Mutex::new(None),
+                outcome: Mutex::default(),
                 alive: AtomicBool::new(true),
             });
             let worker = shared.clone();
@@ -191,27 +262,10 @@ mod macos {
     }
 
     fn publish(shared: &Shared, generation: u64, changes: Changes) {
-        let mut outcome = shared.outcome.lock().unwrap();
-        if let Some((id, existing)) = outcome.as_mut() {
-            if *id == generation {
-                existing.metadata |= changes.metadata;
-                existing.catalog |= changes.catalog;
-                existing.catalog_attached |= changes.catalog_attached;
-                existing.document |= changes.document;
-                existing.image |= changes.image;
-                existing.unavailable |= changes.unavailable;
-                if changes.armed || changes.git_unavailable {
-                    existing.git_unavailable = changes.git_unavailable;
-                }
-                existing.armed |= changes.armed;
-            } else {
-                *outcome = Some((generation, changes));
-            }
-        } else {
-            *outcome = Some((generation, changes));
+        let wake = shared.outcome.lock().unwrap().push(generation, changes);
+        if wake {
+            crate::wake_ui();
         }
-        drop(outcome);
-        fltk::app::awake();
     }
 
     #[derive(Clone, Copy)]

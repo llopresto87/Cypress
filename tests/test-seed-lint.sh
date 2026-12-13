@@ -203,8 +203,8 @@ ROWS = [
     ("agn-documentation", "check", lambda: append("DOCUMENTATION.md", HOME), "DOCUMENTATION.md"),
     ("agn-tools-sh", "check", lambda: put("tools/zz-agn.sh", "OUT=/home/exampleuser/out\n"), "tools/zz-agn.sh"),
     # SPEC-0001 HOST_TIERS_AGREE
-    ("E4 HOST_TIERS_AGREE all-vs-arrays", "check_host_tiers", lambda: sub("install.sh", "FIRST_CLASS_TOOLS=(claude-code opencode prime-agent)", "FIRST_CLASS_TOOLS=(claude-code prime-agent)"), "`all` expands to"),
-    ("E4 HOST_TIERS_AGREE untiered", "check_host_tiers", lambda: sub("install.sh", "FROZEN_TOOLS=(codex github-copilot)", "FROZEN_TOOLS=(github-copilot)"), "untiered ['codex']"),
+    ("E4 HOST_TIERS_AGREE all-vs-arrays", "check_host_tiers", lambda: sub("install.sh", "all) expanded+=(claude-code opencode prime-agent codex)", "all) expanded+=(claude-code opencode prime-agent)"), "`all` expands to"),
+    ("E4 HOST_TIERS_AGREE untiered", "check_host_tiers", lambda: sub("install.sh", "FROZEN_TOOLS=(github-copilot)", "FROZEN_TOOLS=()"), "untiered ['github-copilot']"),
     ("single-writer-bypass", "check_install_write_sites", lambda: sub("install.sh", "place_tree() {", 'sneak() {\n    cp "$SEED_ROOT/README.md" "$PROJECT_DIR/SNEAK.md"\n}\nplace_tree() {'), "named placement operations"),
     # SPEC-0001 SEED_ONLY_FILES_NEVER_PLACED (adr-0021). exercises: check_seed_only_stays_home
     ("X393 SEED_ONLY_FILES_NEVER_PLACED manifest names prepare-release", "check_seed_only_stays_home", lambda: manifest_tools(add="tools/prepare-release.py"), ("tools/prepare-release.py", "a seed-only file")),

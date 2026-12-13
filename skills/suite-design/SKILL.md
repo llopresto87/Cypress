@@ -5,7 +5,7 @@ id: skill.suite-design
 tier: 2
 kind: skill
 origin: seed
-title: 'suite-design — design a spec's tests once, whole, before any is written; shrink only what no design produced'
+title: "suite-design — design a spec's tests once, whole, before any is written; shrink only what no design produced"
 owns:
   - suite-design.set
   - suite-design.shrink

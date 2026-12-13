@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # The OpenCode 2 envelope of the hook cores: `integrations/opencode/cypress-plugin.ts`
 # runs route-hook.py, status-hook.py and bound-hook.py and hands back what they
-# return, composing no text, writing no file and deciding nothing (SPEC-0003,
+# return, plus parent-only kernel delivery and compaction recovery (SPEC-0003,
 # ADR-0024). Two parts:
 #
 #   P2-P8  structural, always run: what the plugin imports, how it spawns, the
 #          timeout, the guard around each hook registration, the PYTHON line
 #          install.sh rewrites.
-#   F1-F7  a fixture run, when `bun` is on PATH: the plugin is loaded against a
-#          stub host context in a temp plant holding the real cores, and every
-#          text it injects or refusal it makes is compared byte for byte with
-#          the same core run directly. Without bun this part prints SKIPPED with
+#   F1-F8  a fixture run, when `bun` is on PATH: the plugin is loaded against a
+#          stub host context in a temp plant holding the real cores. Compare
+#          route, status and refusal byte for byte with the same core run
+#          directly. Without bun this part prints SKIPPED with
 #          the reason and a `SKIPPED-PART:` line, so the gate summary names the
 #          step as passed in part; with CYPRESS_REQUIRE_BUN=1 (the CI job that
 #          installs bun) a missing bun fails the file instead.
@@ -84,22 +84,25 @@ if anchor and "STATUS_TIMEOUT_MS" in timeouts:
 oks.append("P4 each core runs under a timeout above its own waits, and is killed past it")
 
 # Every registration sits inside its own try block, and nothing else registers.
-regs = [m.start() for m in re.finditer(r"ctx\.(?:session|permission)\.hook\(", code)]
-check(len(regs) == 2, f"P5 expected two hook registrations, found {len(regs)}")
+regs = [m.start() for m in re.finditer(r"ctx\.(?:session|permission|tool)\.hook\(", code)]
+check(len(regs) == 5, f"P5 expected five hook registrations, found {len(regs)}")
 for pos in regs:
     head = code[:pos].rstrip()
-    check(head.endswith("try {"), f"P5 a hook registration is not the first statement of its own try block: "
+    check(re.search(r"try \{\s+await$", head), f"P5 a hook registration is not the first statement of its own try block: "
                                   f"{code[pos:pos+40]!r}")
 check(re.search(r'ctx\.session\.hook\("prompt"', code), "P5 no prompt hook")
 check(re.search(r'ctx\.permission\.hook\("evaluate"', code), "P5 no permission evaluate hook")
-oks.append("P5 two registrations (prompt, evaluate), each in its own try block")
+for scope, hook in (("session", "compaction"), ("session", "context"), ("tool", "execute.after")):
+    check(f'ctx.{scope}.hook("{hook}"' in code, f"P5 missing {hook}")
+check("ctx.event.subscribe(" in code and '"session.compaction.ended"' in code, "P5 no compaction completion signal")
+oks.append("P5 prompt, compaction, context, execute.after and evaluate independently guarded")
 
 # install.sh's render_hook_python rewrites exactly this line in a .ts source.
 check(len(re.findall(r'^const PYTHON = "python3";$', src, re.M)) == 1,
       'P6 the plugin lacks exactly one `const PYTHON = "python3";` line for install.sh to rewrite')
 oks.append("P6 one `const PYTHON = \"python3\";` line, the shape install.sh rewrites")
 
-# The envelope composes no text and writes no file.
+# The shared cores still own route, status and refusal. No adapter files are written.
 for pat, what in ((r"\bfs\.(?:write|append|mkdir|rm|unlink|rename|copy|create)\w*\(", "a filesystem write"),
                   (r"\bBun\.write\(", "Bun.write"), (r"\bconsole\.\w+\(", "console output"),
                   (r"\benv\b", "the environment")):
@@ -113,7 +116,8 @@ oks.append("P7 no write, no console, no environment, no router: the cores alone"
 
 for name in ("route-hook.py", "status-hook.py", "bound-hook.py"):
     check(f'"{name}"' in code, f"P8 the plugin does not run {name}")
-check(re.search(r'import\.meta\.url\)\),\s*"\.\.",\s*"hooks"\)', code),
+check(re.search(r'const plugin = fileURLToPath\(import\.meta\.url\);\s*'
+                r'const hooks = path.join\(path.dirname\(plugin\), "\.\.", "hooks"\)', code),
       "P8 the cores are not looked up in ../hooks beside the plugin's own directory")
 check(re.search(r'"\.opencode",\s*"hooks"', code), "P8 no `.opencode/hooks` fallback")
 check(not re.search(r"\bwhile\s*\(", code) and len(re.findall(r"path\.dirname\(", code)) == 1,
@@ -151,9 +155,9 @@ fi
 # --- fixture run under bun ----------------------------------------------------
 if ! command -v "$BUN" >/dev/null 2>&1; then
   if [[ "${CYPRESS_REQUIRE_BUN:-}" == 1 ]]; then
-    fail "F1-F7 fixture run: bun is not on PATH and CYPRESS_REQUIRE_BUN=1 requires it; the fixture half cannot run"
+    fail "F1-F8 fixture run: bun is not on PATH and CYPRESS_REQUIRE_BUN=1 requires it; the fixture half cannot run"
   fi
-  echo "  F1-F7 fixture run: SKIPPED — bun is not on PATH, so the plugin cannot be loaded here; only P2-P8 ran"
+  echo "  F1-F8 fixture run: SKIPPED — bun is not on PATH, so the plugin cannot be loaded here; only P2-P8 ran"
   echo "SKIPPED-PART: fixture half skipped: bun not found"
   echo "test-opencode-plugin: PASS (structural only; the fixture run was SKIPPED)"
   exit 0
@@ -216,7 +220,7 @@ async function evaluate(label: string, command: string, action = "shell") {
 }
 try {
   const mod = await import(pluginPath);
-  mod.default.setup(ctx);
+  await mod.default.setup(ctx);
   out.registered = Object.keys(registered).sort();
   const P = process.env.FIX_PROMPT!;
   if (scenario === "main") {
@@ -240,7 +244,7 @@ try {
 console.log(JSON.stringify(out));
 TS
 
-export FIX_PROMPT="zq-sentinel-oc01 widgets ledger work for the opencode fixture"
+export FIX_PROMPT="zq-sentinel-oc01 subsystem.widgets widgets ledger work for the opencode fixture"
 export FIX_REFUSED="npm install"
 export FIX_ALLOWED="ls -la"
 
@@ -255,6 +259,8 @@ make_plant "$WORK/gone-twin"
 make_plant "$WORK/missing" no-cores
 make_plant "$WORK/nohook"
 make_plant "$WORK/slow"
+make_plant "$WORK/recovery"
+cp "$ROOT/tests/helpers/opencode-recovery.ts" "$WORK/recovery.ts"
 # F6: cores that outlast a shortened wait. The plugin's timeout constants are
 # rewritten in this copy only, so the case runs in seconds.
 for h in route-hook.py status-hook.py bound-hook.py; do
@@ -281,7 +287,7 @@ import json, subprocess, sys
 from pathlib import Path
 
 W = Path(sys.argv[1])
-P, REFUSED, ALLOWED = ("zq-sentinel-oc01 widgets ledger work for the opencode fixture", "npm install", "ls -la")
+P, REFUSED, ALLOWED = ("zq-sentinel-oc01 subsystem.widgets widgets ledger work for the opencode fixture", "npm install", "ls -la")
 problems = []
 
 def check(cond, msg):
@@ -302,7 +308,7 @@ def load(name):
 
 m = load("main")
 check(m["threw"] is None, f"F1 the plugin threw: {m['threw']}")
-check(m["registered"] == ["permission.evaluate", "session.prompt"], f"F1 registered {m['registered']}")
+check(m["registered"] == ["permission.evaluate", "session.compaction", "session.context", "session.prompt"], f"F1 registered {m['registered']}")
 
 # The twin plant runs the cores directly in the order the plugin must run them.
 root = ["--session-id=ses_root", "--depth=0"]
@@ -370,6 +376,8 @@ if problems:
         print(f"FAIL: {p}", file=sys.stderr)
     sys.exit(1)
 PY
+
+(cd "$WORK" && "$BUN" run recovery.ts "$WORK/recovery" "$ROOT/core/AGENTS.md") || fail "F8 kernel and recovery"
 
 echo "  held: X520 OPENCODE_PLUGIN_IS_A_THIN_ENVELOPE, X521 OPENCODE_PLUGIN_INJECTS_THE_CORES_TEXT_ONCE, X522 OPENCODE_SHELL_GUARD_REFUSES_WITH_THE_CORES_REASON, X930 OPENCODE_PLUGIN_CASES_RUN_IN_CI"
 echo "test-opencode-plugin: PASS"

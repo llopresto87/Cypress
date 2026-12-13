@@ -90,13 +90,12 @@ impl Item {
     pub(super) fn tooltip(self, mac: bool) -> &'static std::ffi::CStr {
         match (self, mac) {
             (Item::Workspace, _) => c"Workspace: return to the consoles",
-            (Item::Projects, _) => c"Projects: open a project in a new console",
-            (Item::Bookmarks, false) => {
-                c"Bookmarks: reopen a plain terminal in a folder (Ctrl+Shift+B)"
-            }
-            (Item::Bookmarks, true) => {
-                c"Bookmarks: reopen a plain terminal in a folder (Cmd+Shift+B)"
-            }
+            (Item::Projects, _) => shortcuts::tooltip(
+                "Projects: open a project in a new console", PaneCommand::Projects,
+            ),
+            (Item::Bookmarks, _) => shortcuts::tooltip(
+                "Bookmarks: reopen a plain terminal in a folder", PaneCommand::Bookmarks,
+            ),
             (Item::Search, false) => c"Search in active plant (Ctrl+Shift+K)",
             (Item::Search, true) => c"Search in active plant (Cmd+Shift+K)",
             (Item::Theme, _) => match theme::Theme::current().next() {
@@ -104,24 +103,27 @@ impl Item {
                 theme::Theme::Light => c"Switch to the Light interface",
                 theme::Theme::HighContrast => c"Switch to the High contrast interface",
             },
-            (Item::Settings, false) => c"Settings: theme, palette, text size, scrollback (Ctrl+Shift+S)",
-            (Item::Settings, true) => c"Settings: theme, palette, text size, scrollback (Cmd+Shift+S)",
+            (Item::Settings, _) => shortcuts::tooltip(
+                "Settings: theme, palette, text size, scrollback", PaneCommand::Settings,
+            ),
             // The state-dependent text is `State::tooltip`'s; this is the fallback.
             (Item::Battery, _) => c"Battery saving",
             (Item::LeftSidebar, _) => {
                 c"Show or hide the plant navigation (Ctrl+Shift+F9)"
             }
             (Item::RightInspector, _) => c"Show or hide the document inspector",
-            (Item::NewConsole, _) => {
-                c"New console in this project, or Projects when none is selected (Ctrl+Shift+N)"
-            }
-            (Item::NewTerminal, _) => {
-                c"New terminal in your home folder, in no project (Ctrl+Shift+T)"
-            }
+            (Item::NewConsole, _) => shortcuts::tooltip(
+                "New console in this project, or Projects when none is selected", PaneCommand::New,
+            ),
+            (Item::NewTerminal, _) => shortcuts::tooltip(
+                "New terminal in your home folder, in no project", PaneCommand::NewTerminal,
+            ),
             (Item::More, _) => c"More: next console, arrange panes, terminal references",
             (Item::Space(index), _) => SPACE_TIPS[usize::from(index).min(SPACE_TIPS.len() - 1)],
             (Item::AddSpace, _) => c"New workspace: another arrangement of terminals",
-            (Item::CloseSpace, _) => c"Close this workspace (asks first)",
+            (Item::CloseSpace, _) => shortcuts::tooltip(
+                "Close this workspace (asks first)", PaneCommand::Workspace(WorkspaceCommand::Close),
+            ),
             (Item::SpaceMenu, _) => c"Workspaces: show another one or add one (Ctrl+Shift+1 to 9)",
         }
     }
@@ -171,7 +173,7 @@ pub(super) struct State {
 
 impl State {
     /// The tooltip of `item` in this state: the battery button says what it is
-    /// and what a click does; every other item has static text.
+    /// and what a click does. Other items use their current shortcut.
     pub(super) fn tooltip(&self, item: Item, mac: bool) -> &'static std::ffi::CStr {
         match item {
             Item::Battery if self.power_saving_forced => {
@@ -1272,7 +1274,7 @@ pub(super) fn workspace_label(index: usize, name: &str, shown: bool, marked: boo
     format!("{}  {name}{state}", index + 1)
 }
 
-/// Pure: the overflow menu's workspace section, which reaches every workspace
+/// The overflow menu's workspace section, which reaches every workspace
 /// at any width (the switcher may be folded or gone): one entry per workspace
 /// once there are two, then New, Rename and Close.
 pub(super) fn workspace_entries(
@@ -1295,59 +1297,52 @@ pub(super) fn workspace_entries(
     entries.push((
         MoreChoice::CloseWorkspace,
         "Close workspace\u{2026}".to_owned(),
-        None,
+        shortcuts::display(PaneCommand::Workspace(WorkspaceCommand::Close)).map(shortcuts::intern),
         switcher.spaces.len() > 1,
     ));
     entries
 }
 
-thread_local! {
-    /// FLTK keeps menu labels by pointer, so each distinct label is leaked once:
-    /// at most 101 of them (the counts 0 to 99 and "99+").
-    static ATTENTION_LABELS: RefCell<std::collections::HashMap<usize, &'static str>> =
-        RefCell::new(std::collections::HashMap::new());
+fn menu_label(text: &str, command: PaneCommand) -> &'static str {
+    match shortcuts::display(command) {
+        Some(chord) => shortcuts::intern(format!("{text}  \u{b7}  {chord}")),
+        None => shortcuts::intern(text.to_owned()),
+    }
 }
 
 /// The attention entry's label: the count the retired "Next · N" button showed.
 fn attention_label(pending: usize) -> &'static str {
-    let key = pending.min(100);
-    ATTENTION_LABELS.with(|labels| {
-        *labels.borrow_mut().entry(key).or_insert_with(|| {
-            let text = match key {
-                0 => "Next console needing attention  \u{b7}  Ctrl+Shift+F5".to_owned(),
-                1..=99 => {
-                    format!("Next console needing attention ({key})  \u{b7}  Ctrl+Shift+F5")
-                }
-                _ => "Next console needing attention (99+)  \u{b7}  Ctrl+Shift+F5".to_owned(),
-            };
-            Box::leak(text.into_boxed_str())
-        })
-    })
+    let text = match pending {
+        0 => "Next console needing attention".to_owned(),
+        1..=99 => format!("Next console needing attention ({pending})"),
+        _ => "Next console needing attention (99+)".to_owned(),
+    };
+    menu_label(&text, PaneCommand::SelectAttention)
 }
 
-/// Pure: the entries in menu order, with their enabled state.
+/// The entries in menu order, with their current shortcuts and enabled state.
 pub(super) fn more_entries(
     availability: MoreAvailability,
 ) -> Vec<(MoreChoice, &'static str, bool)> {
     let mut entries = vec![
         (
             MoreChoice::NewConsole,
-            "New console  \u{b7}  Ctrl+Shift+N",
+            menu_label("New console", PaneCommand::New),
             true,
         ),
         (
             MoreChoice::NewTerminal,
-            "New terminal  \u{b7}  Ctrl+Shift+T",
+            menu_label("New terminal", PaneCommand::NewTerminal),
             availability.new_terminal,
         ),
         (
             MoreChoice::Bookmarks,
-            "Bookmarks  \u{b7}  Ctrl+Shift+B",
+            menu_label("Bookmarks", PaneCommand::Bookmarks),
             availability.new_terminal,
         ),
         (
             MoreChoice::NextConsole,
-            "Next console  \u{b7}  Ctrl+Shift+Page Down",
+            menu_label("Next console", PaneCommand::SelectOrder(Order::Later)),
             availability.next_console,
         ),
         (
@@ -1359,7 +1354,7 @@ pub(super) fn more_entries(
     if let Some(enabled) = availability.arrange {
         entries.push((
             MoreChoice::ArrangePanes,
-            "Arrange panes  \u{b7}  Ctrl+Shift+F6",
+            menu_label("Arrange panes", PaneCommand::ToggleArrange),
             enabled,
         ));
     }
@@ -1706,6 +1701,54 @@ mod tests {
     }
 
     #[test]
+    fn tooltips_and_overflow_hints_follow_changes_at_the_same_attention_count() {
+        std::thread::spawn(|| {
+            let availability = MoreAvailability {
+                attention: 3,
+                arrange: Some(true),
+                ..MoreAvailability::default()
+            };
+            let label = |choice| {
+                more_entries(availability).into_iter().find(|row| row.0 == choice).unwrap().1
+            };
+            assert!(label(MoreChoice::NextAttention).ends_with("Ctrl+Shift+F5"));
+            let ignored = shortcuts::install(&[
+                ("console.new-terminal".into(), "Ctrl+Shift+J".into()),
+                ("panel.bookmarks".into(), "None".into()),
+                ("panel.settings".into(), "Shift+F2".into()),
+                ("panel.projects".into(), "Ctrl+F3".into()),
+                ("navigate.next".into(), "None".into()),
+                ("navigate.attention".into(), "Shift+F4".into()),
+                ("arrange.toggle".into(), "None".into()),
+                ("workspace.close".into(), "Ctrl+F5".into()),
+            ]);
+            assert!(ignored.is_empty(), "{ignored:?}");
+            let tip = |item: Item| item.tooltip(mac()).to_str().unwrap();
+            assert!(tip(Item::NewTerminal).ends_with("(Ctrl+Shift+J)"));
+            assert!(tip(Item::Settings).ends_with("(Shift+F2)"));
+            assert!(tip(Item::Projects).ends_with("(Ctrl+F3)"));
+            assert!(tip(Item::CloseSpace).ends_with("(Ctrl+F5)"));
+            assert_eq!(tip(Item::Bookmarks), "Bookmarks: reopen a plain terminal in a folder");
+            assert!(label(MoreChoice::NewTerminal).ends_with("Ctrl+Shift+J"));
+            assert_eq!(label(MoreChoice::Bookmarks), "Bookmarks");
+            assert_eq!(label(MoreChoice::NextConsole), "Next console");
+            assert_eq!(label(MoreChoice::ArrangePanes), "Arrange panes");
+            assert_eq!(
+                label(MoreChoice::NextAttention),
+                "Next console needing attention (3)  \u{b7}  Shift+F4"
+            );
+            let workspaces = workspace_entries(&switcher(2, 0));
+            assert!(workspaces.iter().any(|row| {
+                row.0 == MoreChoice::CloseWorkspace && row.2 == Some("Ctrl+F5")
+            }));
+            shortcuts::apply(shortcuts::Edit::ResetAll).unwrap();
+            assert!(label(MoreChoice::NextAttention).ends_with("Ctrl+Shift+F5"));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn a_click_on_each_creation_button_activates_exactly_that_item() {
         let (state, links, calls) = recorded();
         for item in [Item::NewConsole, Item::NewTerminal] {
@@ -1859,7 +1902,8 @@ mod tests {
         // A plain terminal cannot open here (no registered mode): the entry follows.
         assert!(!more_entries(MoreAvailability::default())[at(MoreChoice::Bookmarks)].2);
         assert!(Item::Bookmarks.tooltip(false).to_str().unwrap().contains("Ctrl+Shift+B"));
-        assert!(Item::Bookmarks.tooltip(true).to_str().unwrap().contains("Cmd+Shift+B"));
+        assert!(Item::Bookmarks.tooltip(true).to_str().unwrap().contains("Ctrl+Shift+B"));
+        assert!(Item::Settings.tooltip(true).to_str().unwrap().contains("Ctrl+Shift+S"));
         let l = lay(1920, 3, 4);
         let rect = l.rect(Item::Bookmarks).unwrap();
         assert_eq!(l.hit(rect.x + rect.w / 2, rect.y + rect.h / 2), Some(Item::Bookmarks));

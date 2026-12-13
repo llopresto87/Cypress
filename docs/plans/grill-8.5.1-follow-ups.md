@@ -570,6 +570,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 38
 
+### Increment 40: Recover active Claude Code instructions after compaction
+- Spec contracts: SPEC-0003/CLAUDE_COMPACT_RECOVERS_CURRENT_RULES, SPEC-0001/CHECK_EXECUTES_EACH_WIRED_HOOK
+- Files touched: `integrations/claude-code/`, `install.sh`, `tools/graft-audit.py`, both copies of `source_paths.py`, the hook and installation tests, specs and adapter documentation
+- Tests to write (RED): `tests/helpers/compact.py` via `tests/test-prompt-hooks.sh` exercises the installed commands with repeat compaction, scoped instructions, child isolation, an invalid adaptation and missing wiring
+- Behavior added: request a handoff, track observed file references separately from route suggestions and restore current role sources and scoped rules within the host limit. Name files still needed.
+- Gate: the hook and placement suites and `bash tests/run.sh`
+- Rollback path: revert the recovery hook, its settings entries and installation checks together. Preserve plant rules and any unrelated host settings.
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 39
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -616,3 +627,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-13: increment 36's ledger records gate run 2: `bash tests/run.sh` passed on the remote host (58 steps, 57 ok and 1 partial: the fixture half of `test-opencode-plugin.sh` skipped because `bun` is absent there; no lane changed that plugin). Live-host runs stay `not run`, agent-behavior outcomes are unmeasured, and no gate step executes the Prime extension.
 - 2026-12-13: increment 37 appended: the 10.0.1 repair round for role adaptation. It carries the contracts the round added or widened. Live-host runs stay `not run` and agent-behavior outcomes are unmeasured.
 - 2026-12-13: increments 38 and 39 appended for the shared reads, review sequence and installation checks. Synthetic fixtures exercise the handoff. Live prompt use, quality, elapsed work and billing remain unmeasured.
+- 2026-12-13: increment 40 covers Claude Code session recovery with synthetic events. Live retention and adherence remain unverified.

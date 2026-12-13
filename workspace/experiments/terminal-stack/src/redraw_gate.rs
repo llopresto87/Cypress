@@ -8,8 +8,8 @@
 //! to one per interval per pane, with a single trailing repaint so the last
 //! frame is never lost. The interval is 16 ms, or one and a half times what
 //! painting the pane has been costing when that is longer (`note_paint`).
-//! Parsing is not delayed: the terminal state is always current, only the
-//! number of paints changes. Repaints requested for any other
+//! A streaming Unix reader can leave a burst for a pass already due within
+//! one frame (see wait_ui). Repaints requested for any other
 //! reason (resize, scrolling, selection, focus, blink) bypass the gate.
 //!
 //! Power saving mode holds painting as a whole to a share of the UI thread
@@ -233,6 +233,20 @@ impl RedrawGate {
         self.interval.max((paint_cost(id) * 3 / 2).min(LONGEST_INTERVAL))
     }
 
+    /// Avoid adding another frame to a possible keyboard echo. This is a
+    /// one-shot hint, never a timer. Respect compositor and power limits.
+    pub(crate) fn after_key(&mut self, id: ConsoleId, now: Instant, sent: Instant) -> Verdict {
+        if now.saturating_duration_since(sent) <= DEFAULT_INTERVAL
+            && !self.frame_holds(now)
+            && self.budget_wait(now).is_none()
+        {
+            self.painted(id, now);
+            Verdict::Now
+        } else {
+            self.request(id, now)
+        }
+    }
+
     /// An output-driven change to `id`'s pane at `now`.
     pub(crate) fn request(&mut self, id: ConsoleId, now: Instant) -> Verdict {
         if self.frame_holds(now) {
@@ -244,13 +258,15 @@ impl RedrawGate {
             .last
             .get(&id)
             .map_or(Duration::MAX, |last| now.saturating_duration_since(*last));
-        if elapsed < interval {
-            self.pending.insert(id, ());
-            return Verdict::Later(interval - elapsed);
-        }
-        if let Some(wait) = self.budget_wait(now).filter(|_| elapsed < QUIET) {
-            self.pending.insert(id, ());
-            return Verdict::Later(wait);
+        // A trailing paint must clear both holds. Waking at the shorter
+        // interval just schedules a second timeout for the remaining debt.
+        let interval_wait = interval.saturating_sub(elapsed);
+        if !interval_wait.is_zero() || elapsed < QUIET {
+            let wait = interval_wait.max(self.budget_wait(now).unwrap_or_default());
+            if !wait.is_zero() {
+                self.pending.insert(id, ());
+                return Verdict::Later(wait);
+            }
         }
         self.last.insert(id, now);
         self.pending.remove(&id);
@@ -279,16 +295,11 @@ impl RedrawGate {
                 .get(&id)
                 .map_or(Duration::MAX, |last| now.saturating_duration_since(*last));
             let interval = self.interval_for(id);
-            let remaining = match budget {
-                _ if elapsed < interval => Some(interval - elapsed),
-                // Every pane due waits for the budget, and is then released
-                // with the others in one pass.
-                Some(budget) => Some(budget),
-                None => None,
-            };
-            match remaining {
-                None => due.push(id),
-                Some(remaining) => wait = Some(wait.map_or(remaining, |w| w.min(remaining))),
+            let remaining = interval.saturating_sub(elapsed).max(budget.unwrap_or_default());
+            if remaining.is_zero() {
+                due.push(id);
+            } else {
+                wait = Some(wait.map_or(remaining, |w| w.min(remaining)));
             }
         }
         for id in &due {
@@ -492,6 +503,45 @@ mod tests {
         gate.set_power_saving(false);
         gate.note_flush(ms(80), Duration::from_millis(500));
         assert_eq!(gate.budget_wait(ms(81)), None);
+    }
+
+    #[test]
+    fn only_a_recent_echo_can_skip_an_interval_and_never_a_frame_hold_or_debt() {
+        let id = Layout::default().open_first().unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        gate.painted(id, ms(20));
+        assert_eq!(gate.after_key(id, ms(21), t0), Verdict::Later(Duration::from_millis(15)));
+        assert_eq!(gate.after_key(id, ms(22), ms(21)), Verdict::Now);
+        assert_eq!(gate.request(id, ms(23)), Verdict::Later(Duration::from_millis(15)));
+        gate.set_frame_pending(true, ms(24));
+        assert_eq!(gate.after_key(id, ms(24), ms(23)), Verdict::Frame);
+        gate.set_frame_pending(false, ms(25));
+        gate.set_power_saving(true);
+        gate.note_flush(ms(25), Duration::from_millis(12));
+        assert!(matches!(gate.after_key(id, ms(37), ms(36)), Verdict::Later(_)));
+    }
+
+    #[test]
+    fn one_timeout_covers_the_interval_and_the_painting_debt() {
+        let id = Layout::default().open_first().unwrap();
+        let mut gate = RedrawGate::with_interval(Duration::from_millis(16));
+        gate.set_power_saving(true);
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        assert_eq!(gate.request(id, t0), Verdict::Now);
+        // 12 ms / 0.4 - 4 ms slack = 26 ms. At 16 ms nothing could paint.
+        gate.note_flush(t0, Duration::from_millis(12));
+        assert_eq!(gate.request(id, ms(13)), Verdict::Later(Duration::from_millis(13)));
+        assert_eq!(gate.due(ms(14)), (vec![], Some(Duration::from_millis(12))));
+        assert_eq!(gate.due(ms(26)), (vec![id], None));
+        // A shorter debt cannot pull the next interval forward.
+        // Debt still runs to 30 ms, so 6 ms / 0.4 added there is
+        // paid at 45 ms (41 ms with slack), before the 42 ms paint.
+        gate.note_flush(ms(26), Duration::from_millis(6));
+        assert_eq!(gate.request(id, ms(34)), Verdict::Later(Duration::from_millis(8)));
+        assert_eq!(gate.due(ms(42)), (vec![id], None));
     }
 
     #[test]

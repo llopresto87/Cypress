@@ -384,9 +384,8 @@ est_tokens: {{honest-estimate}}
   `## Plant adaptation of <agent id> (<node id>)`.
   `python3 docs/graph/agent_compose.py --role <role> --inspect` shows the
   resolved role, its sources, the adaptation (absent, bound or invalid) and
-  the effective text, and writes nothing. Claude Code, OpenCode and Prime
-  compose it; Codex and GitHub Copilot keep their established projection and
-  carry no adaptation.
+  the effective text, and writes nothing. Claude Code, OpenCode, Codex and
+  Prime compose it. GitHub Copilot carries no adaptation.
 - **Its life is its presence.** It carries no `status:`: present and valid
   means active. To retire one, delete the node, its `index.md` row and every
   reference to it, record the decision in the plant's own history (the

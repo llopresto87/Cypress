@@ -39,6 +39,7 @@ OpenCode 2 reads, by convention and with no config key naming the location:
 | Seed source | opencode path |
 |---|---|
 | `core/AGENTS.md` | `AGENTS.md` (copy by default; `--symlink` opt-in) |
+| `core/AGENTS.md` in [compose mode](#compose-kernel-plants) | `.opencode/hooks/cypress-kernel.md` alongside the project's own `AGENTS.md` |
 | `agents/*.md` | `.opencode/agents/<callable name>.md`, rendered (below) |
 | `skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md` |
 | protocols with `command: true` | `.opencode/commands/*.md`, generated |
@@ -177,15 +178,20 @@ load-bearing:
 `.opencode/plugins/cypress.ts` is a thin envelope over the three Python hook
 cores in `.opencode/hooks/`, the same files Claude Code runs
 ([ADR-0024](../../docs/decisions/adr-0024-one-hook-core-per-session-residency.md);
-SPEC-0003, the `OPENCODE_*` contracts). It composes no text, writes no file and
-decides nothing; every decision is the core's.
+SPEC-0003, the `OPENCODE_*` contracts). The cores own routing, the session
+ledger, status and shell policy. The plugin supplies OpenCode's handoff and
+recovery instructions and writes no files.
 
 - **Route.** On each prompt it runs `route-hook.py` and adds the core's text to
   the session as a synthetic message with `resume: false`, ahead of the user's
   prompt, which it leaves unedited. Without `resume: false` a synthetic message
   starts a model call of its own.
-- **Status.** On the first prompt this host process sees for a session it
-  first runs `status-hook.py` and adds its text the same way.
+- **Status and reminders.** On the first nonempty user prompt for a session in
+  this plugin instance, `status-hook.py --source=startup` resets its ledger
+  before routing. The plugin serializes prompts within each session. The
+  shared route core can then use `seen:` reminders until a refresh or reset.
+  Reloading the plugin starts fresh. If the status core fails or reports a
+  reset error, routing omits the ledger key so the core gives a full route.
 - **Bounded execution.** On the permission hook, for a shell command, it runs
   `bound-hook.py`. A command the core refuses is denied through the host with
   the core's reason as the message, byte for byte, so the model reads the
@@ -194,8 +200,9 @@ decides nothing; every decision is the core's.
   decided.
 - **Child sessions.** The plugin counts the `parentID` links above a session
   and passes that depth; the core gives a child session nothing. When the host
-  cannot say what the session is, the depth is left out and the core injects
-  in full.
+  cannot identify the session, the usual route and status cores run without
+  a depth. Only a confirmed parent receives the compose kernel, handoff
+  guidance or recovery checklist.
 - **Failure.** A missing core, a timeout or an error injects nothing and
   refuses nothing, and each hook is registered in its own guard, so a hook the
   host lacks leaves the others working. `install.sh opencode --check` names a
@@ -212,6 +219,47 @@ Why the injection is a synthetic message: on 2.2.6, editing the prompt text in
 the prompt hook has no effect, and a keyed instruction entry reaches the model
 in the system section, where a changed value would change the cached prefix. A
 synthetic message is appended history and leaves the prefix alone.
+
+### Recovery after compaction
+
+The `compaction` session hook asks the orchestrator's summarizer to preserve
+the request, permissions, decisions, open questions, protocol step, paths,
+worker IDs, handbacks and checks. OpenCode can prepare a summary in advance
+or abandon it. This hook never resets routing. A provider's native compaction
+may skip or ignore the guidance.
+
+The plugin subscribes to `session.compaction.ended` through
+`ctx.event.subscribe`. Success marks that session for recovery. On the next
+primary `context` request or user `prompt`, whichever arrives first, it runs
+`status-hook.py --source=compact` once. The parent gets the compose kernel
+when applicable, fresh status and a checklist for reopening current
+instructions, reconciling handbacks and checking the role. The next routed
+prompt gets a full route. An idle session stays idle until work resumes.
+For an automatic continuation the plugin also inserts these messages into
+the request already being prepared. All synthetic calls use `resume: false`.
+
+The checklist includes up to 32 recent local Markdown paths observed by
+`tool.hook("execute.after")` on successful orchestrator `read` and `skill`
+calls. The plugin keeps only names in memory per session, rechecks paths
+before listing them and drops the record on session deletion or plugin reload.
+It omits links, nested checkouts, external files and hidden paths except
+`.opencode/skills/`. Shell reads and implicit rule loads can be missing.
+Reopen the files that apply in the current scope. Unlike Claude Code's
+recovery hook, this adapter cannot restore file bodies or verify the loaded
+role against a newly composed one.
+
+**Manual fallback.** If the completion stream was unavailable, arrived late
+or was lost across a restart, put this exact line first in a normal parent
+prompt and follow it with the task on the next line.
+
+```text
+CYPRESS restore after compaction
+```
+
+The plugin recognizes the line locally and leaves the prompt intact. It
+needs the prompt hook and a confirmed parent. Without the context hook,
+automatic recovery also waits for a prompt. The plugin cannot guarantee
+delivery before an in-flight continuation if the event arrives late.
 
 ## Install
 
@@ -260,10 +308,14 @@ backup; inside a graft, which keeps the plant's file, merge the seed's
 
 ### Compose-kernel plants
 
-In compose mode (`--kernel-mode compose`, where a team's own `AGENTS.md` stays
-canonical and only `CLAUDE.md` carries the seed kernel), the host reads only
-`AGENTS.md`, so an opencode session there does not see the seed kernel. This
-is an open defect (below).
+With `--kernel-mode compose`, OpenCode still reads the team's own `AGENTS.md`.
+At parent startup and recovery the plugin also supplies the complete
+`.opencode/hooks/cypress-kernel.md` when `.cypress/seed.json` at that install
+root records exactly `"kernel_mode": "compose"`. A leftover bootstrap is
+ignored after a mode change. The file must be valid UTF-8 and at most
+8,200 bytes. Only this bootstrap may link to the seed's `core/AGENTS.md`
+under `--symlink`. Missing or unsafe files leave the project's instructions
+in place. Run `install.sh opencode --check` to check the installed copy.
 
 ## Slash commands
 
@@ -307,16 +359,20 @@ Two costs come with it, both accepted in that decision:
 The [host capability matrix](../../documentation/host-capability-matrix.md#defects-to-close)
 is the one home of each difference, its evidence and what would close it:
 
-1. No worker-continuation guard.
-2. The seed kernel is absent in a compose-kernel plant.
-3. No reset after a compaction.
-
-The owner accepted these on 2026-11-10 and asked for none to be built now. Two
-other items are not defects: the second-prompt reminder is held by fixtures and
-the owner chose not to run it live, and effort stays the user's choice through
-the model map's `#<variant>`, as it does on Prime Agent.
+The worker-continuation guard is still absent. The
+[recovery bridge](#recovery-after-compaction) has partial read coverage and
+depends on event timing. Effort stays the user's choice through the model
+map's `#<variant>`, as it does on Prime Agent.
 
 ## Live verification
+
+On the installed 2.2.6 binary an isolated `debug agents --standalone` probe
+loaded the plugin and registered the hooks. A local harness invoked the
+registered prompt callback with a temporary host session, linked install,
+real cores and synthetic inputs. It observed the compose kernel, explicit
+recovery and a repeat-route reminder. No model was called. Automatic
+compaction and current-request delivery are covered by fixtures against the
+bundled API shapes. Their end-to-end model behavior remains unverified.
 
 The gate needs neither OpenCode 2 nor a network. The plugin's suite has two
 halves: the structural checks always run, and the fixture cases load the plugin

@@ -8,7 +8,7 @@ guarantee the source frontmatter claims. This document keeps three things
 distinct that a single "supported / not supported" table would blur:
 
 - **Method parity**: does the adapter carry the same protocols, skills,
-  and agent charters? (Yes, on all five, two of them frozen, see Support
+  and agent charters? (Yes, on all five, one of them frozen, see Support
   tiers. `install.sh`'s five `install_*` functions place or project the
   identical seed sources.)
 - **Artifact parity**: does the adapter's *projection* of a source file
@@ -49,59 +49,63 @@ does the harness hold the bound at runtime. The seed's `detective` and
 `grow` and `harvest`) are host-independent, and each is classed in its own
 node.
 
-Source for every `install_*` function: `install.sh`. Source for every hook
-wiring: each adapter's `integrations/<name>/settings.json` (or `.ts`
-extension, or `.toml` example) and its `README.md`. Version measured:
+Source for every `install_*` function: `install.sh`. Each adapter's `README.md` points to the settings,
+extension or `hooks.json` that wires its hooks. Version measured:
 manifest.json's current version at the time of this pass (see the
 Measurements section). An opencode cell rises only on an observation made on a
 running OpenCode 2 release by the live procedure
 (`docs/skills/opencode-live-verification.md`), and its evidence line names
 that release; documentation and fixture runs hold or lower a cell. The cells
 below were last observed on OpenCode 2.2.6
-(`integrations/opencode/verified-version`).
+(`integrations/opencode/verified-version`). Codex CLI cells describe
+the shipped adapter and the upstream contract for
+[Codex CLI 0.174.0](https://github.com/openai/codex/releases/tag/rust-v0.174.0).
+An offline probe by the owner registered 20 CYPRESS role choices in
+`codex debug prompt-input` and listed 16 base skills and the pending hook
+trust in `skills/list` and `hooks/list`. That probe predates the command
+skills. Live delegation and hook activation remain unverified.
 
 ## Support tiers (ADR-0009)
 
-A tier is a maintenance commitment, set by
-[ADR-0009](../docs/decisions/adr-0009-host-support-tiers.md) and, for opencode,
-by [ADR-0033](../docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md). It says what the
-seed owes each host on the next change; the matrix below says what each harness
-holds today, so the two do not replace each other. The assignment's one home is the three tier arrays in
-`install.sh`, and `tests/seed-lint.py` (`check_host_tiers`) holds this table to
-them. `install.sh all` installs the first-class and supported hosts; a frozen
-host installs only when it is named, as in `install.sh all codex`, and prints a
-`DEPRECATED` notice.
+A tier is a maintenance commitment. `install.sh` holds the assignments,
+and `tests/seed-lint.py` checks the installer dispatch against them.
+`install.sh all` installs the first-class and supported hosts. Name
+`github-copilot` explicitly to install the frozen adapter, which prints a
+`DEPRECATED` notice. [ADR-0009](../docs/decisions/adr-0009-host-support-tiers.md),
+[ADR-0033](../docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md),
+[ADR-0040](../docs/decisions/adr-0040-codex-cli-first-class.md)
 
 | Tier | Hosts | What the seed commits to |
 |---|---|---|
-| `first-class` | `claude-code`, `opencode`, `prime-agent` | Feature parity is the target. A feature that ships on one is owed to the others, or its absence is recorded as a defect to close. opencode means OpenCode 2 only. |
+| `first-class` | `claude-code`, `opencode`, `prime-agent`, `codex` | Feature parity is the target. A feature that ships on one is owed to the others, or its absence is recorded as a defect to close. opencode means OpenCode 2 only. |
 | `supported` | none | The tier stays defined; no host sits in it. |
-| `frozen` | `codex`, `github-copilot` | Still installable by name, with a `DEPRECATED` notice. No new features; the existing tests run as regression. |
+| `frozen` | `github-copilot` | Still installable by name, with a `DEPRECATED` notice. No new features; the existing tests run as regression. |
 
 A feature that ships on one first-class host is owed to opencode: through the
 host's own mechanism where OpenCode 2 holds it, through a thin envelope over
-the shared hook core where only its plugin API does, and otherwise recorded here
-as a defect to close. A harvest generalises a feature for the first-class
+the shared hook core where only its plugin API does. Codex follows the same
+parity commitment through its native project surfaces and brief contract.
+The remaining differences are recorded below. A harvest generalises a feature for the first-class
 hosts and targets no frozen host.
 
 ## The matrix
 
 | Capability | Claude Code | opencode | Codex CLI | GitHub Copilot | Prime Agent |
 |---|---|---|---|---|---|
-| Root kernel loading | mechanically enforced | mechanically enforced | mechanically enforced | mechanically enforced | mechanically enforced |
-| Specialist discovery/registration | mechanically enforced | projected | unsupported | projected | observed |
-| Delegation mechanism | mechanically enforced | mechanically enforced | unsupported | unsupported | mechanically enforced |
-| Recursion bound | brief-enforced¹ | mechanically enforced | unsupported | unsupported | mechanically enforced² |
-| Tool allowlists | mechanically enforced | projected | unsupported | projected | brief-enforced |
-| Model selection | mechanically enforced | mechanically enforced⁷ | unsupported | unsupported | brief-enforced |
-| Effort override (agent-frontmatter `effort:` key) | mechanically enforced | not recorded⁶ | not recorded⁶ | not recorded⁶ | brief-enforced⁶ |
-| Session-start hook | mechanically enforced | observed | unsupported | projected³ | mechanically enforced |
-| Routing hook | mechanically enforced | mechanically enforced | unsupported | projected³ | mechanically enforced |
-| Status hook | mechanically enforced | mechanically enforced | unsupported | projected³ | mechanically enforced |
-| Per-session injection dedup | mechanically enforced | unsupported⁸ | unsupported | degraded³ | mechanically enforced⁵ |
-| Pre-tool guard | mechanically enforced | mechanically enforced | unsupported | unsupported | unsupported |
-| Slash commands | mechanically enforced | mechanically enforced | unsupported | mechanically enforced | mechanically enforced |
-| Always-applied instructions | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (≤ 24 328 B)⁴ | mechanically enforced (29 972 B) | mechanically enforced (18 601 B) |
+| Root kernel loading | mechanically enforced | mechanically enforced¹² | mechanically enforced¹² | mechanically enforced | mechanically enforced |
+| Specialist discovery/registration | mechanically enforced | projected | projected | projected | observed |
+| Delegation mechanism | mechanically enforced | mechanically enforced | mechanically enforced | unsupported | mechanically enforced |
+| Recursion bound | brief-enforced¹ | mechanically enforced | brief-enforced⁹ | unsupported | mechanically enforced² |
+| Tool allowlists | mechanically enforced | projected | brief-enforced | projected | brief-enforced |
+| Model selection | mechanically enforced | mechanically enforced⁷ | brief-enforced | unsupported | brief-enforced |
+| Effort override (agent-frontmatter `effort:` key) | mechanically enforced | not recorded⁶ | brief-enforced⁶ | not recorded⁶ | brief-enforced⁶ |
+| Session-start hook | mechanically enforced | observed | projected¹⁰ | projected³ | mechanically enforced |
+| Routing hook | mechanically enforced | mechanically enforced | projected¹⁰ | projected³ | mechanically enforced |
+| Status hook | mechanically enforced | mechanically enforced | projected¹⁰ | projected³ | mechanically enforced |
+| Per-session injection dedup | mechanically enforced | unsupported⁸ | projected¹⁰ | degraded³ | mechanically enforced⁵ |
+| Pre-tool guard | mechanically enforced | mechanically enforced | projected¹⁰ | unsupported | unsupported |
+| Protocol commands | mechanically enforced | mechanically enforced | projected¹¹ | mechanically enforced | mechanically enforced |
+| Always-applied instructions | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (29 972 B) | mechanically enforced (18 601 B) |
 
 ¹ The leaf/coordinator split (who holds the spawn tool at all: `Agent` on Claude Code, `Task` accepted) is read by the
 harness from each agent's `tools:` line, and ADR-0003 classes that read
@@ -122,16 +126,10 @@ committed project file; see below.
 ³ Real hook point, but only installed when `.claude/settings.json` is
 absent (both are read by VS Code), and it is a Preview API.
 
-⁴ A ceiling, not a measurement. `check_eager_surface()` models Codex with the
-Claude Code formula (kernel + agent descriptions + skill descriptions), but
-Codex enumerates no roster (see "Specialist discovery/registration:
-unsupported"): the `.codex/agents/*.md` files `install_codex` places are
-reference copies the harness never reads, so what a Codex session actually pays
-is the kernel plus the skill descriptions its global `config.toml` registers.
-The budget therefore holds Codex to a number larger than it spends, which is
-the safe direction for a ratchet and the wrong direction for a claim, hence
-the `≤`. Correcting the model means editing `check_eager_surface()`, which
-would move the one home of these figures.
+⁴ A ceiling, computed by `check_eager_surface()` from the seed kernel,
+agent descriptions and base skill descriptions. That static estimate excludes
+command-skill descriptions and the context supplied by trusted `SessionStart`
+hooks. Actual context residency remains unmeasured.
 
 ⁵ Through the shared hook core: `route-extension.ts` runs the same
 `route-hook.py` Claude Code runs, from `.prime/agent/hooks/`, and passes the
@@ -139,8 +137,9 @@ session id the host's session manager gives. When the host gives no id, the
 core injects in full on every prompt (see "Per-session injection dedup"
 below).
 
-⁶ Whether Codex CLI or GitHub Copilot read an `effort`
-key from agent frontmatter at all is not established
+⁶ Codex CLI projects no `effort:` key. A brief may request an effort
+and the caller can pass it where the spawn tool exposes an override. Whether
+GitHub Copilot reads an `effort:` key from agent frontmatter is unverified
 (`docs/specs/SPEC-0005-cycle-economy.md` §6, "Effort";
 `core/method/delegation-model-classes.md`, `delegation.effort`). On opencode
 the installer places no `effort` key; the effort travels as the model map
@@ -165,24 +164,40 @@ stays **unsupported**. The owner closed the item on 2026-11-10 and chose not to
 run the live check (check 7 of the live procedure); a later release may run it
 (see "Per-session injection dedup" below).
 
+⁹ The row describes the seed's role depth and delegation allowlist.
+Codex has its own runtime limits. In 0.174.0 the `agents.max_depth` setting
+applies to the V1 backend. The seed sets no CLI depth override.
+[Codex CLI 0.174.0 configuration schema](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/config.schema.json)
+
+¹⁰ Project scope and hook trust govern activation. The cells describe
+projected wiring and shared-core behavior. Live delivery remains unverified.
+[OpenAI hook documentation](https://developers.openai.com/codex/hooks)
+
+¹¹ Codex projects protocol commands as native skills with `$cypress-`
+names. [OpenAI skill documentation](https://developers.openai.com/codex/skills)
+
+¹² Default root file loading is mechanical. Compose-mode kernel delivery
+uses a projected hook on these hosts. See the evidence below.
+
 ## Per-capability evidence
 
 ### Root kernel loading
 
-Every adapter auto-loads its kernel file by the host's own convention, no
-config key required:
+In the default mode every adapter reads its kernel file by host convention.
+Compose mode keeps the team's root `AGENTS.md` and uses the delivery below.
 
 - Claude Code: `CLAUDE.md` at the project root (`install_claude_code`,
   `place_kernel()` in `install.sh`).
-- opencode: `AGENTS.md` (`integrations/opencode/README.md`, "What the host
-  reads"), as OpenCode 2 documents it; the seed relies on no `CLAUDE.md`
-  fallback, and none is verified live. In a compose-kernel plant the seed kernel sits in `CLAUDE.md` only, so
-  an opencode session there does not see it (a
-  [defect](#defects-to-close)).
-- Codex CLI: `AGENTS.md`, walking up to the project root, truncated at
-  `project_doc_max_bytes` (default 32 KiB; the seed's kernel is ~7.5 KB, so
-  it fits, but the shipped `config.toml.example` still raises the budget to
-  65536 to leave room for referenced files); see `integrations/codex/README.md`.
+- opencode reads `AGENTS.md`. In a plant stamped `kernel_mode: compose`,
+  the plugin delivers `.opencode/hooks/cypress-kernel.md` during startup
+  for the parent session. Live validation of the compose path remains open.
+  [OpenCode integration](../integrations/opencode/README.md)
+- Codex CLI reads `AGENTS.md` along the chain from the project root to
+  the session's working directory, subject to the project instruction budget
+  and the host's override precedence. In a plant stamped
+  `kernel_mode: compose`, the trusted `SessionStart` hook also delivers
+  `.codex/cypress-kernel.md`. Live validation of the compose path remains
+  open. [OpenAI's AGENTS.md guide](https://developers.openai.com/codex/guides/agents-md)
 - GitHub Copilot: **both** `.github/copilot-instructions.md` (Copilot's own
   convention) **and** `AGENTS.md` (which Copilot also reads) get the same
   kernel body (`install_github_copilot()` in `install.sh`).
@@ -191,8 +206,9 @@ config key required:
   file with a co-installed Claude Code via `place_kernel`'s symlink-or-copy
   logic, so the kernel never forks between the two.
 
-All five: **mechanically enforced**. Method and artifact both stay in
-parity here; the differences are budget mechanics, not enforcement.
+Root file loading is **mechanically enforced** by the host. Codex and
+opencode compose-mode delivery is **projected** through their startup hooks.
+Prime Agent and Copilot use the plant's own instructions in compose mode.
 
 ### Specialist discovery/registration
 
@@ -216,16 +232,14 @@ parity here; the differences are budget mechanics, not enforcement.
   agent file there. The orchestrator is the default agent, so a new session
   starts in it (a session started in `orchestrator` on 2.2.6, with no
   configuration warning).
-- **Codex CLI: unsupported.** `integrations/codex/README.md`: "Codex does
-  not support `.claude/`-style directories of subagents out of the box;
-  subagents are configured globally in `~/.codex/config.toml`." The seed
-  places `.codex/agents/*.md` as reference copies, but the shipped
-  `config.toml.example` carries no `[agents]` section. The mapping table
-  in the README names one as the destination, but `install.sh` never
-  generates it (grep confirms no `[agents]` anywhere in
-  `integrations/codex/config.toml.example`). The documented fallback is
-  "including their contents in `AGENTS.md`", i.e., prose, not a
-  registration mechanism.
+- **Codex CLI: projected.** `.codex/agents/<role>.toml` is a standalone
+  custom-agent definition with `name`, `description` and composed
+  `developer_instructions`. The role graph supplies the charter, its
+  always-loaded nodes and the plant's adaptation through `agent_compose.py`.
+  `install.sh codex --check` compares the installed projections with the
+  graph. Start a fresh plant session after placement or recomposition.
+  [Codex integration](../integrations/codex/README.md) ·
+  [OpenAI subagent documentation](https://developers.openai.com/codex/subagents)
 - **GitHub Copilot: projected.** `install_github_copilot`
   (`install_github_copilot()` in `install.sh`) transforms every `docs/graph/agents/*.md` into
   `.github/agents/<name>.agent.md` with rewritten frontmatter (a Python
@@ -267,8 +281,10 @@ parity here; the differences are budget mechanics, not enforcement.
   ("Permission denied: subagent"), and the allowed one ran. **mechanically
   enforced**, and the allowlist is held by the agent's own host rules rather
   than by a brief; Claude Code gets its bound through the agent type.
-- Codex CLI: no working spawn-tool equivalent is wired by this integration (see
-  discovery, above): **unsupported**.
+- Codex CLI provides a native subagent spawn tool that accepts a custom
+  role. The parent supplies the CYPRESS brief. The host creates the worker
+  context. **Mechanically enforced** for the native spawn mechanism.
+  [OpenAI subagent documentation](https://developers.openai.com/codex/subagents)
 - GitHub Copilot: `install_github_copilot()` in `install.sh` states it outright in a comment:
   "`Task` (subagent spawning) has no Copilot equivalent and is not
   projected." VS Code's "agent mode" is a user-driven persona switch, not
@@ -304,8 +320,9 @@ parity here; the differences are budget mechanics, not enforcement.
   **mechanically enforced**: the host holds one depth for the whole session,
   the seed's deepest, and a coordinator whose own `max_spawn_depth` is lower is
   held to that number by `agent-lint.py --lint` only.
-- Codex CLI / GitHub Copilot: no delegation mechanism, so no recursion to
-  bound: **unsupported**.
+- Codex CLI **brief-enforces** the charter's role-specific depth and
+  `delegates_to:` list. Codex runtime limits apply separately. See footnote 9.
+- GitHub Copilot has no CYPRESS delegation mechanism. **Unsupported**.
 - Prime Agent: `RLM_MAX_DEPTH`, default **2**, is a real runtime ceiling,
   but the seed's deepest chain needs 3, and the setting is a
   global/session/env dial, never a committed project file
@@ -340,8 +357,9 @@ parity here; the differences are budget mechanics, not enforcement.
   listing, equal their charters' tools and `delegates_to:`. As on Claude Code,
   a worker granted the shell can reach through it much of what its list leaves
   out ([tool allow-list row](../DOCUMENTATION.md#enf-tool-allowlist)).
-- Codex CLI: no evidence of a per-agent tool-restriction surface in this
-  integration: **unsupported**.
+- Codex CLI **brief-enforces** the charter's tool allowlist and
+  read-only duties. Workers inherit the parent session's sandbox and approval
+  policy. [OpenAI subagent documentation](https://developers.openai.com/codex/subagents)
 - GitHub Copilot: **projected**. The transform derives a real VS-Code-native
   `tools:` array per agent from the source allowlist (`install_github_copilot()` in `install.sh`):
   a fixed read-only baseline (`codebase`, `search`, `usages`,
@@ -369,9 +387,12 @@ parity here; the differences are budget mechanics, not enforcement.
   once the map row is filled. An unfilled row projects no `model:` line, and the
   agent runs on its caller's model. `install.sh opencode --check` compares the
   placed projections with a fresh rendering, the `model:` line included.
-- Codex CLI: no per-agent model directive appears anywhere in
-  `config.toml.example`, and the README doesn't describe one being
-  generated: **unsupported**.
+- Codex CLI **brief-enforces** the model class. The caller reads the
+  `Class | Effort | Codex` table under `## Codex` in `docs/graph/models.md`
+  and uses a filled selector at spawn time. Without an explicit selection,
+  Codex applies its configured subagent default or inherits the parent's
+  model. CYPRESS role TOMLs omit a model pin. See
+  [OpenAI's model resolution order](https://developers.openai.com/codex/subagents).
 - GitHub Copilot: the transform (`install_github_copilot()` in `install.sh`) emits only
   `description:` and `tools:`; there is no `model:` line in the generated
   frontmatter at all; the field is dropped, not mismapped. **unsupported**.
@@ -397,8 +418,8 @@ parity here; the differences are budget mechanics, not enforcement.
   `integrations/claude-code/README.md` cites until the fresh-install gate
   observes it. Whether Claude Code additionally offers a
   per-spawn override on top of the frontmatter key: not recorded.
-- Every host: the per-spawn derived effort (`delegation.effort`) is
-  **brief-enforced**. The brief records it; no host applies it.
+- The brief records the derived effort under `delegation.effort`. The
+  calling session passes it when its host exposes a per-spawn setting.
 - Prime Agent: the parent passes the brief's effort as
   `rlm.spawn(..., thinking=<effort>)` on each spawn (`APPEND_SYSTEM.md`).
   **brief-enforced**.
@@ -407,11 +428,12 @@ parity here; the differences are budget mechanics, not enforcement.
   the provider applies it, and any per-launch effort, are **not recorded**
   (the subagent tool's observed input is the agent, a description and the
   prompt; a `model` field is documented and not run).
-- Codex CLI, GitHub Copilot: whether the host reads an
-  `effort` key from agent frontmatter at all is **not recorded**
-  (`docs/specs/SPEC-0005-cycle-economy.md` §6, "Effort"). This sits outside
-  the six classes above by design (see footnote 6): an unconfirmed read is
-  not the same claim as a confirmed absence, and the matrix does not guess.
+- Codex CLI has no seed-projected TOML effort override. The caller uses
+  the brief on hosts that expose a spawn-time effort argument. Otherwise
+  Codex resolves effort from its defaults. **Brief-enforced**.
+  [OpenAI subagent documentation](https://developers.openai.com/codex/subagents)
+- GitHub Copilot's handling of the `effort:` key is **not recorded**. See
+  footnote 6.
 
 ### Prompt-cache lifetime
 
@@ -433,16 +455,13 @@ parity here; the differences are budget mechanics, not enforcement.
 
 ### Session-start hook / Routing hook / Status hook
 
-These three are grouped because their per-host story is identical: a
-harness either has an automatic pre-turn or session-start injection point
-or it doesn't, and where it exists the seed wires the *same two* payloads
-onto it (the route-first pointer with the router's suggestion, each node
-beside its file, and, once per session, the status-register summary followed
-by the code-anchor line). The anchor line is what `docs/graph/code-anchor.py
---compare` prints: whether the code moved since canonize recorded the anchor,
-and which paths. It fails toward checking: a comparison that does not finish
-within 5 s, or does not run, gives a line saying code facts are unverified.
-Only the session-start hook runs it, never the per-prompt one.
+The context hooks supply the route-first pointer and router suggestions,
+plus lifecycle status and code freshness at startup. The status path runs
+`docs/graph/code-anchor.py --compare` to determine whether code moved since
+canonize recorded its anchor. Codex prints the comparison state and points
+to the command for affected paths. A missing or timed-out comparison gives
+a line saying code facts are unverified. Prompt routing uses the graph
+without running the anchor comparison.
 
 - **Claude Code**: `UserPromptSubmit` → `route-hook.py` (routing hook,
   fail-open `|| true`); `SessionStart` → `status-hook.py` (status hook,
@@ -452,6 +471,11 @@ Only the session-start hook runs it, never the per-prompt one.
   the pre-tool guard is deliberate, see below). Both are prompt- or
   session-scoped; whether either fires for a subagent's turn is in the
   [delegation node](../core/method/delegation-briefs.md#every-brief-carries-the-graph-discipline).
+  The Claude adapter also requests a handoff at `PreCompact` and sends
+  [recovery context](../integrations/claude-code/README.md#recovery-after-compaction)
+  at `SessionStart` on compact. `PostToolUse` and `InstructionsLoaded` supply
+  file references. **Fixture-tested** with synthetic events. Live activation,
+  summary quality and worker recovery remain unverified.
 - **opencode**: `install_opencode()` in `install.sh` places the three cores
   in `.opencode/hooks/` and the plugin `.opencode/plugins/cypress.ts`, which
   the host loads by convention (`integrations/opencode/README.md`, "The plugin
@@ -466,14 +490,22 @@ Only the session-start hook runs it, never the per-prompt one.
   Claude Code's hooks, they never block. Session-start hook: **observed**,
   because no session-start event runs the status core: the first prompt of a
   session in a host process does, so a new host process runs it again on a
-  session it has not seen. OpenCode 2 offers the plugin no compaction event it
-  uses, so the reset Prime Agent performs after a compaction does not happen
-  here (a [defect](#defects-to-close)).
-- **Codex CLI**: no hook surface appears in `config.toml.example` or its
-  README. **unsupported**, all three. Upstream Codex CLI does document
-  `SessionStart`, `UserPromptSubmit` and `PreCompact` hooks, and the seed wires
-  none of them, because Codex is a frozen host
-  ([ADR-0009](../docs/decisions/adr-0009-host-support-tiers.md)).
+  session it has not seen. The current plugin requests a handoff during
+  compaction and handles `session.compaction.ended` by resetting status and
+  routing state. It supplies recovery on the next continuation or prompt,
+  including recent eligible Markdown references for the parent. These
+  compaction paths have fixture evidence. Live delivery remains unverified.
+- **Codex CLI: projected.** `.codex/hooks.json` wires `SessionStart`
+  and `UserPromptSubmit` to `.codex/hook.py`. The adapter uses shared
+  routing and ledger functions and reports status counts and the code-anchor
+  state. `SessionStart` composes the parent orchestrator from the graph.
+  On a `compact` start it adds a recovery checklist, verified recent
+  Markdown read references and earlier route IDs when available. `PostToolUse`
+  records supported literal Bash reads; `PreCompact` checks the reference
+  ledger before the `SessionStart` handoff resets routing state. It emits Codex's
+  `hookSpecificOutput.additionalContext` JSON and fails open. Project trust
+  and approval of the definitions govern activation. Worker-marked events
+  are skipped. The brief carries the worker's graph discipline. [OpenAI hook documentation](https://developers.openai.com/codex/hooks)
 - **GitHub Copilot**: VS Code Agent Hooks (Preview) reuses Claude Code's
   own `route-hook.py` / `status-hook.py` scripts under `.github/hooks/`,
   wired via `.github/hooks/route.json` / `status.json`
@@ -499,7 +531,7 @@ Only the session-start hook runs it, never the per-prompt one.
 
 ### Pre-tool guard
 
-Only Claude Code ships them: `PreToolUse` on `Bash` → `bound-hook.py` and
+Claude Code wires both guards through `PreToolUse`, on `Bash` → `bound-hook.py` and
 `PreToolUse` on `SendMessage` → `resume-hook.py` (`.claude/settings.json`,
 the cold-resume guard: [row](../DOCUMENTATION.md#enf-cold-resume-guard)).
 `bound-hook.py` is wired, like `resume-hook.py`, without the
@@ -523,14 +555,15 @@ subagent's Bash calls is recorded in the
   refused command was denied and the model reported the core's reason.
   **mechanically enforced** for the bound guard. No continuation guard ships
   (a [defect](#defects-to-close)).
-- Codex CLI, GitHub Copilot, Prime Agent: no equivalent shipped for any of
-  the three. Copilot's hook set stops at route/status, the seed wires no
-  Codex hook at all (see the session-start hook section above), and Prime
-  Agent's two extensions cover only routing and status, never a tool-call
-  gate. **unsupported** on all three; on Prime Agent, a first-class host, that
-  is a [defect](#defects-to-close).
+- Codex CLI wires `PreToolUse` with matcher `^Bash$` to the shared
+  `bound-hook.py`. A matched refusal exits 2 and reports its reason on
+  stderr. **Projected** for the Bash guard. Project and hook trust apply.
+  Worker-cache continuation is outside this guard. See the
+  [OpenAI PreToolUse contract](https://developers.openai.com/codex/hooks#pretooluse).
+- GitHub Copilot and Prime Agent ship routing and status hooks. The CYPRESS
+  pre-tool guard is **unsupported** on these hosts.
 
-### Slash commands
+### Protocol commands
 
 - Claude Code, opencode, Prime Agent: `generate_slash_commands()` in
   `install.sh`, called from `install_claude_code()`, `install_opencode()` and
@@ -544,9 +577,10 @@ subagent's Bash calls is recorded in the
   `.github/prompts/<name>.prompt.md` from the same `command: true` roster
   (`install_github_copilot()` in `install.sh`), discovered natively by
   VS Code Copilot Chat's `/` menu. **mechanically enforced**.
-- Codex CLI: `install_codex` never calls `generate_slash_commands` and
-  produces no prompt/command directory at all, the only adapter with zero
-  command surface. **unsupported**.
+- Codex CLI projects each protocol marked `command: true` as
+  `.agents/skills/cypress-<name>/SKILL.md`. Invoke the native skill by name,
+  for example `$cypress-initialize`. The same graph protocol owns the workflow.
+  **Projected**. [OpenAI skill documentation](https://developers.openai.com/codex/skills)
 
 ### Per-session injection dedup
 
@@ -562,12 +596,20 @@ already injected (SPEC-0003).
 - **opencode**: the plugin passes the session id the host gives to the same
   `route-hook.py`, so the session would keep one ledger under
   `.cypress/session/` with Claude Code's rules. The plugin's fixture test and
-  the core's ledger tests hold that; no live run has sent a second prompt in
-  one host process. Each new host process runs the status core again on a
-  session it has not seen, which resets that session's ledger, as a Claude
-  Code resume does. Class: **unsupported**⁸, held until a live observation.
-- **Codex CLI**: frozen under ADR-0009, and nothing ships. Class:
-  **unsupported**.
+  the core's ledger tests exercise this path. An isolated OpenCode 2.2.6
+  harness invoked the loaded callback twice and received a reminder.
+  Model-visible delivery remains unverified. A new host process resets the ledger on the first
+  prompt it sees for that session. The current compaction fixture also
+  exercises a reset after the host's compaction-ended event. The
+  [recovery bridge](../integrations/opencode/README.md#recovery-after-compaction)
+  keeps up to 32 successful Markdown read references in session memory.
+  A late event may miss an automatic continuation. The explicit recovery
+  prompt is the fallback.
+  Class: **unsupported**⁸, held until a live observation.
+- **Codex CLI: projected.** The adapter feeds Codex session events
+  into the shared route ledger. A valid session ID lets it emit `seen:` on
+  repeated routes and reset the ledger at session start. The adapter skips
+  events without a valid session ID. See footnote 10.
 - **GitHub Copilot**: it runs the same `route-hook.py`, but its envelope
   carries no `session_id`, so every prompt takes the full injection and no
   dedup is delivered. Class: **degraded**, and only where the hook is
@@ -595,7 +637,7 @@ function's own computation against current sources:
 |---|---|---|
 | Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 063 B (recorded exemption) |
 | opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 063 B (recorded exemption) |
-| Codex CLI | kernel + agent descriptions + skill descriptions⁴ | ≤ 24 328 B |
+| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 24 328 B |
 | Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 18 601 B |
 | GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 29 972 B |
 
@@ -604,19 +646,12 @@ their one home, and `check_published_figures()` beside it holds this table to
 that computation: a cell that drifts from what the function computes fails the
 gate and names both numbers.
 
-Four harnesses enumerate only `name` + `description` for each of the 16
-skills at session start and load a skill's full body only when the model
-invokes it: genuine progressive disclosure. Copilot's projections (written by
-`install_github_copilot()`, not by `generate_slash_commands()`) are pointers of
-the same shape, so GitHub Copilot is modelled like every other harness. `EAGER_EXEMPTIONS`
-holds one recorded debt: on Claude Code the main session plays the
-orchestrator, so its charter and always-loaded nodes ride in the
-`orchestrator` output style on every session. Its extra bytes
-are the pointer boilerplate each projected file carries. On opencode
-the orchestrator is the default agent, so its charter and always-loaded nodes
-are the main session's system prompt on every session, a second recorded debt
-(owner decision, 2026-11-10); the host's own coding prompt does not apply to
-that agent, and a user can switch to the host's `build` agent.
+Skills contribute their names and descriptions to discovery. Their bodies
+load when invoked. The Copilot estimate includes the boilerplate in its
+generated skill pointers. Claude Code carries the parent orchestrator through
+an output style and opencode uses it as the default agent. These costs are
+recorded in `EAGER_EXEMPTIONS`. Codex parent context supplied by trusted hooks
+falls outside its static row above.
 In 10.0.0 the Claude Code and opencode figures rose by 114 bytes, which are the `delegation.gap-remedy` text in `method.delegation`, which
 the orchestrator always loads. A plant's own orchestrator adaptation adds its
 body to the same surface in that plant; the seed's figure carries none.
@@ -641,10 +676,12 @@ session yet, and the cells rise only on an observation.
   the orchestrator's composition through `status-hook.py
   --role-context=orchestrator`, which only `status-extension.ts` passes, for a
   session that reported depth 0, at every reset event the status text follows.
-- **Codex CLI and GitHub Copilot: unsupported.** Both are frozen hosts
-  (ADR-0009) and keep their established behavior; the adaptation is outside
-  their support boundary. GitHub Copilot's status hook runs without
-  `--role-context`, so its output is unchanged.
+- **Codex CLI: projected.** The role's TOML `developer_instructions`
+  contains the adaptation after the charter and always-loaded nodes. The
+  parent receives the effective orchestrator through trusted `SessionStart`.
+  [ADR-0040](../docs/decisions/adr-0040-codex-cli-first-class.md)
+- **GitHub Copilot: unsupported.** The frozen adapter sits outside the role
+  adaptation support boundary.
 
 A running session keeps the prompt it loaded on every host: start a new
 session after a recompose (Prime re-injects at its reset events).
@@ -652,21 +689,21 @@ session after a recompose (Prime re-injects at its reset events).
 ## Defects to close
 
 Each first-class host is owed what another holds
-([ADR-0033](../docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md)),
+([ADR-0033](../docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md),
+[ADR-0040](../docs/decisions/adr-0040-codex-cli-first-class.md)),
 so each remaining difference is recorded here, its one home, with what would
 close it. The adapter README lists them by name.
 
 | Host | Difference | Where it shows | What would close it |
 |---|---|---|---|
 | opencode | No worker-continuation guard. The host can continue a finished child (the subagent tool with a `sessionID`, documented and not run), so the prompt-cache hazard exists wherever the provider's cache has a lifetime. `resume-hook.py` reads Claude Code's transcript layout and cache settings, so the shared core cannot decide on opencode's input as it stands. | Pre-tool guard; Prompt-cache lifetime | A core input contract carrying the child's last-activity time and the provider's cache lifetime, then a third branch in the plugin |
-| opencode | The seed kernel is absent in a compose-kernel plant: the kernel sits in `CLAUDE.md` only, and the host reads `AGENTS.md` (documented, not verified live). | Root kernel loading | The plugin delivers the kernel once per session through its synthetic-message surface without loading it twice, which adds a kernel-delivery duty to the envelope |
-| opencode | No compaction reset: OpenCode 2 offers the plugin no compaction event it uses, so the status and ledger reset Prime Agent performs after a compaction does not happen. | Session-start hook | A host compaction event the plugin subscribes to, running `status-hook.py` as Prime Agent's `session_compact` does |
+| Codex CLI | Role tool limits, delegation allowlists and depth travel in the brief. The parent controls the sandbox. | Recursion bound, Tool allowlists | A host-scoped role control that enforces the charter's actual restrictions |
+| Codex CLI | The Bash guard and post-compaction recovery ship. The read observer covers supported Bash reads. The worker-cache continuation guard and Claude Code's pre-compaction summary request are absent. | Pre-tool guard, Session-start hook | Equivalent host surfaces for guarded continuation and pre-compaction summary instructions |
 | Prime Agent | No pre-tool guard: Claude Code and opencode refuse a matched shell command through `bound-hook.py`; Prime Agent's extensions cover routing and status only. | Pre-tool guard | Owner decision D4 in [`docs/plans/owner-decisions-8.4.0-opencode-2.md`](../docs/plans/owner-decisions-8.4.0-opencode-2.md): a tool-call hook in Prime Agent's extension API that can refuse, and a third envelope over `bound-hook.py` |
 
-The owner accepted these differences on 2026-11-10 and asked for none of them
-to be built now: the worker-continuation guard, the kernel in a compose-kernel
-plant, and the compaction reset stay recorded here, and Prime Agent's missing
-guard was set aside for this round. Two items are not defects. The per-session
+The owner accepted the opencode and Prime Agent differences on
+2026-11-10. The worker-continuation gap remains for opencode, and the
+missing Bash guard remains for Prime Agent. Two items are not defects. The per-session
 dedup check is closed without a live run. Effort stays the user's choice: the
 installer writes a model-map cell's `#<variant>` into the agent, as it writes
 Prime Agent's map cell for `thinking`, and neither the seed nor the matrix claims
@@ -686,17 +723,10 @@ cp -a . /tmp/eager && cd /tmp/eager \
 python3 tests/seed-lint.py   # in the seed itself: fails loudly if any harness
                              # exceeds its budget/exemption, silent otherwise
 
-# Codex's skills.config coverage vs. the 16 shipped skills
-grep -c 'path = ' integrations/codex/config.toml.example
-ls skills/ | wc -l
-
-# no [agents] section ships in the Codex config example
-grep -n '\[agents\]' integrations/codex/config.toml.example   # (no output)
+# Codex adapter check against an installed plant, with synthetic hook input
+# Use a scratch plant for a rehearsal.
+./install.sh codex --project-dir "$PLANT" --check
 
 # selective placement of library, tool and stack-keyed skill pages
 grep -n 'place_expertise' install.sh   # (SPEC-0001 §6)
 ```
-
-`integrations/codex/config.toml.example` registers all 16 skills, one
-`[[skills.config]]` entry per skill the seed ships, as
-`integrations/codex/README.md` says.

@@ -86,7 +86,10 @@ Work from the **new seed**. The plant's installed protocol may predate the
 upgrade. Save the original ledger base, rehearse on a copy, and show the
 diff before seeking ratification. After authorized placement follow Phase 7's
 engine adoption and run `tools/graft-ready.py` against the applied plant.
-Keep the results separate. Hand off in a fresh plant session.
+Keep the results separate. For a plant with the former Codex adapter, include
+its old Markdown agent and skill projections and their replacements in the
+graft review. Use the seed's [Codex upgrade notes](INSTALL.md#upgrading).
+Hand off in a fresh plant session.
 
 Now **execute the graft protocol — `protocols/graft.md` — in full**: read it,
 then drive every phase and every gate it defines, in order, including its

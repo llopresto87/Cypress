@@ -24,18 +24,18 @@ EXPECTED_CMDS="$(grep -l '^command: true' "$ROOT"/protocols/*.md \
   | while read -r f; do b="$(basename "$f")"; echo "${b%.md}"; done | sort)"
 [[ -n "$EXPECTED_CMDS" ]] || die "no command:true protocols found"
 
-assert_cmd_roster() {  # $1=dir  $2=suffix (.md | .prompt.md)  $3=label
-  local dir="$1" suffix="$2" label="$3" f base got=() s
-  for f in "$dir"/*"$suffix"; do
+assert_cmd_roster() {  # $1=dir  $2=suffix  $3=label  $4=optional prefix
+  local dir="$1" suffix="$2" label="$3" prefix="${4:-}" f base got=() s
+  for f in "$dir"/"$prefix"*"$suffix"; do
     [[ -e "$f" ]] || continue
-    base="$(basename "$f")"; got+=("${base%$suffix}")
+    base="${f#"$dir/$prefix"}"; got+=("${base%$suffix}")
   done
-  local got_sorted; got_sorted="$(printf '%s\n' "${got[@]}" | sort)"
+  local got_sorted; got_sorted="$(printf '%s\n' ${got[@]+"${got[@]}"} | sort)"
   [[ "$got_sorted" == "$EXPECTED_CMDS" ]] || {
     echo "$label: emitted command set != command:true roster" >&2
     diff <(printf '%s\n' "$EXPECTED_CMDS") <(printf '%s\n' "$got_sorted") >&2; exit 1; }
   for s in graft grow harvest; do
-    [[ ! -e "$dir/$s$suffix" ]] || die "$label: sovereign '$s' leaked as a command"
+    [[ ! -e "$dir/$prefix$s$suffix" ]] || die "$label: sovereign '$s' leaked as a command"
   done
 }
 
@@ -197,29 +197,34 @@ case_roster_launchable_lint() {
   rm -rf "$T"
 }
 
-# E3 LEGACY_INSTALL_STILL_SUCCEEDS and E2 for codex, into one directory whose
-# name holds all seven hostile characters: space & [ ] # ' newline tab. The
-# snippet is pasted into ~/.codex/config.toml, so the path must round-trip.
+# Codex CLI installs its native project files. Both config outputs must round
+# trip a project path containing shell metacharacters and TOML escapes.
 case_codex() {
   local W; W="$(cd "$(mktemp -d)" && pwd -P)"
-  local T="$W/"$'a b&[c]#\'d\ne\tf' ERR="$W/err" OUT="$W/out"
+  local T="$W/"$'a b&[c]#\'d\ne\tf' ERR="$W/err" OUT="$W/out" rel
   mkdir -p "$T"
   "$ROOT/install.sh" codex --project-dir "$T" --copy --force >/dev/null 2>"$ERR" \
-    || { cat "$ERR" >&2; die "LEGACY_INSTALL_STILL_SUCCEEDS: install.sh codex exited non-zero"; }
-  assert_one_deprecated_line "$ERR" codex
-  need "$T/.codex/agents/00-orchestrator.md" codex
-  need "$T/docs/graph/templates/prompts/handback-payload.md" codex
+    || { cat "$ERR" >&2; die "install.sh codex exited non-zero"; }
+  ! grep -q 'DEPRECATED' "$ERR" || die "install.sh codex printed a DEPRECATED line"
+  for rel in AGENTS.md .codex/agents/orchestrator.toml .codex/agents/implementer.toml \
+      .codex/hooks.json .codex/hook.py .codex/route-hook.py .codex/status-hook.py \
+      .codex/bound-hook.py \
+      .agents/skills/context-router/SKILL.md .agents/skills/validate-knowledge/SKILL.md \
+      docs/graph/templates/prompts/handback-payload.md; do
+    need "$T/$rel" codex
+  done
+  [[ ! -e "$T/.codex/agents/00-orchestrator.md" && ! -e "$T/.codex/skills" ]] \
+    || die "fresh Codex install placed legacy projections"
+  cmp -s "$ROOT/integrations/codex/hooks.json" "$T/.codex/hooks.json" \
+    || die "Codex hook config differs from the static project-relative template"
+  assert_cmd_roster "$T/.agents/skills" /SKILL.md "Codex command skills" cypress-
   local S="$T/.codex/codex-config-snippet.toml"
-  grep -q "context-router" "$S"
-  grep -q "validate-knowledge" "$S"
   EXPECT="$T" python3 "$ROOT/tests/helpers/codex-path-roundtrip.py" "$S" \
-    || die "codex snippet does not carry the hostile target path intact"
-  ! grep -q "abs/path/to/project" "$S" || die "codex snippet still holds the placeholder 'abs/path/to/project'"
-  # --print-config stdout is pasted config: the notice goes to stderr only.
+    || die "Codex snippet does not carry the installed skill paths intact"
   "$ROOT/install.sh" codex --project-dir "$T" --print-config >"$OUT" 2>"$ERR" \
-    || { cat "$ERR" >&2; die "LEGACY_INSTALL_STILL_SUCCEEDS: codex --print-config exited non-zero"; }
-  ! grep -q 'DEPRECATED' "$OUT" || die "LEGACY_INSTALL_STILL_SUCCEEDS: codex --print-config wrote DEPRECATED to stdout"
-  grep -q 'DEPRECATED' "$ERR" || die "LEGACY_INSTALL_STILL_SUCCEEDS: codex --print-config printed no DEPRECATED on stderr, so a clean stdout proves nothing"
+    || { cat "$ERR" >&2; die "codex --print-config exited non-zero"; }
+  ! grep -q 'DEPRECATED' "$OUT" "$ERR" || die "codex --print-config printed a DEPRECATED line"
+  cmp -s "$S" "$OUT" || die "codex --print-config stdout differs from the round-tripped config snippet"
   rm -rf "$W"
 }
 
@@ -349,17 +354,15 @@ PY
 }
 
 # E1 ALL_EXCLUDES_LEGACY_HOSTS: `all` installs the maintained hosts only, names
-# no frozen host as deprecated, and stamps exactly those three.
+# no frozen host as deprecated, and stamps exactly those four.
 caseALL_EXCLUDES_LEGACY_HOSTS() {
   local D d; D="$(mktemp -d)"; fresh_copy "$D" all --copy
   ! grep -q 'DEPRECATED' "$PLANT_BASE.log" || die "ALL_EXCLUDES_LEGACY_HOSTS: install.sh all printed a DEPRECATED line"
-  for d in .claude .opencode .prime/agent; do
+  for d in .claude .opencode .prime/agent .codex/agents .agents/skills; do
     [[ -d "$D/$d" ]] || die "ALL_EXCLUDES_LEGACY_HOSTS: install.sh all did not place $d/"
   done
-  for d in .codex .github; do
-    [[ ! -e "$D/$d" ]] || die "ALL_EXCLUDES_LEGACY_HOSTS: install.sh all placed $d/, a frozen host's"
-  done
-  python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tools"]; sys.exit(None if t == "claude-code opencode prime-agent" else f"ALL_EXCLUDES_LEGACY_HOSTS: stamp tools is {t!r}")' \
+  [[ ! -e "$D/.github" ]] || die "ALL_EXCLUDES_LEGACY_HOSTS: install.sh all placed .github/"
+  python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tools"]; sys.exit(None if t == "claude-code opencode prime-agent codex" else f"ALL_EXCLUDES_LEGACY_HOSTS: stamp tools is {t!r}")' \
     "$D/.cypress/seed.json"
   rm -rf "$D"
 }
@@ -524,7 +527,11 @@ import re, sys
 path, op, cls, eff = sys.argv[1:5]
 val = sys.argv[5] if len(sys.argv) > 5 else ""
 lines = open(path, encoding="utf-8").read().split("\n")
-hit = [i for i, l in enumerate(lines) if re.match(rf"^\|\s*{cls}\s*\|\s*{eff}\s*\|", l)]
+# Only the Map section belongs to OpenCode. Codex has a separate selector
+# table with the same class and effort keys.
+start = lines.index("## Map") + 1
+end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+hit = [i for i, l in enumerate(lines[start:end], start) if re.match(rf"^\|\s*{cls}\s*\|\s*{eff}\s*\|", l)]
 if len(hit) != 1:
     sys.exit(f"map_edit: {len(hit)} Map rows for {cls} | {eff} in {path}")
 cells = lines[hit[0]].strip().strip("|").split("|")
@@ -848,7 +855,7 @@ for entries in json.load(open(sys.argv[1], encoding="utf-8"))["hooks"].values():
     for e in entries:
         cmds += [h["command"] for h in e["hooks"]]
 bad = [c for c in cmds if want not in c or re.search(r"(^|[\s;])python3\s", c)]
-if len(cmds) != 4 or bad:
+if len(cmds) != 8 or bad:
     sys.exit(f"{len(cmds)} hook command(s); not calling {want} alone: {bad}")
 PY
   for f in route-extension.ts status-extension.ts; do
@@ -859,7 +866,7 @@ PY
     || arm_fail "(a) no NEXT STEP says the bare python3 the graph tools are run with is below the floor"
   rc=0; out="$(PATH="$bin:$base" bash "$ROOT/install.sh" claude-code prime-agent --check --project-dir "$T/a" 2>&1)" || rc=$?
   n="$(grep -c 'ran and printed its context' <<<"$out" || true)"
-  [[ $rc -eq 0 && "$n" == "4" ]] || arm_fail "(a) --check on python$floor: exit $rc, $n hook(s) ran: $(tail -4 <<<"$out")"
+  [[ $rc -eq 0 && "$n" == "5" ]] || arm_fail "(a) --check on python$floor: exit $rc, $n hook(s) ran: $(tail -4 <<<"$out")"
   sed -i.orig "s/python$floor -S \\\\\"\\\$f/python3.99 -S \\\\\"\\\$f/" "$T/a/.claude/settings.json"; rm -f "$T/a/.claude/settings.json.orig"
   grep -qF 'python3.99' "$T/a/.claude/settings.json" || die "E16: harness: the interpreter edit did not land"
   rc=0; out="$(PATH="$bin:$base" bash "$ROOT/install.sh" claude-code --check --project-dir "$T/a" 2>&1)" || rc=$?

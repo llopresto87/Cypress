@@ -69,7 +69,7 @@ impl NameEditor {
         let end = move |commit, refocus| {
             send.send(Action::Workspace(WorkspaceAction::RenameEnd(commit, refocus)));
         };
-        input.handle(move |input, event| match event {
+        super::text_edit_menu::install(&mut input, move |input, event| match event {
             Event::KeyDown => match app::event_key() {
                 Key::Enter | Key::KPEnter => {
                     end(true, true);

@@ -2617,19 +2617,13 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
             true
         }
         fltk::enums::Event::KeyDown => {
-            let state_keys = app::event_state();
-            let ctrl_shift = state_keys.contains(Shortcut::Ctrl | Shortcut::Shift);
-            let shift = state_keys.contains(Shortcut::Shift);
-            // The live Settings shortcut closes the panel it opens.
-            let opener = super::shortcuts::live()
-                .resolve(app::event_key(), state_keys, super::shortcuts::Context::default())
-                == Some(super::pane_controls::Command::Settings);
-            let action = if opener {
-                KeyAction::Dismiss
-            } else {
-                key_action(app::event_key(), ctrl_shift, shift, viewport_height(widget.h()))
-            };
-            match action {
+            let (key, state) = (app::event_key(), app::event_state());
+            if let Some(action) = launcher::panel_shortcut(PaneCommand::Settings, key, state) {
+                shared.send.send(action);
+                return true;
+            }
+            let shift = state.contains(Shortcut::Shift);
+            match key_action(key, shift, viewport_height(widget.h())) {
                 KeyAction::Dismiss => shared.emit(Event::Dismiss),
                 KeyAction::Scroll(delta) => scroll_by(widget, shared, delta),
                 KeyAction::Move(delta) => shared.move_focus(widget, delta),
@@ -2659,7 +2653,7 @@ enum KeyAction {
     Ignore,
 }
 
-fn key_action(key: Key, ctrl_shift: bool, shift: bool, viewport: i32) -> KeyAction {
+fn key_action(key: Key, shift: bool, viewport: i32) -> KeyAction {
     match key {
         Key::Escape => KeyAction::Dismiss,
         Key::Up => KeyAction::Move(-1),
@@ -2673,10 +2667,6 @@ fn key_action(key: Key, ctrl_shift: bool, shift: bool, viewport: i32) -> KeyActi
         Key::PageDown => KeyAction::Scroll(viewport - 48),
         Key::Home => KeyAction::Scroll(-100_000),
         Key::End => KeyAction::Scroll(100_000),
-        // The shortcut that opened the panel closes it.
-        _ if ctrl_shift && (key == Key::from_char('s') || key == Key::from_char('S')) => {
-            KeyAction::Dismiss
-        }
         _ => KeyAction::Ignore,
     }
 }
@@ -2747,7 +2737,7 @@ impl Settings {
 
         editor.set_frame(fltk::enums::FrameType::FlatBox);
         editor.set_text_size(13);
-        editor.handle({
+        super::text_edit_menu::install(&mut editor, {
             let shared = shared.clone();
             let canvas = canvas.clone();
             move |_, event| match event {
@@ -3497,28 +3487,23 @@ mod tests {
 
     #[test]
     fn keys_map_to_the_keyboard_model_and_nothing_else_acts() {
-        let key = |k, ctrl_shift, shift| key_action(k, ctrl_shift, shift, 700);
-        assert_eq!(key(Key::Escape, false, false), KeyAction::Dismiss);
+        let key = |k, shift| key_action(k, shift, 700);
+        assert_eq!(key(Key::Escape, false), KeyAction::Dismiss);
         // Up/Down and Tab move between stops; the panel scrolls to follow them.
-        assert_eq!(key(Key::Down, false, false), KeyAction::Move(1));
-        assert_eq!(key(Key::Up, false, false), KeyAction::Move(-1));
-        assert_eq!(key(Key::Tab, false, false), KeyAction::Move(1));
-        assert_eq!(key(Key::Tab, false, true), KeyAction::Move(-1));
+        assert_eq!(key(Key::Down, false), KeyAction::Move(1));
+        assert_eq!(key(Key::Up, false), KeyAction::Move(-1));
+        assert_eq!(key(Key::Tab, false), KeyAction::Move(1));
+        assert_eq!(key(Key::Tab, true), KeyAction::Move(-1));
         // Enter and Space operate the stop; Left/Right step the text size.
-        assert_eq!(key(Key::Enter, false, false), KeyAction::Activate);
-        assert_eq!(key(Key::from_char(' '), false, false), KeyAction::Activate);
-        assert_eq!(key(Key::Left, false, false), KeyAction::Adjust(-1));
-        assert_eq!(key(Key::Right, false, false), KeyAction::Adjust(1));
+        assert_eq!(key(Key::Enter, false), KeyAction::Activate);
+        assert_eq!(key(Key::from_char(' '), false), KeyAction::Activate);
+        assert_eq!(key(Key::Left, false), KeyAction::Adjust(-1));
+        assert_eq!(key(Key::Right, false), KeyAction::Adjust(1));
         // Paging and the ends still scroll.
-        assert_eq!(key(Key::PageDown, false, false), KeyAction::Scroll(652));
-        assert_eq!(key(Key::Home, false, false), KeyAction::Scroll(-100_000));
-        assert_eq!(
-            key(Key::from_char('s'), true, false),
-            KeyAction::Dismiss,
-            "the opening shortcut also closes the panel"
-        );
-        assert_eq!(key(Key::from_char('s'), false, false), KeyAction::Ignore);
-        assert_eq!(key(Key::from_char('x'), true, false), KeyAction::Ignore);
+        assert_eq!(key(Key::PageDown, false), KeyAction::Scroll(652));
+        assert_eq!(key(Key::Home, false), KeyAction::Scroll(-100_000));
+        assert_eq!(key(Key::from_char('s'), true), KeyAction::Ignore);
+        assert_eq!(key(Key::from_char('x'), false), KeyAction::Ignore);
     }
 
     /// Every control the pointer can operate has a keyboard stop, so nothing in
@@ -3908,8 +3893,8 @@ mod tests {
                     panel.x + other.x + other.w / 2,
                     panel.y + other.y + 8
                 ),
-                t.input,
-                "{theme:?}: the other row is not"
+                t.popover,
+                "{theme:?}: the unselected row is flat on the panel"
             );
             settings.close();
             settle();

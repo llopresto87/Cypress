@@ -94,6 +94,15 @@ pub(crate) struct Input {
 }
 
 impl Pointer {
+    /// A reporting program owns unshifted clicks, including right-clicks.
+    /// Never change gesture owner midway through a drag.
+    pub(crate) fn allows_menu<T>(&self, term: &Term<T>, stopped: bool, state: Shortcut) -> bool {
+        self.gesture.is_none()
+            && (stopped
+                || state.contains(Shortcut::Shift)
+                || !mouse_mode(term).intersects(TermMode::MOUSE_MODE))
+    }
+
     pub fn cancel(&mut self) {
         self.gesture = None;
         self.press_at = None;
@@ -355,7 +364,13 @@ impl Pointer {
                 self.press_at = Some((input.x, input.y));
                 self.armed_explicit = explicit_click;
                 self.gesture = Some(Gesture::Local);
-                terminal_selection::begin(term, position);
+                // On Push, single_click is false only for repeated clicks.
+                // A tracked, unshifted press already returned to the program.
+                if input.single_click {
+                    terminal_selection::begin(term, position);
+                } else {
+                    terminal_selection::begin_word(term, position);
+                }
                 Action::Redraw
             }
             Event::Drag => {
@@ -1687,6 +1702,37 @@ mod tests {
         assert_eq!(route(&mut pointer, &mut term, press()), Action::Redraw);
         assert_eq!(route(&mut pointer, &mut term, release()), Action::None);
         assert_eq!(terminal_selection::copy_text(&term), Ok(None));
+    }
+
+    #[test]
+    fn double_click_selects_the_local_word_but_never_steals_a_tracked_click() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"one daisy two");
+        let mut pointer = Pointer::default();
+        let mut press = pointer_event(Event::Push, 151, 202);
+        press.single_click = false;
+        route(&mut pointer, &mut term, press);
+        route(&mut pointer, &mut term, press.with_event(Event::Released));
+        assert_eq!(terminal_selection::copy_text(&term), Ok(Some("daisy".into())));
+        term.selection = None;
+        parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+        assert!(matches!(route(&mut pointer, &mut term, press), Action::Report(_)));
+        assert!(term.selection.is_none());
+    }
+
+    #[test]
+    fn menu_respects_mouse_reporting_and_existing_drags() {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let mut pointer = Pointer::default();
+        assert!(pointer.allows_menu(&term, false, Shortcut::None));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+        assert!(!pointer.allows_menu(&term, false, Shortcut::None));
+        assert!(pointer.allows_menu(&term, false, Shortcut::Shift));
+        assert!(pointer.allows_menu(&term, true, Shortcut::None));
+        route(&mut pointer, &mut term, pointer_event(Event::Push, 109, 202));
+        assert!(!pointer.allows_menu(&term, false, Shortcut::Shift));
     }
 
     #[test]

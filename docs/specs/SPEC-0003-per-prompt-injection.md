@@ -61,14 +61,17 @@ status_evidence: tests/test-prompt-hooks.sh, tests/test-code-anchor.sh, tests/te
 
 This spec covers the text the per-prompt surfaces inject into a session, and
 how each first-class host avoids re-sending what a session already surfaced.
-Since 7.37.0 one Python core does it on both first-class hosts:
+In 7.37.0 the two first-class hosts moved to a shared Python core:
 `integrations/claude-code/route-hook.py` on `UserPromptSubmit` (which Copilot
 also runs, because it reads `.claude/settings.json`), and the same script,
 placed at `.prime/agent/hooks/route-hook.py`, which
 `integrations/prime-agent/route-extension.ts` calls on `before_agent_start`
 through an argv envelope. The core keeps a session ledger on disk, and
 `status-hook.py` resets it at every session start on both hosts. A child
-session and a turn a person did not type get no injection (ADR-0024).
+session and a turn a person did not type get no injection on those
+adapters (ADR-0024). Codex CLI uses the shared routing and ledger functions
+through its project-local command hook and takes worker-isolation markers
+from the Codex envelope.
 
 It turns plan §4 into contracts. Four things are contracted. The prompt is
 never echoed back into the injection: router output that does not begin with
@@ -99,6 +102,9 @@ router and spawn keys dropped and every edge and leaf pointer kept (ADR-0025).
   - the router call: the prompt as one `--plan-json=` value, and the
     validation of the `cypress.plan/1` document the core reads (7.37.0; it
     replaced the exact-echo rule of the text output)
+  - the separate Claude Code recovery record and main-session compact events
+  - the Codex event adapter for `SessionStart` and `UserPromptSubmit`,
+    including its parent role context, ledger reset and post-compaction recovery
   - the Claude Code session ledger under `.cypress/session/`: path rule,
     schema, validation, descriptor-relative I/O, owner and mode checks,
     garbage collection, atomic write, self-ignoring directory, reset
@@ -128,14 +134,10 @@ router and spawn keys dropped and every edge and leaf pointer kept (ADR-0025).
     enforces the rule on the hooks, and the skill is the rule's one home
   - `APPEND_SYSTEM.md`, beyond the eager-surface budget it counts toward. The
     `## Surfaced nodes` section it carried from 7.28.0 is deleted in 7.37.0
-  - opencode, which ships no per-prompt injection, so there is nothing to
-    dedup. The gap is recorded in `documentation/host-capability-matrix.md`
-  - opencode's code-anchor line. It has no hook, so it reads the line canonize
-    writes into the newest session record, and no contract here covers it
-  - codex and github-copilot, frozen by ADR-0009, which get nothing new. The
-    only Copilot obligation is that the Claude Code hook keeps failing open on
-    its envelope. Copilot runs `status-hook.py` through
-    `.claude/settings.json`, so it also sees the code-anchor line
+  - live Codex trust, dispatch and context delivery. This spec
+    exercises the adapter with synthetic events
+  - changes to the frozen GitHub Copilot adapter. Its existing envelope
+    compatibility stays in scope
   - a session-file ledger on Prime Agent (`details` and `getBranch()`),
     deferred by ADR-0024
 
@@ -149,7 +151,7 @@ be honest about what they save.
 
 **Claude Code, Copilot through `.claude/settings.json`, and Prime Agent**
 
-The core is the same on both first-class hosts, so the text is the same.
+These adapters use the shared Python core for the following output.
 
 - First routed prompt of a session: the pointer line, a blank line,
   `Router suggestion (a keyword heuristic — reason over it):`, then the route
@@ -201,9 +203,33 @@ The core is the same on both first-class hosts, so the text is the same.
   `REFRESH_EVERY` − 1 prompts. The ids are still named, and the line still
   says to open what is out of view (§7 `RESET_NOT_WRITTEN`).
 
-**Spawned agents** on either host get the same brief text as before, byte for
-byte, and no injection: the brief's GRAPH DISCIPLINE step 1 routes their task
-line.
+**Codex CLI**
+
+- The project-local wrapper accepts Codex's `hook_event_name`, `cwd` and
+  `session_id`. It skips malformed input, unsupported events, invalid
+  session IDs, events outside the plant and events marked with
+  `agent_id` or `agent_type`. The worker gets its graph discipline in the
+  brief.
+- `SessionStart` resets the shared ledger and supplies the effective
+  orchestrator prompt, status counts when available and the code-anchor
+  state. For a plant stamped `kernel_mode: compose`, it also supplies
+  `.codex/cypress-kernel.md`. On `source: compact` the adapter adds a recovery checklist,
+  eligible recent Markdown read references and earlier route IDs when
+  available. `PostToolUse` observes supported literal Bash reads when
+  the tool output matches the selected file contents. `PreCompact`
+  checks the reference history without supplying model instructions.
+  If the role cannot be composed within the adapter's bounds, the session
+  gets a repair pointer.
+- `UserPromptSubmit` routes eligible prompts through the shared
+  `cypress.plan/1` validation, renderer and ledger. It omits the prompt
+  from its payload. The adapter returns event-specific
+  `hookSpecificOutput.additionalContext` JSON and fails open. Missing
+  or invalid ledger data on an otherwise valid event returns the full
+  route. Codex trust controls whether the events reach the wrapper.
+  See [OpenAI's hook event shapes](https://developers.openai.com/codex/hooks).
+
+**Spawned agents** receive graph discipline in their briefs. Step 1 of
+GRAPH DISCIPLINE routes their task line.
 
 The injected text has no visual interface. The accessibility floor applies
 only as plain, unambiguous wording.
@@ -421,6 +447,17 @@ Every contract also requires exit code 0. Tests run with umask 022.
   replaced by a valid version-1 ledger with `prompt_count` 1
 
 ### Reset
+
+### Contract: CLAUDE_COMPACT_RECOVERS_CURRENT_RULES
+- **Given:** a Claude Code main session that opened project Markdown and
+  received scoped instructions, and another session or child with its own reads
+- **When:** the main session compacts manually or automatically
+- **Then:** `PreCompact` asks for a handoff and `SessionStart` compact reports
+  current role sources, whole rules within budget and references to reopen,
+  without adopting another session's reads or treating suggestions as reads
+- **And:** another compact rechecks disk. Clear forgets this ID. Missing or
+  unsafe files and incomplete history call for recovery. A broken composition
+  supplies diagnostics without a partial role.
 
 ### Contract: STATUS_HOOK_RESETS_LEDGER
 - **Given:** a ledger with `prompt_count` 3, and in turn the `source`
@@ -668,7 +705,11 @@ host facts); a probe is evidence, not a gate row.
   `.opencode/hooks/` (no upward walk), and kills a core still running at its
   timeout, which is above the core's own waits
 - **And:** it writes no file, prints nothing, reads no environment and calls no
-  router: it composes no text and decides nothing (ADR-0024)
+  router directly. The shared cores own route, status and shell policy
+  (ADR-0024). The adapter supplies the separate parent-only compose
+  kernel, compaction handoff and recovery guidance. It keeps recent
+  successful Markdown read paths in session memory, clears them on
+  session deletion and drops them on plugin reload.
 - **And:** each hook registration sits in its own `try`, so a hook the running
   host does not offer cannot break the others, and a line `const PYTHON =
   "python3";` carries the interpreter the installer rewrites
@@ -690,6 +731,13 @@ host facts); a probe is evidence, not a gate row.
   and the core injects in full (fail toward inclusion)
 - **And:** the argv the plugin sends gives the same output as the stdin
   envelope (HOOK_ARGV_ENVELOPE_EQUALS_STDIN_ENVELOPE, case OC1)
+
+On a compaction-ended event, the next context request or prompt runs
+the status reset once and the next eligible prompt receives a full route.
+A confirmed parent can ask for explicit recovery by putting
+`CYPRESS restore after compaction` on its first line. A handoff request
+alone never resets the session. See F8 in `tests/test-opencode-plugin.sh`
+and `tests/helpers/opencode-recovery.ts` for the event cases.
 
 ### Contract: OPENCODE_SHELL_GUARD_REFUSES_WITH_THE_CORES_REASON
 - **Given:** a stub host context and `bound-hook.py`
@@ -1229,6 +1277,18 @@ hook_stdout:                     # unchanged shape; the same in argv mode
     additionalContext: { type: string }              # the injection
 ```
 
+**Codex CLI envelope.** The wrapper at `.codex/hook.py` reads Codex's
+JSON on stdin before calling the shared helpers. The adapter requires an
+absolute `cwd` and a valid `session_id`. Both the reported working
+directory and the hook process directory must belong to the same plant.
+`PostToolUse` can report a different directory within that plant. The
+adapter rejects worker-marked events. `SessionStart` reads `source`,
+including `compact` for recovery. `UserPromptSubmit` reads `prompt`.
+Both use the `hook_stdout` envelope above for model context.
+`PostToolUse` supplies the Bash command and response for the reference
+history, and `PreCompact` reads `trigger`. The separate Bash guard reads
+`PreToolUse` input and uses its exit code as specified by SPEC-0018.
+
 **Argv envelope (7.37.0).** Any argument that begins `--` selects argv mode,
 and stdin is not read. Each option is one argv element `--name=value`; an
 option outside this list makes the hook emit nothing but one stderr line.
@@ -1549,8 +1609,8 @@ session could grow a list past the cap that `ledger_problem` enforces on
 read; instead that prompt takes the full injection, which rebuilds both lists
 from the current router output alone.
 
-Since 7.37.0 this decision runs on both first-class hosts, in the same
-script.
+The shared Python core owns the ledger decision. The Codex wrapper
+uses that core after event validation and before encoding its JSON output.
 
 ### Prime Agent envelope and host facts (7.37.0)
 
@@ -1660,6 +1720,18 @@ not recorded:  Code anchor: not recorded (<reason>). Facts about code in the gra
 not checked:   Code anchor: not checked this session (the comparison did not run). Facts about code in the graph are unverified.
 record line:   Code anchor recorded <UTC>: <repo> <branch>@<sha7> (<k> uncommitted); ...
 ```
+
+### Claude Code compact recovery record
+
+`compact-hook.py` uses the route owner's protected session directory and ID
+validation. Its separate `compact.<session_id>.reads` object carries `session`,
+`files` (at most 32 unique relative Markdown paths, newest first) and `overflow`.
+Only observed project instruction loads and successful Read or Skill events
+supply paths. No prompt, response body or transcript is persisted. Concurrent
+updates serialize and replace atomically. The record follows the ledger idle
+expiry and survives a route ledger reset. Clear removes the matching record.
+The [adapter](../../integrations/claude-code/README.md#recovery-after-compaction)
+describes the host limit, fallback and what the hook cannot observe.
 
 ## 7. Failure modes
 
@@ -1917,7 +1989,7 @@ contracts it maps to.)
       HOOK_TEXT_RESTATES_NO_KERNEL_RULE
 - [ ] AC-3: between one full injection and the next, a node the router already
       suggested this session is named by id on the `seen:` line and its entry
-      line is not repeated, on both first-class hosts. No line the hook writes
+      line is not repeated on the shared-core path. No line the hook writes
       contains `loaded` in any letter case. Maps to LEDGER_FIRST_PROMPT_FULL,
       LEDGER_LATER_PROMPT_REMINDER, REMINDER_KEEPS_NOTICE_LINES,
       REMINDER_SAYS_SURFACED_NEVER_LOADED, LEDGER_NEW_IDS_LISTED,
@@ -2109,6 +2181,7 @@ Techniques the cases rely on:
 | LEDGER_CORRUPT_FULL | X120; three shapes | tests/test-prompt-hooks.sh | integration | green |
 | LEDGER_UNKNOWN_VERSION_FULL | X121, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
 | LEDGER_EXPIRED_FULL | X122, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
+| CLAUDE_COMPACT_RECOVERS_CURRENT_RULES | Installed commands on concurrent reads, scoped loads, role edits, repeated compact, expiry, unsafe paths and clear | tests/helpers/compact.py | integration via tests/test-prompt-hooks.sh | green |
 | STATUS_HOOK_RESETS_LEDGER | X123; `startup` and an absent source | tests/test-prompt-hooks.sh | integration | green |
 | STATUS_HOOK_NO_LEDGER_WRITES_NOTHING | X124; three ids | tests/test-prompt-hooks.sh | integration | green |
 | STATUS_HOOK_RESETS_WITHOUT_REGISTER | X125 | tests/test-prompt-hooks.sh | integration | green |
@@ -2782,3 +2855,8 @@ Every row is resolved, a residual, or an Unknown. None blocks the move to
 4899af350747924469183a17dcd617dfe3147aa7b799614dfbc387042e561a80  templates/prompts/graph-session-bootstrap.md
 acae09968cf2bef3e58e06b302c8f7a7d3f3a1d6466978a8ac91edd3358eff00  templates/prompts/handback-payload.md
 ```
+
+- 2026-12-13 — ADR-0040 brings Codex CLI into the spec. The project-local
+  wrapper applies the shared routing and ledger contract to Codex events
+  and supplies parent role context, status and recovery at session start.
+  Live host activation remains unverified.

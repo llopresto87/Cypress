@@ -153,7 +153,7 @@ pub(super) fn open_repository() {
 }
 
 pub(super) fn copy_report() {
-    app::copy(&report_now());
+    crate::terminal_paste::copy(&report_now());
 }
 
 pub(super) fn paint_row(line: Line, rect: R, ox: i32, oy: i32, state: &State) {

@@ -167,7 +167,7 @@ def parse_args(argv):
 ADAPTER_PROJECTIONS = {
     "claude-code": ".claude/agents",
     "opencode": ".opencode/agents",
-    "codex": ".codex/agents",
+    "codex": graft_audit.CODEX_AGENTS.rstrip("/"),
     "github-copilot": ".github/agents",
     "prime-agent": ".prime/agent/agents",
 }
@@ -178,8 +178,12 @@ def infer_adapters(plant: Path) -> list:
     carries as a real directory of this plant (a symlink is another tree)."""
     found = []
     for name, sub in ADAPTER_PROJECTIONS.items():
-        d = plant / sub
-        if d.is_dir() and not d.is_symlink() and any(d.glob("*.md")):
+        if name == "codex":
+            entries = graft_audit.codex_agent_files(plant)
+        else:
+            entries = (p for p in plant_walk.files(plant, sub, "*.md")
+                       if p.parent == plant / sub and p.is_file())
+        if next(entries, None) is not None:
             found.append((name, sub))
     return found
 
@@ -859,7 +863,7 @@ def check_coverage(run, ev):
 
 HOOK_RAN = re.compile(r"--check: hook \S+ \S+ ran and printed its context")
 HOOK_FAILED = re.compile(r"WARNING: --check: (hook \S+ \S+ (is wired but|failed|printed nothing)"
-                         r"|\S+ is not a readable hook config|could not classify the harness)")
+                         r"|\S+ is not a readable hook config|Codex hooks:|could not classify the harness)")
 HARNESS_FLAG = re.compile(r"--check: (RETIRED|ORPHAN) (\S+):")
 # graft-audit.py --harness's role-adaptation line: `ADAPTATION <node>: <class>: <finding>; <repair>`
 ADAPTATION_FLAG = re.compile(r"--check: ADAPTATION (\S+): (orphaned target|collision|broken reference"
@@ -1072,6 +1076,7 @@ def check_projection(run, ev):
     if not isinstance(projections, list) or not projections:
         return "BLOCK", "the stamp lists no agent_projections, so there is nothing to compare"
     nodes = sorted((run.copy / GRAPH_HOME / "agents").glob("*.md"))
+    host_checks = {host: rc for host, rc, _ in ev["hook_checks"]}
     drift, checked = [], []
     for pr in projections:
         if not isinstance(pr, dict):
@@ -1084,8 +1089,11 @@ def check_projection(run, ev):
                     drift.append(rel(view, run.copy))
             checked.append(f"{tool} ({len(nodes)} verbatim)")
         else:
-            rc, _ = run.sh("projection-check.txt", ["bash", run.seed / "install.sh", tool,
-                                                    "--check", "--project-dir", run.copy])
+            if tool in host_checks:
+                rc = host_checks[tool]
+            else:
+                rc, _ = run.sh("projection-check.txt", ["bash", run.seed / "install.sh", tool,
+                                                        "--check", "--project-dir", run.copy])
             checked.append(f"{tool} --check exit {rc}")
             if rc != 0:
                 drift.append(f"{tool} views")

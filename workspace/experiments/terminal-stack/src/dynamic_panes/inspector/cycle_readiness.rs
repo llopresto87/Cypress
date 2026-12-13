@@ -465,6 +465,38 @@ fn items(value: &Value, key: &str) -> Result<(Vec<String>, Option<u64>), String>
     }
 }
 
+/// The snapshot identifies individual assessments, never which revision
+/// they cover. Keep the two roles and all blocking causes distinct.
+fn recorded_reviews(inc: &Value, detail: &mut Vec<String>) -> Result<Option<u64>, String> {
+    let Some(reviews) = inc.get("reviews") else {
+        return Ok(None);
+    };
+    if let Some(count) = reviews.as_u64() {
+        detail.push(format!("Recorded reviews · {count} (reduced to counts)"));
+        return Ok(Some(count));
+    }
+    let rows = reviews.as_array().ok_or("unknown review list format")?;
+    if !rows.is_empty() {
+        detail.push("Recorded reviews · revision unavailable".into());
+    }
+    for row in rows {
+        let role = text(row, "role")?.ok_or("review role missing")?;
+        let verdict = text(row, "verdict")?.ok_or("review verdict missing")?;
+        let spawn = text(row, "spawn")?.ok_or("review spawn missing")?;
+        if !matches!(role, "reviewer" | "security") || !matches!(verdict, "accepted" | "blocked") {
+            return Err("unrecognized review role or verdict".into());
+        }
+        let mut line = format!("{role} · {verdict} · {}", clean(spawn, 120));
+        let (causes, _) = items(row, "causes")?;
+        for cause in causes {
+            line.push_str(" · ");
+            line.push_str(&clean(&cause, 120));
+        }
+        detail.push(line);
+    }
+    Ok(Some(rows.len() as u64))
+}
+
 pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     if bytes.len() > MAX_JSON {
         return Err("the export is larger than its 256 KiB limit".into());
@@ -572,6 +604,20 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         for hold in &holds {
             detail.push(format!("Review hold · {}", clean(hold, 200)));
         }
+        if let Some(line) = inc.get("design_line").filter(|line| !line.is_null()) {
+            let flag = |key| match line.get(key).and_then(Value::as_bool) {
+                Some(true) => Ok("yes"),
+                Some(false) => Ok("no"),
+                None => Err("invalid design record"),
+            };
+            detail.push(format!(
+                "Design line · {} · challenge recorded · {} · resolution recorded · {}",
+                flag("recorded")?,
+                flag("challenge_recorded")?,
+                flag("resolution_recorded")?,
+            ));
+        }
+        let reviews = recorded_reviews(inc, &mut detail)?;
         let mut red_note = String::new();
         if let Some(red) = inc.get("red").filter(|v| !v.is_null()) {
             match red {
@@ -592,21 +638,35 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                     if let Some(wrong) = text(red, "wrong_reason")? {
                         detail.push(format!("RED wrong reason · {}", clean(wrong, 200)));
                     }
+                    let mut differs = false;
                     match red.get("files") {
                         Some(Value::Array(files)) => {
                             for file in files {
                                 let path = text(file, "path")?.unwrap_or("?");
                                 let state = text(file, "state")?.unwrap_or("?");
                                 detail.push(format!("RED file · {} · {}", clean(path, 200), state));
-                                if state != "match" {
-                                    red_note.push_str(" · RED file state differs");
-                                }
+                                differs |= state != "match";
                             }
                         }
                         Some(Value::Number(count)) => {
                             detail.push(format!("RED files · {count} (reduced to counts)"));
+                            if let Some(mismatch) = red.get("mismatched") {
+                                let n = mismatch.as_u64().ok_or("invalid RED mismatch count")?;
+                                differs = n > 0;
+                                detail.push(format!("RED file states differing · {n}"));
+                            }
                         }
                         _ => {}
+                    }
+                    if differs {
+                        red_note.push_str(" · RED file state differs");
+                    }
+                    let (tests, count) = items(red, "tests")?;
+                    if let Some(n) = count {
+                        detail.push(format!("Recorded tests · {n} (reduced to counts)"));
+                    }
+                    for test in tests {
+                        detail.push(format!("Recorded test · {}", clean(&test, 200)));
                     }
                 }
                 _ => return Err("field red has an unknown shape".into()),
@@ -618,6 +678,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         );
         if !tip.is_empty() {
             caption.push_str(" · tip failure recorded");
+        }
+        if let Some(count) = reviews.filter(|&n| n > 0) {
+            caption.push_str(&format!(" · recorded reviews {count}"));
         }
         entries.push(Entry {
             caption: clean(&caption, LABEL_BYTES),
@@ -901,6 +964,32 @@ mod tests {
     }
 
     #[test]
+    fn recorded_design_and_test_names_are_not_a_readiness_decision() {
+        let design = r#""design_line":{"recorded":true,"challenge_recorded":true,"resolution_recorded":false},"reviews":[]"#;
+        let data = doc("").replace(r#""reviews":[]"#, design);
+        let parsed = parse(data.as_bytes()).unwrap();
+        let detail = parsed.entries[1].detail.as_deref().unwrap();
+        assert!(detail.contains("challenge recorded · yes · resolution recorded · no"));
+        assert!(detail.contains("Recorded test · a"));
+        assert!(parsed.entries[1].caption.contains("Hold"));
+        assert!(parse(data.replace("false", "null").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn separate_recorded_reviews_never_imply_a_current_acceptance() {
+        let reviews = r#""reviews":[{"role":"reviewer","verdict":"accepted","spawn":"r1","causes":[]},
+            {"role":"security","verdict":"blocked","spawn":"s1","causes":["implementation:boundary"]}]"#;
+        let data = doc("").replace(r#""reviews":[]"#, reviews);
+        let parsed = parse(data.as_bytes()).unwrap();
+        let detail = parsed.entries[1].detail.as_deref().unwrap();
+        assert!(detail.contains("reviewer · accepted · r1"), "{detail}");
+        assert!(detail.contains("security · blocked · s1 · implementation:boundary"));
+        assert!(detail.contains("revision unavailable"));
+        assert!(parsed.entries[1].caption.contains("Hold"));
+        assert!(parse(data.replace("\"blocked\"", "null").as_bytes()).is_err());
+    }
+
+    #[test]
     fn a_truncated_export_says_so_first() {
         let cut = doc("").replace(
             r#""truncated":null"#,
@@ -921,11 +1010,12 @@ mod tests {
         let parsed = parse(reduced.as_bytes()).unwrap();
         // truncated notice, not-computed summary, two increments, one unavailable status
         assert_eq!(parsed.entries.len(), 5);
-        assert!(parsed.entries[3]
-            .detail
-            .as_deref()
-            .unwrap()
-            .contains("reduced to counts"));
+        assert!(parsed.entries[3].caption.contains("RED file state differs"));
+        let detail = parsed.entries[3].detail.as_deref().unwrap();
+        assert!(detail.contains("Recorded tests · 1"));
+        assert!(detail.contains("Recorded reviews · 2"));
+        assert!(detail.contains("RED file states differing · 1"));
+        assert!(detail.contains("reduced to counts"));
     }
 
     #[test]
@@ -1191,8 +1281,11 @@ mod tests {
                 fs::write(
                     path.join(UNIT_RECORD),
                     format!(
-                        "red 1 {} tests/test_alpha.sh\ntest 1 alpha.case_one\nwrong 8 fails on a missing fixture\nfail 7 guide.links\n",
-                        "0".repeat(64)
+                        "red 1 {} tests/test_alpha.sh\ntest 1 alpha.case_one\nwrong 8 fails on a missing fixture\nfail 7 guide.links\n\
+                         review 3 r1 reviewer {rev} accepted\n\
+                         review 3 s1 security {rev} blocked implementation:boundary\n",
+                        "0".repeat(64),
+                        rev = "a".repeat(40)
                     ),
                 )
                 .unwrap();
@@ -1288,6 +1381,8 @@ mod tests {
             .unwrap();
             let rows = captions(&view);
             assert!(rows[0].starts_with("Cycle export · unit u"), "{rows:?}");
+            assert!(rows.iter().any(|r| r.starts_with("Increment 3 ·")
+                && r.contains("recorded reviews 2")), "{rows:?}");
             assert!(
                 rows.iter().any(|r| r.starts_with("Increment 1 · RED")),
                 "{rows:?}"

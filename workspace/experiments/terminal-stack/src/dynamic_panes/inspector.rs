@@ -866,7 +866,10 @@ impl Inspector {
         let mut click_input = search_input.clone();
         let clear_edit = on_edit.clone();
         field.handle(move |field, event| {
-            if event != NativeEvent::Push {
+            if event != NativeEvent::Push
+                || app::event_button() != 1
+                || super::terminal_menu::secondary_click(app::event_button(), app::event_state())
+            {
                 return false;
             }
             let at = app::event_x() - field.x();
@@ -897,7 +900,7 @@ impl Inspector {
         let input_keys = send.clone();
         let input_submit = submit_query.clone();
         let input_focus = watch_focus.clone();
-        search_input.handle(move |input, event| {
+        super::text_edit_menu::install(&mut search_input, move |input, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 input_focus();
                 if let Some(mut field) = input.parent() {
@@ -5577,13 +5580,19 @@ mod tests {
             (pixels[index], pixels[index + 1], pixels[index + 2])
         };
         let centre = |widget: &dyn WidgetExt| (widget.x() + widget.w() / 2, widget.y() + widget.h() / 2);
-        // Every control has the border token on its top edge and a fill inside.
+        // A compositor can give the first button keyboard focus on show.
+        // Its focus ring paints over the top edge of the ordinary border.
         for (name, widget) in [
             ("refresh", &inspector.refresh as &dyn WidgetExt),
             ("next", &inspector.next_page as &dyn WidgetExt),
         ] {
             let (x, _) = centre(widget);
-            assert_eq!(at(x, widget.y()), tokens.border_input, "{name} has no border");
+            let border = if widget.has_focus() && theme::focus_ring_visible() {
+                tokens.accent_bright
+            } else {
+                tokens.border_input
+            };
+            assert_eq!(at(x, widget.y()), border, "{name} has no border");
             assert_ne!(at(widget.x() + 3, widget.y() + 3), tokens.sidebar, "{name} has no fill");
         }
         let disabled = &inspector.previous_page;

@@ -232,19 +232,27 @@ class PaxMetadataGuard:
 
 
 class BoundedTarInfo(tarfile.TarInfo):
-    @classmethod
-    def frombuf(cls, buffer, encoding, errors):
-        info = super().frombuf(buffer, encoding, errors)
-        if info.type == tarfile.XGLTYPE:
+    def _proc_member(self, archive):
+        # Python 3.14 can decode headers through private entry points that
+        # bypass frombuf and fromtarfile. Both readers dispatch each member
+        # here before consuming its payload, including nested control records.
+        if self.type == tarfile.XGLTYPE:
             raise ValueError("Global tar auxiliary metadata is unsupported")
-        if info.type == tarfile.GNUTYPE_SPARSE:
+        if self.type == tarfile.GNUTYPE_SPARSE:
             raise ValueError("Sparse archive members are unsupported")
-        if info.type in (
+        if self.type in (
             tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE,
             tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK,
-        ) and not 0 <= info.size <= 64 * 1024:
+        ) and not 0 <= self.size <= 64 * 1024:
             raise ValueError("Tar auxiliary metadata exceeds its size limit")
-        return info
+        depth = getattr(archive, "_workspace_header_depth", 0)
+        if depth >= 16:
+            raise ValueError("Too many consecutive tar auxiliary headers")
+        archive._workspace_header_depth = depth + 1
+        try:
+            return super()._proc_member(archive)
+        finally:
+            archive._workspace_header_depth = depth
 
     def _proc_pax(self, archive):
         # The stdlib first reads the already size-checked local control
@@ -256,19 +264,6 @@ class BoundedTarInfo(tarfile.TarInfo):
             return super()._proc_pax(archive)
         finally:
             archive.fileobj = stream
-
-    @classmethod
-    def fromtarfile(cls, archive):
-        # A run of auxiliary headers is processed recursively before a member
-        # is reported to the public iterator.
-        depth = getattr(archive, "_workspace_header_depth", 0)
-        if depth >= 16:
-            raise ValueError("Too many consecutive tar auxiliary headers")
-        archive._workspace_header_depth = depth + 1
-        try:
-            return super().fromtarfile(archive)
-        finally:
-            archive._workspace_header_depth = depth
 
 
 class XzReader:

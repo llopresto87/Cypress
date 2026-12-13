@@ -414,6 +414,32 @@ pub(crate) fn grid_impl<T: EventListener>(
     grid_rows(term, x, y, width, height, text, selected, links, fast, None);
 }
 
+/// Visit just the rows that need per-cell drawing, in display order. Walking
+/// display_iter twice and rejecting individual cells still visits the entire
+/// grid for a blink, or even when the row buffer paints everything.
+fn per_cell_rows<'a, T: EventListener>(
+    term: &'a Term<T>,
+    columns: i32,
+    include: impl Fn(i32) -> bool + 'a,
+) -> impl Iterator<Item = (i32, alacritty_terminal::grid::Indexed<&'a Cell>)> + 'a {
+    let grid = term.grid();
+    let offset = grid.display_offset() as i32;
+    (0..term.screen_lines() as i32)
+        .filter(move |&row| include(row))
+        .flat_map(move |row| {
+            let line = Line(row - offset);
+            let cells = &grid[line];
+            (0..columns).map(move |column| {
+                let column = Column(column as usize);
+                let cell = alacritty_terminal::grid::Indexed {
+                    point: Point::new(line, column),
+                    cell: &cells[column],
+                };
+                (row, cell)
+            })
+        })
+}
+
 /// `grid_impl` limited to the viewport rows `rows` marks (None: all of them).
 /// A limited paint first fills each of its row bands with the default
 /// background, which is what a full paint shows under the cells (the pane
@@ -509,20 +535,14 @@ pub(crate) fn grid_rows<T: EventListener>(
         draw::set_draw_color(color);
         draw::draw_rectf(left, y, right - left, cell_height);
     };
-    for cell in term.renderable_content().display_iter {
-        let Some(point) = point_to_viewport(content.display_offset, cell.point) else {
-            continue;
-        };
-        let row = point.line as i32;
-        let column = cell.point.column.0 as i32;
-        let px = x + column * cell_width;
+    let slow_cells = || {
+        per_cell_rows(term, visible_columns, |row| {
+            row * cell_height < height && paint_row(row) && !fast_row(row)
+        })
+    };
+    for (row, cell) in slow_cells() {
+        let px = x + cell.point.column.0 as i32 * cell_width;
         let py = y + row * cell_height;
-        if px >= x + width || py >= y + height {
-            continue;
-        }
-        if fast_row(row) || !paint_row(row) {
-            continue;
-        }
         let in_selection = content.selection.as_ref().is_some_and(|selection| {
             selection.contains_cell(&cell, content.cursor.point, CursorShape::Hidden)
         });
@@ -579,20 +599,9 @@ pub(crate) fn grid_rows<T: EventListener>(
     let mut next_span = 0usize;
     let mut grapheme = String::new();
     let mut font = Font::Courier;
-    for cell in content.display_iter {
-        let Some(point) = point_to_viewport(content.display_offset, cell.point) else {
-            continue;
-        };
-        let row = point.line as i32;
-        let column = cell.point.column.0 as i32;
-        let px = x + column * cell_width;
+    for (row, cell) in slow_cells() {
+        let px = x + cell.point.column.0 as i32 * cell_width;
         let py = y + row * cell_height;
-        if px >= x + width || py >= y + height {
-            continue;
-        }
-        if fast_row(row) || !paint_row(row) {
-            continue;
-        }
         if cell.c.is_control()
             || cell.flags.intersects(
                 Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
@@ -804,6 +813,8 @@ fn fast_rows<T: EventListener>(
     let legible = |link: Color, background: Color| {
         crate::terminal_palette::contrast(link.to_rgb(), background.to_rgb()) >= 4.5
     };
+    // Link spans and rows are both in display order, even across skipped rows.
+    let mut next_span = 0usize;
     let mut grapheme_tail = String::new();
     for row in 0..term.screen_lines() as i32 {
         let py = c.y + row * cell_height;
@@ -845,7 +856,6 @@ fn fast_rows<T: EventListener>(
                 buffer.fill(px - c.x, px - c.x + cursor_width, rgb(c.cursor_color));
             }
         }
-        let mut next_span = 0usize;
         for column in 0..c.visible_columns {
             let cell = cell_at(column);
             if cell.c.is_control()
@@ -2439,6 +2449,28 @@ mod tests {
         term::{test::TermSize, Config},
         vte::ansi::{Processor, Rgb},
     };
+
+    #[test]
+    fn per_cell_pass_matches_display_order_for_clipped_rows_in_history() {
+        let mut term = Term::new(Config::default(), &TermSize::new(8, 4), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"zero\r\none\r\ntwo\r\nthree\r\nfour\r\nfive");
+        term.scroll_display(alacritty_terminal::grid::Scroll::Delta(2));
+        let content = term.renderable_content();
+        let offset = content.display_offset;
+        assert!(offset > 0);
+        let expected: Vec<_> = content.display_iter.filter_map(|cell| {
+            let row = point_to_viewport(offset, cell.point)?.line as i32;
+            (matches!(row, 0 | 2) && cell.point.column.0 < 5)
+                .then_some((row, cell.point, cell.c))
+        }).collect();
+        let actual: Vec<_> = per_cell_rows(&term, 5, |row| matches!(row, 0 | 2))
+            .map(|(row, cell)| (row, cell.point, cell.c))
+            .collect();
+        assert_eq!(actual.len(), 10);
+        assert_eq!(actual, expected);
+        assert_eq!(per_cell_rows(&term, 8, |_| false).count(), 0);
+    }
 
     #[test]
     fn a_moving_cursor_is_never_caught_in_the_blink_off_phase() {

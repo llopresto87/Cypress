@@ -19,18 +19,18 @@
 #                          each agent is rendered in the host's native form, its
 #                          model from docs/graph/models.md; the hook cores and the
 #                          plugin envelope go under .opencode/hooks/ and plugins/)
-#   codex              — DEPRECATED (frozen, ADR-0009). Drop AGENTS.md + .codex/;
-#                         print ~/.codex/config.toml hints.
+#   codex              — AGENTS.md, native .codex/agents/*.toml, project hooks
+#                         and .agents/skills/. Trust is owner-controlled.
 #   github-copilot     — DEPRECATED (frozen, ADR-0009). Generate .github/ from
 #                         sources (transformed; not symlinked).
 #   prime-agent        — Drop AGENTS.md + .prime/agent/ (skills, prompts, agents,
 #                         the hook core and its two extensions, settings).
-#   all                — Run claude-code, opencode and prime-agent. Name codex or
-#                         github-copilot as well to install a frozen host.
+#   all                — Run claude-code, opencode, prime-agent and codex.
+#                         Name github-copilot as well for the frozen adapter.
 #
 # Hosts sit in three support tiers (docs/decisions/adr-0009-host-support-tiers.md;
 # opencode's row superseded by adr-0033: first-class, OpenCode 2 only):
-# first-class claude-code, opencode, prime-agent; supported none; frozen codex,
+# first-class claude-code, opencode, prime-agent, codex; supported none; frozen
 # github-copilot. A frozen host still installs when named and prints a
 # DEPRECATED notice on stderr.
 #
@@ -107,18 +107,14 @@
 #                        (a file the plant deleted is placed again). Needs
 #                        the ledger's base; without one the run stops before
 #                        writing anything.
-#   --recompose-agents   With `claude-code`, `opencode` or both: rewrite
-#                        .claude/agents/ and .claude/skills/ (the output style
-#                        with them) and .opencode/agents/ and .opencode/skills/
-#                        from the charters, always-loaded nodes and skills on
-#                        disk, and write nothing else (no node): the remedy
-#                        when --check names an agent or a skill STALE because
-#                        a node was edited.
-#   --print-config       For `codex`: print the config.toml lines with
-#                         resolved paths instead of editing anything.
+#   --recompose-agents   With claude-code, opencode and/or codex, rewrite only
+#                        their agent and skill projections (and Claude style)
+#                        from the graph on disk. No graph changes.
+#   --print-config       For codex, also print optional skill TOML on stdout.
 #   --check              Verify the generated views are in sync; write
 #                         nothing; exit non-zero if stale (CI drift gate). It
-#                         checks the `github-copilot` .github/ views, and the
+#                         checks Claude Code and Codex projections, the
+#                         `github-copilot` .github/ views, and the
 #                         `opencode` agent projections of a plant whose record
 #                         carries opencode, model: lines included. It runs
 #                         each wired context hook once, on the interpreter
@@ -894,8 +890,8 @@ sweep_orphaned_instruction_backups() {
 #   Code's import of the hub (COMPOSE_IMPORT) and then the seed kernel, so a
 #   Claude Code session reads the team's rules first and the seed's process
 #   layer after them, with nothing copied. The cost, stated on every run: a
-#   host that reads only AGENTS.md (opencode, Prime Agent, Codex, Copilot)
-#   never sees the seed kernel, because AGENTS.md has no import syntax.
+#   host that reads only AGENTS.md never sees the seed kernel through it.
+#   Codex and OpenCode have separate parent hook delivery.
 #   preflight_kernel_mode refuses a hub that cannot be composed before the
 #   first write (SPEC-0001 HUB_NOT_COMPOSABLE).
 KERNEL_MODE=""
@@ -923,8 +919,8 @@ place_composed_kernel() {
     esac
     if [[ $HUB_COST_TOLD -eq 0 ]]; then
         HUB_COST_TOLD=1
-        log "  compose mode's cost: a host that reads only AGENTS.md (opencode, Prime Agent,"
-        log "  Codex, Copilot) never sees the seed kernel; only Claude Code reads both."
+        log "  compose mode's cost: a host that reads only AGENTS.md never sees the seed kernel."
+        log "  Claude Code imports the hub. Codex and OpenCode need their parent hooks active."
     fi
 }
 
@@ -1154,7 +1150,14 @@ project_skills() {
         [[ -f "$f" ]] || continue
         name="${f##*/}"; name="${name%.md}"
         case "$name" in _*|index|README) continue ;; esac
-        place_file "$f" "$dest/$name/SKILL.md"
+        # Codex CLI 0.174 skips a symlinked SKILL.md, including links
+        # inside the same repository. Leave companion and other hosts'
+        # link policies intact.
+        if [[ "${2:-}" == codex ]]; then
+            place_generated "$f" "$dest/$name/SKILL.md"
+        else
+            place_file "$f" "$dest/$name/SKILL.md"
+        fi
         # A corpus skill's companion folder (docs/graph/skills/<name>/, placed
         # by --expertise) rides one level down, so the node's relative links
         # (<name>/references/...) resolve from the projection as from the graph.
@@ -2758,6 +2761,8 @@ install_claude_code() {
     # Status-register surfacing hook (SessionStart; referenced by settings.json).
     place_file "$SEED_ROOT/integrations/claude-code/status-hook.py" \
                "$PROJECT_DIR/.claude/status-hook.py"
+    place_file "$SEED_ROOT/integrations/claude-code/compact-hook.py" \
+               "$PROJECT_DIR/.claude/compact-hook.py"
     # Bounded-execution guard (PreToolUse on Bash; referenced by settings.json).
     place_file "$SEED_ROOT/integrations/claude-code/bound-hook.py" \
                "$PROJECT_DIR/.claude/bound-hook.py"
@@ -2792,6 +2797,9 @@ install_opencode() {
     # The graph home FIRST: docs/graph/{agents,skills}/ is the one home, and the
     # harness directories below are projections of it. Projecting before the home
     # exists would project the previous run's tree.
+    if [[ "$KERNEL_MODE" == compose ]]; then
+        place_file "$SEED_ROOT/core/AGENTS.md" "$PROJECT_DIR/.opencode/hooks/cypress-kernel.md"
+    fi
     place_docs_skeleton
     # Each agent's model: line comes from the plant's model map. All of them are
     # rendered before the first is placed, so a map the renderer refuses leaves
@@ -2843,6 +2851,80 @@ install_opencode() {
     log_registration_notice ".opencode/agents/"
 }
 
+# Codex 0.174 discovers BOTH skill roots. Before any graph fast-forward,
+# identify the old projections against their then-current graph source.
+# Leave unrelated skills alone. A customized copy needs an owner decision.
+CODEX_LEGACY=()
+prepare_codex() {
+    local f name old
+    run_python -I -B "$SEED_ROOT/integrations/codex/wiring.py" \
+        "$PROJECT_DIR/.codex/hooks.json" "$STAGE/codex-merged.json" "$PYTHON"
+    for old in "$PROJECT_DIR"/.codex/skills/*/SKILL.md; do
+        [[ -f "$old" ]] || continue
+        name="${old%/*}"; name="${name##*/}"
+        f="$PROJECT_DIR/docs/graph/skills/$name.md"
+        [[ -f "$f" || -f "$SEED_ROOT/skills/$name/SKILL.md" ]] || continue
+        if [[ "$_recorded_tools" != *" codex "* ]] || ! cmp -s "$old" "$f"; then
+            die "Duplicate Codex skill $old. Reconcile this local skill with $f and move the old entry aside before installing. Nothing has been written."
+        fi
+        CODEX_LEGACY+=("$old")
+    done
+}
+
+retire_codex_skills() {
+    local old bak
+    [[ ${#CODEX_LEGACY[@]} -gt 0 ]] || return 0
+    for old in "${CODEX_LEGACY[@]}"; do
+        [[ -f "$old" ]] || continue
+        bak="$(bak_path "$old")"
+        mv "$old" "$bak" || die "could not retire $old"
+        BACKUPS_MADE+=("$bak")
+        log "  retired duplicate Codex skill $old -> $bak"
+    done
+}
+
+render_codex_agents() {
+    command_protocols | run_python -I -B "$SEED_ROOT/integrations/codex/project.py" "$PROJECT_DIR" "$@"
+}
+
+project_codex_agents() {
+    local f
+    for f in "$1"/*.toml; do
+        place_generated "$f" "$PROJECT_DIR/.codex/agents/${f##*/}"
+    done
+    project_skills "$PROJECT_DIR/.agents/skills" codex
+    local name
+    for f in "$1"/commands/*.md; do
+        [[ -f "$f" ]] || continue
+        name="${f##*/}"
+        place_generated "$f" "$PROJECT_DIR/.agents/skills/${name%.md}/SKILL.md"
+    done
+}
+
+check_codex_projections() {
+    local f name rc=0 home="$PROJECT_DIR/docs/graph/skills" dest="$PROJECT_DIR/.agents/skills"
+    render_codex_agents "$STAGE/codex/check" --check || rc=1
+    for f in "$home"/*.md; do
+        [[ -f "$f" ]] || continue
+        name="${f##*/}"; name="${name%.md}"
+        case "$name" in _*|index|README) continue ;; esac
+        if [[ -f "$PROJECT_DIR/.codex/skills/$name/SKILL.md" ]]; then
+            warn "codex duplicate skill: review .codex/skills/$name/SKILL.md and rerun install.sh codex"
+            rc=1
+        fi
+        if [[ -L "$dest/$name/SKILL.md" ]] || ! cmp -s "$f" "$dest/$name/SKILL.md"; then
+            warn "codex skill STALE: .agents/skills/$name/SKILL.md"
+            rc=1
+        fi
+    done
+    if [[ $rc -ne 0 ]]; then
+        warn "Rebuild Codex agents and skills with install.sh codex --recompose-agents, then start a new session."
+    else
+        log "codex agents and skills up to date."
+    fi
+    return "$rc"
+}
+
 install_codex() {
     log "installing for Codex CLI in $PROJECT_DIR"
     place_kernel "$PROJECT_DIR/AGENTS.md"   # NOT raw place_file: the kernel
@@ -2853,16 +2935,30 @@ install_codex() {
     # The graph home FIRST: docs/graph/{agents,skills}/ is the one home, and the
     # harness directories below are projections of it. Projecting before the home
     # exists would project the previous run's tree.
+    if [[ "$KERNEL_MODE" == compose ]]; then
+        place_file "$SEED_ROOT/core/AGENTS.md" "$PROJECT_DIR/.codex/cypress-kernel.md"
+    fi
     place_docs_skeleton
-    project_agents "$PROJECT_DIR/.codex/agents"
-    project_skills "$PROJECT_DIR/.codex/skills"
+    render_codex_agents "$STAGE/codex/agents"
+    project_codex_agents "$STAGE/codex/agents"
+    local script
+    for script in route-hook.py status-hook.py bound-hook.py compact-hook.py; do
+        place_file "$SEED_ROOT/integrations/claude-code/$script" "$PROJECT_DIR/.codex/$script"
+    done
+    place_file "$SEED_ROOT/integrations/codex/hook.py" "$PROJECT_DIR/.codex/hook.py"
+    if [[ -f "$STAGE/codex-merged.json" ]]; then
+        place_generated "$STAGE/codex-merged.json" "$PROJECT_DIR/.codex/hooks.json"
+    else
+        place_hook "$SEED_ROOT/integrations/codex/hooks.json" "$PROJECT_DIR/.codex/hooks.json"
+    fi
+    retire_codex_skills
 
-    # Generate config snippet with resolved paths.
+    # Generate optional config snippet with resolved paths.
     # The path is substituted LITERALLY, in Python, not through a sed
     # replacement: `&` in a sed replacement expands to the whole match, `\`
     # escapes, and `|` closes the expression, so a project directory
     # containing any of them silently produced a corrupt path — and the
-    # snippet is what the owner pastes into ~/.codex/config.toml, so the
+    # snippet can be merged into ~/.codex/config.toml, so the
     # corruption lands in a config file rather than failing loudly here.
     # TOML basic strings also need `\` and `"` escaped, which sed never did.
     local snippet="$PROJECT_DIR/.codex/codex-config-snippet.toml" tmp
@@ -2892,16 +2988,9 @@ PYEOF
     log "Codex install done."
     log "  AGENTS.md            -> core/AGENTS.md (bootstrap kernel)"
     log "  docs/graph/          -> the ONE knowledge system (method surface + project graph)"
-    log "  .codex/agents/       (harness projection of docs/graph/agents/)"
-    log "  .codex/skills/       (harness projection of docs/graph/skills/)"
-    log ""
-    log "ACTION NEEDED: merge this snippet into ~/.codex/config.toml:"
-    log "  $snippet"
-    if [[ $PRINT_CONFIG -eq 1 ]]; then
-        echo "----- BEGIN ~/.codex/config.toml additions -----"
-        cat "$snippet"
-        echo "----- END -----"
-    fi
+    log "  .codex/agents/*.toml and .agents/skills/ projected from docs/graph/"
+    log "  Review .codex/hooks.json and its scripts. In a trusted project, review /hooks and start a fresh session."
+    log "  Optional skill settings: $snippet. No user config changes required."
     log_registration_notice ".codex/agents/"
 }
 
@@ -3322,18 +3411,20 @@ fi
 # Host support tiers — the one home of the assignment (ADR-0009,
 # docs/decisions/adr-0009-host-support-tiers.md). documentation/host-capability-matrix.md
 # publishes it, and tests/seed-lint.py (check_host_tiers) holds that table to
-# these arrays and `all` to the first two. `all` below is written out rather
-# than concatenated from them: the concatenation would put prime-agent ahead of
-# opencode and change install order for no reason.
-FIRST_CLASS_TOOLS=(claude-code opencode prime-agent)
+# these arrays and `all` to the first two. ADR-0040 restores Codex CLI.
+FIRST_CLASS_TOOLS=(claude-code opencode prime-agent codex)
 SUPPORTED_TOOLS=()
-FROZEN_TOOLS=(codex github-copilot)
+FROZEN_TOOLS=(github-copilot)
+
+# Keep stdout usable as TOML even when several hosts install together.
+# Descriptor 3 belongs to place_state, including alternate hook interpreters.
+if [[ $PRINT_CONFIG -eq 1 ]]; then exec 4>&1; exec 1>&2; fi
 
 # Expand 'all'
 expanded=()
 for t in "${TOOLS[@]}"; do
     case "$t" in
-        all) expanded+=(claude-code opencode prime-agent) ;;
+        all) expanded+=(claude-code opencode prime-agent codex) ;;
         *)   expanded+=("$t") ;;
     esac
 done
@@ -3350,7 +3441,7 @@ if [[ $CHECK -eq 1 && " ${TOOLS[*]} " == *" all "* \
     expanded+=(github-copilot)
 fi
 
-# Frozen hosts, announced once each, here and not inside install_codex /
+# Frozen hosts, announced once each, here and not inside
 # install_github_copilot: this point is ahead of the --check branch, so the
 # notice reaches every run that acts on a frozen host, a --check included, and
 # the frozen adapters stay byte-unchanged. A plant whose record carries a frozen
@@ -3498,7 +3589,7 @@ adapter_dirs() {
         opencode)       printf '%s\n' docs docs/graph \
                              .opencode .opencode/agents .opencode/skills .opencode/commands .opencode/hooks .opencode/plugins ;;
         codex)          printf '%s\n' docs docs/graph \
-                             .codex .codex/agents .codex/skills ;;
+                             .codex .codex/agents .agents .agents/skills ;;
         github-copilot) printf '%s\n' docs docs/graph \
                              .github .github/agents .github/prompts \
                              .github/instructions .github/hooks ;;
@@ -3774,7 +3865,7 @@ report_recreated_nodes() {
 # of failing every session silently behind `|| true`. Returns 1 when any hook
 # failed.
 check_wired_hooks() {
-    FLOOR="$PYTHON_FLOOR" SEED_TOOLS="$SEED_ROOT/tools" run_python - "$PROJECT_DIR" <<'PY'
+    CYPRESS_CHECK_HOSTS="$_recorded_tools ${TOOLS[*]} " FLOOR="$PYTHON_FLOOR" SEED_TOOLS="$SEED_ROOT/tools" run_python -B - "$PROJECT_DIR" <<'PY'
 import json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
@@ -3813,6 +3904,10 @@ def interpreter_problem(name):
 for rel in (".claude/settings.json", ".github/hooks/route.json", ".github/hooks/status.json"):
     path = root / rel
     if not path.is_file():
+        if rel == ".claude/settings.json" and (root / ".claude/compact-hook.py").is_file():
+            print("[seed] WARNING: --check: hook SessionStart .claude/compact-hook.py failed wiring check. "
+                  "Restore the missing .claude/settings.json.", file=sys.stderr)
+            failed = 1
         continue
     try:
         events = json.loads(path.read_text(encoding="utf-8")).get("hooks") or {}
@@ -3831,7 +3926,22 @@ for rel in (".claude/settings.json", ".github/hooks/route.json", ".github/hooks/
                     print(f"[seed] --check: {rel} {event} runs a command that names no plant script; not run")
                     continue
                 runner = RUNNER.search(str(h.get("command", "")))
-                hooks.append((event, m.group(1), "stdin", runner.group(1) if runner else "python3"))
+                mode = "compact" if m.group(1) == ".claude/compact-hook.py" else "stdin"
+                hooks.append((event, m.group(1), mode, runner.group(1) if runner else "python3"))
+    if rel == ".claude/settings.json" and any((root / ".claude" / name).is_file()
+                                               for name in ("compact-hook.py", "output-styles/orchestrator.md")):
+        for event, required in (("PreCompact", {"auto", "manual"}), ("SessionStart", {"compact", "clear"}),
+                                ("PostToolUse", {"Read", "Skill"}),
+                                ("InstructionsLoaded", {"path_glob_match", "nested_traversal", "include"})):
+            if not any(isinstance(entry, dict) and required <= set(str(entry.get("matcher", "")).split("|"))
+                       and any(isinstance(h, dict) and h.get("type") == "command"
+                               and (match := SCRIPT.search(str(h.get("command", ""))))
+                               and match.group(1) == ".claude/compact-hook.py"
+                               for h in entry.get("hooks", []))
+                       for entry in events.get(event, [])):
+                print(f"[seed] WARNING: --check: hook {event} .claude/compact-hook.py failed wiring check. "
+                      "Merge the seed's recovery hooks into .claude/settings.json.", file=sys.stderr)
+                failed = 1
 # Prime Agent: evidence of an installation is any of its extensions or hook
 # cores. Given that evidence every component the session depends on must be
 # present; a plant with none of them is not a Prime plant and owes it nothing.
@@ -3847,6 +3957,25 @@ if any((root / c).is_file() for c in PRIME):
                   f"{'parent role prompt and status' if 'status' in c or 'compose' in c else 'routing'} "
                   f"cannot work; re-run install.sh prime-agent to restore it", file=sys.stderr)
             failed = 1
+# Check the adapter and its declared interpreter without executing arbitrary
+# commands in the plant's JSON. Exercise the shared cores on read-only input.
+if " codex " in os.environ["CYPRESS_CHECK_HOSTS"] or (root / ".codex/hook.py").is_file():
+    seed = Path(os.environ["SEED_TOOLS"]).parent / "integrations"
+    try:
+        cx = root / ".codex"
+        sys.path.insert(0, str(seed / "codex"))
+        from wiring import verify
+        runner = verify(cx / "hooks.json")
+        for script in ("hook.py", "route-hook.py", "status-hook.py", "bound-hook.py", "compact-hook.py"):
+            origin = "codex" if script == "hook.py" else "claude-code"
+            if (cx / script).read_bytes() != (seed / origin / script).read_bytes():
+                raise ValueError(f"STALE .codex/{script}")
+        for event, script in (("UserPromptSubmit", "route-hook.py"), ("SessionStart", "status-hook.py")):
+            hooks.append((event, ".codex/" + script, "argv", runner))
+    except (OSError, ValueError) as error:
+        print(f"[seed] WARNING: --check: Codex hooks: {error}. Re-run install.sh codex.", file=sys.stderr)
+        failed = 1
+
 for ext, event, script in (("route-extension.ts", "UserPromptSubmit", "route-hook.py"),
                            ("status-extension.ts", "SessionStart", "status-hook.py")):
     path = root / ".prime/agent/extensions" / ext
@@ -3946,6 +4075,17 @@ def prime_orchestrator_problem(out):
     return None
 
 
+def compact_response(out):
+    try:
+        response = json.loads(out)["hookSpecificOutput"]
+        text = response["additionalContext"]
+        return (response["hookEventName"] == "SessionStart" and isinstance(text, str)
+                and len(text) <= 10000 and text.startswith("CYPRESS recovery after compaction")
+                and "Role sources:" in text)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), PYTHONDONTWRITEBYTECODE="1")
 for event, script, mode, interpreter in hooks:
     name = f"hook {event} {script}"
@@ -3967,6 +4107,8 @@ for event, script, mode, interpreter in hooks:
     else:
         argv = [shutil.which(interpreter), str(root / script)] + (ARGV[event] if mode.startswith("argv") else [])
     stdin = "" if mode.startswith(("argv", "prime")) else json.dumps(ENVELOPE[event])
+    if mode == "compact":
+        stdin = json.dumps(dict(ENVELOPE[event], source="compact"))
     try:
         r = subprocess.run(argv, input=stdin, capture_output=True, text=True,
                            timeout=60, cwd=str(root), env=env)
@@ -3980,6 +4122,9 @@ for event, script, mode, interpreter in hooks:
         failed = 1
     elif not out.strip():
         print(f"[seed] WARNING: --check: {name} printed nothing on stdout", file=sys.stderr)
+        failed = 1
+    elif mode == "compact" and not compact_response(out):
+        print(f"[seed] WARNING: --check: {name} failed to restore role sources", file=sys.stderr)
         failed = 1
     elif mode == "prime-status" and (why := prime_orchestrator_problem(out)):
         print(f"[seed] WARNING: --check: {name} is not ready to deliver the orchestrator prompt: {why}",
@@ -4025,23 +4170,25 @@ recompose_report() {
     fi
 }
 
-# --recompose-agents: the Claude Code and opencode agents and skills, from the
-# charters and the always-loaded nodes on disk (render_claude_agents,
-# render_opencode_agents), so a node a graft kept or merged is composed as it
-# stands rather than fast-forwarded first. It takes claude-code, opencode, or
-# both, and writes only their projections.
+# Prepare every selected native projection before changing any host.
 if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
-    [[ ${CHECK:-0} -eq 0 ]] && case " ${expanded[*]} " in
-        " claude-code "|" opencode "|" claude-code opencode "|" opencode claude-code ") true ;;
-        *) false ;;
-    esac || die "--recompose-agents takes claude-code, opencode or both, and no --check. Nothing has been written."
+    for t in "${expanded[@]}"; do
+        case "$t:$CHECK" in
+            claude-code:0|opencode:0|codex:0) ;;
+            *) die "--recompose-agents takes claude-code, opencode and/or codex, and no --check. Nothing has been written." ;;
+        esac
+    done
     [[ -d "$PROJECT_DIR/docs/graph/agents" ]] \
         || die "--recompose-agents: $PROJECT_DIR has no docs/graph/agents/ to compose from. Nothing has been written."
     # Every selected host is rendered into the stage and validated BEFORE the
     # first placement (SPEC-0001 RECOMPOSE_VALIDATES_EVERY_HOST_FIRST): a model
     # map the opencode render refuses must not leave the Claude Code files on a
     # newer revision than opencode's. The placers below reuse these renders.
-    _want_cc=0; _want_oc=0
+    _want_cc=0; _want_oc=0; _want_cx=0
+    if [[ " ${expanded[*]} " == *" codex "* ]]; then
+        _want_cx=1
+        render_codex_agents "$STAGE/codex/agents" || { warn "--recompose-agents: the codex render failed, so nothing was written to any host."; exit 1; }
+    fi
     [[ " ${expanded[*]} " == *" claude-code "* ]] && _want_cc=1
     [[ " ${expanded[*]} " == *" opencode "* ]] && _want_oc=1
     if [[ $_want_cc -eq 1 ]]; then
@@ -4071,22 +4218,43 @@ if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
         project_skills "$PROJECT_DIR/.opencode/skills"
         log "recomposed .opencode/agents/ and .opencode/skills/ from docs/graph/; nothing else was written. A session already running keeps the prompt it loaded: start a new session to use them."
     fi
+    if [[ $_want_cx -eq 1 ]]; then
+        _recompose_done="${_recompose_done:+$_recompose_done; }codex (in progress)"
+        project_codex_agents "$STAGE/codex/agents"
+        log "recomposed .codex/agents/ and .agents/skills/ from docs/graph/. Start a fresh Codex session."
+    fi
     exit 0
 fi
 
 if [[ ${CHECK:-0} -eq 1 ]]; then
     hooks_rc=0
     check_wired_hooks || hooks_rc=1
+    if [[ "$KERNEL_MODE" == compose ]]; then
+        for t in codex opencode; do
+            [[ "$_recorded_tools" == *" $t "* ]] || continue
+            case "$t" in
+                codex) kernel_view=.codex/cypress-kernel.md ;;
+                opencode) kernel_view=.opencode/hooks/cypress-kernel.md ;;
+            esac
+            if ! cmp -s "$SEED_ROOT/core/AGENTS.md" "$PROJECT_DIR/$kernel_view"; then
+                warn "compose kernel STALE or missing: $kernel_view. Re-run install.sh $t."
+                hooks_rc=1
+            fi
+        done
+    fi
     check_harness_homes || hooks_rc=1
     if [[ " ${expanded[*]} " == *" claude-code "* ]]; then
         check_claude_projections || hooks_rc=1
+    fi
+    if [[ " ${expanded[*]} " == *" codex "* && ( "$_recorded_tools" == *" codex "* || " ${TOOLS[*]} " == *" codex "* ) ]]; then
+        check_codex_projections || hooks_rc=1
     fi
     check_expertise || hooks_rc=1
     check_opencode=0
     [[ " ${expanded[*]} " == *" opencode "* && "$_recorded_tools" == *" opencode "* ]] \
         && check_opencode=1
     if [[ $check_opencode -eq 0 && " ${expanded[*]} " != *" github-copilot "* ]]; then
-        log "--check: no generated views are in scope. The github-copilot views are"
+        log "--check: no generated views for Copilot or OpenCode are in scope. The github-copilot views are"
         log "  checked when the run names github-copilot, and the opencode projections"
         log "  when it names opencode and the plant's record carries it. This run has"
         log "  neither. The hook and harness results above still apply."
@@ -4203,6 +4371,7 @@ except ComposeError as e:
   Fix the named node (python3 docs/graph/agent_compose.py --role <name> --inspect names it) and re-run. Nothing has been written."
 }
 validate_role_adaptations
+if [[ " ${expanded[*]} " == *" codex "* ]]; then prepare_codex; fi
 
 if [[ $KEEP_DIVERGED -eq 1 && $PRIOR_INSTALL -eq 1 ]]; then
     keep_diverged_paths
@@ -4244,7 +4413,7 @@ place_file "$SEED_ROOT/INSTALL_PROMPT.md" "$PROJECT_DIR/EXPERT_SEED_INSTALL_PROM
 # it is recorded into the plant's stamp below, and the growth audit reads it
 # from there rather than keeping a copy that could drift.
 # `{name}` is the agent file's stem; `verbatim` is false where the projection is
-# transformed at install time (Copilot's views; opencode's model: line, from the
+# transformed at install time (Codex TOML, Copilot views, opencode model from the
 # plant's map) and so cannot be compared byte-for-byte: `--check` compares it.
 # Claude Code's stays `true`: a charter that names `always_loads:` is composed
 # (render_claude_agents) and begins with the charter's bytes, every other is
@@ -4253,7 +4422,7 @@ agent_projection_for() {
     case "$1" in
         claude-code)    printf '.claude/agents/{name}.md true' ;;
         opencode)       printf '.opencode/agents/{name}.md false' ;;
-        codex)          printf '.codex/agents/{name}.md true' ;;
+        codex)          printf '.codex/agents/{name}.toml false' ;;
         prime-agent)    printf '.prime/agent/agents/{name}.md true' ;;
         github-copilot) printf '.github/agents/{name}.agent.md false' ;;
     esac
@@ -4573,7 +4742,7 @@ build_source_index
 report_backups() {
     [[ ${#BACKUPS_MADE[@]} -gt 0 ]] || return 0
     local d line roots=()
-    for d in docs/graph .claude .opencode .codex .prime .github .cypress; do
+    for d in docs/graph .claude .opencode .codex .agents .prime .github .cypress; do
         [[ -d "$PROJECT_DIR/$d" ]] && roots+=("$PROJECT_DIR/$d")
     done
     log ""
@@ -4697,4 +4866,9 @@ else
     log "evidence-backed node and leaf, not a skeleton. /initialize is only a"
     log "coding-tool adapter to the entry fork: grow when there is source to"
     log "scout, from-scratch when the repository is empty."
+fi
+
+# Print one complete snippet only on success, even for "all codex".
+if [[ $PRINT_CONFIG -eq 1 && " ${expanded[*]} " == *" codex "* ]]; then
+    cat "$PROJECT_DIR/.codex/codex-config-snippet.toml" >&4
 fi

@@ -131,7 +131,8 @@ every remedy that re-ran the installer.
 MODE 4 — harness homes (--harness)
 
 An agent or skill in a harness directory (`<adapter>/agents/<name>.md`,
-`<adapter>/skills/<name>/SKILL.md`, `.github/agents/<name>.agent.md`) is
+`<adapter>/skills/<name>/SKILL.md`, `.github/agents/<name>.agent.md`,
+`.codex/agents/<name>.toml`, `.agents/skills/<name>/SKILL.md`) is
 reached by its harness alone unless the graph carries its node. Two shapes
 have no live home, and each is named on one line (SPEC-0001
 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY,
@@ -198,6 +199,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 # The walk that stops at this plant's edge, from beside this file (graft-audit
@@ -339,20 +341,29 @@ SCAFFOLD_FILES = ENGINE_FILES + tuple(DELIVERED_TOOLS)
 
 # Seed machinery the installer places OUTSIDE docs/graph/, into the harness
 # adapter directories: hooks, extensions, settings, the system-prompt overlay,
-# the tool-neutral entry prompt. Verbatim copies of a seed file, so a backup
-# over one is byte-comparable exactly like a docs/graph/ node.
+# the tool-neutral entry prompt. The audit compares these with their seed files.
+# Codex hook wiring can substitute the installed interpreter name.
 # Until 7.16.0 install.sh wrote every one of these with a bare `cp`, so none
 # ever produced a backup and this table had nothing to classify — the audit
 # reported "clean" over destroyed plant customizations. The writer now backs
 # them up; this is what makes them legible instead of UNMAPPED.
 ADAPTER_MACHINERY = {
+    ".codex/cypress-kernel.md": "core/AGENTS.md",
+    ".opencode/hooks/cypress-kernel.md": "core/AGENTS.md",
     ".claude/route-hook.py": "integrations/claude-code/route-hook.py",
     ".claude/status-hook.py": "integrations/claude-code/status-hook.py",
+    ".claude/compact-hook.py": "integrations/claude-code/compact-hook.py",
     ".claude/bound-hook.py": "integrations/claude-code/bound-hook.py",
     ".claude/resume-hook.py": "integrations/claude-code/resume-hook.py",
     ".claude/agent-lint.py": "integrations/claude-code/agent-lint.py",
     ".claude/frontmatter.py": "templates/knowledge-graph/frontmatter.py",
     ".claude/settings.json": "integrations/claude-code/settings.json",
+    ".codex/hooks.json": "integrations/codex/hooks.json",
+    ".codex/hook.py": "integrations/codex/hook.py",
+    ".codex/route-hook.py": "integrations/claude-code/route-hook.py",
+    ".codex/status-hook.py": "integrations/claude-code/status-hook.py",
+    ".codex/bound-hook.py": "integrations/claude-code/bound-hook.py",
+    ".codex/compact-hook.py": "integrations/claude-code/compact-hook.py",
     ".github/hooks/route-hook.py": "integrations/claude-code/route-hook.py",
     ".github/hooks/status-hook.py": "integrations/claude-code/status-hook.py",
     ".github/hooks/route.json": "integrations/github-copilot/hooks/route.json",
@@ -373,8 +384,17 @@ ADAPTER_MACHINERY = {
     "EXPERT_SEED_INSTALL_PROMPT.md": "INSTALL_PROMPT.md",
 }
 
+CODEX_HOOKS = ".codex/hooks.json"
+
+
+def canonical_codex_hooks(text: str) -> str:
+    """Undo the installer's interpreter-name substitution for provenance checks."""
+    return re.sub(r'(?m)^([ \t]*"command":.*?)(?<![\w.-])python3\.\d+(?= -I -B )',
+                  r"\g<1>python3", text)
+
+
 # Harness views GENERATED from a seed node at install time — slash commands,
-# the transformed Copilot agent/prompt/instruction files, the Codex snippet.
+# transformed agents, prompts and instructions, and the Codex snippet.
 # They are seed-owned (never plant knowledge), but they are NOT byte-comparable
 # with the node they came from, so claiming IDENTICAL or DELTA over them would
 # be a measurement the audit cannot make. They get their own verdict.
@@ -413,6 +433,12 @@ def generator_for(rel: str, seed: Path):
         return seed / "agents/00-orchestrator.md"
     if rel in GENERATED_FILES:
         return seed / "integrations/codex/config.toml.example"
+    native_role = codex_role(rel)
+    if native_role:
+        return codex_charter(seed / "agents", native_role)
+    if command := codex_command(rel):
+        candidate = seed / "protocols" / f"{command}.md"
+        return candidate if is_command(candidate) else None
     if not rel.startswith(GENERATED_VIEWS) or rel.endswith(".tsv"):
         return None     # the routing corpus rides verbatim beside the agents
     stem = Path(rel).name
@@ -502,6 +528,8 @@ def seed_source_for(rel: str, seed: Path):
         return None  # plant-authored graph content — never seed-mapped
     if rel in ADAPTER_MACHINERY:
         return seed / ADAPTER_MACHINERY[rel]
+    if codex_role(rel) or (codex_command(rel) and generator_for(rel, seed)):
+        return None  # a native composition or wrapper has no verbatim source
     sub = projected_sub(rel)
     # a projection keeps the seed's agents/<name>.md and skills/<name>/SKILL.md shape
     return seed / sub if sub else None
@@ -509,11 +537,56 @@ def seed_source_for(rel: str, seed: Path):
 
 # The harness directories install.sh projects docs/graph/{agents,skills}/ into.
 ADAPTER_HOMES = (".claude/", ".codex/", ".opencode/", ".prime/agent/")
+NATIVE_SKILLS = ".agents/skills/"
+CODEX_AGENTS = ".codex/agents/"
+
+
+def codex_role(rel: str) -> str:
+    """The callable name of a project-local Codex TOML agent, or an empty string."""
+    if rel.startswith(CODEX_AGENTS):
+        name = rel[len(CODEX_AGENTS):]
+        if "/" not in name and name.endswith(".toml"):
+            return name[:-len(".toml")]
+    return ""
+
+
+def codex_command(rel: str) -> str:
+    """The protocol name encoded in a native command wrapper path."""
+    prefix = NATIVE_SKILLS + "cypress-"
+    suffix = "/SKILL.md"
+    if rel.startswith(prefix) and rel.endswith(suffix):
+        name = rel[len(prefix):-len(suffix)]
+        if "/" not in name:
+            return name
+    return ""
+
+
+def is_command(path: Path) -> bool:
+    # Match install.sh's command_protocols selector.
+    return path.is_file() and bool(re.search(r"(?m)^command:[ \t]*true[ \t]*$", _frontmatter(path)))
+
+
+def codex_charter(directory: Path, role: str):
+    """The charter whose declared name the Codex renderer uses as its filename."""
+    matches = [p for p in sorted(directory.glob("*.md"))
+               if p.is_file() and not NOT_AN_ENTRY.match(p.stem)
+               and _fm_value(_frontmatter(p), "name") == role]
+    return matches[0] if len(matches) == 1 else None
+
+
+def codex_agent_files(plant: Path):
+    """The native and frozen roster entries used to recognize Codex on older plants."""
+    directory = plant / CODEX_AGENTS
+    return (p for p in plant_walk.files(plant, CODEX_AGENTS)
+            if p.parent == directory and p.suffix in (".md", ".toml")
+            and p.is_file() and not NOT_AN_ENTRY.match(p.stem))
 
 
 def projected_sub(rel: str):
     """The adapter-relative path of a harness projection of the graph's roster
     or skill set (`agents/<name>.md`, `skills/<name>/SKILL.md`), or None."""
+    if rel.startswith(NATIVE_SKILLS):
+        return rel[len(".agents/"):]
     for adapter in ADAPTER_HOMES:
         if rel.startswith(adapter):
             sub = rel[len(adapter):]
@@ -534,18 +607,22 @@ def plant_owned_node(rel: str, plant: Path):
     can classify."""
     sub = projected_sub(rel)
     parts = Path(sub).parts if sub else ()
-    if parts[:1] == ("agents",):
+    if native_role := codex_role(rel):
+        node = codex_charter(plant / GRAPH_HOME / "agents", native_role)
+    elif parts[:1] == ("agents",):
         node = plant / GRAPH_HOME / sub
         if not node.is_file() and rel.startswith(OPENCODE_AGENTS):
             node = graph_home(rel, "agents", Path(sub).stem, plant)
     elif len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
-        node = plant / GRAPH_HOME / "skills" / f"{parts[1]}.md"
+        name = codex_command(rel)
+        command = plant / GRAPH_HOME / "protocols" / f"{name}.md"
+        node = command if name and is_command(command) else plant / GRAPH_HOME / "skills" / f"{parts[1]}.md"
     elif rel.startswith(".github/agents/") and rel.endswith(".agent.md") \
             and "/" not in rel[len(".github/agents/"):]:
         node = plant / GRAPH_HOME / "agents" / (Path(rel).name[:-len(".agent.md")] + ".md")
     else:
         return None
-    if node.is_file() and _fm_value(_frontmatter(node), "origin") == "project":
+    if node and node.is_file() and _fm_value(_frontmatter(node), "origin") == "project":
         return node
     return None
 
@@ -621,9 +698,22 @@ def harness_entries(plant: Path):
     skill a harness directory of the plant carries; backups are not entries."""
     found = []
     for adapter in ADAPTER_HOMES:
-        for p in sorted((plant / adapter / "agents").glob("*.md")):
-            found.append((p, "agents", p.stem))
+        if adapter != ".codex/":
+            for p in sorted((plant / adapter / "agents").glob("*.md")):
+                found.append((p, "agents", p.stem))
         for p in sorted((plant / adapter / "skills").glob("*/SKILL.md")):
+            found.append((p, "skills", p.parent.name))
+    # Native Codex entries belong to this plant only. The older layout above
+    # remains visible to a graft until its installer migrates it.
+    found.extend((p, "agents", p.stem) for p in codex_agent_files(plant))
+    for p in plant_walk.files(plant, NATIVE_SKILLS, "SKILL.md"):
+        if p.parent.parent != plant / NATIVE_SKILLS:
+            continue
+        name = codex_command(p.relative_to(plant).as_posix())
+        if name and (is_command(plant / GRAPH_HOME / "protocols" / f"{name}.md")
+                     or not (plant / GRAPH_HOME / "skills" / f"{p.parent.name}.md").is_file()):
+            found.append((p, "protocols", name))
+        else:
             found.append((p, "skills", p.parent.name))
     for p in sorted((plant / COPILOT_AGENTS).glob("*.agent.md")):
         found.append((p, "agents", p.name[:-len(".agent.md")]))
@@ -633,8 +723,7 @@ def harness_entries(plant: Path):
 
 def graph_home(rel: str, kind: str, name: str, plant: Path) -> Path:
     """The graph node a harness entry is the projection of. A Copilot agent view
-    drops the node's `<digits>-` prefix, so its home is found by that name; so
-    does an opencode agent, whose file name is the id the host calls it by."""
+    drops the node's `<digits>-` prefix, as does OpenCode."""
     home = plant / GRAPH_HOME / kind / f"{name}.md"
     if rel.startswith((COPILOT_AGENTS, OPENCODE_AGENTS)) and not home.is_file():
         for n in sorted((plant / GRAPH_HOME / "agents").glob("*.md")):
@@ -648,12 +737,22 @@ def seed_ships(kind: str, name: str, seed: Path) -> bool:
     node name or, for an agent, by the name its Copilot view uses."""
     if kind == "skills":
         return (seed / "skills" / name / "SKILL.md").is_file()
+    if kind == "protocols":
+        return is_command(seed / "protocols" / f"{name}.md")
     return any(a.stem == name or NUMBER_PREFIX.sub("", a.stem) == name
                for a in (seed / "agents").glob("*.md"))
 
 
 def _is_seed_origin(path: Path) -> bool:
     return _fm_value(_frontmatter(path), "origin") == "seed"
+
+
+def projection_is_seed_origin(path: Path, rel: str) -> bool:
+    if codex_role(rel):
+        # A TOML comment preserves graph provenance without setting a host field.
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return any(handle.readline().rstrip() == "# origin: seed" for _ in range(2))
+    return _is_seed_origin(path)
 
 
 # The machinery folders graph-lint reads as nodes (its MACHINERY_DIRS): agents
@@ -683,12 +782,17 @@ def harness_flags(plant: Path, seed: Path) -> list:
                 flags.append(("RETIRED", node.relative_to(plant).as_posix(), ""))
     for rel, kind, name in harness_entries(plant):
         home = graph_home(rel, kind, name, plant)
-        home_rel = home.relative_to(plant).as_posix()
-        if home.is_file():
-            if home.resolve() in retired:
+        native_role = codex_role(rel)
+        node = codex_charter(home.parent, native_role) if native_role else home
+        home_rel = (node or home).relative_to(plant).as_posix()
+        if node and node.is_file() and (kind != "protocols" or is_command(node)):
+            if node.resolve() in retired or (kind == "protocols" and _is_seed_origin(node)
+                                             and not seed_ships(kind, name, seed)):
                 flags.append(("RETIRED", rel, home_rel))
-        elif _is_seed_origin(plant / rel):
-            if not seed_ships(kind, name, seed):
+        elif projection_is_seed_origin(plant / rel, rel):
+            shipped = (codex_charter(seed / "agents", name) is not None if native_role
+                       else seed_ships(kind, name, seed))
+            if not shipped:
                 flags.append(("RETIRED", rel, home_rel))
         else:
             flags.append(("ORPHAN", rel, home_rel))
@@ -808,6 +912,28 @@ def without_adaptation_block(text: str, block: str) -> str:
     if block and body.count(block) == 1 and body.endswith(block):
         return body[: -len(block)].rstrip("\n") + "\n"
     return text
+
+
+def codex_backup_text(text: str, block: str) -> str:
+    """Read TOML instructions as prose, excluding their exact adaptation suffix.
+
+    Use the renderer's basic-string encoding to locate that field. Keep the
+    original text elsewhere, so comments and other settings are still audited.
+    """
+    try:
+        body = tomllib.loads(text).get("developer_instructions")
+    except ValueError:
+        return text
+    if not isinstance(body, str):
+        return text
+    literal = json.dumps(body, ensure_ascii=False).replace("\x7f", "\\u007f")
+    line = f"developer_instructions = {literal}"
+    stripped = without_adaptation_block(body, block)
+    decoded, replacements = re.subn(rf"^{re.escape(line)}$", lambda _: stripped,
+                                    text, count=1, flags=re.M)
+    # A hand-written TOML expression may use another quoting style. Preserve
+    # its text and check the decoded prose too.
+    return decoded if replacements else f"{text}\n{body}"
 
 
 def adaptation_line(rel: str, cls: str, finding: str) -> str:
@@ -1034,8 +1160,11 @@ def audit_record(plant: Path, seed: Path, record: Path) -> int:
                 print(f"  UNMAPPED    {rel} ({section}): no seed source backs it; "
                       f"no delta to measure")
                 continue
-            if (plant / rel).read_bytes() == src.read_bytes():
-                print(f"  LOST        {rel} ({section}): byte-equal to the seed's "
+            live = (plant / rel).read_bytes()
+            if rel == CODEX_HOOKS:
+                live = canonical_codex_hooks(live.decode(errors="replace")).encode()
+            if live == src.read_bytes():
+                print(f"  LOST        {rel} ({section}): {'matches' if rel == CODEX_HOOKS else 'byte-equal to'} the seed's "
                       f"{src.relative_to(seed).as_posix()}; the plant delta the record "
                       f"claims is gone. Re-apply it from the newest backup that holds "
                       f"it, then run this again")
@@ -1193,7 +1322,11 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             if gen is not None and gen.exists():
                 gen_text = gen.read_text(errors="replace")
                 body = b.read_text(errors="replace")
-                body = without_adaptation_block(body, blocks.get(role_of(gen), ""))
+                block = blocks.get(role_of(gen), "")
+                if codex_role(rel):
+                    body = codex_backup_text(body, block)
+                else:
+                    body = without_adaptation_block(body, block)
                 hit = signals(body, [gen_text] + _always_loaded_texts(gen_text, seed))
                 if hit:
                     counts["CUSTOMIZED"] += 1
@@ -1204,11 +1337,17 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
                 counts["PLANT-OWNED"] += 1
             elif rel in flagged:
                 counts[flagged[rel]] += 1
+            elif (rel.startswith((CODEX_AGENTS, ".codex/skills/", NATIVE_SKILLS))
+                  and projected_sub(rel) and projection_is_seed_origin(b, rel)):
+                # The migration may leave only a backup of a retired view.
+                counts["RETIRED"] += 1
             else:
                 counts["UNMAPPED"] += 1
                 unmapped.append(b.relative_to(plant).as_posix())
             continue
         bt, st = b.read_text(errors="replace"), src.read_text(errors="replace")
+        if rel == CODEX_HOOKS:
+            bt = canonical_codex_hooks(bt)
         if bt == st:
             counts["IDENTICAL"] += 1
             continue

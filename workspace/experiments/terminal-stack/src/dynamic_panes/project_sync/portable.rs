@@ -7,7 +7,7 @@
 //! confined, no-follow `watch_*` accessors, and the kernel subscription is made
 //! on that already-opened object, never on a path.
 
-use super::{Changes, Document, Target};
+use super::{Changes, Document, Outcomes, Target};
 use crate::plant::{Collection, FileVersion, Plant};
 #[cfg(windows)]
 use std::ffi::OsString;
@@ -73,7 +73,7 @@ enum Command {
 struct Shared {
     wake: Wake,
     command: Mutex<Option<Command>>,
-    outcome: Mutex<Option<(u64, Changes)>>,
+    outcome: Mutex<Outcomes>,
     alive: AtomicBool,
 }
 
@@ -88,7 +88,7 @@ impl Sync {
         let shared = Arc::new(Shared {
             wake: Wake::new()?,
             command: Mutex::new(None),
-            outcome: Mutex::new(None),
+            outcome: Mutex::default(),
             alive: AtomicBool::new(true),
         });
         let worker = shared.clone();
@@ -143,27 +143,10 @@ impl Drop for Sync {
 }
 
 fn publish(shared: &Shared, generation: u64, changes: Changes) {
-    let mut outcome = shared.outcome.lock().unwrap();
-    if let Some((id, existing)) = outcome.as_mut() {
-        if *id == generation {
-            existing.metadata |= changes.metadata;
-            existing.catalog |= changes.catalog;
-            existing.catalog_attached |= changes.catalog_attached;
-            existing.document |= changes.document;
-            existing.image |= changes.image;
-            existing.unavailable |= changes.unavailable;
-            if changes.armed || changes.git_unavailable {
-                existing.git_unavailable = changes.git_unavailable;
-            }
-            existing.armed |= changes.armed;
-        } else {
-            *outcome = Some((generation, changes));
-        }
-    } else {
-        *outcome = Some((generation, changes));
+    let wake = shared.outcome.lock().unwrap().push(generation, changes);
+    if wake {
+        crate::wake_ui();
     }
-    drop(outcome);
-    fltk::app::awake();
 }
 
 struct Installed {

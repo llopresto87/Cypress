@@ -49,12 +49,9 @@ fn paste_context_matches(
 
 pub(super) fn confirmation_breaks(
     registered: bool,
-    bracketed: bool,
     snapshot: &Result<Option<String>, crate::terminal_paste::PasteError>,
 ) -> usize {
-    // With bracketed paste on, the application receives the whole paste
-    // between the markers, so its line breaks are text and cannot submit.
-    if !registered || bracketed {
+    if !registered {
         return 0;
     }
     // A PTY application can switch bracketed mode independently of our
@@ -88,19 +85,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bracketed_paste_needs_no_confirmation_and_plain_multiline_does() {
+    fn registered_multiline_paste_requires_confirmation_regardless_of_mode() {
         let multi: Result<Option<String>, crate::terminal_paste::PasteError> =
             Ok(Some("one\ntwo".into()));
-        // Bracketed on: the line breaks are text, so nothing to confirm.
-        assert_eq!(confirmation_breaks(true, true, &multi), 0);
-        // Bracketed off: each plain line break may submit, so it is counted.
-        assert_eq!(confirmation_breaks(true, false, &multi), 1);
+        assert_eq!(confirmation_breaks(true, &multi), 1);
         // A pane we do not register never asks.
-        assert_eq!(confirmation_breaks(false, false, &multi), 0);
+        assert_eq!(confirmation_breaks(false, &multi), 0);
         // A single line never asks.
         let single: Result<Option<String>, crate::terminal_paste::PasteError> =
             Ok(Some("one".into()));
-        assert_eq!(confirmation_breaks(true, false, &single), 0);
+        assert_eq!(confirmation_breaks(true, &single), 0);
     }
 
     #[test]
@@ -135,7 +129,7 @@ mod tests {
 
         // Staging must request consent without consuming queued terminal
         // output or trusting the cached bracketed state.
-        assert_eq!(confirmation_breaks(true, false, &Ok(Some("one\ntwo".into()))), 1);
+        assert_eq!(confirmation_breaks(true, &Ok(Some("one\ntwo".into()))), 1);
         assert!(session.bracketed_paste());
         assert_eq!(session.terminal_revision, revision);
 

@@ -58,9 +58,26 @@ A project console starts in its project folder and runs the program stored for t
 
 Four panes with the sidebar collapsed.
 
+### Copy and paste
+
+Drag to select text or double-click a word. Right-click inside the terminal
+(Control-click also works on macOS) for **Copy** and **Paste**. Hold Shift to
+get the terminal menu when the running program handles mouse clicks. In text
+fields the menu also offers Cut, Delete and Select All where allowed.
+
+Use **Command+C** and **Command+V** on macOS, **Ctrl+Shift+C** and
+**Shift+Insert** on Linux and Windows. **Ctrl+C** still interrupts a command
+and **Ctrl+Shift+V** splits the pane. Pasting text with line breaks asks for
+confirmation even when the program has enabled bracketed paste.
+
 ### The project's documents next to the terminal
 
 The sidebar lists the project's collections: specifications, decisions, design notes, verification, runbooks and the rest of the graph. The inspector opens one document at a time as rendered Markdown, with a Source view, an outline, tables and find. The inspector only reads: it never writes to a project. When an agent prints `SPEC-0012`, an ADR identifier or the path of a project file, a plain click opens it. A click on a path works only for an existing regular file inside that project folder; paths outside it, through a symbolic link or into `.git` and `node_modules` never open. **Shift+click** opens the reference without sending the click to the program that printed it.
+
+In **Recorded evidence**, look for the execution proof attached to a behavioral
+test pass. **Cycle readiness** shows individual reviewer and security outcomes
+when recorded. The export omits the reviewed revision, so these rows alone
+cannot establish that the current change is accepted.
 
 ### Agent sessions that resume after the window closes
 

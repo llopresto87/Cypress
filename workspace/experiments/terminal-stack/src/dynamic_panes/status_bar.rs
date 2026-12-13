@@ -308,7 +308,7 @@ fn static_tip(text: &str) -> &'static std::ffi::CStr {
 
 // ---- The widget ----------------------------------------------------------
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Pointer {
     hover: Option<Hit>,
     pressed: Option<Hit>,
@@ -319,7 +319,7 @@ struct Pointer {
 
 pub(super) struct StatusBar {
     pub(super) widget: Widget,
-    state: Rc<RefCell<State>>,
+    state: Rc<RefCell<Rc<State>>>,
 }
 
 fn measure(text: &str, size: i32) -> i32 {
@@ -346,7 +346,9 @@ fn layout_for(w: i32, h: i32, state: &State) -> (Geometry, DockLayout) {
 
 impl StatusBar {
     pub(super) fn new(send: app::Sender<Action>) -> Self {
-        let state = Rc::new(RefCell::new(State::default()));
+        // Keep a snapshot across toolkit callbacks without cloning every dock
+        // chip and label on each pointer event or paint.
+        let state = Rc::new(RefCell::new(Rc::new(State::default())));
         let pointer = Rc::new(Cell::new(Pointer::default()));
         let mut widget = Widget::default();
         let (draw_state, draw_pointer) = (state.clone(), pointer.clone());
@@ -356,6 +358,10 @@ impl StatusBar {
         });
         let (handle_state, handle_pointer) = (state.clone(), pointer);
         widget.handle(move |widget, event| {
+            // X11 sends NoEvent to every widget once per window flush.
+            if !handles_event(event, handle_pointer.get()) {
+                return false;
+            }
             let snapshot = handle_state.borrow().clone();
             handle(widget, event, &snapshot, &handle_pointer, send)
         });
@@ -363,10 +369,20 @@ impl StatusBar {
     }
 
     pub(super) fn set(&mut self, next: State) {
-        if *self.state.borrow() != next {
-            *self.state.borrow_mut() = next;
+        if **self.state.borrow() != next {
+            *self.state.borrow_mut() = Rc::new(next);
             self.widget.redraw();
         }
+    }
+}
+
+fn handles_event(event: Event, pointer: Pointer) -> bool {
+    match event {
+        Event::Push | Event::Enter | Event::Move | Event::Drag | Event::Leave
+        | Event::Focus | Event::Unfocus => true,
+        Event::Released => pointer.pressed.is_some(),
+        Event::KeyDown => pointer.focus.is_some(),
+        _ => false,
     }
 }
 
@@ -378,11 +394,6 @@ fn handle(
     pointer: &Rc<Cell<Pointer>>,
     send: app::Sender<Action>,
 ) -> bool {
-    // An event 0 (under X11, one per window flush) is never the bar's, and
-    // laying the bar out measures its text.
-    if event == Event::NoEvent {
-        return false;
-    }
     let (x0, y0) = (widget.x(), widget.y());
     let (layout_geometry, dock) = layout_for(widget.w(), widget.h(), state);
     let (ex, ey) = (app::event_x() - x0, app::event_y() - y0);
@@ -391,8 +402,10 @@ fn handle(
         let rect = dock.chips[index];
         (x0 + rect.x, y0 + rect.y)
     };
-    let set_pointer = |next: Pointer| {
-        pointer.set(next);
+    let set_pointer = |widget: &mut Widget, next: Pointer| {
+        if pointer.replace(next) != next {
+            widget.redraw();
+        }
     };
     match event {
         Event::Push if over.is_some() => {
@@ -407,15 +420,13 @@ fn handle(
                 return true;
             }
             p.pressed = over;
-            set_pointer(p);
-            widget.redraw();
+            set_pointer(widget, p);
             true
         }
         Event::Released => {
             let mut p = pointer.get();
             let pressed = p.pressed.take();
-            set_pointer(p);
-            widget.redraw();
+            set_pointer(widget, p);
             match pressed.filter(|pressed| over == Some(*pressed)) {
                 Some(Hit::Chip(index)) => {
                     if let Some(chip) = state.dock.get(index) {
@@ -444,9 +455,8 @@ fn handle(
             let changed = p.hover != over || p.project_hover != product;
             p.hover = over;
             p.project_hover = product;
-            set_pointer(p);
+            set_pointer(widget, p);
             if changed {
-                widget.redraw();
                 match (over, product_rect.filter(|_| product)) {
                     (Some(Hit::Chip(index)), _) => {
                         if let (Some(chip), Some(rect)) = (state.dock.get(index), dock.chips.get(index)) {
@@ -495,23 +505,20 @@ fn handle(
             p.hover = None;
             p.pressed = None;
             p.project_hover = false;
-            set_pointer(p);
-            widget.redraw();
+            set_pointer(widget, p);
             true
         }
         // The bar takes the keyboard only when there is a chip to act on.
         Event::Focus if !state.dock.is_empty() => {
             let mut p = pointer.get();
             p.focus = Some(p.focus.unwrap_or(0).min(state.dock.len() - 1).min(dock.chips.len().saturating_sub(1)));
-            set_pointer(p);
-            widget.redraw();
+            set_pointer(widget, p);
             true
         }
         Event::Unfocus => {
             let mut p = pointer.get();
             p.focus = None;
-            set_pointer(p);
-            widget.redraw();
+            set_pointer(widget, p);
             true
         }
         Event::KeyDown => {
@@ -523,8 +530,7 @@ fn handle(
             let mut move_to = |next: usize| {
                 let mut p = pointer.get();
                 p.focus = Some(next);
-                set_pointer(p);
-                widget.redraw();
+                set_pointer(widget, p);
                 true
             };
             if key == Key::Enter || key == Key::KPEnter || key == Key::from_char(' ') {
@@ -747,6 +753,19 @@ fn paint(widget: &Widget, state: &State, pointer: Pointer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_events_skip_dock_layout_and_active_interactions_still_reach_it() {
+        let mut pointer = Pointer::default();
+        for event in [Event::NoEvent, Event::KeyUp, Event::KeyDown, Event::Released] {
+            assert!(!handles_event(event, pointer));
+        }
+        pointer.pressed = Some(Hit::Chip(0));
+        pointer.focus = Some(0);
+        for event in [Event::Released, Event::Leave, Event::KeyDown, Event::Unfocus] {
+            assert!(handles_event(event, pointer));
+        }
+    }
 
     #[test]
     fn console_text_matches_the_reference_form() {

@@ -75,19 +75,24 @@ _SKILLS = ("adopt-existing", "adr-writer", "brainstorm-internal", "brainstorm-so
            "toolcraft", "validate-knowledge")
 _COMMANDS = ("brainstorm", "canonize", "deliver", "from-scratch", "grill", "ingest-library",
              "initialize", "recover", "specify", "test-first", "verify")
+_SKILL_HOMES = (".claude/skills", ".codex/skills", ".agents/skills", ".opencode/skills", ".prime/agent/skills")
 SEED_PLACED = frozenset(
     [f"{d}/{a}.md" for d in (".claude/agents", ".codex/agents", ".prime/agent/agents")
      for a in _AGENTS]
     + [f".opencode/agents/{a.split('-', 1)[1] if a[:2].isdigit() else a}.md" for a in _AGENTS]
+    + [f".codex/agents/{a.split('-', 1)[1] if a[:2].isdigit() else a}.toml" for a in _AGENTS]
     + [f"{d}/_routes.golden.tsv" for d in (".claude/agents", ".codex/agents", ".opencode/agents", ".prime/agent/agents")]
     + [f".github/agents/{a.split('-', 1)[1] if a[:2].isdigit() else a}.agent.md" for a in _AGENTS]
-    + [f"{d}/{s}/SKILL.md" for d in (".claude/skills", ".codex/skills", ".opencode/skills", ".prime/agent/skills")
-       for s in _SKILLS]
+    + [f"{d}/{s}/SKILL.md" for d in _SKILL_HOMES for s in _SKILLS]
     + [f".github/instructions/{s}-skill.instructions.md" for s in _SKILLS]
     + [f"{d}/{c}.md" for d in (".claude/commands", ".opencode/commands", ".prime/agent/prompts") for c in _COMMANDS]
+    + [f".agents/skills/cypress-{c}/SKILL.md" for c in _COMMANDS]
     + [f".github/prompts/{c}.prompt.md" for c in _COMMANDS]
+    + [".codex/cypress-kernel.md", ".opencode/hooks/cypress-kernel.md"]
     + [".claude/agent-lint.py", ".claude/bound-hook.py", ".claude/frontmatter.py", ".claude/resume-hook.py",
-       ".claude/route-hook.py", ".claude/status-hook.py", ".claude/settings.json", ".claude/output-styles/orchestrator.md",
+       ".claude/route-hook.py", ".claude/status-hook.py", ".claude/compact-hook.py", ".claude/settings.json", ".claude/output-styles/orchestrator.md",
+       ".codex/hooks.json", ".codex/hook.py", ".codex/route-hook.py", ".codex/status-hook.py",
+       ".codex/bound-hook.py", ".codex/compact-hook.py",
        ".codex/codex-config-snippet.toml", ".github/copilot-instructions.md",
        ".github/hooks/route.json", ".github/hooks/status.json", ".github/hooks/route-hook.py", ".github/hooks/status-hook.py",
        ".prime/agent/APPEND_SYSTEM.md", ".prime/agent/settings.json",
@@ -100,8 +105,7 @@ SEED_PLACED = frozenset(
 # <host>/skills/<name>/<name>/ (SPEC-0001 SEED_SKILL_PLACES_ITS_COMPANION_FOLDER).
 # The prefix is the projection's own: install.sh mirrors
 # docs/graph/skills/<name>/ there, so nothing under it is the plant's code.
-SEED_PLACED_DIRS = tuple(f"{d}/{s}/{s}/" for d in (".claude/skills", ".codex/skills", ".opencode/skills",
-                                                    ".prime/agent/skills") for s in _SKILLS)
+SEED_PLACED_DIRS = tuple(f"{d}/{s}/{s}/" for d in _SKILL_HOMES for s in _SKILLS)
 NOISE_DIR = "__pycache__"                       # build and backup files: never code
 NOISE_NAME = re.compile(r"\.(pyc|bak)$|\.bak-\d")   # *.bak-<digit>*: the installer's stamp
 DELETED = "deleted"

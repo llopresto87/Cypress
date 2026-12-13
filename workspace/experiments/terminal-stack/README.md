@@ -176,7 +176,8 @@ otherwise FLTK's own.
 Shortcuts are chords of **Ctrl+Shift** and a key. The whole chord is needed: plain
 keys, Ctrl alone and Ctrl+Shift+Alt reach the terminal program. The chords work
 from a focused console and from the pane controls; panels have their own keys.
-The tooltips on macOS name Cmd+Shift for Bookmarks, Search and Settings.
+The toolbar uses the configured bindings. On macOS the defaults include
+Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings.
 
 | Chord | Action |
 | --- | --- |
@@ -319,6 +320,12 @@ independent, so queued output can still be displayed and the exact exit status
 can arrive later. The observer leaves the child waitable until it acquires the
 same lock used by close signals. It reaps the child and clears the stored PID
 under that lock, preventing a close signal from targeting a reused PID.
+
+Drag to select text, or double-click to select a word. Right-click in the
+grid for Copy and Paste, or use the Menu key. On macOS Control-click also
+opens the menu. Hold Shift while right-clicking to override a terminal
+program's mouse tracking. Single-line editors have their own Cut, Copy,
+Paste, Delete and Select All menu. Disabled actions respect field restrictions.
 
 Click a terminal pane and paste clipboard UTF-8 text into that shell (the
 shortcut per system is given below). In bracketed-paste mode, original line endings
@@ -870,7 +877,8 @@ CYPRESS project. To use the same lists in the read-only trial, set
   JSONL chunk, including lines with unfamiliar fields or malformed JSON.
   Choose **Records** in the inspector to browse up to 2,048 physical
   JSONL lines from the first 1 MiB. Previews show the recorded ID, command,
-  result, author, and timestamp. Unfamiliar or malformed lines retain source
+  result, author, timestamp and optional `behavioral-test:v1` execution proof.
+  Older records can omit proof. Unfamiliar or malformed lines retain source
   links. Enter opens exact version-checked raw JSONL at the selected line.
   The reader reports partial records and invalid text. **Refresh** rechecks
   the last discovery scan for changes inside unit directories. These are
@@ -896,7 +904,12 @@ CYPRESS project. To use the same lists in the read-only trial, set
   workspace checks the plan and batch record are unchanged when it finishes.
   Rows show each increment's phase and the hold condition `cycle.py` records
   (conditions 1 to 3), RED-file hash states, tip failures, unruled and
-  unattributed questions and tests recorded as not run. **A row without a hold
+  unattributed questions and tests recorded as not run. Bounded details
+  include design, challenge and resolution markers, recorded test names and
+  reviewer and security verdicts with spawn IDs and causes. Reduced exports
+  can provide counts only, including how many RED files differ. The export
+  omits the reviewed revision, so a recorded verdict cannot establish
+  acceptance of the current revision. **A row without a hold
   says "No hold recorded here · not a readiness result."** The first row names
   every status the export does not compute (landed, ready, in flight, waits,
   expected RED, design readiness, acceptance, usage: they need git or the

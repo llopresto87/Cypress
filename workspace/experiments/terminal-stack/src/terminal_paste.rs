@@ -2,6 +2,98 @@
 
 use std::fmt;
 
+/// Keep the toolkit as owner of the clipboard, including for native inputs.
+pub(crate) fn copy(text: &str) {
+    prepare_copy();
+    fltk::app::copy(text);
+}
+
+/// FLTK bundled with fltk-sys 1.5.23 sends keyboard_enter_serial in
+/// fl_wayland_clipboard_dnd.cxx::copy. A different client can have replaced
+/// the selection since focus arrived. In that case wlroots ignores the old
+/// serial even though FLTK has already switched to its private copy.
+///
+/// Use the seat's latest actual input serial for the offer, on the UI thread
+/// only. No clipboard helper, extra connection, polling or background owner.
+pub(crate) fn prepare_copy() {
+    #[cfg(target_os = "linux")]
+    wayland::prepare_copy();
+}
+
+#[cfg(target_os = "linux")]
+mod wayland {
+    use std::ffi::c_void;
+
+    // Prefix of Fl_Wayland_Screen_Driver::seat. The driver installs the
+    // record as wl_seat listener data in Fl_Wayland_Screen_Driver.cxx.
+    #[repr(C)]
+    struct Seat {
+        seat: *mut c_void,
+        pointer: *mut c_void,
+        keyboard: *mut c_void,
+        keyboard_enter_serial: u32,
+        keyboard_surface: *mut c_void,
+    }
+
+    extern "C" {
+        fn Fl_using_wayland() -> i32;
+        #[link_name = "_ZN2Fl13screen_driverEv"]
+        fn screen_driver() -> *mut c_void;
+        #[link_name = "_ZN24Fl_Wayland_Screen_Driver11get_wl_seatEv"]
+        fn wl_seat(driver: *mut c_void) -> *mut c_void;
+        #[link_name = "_ZN24Fl_Wayland_Screen_Driver10get_serialEv"]
+        fn serial(driver: *mut c_void) -> u32;
+        fn wl_proxy_get_user_data(proxy: *mut c_void) -> *mut Seat;
+    }
+
+    fn newer(current: u32, previous: u32) -> bool {
+        (current.wrapping_sub(previous) as i32) > 0
+    }
+
+    pub(super) fn prepare_copy() {
+        // SAFETY: only called from an explicit copy/cut on the FLTK thread.
+        // No event dispatch or retained pointers. Check backend, seat identity
+        // and keyboard focus before accessing the pinned driver field. In
+        // this version it is only read to publish a clipboard selection.
+        unsafe {
+            if Fl_using_wayland() == 0 {
+                return;
+            }
+            let driver = screen_driver();
+            let seat = wl_seat(driver);
+            if seat.is_null() {
+                return;
+            }
+            let data = wl_proxy_get_user_data(seat);
+            if data.is_null()
+                || (*data).seat != seat
+                || (*data).keyboard.is_null()
+                || (*data).keyboard_surface.is_null()
+            {
+                return;
+            }
+            let latest = serial(driver);
+            if newer(latest, (*data).keyboard_enter_serial) {
+                (*data).keyboard_enter_serial = latest;
+            }
+        }
+    }
+
+    #[test]
+    fn recheck_the_wayland_seat_and_copy_implementation_on_toolkit_update() {
+        assert!(include_str!("../Cargo.lock").contains("name = \"fltk-sys\"\nversion = \"1.5.23\""));
+    }
+
+    #[test]
+    fn only_a_later_input_supersedes_the_focus_serial() {
+        assert!(newer(95, 5));
+        assert!(!newer(5, 95));
+        assert!(!newer(5, 5));
+        assert!(newer(1, u32::MAX));
+        assert!(!newer(u32::MAX, 1));
+    }
+}
+
 pub const CHUNK_BYTES: usize = 4096;
 pub const MAX_PASTE_BYTES: usize = 64 * 1024;
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -42,7 +134,7 @@ fn clipboard_utf8(bytes: &[u8]) -> Result<&str, PasteError> {
 }
 
 #[cfg(target_os = "macos")]
-fn clipboard_text() -> Result<Option<String>, PasteError> {
+pub fn clipboard_text() -> Result<Option<String>, PasteError> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 
     objc2::rc::autoreleasepool(|_| {
@@ -61,55 +153,62 @@ fn clipboard_text() -> Result<Option<String>, PasteError> {
 
 /// Read the clipboard for one explicitly requested paste.
 ///
-/// macOS reads the pasteboard directly and ignores `receiver`. Linux (Wayland
-/// first, X11 fallback) and Windows go through FLTK, which delivers clipboard
-/// text as an `Event::Paste` to a shown widget: asynchronously on X11, so this
-/// pumps the toolkit for a short bounded time. `receiver` must be the focused
-/// terminal frame, and its event handler must call [`deliver_paste_event`].
-#[cfg(target_os = "macos")]
-pub fn clipboard_text_for<W: fltk::prelude::WidgetExt>(
-    _receiver: &W,
-) -> Result<Option<String>, PasteError> {
-    clipboard_text()
-}
-
+/// macOS reads the pasteboard directly. On the other backends give
+/// clipboard replies their own stable widget, separate from file drops.
+/// The caller checks the initiating pane's focus before and after the read.
 #[cfg(not(target_os = "macos"))]
-pub fn clipboard_text_for<W: fltk::prelude::WidgetExt>(
-    receiver: &W,
-) -> Result<Option<String>, PasteError> {
+pub fn clipboard_text() -> Result<Option<String>, PasteError> {
     use std::time::{Duration, Instant};
 
     const WAIT: Duration = Duration::from_millis(750);
     toolkit::DELIVERED.with(|slot| slot.borrow_mut().take());
-    fltk::app::paste_text(receiver);
+    toolkit::RECEIVER.with(fltk::app::paste_text);
     let deadline = Instant::now() + WAIT;
     loop {
         if let Some(result) = toolkit::DELIVERED.with(|slot| slot.borrow_mut().take()) {
             return result;
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             // The selection owner never answered: nothing was pasted.
             return Ok(None);
         }
-        let _ = fltk::app::wait_for(0.01);
+        // The reply itself wakes FLTK. An unresponsive clipboard owner
+        // needs just the deadline, not 75 polling wakeups.
+        let _ = fltk::app::wait_for(remaining.as_secs_f64());
     }
 }
 
 /// Record the text of the `Event::Paste` being handled (non-macOS).
 #[cfg(not(target_os = "macos"))]
-pub fn deliver_paste_event() {
+fn deliver_paste_event() {
     let length = fltk::app::event_length();
-    let text = fltk::app::event_text();
-    let result = paste_event_text(length, text);
+    let result = if length as usize > MAX_PASTE_BYTES {
+        Err(PasteError::TooLarge)
+    } else {
+        paste_event_text(length, fltk::app::event_text())
+    };
     toolkit::DELIVERED.with(|slot| *slot.borrow_mut() = Some(result));
 }
 
 #[cfg(not(target_os = "macos"))]
 mod toolkit {
     use super::PasteError;
+    use fltk::{enums::Event, prelude::*, widget::Widget};
     use std::cell::RefCell;
 
     thread_local! {
+        pub(super) static RECEIVER: Widget = {
+            let mut receiver = Widget::default();
+            receiver.handle(|_, event| {
+                if event != Event::Paste {
+                    return false;
+                }
+                super::deliver_paste_event();
+                true
+            });
+            receiver
+        };
         pub(super) static DELIVERED: RefCell<Option<Result<Option<String>, PasteError>>> =
             const { RefCell::new(None) };
     }

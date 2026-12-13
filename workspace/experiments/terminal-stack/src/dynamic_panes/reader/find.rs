@@ -100,7 +100,7 @@ impl View {
             theme::outlined::hover(button, event);
             watch_keys(event, &close_focus, &close_keys)
         });
-        input.handle(move |input, event| {
+        super::super::text_edit_menu::install(&mut input, move |input, event| {
             if watch_keys(event, &watch_focus, &send) {
                 return true;
             }

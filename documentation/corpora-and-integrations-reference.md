@@ -388,7 +388,7 @@ holds the keyed-page rules).
 # Part B — The Integrations
 
 CYPRESS ships one kernel, one roster, one skill set, and one protocol set, and
-projects them onto five host harnesses, two of them frozen (ADR-0009), through
+projects them onto five host harnesses through
 per-tool adapters under `integrations/`. Source: `integrations/*/README.md`, `README.md`, `INSTALL.md`,
 `tests/test-full-install.sh`.
 
@@ -399,39 +399,26 @@ The universal source of truth is:
   `description`, `tools`, `model`).
 - `skills/*/SKILL.md`: the skills.
 - `protocols/*.md`: the protocols (each node whose frontmatter declares
-  `command: true` is projected as a slash command; the user-sovereign
+  `command: true` projects as a command on first-class hosts. Codex CLI
+  uses a named skill for that entry point. The user-sovereign
   meta-loop protocols `graft`, `grow` and `harvest` carry no `command:` field
-  and are commands on no harness).
+  and have no command projection).
 - `templates/docs/`: the `docs/graph/` knowledge-graph leaves.
 
 `install.sh <tool> [<tool> …]` drops the seed into a target project for one
-tool, or `all` for the three maintained ones, copying by default (`--symlink` opts into live seed
+tool, or `all` for the first-class hosts, copying by default (`--symlink` opts into live seed
 links); machinery re-installs fast-forward: identical files untouched,
 changed ones backed up. The install also delivers `docs/graph/prose-lint.py`,
 the prose gate under the `humanizer` skill, as fast-forward machinery.
 
 ## B.0 Support tiers
 
-Source: [ADR-0009](../docs/decisions/adr-0009-host-support-tiers.md), the
-Support tiers table of `documentation/host-capability-matrix.md`,
-`integrations/prime-agent/README.md`, `tests/test-full-install.sh`.
-
-- Claude Code, opencode and Prime Agent are the three first-class hosts
-  ([ADR-0033](../docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md)
-  for opencode, which means OpenCode 2). Each ships a progressive-discovery
-  hook, extension or plugin over the one hook core, and the same
-  `agent-lint.py` passes against the Claude Code and Prime Agent rosters.
-  What opencode still lacks against Claude Code is the host matrix's
-  [defects to close](host-capability-matrix.md#defects-to-close).
-  What asserts that is `tests/test-full-install.sh`, a gate in the seed's own
-  suite; `install.sh` places the linter into a plant but no workflow that runs
-  it, so running it on every push is the plant's to wire (§B.8).
-- No host is `supported`. Codex and GitHub Copilot are `frozen`: still
-  installable by name, with a `DEPRECATED` notice, and no new features. Both
-  install the same kernel, roster, and skills; commands reach Copilot but not
-  Codex, which gets no command surface at all (the Slash commands row of
-  `documentation/host-capability-matrix.md`). Each has stated gaps,
-  documented per tool below.
+The [host capability matrix](host-capability-matrix.md#support-tiers-adr-0009)
+records the support commitments and differences in runtime enforcement.
+Each first-class host supplies routing and status context through host
+events and shared hook machinery. The seed checks placement and host
+projections in `tests/test-full-install.sh`. A plant can wire its own CI to
+run the checks in §B.8.
 
 ## B.1 Per-tool summary table
 
@@ -440,7 +427,7 @@ Support tiers table of `documentation/host-capability-matrix.md`,
 | Claude Code | `CLAUDE.md` (copy of `core/AGENTS.md`; `--symlink` opt-in) | `.claude/{agents,skills,commands}` | copy by default; commands generated | **Yes** | `.claude/route-hook.py` on `UserPromptSubmit`; `.claude/status-hook.py` on `SessionStart` |
 | Prime Agent | `AGENTS.md` (copy of `core/AGENTS.md`; shared with CLAUDE.md when co-installed) | `.prime/agent/{agents,skills,prompts,extensions,hooks}` | copy by default; prompts generated | **Yes** | `.prime/agent/extensions/route-extension.ts` on `before_agent_start` and `status-extension.ts` on the session events, both running the hook core in `.prime/agent/hooks/` |
 | opencode (OpenCode 2) | `AGENTS.md` | `.opencode/{agents,skills,commands,plugins,hooks}` | copy by default; agents rendered in the host's own fields (permissions, `model:` from the model map); `opencode.json` copied | **Yes** | `.opencode/plugins/cypress.ts` on the prompt and permission hooks, running the hook core in `.opencode/hooks/` (route, status, bounded execution) |
-| Codex | `AGENTS.md` at repo root | `.codex/{agents,skills}` | copy by default; global `~/.codex/config.toml` edits are user-consented | No | Kernel FIRST-MOVE mandate; skills registered in global config |
+| Codex CLI | `AGENTS.md` at repo root | `.codex/`, `.agents/skills/` | generated role TOMLs and native skill projections | **Yes** | project-local context hooks and Bash guard after host trust, with role limits carried in the brief |
 | GitHub Copilot | `.github/copilot-instructions.md` (copy) + `AGENTS.md` | `.github/{agents,prompts,instructions,hooks}` | **transform** (regenerate, not symlink) | No | `route-hook.py` + `status-hook.py` via VS Code Agent Hooks (Preview), installed only when `.claude/settings.json` is absent — VS Code reads both, and firing both would double-inject (`documentation/host-capability-matrix.md`) |
 
 ## B.2 Claude Code
@@ -622,43 +609,27 @@ three hook cores → `.opencode/hooks/`; `cypress-plugin.ts` →
 
 ## B.5 Codex (OpenAI Codex CLI)
 
-Source: `integrations/codex/README.md`, `config.toml.example`.
+Run `install.sh codex` for the local Codex CLI adapter. `AGENTS.md` is the
+kernel. Each graph charter composes through `agent_compose.py` into a
+standalone `.codex/agents/<role>.toml`. Codex discovers skills under
+`.agents/skills/<name>/SKILL.md`. Protocols stay in `docs/graph/protocols/`
+and those marked `command: true` project as native skills at
+`.agents/skills/cypress-<name>/SKILL.md`, invocable as `$cypress-<name>`.
+The caller resolves the runtime model in the model map's `## Codex`
+table and uses host inheritance when the row is empty.
 
-Codex reads `AGENTS.md` files (walking up to the project root, merging
-top-down), fallback filenames from `~/.codex/config.toml`, skills registered
-via `[[skills.config]]`, and subagent config via the `[agents]` section, both
-in global `~/.codex/config.toml`. Codex does not support `.claude/`-style
-subagent directories out of the box; project-local agents are surfaced by
-referencing them from `AGENTS.md`.
-
-**Mapping:** `core/AGENTS.md` → `AGENTS.md` at repo root (sub-agents inlined or
-referenced); `agents/*.md` → `.codex/agents/*.md`; protocols install once,
-as graph nodes → `docs/graph/protocols/*.md` (no `.codex/` copy);
-`skills/*/SKILL.md` → `.codex/skills/*/SKILL.md`
-(registered in `~/.codex/config.toml`); `templates/docs/` → `docs/graph/`.
-
-- **Install:** `install.sh codex`. Copies by default; prints a reminder of the
-  `~/.codex/config.toml` lines to add for skill registration (the installer
-  does not modify global user config without consent). `install.sh codex
-  --print-config` prints the snippet with paths substituted.
-- **Enforcement:** no dedicated hook. Kernel FIRST-MOVE mandate is the floor.
-  Approval modes: `untrusted`, `on-request`, `never`; the `verify` protocol
-  needs the agent to run gate commands, so pick `on-request` (interactive) or
-  `never` (non-interactive CI with a hardened sandbox).
-- **Known gaps:**
-  - **AGENTS.md size budget:** Codex truncates `AGENTS.md` at
-    `project_doc_max_bytes` (default 32 KiB). The seed's `AGENTS.md` is
-    intentionally short; its size is whatever [`core/AGENTS.md`](../core/AGENTS.md)
-    measures, and the byte budget it sits under is soft, checked only in the
-    seed's own gate ([kernel-budget row](../DOCUMENTATION.md#enf-kernel-budget)).
-    Depth lives in referenced files. Do not paste
-    agent/protocol bodies into `AGENTS.md`. Raise via
-    `project_doc_max_bytes = 65536` if needed.
-  - **Skills not auto-discovered:** each must be listed one `[[skills.config]]`
-    entry at a time in global config.
-  - **Registration lag:** installed agents and the global-config merge both
-    land after the current session began, so nothing is addressable until a new
-    session (`delegation.harness-registration` owns the rule and fallback).
+`.codex/hooks.json` wires `SessionStart` for status and
+`UserPromptSubmit` for routing through `.codex/hook.py` and the shared
+Python hook machinery. A compact start supplies recovery context,
+including recent Markdown references from supported Bash reads.
+In compose mode, `SessionStart` also delivers `.codex/cypress-kernel.md`.
+`PreToolUse` with `^Bash$` runs the shared Bash guard. The project and
+its hook definitions need Codex trust.
+Use `install.sh codex --check` to validate the installed adapter and
+`install.sh codex --recompose-agents` to refresh both projections.
+See the [Codex integration](../integrations/codex/README.md),
+[OpenAI subagent documentation](https://developers.openai.com/codex/subagents),
+and [OpenAI skill documentation](https://developers.openai.com/codex/skills).
 
 ## B.6 GitHub Copilot (VS Code & GitHub.com)
 

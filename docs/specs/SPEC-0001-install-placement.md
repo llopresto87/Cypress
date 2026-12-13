@@ -194,6 +194,8 @@ install without replacing a page the plant edited or owns.
   - the one resolution of the legal jurisdiction that the national-layer
     report, the stamp and the closing banner share
   - the execution of each wired context hook under `--check`
+  - Codex CLI's project-local role and skill projections, hook wiring,
+    compatibility snippet and the treatment of the frozen-era views
   - the `RETIRED` and `ORPHAN` flags: the harness entries and the retired
     seed graph nodes `--check` and `tools/graft-audit.py` name, and how
     `tools/graft-run.py`'s `graft.gate.routes` row reports them and the
@@ -244,12 +246,11 @@ A fresh plant also gets a blank harvest-candidate form under
 `docs/graph/plans/`. Canonize starts the plant's own record from it. No
 install creates that record. After the plant writes the record or edits the
 form, a re-install leaves both as they are and keeps no copy of either.
-`all` installs the maintained hosts: claude-code, opencode and prime-agent. A
-frozen host (codex, github-copilot) still installs when it is named, and says
-that it is deprecated. `all --check` still checks the Copilot views of a plant
-whose record carries github-copilot, because checking writes nothing, and it
-checks the opencode agent projections of a plant whose record carries opencode,
-because those carry a `model:` line written from the plant's model map.
+`all` installs `claude-code opencode prime-agent codex` in that order.
+GitHub Copilot installs when named and prints its deprecation notice.
+`all --check` includes the Copilot, opencode and Codex views on plants
+whose stamp records those hosts. Codex validates its agent and skill
+projections and the installed hook wiring. It keeps user config untouched.
 
 An owner who wants the seed's knowledge of a stack runs the installer with
 `--expertise propose` and reads the corpus pages the project's manifests
@@ -303,7 +304,7 @@ jurisdiction undecided.
 - **Then:** the write passes through one of four named operations —
   `place_file`, `place_generated`, `place_if_missing`, `place_state`
 - **And:** no adapter has a private placement path
-- **Except:** 12 writes into the target are authored rather than placed, and are
+- **Except:** 13 writes into the target are authored rather than placed, and are
   recorded here because a contract with unnamed exceptions is a contract that is
   simply false. `record_instruction_migration` (4) moves a symlink off the note
   path, moves a HARD LINK off it for the same reason — `cat >` and `>>` write
@@ -329,6 +330,10 @@ jurisdiction undecided.
   skipped those hooks when `settings.json` was present, but that guard ran in
   one direction only — adopting Copilot first and Claude Code second left both
   sets wired, and VS Code reads both, so every hook fired twice.
+  `retire_codex_skills` (1) moves a stamped legacy skill entry matching
+  its graph source to a backup beside it once the native view exists.
+  Codex discovers both skill roots. A divergent old entry stops installation
+  for owner reconciliation before any host writes.
   `project_opencode_agents` (1) moves an earlier-shape agent file
   (`<digits>-<name>.md`, which OpenCode 2 drops without a diagnostic) to a
   timestamped backup beside itself before the native file is placed
@@ -520,35 +525,33 @@ jurisdiction undecided.
 ### Contract: ALL_EXCLUDES_LEGACY_HOSTS
 - **Given:** an empty target
 - **When:** `install.sh all` runs
-- **Then:** `.claude/`, `.opencode/` and `.prime/agent/` exist, and `.codex/` and
-  `.github/` do not
-- **And:** the stamp's `tools` is exactly `claude-code opencode prime-agent`
+- **Then:** `.claude/`, `.opencode/`, `.prime/agent/`, `.codex/agents/` and
+  `.agents/skills/` exist. The Copilot overlay is absent.
+- **And:** the stamp's `tools` is exactly `claude-code opencode prime-agent codex`
 
 ### Contract: LEGACY_INSTALL_PRINTS_DEPRECATED
 - **Given:** an empty target
-- **When:** `install.sh codex` or `install.sh github-copilot` runs
+- **When:** `install.sh github-copilot` runs
 - **Then:** stderr carries exactly one `DEPRECATED` line, naming that tool and
   ADR-0009
-- **And:** `install.sh opencode` prints no such line
+- **And:** `install.sh opencode` and `install.sh codex` print no such line
 
 ### Contract: LEGACY_INSTALL_STILL_SUCCEEDS
 - **Given:** an empty target
-- **When:** a frozen host is named
-- **Then:** the install exits 0 and places that host's destinations as 7.26.0 did
-- **And:** `codex --print-config` keeps the notice off stdout, which carries
-  config a user pastes, and still prints it on stderr
+- **When:** `github-copilot` is named
+- **Then:** the install exits 0 and places the Copilot adapter
 
 ### Contract: ALL_NAMES_SKIPPED_FROZEN_HOSTS
-- **Given:** a plant whose stamp records `codex`
+- **Given:** a plant whose stamp records `github-copilot`
 - **When:** `install.sh all` runs
-- **Then:** stderr names `codex` as not refreshed, together with the command that
-  refreshes it, `install.sh all codex`
-- **And:** `.codex/` is byte-identical before and after, and the stamp still
-  lists `codex` (ADAPTERS_ACCUMULATE)
+- **Then:** stderr names `github-copilot` as not refreshed and gives
+  `install.sh all github-copilot` as the refresh command
+- **And:** the Copilot views are byte-identical and the stamp still lists
+  `github-copilot` (ADAPTERS_ACCUMULATE)
 
 ### Contract: CHECK_WITHOUT_COPILOT_SAYS_SO
-- **Given:** a target whose record carries neither github-copilot nor
-  opencode, the two hosts whose views `--check` can compare
+- **Given:** a target whose record carries none of `github-copilot`,
+  `opencode` and `codex`
 - **When:** `install.sh all --check` runs
 - **Then:** it exits 0 and prints that no generated views are in scope
 - **And:** silence is the failure, because a CI job reading only the exit code
@@ -778,8 +781,9 @@ its own record, and that slug stays as written in §12's history.
   it; `CLAUDE.md` is a real file holding `@AGENTS.md`, a blank line, then the
   seed kernel; nothing is filed in `docs/graph/plans/adopted-instructions.md`
   for the hub
-- **And:** every such run states the cost in the log: a host that reads only
-  AGENTS.md (opencode, Prime Agent, Codex, Copilot) never sees the seed kernel
+- **And:** compose-mode placement delivers the seed kernel for Codex and
+  OpenCode through their local startup hook files. The installed hooks use
+  the stamped mode to distinguish compose from replace.
 - **And:** the stamp records `"kernel_mode": "compose"`; a later install with
   no flag keeps the mode (DECISIONS_SURVIVE_SILENCE) and changes nothing
   (IDENTICAL_RERUN_IS_INERT)
@@ -1465,6 +1469,9 @@ its own record, and that slug stays as written in §12's history.
   STATUS_HOOK_RESETS_WITHOUT_REGISTER,
   STATUS_HOOK_ANCHOR_FAILURE_FAILS_TOWARD_INCLUSION). A silent register is
   therefore not a failed check
+- **And:** the Claude compact hook returns a bounded SessionStart response
+  naming the role sources. Missing recovery wiring fails the check. The
+  read observers and summary request are checked for wiring only.
 - **And:** a wired command that names no script under the plant is said on
   one line and not run
 - **And:** a blocking hook (`PreToolUse`) is a guard and not a context hook,
@@ -1870,6 +1877,14 @@ token:    model: opus   -> authoring, the agent's effort
           model: inherit -> no row: the projection carries no model line
 ```
 
+The Codex dispatch table sits under `## Codex` before
+`## Billing and cache lifetime` and
+uses the `Class | Effort | Codex` header. The installer places the template
+when the map is missing. Codex roles are rendered without model pins. The
+caller uses the table at spawn time, and an unfilled or absent Codex section
+leaves model selection to host inheritance. An unusable filled selector
+stops that spawn and is reported to the caller.
+
 The opencode projection of a graph agent follows from its frontmatter:
 
 | The agent's `model:` and `effort:` | The projected `model:` line |
@@ -1890,8 +1905,45 @@ read it.
 and compares it with `.opencode/agents/`, excluding `*.bak-*`. The opencode
 projections are in its scope when the run names opencode, directly or through
 `all`, and the stamp's `tools` carries opencode; the Copilot views keep their
-own scope rule (ALL_CHECK_INCLUDES_RECORDED_COPILOT). With neither in scope,
-the run says that no generated views are in scope and exits 0.
+own scope rule (ALL_CHECK_INCLUDES_RECORDED_COPILOT). Codex views are
+checked for a recorded Codex adapter when `all --check` runs. The empty
+scope verdict is CHECK_WITHOUT_COPILOT_SAYS_SO.
+
+### Codex CLI native projections
+
+`install.sh codex` writes a standalone `.codex/agents/<role>.toml` for each
+graph role. The TOML carries the callable `name`, a `description` and
+`developer_instructions` composed from the charter, `always_loads` and the
+role adaptation through `agent_compose.py`. Model and effort selection
+remain part of dispatch or host inheritance. Sandbox and approvals come
+from the parent session. The adapter projects graph skills as
+`.agents/skills/<name>/SKILL.md`. These native skill entry files are real
+files in both placement modes because Codex CLI 0.174.0 skips symlinked
+entries. The adapter also renders each protocol with
+`command: true` as `.agents/skills/cypress-<name>/SKILL.md` for
+`$cypress-<name>` invocation from the graph protocol.
+
+`--check` compares the installed agent and skill projections and checks the
+hook wiring. `--recompose-agents` refreshes both types of projection from
+the plant's graph and keeps graph sources intact. The optional
+`.codex/codex-config-snippet.toml` and `--print-config` output point at the
+native skill paths. Neither discovery nor placement requires a global config
+merge. No user config is written. On a recorded Codex plant, a legacy
+`.codex/skills/<name>/SKILL.md` that matches its graph skill is backed up as
+a retired duplicate. A conflicting duplicate is named before the installer
+writes. Existing Markdown charters are legacy views. The native roles come
+from the graph.
+
+The installer preserves unrelated project hook definitions while updating
+the CYPRESS bindings. `--check` validates the CYPRESS bindings.
+The installed `.codex/hooks.json` wires `SessionStart`,
+`UserPromptSubmit`, `PostToolUse` for `^Bash$` and `PreCompact` through
+`.codex/hook.py` with `.codex/{route-hook,status-hook,compact-hook}.py`
+as shared helpers. The `PreToolUse` Bash guard matches `^Bash$` and runs
+`.codex/bound-hook.py`, preserving exit 2 for a refusal. `--check` verifies
+wiring and feeds synthetic payloads to the context cores. It checks the
+Bash guard structurally. Codex host trust, wrapper execution in Codex and
+model behavior are outside that check.
 
 ### Selective placement (8.0.0)
 
@@ -2119,7 +2171,8 @@ The check envelope (CHECK_EXECUTES_EACH_WIRED_HOOK) is the host's envelope
 for the hook's event (SPEC-0003 §6) with no `session_id`. For
 `UserPromptSubmit` its prompt is the fixed text
 `cypress install check: route this task`, which is not trivial and carries no
-non-human marker; for `SessionStart` its `source` is `startup`. The Prime
+non-human marker. For `SessionStart` the source is `startup` for status and
+`compact` for the Claude recovery command. The Prime
 Agent scripts get the same values through the argv envelope (`--prompt=`,
 `--source=`). The check's lines, with `<event>` and `<script>` the hook's event
 and its target-relative path:
@@ -2138,7 +2191,11 @@ or not:
 
 | Entry | Graph home |
 |---|---|
-| `<adapter>/agents/<name>.md`, `<adapter>` one of `.claude`, `.codex`, `.opencode`, `.prime/agent` | `docs/graph/agents/<name>.md` |
+| `<adapter>/agents/<name>.md`, `<adapter>` one of `.claude`, `.opencode`, `.prime/agent` | `docs/graph/agents/<name>.md` |
+| `.codex/agents/<role>.toml` | `docs/graph/agents/` charter for the callable role |
+| Legacy `.codex/agents/<name>.md` | `docs/graph/agents/<name>.md` |
+| Legacy `.codex/skills/<name>/SKILL.md` and `.agents/skills/<name>/SKILL.md` | `docs/graph/skills/<name>.md` |
+| `.agents/skills/cypress-<name>/SKILL.md` | `docs/graph/protocols/<name>.md` with `command: true` |
 | `<adapter>/skills/<name>/SKILL.md`, the same adapters | `docs/graph/skills/<name>.md` |
 | `.github/agents/<name>.agent.md` | the `docs/graph/agents/` node whose name, without a leading `<digits>-`, is `<name>` |
 
@@ -2538,12 +2595,12 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | DESTINATION_PATH_OCCUPIED | D1 inside case_block_declared: destination occupied by a non-directory | tests/test-install-adoption.sh | integration | green |
 | TARGET_NOT_WRITABLE | D1 inside case_block_readonly: target directory not writable | tests/test-install-adoption.sh | integration | green |
 | PARTIAL_CORPUS | (no behavioural test — see §11) | — | — | pending |
-| ALL_EXCLUDES_LEGACY_HOSTS | E1 caseALL_EXCLUDES_LEGACY_HOSTS: `all` places three hosts, and the stamp lists exactly those | tests/test-full-install.sh | integration | green |
-| LEGACY_INSTALL_PRINTS_DEPRECATED | E2 case_codex, case_github_copilot: one DEPRECATED line naming the tool and ADR-0009; that a maintained host prints none is held by E1 caseALL_EXCLUDES_LEGACY_HOSTS | tests/test-full-install.sh | integration | green |
-| LEGACY_INSTALL_STILL_SUCCEEDS | E3 case_codex, case_github_copilot: exit 0, two destinations each, `--print-config` stdout clean | tests/test-full-install.sh | integration | green |
-| ALL_NAMES_SKIPPED_FROZEN_HOSTS | S8 inside case_stamp_keys (the same `install.sh all` as S11's first arm, over a `claude-code codex` plant): the skip and its refresh command named, `.codex/` byte-identical, stamp keeps codex | tests/test-plant-state.sh | integration | green |
+| ALL_EXCLUDES_LEGACY_HOSTS | E1 caseALL_EXCLUDES_LEGACY_HOSTS: `all` places the four first-class hosts, and the stamp lists exactly those | tests/test-full-install.sh | integration | green |
+| LEGACY_INSTALL_PRINTS_DEPRECATED | E2 case_github_copilot: one DEPRECATED line naming Copilot and ADR-0009. case_codex checks Codex has no deprecation notice | tests/test-full-install.sh | integration | green |
+| LEGACY_INSTALL_STILL_SUCCEEDS | E3 case_github_copilot: exit 0 and the Copilot destinations exist | tests/test-full-install.sh | integration | green |
+| ALL_NAMES_SKIPPED_FROZEN_HOSTS | S8 inside case_stamp_keys: the skip and its refresh command named, Copilot views byte-identical, stamp keeps github-copilot | tests/test-plant-state.sh | integration | green |
 | FROZEN_PROJECTION_LEFT_STALE | S8 inside case_stamp_keys (the same sub-case holds the warning and the untouched tree) | tests/test-plant-state.sh | integration | green |
-| CHECK_WITHOUT_COPILOT_SAYS_SO | D3 caseCHECK_WITHOUT_COPILOT_SAYS_SO: `all --check` exits 0 and says no generated views are in scope, on a target with no record and on a plant whose record carries neither github-copilot nor opencode (`install.sh claude-code codex`) | tests/test-install-adoption.sh | integration | green |
+| CHECK_WITHOUT_COPILOT_SAYS_SO | D3 caseCHECK_WITHOUT_COPILOT_SAYS_SO: `all --check` reports empty scope on an unrecorded target. The recorded Codex arm checks a healthy projection and then detects drift | tests/test-install-adoption.sh | integration | green |
 | ALL_CHECK_INCLUDES_RECORDED_COPILOT | D4 caseALL_CHECK_INCLUDES_RECORDED_COPILOT: a Copilot-recording plant is checked by `all --check`, in sync exits 0 with "up to date", drifted exits non-zero with STALE, no not-refreshed warning. The DEPRECATED notice of this run is held by E2 (LEGACY_INSTALL_PRINTS_DEPRECATED) | tests/test-install-adoption.sh | integration | green |
 | HOST_TIERS_AGREE | E4 caseHOST_TIERS_AGREE, two rows: the tier arrays and `all` disagree; codex leaves every tier while still dispatched. `check_host_tiers` fails naming `install.sh` | tests/test-seed-lint.sh | unit | green |
 | SESSION_RECORD_FORM_IS_PLACED | S9 inside case_plan_records: a fresh `install.sh claude-code` holds `docs/graph/plans/sessions/_session-record.template.md` byte-identical to the seed's form; after a plant record and an edit to the placed form, `install.sh all` leaves both byte-identical, with no backup beside either | tests/test-plant-state.sh | integration | green |
@@ -2641,7 +2698,7 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | EXPERTISE_MANIFEST_UNREADABLE | test_unreadable_manifest_is_named_and_skipped | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
 | RECORDED_EXPERTISE_PAGE_WITHDRAWN | M18 case_expertise_silence: with the seed's page removed, a plain install exits 0 with a `WARNING` naming the id and leaves the page and its entry; after the plant deletes the page the next run does not place it and keeps the entry; `--check` names the id and exits non-zero | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | JURISDICTION_RESOLVED_ONCE | S13 case_jurisdiction_resolved_once: over a plant stamped `legal_corpus: yes`, `legal_jurisdiction: it`, a re-install with no flag prints no "jurisdiction undecided" line and no "no --legal-jurisdiction given", the national-layer report names `'it'` and the stamp keeps it; a re-install with `--legal-jurisdiction fr` names `'fr'`, not `'it'`, and the stamp records `fr`; a plant with no recorded code and no flag still prints the undecided banner | tests/test-plant-state.sh | integration; red on arrival (the no-flag re-install printed the undecided banner) | green |
-| CHECK_EXECUTES_EACH_WIRED_HOOK | M12 case_hook_check: over a copy of the every-host install, `claude-code --check` exits 0, keeps CHECK_WITHOUT_COPILOT_SAYS_SO's line, prints a ran line for the two Claude Code and the two Prime Agent hooks, and leaves the tree byte-identical; with `.claude/route-hook.py` removed it exits non-zero naming `UserPromptSubmit .claude/route-hook.py`; over a copy of the Copilot-only install with `.github/hooks/status-hook.py` removed, `github-copilot --check` exits non-zero naming `SessionStart .github/hooks/status-hook.py` | tests/test-install-placement.sh | integration; red on arrival (no ran line: `--check` ran no hook) | green |
+| CHECK_EXECUTES_EACH_WIRED_HOOK | M12 case_hook_check: over a copy of the every-host install, `claude-code --check` exits 0, keeps CHECK_WITHOUT_COPILOT_SAYS_SO's line, prints a ran line for the Claude Code and Prime Agent context hooks, and leaves the tree byte-identical; with `.claude/route-hook.py` removed it exits non-zero naming `UserPromptSubmit .claude/route-hook.py`; over a copy of the Copilot-only install with `.github/hooks/status-hook.py` removed, `github-copilot --check` exits non-zero naming `SessionStart .github/hooks/status-hook.py` | tests/test-install-placement.sh | integration; red on arrival (no ran line: `--check` ran no hook) | green |
 | BLOCKING_HOOK_WIRING_FAILS_OPEN_ON_A_MISSING_SCRIPT | M27 case_guard_wiring: the wired Bash and SendMessage commands of an installed plant, run with the script present on a blocked input (exit 2, the refusal) and with it absent, a dangling link or a directory (exit 0, the one stderr line naming the path) | tests/test-install-placement.sh | integration; red on arrival (python3 exited 2 on the missing script) | green |
 | CHECK_REPORTS_A_MISSING_BLOCKING_HOOK_SCRIPT | M27 case_guard_wiring: `claude-code --check` with each blocking script removed in turn exits non-zero naming event, matcher, path and remedy, runs neither, and exits 0 with both present | tests/test-install-placement.sh | integration; red on arrival (exit 0, the path unnamed) | green |
 | CHECK_SAYS_AN_UNGUARDED_WIRING_BLOCKS_THE_TOOL | X661 case_guard_wiring: the Bash entry rewritten to the earlier seed's unguarded command exits 2 with its script missing, and `--check` exits non-zero saying every Bash call is blocked, never that the guard is off; the guarded SendMessage line is unchanged; seen red first ("the guard is off") | tests/test-install-placement.sh | integration | green |
@@ -2667,6 +2724,11 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | PLACED_CORPUS_PAGE_IS_REACHABLE | M16 case_expertise_place: with a stack-keyed and a generic skill, two library pages and a tool page placed into a plant before growth, the plant's `graph-lint.py` exits 0, `--plan` on each skill's `load_when` phrase loads it, and `docs/graph/index.md` equals the template | tests/test-install-placement.sh | integration; red on arrival (`skill.generic-routable` and `skill.lumen-upgrade` unreachable) | green |
 | PLACED_CORPUS_PAGE_IS_REACHABLE | CorpusPlacedEntryTests: an unlisted skill with `origin: corpus@8.1.2` lints clean with and without a root; guard: the same node with `origin: seed`, `corpus` or `plant-corpus@1` is still reported unreachable | tests/test_graph_lint.py | unit; red on arrival (the rootless and the rooted arm) | green |
 | PACKAGELESS_PAGE_PROPOSED_BY_ITS_TRIGGER | test_seed_pages_are_proposed_by_their_triggers, the Graph SDK rows: two `com.microsoft.graph` artifacts, the `Microsoft.Graph` NuGet package and `@microsoft/microsoft-graph-client` each propose `platform/microsoft-graph`, and a `com.microsoft.azure` artifact does not; a read-only probe of four donor plants proposed no new page | tests/test_corpus_match.py | unit; red on arrival (no Graph SDK trigger) | green |
+
+The Codex install fixture, `case_codex` in
+`tests/test-full-install.sh`, checks that the project files exist, the
+protocol command skill roster matches, and the optional TOML snippet and
+`--print-config` stdout round-trip a path with shell metacharacters.
 
 Coverage note, so the table is not read as more than it is.
 
@@ -3501,3 +3563,8 @@ only version surface it has, and it moves with each entry here.
   binding field, a competing owner of the target id and a body that renders to
   no instruction (round 10.0.1); each is a named finding, and the install
   stops with the plant unchanged, as for the earlier states.
+
+- 2026-12-13 — ADR-0040 restores Codex CLI to first-class support. Updated
+  the tier, projection, check and hook contracts for native Codex files,
+  including the compatibility snippet and the separate Bash guard. Live
+  activation remains outside the placement check.

@@ -76,9 +76,11 @@ other is a symlink to it.
   `always_loads:` is composed into `.claude/agents/` with those nodes, and
   with the plant's [role adaptation](DOCUMENTATION.md#term-role-adaptation)
   of that role where one exists; after editing one of them, `install.sh claude-code --recompose-agents` rewrites
-  `.claude/agents/` and `.claude/skills/` from the nodes on disk and no node. The hooks include `.claude/resume-hook.py`, and
-  delegated work is logged to `docs/graph/plans/spawns.jsonl`
-  ([Claude Code integration](integrations/claude-code/README.md#hooks)).
+  `.claude/agents/` and `.claude/skills/` from the nodes on disk and no node. The
+  [hooks](integrations/claude-code/README.md#hooks) include `.claude/resume-hook.py`
+  and `.claude/compact-hook.py` for [recovery after compaction](integrations/claude-code/README.md#recovery-after-compaction).
+  Delegated work is logged beside the selected plan, by default in
+  `docs/graph/plans/spawns.jsonl`.
 - `opencode`: for OpenCode 2, run as `opencode2` (OpenCode 1 is not
   supported). Drops `AGENTS.md` + `.opencode/` + `opencode.json`: each agent
   rendered in the host's own fields, its permissions from its tools and
@@ -89,17 +91,19 @@ other is a symlink to it.
   launch the seed's roster and each lint-clean agent your plant authored; the
   installer prints the added ones. A re-install over an earlier opencode plant
   moves the old agent files and config to backups.
-- `codex`: deprecated, a frozen host
-  ([ADR-0009](docs/decisions/adr-0009-host-support-tiers.md)); drops
-  `AGENTS.md` + `.codex/`; prints `~/.codex/config.toml` hints.
+- `codex`: installs `AGENTS.md`, composed roles in
+  `.codex/agents/<role>.toml`, native skills in `.agents/skills/<name>/SKILL.md`
+  and hooks for routing, status, compaction recovery and bounded Bash
+  execution in `.codex/`. See
+  [Codex post-install](#codex-post-install).
 - `github-copilot`: deprecated, a frozen host
   ([ADR-0009](docs/decisions/adr-0009-host-support-tiers.md)); generates
   `.github/` from sources (transformed, not symlinked).
 - `prime-agent`: drops `AGENTS.md` + `.prime/agent/` (skills, prompts,
   agents, the hook core in `hooks/` and the two extensions that run it,
   `settings.json`).
-- `all`: runs claude-code, opencode and prime-agent. Name `codex` or
-  `github-copilot` as well to install a frozen host.
+- `all`: runs `claude-code opencode prime-agent codex` in that order. Name
+  `github-copilot` as well to install the frozen adapter.
 
 ### Examples
 
@@ -107,7 +111,7 @@ other is a symlink to it.
 # Claude Code, current directory
 ./install.sh claude-code
 
-# The three maintained tools, explicit target
+# The first-class tools, explicit target
 ./install.sh all --project-dir ~/code/my-project
 
 # Replace without the per-file warning (the backup is still made)
@@ -137,7 +141,9 @@ For each tool:
    router), the `index.md` map, the nodes directory,
    and every missing leaf collection from `templates/docs/`, among them the
    model map `docs/graph/models.md`, which you fill once with the model each
-   host runs for each class and effort. Existing files are preserved ([plant files kept](DOCUMENTATION.md#enf-plant-files-kept)). `INSTALL_PROMPT.md` then orchestrates source-grounded
+   host runs for each class and effort. Codex uses the map at dispatch
+   when a selector is available and otherwise uses its inherited configuration.
+   Existing files are preserved ([plant files kept](DOCUMENTATION.md#enf-plant-files-kept)). `INSTALL_PROMPT.md` then orchestrates source-grounded
    growth. `/initialize` is the entry fork behind it: grow when there is
    source to scout, from-scratch when the repository is empty.
 5. Installs the canonical prompt as `EXPERT_SEED_INSTALL_PROMPT.md` at the
@@ -164,6 +170,7 @@ detect drift without writing:
 # CI drift gate: exits non-zero if the generated views are stale
 ./install.sh github-copilot --check
 ./install.sh opencode --check
+./install.sh codex --check
 ```
 
 ## The plant facts are yours to state
@@ -193,9 +200,13 @@ skill page is `skill-corpus/<name>`, placed as the routable node
 `docs/graph/skills/<name>.md` ([corpus placement](documentation/corpus-placement.md)) ([corpora reference, A.4.1a](documentation/corpora-and-integrations-reference.md#a41a-agnosticism-the-machinery-is-the-shipped-corpus-is-not)).
 
 The model map, `docs/graph/models.md`, is the third owner decision: which
-model each host runs for each class and effort. An unfilled row is not an
-error: the agent runs on its caller's model, and graft reports the unfilled
-map as a disclosed line
+model each host runs for each class and effort. For Codex, fill the
+`Class | Effort | Codex` table under `## Codex`, before
+`## Billing and cache lifetime`. Use a model ID offered by your Codex
+session. The caller passes the mapped model and effort at spawn time.
+An unusable filled selector stops the spawn. An unfilled Codex row leaves model
+selection to Codex's configured defaults and inheritance. Graft reports
+an unfilled map
 ([ADR-0022](docs/decisions/adr-0022-the-plant-model-map.md)).
 
 ## An instruction hub your team already keeps
@@ -207,10 +218,13 @@ backed up and filed for migration. When your team keeps its own rules in
 `--kernel-mode compose`. The installer then never writes `AGENTS.md`;
 `CLAUDE.md` imports it on its first line and carries the seed kernel after
 it, so a Claude Code session reads your rules first and the seed's after
-them. The cost: a tool that reads only `AGENTS.md` (opencode, Prime Agent,
-Codex, Copilot) never sees the seed kernel. The choice is recorded in
-`.cypress/seed.json` (`kernel_mode`) and kept by every later install;
-`--kernel-mode replace` returns to one shared kernel body. The installer
+them. The Codex `SessionStart` hook reads `.codex/cypress-kernel.md`. The
+OpenCode 2 plugin reads `.opencode/hooks/cypress-kernel.md` during startup
+delivery to a parent session. Both use the recorded compose mode. Codex
+hook trust still applies. Prime Agent and Copilot read the team's
+`AGENTS.md` in this mode and receive no separate seed kernel.
+The installer records the choice in `.cypress/seed.json` (`kernel_mode`)
+and honors it on later runs. `--kernel-mode replace` returns to one shared kernel body. The installer
 refuses compose before writing when `AGENTS.md` is missing, is a symbolic
 link, or holds a body the seed wrote rather than your team's rules.
 
@@ -285,7 +299,7 @@ After installing:
 head -3 CLAUDE.md      # for Claude Code
 head -3 AGENTS.md      # for opencode / codex / copilot
 
-# Confirm agents loaded
+# List projected agents
 ls .claude/agents/     # or .opencode/agents/  or .codex/agents/
 
 # For Claude Code, list the slash commands inside the tool
@@ -319,16 +333,24 @@ and kept.
 
 ## Codex post-install
 
-The installer prints a path to a generated config snippet:
+Open a fresh Codex CLI session rooted at the plant. Trust the project
+and use `/hooks` to review and trust the Cypress hook definitions. Codex
+discovers project agents and skills from their native directories.
+Codex skill entry files are materialized even under `--symlink` because
+CLI 0.174.0 skips linked `SKILL.md` files. Invoke a
+protocol marked `command: true` as a native skill, for example
+`$cypress-initialize`. The optional `.codex/codex-config-snippet.toml` lists the base skill paths
+for manual overrides. Add `--print-config` to the Codex install command to
+emit the snippet on stdout. CYPRESS leaves user configuration untouched. See the
+[Codex integration](integrations/codex/README.md) and
+[OpenAI hook documentation](https://developers.openai.com/codex/hooks).
 
-```
-[seed] ACTION NEEDED: merge this snippet into ~/.codex/config.toml:
-[seed]   /your/project/.codex/codex-config-snippet.toml
-```
-
-Merge that file into your global `~/.codex/config.toml` to register
-all sixteen skills. The installer does not modify your global config
-without consent.
+Run `install.sh codex --check` to check the installed projections and hook
+wiring without changing the plant. After editing a graph charter, a node it
+always loads, a role adaptation or a graph skill, run
+`install.sh codex --recompose-agents` to refresh both the agents and skills,
+then start a fresh session. The check uses synthetic events. Project
+discovery, hook trust and subagent execution are verified separately in the host.
 
 ## Upgrading
 
@@ -339,7 +361,7 @@ Neither proves the plant can use the new workflow.
 
 Rehearse with `python3 tools/graft-run.py "$PLANT" . --stage "$STAGE"`
 from the seed. Keep the pre-install ledger base. After the owner ratifies
-the proposal, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates)
+the proposal, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates-authoring-class-authors-session-gates)
 for placement with `--keep-diverged`, engine adoption and the remaining gates.
 On the applied plant, as on a new plant at the end of growth, check
 
@@ -350,10 +372,21 @@ python3 tools/graft-ready.py "$PLANT" .
 A failure leaves the handoff open. Once the gates pass, start a new session
 rooted at the plant. A running session may still have the old instructions.
 
+For a plant with the former Codex adapter, review the old Markdown agent
+views alongside their native TOML replacements. Carry local instructions
+into the graph before retiring a customized view. During placement, the
+installer moves a duplicate legacy skill to a timestamped backup only when the
+stamp records Codex and that file matches the old graph skill. If a duplicate
+differs or Codex ownership is unrecorded, reconcile it, move the old entry
+aside, then rerun the install. Existing unrelated project hooks are
+preserved when the CYPRESS definitions are merged. If you copied the former
+config snippet, review its old skill paths in your Codex config and remove
+or update them yourself.
+
 ## Uninstalling
 
 The installer doesn't ship an uninstall command because the
-operation is one shell line per tool:
+paths are known. Check each path for project-owned files before removing it.
 
 ```sh
 # Claude Code
@@ -362,14 +395,16 @@ rm -rf CLAUDE.md AGENTS.md .claude/
 # opencode
 rm -rf AGENTS.md CLAUDE.md .opencode/ opencode.json
 
-# Codex
-rm -rf AGENTS.md CLAUDE.md .codex/
-# Then remove the [[skills.config]] entries from ~/.codex/config.toml.
-
 # GitHub Copilot
 rm -rf AGENTS.md CLAUDE.md .github/copilot-instructions.md .github/agents \
         .github/prompts .github/instructions .github/hooks
 ```
+
+For Codex, remove the CYPRESS role TOMLs, skill projections and hook files
+listed in the
+[Codex integration](integrations/codex/README.md). Preserve any other agents,
+skills and hooks in those shared directories. If you copied the optional
+configuration snippet, remove its entries from the config you edited.
 
 `CLAUDE.md` and `AGENTS.md` are the kernel pair every tool shares, so keep
 them while another tool stays installed. The lines above leave `.cypress/`
@@ -382,8 +417,8 @@ and everything under
 Installing multiple tools is supported and common. They share the
 same kernel (`AGENTS.md` / `CLAUDE.md`) and unified graph.
 
-**Claude Code + Prime Agent, interchangeably.** Two of the three first-class
-harnesses (opencode is the third), and one plant can run either. Install both:
+**Claude Code + Prime Agent, interchangeably.** One plant can run either
+harness. Install both.
 
 ```sh
 ./install.sh claude-code prime-agent
@@ -402,13 +437,13 @@ Recommended order if installing all five:
 ```sh
 ./install.sh claude-code      # CLAUDE.md, with AGENTS.md as a symlink to it
 ./install.sh opencode         # kernel pair already current, left untouched
-./install.sh codex            # frozen host; kernel pair left untouched
-./install.sh github-copilot   # frozen host; adds .github/copilot-instructions.md
 ./install.sh prime-agent      # kernel pair left untouched; adds .prime/agent/
+./install.sh codex            # native agents, skills and hooks
+./install.sh github-copilot   # frozen host; adds .github/copilot-instructions.md
 ```
 
-`./install.sh all` covers the three maintained tools; `./install.sh all codex
-github-copilot` adds the two frozen ones.
+`./install.sh all` covers the first-class tools.
+`./install.sh all github-copilot` also installs the frozen adapter.
 
 ## Troubleshooting
 
@@ -430,8 +465,9 @@ the legacy `.chatmode.md`). In VS Code, run the
 `Chat: Configure Custom Agents` command to confirm discovery.
 
 **Codex truncates AGENTS.md**
-Raise `project_doc_max_bytes` in `~/.codex/config.toml`. The
-provided snippet sets it to 64 KiB.
+Check the combined instruction chain against `project_doc_max_bytes` in
+your Codex configuration. Codex's default is 32 KiB. See
+[OpenAI's AGENTS.md guide](https://developers.openai.com/codex/guides/agents-md).
 
 **Agents not triggering in opencode**
 Run the host as `opencode2`: the adapter targets OpenCode 2 only. OpenCode 2

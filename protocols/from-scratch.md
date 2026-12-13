@@ -77,7 +77,7 @@ A first day that judges phases by files silently cuts these corners:
   machinery** (agents, protocols and skills) from its own directory:
   Claude Code → `.claude/` + `CLAUDE.md`; Prime Agent →
   `.prime/agent/` + `AGENTS.md`; opencode → `.opencode/` + `AGENTS.md`; Codex →
-  `.codex/` + config entries; Copilot → `.github/` + `copilot-instructions.md`.
+  `.codex/` + `.agents/skills/` + `AGENTS.md`; Copilot → `.github/` + `copilot-instructions.md`.
 - **The stack is chosen from verified research**: version, maintenance
   signal and license confirmed and wikified before anything is committed
   to, because research routinely invalidates a remembered option.
@@ -170,7 +170,7 @@ The skeleton:
 
 When Phase 2 is creating rather than verifying, the `install.sh` in this seed
 system drops the right per-tool overlay into `.claude/`, `.prime/agent/`,
-`.opencode/`, `.codex/`, or `.github/`, and the knowledge-graph scaffold
+`.opencode/`, `.codex/` with `.agents/skills/`, or `.github/`, and the knowledge-graph scaffold
 (schema, lint, router) into `docs/graph/`. That overlay includes the
 specialist roster, which this protocol then dispatches **by name** in later
 phases, from the same session that just wrote it. Settle spawnability before

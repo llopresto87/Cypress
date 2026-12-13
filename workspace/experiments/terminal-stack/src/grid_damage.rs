@@ -141,7 +141,7 @@ fn cursor_code(shape: CursorShape) -> u64 {
 #[cfg(test)]
 fn row_signatures<T: EventListener>(term: &Term<T>) -> Vec<u64> {
     let lines = term.screen_lines();
-    row_signatures_of(term, 0..lines).into_iter().map(|(signature, _)| signature).collect()
+    (0..lines).map(row_signature(term)).map(|(signature, _)| signature).collect()
 }
 
 /// Whether a cell shows nothing but the default background.
@@ -156,57 +156,55 @@ fn blank(cell: &alacritty_terminal::term::cell::Cell) -> bool {
 /// number of columns from the left that hold anything but the default
 /// background (a cursor and a selection count): the pixels to the right of
 /// them are the pane's background.
-fn row_signatures_of<T: EventListener>(term: &Term<T>, rows: impl Iterator<Item = usize>) -> Vec<(u64, u16)> {
+fn row_signature<T: EventListener>(term: &Term<T>) -> impl Fn(usize) -> (u64, u16) + '_ {
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let selection = content.selection;
     let cursor = content.cursor;
     let columns = term.columns();
     let grid = term.grid();
-    rows
-        .map(|row| {
-            let line = Line(row as i32 - offset);
-            let cells = &grid[line];
-            let mut hash = Hash::new();
-            let mut used = 0;
-            for column in 0..columns {
-                let cell = &cells[Column(column)];
-                if !blank(cell) {
-                    used = column + 1;
-                }
-                hash.add(u64::from(cell.c) | u64::from(cell.flags.bits()) << 32);
-                hash.add(color_code(cell.fg) | color_code(cell.bg) << 32);
-                if let Some(marks) = cell.zerowidth() {
-                    for mark in marks {
-                        hash.add(u64::from(*mark) | 1 << 40);
-                    }
-                }
-                if let Some(underline) = cell.underline_color() {
-                    hash.add(color_code(underline) | 1 << 41);
+    move |row| {
+        let line = Line(row as i32 - offset);
+        let cells = &grid[line];
+        let mut hash = Hash::new();
+        let mut used = 0;
+        for column in 0..columns {
+            let cell = &cells[Column(column)];
+            if !blank(cell) {
+                used = column + 1;
+            }
+            hash.add(u64::from(cell.c) | u64::from(cell.flags.bits()) << 32);
+            hash.add(color_code(cell.fg) | color_code(cell.bg) << 32);
+            if let Some(marks) = cell.zerowidth() {
+                for mark in marks {
+                    hash.add(u64::from(*mark) | 1 << 40);
                 }
             }
-            if let Some(range) = selection.filter(|range| range.start.line <= line && line <= range.end.line) {
-                let first = if range.is_block || range.start.line == line {
-                    range.start.column.0
-                } else {
-                    0
-                };
-                let last = if range.is_block || range.end.line == line {
-                    range.end.column.0
-                } else {
-                    usize::MAX >> 1
-                };
-                hash.add(1 << 42 | first as u64);
-                hash.add(last as u64 | u64::from(range.is_block) << 62);
-                used = columns;
+            if let Some(underline) = cell.underline_color() {
+                hash.add(color_code(underline) | 1 << 41);
             }
-            if cursor.point.line == line {
-                hash.add(1 << 43 | cursor.point.column.0 as u64 | cursor_code(cursor.shape) << 32);
-                used = used.max(cursor.point.column.0 + 2).min(columns);
-            }
-            (hash.finish(), used as u16)
-        })
-        .collect()
+        }
+        if let Some(range) = selection.filter(|range| range.start.line <= line && line <= range.end.line) {
+            let first = if range.is_block || range.start.line == line {
+                range.start.column.0
+            } else {
+                0
+            };
+            let last = if range.is_block || range.end.line == line {
+                range.end.column.0
+            } else {
+                usize::MAX >> 1
+            };
+            hash.add(1 << 42 | first as u64);
+            hash.add(last as u64 | u64::from(range.is_block) << 62);
+            used = columns;
+        }
+        if cursor.shape != CursorShape::Hidden && cursor.point.line == line {
+            hash.add(1 << 43 | cursor.point.column.0 as u64 | cursor_code(cursor.shape) << 32);
+            used = used.max(cursor.point.column.0 + 2).min(columns);
+        }
+        (hash.finish(), used as u16)
+    }
 }
 
 /// One signature per viewport row of the link marks and the hover on it.
@@ -261,7 +259,7 @@ pub(crate) struct GridMemo {
     /// Per viewport row: the signature painted, None when unknown.
     rows: Vec<Option<u64>>,
     /// Per viewport row: the columns the painted row holds anything in
-    /// (`row_signatures_of`); `UNKNOWN_WIDTH` when it is not known.
+    /// (`row_signature`); `UNKNOWN_WIDTH` when it is not known.
     used: Vec<u16>,
     links: Vec<u64>,
     /// Rows damaged and not yet painted.
@@ -299,20 +297,28 @@ fn find_shift(old: &[Option<u64>], new: &[u64]) -> Option<Shift> {
         return None;
     }
     let same = |i: usize, j: usize| old[j].is_some_and(|signature| signature == new[i]);
-    let mut best: Option<(usize, i32)> = None;
+    let mut best = None;
+    let mut needed = MIN_MOVED_ROWS.max(lines / 4);
     for by in (1..lines as i32).flat_map(|d| [d, -d]) {
+        // Distances only grow. Once the overlap cannot beat the first best
+        // shift, no later candidate can either (including the opposite sign).
+        let overlap = lines - by.unsigned_abs() as usize;
+        if overlap < needed {
+            break;
+        }
+        let first = (-by).max(0) as usize;
         let mut saved = 0;
-        for i in 0..lines {
-            let j = i as i32 + by;
-            if j >= 0 && (j as usize) < lines && same(i, j as usize) && !same(i, i) {
+        for i in first..first + overlap {
+            if same(i, (i as i32 + by) as usize) && !same(i, i) {
                 saved += 1;
             }
         }
-        if saved >= MIN_MOVED_ROWS.max(lines / 4) && best.is_none_or(|(most, _)| saved > most) {
-            best = Some((saved, by));
+        if saved >= needed {
+            best = Some(by);
+            needed = saved + 1;
         }
     }
-    let (_, by) = best?;
+    let by = best?;
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for i in 0..lines {
         let j = i as i32 + by;
@@ -388,13 +394,13 @@ impl GridMemo {
         // somewhere else, before every row is hashed.
         if (scrolled || moved) && self.shift.is_none() && lines >= 2 * MIN_MOVED_ROWS {
             let probes = [0, lines / 2, lines - 1];
-            let new = row_signatures_of(term, probes.into_iter());
-            if !new.iter().any(|(signature, _)| self.rows.contains(&Some(*signature))) {
+            let mut new = probes.into_iter().map(row_signature(term));
+            if !new.any(|(signature, _)| self.rows.contains(&Some(signature))) {
                 return Repaint::Full;
             }
         }
         let (signatures, extents): (Vec<u64>, Vec<u16>) =
-            row_signatures_of(term, 0..lines).into_iter().unzip();
+            (0..lines).map(row_signature(term)).unzip();
         let shifted = if (scrolled || moved || self.shift.is_some()) && crate::render_fast::MOVES_ROWS {
             // Output scrolled the terminal, or the viewport moved through the
             // history: the rows that moved are copied on the surface and only
@@ -418,9 +424,12 @@ impl GridMemo {
             }
             // The cursor blinks without a signature of its own: its row is
             // painted again whatever moved.
-            let cursor = term.renderable_content().cursor.point.line.0 + term.grid().display_offset() as i32;
-            if let Some(slot) = usize::try_from(cursor).ok().and_then(|row| owed.get_mut(row)) {
-                *slot = true;
+            let cursor = term.renderable_content().cursor;
+            if cursor.shape != CursorShape::Hidden {
+                let row = cursor.point.line.0 + term.grid().display_offset() as i32;
+                if let Some(slot) = usize::try_from(row).ok().and_then(|row| owed.get_mut(row)) {
+                    *slot = true;
+                }
             }
             spread_over_wrapped_lines(term, &mut owed);
             // Nothing but background beyond the widest row, before or after.
@@ -481,12 +490,11 @@ impl GridMemo {
         let painted = self.key.map(Key::without_offset);
         let painted_status = self.status;
         let repaint = self.request(term, rect, text, status);
+        if repaint != Repaint::Full || !enabled() || painted_status != status {
+            return repaint;
+        }
         let key = Key::of(term, rect, text);
-        if repaint != Repaint::Full
-            || !enabled()
-            || painted_status != status
-            || painted != Some(key.without_offset())
-        {
+        if painted != Some(key.without_offset()) {
             return repaint;
         }
         self.key = Some(key);
@@ -676,7 +684,6 @@ pub(crate) fn paint<T: EventListener>(
     let (x, y, w, h) = rect;
     let lines = term.screen_lines();
     let cell_height = text.cell_height();
-    let (signatures, extents): (Vec<u64>, Vec<u16>) = row_signatures_of(term, 0..lines).into_iter().unzip();
     let marks = link_signatures(lines, term.grid().display_offset(), links);
     memo.rows.resize(lines, None);
     memo.used.resize(lines, UNKNOWN_WIDTH);
@@ -721,6 +728,9 @@ pub(crate) fn paint<T: EventListener>(
     }
     let rows = owed.as_deref();
     crate::render::grid_rows(term, x, y, w, h, text, cursor_visible, links, fast, rows);
+    // Only the rows actually drawn need fresh signatures. Copied rows
+    // inherited theirs above, and output can change between request and draw.
+    let signature = row_signature(term);
     for row in 0..lines {
         let painted = rows.is_none_or(|rows| rows.get(row).copied().unwrap_or(false));
         if !painted {
@@ -731,9 +741,14 @@ pub(crate) fn paint<T: EventListener>(
             continue;
         }
         let band = band_of(row, row + 1);
-        let reached = reached(clip.as_deref(), band);
-        memo.rows[row] = reached.then_some(signatures[row]);
-        memo.used[row] = if reached { extents[row] } else { UNKNOWN_WIDTH };
+        if reached(clip.as_deref(), band) {
+            let (hash, used) = signature(row);
+            memo.rows[row] = Some(hash);
+            memo.used[row] = used;
+        } else {
+            memo.rows[row] = None;
+            memo.used[row] = UNKNOWN_WIDTH;
+        }
         memo.links[row] = marks[row];
     }
     if rows.is_none() {
@@ -1084,6 +1099,26 @@ mod tests {
     }
 
     #[test]
+    fn hidden_cursor_motion_does_not_damage_rows_but_showing_it_does() {
+        let mut term = Term::new(
+            alacritty_terminal::term::Config::default(),
+            &crate::TermSize::new(20, 4),
+            crate::EventSink::default(),
+        );
+        let mut parser = crate::session_processor();
+        parser.advance(&mut term, b"one\x1b[?25l");
+        let before = row_signatures(&term);
+        parser.advance(&mut term, b"\x1b[3;9H");
+        assert_eq!(row_signatures(&term), before);
+        assert_eq!(row_signature(&term)(2).1, 0);
+        parser.advance(&mut term, b"\x1b[?25h");
+        let after = row_signatures(&term);
+        assert_ne!(after[2], before[2]);
+        assert_eq!(&after[..2], &before[..2]);
+        assert_eq!(row_signature(&term)(2).1, 10);
+    }
+
+    #[test]
     #[ignore = "requires a display: run under xvfb-run"]
     fn a_screen_drawn_all_new_repaints_its_rows_and_not_the_header() {
         if !enabled() {
@@ -1105,7 +1140,7 @@ mod tests {
             term
         };
         let painted = |term: &Term<crate::EventSink>, status: u64| {
-            let (rows, used): (Vec<u64>, Vec<u16>) = row_signatures_of(term, 0..term.screen_lines()).into_iter().unzip();
+            let (rows, used): (Vec<u64>, Vec<u16>) = (0..term.screen_lines()).map(row_signature(term)).unzip();
             GridMemo {
                 key: Some(Key::of(term, rect, text)),
                 status,
@@ -1173,6 +1208,14 @@ mod tests {
     }
 
     #[test]
+    fn shift_search_keeps_the_first_tie_and_checks_the_last_viable_overlap() {
+        let alternating = [1, 2, 1, 2, 1, 2];
+        assert_eq!(runs(&alternating, &[2, 1, 2, 1, 2, 1]), Some((1, vec![(0, 5)])));
+        let old = [1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(runs(&old, &[0, 0, 0, 0, 0, 0, 1, 2]), Some((-6, vec![(6, 8)])));
+    }
+
+    #[test]
     fn a_row_reports_the_columns_that_hold_anything() {
         let size = crate::TermSize::new(20, 4);
         let mut term = Term::new(
@@ -1181,7 +1224,7 @@ mod tests {
             crate::EventSink::default(),
         );
         crate::session_processor().advance(&mut term, b"abc\r\n  \x1b[41m \x1b[0m\r\n\r\n\x1b[4;1H");
-        let extents: Vec<u16> = row_signatures_of(&term, 0..4).into_iter().map(|(_, used)| used).collect();
+        let extents: Vec<u16> = (0..4).map(row_signature(&term)).map(|(_, used)| used).collect();
         // Text, a coloured blank, nothing, and the cursor with room for a wide cell.
         assert_eq!(extents, vec![3, 3, 0, 2]);
     }

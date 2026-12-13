@@ -135,7 +135,7 @@ into it only under the two conditions below.
   method/posture nodes, and the Tier-3 template artifacts: the delegation
   briefs, the graph-session-bootstrap block, the handback payload, the artifact
   templates); the harness projections of agents and skills (`.claude/agents/`,
-  `.claude/skills/`, the `.prime/agent/`, `.opencode/` and `.codex/`
+  `.claude/skills/`, the `.prime/agent/`, `.opencode/`, `.agents/skills/` and `.codex/`
   equivalents, and `.github/`'s transformed views); the tool-specific commands,
   settings, and hooks; the shared router script `docs/graph/agent-lint.py`
   (also projected to `.claude/agent-lint.py` on Claude Code installs); and the
@@ -521,7 +521,7 @@ model; the workers' work does not collapse into the main chat.
 
 Identify the plant or the set of sibling plants in scope, and for each record
 its path, host integration (`.claude/` / `.prime/agent/` / `.opencode/` /
-`.codex/` / `.github/`), current branch, HEAD, worktree state, and
+`.codex/` / `.agents/skills/` / `.github/`), current branch, HEAD, worktree state, and
 version-control shape, then make the baseline commit that shape calls for:
 the procedure, per shape, is *Reversibility* (d), and nothing in the graft
 writes before it except the ignore rules (d) commits inside it. Read the plant's **seed stamp** to
@@ -575,7 +575,7 @@ make that migration owed.
 
 The survey may find a **pre-6.0 plant**: its machinery lives in the old
 tool-dir layout (`.claude/protocols/`, `.claude/templates/`, `.claude/core/`,
-and the `.opencode/` / `.codex/` / `.github/` equivalents) instead of the graph
+and the `.opencode/` / `.codex/` / `.agents/skills/` / `.github/` equivalents) instead of the graph
 subtrees `docs/graph/{protocols,skills,agents,method,templates}/`. Such a plant
 is not fast-forwarded file-for-file; it is **migrated**, and the migration
 threads through the phases that follow:
@@ -1166,7 +1166,8 @@ text until the plant supplies its own facts (`grow.plant-needs`): gate output,
 cache lifetime, the model map, the token reader, trust paths, the test layout
 the worth check reads; the lint adds a language's `<slug>.testing-idiom`. Grow
 each as that node says; `models.md` is the plant's and is never replaced, so
-copy the seed template's billing section into it and fill it. `--after-graft`
+copy the seed template's missing billing and applicable Codex sections
+into it and fill them with the owner's choices. `--after-graft`
 makes each open one a `note:` line that leaves the exit code alone (the owner's
 decision of 2026-11-11); list it under "Grafted but not yet grown" with its
 reason. It blocks no work, and its capability says it is not configured.
@@ -1306,12 +1307,14 @@ Run the apply install, and every remedy that re-runs it, with
 `--keep-diverged`: each file the plant edited that the ledger classes
 KEEP-PLANT or MERGE stays the plant's, so Phase 3's reconciliation is what
 the plant carries.
-On Claude Code and OpenCode a role's agent file is composed from its charter,
+On Claude Code, OpenCode and Codex a role's agent file is composed from its charter,
 the nodes its `always_loads:` names and the role's adaptation; when
 `install.sh <host> --check` names one STALE because a node was kept, merged,
 restored or adapted, run `install.sh <host> --recompose-agents`, which writes
 that host's agent and skill projections (and, on Claude Code, the orchestrator
-output style) only. An adaptation finding stops the
+output style) only. On Codex reconcile customized old skill entries before
+placement. Check that the host discovers each skill once, review the project
+hooks and restart the session after projection changes. An adaptation finding stops the
 install before it publishes anything, and the remedy is the steward's decision
 from Phase 3. The install also wires `.claude/resume-hook.py` on `SendMessage`: a
 message to a worker idle past its prompt cache is refused unless it starts
@@ -1546,7 +1549,7 @@ line per date with its count over the installer's own directories; when the
 last run made none, list them the same way:
 
 ```sh
-{ find <plant> -maxdepth 1 -name '*.bak-*'; find <plant>/{docs/graph,.claude,.opencode,.codex,.prime,.github,.cypress} -name '*.bak-*' 2>/dev/null; } | grep -oE '\.bak-[0-9]{8}' | sort | uniq -c
+{ find <plant> -maxdepth 1 -name '*.bak-*'; find <plant>/{docs/graph,.claude,.opencode,.codex,.agents,.prime,.github,.cypress} -name '*.bak-*' 2>/dev/null; } | grep -oE '\.bak-[0-9]{8}' | sort | uniq -c
 ```
 
 Put the dates to the owner as a numbered decision (`deliver.numbered-decisions`):

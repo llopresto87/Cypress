@@ -52,7 +52,7 @@
 programming projects: a bundle of instructions, agent charters (one file per
 role), workflows, templates, and tooling that you drop into any codebase. Once
 it is installed, the AI coding tool you work in (Claude Code, Prime Agent,
-opencode, OpenAI Codex, or GitHub Copilot; the last two are deprecated) gains:
+opencode, Codex CLI, or GitHub Copilot) gains:
 
 - 20 named specialist agents, a senior engineering team to hand work to;
 - a set of named [protocols](#term-protocol) for spec-driven and test-driven work;
@@ -483,10 +483,11 @@ write one (it joins only the project's roster).
   ([delegation bounds](core/method/delegation-bounds.md#delegation-is-bounded)). At an out-of-domain boundary a leaf stops, hands
   back and names the next specialist; the out-of-domain work goes to that
   specialist.
-- Attribution is detective, not preventive: `brief.py` logs every brief it
-  composes to `docs/graph/plans/spawns.jsonl`, and a deliver-time assertion
-  reads that log (`brief.py --log`) to attribute every unit of work to the
-  spawn that produced it. A unit of work with no spawn record is a BLOCK — but
+- `brief.py` logs each brief beside the selected plan, by default in
+  `docs/graph/plans/spawns.jsonl`. At delivery, the attribution check
+  reads that log (`brief.py --log`, with the same `--plan` if supplied)
+  to identify the spawn behind each unit of work. A unit of work with no
+  spawn record is a BLOCK, but
   the top session performs it at `deliver`, and the `Stop` hook that would
   mechanize it stays unwired until a plant's deliveries carry the attribution
   lines (`protocols/deliver.md`). A tier-down misclassification is therefore caught by
@@ -781,9 +782,10 @@ increment or fix set labelled medium-hard or hard; it never goes above
 the reviewer's checklist, so the review challenges a finished change instead of
 finishing it. The role-and-kind table lives in the leaf.
 
-Claude Code reads `effort` from agent frontmatter. Whether it offers a
-per-spawn override is not recorded, and neither is whether Codex or GitHub
-Copilot read the key at all. On opencode the effort travels as the model map
+Claude Code reads `effort` from agent frontmatter. Its per-spawn override
+and GitHub Copilot's handling of the key are unverified. The Codex adapter
+uses the brief for reasoning effort and leaves the host's runtime defaults
+in place when the caller provides no override. On opencode the effort travels as the model map
 cell's `#<variant>`, which the host registers; whether the provider applies it
 is not verified. Prime Agent takes the effort per spawn, as
 `rlm.spawn(..., thinking=<effort>)`, which its overlay tells the parent to pass
@@ -1139,17 +1141,14 @@ own source, never read across from a neighbour's.
 
 ## 11. Tool integrations
 
-CYPRESS supports five AI coding tools in three support tiers
-([ADR-0009](docs/decisions/adr-0009-host-support-tiers.md),
-[ADR-0033](docs/decisions/adr-0033-opencode-first-class-on-opencode-2.md)):
-Claude Code, opencode and Prime Agent are `first-class`, no host is
-`supported`, and Codex and GitHub Copilot are `frozen` (installable by name,
-with a `DEPRECATED` notice). opencode means OpenCode 2, run as `opencode2`;
-OpenCode 1 is not supported.
+Claude Code, opencode, Prime Agent and Codex CLI are first-class.
+GitHub Copilot is frozen and installs by name with a `DEPRECATED` notice.
+opencode targets OpenCode 2, run as `opencode2`. See the
+[host support tiers](documentation/host-capability-matrix.md#support-tiers-adr-0009).
 "Parity" here is placement and method coverage, not enforcement:
 `documentation/host-capability-matrix.md` classifies, for each capability it
 tracks (kernel loading, delegation, recursion bound, tool allowlists, model
-selection, each hook, slash commands, always-applied instructions), whether
+selection, each hook, protocol commands, always-applied instructions), whether
 the host itself holds the bound mechanically, whether it only holds if the
 brief says so, or whether it is unsupported.
 
@@ -1161,7 +1160,7 @@ what each tool needs *beyond* plain placement.
 | **Claude Code** | `CLAUDE.md` | `.claude/` | — | first-class |
 | **Prime Agent** | `AGENTS.md` | `.prime/agent/` | `route-extension.ts` + `status-extension.ts`, the hook core they run in `hooks/`, `settings.json` | first-class |
 | **opencode** | `AGENTS.md` | `.opencode/` + `opencode.json` | agents rendered in the host's own fields (permissions from their tools and `delegates_to`, `model:` from the model map); `plugins/cypress.ts` and the hook core it runs in `hooks/` | first-class |
-| Codex | `AGENTS.md` | `.codex/` | manual `config.toml` merge | frozen |
+| **Codex CLI** | `AGENTS.md` | `.codex/` and `.agents/skills/` | standalone TOML roles, native skills and project-local context hooks and Bash guard | first-class |
 | GitHub Copilot | `.github/copilot-instructions.md` | `.github/` | transform (frontmatter rewrite), never a symlink | frozen |
 
 - Claude Code and Prime Agent get progressive-discovery enforcement (a
@@ -1177,17 +1176,25 @@ what each tool needs *beyond* plain placement.
   discipline onto Prime Agent's primitives (recursive/parallel subagents, the
   continual harness, in-kernel gates). Its spawns read each class's model from
   the plant's model map, and it has no registration lag.
-- opencode runs the same three hook cores as Claude Code through one plugin,
+- opencode runs Claude Code's routing, status and Bash guard scripts through one plugin,
   and its agents are transformed into the host's own fields, so the host holds
   each agent's tools and delegation list as its permissions
   ([opencode](integrations/opencode/README.md); what still differs from
   Claude Code is the matrix's
   [defects to close](documentation/host-capability-matrix.md#defects-to-close)).
+- Codex CLI spawns native custom agents. Each role's developer instructions
+  come from its graph charter, the nodes it always loads and any role
+  adaptation. Protocols marked `command: true` are invocable as
+  `$cypress-<protocol>` skills. The caller reads the `## Codex` table in
+  the plant's model map at spawn time, with Codex defaults and inheritance
+  for an unfilled mapping. The parent sets sandbox and approval policy. Role
+  tool and delegation allowances travel in the brief. See the
+  [Codex integration](integrations/codex/README.md).
 - GitHub Copilot has its own integration README
   ([Copilot](integrations/github-copilot/README.md)): its files are
   transformed, each carrying a "GENERATED — do not edit" banner.
-  `install.sh <tool> --check` re-renders the Copilot or opencode projection
-  and reports drift without writing a byte.
+  `install.sh <tool> --check` reports projection drift without changing
+  installed files on Codex, Copilot and opencode.
 
 Each integration directory has its own `README.md` with the seed→tool mapping.
 
@@ -1244,9 +1251,9 @@ recorded as `undecided` in `.cypress/seed.json`. A plant that was never asked
 and a plant whose owner declined are different facts, and a later graft reads
 the difference.
 
-`<tool>` is one of `claude-code`, `opencode`, `prime-agent`, the deprecated
-`codex` and `github-copilot` (frozen hosts, ADR-0009), or `all`, which covers
-claude-code, opencode and prime-agent. For each tool it:
+`<tool>` is one of `claude-code`, `opencode`, `prime-agent`, `codex`,
+`github-copilot` or `all`. `all` runs `claude-code opencode prime-agent codex`
+in that order. For each tool it:
 
 1. drops the bootstrap kernel at the expected path;
 2. installs the entire method surface into the graph (protocols, flattened
@@ -1408,7 +1415,8 @@ classified, so it stays current with the file. Grouped by what they check:
 4. `test-full-install.sh`: full install across tools, roster parity, the
    Claude-Code + Prime-Agent coexistence, CI parity gate.
 5. `test-bound-hook.sh`: the Claude-Code bounded-execution guard.
-   `test-prompt-hooks.sh` holds the per-prompt and session-start hooks,
+   `test-resume-hook.sh` covers the worker resume guard.
+   `test-prompt-hooks.sh` covers routing, session status and compaction recovery,
    `test-code-anchor.sh` holds `tools/code-anchor.py`, and
    `test-source-index.sh` holds `tools/source-index.py`.
 6. `test-graft-tools.sh`: the graft tools: the engine reconciliation, the
@@ -1554,7 +1562,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 866 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records one debt that may only shrink: on Claude Code the main session plays the orchestrator, so its charter and always-loaded nodes load on every session as the `orchestrator` output style. Every other harness sits under `EAGER_BUDGET`, and the per-harness figures are in the [host capability matrix](documentation/host-capability-matrix.md).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 869 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -1631,10 +1639,10 @@ Each entry covers one word that the front door (the README, the install guide, t
 <a id="term-hook"></a>
 
 - **Forms:** hook, hooks
-- **Here:** A script the host runs automatically when a fixed event happens, such as a prompt being submitted or a shell command about to run, whatever the model decides. The [seed](#term-seed) ships three for Claude Code: one adds a routing pointer to each prompt, one adds a status summary when a session starts, and one checks a shell command before it runs. Which events a host offers, and which of them reach a worker's turn, are host-dependent; see the [host capability matrix](documentation/host-capability-matrix.md).
+- **Here:** A script the host runs automatically when a fixed event happens, such as a prompt being submitted or a shell command about to run, whatever the model decides. The [seed](#term-seed) ships five hook scripts for Claude Code. They add routing pointers to prompts, report status at session start, help the main session recover after compaction, check Bash commands and guard messages to idle workers. The [host capability matrix](documentation/host-capability-matrix.md) lists which events each host offers and which reach workers.
 - **Field:** A user-defined handler that fires at a fixed point in an agent's lifecycle whatever the model decides; its defining property is that it always fires (Claude Code glossary, https://code.claude.com/docs/en/glossary; Claude Code, "Automate actions with hooks", https://code.claude.com/docs/en/hooks-guide; both retrieved 2026-09-24; status: verified)
-- **Implemented at:** `integrations/claude-code/{route-hook.py,status-hook.py,bound-hook.py,settings.json}`, `integrations/prime-agent/{route-extension.ts,status-extension.ts}`, `integrations/github-copilot/hooks/{route.json,status.json}`. An install produces `.claude/settings.json`, `.claude/route-hook.py`, `.claude/status-hook.py` and `.claude/bound-hook.py` (`install_claude_code`), and `.prime/agent/hooks/{route-hook.py,status-hook.py}` with the two extensions that run them (`install_prime_agent`)
-- **Enforcement:** **not a control** for the word itself, and for a hook that only adds text: see the [routing-hook row](#enf-route-hook) and the [status-hook row](#enf-status-hook). The shell-command check carries its own classes in the [pre-Bash guard row](#enf-pre-bash-guard)
+- **Implemented at:** `integrations/claude-code/{route-hook.py,status-hook.py,compact-hook.py,bound-hook.py,resume-hook.py,settings.json}`, `integrations/opencode/cypress-plugin.ts`, `integrations/prime-agent/{route-extension.ts,status-extension.ts}`, `integrations/codex/`, `integrations/github-copilot/hooks/{route.json,status.json}`. An install produces `.claude/settings.json`, `.claude/route-hook.py`, `.claude/status-hook.py`, `.claude/compact-hook.py`, `.claude/bound-hook.py` and `.claude/resume-hook.py` (`install_claude_code`), and `.prime/agent/hooks/{route-hook.py,status-hook.py}` with the two extensions that run them (`install_prime_agent`)
+- **Enforcement:** **not a control** for the term itself or for hooks that supply [routing](#enf-route-hook), [status](#enf-status-hook) or [recovery context](#enf-compact-hook). The [Bash guard](#enf-pre-bash-guard) and [worker resume guard](#enf-cold-resume-guard) have their own enforcement classes.
 - **Divergence:** **same**
 - **Why:** ADR-0003 and ADR-0010
 
@@ -1928,7 +1936,7 @@ Each entry covers one word that the front door (the README, the install guide, t
 <a id="term-role-adaptation"></a>
 
 - **Forms:** role adaptation, role adaptations
-- **Here:** One plant's behavioral delta for one existing [agent](#term-agent) role: a method node the [plant](#term-plant) owns, bound to the role by its `adapts:` field and composed into that role's prompt after its charter and always-loaded nodes, on every spawn. It adds no roster identity, as an [expert](#term-expert) does, and the [router](#term-router) never loads it. The node and binding rules live in `docs/graph/_schema.md` "Role adaptations"; the choice between an adaptation, a knowledge node and a new specialist lives in [`delegation.gap-remedy`](core/method/delegation.md). On Claude Code, opencode and Prime Agent the role receives it; Codex and GitHub Copilot are frozen and outside its support boundary.
+- **Here:** One plant's behavioral delta for one existing [agent](#term-agent) role: a method node the [plant](#term-plant) owns, bound to the role by its `adapts:` field and composed into that role's prompt after its charter and always-loaded nodes, on every spawn. It adds no roster identity, as an [expert](#term-expert) does, and the [router](#term-router) never loads it. The node and binding rules live in `docs/graph/_schema.md` "Role adaptations"; the choice between an adaptation, a knowledge node and a new specialist lives in [`delegation.gap-remedy`](core/method/delegation.md). Claude Code, opencode, Prime Agent and Codex CLI deliver the adaptation. See the [host capability matrix](documentation/host-capability-matrix.md#role-adaptation-100).
 - **Field:** no standard meaning
 - **Implemented at:** `tools/agent_compose.py`, `templates/knowledge-graph/_schema.md`, `templates/role-adaptation.template.md`
 - **Enforcement:** **soft** for validity and **judgment** for suitability; see [its enforcement row](#enf-role-adaptation)
@@ -2065,10 +2073,11 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-tool-allowlist"></a>Each agent works with the tools its `tools:` line lists | `agents/*.md`, `install.sh` (`project_agents`, `render_opencode_agents`), `integrations/opencode/tool-permissions.json` | **hard** where the host reads the `tools:` line, or the permissions the installer renders from it, and withholds a tool it does not list; **soft** where only the brief carries the list | A worker granted `Bash` can reach through the shell much of what its list leaves out. On opencode a tool name the permission table lacks is denied in a plant's own agent, with a warning and a failing `--check`, and stops the install in a seed charter. Role emulation: a session can do a worker's job itself, with its own tools, and no list is consulted. An agent file that omits its `tools:` line is outside this row, and what a host grants it then is host-dependent | [host capability matrix, Tool allowlists](documentation/host-capability-matrix.md) |
 | <a id="enf-leaf-cannot-spawn"></a>A leaf agent holds no spawn tool | `agents/*.md`, `integrations/claude-code/agent-lint.py`, `install.sh` (`render_opencode_agents`) | **hard** where the host reads the `tools:` line, or the permissions the installer renders from it, and withholds a tool it does not list; **soft** where only the brief holds the split | The lint reads the spawn tool under the two names Claude Code accepts, `Agent` and `Task`, bare or parenthesized; how another host names or grants it is host-dependent. A leaf granted a shell can start a new model session from it through any command-line client on the machine, and no `tools:` line governs that. Role emulation: a leaf can do the coordinator's work itself instead of handing it back. An agent file with no `tools:` line inherits every tool on the host; the lint refuses such a file, and a file outside the lint's reach keeps the gap | [host capability matrix, Recursion bound](documentation/host-capability-matrix.md) |
 | <a id="enf-delegation-frontmatter"></a>The delegation fields `can_delegate`, `delegates_to` and `max_spawn_depth` | `agents/*.md`, `integrations/claude-code/agent-lint.py`, `install.sh` (`render_opencode_agents`) | **hard** on opencode for `delegates_to`, which the installer renders as the agent's `subagent` rules and the host holds; **soft** elsewhere and for the other two fields: `agent-lint.py --lint` checks their values, and beyond that only prose and briefs carry them | ADR-0003 records that Claude Code's spawn tool does not read these fields, so a delegating agent there can start one its list leaves out. How deep a host lets spawns nest is host-dependent. The seed's roster gate (`tools/roster-justification.py --gaps`) fails a seed agent that no `delegates_to` names, unless its frontmatter says `launched_by: none  # <reason>`; it reads the lists, not whether the role named there is the one the method means. A plant runs the lint only when a session or the plant's own CI runs it | [host capability matrix, Recursion bound](documentation/host-capability-matrix.md) |
-| <a id="enf-route-hook"></a>A routing pointer is added to each prompt | `integrations/claude-code/route-hook.py`, `integrations/claude-code/settings.json`, `integrations/prime-agent/route-extension.ts`, `integrations/opencode/cypress-plugin.ts` | **not a control**: the hook fires and adds text, and holds nothing. Following the pointer is **judgment** (the session) | It fails open, so a broken script adds nothing and the prompt goes on. The suggestion comes from `graph-lint.py --plan`, a keyword heuristic that exits 0 whatever it suggests. Which turns a host runs it on is host-dependent | [host capability matrix, Routing hook](documentation/host-capability-matrix.md) |
-| <a id="enf-status-hook"></a>A lifecycle status summary and the code-anchor line are added when a session starts | `integrations/claude-code/status-hook.py`, `integrations/prime-agent/status-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `tools/status-register.py`, `tools/code-anchor.py` | **not a control**: the hook fires and adds text, and holds nothing | It fails open and is silent on a register error. The anchor line fails toward checking instead: no anchor, an unreadable one, or a comparison that did not finish within 5 s gives a line saying code facts are unverified. Acting on either line is left to the session, and a worker sees neither unless its brief carries the anchor line. On opencode the summary arrives with a session's first prompt in each host process, since no session-start event runs it | [host capability matrix, Status hook](documentation/host-capability-matrix.md) |
-| <a id="enf-pre-bash-guard"></a>A shell command is checked for an unbounded blocking-prone call before it runs | `integrations/claude-code/bound-hook.py`, `integrations/claude-code/settings.json`, `integrations/opencode/cypress-plugin.ts` | **hard** for a matched command on a host that fires the hook; **not a control** for any other command, and on a host that does not fire it | It fails open: an internal error, unreadable input or a missing command is allowed through, and so is a call when the hook script itself is missing (the settings command prints one line and exits 0, the opencode plugin allows the call; `install.sh --check` reports the script). It matches command words against a fixed list, so a call made by indirection, such as a script file whose name is on no list, passes; evasion takes no effort. It reads the shell tool's calls only. Which hosts fire it is host-dependent | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
-| <a id="enf-cold-resume-guard"></a>New work is not sent to a worker whose prompt cache has expired; a worker the host cut off is resumed | `integrations/claude-code/resume-hook.py`, `integrations/claude-code/settings.json` | **hard** on Claude Code for a `SendMessage` to a worker idle past five minutes whose last record is not a host API error; **not a control** on other hosts, where `delegation.continuation` is doctrine | It fails open: unreadable input, an unknown worker or a missing transcript is allowed, and so is a message when the hook script is missing (one line on stderr; `install.sh --check` reports it). A first line starting `continuation:` passes by the caller's own declaration, so it can be claimed falsely. A worker idle under five minutes is not checked | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
+| <a id="enf-route-hook"></a>A routing pointer is added to each prompt | `integrations/claude-code/route-hook.py`, `integrations/claude-code/settings.json`, `integrations/prime-agent/route-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/` | **not a control**: the hook fires and adds text, and holds nothing. Following the pointer is **judgment** (the session) | It fails open, so a broken script adds nothing and the prompt goes on. The suggestion comes from `graph-lint.py --plan`, a keyword heuristic that exits 0 whatever it suggests. Which turns a host runs it on is host-dependent | [host capability matrix, Routing hook](documentation/host-capability-matrix.md) |
+| <a id="enf-compact-hook"></a>Claude Code gets a recovery checklist and current instructions after compaction | `integrations/claude-code/compact-hook.py`, `integrations/claude-code/settings.json` | **not a control**. A fail-open hook supplies context. | A missed event, shell-only read or full budget can leave files to reopen manually. The hook cannot establish compliance. | [Claude adapter recovery](integrations/claude-code/README.md#recovery-after-compaction) |
+| <a id="enf-status-hook"></a>A lifecycle status summary and the code-anchor line are added when a session starts | `integrations/claude-code/status-hook.py`, `integrations/prime-agent/status-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/`, `tools/status-register.py`, `tools/code-anchor.py` | **not a control**: the hook fires and adds text, and holds nothing | It fails open and is silent on a register error. The anchor line fails toward checking instead: no anchor, an unreadable one, or a comparison that did not finish within 5 s gives a line saying code facts are unverified. Acting on either line is left to the session, and a worker sees neither unless its brief carries the anchor line. On opencode the summary arrives with a session's first prompt in each host process, since no session-start event runs it | [host capability matrix, Status hook](documentation/host-capability-matrix.md) |
+| <a id="enf-pre-bash-guard"></a>A shell command is checked for an unbounded blocking-prone call before it runs | `integrations/claude-code/bound-hook.py`, `integrations/claude-code/settings.json`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/hooks.json` | **hard** for a matched command on a host that fires the hook; **not a control** for any other command, and on a host that does not fire it | It fails open: an internal error, unreadable input or a missing command is allowed through, and so is a call when the hook script itself is missing (the settings command prints one line and exits 0, the opencode plugin allows the call; `install.sh --check` reports the script). It matches command words against a fixed list, so a call made by indirection, such as a script file whose name is on no list, passes; evasion takes no effort. It reads the shell tool's calls only. Which hosts fire it is host-dependent | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
+| <a id="enf-cold-resume-guard"></a>New work is not sent to a worker whose prompt cache has expired; a worker the host cut off is resumed | `integrations/claude-code/resume-hook.py`, `integrations/claude-code/settings.json` | **hard** on Claude Code for a `SendMessage` to a worker idle past its prompt-cache lifetime whose last assistant record is not a host API error. It is **not a control** on other hosts, where `delegation.continuation` is doctrine | It fails open: unreadable input, an unknown worker or a missing transcript is allowed, and so is a message when the hook script is missing (one line on stderr; `install.sh --check` reports it). A first line starting `continuation:` passes by the caller's own declaration, so it can be claimed falsely. The guard allows messages within the worker's cache lifetime | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
 | <a id="enf-injection-dedup"></a>Text already injected in a session is named by id, not repeated | `integrations/claude-code/route-hook.py`, `integrations/opencode/cypress-plugin.ts`, `docs/specs/SPEC-0003-per-prompt-injection.md` | **not a control**: it saves repeated text and binds nothing | On any doubt about its ledger it injects in full. Whether a host sends the session id it keys on is host-dependent | [host capability matrix, Per-session injection dedup](documentation/host-capability-matrix.md) |
 | <a id="enf-backup-before-replace"></a>A file the installer replaces is backed up first, and an identical rerun changes nothing | `install.sh` (`place_file`), `tests/test-install-placement.sh` | **soft**: the installer's own code, held by SPEC-0001's tests | `.cypress/seed.json` is replaced without a backup, by design (`place_state`) | [SPEC-0001](docs/specs/SPEC-0001-install-placement.md) |
 | <a id="enf-plant-files-kept"></a>A plant-owned file is placed only where it is missing | `install.sh` (`place_if_missing`) | **soft** | A kept file is not refreshed, so a plant's copy of a graph engine can fall behind the seed until a graft reconciles it | [SPEC-0001](docs/specs/SPEC-0001-install-placement.md) |
@@ -2086,7 +2095,7 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-prose-lint"></a>The prose floor under the humanizer skill | `tools/prose-lint.py` | **soft** | It catches only the tells a pattern can decide. Its rate thresholds are computed over all the files passed in one run, so one file's excess can hide in another's slack; the seed's own gate runs it once per file for that reason | [§14 Tests and gates](#14-tests-and-gates) |
 | <a id="enf-agnosticism-lint"></a>No leaked identity, address or vulnerability id in shipped text | `tools/agnosticism-lint.py` | **soft** | It finds IP addresses, CVE ids and the terms passed with `--forbid` or listed in a `--forbid-file`; a name nobody listed passes. Its default glob reads Markdown only. The seed's gate runs it over every tracked file against the steward's local, gitignored `.cypress/forbid.txt`, and prints SKIPPED where that list is absent (a clone, a worktree, CI), so a release waits for a PASS in the checkout that holds it | [harvest protocol](protocols/harvest.md) |
 | <a id="enf-status-register"></a>One lifecycle status vocabulary in frontmatter | `tools/status-register.py` | **soft** in lint mode; **not a control** for the query flags, which print only | It checks the vocabulary and the agreement between frontmatter and body, not whether a status is true | [§14 Tests and gates](#14-tests-and-gates) |
-| <a id="enf-role-adaptation"></a>A plant's role adaptation reaches only its one role, through composition, and a malformed one publishes nothing | `tools/agent_compose.py`, `templates/knowledge-graph/graph-lint.py` (`check_role_adaptations`), `install.sh` (`render_claude_agents`, `render_opencode_agents`), `tools/brief.py`, `integrations/claude-code/status-hook.py` | **soft** for validity: the composer, the graph lint and the installer refuse a malformed, ambiguous, dangling or authority-changing adaptation when they run, and a refused install publishes no projection; **judgment** for suitability (the author, then the reviewer, under `delegation.gap-remedy`) | Validity is mechanical and suitability is judgment: a well-formed adaptation can carry text that belongs in a knowledge node, a skill or a new specialist. A running session keeps the prompt it loaded until a new session starts (Prime re-injects at its reset events), and `install.sh <host> --check` names a stale projection without recomposing it. Prime's parent receives the orchestrator's composition only through the opt-in `--role-context=orchestrator`, and only for a session that reported depth 0. An engine older than 10.0.0 routes the body as an ordinary method, so a downgrade is coordinated by `graft.reversibility` (e). Codex and GitHub Copilot receive no adaptation. No live-host run is recorded | [ADR-0039](docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md) |
+| <a id="enf-role-adaptation"></a>A plant's role adaptation reaches only its one role, through composition, and a malformed one publishes nothing | `tools/agent_compose.py`, `templates/knowledge-graph/graph-lint.py` (`check_role_adaptations`), `install.sh` (Claude Code, opencode and Codex projections), `tools/brief.py`, `integrations/claude-code/status-hook.py` | **soft** for validity: the composer, the graph lint and the installer refuse a malformed, ambiguous, dangling or authority-changing adaptation when they run, and a refused install publishes no projection; **judgment** for suitability (the author, then the reviewer, under `delegation.gap-remedy`) | Validity is mechanical and suitability is judgment: a well-formed adaptation can carry text that belongs in a knowledge node, a skill or a new specialist. A running session keeps the prompt it loaded until a new session starts (Prime re-injects at its reset events), and `install.sh <host> --check` names a stale projection without recomposing it. Prime's parent receives the orchestrator's composition only through the opt-in `--role-context=orchestrator`, and only for a session that reported depth 0. An engine older than 10.0.0 routes the body as an ordinary method, so a downgrade is coordinated by `graft.reversibility` (e). GitHub Copilot is outside the adaptation support boundary. Live delivery is unverified | [ADR-0039](docs/decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md), [ADR-0040](docs/decisions/adr-0040-codex-cli-first-class.md) |
 | <a id="enf-growth-audit"></a>A growth's planned artifacts are present and substantive | `tools/growth-audit.py` | **soft**: exit 1 on a finding, an open plant need included (`UNGROWN plant need <id>`); after a graft (`--after-graft`) an open plant need or a missing testing idiom is a note and leaves the exit code alone | It checks record shape, grounding paths and a byte floor for authored leaves, not whether the prose is true. No tool a plant runs day to day reads a plant need | [grow protocol](protocols/grow.md) |
 | <a id="enf-graft-audit"></a>A graft's backups are classified before anything is discarded | `tools/graft-audit.py` | **soft**: exit 1 on a customization | Its default tokens miss a plant's own vocabulary unless `--tokens` supplies it | [graft protocol](protocols/graft.md) |
 | <a id="enf-spec-convert"></a>A plant's spec changes form only through a shape migration the steward ratifies | `tools/spec-convert.py` (seed-side, never placed), `protocols/graft.md`, `tools/graft-audit.py` | **soft** for `--write`, refused without `--steward-ratified` and a spec path, with a timestamped backup kept, and exit 3 when a plant engine that passed before the write fails after it (a `plan:` line says before the write how many plan increments the conversion touches); **judgment** for the ratification (the steward) and the re-labelling (the plant's architect) | The flag is the caller's declaration: no tool reads the graft record to see that the steward ratified. The tool writes only `Check: test` on each unlabelled contract, so a converted spec says nothing new about how a contract is checked until the architect relabels it. The engine reading restores nothing, and an engine the plant does not carry is not read | [SPEC-0010](docs/specs/SPEC-0010-spec-conversion.md) |

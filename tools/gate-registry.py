@@ -135,6 +135,10 @@ GATES: dict[str, tuple[str, str, str, str]] = {
         "real extension and core against a simulated host and need a TypeScript runtime "
         "(Node with type stripping or Bun), so without one they print SKIPPED-PART and the "
         "gate workflow's opencode-plugin job, which installs one, requires them"),
+    "test-codex.sh": (
+        "Codex native roles, skill projections, commands, hook envelopes, drift and adaptation",
+        FIXTURES, "representation",
+        "runs installed hook commands in a temp project, without host trust, a live model or user config"),
     "test-opencode-plugin.sh": (
         "the OpenCode 2 plugin runs the three hook cores with no shell and under a timeout, "
         "hands back their text and refusal byte for byte, and fails open", FIXTURES, "representation",
@@ -778,6 +782,7 @@ ALWAYS = frozenset({
 _INSTALLER = PAYLOAD + ("tests/fixtures/",)
 READS: dict[str, tuple[str, ...]] = {
     "test-full-install.sh": _INSTALLER,
+    "test-codex.sh": _INSTALLER,
     "test-install-placement.sh": _INSTALLER,
     "test-plant-state.sh": _INSTALLER,
     "test-install-kernel-modes.sh": _INSTALLER,
@@ -809,7 +814,7 @@ READS: dict[str, tuple[str, ...]] = {
     "test-cycle.sh": _INSTALLER,
     "test-cycle-export.sh": _INSTALLER,
     "test-prompt-hooks.sh": PAYLOAD + ("tests/fixtures/", ".git/refs/tags/"),
-    "test-opencode-plugin.sh": ("integrations/", "templates/knowledge-graph/"),
+    "test-opencode-plugin.sh": ("integrations/", "templates/knowledge-graph/", "core/AGENTS.md"),
     "test-code-anchor.sh": ("tools/code-anchor.py",),
     "test-source-index.sh": ("tools/", "templates/", "tests/fixtures/"),
     "test-worth-check.sh": _INSTALLER,

@@ -44,14 +44,17 @@ Phases 0 and 1.
 `{{target project or umbrella; use the current directory only if it is the target}}`
 with `<seed>/install.sh <tool> --project-dir <target>`
 (or `all`), additive, preserving every target-owned file. Install only the host
-adapters actually used. This step places files; it does not grow anything.
+adapters actually used. For Codex CLI use `codex`. See the seed's
+`documentation/host-capability-matrix.md` for what `all` installs.
+This step places files; it does not grow anything.
 
 **Phase 1 — HAND OFF (the registration boundary).** Give the owner the seed
 and target paths. **Re-enter this prompt in a fresh session rooted at the
 target** so the host loads the installed instructions. A session that placed
 the roster may still lack its specialists. Follow
 `docs/graph/method/delegation-bounds.md` (`delegation.harness-registration`)
-for the preflight, host differences and remedies. Use its recorded role-emulation
+for the preflight, host differences and remedies. For Codex CLI, the owner trusts
+the target project and reviews the CYPRESS definitions in `/hooks`. Follow the recorded role-emulation
 fallback only when the remedies are unavailable, and disclose it in delivery.
 
 **Phase 2 — GROW IN FULL.** From the target-rooted session, **execute the

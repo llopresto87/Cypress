@@ -582,6 +582,26 @@ change until rebuilt. Not exercised yet: Windows (`py -3` discovery, the
 MinGW-built binary) and macOS system Python, which is older than 3.10 on some
 releases.
 
+### What an investigation can establish on a v11 plant
+
+Use a binary built against the seed being checked. A plant can carry local
+overrides and older tools even when the version string matches. The following
+boundaries apply to the dedicated views. Opening a file manually as text
+doesn't add it to a structured view.
+
+| Question | What the reader can establish | Next evidence needed |
+| --- | --- | --- |
+| Was the latest grow or graft effective? | `src/plant.rs` checks the seed marker and reads its declared version. | Compare the installed engines, delivered files, host set and projections separately. The seed's `tools/graft-ready.py` is for trusted projects and has an adoption mode. Do not run it automatically on a folder opened in Workspace. |
+| Which project instructions apply? | `inspector/knowledge_graph.rs` resolves direct `nodes/*.md` entries. | Inventory `docs/graph/method/` separately for `cypress.role-adaptation/1` candidates. Preserve invalid or duplicate targets as diagnostics. Distinguish composition, projected bytes, session activation and successful reads after compaction. A hook on disk proves none of the last three. |
+| What did the team check? | `recorded_evidence.rs` recognizes optional `behavioral-test:v1` in a unit ledger. Unfamiliar proof values retain raw access. `inspector/cycle_readiness.rs` shows RED observations, design markers and separate review outcomes from `cypress.cycle-export/1`. | Reuse requires identity, freshness, independence and execution checks in `cycle.py`. The export drops the reviewed revision. An accepted row cannot clear a later revision, and a resolution marker cannot clear a review by itself. |
+| Which units and costs are covered? | Structured cycle inspection targets `docs/graph/plans/grill.md` and direct unit records. Recorded usage surfaces authored metrics. | Other plans need explicit plan-to-unit binding. Reconcile `spawns.jsonl` with `tokens.jsonl` by spawn ID, keeping direct session actions and multi-increment groups separate. Unreported counts remain unknown. |
+
+For a future compatibility view, start with an on-demand, bounded, data-only
+snapshot of install and projection drift. Test a current plant, an older one
+and a matching version stamp with one outdated file. Invalidate results on
+a project switch or source change. Keep host sessions, transcripts, scripts
+and repair operations out of the reader.
+
 ## Windows
 
 The default shell of a console is PowerShell: PowerShell 7 (`pwsh`) when it is on
@@ -1242,10 +1262,10 @@ What wakes the app (the inventory, by source):
 | event loop wait (`Fl::wait`) | UI | blocks until an event, a timeout or `app::awake`; no heartbeat | blocked | blocked | blocked |
 | cursor blink | UI (timeout) | 500 ms phases, only for a program that asked for a blinking cursor, in the pane with the keyboard, while the window has the system's focus | none | stops (the toolkit clears the focus widget) | stops (the pane is not visible) |
 | synchronized update (mode 2026) | UI (timeout) | one 150 ms deadline while a program holds an update open | none | same | same |
-| repaint throttle | UI (timeout) | one trailing repaint 16 ms (or 1.5 paint times, at most 100 ms) after held output | none | same | none (hidden panes are not painted) |
+| repaint throttle | UI (timeout) | the first output within 16 ms of keyboard input can paint early subject to compositor and power limits. Otherwise one trailing repaint 16 ms (or 1.5 paint times, at most 100 ms) after held output | none | same | none (hidden panes are not painted) |
 | Wayland frame callback | UI (event) | one per committed frame; held output repaints wait for it | none | same | none |
 | resize retry, stop and exit output deadlines | UI (timeout) | one-shot, only during those operations | none | same | same |
-| PTY reader | one per pane | blocks in `poll` on the PTY and a stop socket; one read per burst the program writes; at most one UI wake until the loop starts its next pass (`UI_SIGNALLED`); on Wayland, output that follows other output within 50 ms while the UI waits for its frame callback is left for the pass that callback wakes (`FRAME_OUTPUT_HOLD`) | blocked | same | first output wakes the UI at once, then at most every 250 ms (`HIDDEN_OUTPUT_WAKE`) |
+| PTY reader | one per pane | blocks in `poll` on the PTY and a stop socket; one read per burst the program writes; at most one UI wake until the loop starts its next pass (`UI_SIGNALLED`). Bursts can share an already scheduled redraw within 8 ms. Quiet starts and queue pressure still wake the UI. On Wayland, output that follows other output within 50 ms while the UI waits for its frame callback is left for the pass that callback wakes (`FRAME_OUTPUT_HOLD`) | blocked | same | first output wakes the UI at once, then at most every 250 ms (`HIDDEN_OUTPUT_WAKE`) |
 | PTY writer | one per pane | blocks on its channel; one write per input chunk, then wakes the UI | blocked | same | same (input is never delayed) |
 | child observer | one per pane | blocks in `waitid`; wakes once when the program exits | blocked | same | same |
 | project watcher | one (registered projects) | Linux: `poll` on inotify and an eventfd without a timeout; a change starts a 140 ms quiet period (700 ms at most) before one outcome; macOS kqueue, Windows `ReadDirectoryChangesW` the same way | blocked | same | same |
@@ -1791,3 +1811,23 @@ Linux architecture and a `SHA256SUMS` file; the workflow uploads them to the
 release. It packages what is committed at the tag, so the tag goes after the
 `publish-binaries` refresh. To try it without appimagetool:
 `workspace/scripts/package-release.sh --no-appimage --out /tmp/assets`.
+
+## Clipboard smoke test on Linux
+
+Run `workspace/scripts/test-clipboard-linux.sh /absolute/path/to/cypress-workspace`
+against a locally built release. The script starts its own Xvfb display with
+Openbox and isolated home and configuration directories. It needs Python 3,
+Bash, Xvfb, xauth, Openbox, xdotool, xclip or xsel, and DejaVu fonts. Its click positions
+assume Debian 13 defaults. It checks terminal and field selection, menus,
+shortcuts, Unicode paste and multiline confirmation with synthetic data.
+To exercise native Wayland, append `wayland` to the same command. This uses
+labwc with its X11 backend inside Xvfb, dbus-run-session, wl-copy and wl-paste.
+Only the input driver sees the outer display after compositor startup. The
+test uses a private socket and takes clipboard ownership from an external
+client before copying. A round trip within FLTK would miss a stale selection
+serial. It never uses the desktop clipboard.
+
+The Linux workaround in `src/terminal_paste.rs` depends on the bundled
+fltk-sys 1.5.23 Wayland driver. On a toolkit change, check the seat listener
+data, structure and copy implementation and rerun both modes. Remove the
+workaround when native Copy offers the current input serial itself.

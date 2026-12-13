@@ -225,10 +225,25 @@ pub(super) fn header_event(
     id: ConsoleId,
     focus: &Rc<Focus>,
     pointer: &HeaderPointer,
-    harness_width: i32,
+    harness_width: impl FnOnce() -> i32,
     pane_actions: app::Sender<Action>,
     workspace_actions: app::Sender<Action>,
 ) -> Option<bool> {
+    // The usual hot paths are movement inside the grid and FLTK's
+    // per-flush NoEvent. Neither needs text measurement or button layout.
+    // Preserve a captured press and the transition out of a hovered button.
+    let captured = pointer.grab.get() || pointer.pressed.get().is_some();
+    let relevant = match event {
+        Event::Push | Event::Enter | Event::Move => {
+            pointer.hover.get().is_some() || app::event_y() < frame.y() + pane_header::VIEWPORT_TOP
+        }
+        Event::Released | Event::Drag => captured,
+        Event::Leave | Event::Hide | Event::Unfocus => captured || pointer.hover.get().is_some(),
+        _ => false,
+    };
+    if !relevant {
+        return None;
+    }
     header_event_at(
         frame,
         event,
@@ -240,7 +255,7 @@ pub(super) fn header_event(
         id,
         focus,
         pointer,
-        harness_width,
+        harness_width(),
         pane_actions,
         workspace_actions,
     )

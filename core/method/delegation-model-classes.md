@@ -109,7 +109,9 @@ overrides both, and a subagent with neither runs at the session's level,
 /model-config, retrieved 2026-11-09). Prime Agent takes the spawn's effort as
 `thinking=`. opencode's projection leaves the key out and carries the effort
 as the model map cell's `#<variant>`, which OpenCode 2 registers; whether the
-provider applies it is not recorded. Codex, GitHub Copilot: not recorded.
+provider applies it is not recorded. On Codex pass the mapped model and effort at spawn.
+Agent TOML omits both to preserve the step's choice. Report any required
+choice the host cannot express before dispatch. GitHub Copilot: not recorded.
 
 Each agent definition defaults to the effort of the step kind it mostly runs,
 from the table above, and to `medium` where the table has no row

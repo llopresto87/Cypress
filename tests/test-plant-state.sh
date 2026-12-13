@@ -342,18 +342,17 @@ rm -rf "$WORK"
 
 case_stamp_keys() {
 local WORK; WORK="$(mktemp -d)"
-# One `install.sh all` over a plant the stamp records codex in, its stamp
+# One `install.sh all` over a plant the stamp records github-copilot in, its stamp
 # carrying two keys the installer does not own, holds two sub-cases; each
 # reports on its own, so a failure of one does not hide the other.
 # S11: a key the installer does not own is carried forward: JSON-equal value,
 # original order, after the installer's own keys. `zz_note` sits before the
 # installer's keys and `aa_annotation` after, so neither sorting nor the
 # fixture's own position passes by accident.
-# codex is outside `all`, so the tools list only keeps it if adapters accumulate.
-# S8 (SPEC-0001, ADR-0009): `all` names the frozen host it skips, codex, in a
-# WARNING and leaves .codex/ byte-identical; the WARNING is
+# S8 (SPEC-0001, ADR-0009): `all` names the frozen host it skips, github-copilot, in a
+# WARNING and leaves .github/ byte-identical; the WARNING is
 # FROZEN_PROJECTION_LEFT_STALE.
-local T="$WORK/stamp-keys"; base "$T" claude-code codex --legal-corpus no
+local T="$WORK/stamp-keys"; base "$T" claude-code github-copilot --legal-corpus no
 python3 - "$T/.cypress/seed.json" <<'PY' || fail "S11: could not write the stamp fixture"
 import json, sys
 p = sys.argv[1]
@@ -363,26 +362,28 @@ out.update(d)
 out["aa_annotation"] = {"reviewed_by": "owner", "rounds": [1, 2], "ok": True}
 open(p, "w", encoding="utf-8").write(json.dumps(out, indent=2) + "\n")
 PY
-[[ "$(field "$T/.cypress/seed.json" tools)" == *codex* ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — the stamp does not record codex"
-[[ -d "$T/.codex" ]] || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — no .codex/ to compare"
+[[ "$(field "$T/.cypress/seed.json" tools)" == "claude-code github-copilot" ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — expected only claude-code and github-copilot"
+[[ -f "$T/.github/copilot-instructions.md" ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: setup — no Copilot instructions to compare"
+printf '\n<!-- local Copilot edit -->\n' >> "$T/.github/copilot-instructions.md"
 tree_sum() { (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec cksum {} + | LC_ALL=C sort); }
-local before; before="$(tree_sum "$T/.codex")"
+local before; before="$(tree_sum "$T/.github")"
 local err="$WORK/all.err" bad=0
 "$ROOT/install.sh" all --project-dir "$T" >/dev/null 2>"$err" \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS and S11: install.sh all over a stamp recording codex and carrying two unknown keys failed"; }
-( grep -i 'not refreshed' "$err" | grep -qF 'codex' \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name codex as not refreshed"; }
-grep -qF 'install.sh all codex' "$err" \
-    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name the command that refreshes codex (install.sh all codex)"; }
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS and S11: install.sh all over a stamp recording github-copilot and carrying two unknown keys failed"; }
+( grep -i 'not refreshed' "$err" | grep -qF 'github-copilot' \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name github-copilot as not refreshed"; }
+grep -qF 'install.sh all github-copilot' "$err" \
+    || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: stderr does not name the command that refreshes github-copilot (install.sh all github-copilot)"; }
 grep -i 'not refreshed' "$err" | grep -qF 'WARNING' \
     || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip is not printed as a WARNING"; }
 ! grep -q 'DEPRECATED' "$err" \
     || { cat "$err" >&2; fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the skip path printed the DEPRECATED notice for a host that all did not install"; }
-[[ "$before" == "$(tree_sum "$T/.codex")" ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: install.sh all changed .codex/, which it no longer installs"
-[[ " $(field "$T/.cypress/seed.json" tools) " == *" codex "* ]] \
-    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the stamp forgot codex (ADAPTERS_ACCUMULATE)"
+[[ "$before" == "$(tree_sum "$T/.github")" ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: install.sh all changed the frozen .github/ projection"
+[[ " $(field "$T/.cypress/seed.json" tools) " == *" github-copilot "* ]] \
+    || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS: the stamp forgot github-copilot (ADAPTERS_ACCUMULATE)"
 echo "  ALL_NAMES_SKIPPED_FROZEN_HOSTS: all names the skipped frozen host and leaves it untouched — OK"
 ) || bad=1
 python3 - "$T/.cypress/seed.json" <<'PY' || { echo "FAIL: S11 UNKNOWN_STAMP_KEYS_SURVIVE: see the line above" >&2; bad=1; }
@@ -403,9 +404,12 @@ if d["aa_annotation"] != {"reviewed_by": "owner", "rounds": [1, 2], "ok": True}:
     sys.exit(f"S11: aa_annotation changed: {d['aa_annotation']!r}")
 if d.get("legal_corpus") != "no":
     sys.exit(f"S11: the owner's legal_corpus decision did not survive: {d.get('legal_corpus')!r}")
-if d.get("tools", "").split() != ["claude-code", "codex", "opencode", "prime-agent"]:
+if d.get("tools", "").split() != ["claude-code", "github-copilot", "opencode", "prime-agent", "codex"]:
     sys.exit(f"S11: the installed adapters did not accumulate: {d.get('tools')!r}, "
-             "expected 'claude-code codex opencode prime-agent'")
+             "expected 'claude-code github-copilot opencode prime-agent codex'")
+codex = [p for p in d["agent_projections"] if p["tool"] == "codex"]
+if codex != [{"tool": "codex", "path": ".codex/agents/{name}.toml", "verbatim": False}]:
+    sys.exit(f"S5: the stamp does not describe the native Codex agent projection: {codex!r}")
 PY
 [[ $bad -eq 0 ]] || fail "ALL_NAMES_SKIPPED_FROZEN_HOSTS or S11 UNKNOWN_STAMP_KEYS_SURVIVE failed: see the lines above"
 # STAMP_NOT_AN_OBJECT: a JSON array stamp is moved to a .bak-<ts> sibling, a
@@ -487,7 +491,7 @@ PLANT_CACHE="$(mktemp -d)"; export PLANT_CACHE
 SCN="$(mktemp)"
 trap 'rm -rf "$PLANT_CACHE" "$SCN"' EXIT
 for b in "claude-code" "claude-code --legal-corpus yes --legal-jurisdiction it" \
-    "claude-code --legal-corpus no" "claude-code codex --legal-corpus no" \
+    "claude-code --legal-corpus no" "claude-code github-copilot --legal-corpus no" \
     "claude-code --legal-corpus yes" prime-agent; do
   printf 'plant-state base %s\t%s\n' "$b" "source \"$ROOT/tests/helpers/plant.sh\" && plant_base $b" >> "$SCN"
 done

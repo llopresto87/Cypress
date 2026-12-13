@@ -40,6 +40,22 @@ does not resolve stops the spawn, which reports it.
 High-effort steps run in the authoring class, so the map has no
 investigation-high row.
 
+## Codex
+
+Use the model IDs offered by the owner's Codex session. A missing table,
+placeholder or dash inherits the caller's model. Select the row for the
+step and pass its model and reasoning effort when spawning. A filled
+selector that cannot be used stops the spawn. Earlier plants can add this
+section without changing the OpenCode and Prime Agent table.
+
+| Class | Effort | Codex |
+|---|---|---|
+| authoring | high | `<model-id>` |
+| authoring | medium | `<model-id>` |
+| authoring | low | `<model-id>` |
+| investigation | medium | `<model-id>` |
+| investigation | low | `<model-id>` |
+
 ## Billing and cache lifetime
 
 The owner's answers, asked with the plant facts (`grow.plant-facts`). Each
@@ -55,4 +71,4 @@ and this page records what was chosen and for which billing.
 ## When a model changes
 
 Edit the row, then re-run `install.sh opencode` so the opencode agents pick it
-up. Prime Agent reads this page on each spawn.
+up. Codex and Prime Agent read this page on each spawn.

@@ -72,6 +72,7 @@ case_block_declared() {
   assert_clean_refusal "preflight/.claude" "$P1" ".claude" claude-code empty
   P2="$W/block-hooks"; mkdir -p "$P2"
   assert_clean_refusal "preflight/.github/hooks" "$P2" ".github/hooks" github-copilot empty
+  assert_clean_refusal "preflight/.agents/skills" "$W/block-native-skills" ".agents/skills" codex empty
   ok "a file at a declared destination refuses before writing anything"
 }
 
@@ -229,16 +230,19 @@ caseCHECK_WITHOUT_COPILOT_SAYS_SO() {  # D3: silence would read as "in sync" in 
   out="$("$ROOT/install.sh" all --check --project-dir "$E" 2>&1)" && rc=0 || rc=$?
   [[ $rc -eq 0 ]] || fail "D3: all --check with no generated views in scope must exit 0; got $rc: $out"
   grep -qi 'no generated views' <<<"$out" || fail "D3: all --check did not say no generated views are in scope: $out"
-  F="$W/check-codex-only"; base "$F" claude-code codex   # (2) a record with neither github-copilot nor opencode
-  grep -q 'github-copilot' "$F/.cypress/seed.json" \
-      && fail "D3: setup record carries github-copilot, so this arm asserts nothing"
-  python3 -c 'import json,sys; sys.exit("opencode" in json.load(open(sys.argv[1]))["tools"].split())' "$F/.cypress/seed.json" \
-      || fail "D3: setup record carries opencode, so this arm asserts nothing"
+  F="$W/check-codex-only"; base "$F" codex              # (2) only Codex is recorded
+  python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["tools"] != "codex")' "$F/.cypress/seed.json" \
+      || fail "D3: setup did not record exactly codex"
   out="$("$ROOT/install.sh" all --check --project-dir "$F" 2>&1)" && rc=0 || rc=$?
   [[ $rc -eq 0 ]] || fail "D3: all --check on a codex-only plant must exit 0; got $rc: $out"
-  grep -qi 'no generated views' <<<"$out" \
-      || fail "D3: all --check on a plant without github-copilot recorded did not say no generated views are in scope: $out"
-  ok "CHECK_WITHOUT_COPILOT_SAYS_SO: all --check without github-copilot recorded says so"
+  ! grep -qi 'Copilot views up to date' <<<"$out" || fail "D3: all --check checked unrecorded Copilot views: $out"
+  victim="$F/.codex/agents/implementer.toml"
+  [[ -f "$victim" ]] || fail "D3: setup has no Codex implementer projection to drift"
+  printf '\n# drifted by hand\n' >> "$victim"
+  out="$("$ROOT/install.sh" all --check --project-dir "$F" 2>&1)" && rc=0 || rc=$?
+  [[ $rc -ne 0 ]] && grep -q 'STALE' <<<"$out" && grep -qF 'implementer.toml' <<<"$out" \
+      || fail "D3: all --check did not name the stale Codex implementer projection: $out"
+  ok "CHECK_WITHOUT_COPILOT_SAYS_SO: all --check names empty scope and catches drift in a Codex-only plant"
 }
 
 caseALL_CHECK_INCLUDES_RECORDED_COPILOT() {  # D4: a recorded Copilot host is checked by `all --check`
@@ -382,7 +386,7 @@ plant_cache_init
 SCN="$(mktemp)"
 trap 'rm -rf ${PLANT_CACHE_OWNED:+"$PLANT_CACHE_OWNED"} "$SCN"' EXIT
 # The bases, built once each before the cases, which only copy them.
-for b in claude-code github-copilot opencode codex prime-agent "claude-code codex" "all github-copilot"; do
+for b in claude-code github-copilot opencode codex prime-agent "all github-copilot"; do
   printf 'install-adoption base %s\t%s\n' "$b" "source \"$ROOT/tests/helpers/plant.sh\" && plant_base $b" >> "$SCN"
 done
 printf 'install-adoption base adopted\t%s\n' "bash \"$SELF\" __case adopted_base" >> "$SCN"

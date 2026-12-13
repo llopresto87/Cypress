@@ -34,6 +34,8 @@ pub(super) mod scrollback;
 mod stop_terminal;
 mod terminal_attention;
 mod terminal_find;
+mod terminal_menu;
+mod text_edit_menu;
 mod terminal_review;
 #[cfg(unix)]
 pub(crate) use registration::{exec_registered, EXEC_ARG};
@@ -285,6 +287,7 @@ enum Action {
     PaneCommand(PaneCommand, u64, bool),
     /// The header's "more" button asked for the console's control menu.
     PaneMenu(pane_menu::MenuRequest),
+    TerminalMenu(ConsoleId, i32, i32),
     /// Open the title editor over this console's header.
     RenamePane(ConsoleId),
     /// The title editor ended: whether to keep the text, and whether the keyboard
@@ -1082,7 +1085,8 @@ impl Focus {
     }
 
     fn accepts_input(&self, id: ConsoleId) -> bool {
-        !self.review_intent_blocks_input()
+        !crate::terminal_drop::panel_open()
+            && !self.review_intent_blocks_input()
             && !self.find_blocks_new_input(id)
             && self.accepts_pointer_replay(id)
     }
@@ -2263,6 +2267,7 @@ fn new_pane(
     });
     let pointer_queue = Rc::new(PointerQueue::default());
     let event_pointer_queue = pointer_queue.clone();
+    let menu_press = Cell::new(None);
     frame.handle(move |frame, event| {
         let queue_pointer = |frame: &mut Frame| {
             let Some(session) = event_session.upgrade() else {
@@ -2290,22 +2295,20 @@ fn new_pane(
         {
             return true;
         }
-        // The header's icon buttons are handled here, before terminal pointer
-        // routing, so a click on them never reaches the terminal. Only the
-        // events `header_event` acts on measure the harness label: under X11
-        // every window flush sends an event 0 to every widget, which used to
-        // lay that text out once per pane per frame.
-        let header_event = matches!(
-            event,
-            Event::Push
-                | Event::Drag
-                | Event::Released
-                | Event::Move
-                | Event::Enter
-                | Event::Leave
-                | Event::Hide
-                | Event::Unfocus
-        );
+        // Keep both halves of a local menu gesture out of terminal mouse
+        // reporting and the inspector's click-to-dismiss path.
+        match event {
+            Event::Push | Event::Hide | Event::Unfocus => menu_press.set(None),
+            Event::Drag if menu_press.get().is_some() => return true,
+            Event::Released if menu_press.get().is_some() => {
+                let (x, y) = menu_press.take().unwrap();
+                if app::event_inside_widget(frame) {
+                    pane_actions.send(Action::TerminalMenu(id, x, y));
+                }
+                return true;
+            }
+            _ => {}
+        }
         let harness_width = || {
             event_session
                 .upgrade()
@@ -2317,27 +2320,36 @@ fn new_pane(
                 })
                 .unwrap_or(0)
         };
-        if let Some(handled) = header_event
-            .then(|| {
-                pane_menu::header_event(
-                    frame,
-                    event,
-                    id,
-                    &focus,
-                    &header_pointer,
-                    harness_width(),
-                    pane_actions,
-                    workspace_actions,
-                )
-            })
-            .flatten()
-        {
+        if let Some(handled) = pane_menu::header_event(
+            frame,
+            event,
+            id,
+            &focus,
+            &header_pointer,
+            harness_width,
+            pane_actions,
+            workspace_actions,
+        ) {
             return handled;
         }
         match event {
             Event::Push => {
                 if !focus_pane(frame, id, &focus, true) {
                     return false;
+                }
+                if app::event_y() >= frame.y() + pane_header::VIEWPORT_TOP
+                    && terminal_menu::secondary_click(app::event_button(), app::event_state())
+                    && event_session.upgrade().is_some_and(|session| {
+                        let session = session.borrow();
+                        event_pointer.borrow().allows_menu(
+                            &session.term,
+                            session.user_stop_requested,
+                            app::event_state(),
+                        )
+                    })
+                {
+                    menu_press.set(Some((app::event_x(), app::event_y())));
+                    return true;
                 }
                 queue_pointer(frame);
                 true
@@ -2346,7 +2358,6 @@ fn new_pane(
             // A file dropped on a terminal pane is typed like a paste.
             Event::DndEnter | Event::DndDrag => {
                 let accept = drop_accepts(frame, id, &focus, &event_session);
-                if event == Event::DndEnter { eprintln!("DNDTRACE enter pane={} accept={accept}", id.serial()); }
                 let hover = accept.then_some(id.serial());
                 if (accept || crate::terminal_drop::hovering(id.serial()))
                     && crate::terminal_drop::set_hover(hover)
@@ -2364,7 +2375,6 @@ fn new_pane(
                 true
             }
             Event::DndRelease => {
-                eprintln!("DNDTRACE release pane={} accepts={} launch={} confirming={} reader={} review={} intent={} find={} ownership={} visible={} active={}", id.serial(), drop_accepts(frame, id, &focus, &event_session), focus.launch.get().is_some(), focus.confirming_dialog.get(), focus.reader_blocks_input.get(), focus.review_blocks_input.get(), focus.review_intent_blocks_input(), focus.find_blocks_new_input(id), focus.ownership.blocks_input(), frame.visible_r(), frame.active_r());
                 if crate::terminal_drop::hovering(id.serial()) {
                     crate::terminal_drop::set_hover(None);
                     frame.redraw();
@@ -2379,7 +2389,7 @@ fn new_pane(
                     false
                 }
             }
-            Event::Paste if { let armed = crate::terminal_drop::take_armed(id.serial()); eprintln!("DNDTRACE paste pane={} armed={armed} len={} text={:?}", id.serial(), app::event_length(), app::event_text()); armed } => {
+            Event::Paste if crate::terminal_drop::take_armed(id.serial()) => {
                 let length = usize::try_from(app::event_length()).unwrap_or(0);
                 let payload = (length <= crate::terminal_drop::MAX_PAYLOAD_BYTES)
                     .then(app::event_text)
@@ -2405,13 +2415,9 @@ fn new_pane(
                 }
                 true
             }
-            // FLTK delivers a requested clipboard read here (see
-            // `terminal_paste::clipboard_text_for`); macOS reads it directly.
-            #[cfg(not(target_os = "macos"))]
-            Event::Paste => {
-                crate::terminal_paste::deliver_paste_event();
-                true
-            }
+            // Clipboard replies have a separate receiver. Ignore late
+            // drop data after the gesture expired or was cancelled.
+            Event::Paste => true,
             Event::Leave => {
                 queue_pointer(frame);
                 false
@@ -2554,22 +2560,20 @@ fn new_pane(
                         return true;
                     }
                 }
-                if clipboard_copy_shortcut(key, state) && frame.has_focus() {
-                    focus.paste.request_copy(id, &mut session.borrow_mut());
-                    frame.redraw();
+                if terminal_menu::menu_key(key, state) && frame.has_focus() {
+                    pane_actions.send(Action::TerminalMenu(
+                        id,
+                        frame.x() + 16,
+                        frame.y() + pane_header::VIEWPORT_TOP,
+                    ));
                     return true;
                 }
-                if clipboard_paste_shortcut(key, state) {
-                    if session.borrow().user_stop_requested {
-                        return true;
+                if let Some(edit) = terminal_menu::shortcut(key, state) {
+                    if !frame.has_focus() {
+                        return false;
                     }
-                    if frame.has_focus() {
-                        if !focus.paste.request_paste(id, &mut session.borrow_mut()) {
-                            frame.redraw();
-                        }
-                        return true;
-                    }
-                    return false;
+                    edit.apply(frame, id, &focus, &mut session.borrow_mut());
+                    return true;
                 }
                 let mut session = session.borrow_mut();
                 if let Some(delta) = session.scrollback_key(key, state) {
@@ -2873,7 +2877,7 @@ fn stopped_pane(
             id,
             &focus,
             &header_pointer,
-            0,
+            || 0,
             pane_actions,
             pane_actions,
         ) {
@@ -3077,14 +3081,7 @@ fn drop_accepts(
         && frame.visible_r()
         && frame.active_r()
         && session.upgrade().is_some_and(|session| {
-            session.try_borrow().is_ok_and(|session| {
-                !session.input_stop.is_stopped()
-                    && !session.user_stop_requested
-                    && !session.connection_closed
-                    && session.exit_status.is_none()
-                    && session.failure.is_none()
-                    && session.writer.is_some()
-            })
+            session.try_borrow().is_ok_and(|session| terminal_menu::can_paste(&session))
         })
 }
 
@@ -3095,10 +3092,15 @@ fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bo
     if focus.input.get().is_some_and(|active| active != id) {
         let _ = focus.clear_input();
     }
+    let already_focused = focus.selected.get() == Some(id)
+        && focus.input.get() == Some(id)
+        && frame.has_focus();
     focus.select(id);
     let input = (frame.take_focus().is_ok() && live).then_some(id);
     focus.set_input(input);
-    app::redraw();
+    if !already_focused || input.is_none() {
+        app::redraw();
+    }
     true
 }
 
@@ -3626,15 +3628,11 @@ impl OutputTurns {
     }
 }
 
-/// Wake the loop once when a held repaint comes due; one timer at a time.
-fn arm_redraw_timer(armed: &Rc<Cell<bool>>, wait: std::time::Duration) {
-    if !armed.replace(true) {
-        let armed = armed.clone();
-        app::add_timeout3(wait.as_secs_f64(), move |_| {
-            armed.set(false);
-            app::awake();
-        });
-    }
+/// Keep the earliest deadline across panes. Rebuild it on every pass so
+/// cancelled paints do not leave a timer behind or delay a faster pane.
+fn redraw_deadline(current: Option<Instant>, now: Instant, wait: Duration) -> Option<Instant> {
+    let next = now.checked_add(wait).unwrap_or(now);
+    Some(current.map_or(next, |old| old.min(next)))
 }
 
 /// One pass of the `--bench` driver (see bench.rs): launch the next pane,
@@ -4235,37 +4233,6 @@ pub(crate) fn run(
         },
     );
     let mut active_find: Option<ActiveTerminalFind> = None;
-    let mut paste_confirmation = multiline_paste::confirmation();
-    let paste_confirmation_target = Rc::new(Cell::new(None));
-    let mut pending_multiline: Option<multiline_paste::Pending> = None;
-    let mut paste_confirmation_serial = 0u64;
-    for (button, confirm) in [
-        (&mut paste_confirmation.keep, false),
-        (&mut paste_confirmation.stop, true),
-    ] {
-        let target = paste_confirmation_target.clone();
-        button.set_callback(move |_| {
-            if let Some(serial) = target.get() {
-                send.send(Action::ResolveMultilinePaste(serial, confirm));
-            }
-        });
-        let target = paste_confirmation_target.clone();
-        let confirmation_focus = focus.clone();
-        button.handle(move |button, event| {
-            theme::outlined::hover(button, event);
-            if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
-                confirmation_focus.observe_window();
-            }
-            if event == Event::KeyDown && app::event_key() == Key::Escape {
-                if let Some(serial) = target.get() {
-                    send.send(Action::ResolveMultilinePaste(serial, false));
-                }
-                return true;
-            }
-            false
-        });
-    }
-    outer.fixed(&paste_confirmation.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&find_bar.panel, LIFECYCLE_HEIGHT);
     outer.fixed(&stop_confirmation.panel, LIFECYCLE_HEIGHT);
     // The notice strip is hidden until there is a notice. (FLTK reads a fixed
@@ -4492,6 +4459,39 @@ pub(crate) fn run(
     // temporary secondary strip (see the toolbar note).
     let mut status_bar = status_bar::StatusBar::new(send);
     root.fixed(&status_bar.widget, status_bar::STATUS_BAR_HEIGHT);
+    // Swap the confirmation into the status bar's slot. Adding another
+    // row would resize the PTY and invalidate the paste it is asking about.
+    let mut paste_confirmation = multiline_paste::confirmation();
+    let paste_confirmation_target = Rc::new(Cell::new(None));
+    let mut pending_multiline: Option<multiline_paste::Pending> = None;
+    let mut paste_confirmation_serial = 0u64;
+    for (button, confirm) in [
+        (&mut paste_confirmation.keep, false),
+        (&mut paste_confirmation.stop, true),
+    ] {
+        let target = paste_confirmation_target.clone();
+        button.set_callback(move |_| {
+            if let Some(serial) = target.get() {
+                send.send(Action::ResolveMultilinePaste(serial, confirm));
+            }
+        });
+        let target = paste_confirmation_target.clone();
+        let confirmation_focus = focus.clone();
+        button.handle(move |button, event| {
+            theme::outlined::hover(button, event);
+            if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
+                confirmation_focus.observe_window();
+            }
+            if event == Event::KeyDown && app::event_key() == Key::Escape {
+                if let Some(serial) = target.get() {
+                    send.send(Action::ResolveMultilinePaste(serial, false));
+                }
+                return true;
+            }
+            false
+        });
+    }
+    root.fixed(&paste_confirmation.panel, status_bar::STATUS_BAR_HEIGHT);
     root.end();
     // The left sidebar IS the inspector: its drill-in page and the inspector panel
     // (records, paging, query controls) are window-level widgets placed over the
@@ -4623,6 +4623,15 @@ pub(crate) fn run(
         if shortcuts::recording() && event == Event::Shortcut {
             return true;
         }
+        // A foreground panel owns its own keys. In particular F2 and
+        // navigation shortcuts must not send focus behind an editor.
+        if event == Event::Shortcut
+            && (crate::terminal_drop::panel_open()
+                || shortcut_focus.find_owner.get().is_some()
+                || shortcut_focus.confirming_dialog.get())
+        {
+            return false;
+        }
         // Control+Shift+F8 (terminal references) and Control+Shift+F9 (toggle the
         // sidebar) belonged to the retired toolbar's buttons, so they worked from
         // any focus that did not consume them. They still do.
@@ -4654,11 +4663,12 @@ pub(crate) fn run(
             return true;
         }
         if event == Event::Shortcut
-            && app::focus().is_some_and(|widget| {
-                shortcut_widgets
-                    .iter()
-                    .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
-            })
+            && (shortcut_focus.selected.get().is_none()
+                || app::focus().is_some_and(|widget| {
+                    shortcut_widgets
+                        .iter()
+                        .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
+                }))
         {
             if let Some(command) = PaneCommand::from_shortcut(
                 app::event_key(),
@@ -4806,6 +4816,7 @@ pub(crate) fn run(
     // A header "more" menu waits here until this iteration's footer state (the
     // availability of Stop, Start, Review and the scrollback actions for the
     // selected console) has been refreshed; the menu then opens from it.
+    let mut pending_terminal_menu = None;
     let mut pending_pane_menu: Option<pane_menu::MenuRequest> = None;
     // The dock's menus (a chip's, and the `+N` chip's), shown after the actions
     // like the pane menu, and a rename that waits for its pane to be shown.
@@ -4912,7 +4923,7 @@ pub(crate) fn run(
     let mut bench_driver = crate::bench::driver();
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
-    let redraw_timer = Rc::new(Cell::new(false));
+    let mut redraw_due = None;
     // A pass woken after a wait for the window's frame takes the output of
     // every pane that has some (see `wait_ui`).
     let mut frame_pass: bool;
@@ -4923,10 +4934,15 @@ pub(crate) fn run(
             let started = Instant::now();
             pooled(app::flush);
             redraw_gate.note_flush(started, started.elapsed());
+        } else if redraw_due.is_some() && window.damage() {
+            // Account for drawing before converting the absolute deadline
+            // to a relative wait. Waiting an entire frame *after* a slow
+            // flush would add that paint time to every subsequent frame.
+            pooled(app::flush);
         }
         let shown;
         (shown, frame_pass) =
-            crate::wait_ui(&app, crate::frame_pending_after_flush(&window));
+            crate::wait_ui(&app, crate::frame_pending_after_flush(&window), redraw_due);
         shown
     } {
         if console_notice
@@ -4952,9 +4968,7 @@ pub(crate) fn run(
                 }
             }
         }
-        if let Some(wait) = wait {
-            arm_redraw_timer(&redraw_timer, wait);
-        }
+        redraw_due = wait.and_then(|delay| redraw_deadline(None, now, delay));
         if let Some(driver) = bench_driver.as_mut() {
             bench_step(
                 driver,
@@ -6607,7 +6621,11 @@ pub(crate) fn run(
                     if refusal.is_some() || focus.ownership.epoch() != epoch {
                         continue;
                     }
-                    clear_console_input(&focus, &mut panes);
+                    // The theme button leaves native keyboard focus alone.
+                    // Keep the terminal's logical keyboard owner in sync.
+                    if !matches!(action, AppearanceAction::ToggleTheme) {
+                        clear_console_input(&focus, &mut panes);
+                    }
                     let (field, edit) = match action {
                         AppearanceAction::Focus => {
                             // Ctrl+Shift+F10 used to focus the footer's theme button.
@@ -6880,6 +6898,10 @@ pub(crate) fn run(
                     if gated_intent && action_epoch.is_some() {
                         focus.ownership.end_navigation_action();
                     }
+                    continue;
+                }
+                Action::TerminalMenu(id, x, y) => {
+                    pending_terminal_menu = Some((id, x, y));
                     continue;
                 }
                 Action::PaneMenu(request) => {
@@ -7888,7 +7910,18 @@ pub(crate) fn run(
             {
                 continue;
             }
-            clear_console_input(&focus, &mut panes);
+            // Navigation requests may do nothing or queue a later switch.
+            // Only hand off the keyboard once the operation is committed.
+            if !matches!(
+                action,
+                Action::ToggleArrange
+                    | Action::Workspace(
+                        WorkspaceAction::Step(_) | WorkspaceAction::New
+                        | WorkspaceAction::Show(..) | WorkspaceAction::Move(..)
+                    )
+            ) {
+                clear_console_input(&focus, &mut panes);
+            }
             notice = None;
             let selected = focus.selected.get();
             // Replace console `$id` with a plain terminal (a new shell, in
@@ -8485,6 +8518,7 @@ pub(crate) fn run(
                 }
                 Action::ToggleArrange => {
                     if arrangement_enabled && layout.visible_consoles().len() > 1 {
+                        clear_console_input(&focus, &mut panes);
                         let arranging = !focus.arranging.get();
                         focus.arranging.set(arranging);
                         if arranging {
@@ -8518,6 +8552,16 @@ pub(crate) fn run(
                     let Some(restored) = workspaces.switch(index, &mut layout, selected) else {
                         continue;
                     };
+                    clear_console_input(&focus, &mut panes);
+                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+                        panel.close();
+                    }
+                    if let Some(panel) = bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
+                        panel.close();
+                    }
+                    if let Some(panel) = settings_panel.as_mut().filter(|panel| panel.is_open()) {
+                        panel.close();
+                    }
                     // The Arrange bar works on the tree that was shown.
                     if focus.arranging.replace(false) {
                         arrange.panel.hide();
@@ -8683,6 +8727,7 @@ pub(crate) fn run(
                     };
                     match workspaces.move_console(id, target, &mut layout) {
                         Ok(closed) => {
+                            clear_console_input(&focus, &mut panes);
                             if selected.is_none_or(|selected| selected == id) {
                                 let next = match closed {
                                     Close::Empty => None,
@@ -8722,6 +8767,7 @@ pub(crate) fn run(
                 | Action::Accessibility(..)
                 | Action::FocusPane(_)
                 | Action::PaneMenu(_)
+                | Action::TerminalMenu(..)
                 | Action::RenamePane(_)
                 | Action::RenameEnd(..)
                 | Action::TopBarMenu(..)
@@ -9053,12 +9099,14 @@ pub(crate) fn run(
                 paste_confirmation
                     .question
                     .set_label(&multiline_paste::question(pending.breaks));
+                status_bar.widget.hide();
                 paste_confirmation.panel.show();
                 focus_paste_confirmation = true;
             } else {
                 paste_confirmation.panel.hide();
+                status_bar.widget.show();
             }
-            outer.layout();
+            root.layout();
         }
         let confirmation_current = pending_clear_history.is_some()
             || confirmation_target
@@ -10100,6 +10148,12 @@ pub(crate) fn run(
                 dock,
             });
         }
+        text_edit_menu::show_pending(&focus);
+        if let Some((id, x, y)) = pending_terminal_menu.take() {
+            if let Some(pane) = panes.get_mut(&id) {
+                terminal_menu::show(pane, id, &focus, x, y);
+            }
+        }
         let mut dropped_text: Option<String> = None;
         let output_ready = focus
             .paste
@@ -10153,15 +10207,12 @@ pub(crate) fn run(
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
                             match dropped {
                                 Some(text) => Ok(Some(text)),
-                                None => crate::terminal_paste::clipboard_text_for(&pane.frame),
+                                None => crate::terminal_paste::clipboard_text(),
                             }
                         }) {
                             let mut terminal = session.borrow_mut();
-                            let breaks = multiline_paste::confirmation_breaks(
-                                registered_mode,
-                                terminal.bracketed_paste(),
-                                &snapshot,
-                            );
+                            let breaks =
+                                multiline_paste::confirmation_breaks(registered_mode, &snapshot);
                             match (snapshot, breaks) {
                                 (Ok(Some(text)), 1..) => {
                                     paste_confirmation_serial =
@@ -10208,7 +10259,7 @@ pub(crate) fn run(
                     {
                         let text = session.borrow_mut().finish_copy(selection);
                         if let Some(text) = text {
-                            app::copy(&text);
+                            crate::terminal_paste::copy(&text);
                         }
                         pane.frame.redraw();
                     }
@@ -10221,7 +10272,7 @@ pub(crate) fn run(
                         let mut session = session.borrow_mut();
                         let selection = crate::terminal_selection::copy_text(&session.term);
                         if let Some(text) = session.finish_copy(selection) {
-                            app::copy(&text);
+                            crate::terminal_paste::copy(&text);
                         }
                         pane.frame.redraw();
                     }
@@ -10463,7 +10514,10 @@ pub(crate) fn run(
                         && !scrollback_changed
                         && attention == previous_attention;
                     let verdict = if output_only {
-                        redraw_gate.request(id, now)
+                        match session.key_sent.take() {
+                            Some(sent) => redraw_gate.after_key(id, now, sent),
+                            None => redraw_gate.request(id, now),
+                        }
                     } else {
                         redraw_gate.painted(id, now);
                         crate::redraw_gate::Verdict::Now
@@ -10478,7 +10532,7 @@ pub(crate) fn run(
                             pane.frame.redraw();
                         }
                         crate::redraw_gate::Verdict::Later(wait) => {
-                            arm_redraw_timer(&redraw_timer, wait);
+                            redraw_due = redraw_deadline(redraw_due, now, wait);
                         }
                         // The frame callback wakes the loop.
                         crate::redraw_gate::Verdict::Frame => {}
@@ -11064,6 +11118,17 @@ pub(crate) fn self_check() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fast_pane_can_advance_the_next_wait_without_postponing_it() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        let slow = super::redraw_deadline(None, now, ms(70));
+        let fast = super::redraw_deadline(slow, now + ms(3), ms(12));
+        assert_eq!(fast, Some(now + ms(15)));
+        assert_eq!(super::redraw_deadline(fast, now + ms(5), ms(65)), fast);
+    }
+
     #[test]
     fn a_records_error_reads_as_a_sentence_without_an_os_error_number() {
         assert_eq!(
@@ -11769,12 +11834,12 @@ mod tests {
         let mut session = Session::open_plain_terminal(
             Path::new("/bin/sh"),
             &folder,
-            TerminalSize::new(120, 30),
+            TerminalSize::new(512, 30),
             budget.reserve().unwrap(),
         )
         .unwrap();
         session
-            .write(b"printf 'CYPRESS_START=%s\\n' \"$(pwd -P)\"\n")
+            .write(b"printf '\\nCYPRESS_START=%s\\n' \"$(pwd -P)\"\n")
             .unwrap();
         let expected = format!("CYPRESS_START={}", folder.display());
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -11787,15 +11852,17 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             assert_eq!(session.shell_working_directory(), Ok(folder.clone()));
-            session.write(b"cd inner && printf 'CYPRESS_MOVED\\n'\n").unwrap();
+            session.write(b"cd inner && printf '\\nCYPRESS_MOVED\\n'\n").unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             while !session.rows().iter().any(|row| row.trim_end() == "CYPRESS_MOVED") {
                 assert!(Instant::now() < deadline, "the shell never changed folder");
                 session.receive();
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(session.shell_working_directory(), Ok(inner));
+            assert_eq!(session.shell_working_directory(), Ok(inner.clone()));
         }
+        drop(session);
+        std::fs::remove_dir(&inner).unwrap();
     }
 
     #[test]
@@ -11822,13 +11889,13 @@ mod tests {
         let mut session = Session::open_plain_terminal(
             Path::new("/bin/sh"),
             &home,
-            TerminalSize::new(120, 30),
+            TerminalSize::new(512, 30),
             budget.reserve().unwrap(),
         )
         .unwrap();
         assert_eq!(session.harness, "Shell");
         session
-            .write(b"printf 'CYPRESS_PLAIN_CWD=%s\\n' \"$(pwd -P)\"\n")
+            .write(b"printf '\\nCYPRESS_PLAIN_CWD=%s\\n' \"$(pwd -P)\"\n")
             .unwrap();
         let expected = format!("CYPRESS_PLAIN_CWD={}", home.display());
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -1186,14 +1186,14 @@ impl Bookmarks {
                 canvas.clone().redraw();
             }
         });
-        search.handle({
+        super::text_edit_menu::install(&mut search, {
             let shared = shared.clone();
             let canvas = canvas.clone();
             move |input, event| match event {
                 fltk::enums::Event::KeyDown => {
                     let key = app::event_key();
-                    let ctrl_shift = app::event_state().contains(Shortcut::Ctrl | Shortcut::Shift);
-                    let (w, h) = (canvas.w(), canvas.h());
+                    // A name in progress keeps its editing keys and cannot be
+                    // discarded by a panel shortcut.
                     let renaming = shared.state.borrow().renaming.clone();
                     if let Some(row_key) = renaming {
                         return match key {
@@ -1212,6 +1212,13 @@ impl Bookmarks {
                             _ => false,
                         };
                     }
+                    if let Some(action) =
+                        launcher::panel_shortcut(PaneCommand::Bookmarks, key, app::event_state())
+                    {
+                        shared.send.send(action);
+                        return true;
+                    }
+                    let (w, h) = (canvas.w(), canvas.h());
                     let step = |delta: i32| {
                         let mut state = shared.state.borrow_mut();
                         let shown = state.shown().len();
@@ -1236,12 +1243,6 @@ impl Bookmarks {
                         }
                         // Tab would move focus out of the panel.
                         Key::Tab => true,
-                        _ if ctrl_shift
-                            && (key == Key::from_char('b') || key == Key::from_char('B')) =>
-                        {
-                            shared.emit(Event::Dismiss);
-                            true
-                        }
                         _ => false,
                     }
                 }

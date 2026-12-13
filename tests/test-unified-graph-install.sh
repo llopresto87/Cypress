@@ -68,12 +68,12 @@ case_required() {
   for projected in \
     .claude/agents/90-plant-authored.md \
     .opencode/agents/plant-authored.md \
-    .codex/agents/90-plant-authored.md \
+    .codex/agents/plant-authored.toml \
     .prime/agent/agents/90-plant-authored.md \
     .github/agents/plant-authored.agent.md \
     .claude/skills/plant-authored-skill/SKILL.md \
     .opencode/skills/plant-authored-skill/SKILL.md \
-    .codex/skills/plant-authored-skill/SKILL.md \
+    .agents/skills/plant-authored-skill/SKILL.md \
     .prime/agent/skills/plant-authored-skill/SKILL.md \
     .claude/agents/00-orchestrator.md \
     .opencode/skills/context-router/SKILL.md ; do
@@ -82,7 +82,7 @@ case_required() {
   echo "  plant-authored agents and skills reach every harness projection — OK"
   [[ -z "$(find "$TARGET/.claude" "$TARGET/.codex" "$TARGET/.github" -name 'todo*' 2>/dev/null)" ]] || {
     echo "a note under the agent home was projected as a spawnable agent" >&2; exit 1; }
-  [[ ! -e "$TARGET/.claude/skills/index/SKILL.md" ]] || {
+  [[ ! -e "$TARGET/.claude/skills/index/SKILL.md" && ! -e "$TARGET/.agents/skills/index/SKILL.md" ]] || {
     echo "an index page beside the skills was projected as a skill" >&2; exit 1; }
   [[ ! -e "$TARGET/.github/instructions/index-skill.instructions.md" ]] || {
     echo "an index page was projected as a copilot skill instruction" >&2; exit 1; }
@@ -92,10 +92,10 @@ case_required() {
 # Under --symlink the graph home is a tree of symlinks; the roster must still project.
 case_symlink() {
   local SYM; SYM="$(mktemp -d)"; _CLEAN+=("$SYM")
-  "$ROOT/install.sh" claude-code --project-dir "$SYM" --symlink --force >/dev/null 2>&1
+  "$ROOT/install.sh" claude-code codex --project-dir "$SYM" --symlink --force >/dev/null 2>&1
   printf -- '---\nname: symlink-mode\ndescription: a plant agent installed under the symlink link mode\n---\n# symlink-mode\n' \
     > "$SYM/docs/graph/agents/92-symlink-mode.md"
-  "$ROOT/install.sh" claude-code --project-dir "$SYM" --symlink --force >/dev/null 2>&1
+  "$ROOT/install.sh" claude-code codex --project-dir "$SYM" --symlink --force >/dev/null 2>&1
   sym_agents=$(ls "$SYM/.claude/agents"/*.md 2>/dev/null | wc -l | tr -d ' ')
   [[ "$sym_agents" -gt 1 ]] || {
     echo "--symlink projected $sym_agents agent file(s) — an empty roster" >&2; exit 1; }
@@ -103,6 +103,12 @@ case_symlink() {
     echo "--symlink did not project the plant-authored agent" >&2; exit 1; }
   [[ -e "$SYM/.claude/skills/context-router/SKILL.md" ]] || {
     echo "--symlink did not project skills" >&2; exit 1; }
+  [[ -f "$SYM/.codex/agents/symlink-mode.toml" && ! -L "$SYM/.codex/agents/symlink-mode.toml" ]] || {
+    echo "--symlink did not generate the plant-authored Codex agent" >&2; exit 1; }
+  [[ ! -L "$SYM/.agents/skills/context-router/SKILL.md" && -f "$SYM/.agents/skills/context-router/SKILL.md" ]] || {
+    echo "--symlink did not materialize the ordinary Codex skill for native discovery" >&2; exit 1; }
+  [[ -f "$SYM/.agents/skills/cypress-recover/SKILL.md" && ! -L "$SYM/.agents/skills/cypress-recover/SKILL.md" ]] || {
+    echo "--symlink did not generate the Codex command skill" >&2; exit 1; }
   echo "  --symlink projects the roster, plant-authored nodes included — OK"
 }
 
@@ -110,17 +116,39 @@ case_symlink() {
 # are placed in a roster home is case_required's arm (4).)
 case_check() {
   local CHK; CHK="$(mktemp -d)"; _CLEAN+=("$CHK")
-  "$ROOT/install.sh" github-copilot --project-dir "$CHK" --copy --force >/dev/null 2>&1
-  "$ROOT/install.sh" github-copilot --project-dir "$CHK" --check >/dev/null 2>&1 || {
+  local out rc=0 agent skill
+  "$ROOT/install.sh" codex github-copilot --project-dir "$CHK" --copy --force >/dev/null 2>&1
+  "$ROOT/install.sh" all --project-dir "$CHK" --check >/dev/null 2>&1 || {
     echo "--check reported STALE on a freshly installed target" >&2; exit 1; }
-  printf -- '---\nname: plant-own\ndescription: an agent this plant commissioned for itself\n---\n# plant-own\n' \
-    > "$CHK/docs/graph/agents/93-plant-own.md"
+  agent="$CHK/docs/graph/agents/93-plant-own.md"
+  skill="$CHK/docs/graph/skills/local-workflow.md"
+  printf -- '---\nname: plant-own\ndescription: an agent this plant commissioned for itself\n---\n# plant-own\n\nUse the synthetic ledger.\n' > "$agent"
+  printf -- '---\nname: local-workflow\ndescription: the project workflow\n---\n# local-workflow\n' > "$skill"
+  out="$("$ROOT/install.sh" codex --project-dir "$CHK" --check 2>&1)" || rc=$?
+  if [[ $rc -eq 0 ]] || ! grep -qF 'plant-own.toml' <<<"$out" || ! grep -qF 'local-workflow/SKILL.md' <<<"$out"; then
+    echo "Codex --check did not name both missing projections: $out" >&2; exit 1
+  fi
+  "$ROOT/install.sh" codex --project-dir "$CHK" --recompose-agents >/dev/null 2>&1 || {
+    echo "Codex --recompose-agents failed to project the plant's new nodes" >&2; exit 1; }
+  python3 - "$CHK/.codex/agents/plant-own.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as file:
+    agent = tomllib.load(file)
+if agent["name"] != "plant-own" or "Use the synthetic ledger." not in agent["developer_instructions"]:
+    sys.exit("Codex did not compose the plant's charter into its native agent")
+PY
+  cmp -s "$skill" "$CHK/.agents/skills/local-workflow/SKILL.md" || {
+    echo "Codex did not project the plant's native skill from the graph" >&2; exit 1; }
+  "$ROOT/install.sh" codex --project-dir "$CHK" --check >/dev/null 2>&1 || {
+    echo "Codex --check is still stale after recomposition" >&2; exit 1; }
   "$ROOT/install.sh" github-copilot --project-dir "$CHK" --copy --force >/dev/null 2>&1
   [[ -e "$CHK/.github/agents/plant-own.agent.md" ]] || {
     echo "the copilot view did not gain the plant-authored agent" >&2; exit 1; }
   "$ROOT/install.sh" github-copilot --project-dir "$CHK" --check >/dev/null 2>&1 || {
     echo "--check reports STALE for ever once the plant authors an agent" >&2; exit 1; }
-  echo "  --check stays clean when the plant has agents of its own — OK"
+  echo "  --check and recomposition follow the plant's own graph agents and skills — OK"
 }
 
 if [ "${1:-}" = "__case" ]; then "$2"; exit $?; fi

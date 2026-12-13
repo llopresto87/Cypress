@@ -174,7 +174,9 @@ file.
 
 ## Hooks
 
-Three hooks ship in `settings.json`. `route-hook.py` (UserPromptSubmit) and
+[`settings.json`](settings.json) wires the [Claude Code hook scripts](../../DOCUMENTATION.md#term-hook).
+
+`route-hook.py` (UserPromptSubmit) and
 `status-hook.py` (SessionStart) inject context and are wired fail-open with
 `|| true`, so a context hook always lets the prompt through
 ([routing pointer](../../DOCUMENTATION.md#enf-route-hook),
@@ -182,7 +184,7 @@ Three hooks ship in `settings.json`. `route-hook.py` (UserPromptSubmit) and
 The route hook names the router's nodes for the prompt, each id beside its
 node file. Later in the session it names a node already shown by id on one
 `seen:` line, and it does not route a turn a person did not type, such as a
-task notification. Prime Agent runs the same two scripts through its extensions. The status hook runs once per session: it injects the status
+task notification. Prime Agent runs the same two scripts through its extensions. On each SessionStart the status hook injects the status
 register's summary and ends with the line `docs/graph/code-anchor.py
 --compare` prints, which says whether the code moved since canonize last
 recorded the anchor. When the comparison does not finish within 5 s, that
@@ -195,11 +197,11 @@ prompt still goes through. When the router itself crashes, the route hook
 prints one line, `No route: graph-lint.py exit <status>: <its last stderr
 line>`, and the prompt still goes through
 (SPEC-0003).
-`install.sh claude-code --check` runs each wired
-context hook once, from the plant, on an envelope with no session id, and
-fails naming any hook whose script is missing, exits non-zero or prints
-nothing. A sound hook always prints on that envelope, because the status hook
-ends with its anchor line even when the register is absent. The check writes
+`install.sh claude-code --check` runs the routing, status and
+[compaction recovery](#recovery-after-compaction) scripts from the plant
+with no session ID. It fails and names any script that is missing, exits
+non-zero or prints nothing. The status hook ends with its anchor line even
+when the register is absent. The check writes
 nothing in the plant, and graft runs it under `graft.gate.routes`.
 
 `bound-hook.py` (PreToolUse, matcher `Bash`) is a guard and is wired without
@@ -245,13 +247,57 @@ worker with nothing left to do. A message whose first line starts
 `continuation:` passes: the caller declares a small follow-up that needs that
 context, or a worker stopped with no error record (`delegation.continuation`).
 Every failure path allows. The test is
-`tests/test-resume-hook.sh`. Each brief `brief.py` composes is logged to
-`docs/graph/plans/spawns.jsonl` (`delegation.tracing`), the spawn log the
-delivery's attribution reads.
+`tests/test-resume-hook.sh`. `brief.py` logs each brief beside the selected
+plan, by default in `docs/graph/plans/spawns.jsonl`. Delivery reads that log
+for attribution (`delegation.tracing`).
 
 A hook or loop you add yourself exits when every open step is the owner's;
 `docs/graph/protocols/deliver.md` ("When every open step is the owner's") owns
 that rule.
+
+## Recovery after compaction
+
+[Claude Code reloads the project kernel](https://code.claude.com/docs/en/memory#survive-compaction)
+after a compact. It loads nested instructions and path-scoped rules on demand.
+A filename in a summary may be all that remains of an earlier read.
+
+The main session uses `.claude/compact-hook.py` for manual and automatic compaction.
+
+1. Successful `Read` and `Skill` calls and project `InstructionsLoaded` events
+   supply recent Markdown paths. A router suggestion alone contributes nothing.
+   The hook ignores identified children and other named roles.
+2. `PreCompact` asks the summarizer to keep the request, limits, decisions,
+   active protocol, unresolved questions, plan, worker IDs and revision-bound
+   evidence. Include any extra files read in the shell in your handoff.
+3. `SessionStart` with `source=compact` checks the current orchestrator
+   composition against the selected output style. It names the charter and
+   ordered entries with section selectors and gives the local adaptation
+   priority. It reads current rules, methods, protocols and skills from disk
+   and includes whole files that fit. It lists remaining references for
+   explicit reads. Other documents such as plans are references only.
+   Recheck scope before using any rule. Read missing applicable instructions
+   and reconcile the plan, holds and evidence before proceeding.
+
+The hook stays below the [host output cap](https://code.claude.com/docs/en/hooks#hook-output).
+If the role is missing from context, reopen `.claude/output-styles/orchestrator.md`.
+For stale output use `python3 docs/graph/agent_compose.py --role orchestrator --text`.
+If composition fails, pause and diagnose it with `--inspect`. After fixing the
+source, recompose and restart. A hook cannot verify what a model retained.
+
+The private `.cypress/session/compact.<id>.reads` file holds up to 32 recent
+relative paths, the session identifier and an overflow flag. It reserves
+space for instructions when ordinary reads would drive them out. It stores
+no bodies, prompts or transcripts. The record survives repeated compaction,
+expires after 12 idle hours and clears on `/clear` for that ID. A missing,
+expired or incomplete history calls for reconstruction from the current task.
+Shell reads, external files, unobserved loads and child sessions can be absent.
+For workers follow `method.delegation-briefs` after their own compaction.
+
+For an existing plant use the seed's graft procedure. If the project keeps
+edited settings, merge the new hook entries from the seed's Claude settings,
+preserving local hooks. Run `install.sh claude-code --check --project-dir <plant>`
+from the seed and start a fresh session. The check runs a synthetic compact
+without a session ID and checks wiring. It makes no live model request.
 
 ## Works unchanged
 

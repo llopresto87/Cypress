@@ -715,7 +715,10 @@ impl Reader {
             let mut click_input = outline_filter.clone();
             let clear = send.clone();
             outline_field.handle(move |field, event| {
-                if event != NativeEvent::Push {
+                if event != NativeEvent::Push
+                    || app::event_button() != 1
+                    || super::terminal_menu::secondary_click(app::event_button(), app::event_state())
+                {
                     return false;
                 }
                 let at = app::event_x() - field.x();
@@ -973,7 +976,7 @@ impl Reader {
         });
         let filter_watch = watch_focus.clone();
         let filter_keyboard = send.clone();
-        outline_filter.handle(move |_, event| {
+        super::text_edit_menu::install(&mut outline_filter, move |_, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 filter_watch();
             }
@@ -1033,7 +1036,7 @@ impl Reader {
         source_go.set_callback(move |_| submit_button());
         let source_watch = watch_focus.clone();
         let source_close = send.clone();
-        source_position.handle(move |_, event| {
+        super::text_edit_menu::install(&mut source_position, move |_, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 source_watch();
             }
@@ -3263,7 +3266,7 @@ impl Reader {
             }
             Event::CopyPath => {
                 if let Some(path) = self.doc_header.state.borrow().path.clone() {
-                    app::copy(&path);
+                    crate::terminal_paste::copy(&path);
                 }
                 return FocusChange::Keep;
             }
@@ -4709,8 +4712,18 @@ mod tests {
         assert!(reader.is_open() && reader.panel_visible());
         assert!(source(&reader).ends_with("/ Console 01"), "{}", source(&reader));
 
-        // Focusing the other console (a different plant) changes nothing about
-        // the open document.
+        // Switching plants clears the document without hiding the panel.
+        // Synthetic documents lack the versioned visits of ReadOnly.
+        #[cfg(feature = "plant-link-check")]
+        {
+            reader.select(Some(on_second));
+            assert!(!reader.is_open() && reader.panel_visible());
+            reader.select(Some(on_first));
+            assert!(!reader.is_open() && reader.panel_visible());
+            reader.handle(Event::Open("ADR-034".into()));
+        }
+        // Focusing another console on the same plant keeps the source binding.
+        let on_second = Context { project: on_first.project, ..on_second };
         reader.select(Some(on_second));
         assert!(reader.is_open() && reader.panel_visible());
         assert!(source(&reader).ends_with("/ Console 01"), "{}", source(&reader));
@@ -4730,7 +4743,11 @@ mod tests {
         // The user's own collapse and expand are saved...
         assert!(reader.take_layout_to_save().is_some());
 
-        // ...but a click in a terminal only hides a docked inspector: the
+        assert!(!reader.hides_on_terminal_click());
+        assert!(!reader.hide_for_terminal_click(false, false));
+        reader.set_hide_on_terminal_click(true);
+        assert!(reader.take_layout_to_save().is_some());
+        // With the preference on, a click only hides a docked inspector: the
         // document stays open and bound, and nothing is saved as the user's
         // choice. The toggle brings it back unchanged.
         assert!(reader.hide_for_terminal_click(false, false));

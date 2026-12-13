@@ -33,7 +33,9 @@ workers ONLY survey, inventory and extract, read-only; authoring-class workers
 do every generalization, authoring, and adversarial check
 (`delegation.model-classes`). Every worker brief embeds the graph-session
 bootstrap blocks (`docs/graph/templates/prompts/graph-session-bootstrap.md`)
-verbatim.
+verbatim. For an adapter candidate, use the
+[host support tiers](documentation/host-capability-matrix.md#support-tiers-adr-0009)
+to determine where the seed owes coverage.
 
 Now **execute the harvest protocol — `protocols/harvest.md` — in full**: read
 it, then drive every phase it defines, in order. That node is the single

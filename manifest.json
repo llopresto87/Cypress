@@ -444,7 +444,7 @@
     "tools/source_readers.py": "Placed into every plant at docs/graph/source_readers.py, beside the source-index.py that loads it by path: the stack-keyed readers (Java, Thymeleaf templates, YAML and Compose, SQL, Dockerfile, nginx) as one library module with no CLI (SPEC-0007, Stack readers). Its bytes are part of the index's cache key; a language with no reader still answers language-not-read.",
     "tests/legal-lint.py": "The legal corpus's citability checker. Placed into a plant at docs/graph/legal-lint.py only when --legal-corpus yes: the corpus travels with its checker, and a plant without the corpus has nothing for it to lint.",
     "tools/brief.py": "Placed into every plant at docs/graph/brief.py — composes a delegation brief from the canonical templates, preserves the canonical bootstrap and handback blocks, and groups contract reads by assignment. The lead can point the first eligible implementation at an approved Acceptance item.",
-    "tools/agent_compose.py": "Placed into every plant at docs/graph/agent_compose.py, beside the frontmatter.py it reads and the brief.py and graph-lint.py that load it by path: the one composer of a role's effective prompt (its charter body, each node its always_loads names, then the plant's role adaptation, a docs/graph/method/ node bound by `adapts:`) and the one validator of role adaptations (SPEC-0001). install.sh's Claude Code and opencode projections, brief.py --charter and the status hook call it. `--role R --inspect` prints the role's sources and effective text, `--text` the effective text alone; it writes nothing.",
+    "tools/agent_compose.py": "Placed into every plant at docs/graph/agent_compose.py, beside the frontmatter.py it reads and the brief.py and graph-lint.py that load it by path: the one composer of a role's effective prompt (its charter body, each node its always_loads names, then the plant's role adaptation, a docs/graph/method/ node bound by `adapts:`) and the one validator of role adaptations (SPEC-0001). install.sh's Claude Code, opencode and Codex projections, brief.py --charter and the status hook call it. `--role R --inspect` prints the role's sources and effective text, `--text` the effective text alone; it writes nothing.",
     "tools/cycle.py": "Placed into every plant at docs/graph/cycle.py, beside the grill-lint.py it loads: the cycle driver prints the build cycle's state (ready batches, held increments with their condition, the expected-red list, RED-hash mismatches, whether a ruling pass is owed) from the plan, the spawn log, the batch record, the question files and git; record-red, record-tip, record-design and record-review write the batch record. The --next report identifies pending reviews and security checks (SPEC-0005)."
   },
   "docs_skeleton": {
@@ -491,7 +491,8 @@
     {
       "tool": "codex",
       "dir": "integrations/codex/",
-      "method": "symlink + manual config.toml merge"
+      "method": "composed standalone TOML agents in .codex/agents/, native skills and protocol command skills in .agents/skills/, and project-local routing, status, compaction recovery and Bash guard hooks in .codex/; --check verifies projections and --recompose-agents refreshes them",
+      "first_class": true
     },
     {
       "tool": "github-copilot",

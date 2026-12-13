@@ -4,6 +4,24 @@ use std::fmt::Write as _;
 
 const INTRO: &str = "Recorded values. Freshness and acceptance are not evaluated.\n";
 
+// The seed omits this field on old records and on non-test runs.
+// Unknown formats must still fall back to the original source.
+#[derive(Default)]
+enum Proof {
+    #[default]
+    Absent,
+    BehavioralTest,
+}
+
+impl<'de> Deserialize<'de> for Proof {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "behavioral-test:v1" => Ok(Self::BehavioralTest),
+            _ => Err(serde::de::Error::custom("unknown execution proof")),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -16,6 +34,8 @@ struct Record {
     fresh_for: i64,
     external: bool,
     at: String,
+    #[serde(default)]
+    proof: Proof,
 }
 
 enum RecordLine {
@@ -71,10 +91,14 @@ pub(crate) fn row_preview(line: &str) -> (String, String) {
     let issue = match decode(line) {
         RecordLine::Known(record) => {
             let id = excerpt(&record.id);
+            let proof = match record.proof {
+                Proof::Absent => "",
+                Proof::BehavioralTest => "\nRecorded proof · behavioral-test:v1",
+            };
             return (
                 format!("Evidence ID · {id}"),
                 format!(
-                    "ID · {id}\nCommand · {}\nResult · {}\nBy · {}\nAt · {}",
+                    "ID · {id}\nCommand · {}\nResult · {}\nBy · {}\nAt · {}{proof}",
                     excerpt(&record.command),
                     excerpt(&record.result),
                     excerpt(&record.by),
@@ -131,6 +155,9 @@ pub(crate) fn project(preview: &Preview) -> Projection {
                     record.command, record.result, record.by, record.at, record.inputs,
                     record.env, record.fresh_for, record.external, record.id,
                 );
+                if matches!(record.proof, Proof::BehavioralTest) {
+                    text.push_str("Recorded proof · behavioral-test:v1\n");
+                }
             }
             RecordLine::Unfamiliar => {
                 unfamiliar = true;
@@ -239,6 +266,37 @@ mod tests {
         assert!(plant
             .list_versioned_cancellable(collection, &AtomicBool::new(true))
             .is_err());
+    }
+
+    #[test]
+    fn behavioral_proof_is_literal_in_both_views_and_optional_on_older_records() {
+        let scratch = Scratch::new("execution-proof");
+        let plant = Plant::open(&scratch.0).unwrap();
+        let path = Path::new(LEDGER);
+        let pass = VALID.replace("\"fail\"", "\"pass\"");
+        let proof = pass.replace("}\n", ",\"proof\":\"behavioral-test:v1\"}\n");
+        let raw = format!("{pass}{proof}");
+        fs::write(scratch.0.join(path), &raw).unwrap();
+        let preview = plant.read(path).unwrap();
+        assert_eq!(preview.text, raw);
+        let projection = project(&preview);
+        assert!(projection.issues.is_empty(), "{:?}", projection.issues);
+        assert_eq!(projection.text.matches("behavioral-test:v1").count(), 1);
+        assert!(row_preview(&proof).1.contains("behavioral-test:v1"));
+        assert!(!row_preview(&pass).1.contains("behavioral-test:v1"));
+        for bad in [
+            "null",
+            "true",
+            r#"{"behavioral-test:v1":null}"#,
+            "\"unrecognized\"",
+            "\"behavioral-test:v1\",\"proof\":\"behavioral-test:v1\"",
+        ] {
+            let unfamiliar = proof.replace("\"behavioral-test:v1\"", bad);
+            assert!(
+                matches!(decode(&unfamiliar), RecordLine::Unfamiliar),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

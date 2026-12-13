@@ -677,7 +677,7 @@ fn paste_shortcut_for(macos: bool, key: Key, state: Shortcut) -> bool {
     let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
     let held = state & modifiers;
     if macos {
-        key == Key::from_char('v') && held == Shortcut::Meta
+        (key == Key::from_char('v') || key == Key::from_char('V')) && held == Shortcut::Meta
     } else {
         key == Key::Insert && held == Shortcut::Shift
     }
@@ -690,7 +690,7 @@ fn clipboard_copy_shortcut(key: Key, state: Shortcut) -> bool {
     } else {
         Shortcut::Ctrl | Shortcut::Shift
     };
-    key == Key::from_char('c') && state & modifiers == copy
+    (key == Key::from_char('c') || key == Key::from_char('C')) && state & modifiers == copy
 }
 
 #[cfg(test)]
@@ -740,6 +740,13 @@ mod clipboard_paste_tests {
         let none = Shortcut::None;
         // macOS: Command+V only.
         assert!(paste_shortcut_for(true, v, Shortcut::Meta));
+        assert!(paste_shortcut_for(true, Key::from_char('V'), Shortcut::Meta));
+        let copy = if cfg!(target_os = "macos") {
+            Shortcut::Meta
+        } else {
+            Shortcut::Ctrl | Shortcut::Shift
+        };
+        assert!(clipboard_copy_shortcut(Key::from_char('C'), copy));
         assert!(!paste_shortcut_for(true, v, Shortcut::Ctrl | Shortcut::Shift));
         assert!(!paste_shortcut_for(true, Key::Insert, Shortcut::Shift));
         // Elsewhere: Shift+Insert pastes ...
@@ -1480,6 +1487,21 @@ fn wake_terminal_output(ready: &AtomicBool) {
     wake_ui();
 }
 
+/// Only coalesce a streaming reader into the last half of an ordinary
+/// frame. Longer power-saving delays are for painting alone.
+fn imminent_redraw(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|due| due.saturating_duration_since(now) <= redraw_gate::DEFAULT_INTERVAL / 2)
+}
+
+#[test]
+fn burst_wakes_coalesce_only_with_an_imminent_deadline() {
+    let now = Instant::now();
+    assert!(!imminent_redraw(None, now));
+    assert!(imminent_redraw(Some(now), now));
+    assert!(imminent_redraw(Some(now + Duration::from_millis(8)), now));
+    assert!(!imminent_redraw(Some(now + Duration::from_millis(9)), now));
+}
+
 /// The wait of one pass of the UI loop. `frame_wait`: the window's last frame
 /// will still be with the compositor when the wait blocks, so its frame
 /// callback is sure to end the wait. Returns whether a window is still shown
@@ -1489,10 +1511,22 @@ fn wake_terminal_output(ready: &AtomicBool) {
 /// A wake sent during the previous pass may have been taken by a nested event
 /// loop (a popup menu run from the pass); the pass then only polls, so the
 /// output that sent it is not left waiting for the next event.
-pub(crate) fn wait_ui(app: &app::App, frame_wait: bool) -> (bool, bool) {
+/// A held redraw bounds this wait only. A timeout is a normal pass, not
+/// window closure. No pending work means an indefinite, event-driven wait.
+pub(crate) fn wait_ui(
+    app: &app::App,
+    frame_wait: bool,
+    redraw_due: Option<Instant>,
+) -> (bool, bool) {
+    // A scheduled trailing paint can service a burst just like a compositor
+    // frame. Keep the same immediate wake for quiet and backpressured panes.
+    let frame_wait = frame_wait || imminent_redraw(redraw_due, Instant::now());
     UI_FRAME_WAIT.store(frame_wait, Ordering::SeqCst);
     let shown = if UI_SIGNALLED.load(Ordering::Acquire) {
         let _ = app::wait_for(0.0);
+        app::first_window().is_some()
+    } else if let Some(deadline) = redraw_due {
+        let _ = app::wait_for(deadline.saturating_duration_since(Instant::now()).as_secs_f64());
         app::first_window().is_some()
     } else {
         app.wait()
@@ -1839,6 +1873,9 @@ struct Session {
     reader_eof: Arc<AtomicBool>,
     pending_input: VecDeque<Vec<u8>>,
     input_notice: Option<String>,
+    // Give only the next output after a key a chance to paint early.
+    // The PTY does not distinguish an echo from ordinary output.
+    key_sent: Option<Instant>,
     keyboard_backpressured: bool,
     keyboard_rejection_epoch: u64,
     keyboard_recovery_epoch: u64,
@@ -3224,6 +3261,7 @@ impl Session {
             reader_eof,
             pending_input: VecDeque::new(),
             input_notice: None,
+            key_sent: None,
             keyboard_backpressured: false,
             keyboard_rejection_epoch: 0,
             keyboard_recovery_epoch: 0,
@@ -3586,8 +3624,14 @@ impl Session {
     fn retry_resize(&mut self) -> bool {
         self.can_retry_resize() && self.geometry.request_retry(Instant::now())
     }
+    fn send_user_input(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.try_write(bytes)?;
+        self.key_sent = Some(Instant::now());
+        Ok(())
+    }
+
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let result = self.try_write(bytes);
+        let result = self.send_user_input(bytes);
         if result.as_ref().is_err_and(is_write_limit) {
             self.failure = Some("Terminal input limit exceeded; input was not sent".into());
         }
@@ -3700,7 +3744,7 @@ impl Session {
     }
 
     fn try_write_keyboard(&mut self, keyboard_epoch: u64, bytes: &[u8]) -> bool {
-        match self.try_write(bytes) {
+        match self.send_user_input(bytes) {
             Ok(()) => {
                 if bytes == b"\x03" {
                     self.keyboard_backpressured = false;
@@ -5666,11 +5710,6 @@ fn fixed_terminal_fixture(
                     true
                 }
                 Event::Enter => true,
-                #[cfg(not(target_os = "macos"))]
-                Event::Paste => {
-                    terminal_paste::deliver_paste_event();
-                    true
-                }
                 Event::Move => {
                     queue_pointer(f, event);
                     true
@@ -5849,7 +5888,7 @@ fn fixed_terminal_fixture(
     window.show();
     theme::Theme::current().style_native_chrome(&window);
     let mut sync_wakeup = SyncWakeup::default();
-    while wait_ui(&app, false).0 {
+    while wait_ui(&app, false, None).0 {
         #[cfg(feature = "plant-link-check")]
         if let Some(demo) = &link_demo {
             if let Some(hit) = reader_activation.borrow_mut().take() {
@@ -5907,9 +5946,7 @@ fn fixed_terminal_fixture(
                         && frames[index].active_r()
                 };
                 let accepted = clipboard_paste
-                    .read_owned_clipboard(index, owns_paste, || {
-                        terminal_paste::clipboard_text_for(&frames[index])
-                    })
+                    .read_owned_clipboard(index, owns_paste, terminal_paste::clipboard_text)
                     .is_some_and(|snapshot| {
                         sessions.borrow_mut()[index].paste_clipboard(snapshot, rejection_epoch)
                     });
@@ -5921,7 +5958,7 @@ fn fixed_terminal_fixture(
             ClipboardInput::Copy(index, selection) => {
                 let text = sessions.borrow_mut()[index].finish_copy(selection);
                 if let Some(text) = text {
-                    app::copy(&text);
+                    crate::terminal_paste::copy(&text);
                 }
                 frames[index].redraw();
             }
@@ -5930,7 +5967,7 @@ fn fixed_terminal_fixture(
                 let session = &mut sessions[index];
                 let selection = terminal_selection::copy_text(&session.term);
                 if let Some(text) = session.finish_copy(selection) {
-                    app::copy(&text);
+                    crate::terminal_paste::copy(&text);
                 }
                 frames[index].redraw();
             }

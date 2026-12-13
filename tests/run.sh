@@ -40,12 +40,12 @@ if [[ -n "$SEL_SHARD" ]]; then
 fi
 
 # One concurrency budget for the whole gate; tests/gate_pool.py owns it.
-# GATE_JOBS is clamped to [4, 64]; unset, the default is clamp(cpu*2, 8, 64).
+# GATE_JOBS is clamped to [4, 64]; gate_pool.resolve_workers() sets the default.
 # The token pool under GATE_POOL_DIR caps the leaf subprocesses of every
 # parallel suite together. It lives in $TMPDIR, outside the seed digest.
-# Every temp file of the run lives under one root named *.noindex: Spotlight
-# skips such a directory, so the hundreds of thousands of files the suites
-# create and delete are not queued for indexing on macOS. Removed at exit.
+# Keep the gate's shared files in a private *.noindex directory so Spotlight
+# skips them. Give the pool and steps explicit paths below: macOS mktemp
+# without a template can ignore TMPDIR and leak the plant cache after exit.
 GATE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cypress-gate.XXXXXX")"
 mv "$GATE_TMP" "$GATE_TMP.noindex" && GATE_TMP="$GATE_TMP.noindex"
 export TMPDIR="$GATE_TMP"
@@ -54,8 +54,6 @@ export TMPDIR="$GATE_TMP"
 # Optional locks off makes such reads leave the index alone; a real write
 # (add, commit, stash) still takes its lock and is still caught.
 export GIT_OPTIONAL_LOCKS=0
-GATE_POOL_DIR="$(mktemp -d)"
-export GATE_POOL_DIR
 export GATE_JOBS="${GATE_JOBS:-}"
 
 # Seed integrity across the whole run: one digest before any step, compared in
@@ -129,7 +127,9 @@ trap _seed_integrity EXIT
 # Every step is independent (each installing suite works in its own mktemp -d).
 # add_step records a command line; tests/run-parallel.py runs them all, prints
 # each log grouped, and exits 1 naming every failed step.
-STEPS_FILE="$(mktemp)"
+export GATE_POOL_DIR="$GATE_TMP/pool"
+mkdir "$GATE_POOL_DIR"
+STEPS_FILE="$GATE_TMP/steps"
 add_step() { printf '%q ' "$@" >> "$STEPS_FILE"; printf '\n' >> "$STEPS_FILE"; }
 
 # --- install and plant state (temp installs) --------------------------------
@@ -167,6 +167,7 @@ add_step bash "$ROOT/tests/test-delivery-rules.sh"
 add_step bash "$ROOT/tests/test-cycle.sh"
 add_step bash "$ROOT/tests/test-cycle-export.sh"
 add_step bash "$ROOT/tests/test-prompt-hooks.sh"
+add_step bash "$ROOT/tests/test-codex.sh"
 add_step bash "$ROOT/tests/test-opencode-plugin.sh"
 add_step bash "$ROOT/tests/test-code-anchor.sh"
 add_step bash "$ROOT/tests/test-source-index.sh"

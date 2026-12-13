@@ -49,7 +49,8 @@ is_generated() {
     case "$1" in
         .claude/commands/*|.opencode/commands/*|.prime/agent/prompts/*) return 0 ;;
         .github/agents/*|.github/prompts/*|.github/instructions/*)      return 0 ;;
-        .codex/codex-config-snippet.toml)                               return 0 ;;
+        .codex/agents/*.toml|.codex/codex-config-snippet.toml)           return 0 ;;
+        .agents/skills/*/SKILL.md)                             return 0 ;;
         .claude/output-styles/*|.opencode/agents/*)                                             return 0 ;;  # ADR-0022: projected through the model map
         .claude/agents/*.md) grep -q '^always_loads:' "$ROOT/agents/${1##*/}" 2>/dev/null && return 0 ;;  # composed (ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES)
     esac
@@ -123,7 +124,17 @@ for line in sys.stdin.read().splitlines():
     with open(path, "rb") as f:
         body = f.read().rstrip(b"\n")
     with open(path + ".marked", "wb") as f:
-        f.write(b"# " + s + b"\n" + body + b"\n# " + s + b"\n")
+        if path.endswith("/.codex/hooks.json"):
+            # Parsed before any write. Change both outermost managed groups
+            # while preserving a valid config for the merge.
+            import json
+            data = json.loads(body)
+            groups = list(data["hooks"].values())
+            for group in (groups[0], groups[-1]):
+                group[0]["hooks"][0]["statusMessage"] = s.decode()
+            f.write(json.dumps(data, indent=2).encode())
+        else:
+            f.write(b"# " + s + b"\n" + body + b"\n# " + s + b"\n")
     os.replace(path + ".marked", path)
     n += 1
 print(n)' "$SENTINEL")" || fail "M7: marking the placed files failed"
@@ -280,7 +291,10 @@ for line in sys.stdin.read().splitlines():
             fi
             refused+=("$d/$blocked")
             rm -f "$d/$blocked"
-            if [[ "$blocked" == "docs/graph/models.md" ]]; then
+            if [[ "$blocked" == ".codex/hooks.json" ]]; then
+                # A project hook merge also needs a parseable replacement.
+                printf '{}\n' > "$d/$blocked"
+            elif [[ "$blocked" == "docs/graph/models.md" ]]; then
                 # A bare placeholder has no `## Map` table, so SPEC-0001
                 # MODEL_MAP_UNREADABLE dies before the next attempt even starts.
                 # The shipped template has a valid (if unfilled) map, so the
@@ -441,9 +455,9 @@ case_m10() {
     echo "  M10 (5): an index.md symlink that stays inside the target still receives its facts — OK"
 
     # (6) a symlinked DIRECTORY under the target pointing outside is refused
-    # before the first byte: one adapter directory, one docs/graph subtree.
+    # before the first byte: adapter directories and a docs/graph subtree.
     local esc_out esc_tgt after
-    for rel in ".claude/skills/library-wiki" "docs/graph/protocols"; do
+    for rel in ".claude/skills/library-wiki" ".agents/skills/context-router" "docs/graph/protocols"; do
         esc_out="$WORK/esc-out-$(basename "$rel")"; esc_tgt="$WORK/esc-tgt-$(basename "$rel")"
         mkdir -p "$esc_out" "$esc_tgt/$(dirname "$rel")"
         printf 'PRECIOUS-OUTSIDE %s\n' "$rel" > "$esc_out/keep.md"
@@ -473,7 +487,7 @@ case_m10() {
 
 # M12, SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK: `--check` runs each wired context
 # hook once on the check envelope, writes nothing, and fails naming a hook
-# whose script is gone. BASE wires Claude Code's two and Prime Agent's two;
+# whose script is gone. BASE wires Claude Code, Prime Agent and Codex;
 # BASECOPILOT wires the Copilot pair.
 # sha256 on any host: sha256sum (GNU coreutils) where present, else shasum -a 256 (macOS)
 if command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum); else SHA256=(shasum -a 256); fi
@@ -482,12 +496,11 @@ case_hook_check() {
     local HC="$WORK/hookcheck" HP="$WORK/hookcheck-copilot" out rc before ev_script
     mkdir -p "$HC" "$HP" && cp -a "$BASE/." "$HC/" && cp -a "$BASECOPILOT/." "$HP/"
     before="$(tree_sig "$HC")"
-    rc=0; out="$("$ROOT/install.sh" claude-code --check --project-dir "$HC" 2>&1)" || rc=$?
+    rc=0; out="$("$ROOT/install.sh" claude-code codex --check --project-dir "$HC" 2>&1)" || rc=$?
     [[ $rc -eq 0 ]] || fail "CHECK_EXECUTES_EACH_WIRED_HOOK: --check over passing hooks exited $rc: $out"
-    grep -q "no generated views are in scope" <<<"$out" \
-        || fail "CHECK_EXECUTES_EACH_WIRED_HOOK: CHECK_WITHOUT_COPILOT_SAYS_SO's line is gone: $out"
-    for ev_script in "UserPromptSubmit .claude/route-hook.py" "SessionStart .claude/status-hook.py" \
-                     "UserPromptSubmit .prime/agent/hooks/route-hook.py" "SessionStart .prime/agent/hooks/status-hook.py"; do
+    for ev_script in "UserPromptSubmit .claude/route-hook.py" "SessionStart .claude/status-hook.py" "SessionStart .claude/compact-hook.py" \
+                     "UserPromptSubmit .prime/agent/hooks/route-hook.py" "SessionStart .prime/agent/hooks/status-hook.py" \
+                     "UserPromptSubmit .codex/route-hook.py" "SessionStart .codex/status-hook.py"; do
         grep -q "hook ${ev_script% *} ${ev_script#* } ran" <<<"$out" \
             || fail "CHECK_EXECUTES_EACH_WIRED_HOOK: no ran line for $ev_script: $out"
     done
@@ -503,7 +516,7 @@ case_hook_check() {
     [[ $rc -ne 0 ]] || fail "CHECK_EXECUTES_EACH_WIRED_HOOK: --check passed a Copilot plant whose status hook is gone: $out"
     grep -q "SessionStart .github/hooks/status-hook.py" <<<"$out" \
         || fail "CHECK_EXECUTES_EACH_WIRED_HOOK: the Copilot failure does not name the hook: $out"
-    echo "  M12 CHECK_EXECUTES_EACH_WIRED_HOOK: four hooks ran with the plant unchanged; a missing route or Copilot status script fails --check, named — OK"
+    echo "  M12 CHECK_EXECUTES_EACH_WIRED_HOOK: all configured context hooks ran with the plant unchanged; a missing route or Copilot status script fails --check, named — OK"
 }
 
 # M27, SPEC-0001 BLOCKING_HOOK_WIRING_FAILS_OPEN_ON_A_MISSING_SCRIPT and
@@ -1701,6 +1714,8 @@ for rel in .claude/route-hook.py .claude/status-hook.py .claude/bound-hook.py .c
            .prime/agent/settings.json .prime/agent/APPEND_SYSTEM.md \
            .prime/agent/extensions/route-extension.ts \
            .prime/agent/extensions/status-extension.ts \
+           .codex/agents/implementer.toml .agents/skills/context-router/SKILL.md \
+           .codex/hooks.json .codex/hook.py .codex/route-hook.py .codex/status-hook.py .codex/bound-hook.py \
            .codex/codex-config-snippet.toml \
            docs/graph/agent-lint.py docs/graph/graph-lint.py \
            docs/graph/_schema.md docs/graph/index.md \
