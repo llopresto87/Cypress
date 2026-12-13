@@ -208,10 +208,14 @@ ADAPTATION_FORMAT_FAMILY = "cypress.role-adaptation/"
 
 
 def is_adaptation_candidate(meta) -> bool:
+    """A node that writes `adapts` or the role-adaptation format family ANYWHERE
+    among its top-level fields, even where a later duplicate won the value."""
+    occ = getattr(meta, "occurrences", {})
     fmt = meta.get("format")
-    fmts = fmt if isinstance(fmt, list) else [fmt]
-    return "adapts" in meta or any(isinstance(f, str) and f.startswith(ADAPTATION_FORMAT_FAMILY)
-                                   for f in fmts)
+    fmts = [f for f in (fmt if isinstance(fmt, list) else [fmt]) if isinstance(f, str)]
+    fmts += [raw for _ln, raw in occ.get("format", ())]
+    return ("adapts" in meta or "adapts" in occ
+            or any(ADAPTATION_FORMAT_FAMILY in f for f in fmts))
 # --- end canonical role-adaptation candidate ---
 
 

@@ -1935,6 +1935,41 @@ def x185(base):
     return "stdin and argv (depth absent and 0), adaptations and composer present or absent: one byte-equal pre-10.0.0 text"
 
 
+def ts_runtime():
+    """The runtime that runs the extension's TypeScript: a Node that strips
+    types (the one these cases were verified under), else Bun. None when neither is here."""
+    node = shutil.which("node")
+    if node:
+        r = subprocess.run([node, "-p", "process.features.typescript"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip() in ("strip", "transform"):
+            return [node]
+    bun = shutil.which(os.environ.get("CYPRESS_BUN", "bun"))
+    return [bun, "run"] if bun else None
+
+
+@case("X187", "PRIME_PARENT_DELIVERY_IS_BOUND_TO_A_VERIFIED_SESSION; the installed extension on a simulated host event bus")
+def x187(base):
+    # SIMULATED: the host's event bus and session metadata (tests/helpers/
+    # prime-status-extension.mjs says so too). REAL: the extension and the Python core.
+    runtime = ts_runtime()
+    if runtime is None:
+        if os.environ.get("CYPRESS_REQUIRE_TS_RUNTIME") == "1":
+            check(False, "no Bun or type-stripping Node on PATH and CYPRESS_REQUIRE_TS_RUNTIME=1 requires one; "
+                         "the executable extension cases cannot run")
+        print("SKIPPED-PART: Prime extension event-bus cases skipped: no TypeScript runtime", file=sys.stderr)
+        return "SKIPPED (no Bun and no Node that strips types on PATH; only the structural cases ran)"
+    p = role_plant(base)
+    ext = p.dir / ".prime" / "agent" / "extensions"
+    ext.mkdir(parents=True)
+    shutil.copy(SEED / "integrations" / "prime-agent" / "status-extension.ts", ext / "status-extension.ts")
+    r = subprocess.run([*runtime, str(SEED / "tests" / "helpers" / "prime-status-extension.mjs"), str(p.dir)],
+                       capture_output=True, text=True, timeout=300, cwd=str(base))
+    check(r.returncode == 0, f"the event-bus cases failed (exit {r.returncode}) under {runtime[0]}:\n{r.stdout[-1500:]}\n{r.stderr[-3000:]}")
+    n = r.stdout.count("OK ")
+    check(n >= 9, f"only {n} event-bus cases reported OK: {r.stdout[-600:]}")
+    return f"{n} event-bus cases pass under {Path(runtime[0]).name} (host simulated; extension and Python core real)"
+
+
 failed = []
 for label, slug, fn in CASES:
     if ONLY and label not in ONLY:
@@ -2091,22 +2126,28 @@ def x186():
     consts = re.findall(r"""^const ROLE_CONTEXT\s*=\s*["']([^"']*)["'];""", STATUS_EXT, re.M)
     check(consts == ["--role-context=orchestrator"], f"status-extension.ts ROLE_CONTEXT constants: {consts}")
     execs = re.findall(r"pi\.exec\(\s*PYTHON,\s*\[([^\]]*)\]", STATUS_EXT)
-    check(len(execs) == 1 and re.fullmatch(r'"-S",\s*script,\s*source,\s*\.\.\.sessionOptions\(ctx\),\s*ROLE_CONTEXT',
+    check(len(execs) == 1 and re.fullmatch(r'"-S",\s*script,\s*source,\s*\.\.\.sessionOptions\(s\),\s*ROLE_CONTEXT',
                                            execs[0].strip()),
-          f"the one pi.exec argv is {execs}, not [-S, script, source, ...sessionOptions(ctx), ROLE_CONTEXT]")
-    check(STATUS_EXT.count("runCore(") == 2 and "const pending = runCore(pi, ctx, source);" in STATUS_EXT,
-          "runCore must be defined once and called from reset() alone, so every run carries ROLE_CONTEXT")
-    resets = re.findall(r"""reset\(pi, ctx, ([^)]*)\)""", STATUS_EXT)
+          f"the one pi.exec argv is {execs}, not [-S, script, source, ...sessionOptions(s), ROLE_CONTEXT]")
+    # runCore is defined once and called from reset() (every event's run) and from the
+    # one anonymous-session path: both carry ROLE_CONTEXT because both go through it.
+    check(STATUS_EXT.count("runCore(") == 3 and "runCore(pi, s, source)" in STATUS_EXT
+          and 'runCore(pi, now, "--source=startup")' in STATUS_EXT,
+          "runCore must be defined once and called from reset() and the one no-id path alone, so every run carries ROLE_CONTEXT")
+    resets = re.findall(r"""reset\(pi, (?:snap\(ctx\)|now), ([^)]*)\)""", STATUS_EXT)
     want = ['`--source=${event.reason ?? "unknown"}`', '"--source=session_compact"', '"--source=session_tree"',
             '"--source=refine_complete"', '"--source=startup"']
     check(resets == want, f"reset call sites {resets}, expected the four events and the fallback startup {want}")
-    check(STATUS_EXT.count("held.delete(key)") == 1 and STATUS_EXT.count("return { message:") == 1,
-          "the pending text must be dropped once and injected from one place")
-    check("Number.isInteger(depth)" in STATUS_EXT and "`--depth=${depth}`" in STATUS_EXT,
+    check(STATUS_EXT.count("held.delete(key)") == 2 and STATUS_EXT.count("message(content)") == 2,
+          "the pending text must be dropped when read and injected through message() from two places only")
+    check("typeof depth === \"number\" && Number.isInteger(depth)" in STATUS_EXT and "`--depth=${s.depth}`" in STATUS_EXT,
           "the extension must pass the host's integer rlmDepth as --depth= so a child gets nothing from the core")
+    check("const keyOf" in STATUS_EXT and "ctx.sessionManager.getSessionId()" in STATUS_EXT
+          and '?? ""' not in STATUS_EXT and "held.set(key," in STATUS_EXT,
+          "pending text is held under a verified session key from one id read, never under an empty-key fallback")
     check(re.search(r'^ARGV_OPTIONS\s*=\s*\([^)]*"role-context"', STATUS_HOOK, re.M),
           "status-hook.py's ARGV_OPTIONS does not accept role-context")
-    return "one pi.exec, ROLE_CONTEXT last on it; reached only through reset() from the four events and fallback startup; one inject, one delete; depth passed"
+    return "one pi.exec, ROLE_CONTEXT last on it; reached through reset() from the four events and the fallback startup, and the one no-id path; one id read; depth passed"
 
 
 failed = []

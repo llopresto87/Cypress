@@ -1676,8 +1676,13 @@ its own record, and that slug stays as written in §12's history.
   case); a near-miss key standing in for `adapts`; an agent or capability
   field (`tools`, `model`, `permissions` and the rest of the composer's
   prohibited list) or `status`; a non-empty `requires` or any `composes`; an
-  empty body; a node outside `docs/graph/method/`, of another kind or another
-  origin; two adaptations of one role; and another node whose `requires`,
+  empty body, or a body that renders to no instruction (only headings, comments,
+  a `## Neighbours` list or reference-only sections); a node outside
+  `docs/graph/method/`, of another kind or another origin; two adaptations of
+  one role; a binding field (`adapts`, `format`, `id`, `kind`, `origin`, `name`)
+  written more than once, in either order and with identical or different
+  values; a target id carried by anything other than exactly one `kind: agent`
+  charter in `docs/graph/agents/`; and another node whose `requires`,
   `composes` or `always_loads` names the adaptation, by its base id or with a
   `#` selector
 - **When:** `agent_compose.py --role <name> --inspect` runs, and
@@ -1689,6 +1694,10 @@ its own record, and that slug stays as written in §12's history.
   `.claude/output-styles/` and `.opencode/agents/` byte-identical
 - **And:** a near-miss key is named in the finding as the key it is, and is
   never read as a binding
+- **And:** a repeated field names the file, each line and each value written,
+  and a competing target names every path that carries the id; no name, file
+  name or sort order breaks the tie, so no role receives text from a node
+  whose binding is ambiguous
 - **And:** the install's early validation checks every adaptation against
   the plant's current agents before anything is placed; a finding exits 1
   with nothing written, so a full `install.sh` of an upgrade whose adaptation
@@ -1731,6 +1740,53 @@ its own record, and that slug stays as written in §12's history.
   `python3 docs/graph/agent_compose.py --role <name> --inspect` and `--text`
   run, and `--inspect` writes nothing: the plant tree, bytecode and caches
   included, is byte-identical after it
+
+### Contract: RECOMPOSE_VALIDATES_EVERY_HOST_FIRST
+- **Given:** a healthy plant with a valid role adaptation added, and an
+  `opencode` column in `docs/graph/models.md` whose Map header was replaced
+  with another name
+- **When:** `install.sh claude-code opencode --recompose-agents` runs, in
+  either argument order
+- **Then:** it exits non-zero naming `docs/graph/models.md`, the line and the
+  header it expected, and says nothing was written to any host; every file of
+  the plant, Claude Code's agents, output style and skills, opencode's, the
+  backups and the state, is byte-identical to the snapshot taken before
+- **And:** every selected host is rendered into the run's stage and validated
+  before the first placement, and the placers reuse those renders; a request
+  naming one host reads no unrequested host's private configuration, so
+  `claude-code --recompose-agents` succeeds on the same plant
+- **And:** after the header is corrected the same command exits 0, each
+  recipient carries the rule once and no sibling carries it, `--check`
+  passes, and a repeat is byte-identical and makes no backup
+- **And:** a failure after validation, a write the host refuses, exits
+  non-zero with a line naming what was written before the stop, that a moved
+  aside file is the `.bak-*` beside its projection, that nothing under
+  `docs/graph/` was touched, and that re-running the same command finishes
+  the remaining hosts; a partial write is never reported as unchanged or
+  current. A normal install over an existing plant stops before any write on
+  the same bad map, in either order
+
+### Contract: CHECK_PRIME_DELIVERS_THE_ORCHESTRATOR_PROMPT
+- **Given:** a plant carrying Prime Agent's extensions or hook cores (a
+  Prime-only plant, or a mixed one), with zero adaptations, then with a valid
+  orchestrator adaptation
+- **When:** `install.sh prime-agent --check` or `install.sh all --check` runs
+- **Then:** the installed `status-hook.py` is run once on the interpreter and
+  flags `status-extension.ts` names, with `--source=startup --depth=0
+  --role-context=orchestrator` and no session id (so no ledger write), and
+  its response must be a hook envelope whose `additionalContext` leads with
+  the orchestrator header followed by the orchestrator's effective prompt as
+  the seed's composer renders it over the plant's graph; a substring that
+  plant prose could carry is not enough
+- **And:** an unsupported format, a missing target, a missing composer, a
+  missing status extension or other Prime component, a malformed response and
+  a diagnostic-only response (`Role context: unavailable ...`) each fail the
+  check with a specific repair, and no Prime repair names
+  `--recompose-agents`, which Prime does not have: the parent reads the graph
+  again at a session start or reset
+- **And:** a plant with no Prime installation is not failed for lacking one,
+  healthy plants pass, and the check writes no backup, ledger entry or
+  bytecode
 
 ## 5. Non-functional requirements
 
@@ -2574,11 +2630,13 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE | test_deliverable_language_proposes_its_corpus_skill | tests/test_corpus_match.py | unit; red on arrival (no language match) | green |
 | ROLE_ADAPTATION_IS_COMPOSED_ONCE | M33; synthetic adaptations of roles with and without `always_loads` and of the orchestrator: each Claude Code agent, the output style and each opencode body carry the adaptation once, after the always-loaded sections, and no other role does; zero adaptations equal the earlier composition byte for byte | tests/test-install-placement.sh | integration | green |
 | ROLE_ADAPTATION_IS_COMPOSED_ONCE | M34; two plants adapt one base role with different deltas, and each composes its own | tests/test-install-placement.sh | integration | green |
-| ROLE_ADAPTATION_BINDING_IS_VALIDATED | M35; an unknown role, a malformed and a list-valued format, a duplicate binding, an empty target, a prohibited field and an incoming `always_loads`: each a named finding, and each install stops with the projections unchanged | tests/test-install-placement.sh | integration | green |
+| ROLE_ADAPTATION_BINDING_IS_VALIDATED | M35; an unknown role, a malformed and a list-valued format, a duplicate binding, a repeated `adapts` in both orders and with identical values, a role format followed by `format: ordinary`, a competing owner of the target id, a reference-only body, an empty target, a prohibited field and an incoming `always_loads`: each a named finding, and each install stops with the projections unchanged | tests/test-install-placement.sh | integration | green |
 | ROLE_PROJECTION_STALENESS_IS_NAMED | M33; create, edit and delete an adaptation: `--check` names the stale file, its sources and the new-session boundary; `--recompose-agents` clears it, and a second run makes no new backup | tests/test-install-placement.sh | integration | green |
 | ROLE_ADAPTATION_RETIREMENT_RESTORES_THE_PROJECTION | M33; after retirement and recomposition the projections equal the pre-adaptation projections | tests/test-install-placement.sh | integration | green |
 | ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS | M36; the plant's own `docs/graph/agent_compose.py` inspects and composes without the seed, writes nothing, and matches the Claude Code projection | tests/test-install-placement.sh | integration | green |
 | ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS | E24; a full install places `docs/graph/agent_compose.py` beside the graph tools | tests/test-full-install.sh | integration | green |
+| RECOMPOSE_VALIDATES_EVERY_HOST_FIRST | M37; case_recompose_validates_hosts_first: a bad opencode map stops `claude-code opencode --recompose-agents` in both orders with the plant byte-identical, the single-host request is independent, the repair delivers once and repeats as a no-op, and an injected write fault after validation is disclosed and retried to convergence | tests/test-install-placement.sh | integration; seen red first (the Claude files were written before the opencode map was refused) | green |
+| CHECK_PRIME_DELIVERS_THE_ORCHESTRATOR_PROMPT | E25; case_prime_readiness_check: zero adaptations and a valid orchestrator rule pass, seven broken states fail each with its repair, a plant without Prime passes, and `--check` writes nothing | tests/test-full-install.sh | integration | green |
 | EXPERTISE_MANIFEST_UNREADABLE | M15 case_expertise_propose: a `package.json` that is not JSON is named with its reason, the other manifests still match, exit 0, target byte-identical | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
 | EXPERTISE_MANIFEST_UNREADABLE | test_unreadable_manifest_is_named_and_skipped | tests/test_corpus_match.py | unit; red on arrival (`tools/corpus-match.py` did not exist) | green |
 | RECORDED_EXPERTISE_PAGE_WITHDRAWN | M18 case_expertise_silence: with the seed's page removed, a plain install exits 0 with a `WARNING` naming the id and leaves the page and its entry; after the plant deletes the page the next run does not place it and keeps the entry; `--check` names the id and exits non-zero | tests/test-install-placement.sh | integration; red on arrival (`unknown argument: --expertise`) | green |
@@ -3432,3 +3490,14 @@ only version surface it has, and it moves with each entry here.
 - 2026-12-13 — E24 (ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS in
   `tests/test-full-install.sh`), held to the next gate run in the entry above,
   passed in the round's second full gate run of 2026-12-13.
+- 2026-12-13 — RECOMPOSE_VALIDATES_EVERY_HOST_FIRST and
+  CHECK_PRIME_DELIVERS_THE_ORCHESTRATOR_PROMPT added (the 10.0.1 repair of
+  plant-owned role adaptation). The combined `--recompose-agents` renders and
+  validates every selected host before it places any, and the Prime check
+  validates the installed startup response against the seed's composition. A
+  normal install already stopped before any write; no earlier contract
+  changed.
+- 2026-12-13 — ROLE_ADAPTATION_BINDING_IS_VALIDATED widened to a repeated
+  binding field, a competing owner of the target id and a body that renders to
+  no instruction (round 10.0.1); each is a named finding, and the install
+  stops with the plant unchanged, as for the earlier states.

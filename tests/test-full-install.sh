@@ -5,6 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum); else SHA256=(shasum -a 256); fi
 . "$ROOT/tests/helpers/plant.sh"
 
 # Every host the installer can place, named explicitly (ADR-0009); `all` names
@@ -1212,6 +1213,78 @@ case_opencode_plant_unknown_tool() {
 
 SELF="$ROOT/tests/test-full-install.sh"
 
+# E25 PRIME_READINESS_IS_CHECKED (SPEC-0001 CHECK_PRIME_DELIVERS_THE_ORCHESTRATOR_PROMPT):
+# `--check` on a Prime installation runs the installed status core as the
+# extension's startup does (depth 0, orchestrator role context, no session id)
+# and requires its structured response to lead with the orchestrator's effective
+# prompt, composed by the seed's composer over the plant. Zero adaptations and a
+# valid orchestrator rule pass; an unsupported format, a missing target, a missing
+# composer, a missing status extension, a malformed response and a diagnostic-only
+# response each fail with a repair that never names Prime recomposition; a plant
+# with no Prime installation is not failed for lacking one; the check writes nothing.
+case_prime_readiness_check() {
+  local T B out rc label needle want="PRIME-RDY-$$"
+  T="$(mktemp -d)"; fresh_copy "$T" prime-agent --copy
+  digest() { ( cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}"; find . -name '__pycache__' -o -name '*.bak-*' ) | "${SHA256[@]}"; }
+  pcheck() { rc=0; out="$(bash "$ROOT/install.sh" "$1" --check --project-dir "$2" 2>&1)" || rc=$?; }
+  local d0; d0="$(digest "$T")"
+  pcheck prime-agent "$T"; [[ $rc -eq 0 ]] || die "E25 CHECK_PRIME_DELIVERS_THE_ORCHESTRATOR_PROMPT: a healthy Prime plant with no adaptation fails --check: $out"
+  pcheck all "$T"; [[ $rc -eq 0 ]] || die "E25: all --check fails a Prime-only plant for lacking the other hosts: $out"
+  [[ "$(digest "$T")" == "$d0" ]] || die "E25: --check wrote into the plant (bytecode, backup or ledger)"
+  cat > "$T/docs/graph/method/orch-delta.md" <<MD
+---
+id: method.orch-delta
+tier: 2
+kind: method
+origin: project
+format: cypress.role-adaptation/1
+adapts: agent.orchestrator
+title: orchestrator in this plant, synthetic marker
+owns:
+  - orch-delta.role-delta
+requires:
+load_when:
+  - "synthetic orchestrator delta"
+est_tokens: 40
+---
+
+# orchestrator in this plant
+
+## Requirement
+
+Say the synthetic marker $want before closing a session.
+MD
+  printf -- '- method.orch-delta\n' >> "$T/docs/graph/index.md"
+  pcheck prime-agent "$T"; [[ $rc -eq 0 ]] || die "E25: a valid orchestrator rule fails --check: $out"
+  while IFS='|' read -r label needle; do
+    B="$(mktemp -d)"; cp -a "$T/." "$B/"
+    case "$label" in
+      "unsupported format") sed -i.o 's|cypress.role-adaptation/1|cypress.role-adaptation/2|' "$B/docs/graph/method/orch-delta.md" ;;
+      "missing target") sed -i.o 's|adapts: agent.orchestrator|adapts: agent.nobody|' "$B/docs/graph/method/orch-delta.md" ;;
+      "missing composer") rm "$B/docs/graph/agent_compose.py" ;;
+      "missing status extension") rm "$B/.prime/agent/extensions/status-extension.ts" ;;
+      "malformed response") printf 'print("hello")\n' > "$B/.prime/agent/hooks/status-hook.py" ;;
+      "diagnostic only") printf 'import json\nprint(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Role context: unavailable. synthetic"}}))\n' > "$B/.prime/agent/hooks/status-hook.py" ;;
+      "faked header") printf 'import json\nprint(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "CYPRESS role context: orchestrator.\\n\\nsynthetic fake"}}))\n' > "$B/.prime/agent/hooks/status-hook.py" ;;
+    esac
+    pcheck prime-agent "$B"
+    [[ $rc -ne 0 ]] && grep -qF -- "$needle" <<<"$out" || die "E25: $label: --check (rc $rc) did not fail naming '$needle': $out"
+    grep -q 'recompose-agents' <<<"$(grep -i 'prime' <<<"$out")" && die "E25: $label: a Prime finding recommends recomposition: $out"
+    rm -rf "$B"
+  done <<'ROWS'
+unsupported format|is not supported by this tool
+missing target|names no agent node
+missing composer|docs/graph/agent_compose.py is missing
+missing status extension|status-extension.ts is missing
+malformed response|is not a hook response carrying hookSpecificOutput.additionalContext
+diagnostic only|instead of the orchestrator header
+faked header|differs from the orchestrator's effective prompt
+ROWS
+  C="$(mktemp -d)"; fresh_copy "$C" claude-code --copy
+  pcheck claude-code "$C"; [[ $rc -eq 0 ]] || die "E25: a plant with no Prime installation fails --check: $out"
+  rm -rf "$T" "$C"
+}
+
 # Re-invoke self to run ONE scenario (a child bash spawned by gate_pool).
 if [ "${1:-}" = "__case" ]; then
   shift
@@ -1240,7 +1313,7 @@ main() {
     case_reinstall_engine_serves_hooks case_interpreter_floor case_stamp_tracking_lines \
     case_backups_listed case_opencode_native_agent case_opencode_reinstall_old_shape \
     case_reinstall_names_dropped_settings_keys case_opencode_lead_list_from_roster \
-    case_opencode_plant_unknown_tool case_roster_launchable_lint case_role_composer_placed; do
+    case_opencode_plant_unknown_tool case_roster_launchable_lint case_role_composer_placed case_prime_readiness_check; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
   done
   python3 "$ROOT/tests/gate_pool.py" run "$SCN" || rc=$?

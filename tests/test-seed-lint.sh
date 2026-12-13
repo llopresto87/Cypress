@@ -298,7 +298,7 @@ ROWS = [
         r"\1| [0098](adr-0098-gone.md) | A planted row with no file | accepted | 2026-09-30 | planted | planted |\n", True), "adr-0098"),
     ("gate-dangling-reference", "check_gate_single_home", lambda: append("protocols/grow.md", "See `grow.gate.invented-here` for details."), "which no table row declares"),
     ("plant-root-boundary", "check_canonical_plant_root_boundary", lambda: sub("integrations/claude-code/status-hook.py", r"# --- canonical plant-root boundary ---.*?# --- end canonical plant-root boundary ---\n", "", True), "plant-root boundary"),
-    ("ROLE_ADAPTATION_IS_NEVER_ROUTED candidate block drifts", "check_canonical_role_adaptation_candidate", lambda: sub("templates/knowledge-graph/graph-lint.py", 'return "adapts" in meta or', 'return "adapts:" in meta or'), "differs between tools/agent_compose.py"),
+    ("ROLE_ADAPTATION_IS_NEVER_ROUTED candidate block drifts", "check_canonical_role_adaptation_candidate", lambda: sub("templates/knowledge-graph/graph-lint.py", 'return ("adapts" in meta or', 'return ("adapts:" in meta or'), "differs between tools/agent_compose.py"),
     ("ROLE_ADAPTATION_IS_NEVER_ROUTED candidate block dropped", "check_canonical_role_adaptation_candidate", lambda: sub("templates/knowledge-graph/graph-lint.py", r"# --- canonical role-adaptation candidate ---.*?# --- end canonical role-adaptation candidate ---\n", "", True), "exists in tools/agent_compose.py but not in templates/knowledge-graph/graph-lint.py"),
     # published figures (SPEC-0004 scope rows X318, X319, X332)
     ("skills-count", "check_published_figures", lambda: append("README.md", "The seed ships 99 skills."), "claims 99 skills"),

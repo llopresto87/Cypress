@@ -761,16 +761,53 @@ def adaptation_flags(plant: Path, seed: Path) -> list:
     return out
 
 
-def adaptation_texts(plant: Path) -> list:
-    """The section each plant role adaptation adds to a composed role prompt
-    (its heading and its body). Those lines live in the plant's own node, which
-    graft keeps, so a projection backup that carries them buried nothing."""
+def adaptation_blocks(plant: Path) -> dict:
+    """{agent id: the exact section a host file carries for it}, composed by the
+    seed's own agent_compose.py over the plant's graph as data (nothing of the
+    plant runs). A role is present only when exactly one candidate binds it by
+    a single `adapts` line; with two, a repeated field or a target that is not
+    one agent charter the attribution is ambiguous and the role is left out, so
+    nothing is excluded on a guess."""
     ac = _agent_compose()
     if ac is None:
-        return []
+        return {}
     records, _ = ac.load_records(str(plant / GRAPH_HOME))
-    return [f"## Plant adaptation of {r['meta'].get('adapts')} ({r['meta'].get('id')})\n{r['body']}"
-            for r in records if ac.is_adaptation_candidate(r["meta"])]
+    by_role = {}
+    for r in records:
+        if ac.is_adaptation_candidate(r["meta"]) and r["dir"] == ac.ADAPTATION_HOME:
+            occ = getattr(r["meta"], "occurrences", {})
+            target = r["meta"].get("adapts")
+            if isinstance(target, str) and len(occ.get("adapts", ())) <= 1:
+                by_role.setdefault(target, []).append(r)
+    out = {}
+    for role, rs in by_role.items():
+        owners = [r for r in records if r["meta"].get("id") == role]
+        if len(rs) == 1 and len(owners) == 1 and owners[0]["dir"] == "agents":
+            try:
+                out[role] = ac.adaptation_parts({"id": role}, {role: rs[0]})[0]
+            except Exception:  # noqa: BLE001 — an uncomposable node excludes nothing
+                continue
+    return out
+
+
+def role_of(source: Path):
+    """The agent id a seed charter carries, or None."""
+    try:
+        m = re.search(r"(?m)^id:\s*(\S+)", source.read_text(errors="replace").split("\n---\n", 1)[0])
+    except OSError:
+        return None
+    return m.group(1).strip("\"'") if m else None
+
+
+def without_adaptation_block(text: str, block: str) -> str:
+    """`text` less the one generated adaptation section, only where it is
+    provably that: the exact rendered section occurs once and ends the file, as
+    every host writes it. Any other copy of the instruction, an edited section
+    or a lookalike heading stays in `text` and is read as local content."""
+    body = text.rstrip("\n")
+    if block and body.count(block) == 1 and body.endswith(block):
+        return body[: -len(block)].rstrip("\n") + "\n"
+    return text
 
 
 def adaptation_line(rel: str, cls: str, finding: str) -> str:
@@ -1114,8 +1151,9 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
     flags = harness_flags(plant, seed)
     flagged = {rel: verdict for verdict, rel, _ in flags}
     customized, knowledge_hits, unmapped = [], [], []
-    # a composed role prompt carries the plant's adaptation section; read once
-    adapted = adaptation_texts(plant)
+    # a derived role prompt carries the plant's adaptation section: composed
+    # once, and excluded only from a derived file, only as that exact section
+    blocks = adaptation_blocks(plant)
     for b in baks:
         rel = plant_rel(b, plant)
         # A corpus-placed page is neither the seed's machinery nor the plant's
@@ -1155,8 +1193,7 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             if gen is not None and gen.exists():
                 gen_text = gen.read_text(errors="replace")
                 body = b.read_text(errors="replace")
-                if adapted:
-                    body = "\n".join(_added_lines(body, adapted))
+                body = without_adaptation_block(body, blocks.get(role_of(gen), ""))
                 hit = signals(body, [gen_text] + _always_loaded_texts(gen_text, seed))
                 if hit:
                     counts["CUSTOMIZED"] += 1
@@ -1186,7 +1223,9 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             # charter (SPEC-0005 ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES):
             # those lines are the seed's too
             seed_texts += _always_loaded_texts(st, seed)
-        kept = list(seed_texts) + adapted
+        kept = list(seed_texts)
+        if rel.startswith(".claude/agents/"):
+            bt = without_adaptation_block(bt, blocks.get(role_of(src), ""))
         if rel in ENGINE_PATHS and (plant / rel).is_file():
             kept.append((plant / rel).read_text(errors="replace"))
         hit = signals("\n".join(_added_lines(bt, kept)), seed_texts)

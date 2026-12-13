@@ -1465,8 +1465,8 @@ case_role_adaptation_invalid() {
     local P="$WORK/ra-invalid" out rc label needle sig why="ROLE_ADAPTATION_BINDING_IS_VALIDATED"
     ra_plant "$P"
     sig_of() { ( cd "$P" && find . | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}" ) | "${SHA256[@]}"; }
-    reset() { rm -f "$P"/docs/graph/method/ra-*.md; cp "$P.s0.idx" "$P/docs/graph/index.md"; cp "$P.s0.charter" "$P/docs/graph/agents/02-implementer.md"; }
-    cp "$P/docs/graph/index.md" "$P.s0.idx"; cp "$P/docs/graph/agents/02-implementer.md" "$P.s0.charter"
+    reset() { rm -f "$P"/docs/graph/method/ra-*.md; cp "$P.s0.idx" "$P/docs/graph/index.md"; cp "$P.s0.charter" "$P/docs/graph/agents/02-implementer.md"; cp "$P.s0.reviewer" "$P/docs/graph/agents/03-reviewer.md"; }
+    cp "$P/docs/graph/index.md" "$P.s0.idx"; cp "$P/docs/graph/agents/02-implementer.md" "$P.s0.charter"; cp "$P/docs/graph/agents/03-reviewer.md" "$P.s0.reviewer"
     while IFS='|' read -r label needle; do
         reset
         case "$label" in
@@ -1478,6 +1478,15 @@ case_role_adaptation_invalid() {
                 ra_node "$P" ra-y agent.implementer "Synthetic delta two." ;;
             "missing target") ra_node "$P" ra-x "''" "Synthetic delta." ;;
             "prohibited field") ra_node "$P" ra-x agent.implementer "Synthetic delta." "model: opus" ;;
+            "repeated adapts") ra_node "$P" ra-x agent.implementer "Synthetic delta." "adapts: agent.reviewer" ;;
+            "repeated adapts reversed") ra_node "$P" ra-x agent.reviewer "Synthetic delta." "adapts: agent.implementer" ;;
+            "repeated identical adapts") ra_node "$P" ra-x agent.implementer "Synthetic delta." "adapts: agent.implementer" ;;
+            "role format then ordinary") ra_node "$P" ra-x "" "Synthetic delta." "format: ordinary" ;;
+            "competing owner of the target") ra_node "$P" ra-x agent.implementer "Synthetic delta."
+                sed -i.o 's|^id: agent.reviewer|id: agent.implementer|' "$P/docs/graph/agents/03-reviewer.md"; rm -f "$P/docs/graph/agents/03-reviewer.md.o" ;;
+            "reference-only body") ra_node "$P" ra-x agent.implementer "## Neighbours
+
+- method.tiers" ;;
             "incoming requires") ra_node "$P" ra-x agent.tester "Synthetic delta."
                 python3 - "$P/docs/graph/agents/02-implementer.md" <<'PY'
 import re, sys
@@ -1504,12 +1513,18 @@ list format|format is a list
 duplicate binding|adapted by 2 nodes
 missing target|`adapts` is one agent id
 prohibited field|`model` is an agent or lifecycle field
+repeated adapts|`adapts` is written 2 times (line 7: agent.implementer; line 8: agent.reviewer)
+repeated adapts reversed|`adapts` is written 2 times (line 7: agent.reviewer; line 8: agent.implementer)
+repeated identical adapts|`adapts` is written 2 times
+role format then ordinary|`format` is written 2 times
+competing owner of the target|has 2 competing owners (docs/graph/agents/02-implementer.md, docs/graph/agents/03-reviewer.md)
+reference-only body|the body renders to no instruction
 incoming requires|`always_loads` names 'method.ra-x#1', a role adaptation
 ROWS
     reset
     out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || true
     grep -q "claude-code agents up to date." <<<"$out" || fail "$why: the plant is not clean after the invalid states: $out"
-    echo "  M35 ROLE_ADAPTATION_BINDING_IS_VALIDATED: unknown role, malformed and list-valued format, duplicate binding, empty target, a prohibited field and an incoming always_loads each stop --recompose-agents and a plain install by name, and the plant is byte-identical — OK"
+    echo "  M35 ROLE_ADAPTATION_BINDING_IS_VALIDATED: unknown role, malformed and list-valued format, duplicate binding, a repeated adapts or format, a competing owner of the target id, a reference-only body, empty target, a prohibited field and an incoming always_loads each stop --recompose-agents and a plain install by name, and the plant is byte-identical — OK"
 }
 
 # M36 ROLE_COMPOSER_IS_PLACED_BESIDE_THE_GRAPH_TOOLS: the plant's own
@@ -1554,6 +1569,61 @@ PY
 }
 
 # --- one-case subcommand, run by the parallel dispatcher ---------------------
+# RECOMPOSE_VALIDATES_EVERY_HOST_FIRST: a combined --recompose-agents renders and
+# validates every selected host before it places any, so a model map the opencode
+# render refuses leaves Claude Code's files, styles, skills and backups untouched
+# in either argument order, a single-host request does not read an unrequested
+# host's map, the repair converges with both recipients carrying the rule once,
+# and a failure after validation (a controlled write fault) names what was
+# written and what the retry finishes.
+case_recompose_validates_hosts_first() {
+    local P="$WORK/rc-first" out rc sig order why="RECOMPOSE_VALIDATES_EVERY_HOST_FIRST" n
+    ra_plant "$P"
+    ra_node "$P" ra-t agent.tester "Report the synthetic marker QUOKKA-RC before finishing."
+    sig_of() { ( cd "$P" && find . | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}" ) | "${SHA256[@]}"; }
+    sed -i.o '/^| Class/ s/| opencode |$/| Invalid |/' "$P/docs/graph/models.md"; rm -f "$P/docs/graph/models.md.o"
+    sig="$(sig_of)"
+    for order in "claude-code opencode" "opencode claude-code"; do
+        rc=0; out="$("$ROOT/install.sh" $order --recompose-agents --project-dir "$P" 2>&1)" || rc=$?
+        [[ $rc -ne 0 ]] && grep -q "the Map header is not" <<<"$out" && grep -q "nothing was written to any host" <<<"$out" \
+            || fail "$why: [$order] rc $rc did not stop on the model map by name: $out"
+        [[ "$(sig_of)" == "$sig" ]] || fail "$why: [$order] the failed combined recomposition changed the plant (projections, styles, skills or backups)"
+    done
+    rc=0; out="$("$ROOT/install.sh" claude-code --recompose-agents --project-dir "$P" 2>&1)" || rc=$?
+    [[ $rc -eq 0 ]] || fail "$why: claude-code alone read the unrequested opencode map (rc $rc): $out"
+    grep -q QUOKKA-RC "$P/.claude/agents/04-tester.md" || fail "$why: the single-host recomposition did not deliver the rule"
+    ! grep -q QUOKKA-RC "$P/.opencode/agents/tester.md" || fail "$why: opencode received text from a claude-code-only run"
+    sed -i.o '/^| Class/ s/| Invalid |$/| opencode |/' "$P/docs/graph/models.md"; rm -f "$P/docs/graph/models.md.o"
+    rc=0; out="$(ra_recompose "$P")" || rc=$?
+    [[ $rc -eq 0 ]] || fail "$why: the repaired plant did not recompose (rc $rc): $out"
+    for f in .claude/agents/04-tester.md .opencode/agents/tester.md; do
+        n="$(grep -c QUOKKA-RC "$P/$f")"; [[ "$n" == 1 ]] || fail "$why: $f carries the rule $n times, not once"
+    done
+    ! grep -q QUOKKA-RC "$P/.claude/agents/03-reviewer.md" || fail "$why: a sibling role received the rule"
+    out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || fail "$why: --check fails after the repair: $out"
+    sig="$(sig_of)"; n="$(ra_baks "$P")"
+    rc=0; out="$(ra_recompose "$P")" || rc=$?
+    [[ $rc -eq 0 && "$(sig_of)" == "$sig" && "$(ra_baks "$P")" == "$n" ]] \
+        || fail "$why: a repeat with no change was not byte-identical or made backups (rc $rc)"
+    # a write fault after validation: a cp that fails under .opencode/skills/
+    mkdir -p "$WORK/rc-shim"
+    printf '#!/bin/bash\nfor a in "$@"; do [[ "$a" == */.opencode/skills/* ]] && { echo "cp: injected write failure" >&2; exit 1; }; done\nexec /bin/cp "$@"\n' > "$WORK/rc-shim/cp"
+    chmod +x "$WORK/rc-shim/cp"
+    printf '\nAlso report QUOKKA-LATE.\n' >> "$P/docs/graph/method/ra-t.md"
+    printf '\nsynthetic skill edit\n' >> "$P/docs/graph/skills/adr-writer.md"
+    rc=0; out="$(PATH="$WORK/rc-shim:$PATH" "$ROOT/install.sh" $RA_HOSTS --recompose-agents --project-dir "$P" 2>&1)" || rc=$?
+    [[ $rc -ne 0 ]] && grep -q "AFTER validation, during placement" <<<"$out" && grep -q "Written before the stop: claude-code" <<<"$out" \
+        && grep -q "re-run the same command" <<<"$out" \
+        || fail "$why: a write fault after validation was not disclosed as a partial write (rc $rc): $out"
+    rc=0; out="$(ra_recompose "$P")" || rc=$?
+    [[ $rc -eq 0 ]] || fail "$why: the retry after the write fault failed: $out"
+    for f in .claude/agents/04-tester.md .opencode/agents/tester.md; do
+        grep -q QUOKKA-LATE "$P/$f" || fail "$why: after the retry $f lacks the late edit"
+    done
+    out="$("$ROOT/install.sh" $RA_HOSTS --check --project-dir "$P" 2>&1)" || fail "$why: --check fails after the retry: $out"
+    echo "  M37 RECOMPOSE_VALIDATES_EVERY_HOST_FIRST: a bad opencode map stops a combined recomposition in either order with the plant byte-identical, claude-code alone is independent, the repair delivers the rule once to each host, a repeat is a no-op, and a write fault after validation is disclosed and retried to convergence — OK"
+}
+
 if [ "${1:-}" = "__case" ]; then
     "$2"
     exit $?
@@ -1712,7 +1782,7 @@ SCN="$(mktemp)"
 for c in case_recover case_symchurn case_m2 case_m4 case_m10 case_hook_check case_retired_flag case_orphan_flag \
          case_expertise_propose case_expertise_place case_expertise_refused case_expertise_silence \
          case_expertise_plant_edits case_expertise_check case_expertise_companion case_seed_skill_companion case_retired_stamp_keys case_agents_compose case_agents_recompose case_orchestrator_style case_agents_sections case_prompt_cache_ttl case_guard_wiring case_skill_projection_drift \
-         case_role_adaptation_compose case_role_adaptation_two_plants case_role_adaptation_invalid case_role_composer_placed; do
+         case_role_adaptation_compose case_role_adaptation_two_plants case_role_adaptation_invalid case_role_composer_placed case_recompose_validates_hosts_first; do
     printf '%s\t%s\n' "$c" "bash \"$SELF\" __case $c" >> "$SCN"
 done
 rc=0

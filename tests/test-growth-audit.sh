@@ -1551,6 +1551,11 @@ has "CONTRADICTED role adaptation docs/graph/method/stray-delta.md" "$n: the inv
 has "names no agent node" "$n: the dangling binding was not named"
 has "\`tools\` is an agent or lifecycle field" "$n: the authority-changing field was not named"
 has "a structural finding" "$n: the finding did not say it is structural"
+has "a fresh composition of the graph fails" "$n: the finding did not name the failed fresh composition"
+has "may still carry the earlier text" "$n: the finding did not separate old generated files from the fault"
+has "running session keeps the prompt it loaded" "$n: the finding did not separate an active session"
+lacks "so no host carries it" "$n: the finding kept the unsupported claim that no host carries the binding"
+lacks "Prime.*--recompose-agents\|hot reload" "$n: the finding offered Prime recomposition or claimed hot reload"
 lacks "unsuitable\|not suitable\|is suitable" "$n: a mechanical finding claimed a verdict on suitability"
 # a near-miss key is named and never read as a binding
 rm "$p/docs/graph/method/stray-delta.md"

@@ -39,6 +39,23 @@ class FrontmatterError(Exception):
     """A frontmatter block that cannot be read as written."""
 
 
+class Meta(dict):
+    """The parsed mapping, last value winning, plus the evidence the collapse
+    would erase: `occurrences` maps each TOP-LEVEL key to every place it was
+    written, as [(line, raw value text)] in file order. A nested key, a list
+    item, a comment and the body are never top-level occurrences. A caller that
+    needs "was this key written twice" asks `occurrences`; every other caller
+    uses the mapping and sees the generic last-value contract unchanged. Readers
+    that load this module separately share no class, so consumers read the
+    attribute with `getattr(meta, "occurrences", {})`."""
+
+    occurrences: dict
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.occurrences = {}
+
+
 def scalar(v: str):
     """A bare scalar, an inline list, or a quoted string — nothing else.
 
@@ -79,7 +96,7 @@ def parse(text: str, where="<frontmatter>"):
         raise FrontmatterError(f"{name}: unterminated frontmatter")
     raw, body = text[4:end], text[end + 5:]
 
-    meta: dict = {}
+    meta: dict = Meta()
     current = None          # a key awaiting its block list
     nest = None             # a key awaiting its nested mapping
     for lineno, line in enumerate(raw.split("\n"), start=2):
@@ -92,6 +109,10 @@ def parse(text: str, where="<frontmatter>"):
                     raise FrontmatterError(
                         f"{name}:{lineno}: list item before any key")
                 meta.setdefault(current, []).append(scalar(item[2:]))
+                # the items belong to the occurrence that opened the list, so
+                # a later `key: value` that wins cannot hide what they said
+                ln, raw0 = meta.occurrences[current][-1]
+                meta.occurrences[current][-1] = (ln, (raw0 + " " + item[2:].strip()).strip())
                 continue
             # one level of nesting: `plant:` and its owner-stated facts. The
             # key was opened as a list because a block list is the common case;
@@ -116,6 +137,7 @@ def parse(text: str, where="<frontmatter>"):
                 f"{name}:{lineno}: expected 'key: value', got {line!r}")
         key, _, value = line.partition(":")
         key, value = key.strip(), value.strip()
+        meta.occurrences.setdefault(key, []).append((lineno, value))
         if value:
             meta[key] = scalar(value)
             current = nest = None

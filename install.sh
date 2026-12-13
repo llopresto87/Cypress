@@ -3774,7 +3774,7 @@ report_recreated_nodes() {
 # of failing every session silently behind `|| true`. Returns 1 when any hook
 # failed.
 check_wired_hooks() {
-    FLOOR="$PYTHON_FLOOR" run_python - "$PROJECT_DIR" <<'PY'
+    FLOOR="$PYTHON_FLOOR" SEED_TOOLS="$SEED_ROOT/tools" run_python - "$PROJECT_DIR" <<'PY'
 import json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
@@ -3832,12 +3832,33 @@ for rel in (".claude/settings.json", ".github/hooks/route.json", ".github/hooks/
                     continue
                 runner = RUNNER.search(str(h.get("command", "")))
                 hooks.append((event, m.group(1), "stdin", runner.group(1) if runner else "python3"))
+# Prime Agent: evidence of an installation is any of its extensions or hook
+# cores. Given that evidence every component the session depends on must be
+# present; a plant with none of them is not a Prime plant and owes it nothing.
+# No Prime repair names --recompose-agents: Prime has no projection to rewrite,
+# its parent reads the graph again at a session start or reset.
+PRIME = (".prime/agent/extensions/route-extension.ts", ".prime/agent/extensions/status-extension.ts",
+         ".prime/agent/hooks/route-hook.py", ".prime/agent/hooks/status-hook.py")
+prime_flags = []
+if any((root / c).is_file() for c in PRIME):
+    for c in PRIME + ("docs/graph/agent_compose.py",):
+        if not (root / c).is_file():
+            print(f"[seed] WARNING: --check: Prime Agent is installed but {c} is missing, so its "
+                  f"{'parent role prompt and status' if 'status' in c or 'compose' in c else 'routing'} "
+                  f"cannot work; re-run install.sh prime-agent to restore it", file=sys.stderr)
+            failed = 1
 for ext, event, script in (("route-extension.ts", "UserPromptSubmit", "route-hook.py"),
                            ("status-extension.ts", "SessionStart", "status-hook.py")):
     path = root / ".prime/agent/extensions" / ext
     if path.is_file():
-        runner = TS_RUNNER.search(path.read_text(encoding="utf-8", errors="replace"))
-        hooks.append((event, ".prime/agent/hooks/" + script, "argv",
+        src = path.read_text(encoding="utf-8", errors="replace")
+        runner = TS_RUNNER.search(src)
+        mode = "argv"
+        if ext == "status-extension.ts":
+            mode = "prime-status"            # the orchestrator startup the extension performs
+            m = re.search(r"pi\.exec\(PYTHON,\s*\[((?:\s*\"-[A-Za-z]+\",)*)", src)
+            prime_flags = re.findall(r'"(-[A-Za-z]+)"', m.group(1)) if m else []
+        hooks.append((event, ".prime/agent/hooks/" + script, mode,
                       runner.group(1) if runner else "python3"))
 
 # opencode: one plugin envelope runs the two context cores and asks the bound
@@ -3891,6 +3912,40 @@ for matcher, script, *guarded in guards:
               f"the guard is off; re-run install.sh to restore it", file=sys.stderr)
         failed = 1
 
+def prime_orchestrator_problem(out):
+    """Why a Prime startup response does not lead with the orchestrator's effective
+    prompt, or None. The expected prompt is composed by the SEED's composer over
+    the plant's graph, so a plant file that fakes the header cannot pass."""
+    try:
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        if not isinstance(ctx, str):
+            raise TypeError
+    except (ValueError, KeyError, TypeError):
+        return ("its stdout is not a hook response carrying hookSpecificOutput.additionalContext; "
+                "re-run install.sh prime-agent to restore .prime/agent/hooks/status-hook.py")
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.environ["SEED_TOOLS"])
+    try:
+        import agent_compose
+        want = agent_compose.effective_text(str(root / "docs" / "graph"), "orchestrator")
+    except Exception as e:  # noqa: BLE001 - the composer's own error is the finding
+        why = " ".join(str(e).split())[:600]
+        return (f"the graph does not compose the orchestrator ({why}). Fix the node it names "
+                f"(python3 docs/graph/agent_compose.py --role orchestrator --inspect), then start a "
+                f"new Prime session; Prime reads the graph again at each session start and reset")
+    head, sep, rest = ctx.partition("\n\n")
+    if not head.startswith("CYPRESS role context: orchestrator.") or not sep:
+        first = " ".join(ctx.split("\n", 1)[0].split())[:240]
+        return (f"the response leads with {first!r} instead of the orchestrator header. Re-run "
+                f"install.sh prime-agent if the composer or the hook is missing; otherwise run "
+                f"python3 docs/graph/agent_compose.py --role orchestrator --inspect and repair what it names")
+    if not rest.startswith(want):
+        return ("the response's leading prompt differs from the orchestrator's effective prompt "
+                "composed from this plant's graph; re-run install.sh prime-agent to restore the hook "
+                "and docs/graph/agent_compose.py")
+    return None
+
+
 env = dict(os.environ, CLAUDE_PROJECT_DIR=str(root), PYTHONDONTWRITEBYTECODE="1")
 for event, script, mode, interpreter in hooks:
     name = f"hook {event} {script}"
@@ -3905,8 +3960,13 @@ for event, script, mode, interpreter in hooks:
               f"that carries a Python at the floor", file=sys.stderr)
         failed = 1
         continue
-    argv = [shutil.which(interpreter), str(root / script)] + (ARGV[event] if mode == "argv" else [])
-    stdin = "" if mode == "argv" else json.dumps(ENVELOPE[event])
+    if mode == "prime-status":
+        # the extension's own startup call: its flags, no session id (so no ledger write)
+        argv = [shutil.which(interpreter), *prime_flags, str(root / script), "--source=startup",
+                "--depth=0", "--role-context=orchestrator"]
+    else:
+        argv = [shutil.which(interpreter), str(root / script)] + (ARGV[event] if mode.startswith("argv") else [])
+    stdin = "" if mode.startswith(("argv", "prime")) else json.dumps(ENVELOPE[event])
     try:
         r = subprocess.run(argv, input=stdin, capture_output=True, text=True,
                            timeout=60, cwd=str(root), env=env)
@@ -3920,6 +3980,10 @@ for event, script, mode, interpreter in hooks:
         failed = 1
     elif not out.strip():
         print(f"[seed] WARNING: --check: {name} printed nothing on stdout", file=sys.stderr)
+        failed = 1
+    elif mode == "prime-status" and (why := prime_orchestrator_problem(out)):
+        print(f"[seed] WARNING: --check: {name} is not ready to deliver the orchestrator prompt: {why}",
+              file=sys.stderr)
         failed = 1
     else:
         print(f"[seed] --check: {name} ran and printed its context.")
@@ -3950,6 +4014,17 @@ check_harness_homes() {
     printf '%s\n' "$out" | sed 's/^/[seed] --check: /'
 }
 
+# The --recompose-agents exit: a stop after validation is a write failure, and
+# it says what was written so a partial write is never read as unchanged. The
+# ERR trap (set only once placement begins) calls it; the run's EXIT trap still
+# removes the stage.
+recompose_report() {
+    local rc="$1"
+    if [[ $rc -ne 0 ]]; then
+        echo "[seed] ERROR: --recompose-agents stopped (exit $rc) AFTER validation, during placement. Written before the stop: ${_recompose_done:-nothing}. Hosts may now differ in revision; a file moved aside is the .bak-* beside its projection, and the destination may be missing until the retry; nothing under docs/graph/ was touched. Fix the cause named above and re-run the same command: placement is idempotent and finishes the remaining hosts." >&2
+    fi
+}
+
 # --recompose-agents: the Claude Code and opencode agents and skills, from the
 # charters and the always-loaded nodes on disk (render_claude_agents,
 # render_opencode_agents), so a node a graft kept or merged is composed as it
@@ -3962,18 +4037,36 @@ if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
     esac || die "--recompose-agents takes claude-code, opencode or both, and no --check. Nothing has been written."
     [[ -d "$PROJECT_DIR/docs/graph/agents" ]] \
         || die "--recompose-agents: $PROJECT_DIR has no docs/graph/agents/ to compose from. Nothing has been written."
-    if [[ " ${expanded[*]} " == *" claude-code "* ]]; then
-        _rendered="$(stage claude/agents)"
-        render_claude_agents "$_rendered" || exit 1
-        project_agents "$PROJECT_DIR/.claude/agents" "$_rendered"
-        place_orchestrator_style "$_rendered"
+    # Every selected host is rendered into the stage and validated BEFORE the
+    # first placement (SPEC-0001 RECOMPOSE_VALIDATES_EVERY_HOST_FIRST): a model
+    # map the opencode render refuses must not leave the Claude Code files on a
+    # newer revision than opencode's. The placers below reuse these renders.
+    _want_cc=0; _want_oc=0
+    [[ " ${expanded[*]} " == *" claude-code "* ]] && _want_cc=1
+    [[ " ${expanded[*]} " == *" opencode "* ]] && _want_oc=1
+    if [[ $_want_cc -eq 1 ]]; then
+        _rendered_cc="$(stage claude/agents)"
+        render_claude_agents "$_rendered_cc" || { warn "--recompose-agents: the claude-code render failed, so nothing was written to any host."; exit 1; }
+    fi
+    if [[ $_want_oc -eq 1 ]]; then
+        _rendered_oc="$(stage opencode/agents)"
+        _report="$(render_opencode_agents "$_rendered_oc")" || { warn "--recompose-agents: the opencode render failed, so nothing was written to any host (no projection, style, skill or backup changed)."; exit 1; }
+    fi
+    # Past this line a failure is a write failure, not a validation one: say so
+    # and name the retry, so a partial write is never read as "unchanged".
+    _recompose_done=""
+    set -E; trap 'recompose_report $?' ERR
+    if [[ $_want_cc -eq 1 ]]; then
+        _recompose_done="claude-code (in progress)"
+        project_agents "$PROJECT_DIR/.claude/agents" "$_rendered_cc"
+        place_orchestrator_style "$_rendered_cc"
         project_skills "$PROJECT_DIR/.claude/skills"
+        _recompose_done="claude-code (.claude/agents/, output style, .claude/skills/)"
         log "recomposed .claude/agents/, .claude/output-styles/orchestrator.md and .claude/skills/ from docs/graph/; nothing else was written. A session already running keeps the prompt it loaded: start a new session to use them."
     fi
-    if [[ " ${expanded[*]} " == *" opencode "* ]]; then
-        _rendered="$(stage opencode/agents)"
-        _report="$(render_opencode_agents "$_rendered")" || exit 1
-        project_opencode_agents "$_rendered"
+    if [[ $_want_oc -eq 1 ]]; then
+        project_opencode_agents "$_rendered_oc"
+        _recompose_done="${_recompose_done:+$_recompose_done; }opencode (.opencode/agents/ only; .opencode/skills/ may be partial)"
         log_lead_list "$_report"
         project_skills "$PROJECT_DIR/.opencode/skills"
         log "recomposed .opencode/agents/ and .opencode/skills/ from docs/graph/; nothing else was written. A session already running keeps the prompt it loaded: start a new session to use them."

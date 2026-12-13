@@ -655,6 +655,11 @@ loaded node always loads with it. Tiers, phrases and constants are §6's.
   tier, enters no dependency closure, and every other node's entry is what
   the same graph without the candidate gives: `resolve()` filters every
   candidate out before any tier runs
+- **And:** a node stays a candidate when a later duplicate field would have
+  hidden it: `adapts` written anywhere, or the role format written in any
+  `format` line, keeps the node a candidate whatever value the parser kept
+  last, so `format: cypress.role-adaptation/1` followed by `format: ordinary`
+  is a lint error and is never routed as an ordinary method
 - **And:** `graph-lint.py` (lint mode) reports each malformed candidate as an
   error, with the findings `agent_compose.py` beside it names
 - **And:** `graph-lint.py --show <id>` still prints the node, with a
@@ -1045,7 +1050,8 @@ ROUTE (ranked, confidence: HIGH)     # the compound itself still routes
 | ROLE_ADAPTATION_IS_NEVER_ROUTED | test_role_adaptation_is_never_routed_and_routes_as_if_absent | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests; `--plan`, `--plan-json`, `--role`, named id and path, and `--show`'s inspection line | green |
 | ROLE_ADAPTATION_IS_NEVER_ROUTED | test_role_adaptation_never_enters_a_closure | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
 | ROLE_ADAPTATION_IS_NEVER_ROUTED | test_incoming_edges_to_an_adaptation_are_lint_errors | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
-| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_malformed_candidate_is_an_error_and_never_routed | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_malformed_candidate_is_an_error_and_never_routed | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests; includes repeated `adapts`, repeated `format` in both orders and list form, and a reference-only body | green |
+| ROLE_ADAPTATION_IS_NEVER_ROUTED | test_a_repeated_top_level_key_keeps_every_occurrence | tests/test_frontmatter_contract.py | unit; the parser keeps each top-level occurrence beside the last-wins value | green |
 | ROLE_ADAPTATION_IS_NEVER_ROUTED | test_ordinary_method_routes_as_before | tests/test_graph_lint.py | integration, RoleAdaptationRoutingTests; the boundary: a method node with no candidate field routes as before | green |
 | ROLE_ADAPTATION_IS_NEVER_ROUTED | test_candidate_block_is_the_composers | tests/test_graph_lint.py | unit, RoleAdaptationRoutingTests; the router's candidate block is the composer's byte for byte | green |
 | PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE | test_partial_always_loads_keeps_the_remainder_routable | tests/test_graph_lint.py | integration, PartialAlwaysLoadsTests | green |
@@ -1306,3 +1312,7 @@ moves with each entry here.
   PARTIAL_ALWAYS_LOADS_KEEPS_THE_REMAINDER_ROUTABLE turn `green`: their tests
   passed in the round's full gate run of 2026-12-13. The status stays `back-
   written`.
+- 2026-12-13 — ROLE_ADAPTATION_IS_NEVER_ROUTED gained its clause that a repeated
+  `adapts` or role-format line keeps a node a candidate whatever value the
+  parser kept last (round 10.0.1). No earlier clause changed; the §10 rows turn
+  `green` with the round's gate run.

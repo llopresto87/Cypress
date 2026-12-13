@@ -53,6 +53,28 @@ class FrontmatterContract(unittest.TestCase):
         text = "---\nstatus: draft\nstatus: active\n---\nbody\n"
         self.assertEqual(parse(text).get("status"), "active")
 
+    def test_a_repeated_top_level_key_keeps_every_occurrence(self):
+        """ROLE_ADAPTATION_IS_NEVER_ROUTED: a repeated `adapts` stays visible."""
+        text = "---\nadapts: agent.a\nadapts: \"agent.b\"\nnote: x\n---\nbody\n"
+        meta = FM.parse(text, "probe.md")[0]
+        self.assertEqual(meta["adapts"], "agent.b")           # last still wins
+        self.assertEqual(meta.occurrences["adapts"],
+                         [(2, "agent.a"), (3, '"agent.b"')])
+        self.assertEqual(len(meta.occurrences["note"]), 1)
+
+    def test_occurrences_exclude_nested_keys_items_and_comments(self):
+        text = ("---\nplant:\n  adapts: nested\nformat:\n  - one\n  - two\n"
+                "# adapts: comment\n---\nadapts: in the body\n")
+        meta = FM.parse(text, "probe.md")[0]
+        self.assertNotIn("adapts", meta.occurrences)
+        self.assertEqual(meta.occurrences["format"], [(4, "one two")])
+
+    def test_a_block_list_occurrence_keeps_its_items_after_a_later_value_wins(self):
+        text = "---\nformat:\n  - cypress.role-adaptation/1\nformat: ordinary\n---\nb\n"
+        meta = FM.parse(text, "probe.md")[0]
+        self.assertEqual(meta["format"], "ordinary")
+        self.assertEqual(meta.occurrences["format"][0][1], "cypress.role-adaptation/1")
+
     def test_a_multi_line_value_is_refused(self):
         text = "---\ndescription: one line\n  and a continuation\n---\nbody\n"
         with self.assertRaises(FM.FrontmatterError):

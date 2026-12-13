@@ -157,3 +157,19 @@ jobs:
         run: |
           bun --version
           bash tests/test-opencode-plugin.sh
+
+      # The Prime status extension's executable event-bus cases (SPEC-0003 X187)
+      # run the real extension and Python core against a simulated host. They need
+      # a TypeScript runtime; Node 24 strips types, so this step requires one and
+      # a missing runtime fails the job instead of skipping the cases. Plants need
+      # no such runtime.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Prime extension event-bus cases, required
+        env:
+          CYPRESS_REQUIRE_TS_RUNTIME: "1"
+        run: |
+          node --version
+          bash tests/test-prompt-hooks.sh

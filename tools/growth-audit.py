@@ -1878,9 +1878,15 @@ def lint_adaptations(plant, findings):
             detail = detail[len("role adaptation: "):]
         findings.append(Finding(
             "CONTRADICTED", f"role adaptation {row}",
-            f"{detail} — a structural finding: the binding cannot be composed, "
-            f"so no host carries it; python3 {COMPOSER_REL} --role <name> "
-            f"--inspect names the repair"))
+            f"{detail} — a structural finding: a fresh composition of the graph fails, so "
+            f"`install.sh <host> --recompose-agents` refuses to write and no new session can "
+            f"receive this binding. Scope: every host, because one composer serves them all. "
+            f"Native files generated before the fault may still carry the earlier text, and a "
+            f"running session keeps the prompt it loaded; both are old output, not a "
+            f"composition. Repair: fix {row} (python3 {COMPOSER_REL} --role <name> --inspect "
+            f"names it), recompose Claude Code and opencode with install.sh <host> "
+            f"--recompose-agents, and start a new session (Prime reads the graph again at a "
+            f"session start or reset)"))
     return len(cands) + len(problems)
 
 

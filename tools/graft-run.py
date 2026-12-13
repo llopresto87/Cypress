@@ -605,6 +605,9 @@ def main() -> int:
         "audit": (audit_rc, audit), "unfilled": (unf_rc, unfilled),
         "coverage": (plan_rc, cov_rc, coverage), "routes": routes, "register": reg,
         "hook_checks": hook_checks,
+        # read from the copy's graph by the seed's own composer, so a failed
+        # installer or a failed --check cannot hide a finding the graph holds
+        "adaptation_flags": graft_audit.adaptation_flags(copy, seed),
         "before": before, "after": after, "agents_before": agents_before,
         "install": (install_rc, install_out), "engines": engines, "ledger": ledger, "diverged": diverged,
     }
@@ -618,6 +621,15 @@ def main() -> int:
     for gid, cls, judge in gates:
         if cls == "judgment":
             table.append((gid, "not run", f"a judgment gate; judge: {judge}"))
+            continue
+        if install_rc != 0 and gid == "graft.gate.routes":
+            # the copy's own linters and the adaptation reader ran on the copy
+            # as it stands; say that, and say what the installer did not do
+            verdict, why = CHECKS[gid](run, evidence)
+            table.append((gid, "BLOCK", f"install.sh exited {install_rc} ({run.logs / 'install.log'})"
+                                        f"{install_cause}; placement and recomposition did not run, so "
+                                        f"the copy's projections are the plant's own; what ran on the "
+                                        f"copy as it stands: {why}"))
             continue
         if install_rc != 0:
             table.append((gid, "BLOCK", f"not checked: install.sh exited {install_rc} "
@@ -874,6 +886,10 @@ def check_routes(run, ev):
     # a role adaptation the running seed cannot compose blocks the row: it is
     # plant knowledge, so graft names it and the owner repairs it; nothing
     # retargets, merges or removes it on the owner's behalf
+    seen = {(p, c) for p, c, _ in adapted}
+    for path, cls, finding in ev.get("adaptation_flags", []):
+        if (path, cls) not in seen:
+            adapted.setdefault((path, cls, finding), None)
     if adapted:
         ok = False
         parts.append(f"{len(adapted)} role adaptation finding(s) the owner repairs, then recomposes: "

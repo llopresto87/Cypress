@@ -39,39 +39,50 @@ type Session = {
   sessionManager: { getSessionId(): string; getHeader(): { rlmDepth?: unknown } | null };
 };
 
+// What one event knew about its session, read once. `id` and `depth` are left
+// out when the host does not give them (a throwing or empty getter, a missing
+// or non-integer depth).
+type Snap = { cwd: string; id?: string; depth?: number };
+
+function snap(ctx: Session): Snap {
+  const s: Snap = { cwd: ctx.cwd };
+  try {
+    const id = ctx.sessionManager.getSessionId();
+    if (typeof id === "string" && id) s.id = id;
+  } catch {
+    // no id: the session cannot be attributed
+  }
+  try {
+    const depth = ctx.sessionManager.getHeader()?.rlmDepth;
+    if (typeof depth === "number" && Number.isInteger(depth) && depth >= 0) s.depth = depth;
+  } catch {
+    // no depth: the core keeps the status lines and withholds the role prompt
+  }
+  return s;
+}
+
+const isChild = (s: Snap): boolean => s.depth !== undefined && s.depth > 0;
+// One session of one plant. The same id in two plants is two sessions.
+const keyOf = (s: Snap): string | undefined => (s.id ? `${s.cwd}\u0000${s.id}` : undefined);
+
 // The core sits in `../hooks/` beside this file's directory; when that
 // directory cannot be resolved, in the plant's `.prime/agent/hooks/`. No
 // upward walk: a core this install did not place is never run.
-function corePath(ctx: Session): string | undefined {
+function corePath(cwd: string): string | undefined {
   const dir = typeof __dirname === "string"
     ? path.join(__dirname, "..", "hooks")
-    : path.join(ctx.cwd, ".prime", "agent", "hooks");
+    : path.join(cwd, ".prime", "agent", "hooks");
   const script = path.join(dir, "status-hook.py");
   return fs.existsSync(script) ? script : undefined;
 }
 
-function sessionId(ctx: Session): string | undefined {
-  try {
-    const id = ctx.sessionManager.getSessionId();
-    return typeof id === "string" && id ? id : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// `--session-id=` and `--depth=` for this session, each left out when the host
-// does not give it: no session id resets nothing, and no depth keeps the status
-// lines (a parent's) while the core withholds the role prompt it cannot attribute.
-function sessionOptions(ctx: Session): string[] {
+// `--session-id=` and `--depth=` from the snapshot, each left out when the host
+// did not give it: no session id resets nothing, and no depth keeps the status
+// lines while the core withholds the role prompt it cannot attribute.
+function sessionOptions(s: Snap): string[] {
   const options: string[] = [];
-  const id = sessionId(ctx);
-  if (id) options.push(`--session-id=${id}`);
-  try {
-    const depth = ctx.sessionManager.getHeader()?.rlmDepth;
-    if (Number.isInteger(depth)) options.push(`--depth=${depth}`);
-  } catch {
-    // no depth: the core keeps the status lines and withholds the role prompt
-  }
+  if (s.id) options.push(`--session-id=${s.id}`);
+  if (s.depth !== undefined) options.push(`--depth=${s.depth}`);
   return options;
 }
 
@@ -86,56 +97,89 @@ function additionalContext(stdout: string): string | undefined {
   }
 }
 
-async function runCore(pi: ExtensionAPI, ctx: Session, source: string): Promise<string | undefined> {
+async function runCore(pi: ExtensionAPI, s: Snap, source: string): Promise<string | undefined> {
   try {
-    const script = corePath(ctx);
+    const script = corePath(s.cwd);
     if (!script) return undefined;
-    const r = await pi.exec(PYTHON, ["-S", script, source, ...sessionOptions(ctx), ROLE_CONTEXT],
-      { timeout: 25_000, cwd: ctx.cwd });
+    const r = await pi.exec(PYTHON, ["-S", script, source, ...sessionOptions(s), ROLE_CONTEXT],
+      { timeout: 25_000, cwd: s.cwd });
     return additionalContext(r.stdout);
   } catch {
     return undefined;
   }
 }
 
-// The text each session is owed, not yet injected, keyed by session id (the
-// empty key when the id cannot be read), and every session an event was seen for.
-const held = new Map<string, Promise<string | undefined>>();
+// The text each verified session is owed, not yet injected, with the depth it
+// was composed for; the sessions an event was seen for; and the last reset run
+// of each session, so the next one starts after it.
+type Held = { text: Promise<string | undefined>; depth: number | undefined };
+const held = new Map<string, Held>();
 const seen = new Set<string>();
+const tail = new Map<string, Promise<unknown>>();
+// A session with no readable id has no slot. Its own prompt gets one core run
+// per plant for the life of this module, derived from that event alone.
+const anonymous = new Set<string>();
 
 // The returned promise settles when the core has run, so the reset is written
 // before the host, which awaits session handlers, delivers the next prompt to
-// route-extension.ts. It never rejects: runCore catches every error.
-function reset(pi: ExtensionAPI, ctx: Session, source: string): Promise<string | undefined> {
-  const key = sessionId(ctx) ?? "";
-  const pending = runCore(pi, ctx, source);
+// route-extension.ts. It never rejects: runCore catches every error. Nothing is
+// run or kept for a child or a session with no readable id.
+function reset(pi: ExtensionAPI, s: Snap, source: string): Promise<string | undefined> | undefined {
+  const key = keyOf(s);
+  if (!key || isChild(s)) return undefined;
+  const run = (tail.get(key) ?? Promise.resolve()).then(() => runCore(pi, s, source));
+  tail.set(key, run);
+  void run.then(() => { if (tail.get(key) === run) tail.delete(key); });
   seen.add(key);
-  held.set(key, pending);
-  return pending;
+  held.set(key, { text: run, depth: s.depth });
+  return run;
 }
+
+const message = (content: string) => ({ message: { customType: "cypress-status", content, display: true } });
 
 export default function statusExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx) => {
-    await reset(pi, ctx, `--source=${event.reason ?? "unknown"}`);
+    await reset(pi, snap(ctx), `--source=${event.reason ?? "unknown"}`);
   });
   pi.on("session_compact", async (_event, ctx) => {
-    await reset(pi, ctx, "--source=session_compact");
+    await reset(pi, snap(ctx), "--source=session_compact");
   });
   pi.on("session_tree", async (_event, ctx) => {
-    await reset(pi, ctx, "--source=session_tree");
+    await reset(pi, snap(ctx), "--source=session_tree");
   });
   pi.on("refine_complete", async (_event, ctx) => {
-    await reset(pi, ctx, "--source=refine_complete");
+    await reset(pi, snap(ctx), "--source=refine_complete");
   });
   pi.on("before_agent_start", async (_event, ctx) => {
     try {
-      const key = sessionId(ctx) ?? "";
-      if (!seen.has(key)) reset(pi, ctx, "--source=startup");
-      const pending = held.get(key);
+      const now = snap(ctx);
+      if (isChild(now)) return;
+      const key = keyOf(now);
+      if (!key) {
+        // no id: no pending text can be this session's. Run the core for this
+        // event alone, once per plant, with no session id (so no ledger is reset).
+        if (anonymous.has(now.cwd)) return;
+        anonymous.add(now.cwd);
+        const content = await runCore(pi, now, "--source=startup");
+        const after = snap(ctx);
+        if (!content || isChild(after) || after.id || after.depth !== now.depth) return;
+        return message(content);
+      }
+      let entry = held.get(key);
       held.delete(key);
-      const content = pending && (await pending);
+      // a pending text composed for another depth is not this event's: derive it again
+      const stale = entry !== undefined && entry.depth !== now.depth;
+      if (stale || (!entry && !seen.has(key))) {
+        reset(pi, now, "--source=startup");
+        entry = held.get(key);
+        held.delete(key);
+      }
+      if (!entry) return;
+      const content = await entry.text;
       if (!content) return;
-      return { message: { customType: "cypress-status", content, display: true } };
+      const after = snap(ctx);
+      if (keyOf(after) !== key || after.depth !== entry.depth) return;
+      return message(content);
     } catch {
       return;
     }

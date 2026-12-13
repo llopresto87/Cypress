@@ -348,6 +348,13 @@ est_tokens: {{honest-estimate}}
   another version in the family names the machinery that reads it), an
   `adapts` that is one existing agent id spelled exactly, a unique id, and a
   non-empty body.
+- **Written once.** `adapts`, `format`, `id`, `kind`, `origin` and `name` are
+  each written once on a candidate; a repeat (in either order, identical or
+  not) is a lint error naming each line, because the reader keeps only the last
+  value and a duplicate must not choose a role or hide the candidate. A
+  candidate's body must hold text beyond headings, comments and reference
+  lists, and its `adapts` target must be carried by exactly one `kind: agent`
+  charter in `docs/graph/agents/`.
 - **The binding is `adapts`, alone.** Every other key on a candidate is
   ordinary metadata (an `owner`, a `motivated_by` citation) that carries no
   authority. A near-miss key (`adapt`, `adapts_to`) is named in the finding and

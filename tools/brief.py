@@ -125,13 +125,33 @@ def fenced(path: Path, head: str) -> str:
     return m.group(1)
 
 
-def charter_parts(role: str) -> tuple[str, str]:
-    for p in sorted(AGENTS.glob("*.md")):
-        text = p.read_text(encoding="utf-8")
-        if text.startswith("---") and re.search(rf"^name:\s*{re.escape(role)}\s*$", text.split("---", 2)[1], re.M):
-            _, head, body = text.split("---", 2)
-            return head, body.strip()
-    raise SystemExit(f"brief: no agent charter named {role!r} in {AGENTS}")
+def composer():
+    """agent_compose.py beside this file, loaded by path: the one reader of a
+    charter's frontmatter and the one composer of its prompt."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("cypress_agent_compose", GRAPH / "agent_compose.py")
+    try:
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError, AttributeError) as e:
+        raise SystemExit(f"brief: this needs docs/graph/agent_compose.py beside this file ({e}); re-run install.sh")
+    return mod
+
+
+def charter_parts(role: str) -> tuple[dict, str]:
+    """(meta, body) of the one charter whose `name` is `role`, read through the
+    composer's parser, so a quoted or otherwise valid spelling reads the same
+    here as in the composition. Only `name` selects: the brief's permission,
+    class and effort rules are keyed by the name, so an id or alias that would
+    bypass them is not accepted, and two charters of one name stop the brief."""
+    mod = composer()
+    hits = [c for c in mod._charters(str(GRAPH)) if c[2].get("name") == role]
+    if not hits:
+        raise SystemExit(f"brief: no agent charter named {role!r} in {AGENTS}")
+    if len(hits) > 1:
+        raise SystemExit(f"brief: {len(hits)} agent charters are named {role!r} "
+                         f"({', '.join(c[0] for c in hits)}) in {AGENTS}; the name must be unique")
+    return hits[0][2], hits[0][3].strip()
 
 
 def charter(role: str) -> str:
@@ -145,20 +165,14 @@ def effective_charter(role: str) -> str:
     Claude Code's and opencode's projections call. A composition that cannot be
     made (an id no node carries, an invalid adaptation) stops the brief, because a
     base-only prompt would not carry what the plant bound to this role."""
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("cypress_agent_compose", GRAPH / "agent_compose.py")
-    try:
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-    except (OSError, ImportError, AttributeError) as e:
-        raise SystemExit(f"brief: --charter needs docs/graph/agent_compose.py beside this file ({e}); re-run install.sh")
+    mod = composer()
     try:
         return mod.effective_text(str(GRAPH), role)
     except mod.ComposeError as e:
         raise SystemExit(f"brief: the {role} prompt cannot be composed: {e}")
 
 
-def charter_head(role: str) -> str:
+def charter_head(role: str) -> dict:
     return charter_parts(role)[0]
 
 
@@ -184,8 +198,7 @@ def derive_class(role: str, kind: str) -> str:
     """`<class> (<role> <kind>, definition default <model>)` for the one kind the
     effort derivation picked, when its class row differs from the role's `model:`; else ""."""
     want = class_rows().get((role, kind))
-    head = re.search(r"^model:\s*(\S+)", charter_head(role), re.M)
-    default = head.group(1) if head else ""
+    default = str(charter_head(role).get("model") or "")
     if not want or want == default:
         return ""
     return f"{want} ({role} {kind}, definition default {default or 'none'})"
@@ -240,7 +253,7 @@ def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: 
                 return f"{cap} ({role} {kind}, label {label}, capped at {cap})"
             return f"{got} ({role} {kind}, label {label})"
         return f"{value} ({role} {kind}{over})"
-    head = re.search(r"^effort:\s*(\w+)", charter_head(role), re.M)
+    head = re.search(r"^(\w+)$", str(charter_head(role).get("effort") or ""))
     return f"{head.group(1)} ({role} definition default)" if head else ""
 
 
@@ -633,8 +646,8 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
     groups: dict[tuple, int] = {}
     for r in last.values():
         try:
-            m = re.search(r"^model:\s*(\S+)", charter_head(r["role"]), re.M)
-            cls = CLASSES.get(m.group(1), m.group(1)) if m else "class not recorded"
+            mdl = str(charter_head(r["role"]).get("model") or "")
+            cls = CLASSES.get(mdl, mdl) if mdl else "class not recorded"
         except SystemExit:
             cls = "class not recorded"
         eff = (r.get("effort") or "").split(" ")[0] or "effort not recorded"

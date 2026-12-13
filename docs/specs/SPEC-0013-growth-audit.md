@@ -662,6 +662,13 @@ it is the case comment inside that function.
   references) is verdict `CONTRADICTED role adaptation <path>` with the
   composer's finding; there is no new verdict and no line on suitability, and
   a near-miss key is named and never read as a binding
+- **And:** the finding names the actual source problem, its scope (every host,
+  one composer) and the repair, and separates three things the earlier text
+  ran together: a fresh composition that fails, native files generated before
+  the fault that may still carry the earlier text, and a running session that
+  keeps the prompt it loaded. A new session, or a supported Prime reset, reads
+  the repaired graph; the finding claims no hot reload and offers no Prime
+  recomposition
 - **And:** the audit validates with the seed's own `tools/agent_compose.py`,
   so no plant code runs in the audit process (the SPEC-0007 stance), and a
   plant with or without a placed `docs/graph/agent_compose.py` is audited the

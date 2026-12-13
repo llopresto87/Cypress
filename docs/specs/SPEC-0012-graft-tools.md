@@ -591,6 +591,47 @@ and add the adaptation node to it.
   recomposes, the next rehearsal composes it once and the row clears
 - **Check:** test — tests/test-graft-tools.sh::case_graft_preserves_role_adaptations (RA-G1)
 
+### Contract: GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER
+- **Given:** a clean `docs/graph/agents/02-implementer.md` and its sibling
+  backup of the run's date that carries one plant line the seed lacks
+  (`--tokens` names its signal), and a derived host file (a Claude Code agent
+  file, the orchestrator output style, an OpenCode agent file) whose backup
+  carries the generated adaptation section of its role
+- **When:** `graft-audit.py <plant> <seed> --date=<date> --tokens=<signal>`
+  runs with no adaptation, with the same line in a valid adaptation of another
+  role, and with an unrelated sentence there
+- **Then:** the exit is 1 each time and the audit names that backup as an
+  FF-overwritten plant customization to reintegrate; an adaptation never
+  stands in for the source's lost text
+- **And:** in a derived file only the exact section the seed's composer renders
+  for that file's own role and node is set aside, when it occurs once and ends
+  the file: an unchanged derived backup audits clean (exit 0), and a copy of
+  the instruction before the section, another role's section, an edited
+  section, a lookalike heading or text after the section is found
+- **And:** the exemption is composed by the seed's `agent_compose.py` over the
+  plant's graph as data, and a role with two adaptations or a repeated
+  `adapts` excludes nothing
+- **Check:** test — tests/test-graft-tools.sh::case_audit_source_loss_is_found_at_its_owner (RA-G3)
+
+### Contract: GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR
+- **Given:** a stamped disposable plant carrying one valid adaptation, a
+  direct edit to a charter and one to a method node, rehearsed once for each
+  defect: an orphaned target, a collision, an incoming `always_loads` edge, an
+  unsupported format and a malformed binding
+- **When:** `graft-run.py <plant> <seed> --stage <fresh dir>` runs for each
+- **Then:** the plant is byte-identical before and after, the exit is 1, and
+  the `graft.gate.routes` row is BLOCK naming the class and the node
+- **And:** when the installer stopped on the defect, the row says that
+  placement and recomposition did not run, and no row carries a verdict for a
+  check the stopped installer prevented; the finding itself is read from the
+  stage copy's graph, so it never depends on the installer or on `--check`
+  having run
+- **And:** after the owner repairs the plant and recomposes it, a second
+  rehearsal into a fresh stage clears the row, keeps the plant's edits
+  byte-identical and carries the rule once in each host's agent file and in no
+  other role's
+- **Check:** test — tests/test-graft-tools.sh::case_run_names_each_adaptation_defect_and_clears_on_repair (RA-G4)
+
 ### Contract: ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
 - **Given:** a plant carrying a role adaptation, and a graph engine older
   than the role-adaptation contract standing in for an earlier seed's
@@ -603,8 +644,15 @@ and add the adaptation node to it.
   the older tooling to read
 - **And:** after the recovery no route, `--show` view or recomposed
   projection carries the adaptation's text, and the current composer and
-  `graph-lint.py` report no role adaptation finding; re-homing the node with
-  both `format` and `adapts` removed, then recomposing, has the same result
+  `graph-lint.py` report no role adaptation finding
+- **And:** stripping both fields and leaving the text routes the unchanged
+  obligation under the older and the current engine alike, so it is no
+  re-homing (the negative control); the node's reusable fact and its obsolete
+  obligation carry separate markers, and the re-homing moves only the fact to
+  its owner and removes the obligation with both fields, after which the older
+  engine's plan for the original trigger loads the owner, `--show` finds the
+  fact there, and no route, host file or Prime child brief carries the
+  obligation
 - **And:** the other recovery, restoring the machinery, the graph and the
   projections together from the earlier revision, leaves no host and no older
   tool reading the role text
@@ -739,13 +787,13 @@ base: v1.1.0 (from the tag of the stamped version 1.1.0)
 - [x] AC-6: a delta the graft record claims and the plant lost fails the graft; maps to RECORD_GATES_A_LOST_DELTA, RECORD_READS_THE_LATEST_DATED_GRAFT_HEADING, RECORD_READS_EVERY_PATH_OF_A_BOLD_LABEL_BULLET, RECORD_WITH_NO_READABLE_FILE_FAILS_CLOSED
 - [x] AC-7: the ledger classes each machinery file and says where its base came from; maps to LEDGER_CLASSIFIES_EACH_MACHINERY_FILE, LEDGER_BASE_IS_THE_STAMPED_TAG, LEDGER_INFERS_THE_BASE_BY_CONTENT_LINEAGE, LEDGER_NAMES_A_BASE_OLDER_THAN_HISTORY_A_LOWER_BOUND, LEDGER_ROWS_A_NEW_ADAPTER_FILE_SEED_NEW
 - [x] AC-8: a rehearsal runs on a stage, leaves the plant as it was, and ends in the gate table that sets its exit code; maps to GRAFT_RUN_REFUSES_A_STAGE_INSIDE_THE_PLANT, GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL, GRAFT_RUN_INSTALLS_INTO_A_STAGE_COPY_AND_KEEPS_THE_LOG, GRAFT_RUN_RECONCILES_THE_THREE_ENGINES, GRAFT_RUN_DERIVES_TOKENS_FROM_THE_PLANT, GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE, GRAFT_RUN_EXITS_1_ON_A_BLOCK, GRAFT_RUN_PASSES_THE_INFERRED_BASE_TO_THE_AUDIT, GRAFT_RUN_INFERS_ADAPTERS_FOR_A_STAMP_WITHOUT_TOOLS, GRAFT_RUN_ROUTES_ROW_REPORTS_THE_HOOK_CHECK
-- [ ] AC-9: a graft keeps every role adaptation as the plant wrote it, names the ones the running seed cannot compose with the owner's repair, and a move back to an earlier seed is coordinated; maps to GRAFT_PRESERVES_ROLE_ADAPTATIONS, ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
+- [ ] AC-9: a graft keeps every role adaptation as the plant wrote it, names the ones the running seed cannot compose with the owner's repair, finds a lost source line at its owner whatever an adaptation says, and a move back to an earlier seed is coordinated; maps to GRAFT_PRESERVES_ROLE_ADAPTATIONS, GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER, GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR, ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
 
 ## 10. Test design
 
 Every contract of the 2026-11-30 back-writing is `covered` by an existing case
 of `tests/test-graft-tools.sh`, named on its Check line and read for what it
-asserts. The two role adaptation contracts of 2026-12-13 are kind `test`: each
+asserts. The four role adaptation contracts of 2026-12-13 are kind `test`: each
 is held by a new case of `tests/test-graft-tools.sh` whose label carries the
 contract's name, and each passed in the round's full gate runs of
 2026-12-13. The graft-run cases GR-b to GR-h and GR-j share
@@ -756,7 +804,9 @@ on the state earlier cases leave in the same temporary directory.
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
 | a graft rewrites, retargets or drops a plant's role adaptation, or passes one the running seed cannot compose | tests/test-graft-tools.sh::case_graft_preserves_role_adaptations | GRAFT_PRESERVES_ROLE_ADAPTATIONS | design | green |
-| an older engine reads a left-behind adaptation as an ordinary method after a move back to an earlier seed | tests/test-graft-tools.sh::case_role_adaptation_downgrade_is_coordinated | ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED | design | green |
+| a lost line in a graph source's backup is hidden by an adaptation that carries the same words, or a derived file's changes hide behind its generated section | tests/test-graft-tools.sh::case_audit_source_loss_is_found_at_its_owner | GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER | design | green |
+| a rehearsal over a plant with an uncomposable adaptation passes, or reports checks a stopped installer never ran | tests/test-graft-tools.sh::case_run_names_each_adaptation_defect_and_clears_on_repair | GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR | design | green |
+| an older engine reads a left-behind adaptation as an ordinary method after a move back to an earlier seed, or stripping both fields is taken for a re-homing | tests/test-graft-tools.sh::case_role_adaptation_downgrade_is_coordinated | ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED | design | green |
 
 ## 11. Open questions
 
@@ -796,3 +846,13 @@ on the state earlier cases leave in the same temporary directory.
 - 2026-12-13 — The §10 risk rows of GRAFT_PRESERVES_ROLE_ADAPTATIONS and
   ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED turn `green`: RA-G1 and RA-G2
   passed in the round's full gate run of 2026-12-13.
+- 2026-12-13 — The role-adaptation repair round. GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER
+  (RA-G3) and GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR (RA-G4)
+  added: `graft-audit.py` no longer subtracts every adaptation line from every
+  backup, so a lost graph-source line stays CUSTOMIZED whatever an adaptation
+  says, and sets aside only the exact generated section of a derived file's own
+  role; `graft-run.py` reads ADAPTATION findings from the stage copy and its
+  routes row says what a stopped installer did not run. ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
+  now separates a reusable fact from an obsolete obligation, keeps stripping
+  both fields as a negative control, and checks both engines, `--show`, the
+  host files and the Prime child brief for each recovery.

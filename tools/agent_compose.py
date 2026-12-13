@@ -75,10 +75,14 @@ ADAPTATION_FORMAT_FAMILY = "cypress.role-adaptation/"
 
 
 def is_adaptation_candidate(meta) -> bool:
+    """A node that writes `adapts` or the role-adaptation format family ANYWHERE
+    among its top-level fields, even where a later duplicate won the value."""
+    occ = getattr(meta, "occurrences", {})
     fmt = meta.get("format")
-    fmts = fmt if isinstance(fmt, list) else [fmt]
-    return "adapts" in meta or any(isinstance(f, str) and f.startswith(ADAPTATION_FORMAT_FAMILY)
-                                   for f in fmts)
+    fmts = [f for f in (fmt if isinstance(fmt, list) else [fmt]) if isinstance(f, str)]
+    fmts += [raw for _ln, raw in occ.get("format", ())]
+    return ("adapts" in meta or "adapts" in occ
+            or any(ADAPTATION_FORMAT_FAMILY in f for f in fmts))
 # --- end canonical role-adaptation candidate ---
 
 
@@ -130,19 +134,51 @@ def _as_list(value):
     return value if isinstance(value, list) else [value]
 
 
+def _has_text(rendered):
+    """True when the rendered adaptation holds a line that is neither blank, a
+    heading nor an HTML comment. No length or suitability is judged."""
+    body = re.sub(r"(?s)<!--.*?-->", "", rendered)
+    return any(ln.strip() and not ln.lstrip().startswith("#") for ln in body.split("\n"))
+
+
+IDENTITY_FIELDS = ("id", "kind", "origin", "format", "adapts", "name")
+
+
+def _occ(record):
+    return getattr(record["meta"], "occurrences", {})
+
+
+def _claimed_ids(record):
+    """Every id the record writes, not only the one that won: a repeated `id`
+    must not let a record hide from the collision checks behind its last value."""
+    ids = {raw.strip().strip("\"'") for _ln, raw in _occ(record).get("id", ())}
+    if isinstance(record["meta"].get("id"), str):
+        ids.add(record["meta"]["id"])
+    return {i for i in ids if i}
+
+
+def _written(record, key):
+    return "; ".join(f"line {ln}: {raw or '(empty)'}" for ln, raw in _occ(record).get(key, ()))
+
+
 def adaptations(records):
     """(by_target, errors). `by_target` maps an agent id to the one record that
     adapts it; `errors` is every finding over every candidate and every
     incoming reference, so one run names them all."""
     errors = []
     agents = {r["meta"].get("id"): r for r in records
-              if r["dir"] == "agents" and isinstance(r["meta"].get("id"), str)}
+              if r["dir"] == "agents" and r["meta"].get("kind") == "agent"
+              and isinstance(r["meta"].get("id"), str)}
     known = ", ".join(sorted(agents)) or "none"
     cands = [r for r in records if is_adaptation_candidate(r["meta"])]
     by_target, ids = {}, {}
     for r in cands:
         meta, where = r["meta"], r["path"]
         bad = lambda why: errors.append(f"{where}: role adaptation: {why}")  # noqa: E731
+        for key in IDENTITY_FIELDS:   # a repeated field would collapse to its last value
+            if len(_occ(r).get(key, ())) > 1:
+                bad(f"`{key}` is written {len(_occ(r)[key])} times ({_written(r, key)}); a binding "
+                    f"field is written once, so keep the one you mean")
         nid = meta.get("id")
         if not isinstance(nid, str) or not nid:
             bad("no `id`")
@@ -177,9 +213,18 @@ def adaptations(records):
             bad("`adapts` is one agent id such as `agent.implementer`, not "
                 + ("a list" if isinstance(target, list) and target else "empty"))
         elif target not in agents:
-            bad(f"`adapts: {target}` names no agent node; the agents are {known}")
+            holders = [o["path"] for o in records if target in _claimed_ids(o)]
+            bad(f"`adapts: {target}` names no agent node; the agents are {known}"
+                + (f" (the id is carried by {', '.join(holders)}, which is not a `kind: agent` "
+                   f"charter in docs/graph/agents/)" if holders else ""))
         else:
-            by_target.setdefault(target, []).append(r)
+            owners = [o for o in records if target in _claimed_ids(o)]
+            if len(owners) != 1 or any(len(_occ(o).get(k, ())) > 1 for o in owners for k in ("id", "kind")):
+                bad(f"`adapts: {target}` has {len(owners)} competing owners "
+                    f"({', '.join(o['path'] for o in owners)}); exactly one `kind: agent` charter in "
+                    f"docs/graph/agents/ may carry that id, so no name, file name or order decides it")
+            else:
+                by_target.setdefault(target, []).append(r)
         for key in PROHIBITED_FIELDS:
             if key in meta:
                 bad(f"`{key}` is an agent or lifecycle field; an adaptation changes how a role works, "
@@ -190,8 +235,12 @@ def adaptations(records):
             bad("`composes` is not allowed; an adaptation is never eager expertise")
         if not r["body"].strip():
             bad("the body is empty; the node carries the role's behavioral delta")
+        elif not _has_text(composed(r["body"], [])[0]):
+            bad("the body renders to no instruction: once `## Neighbours` and reference-only sections "
+                "are cut, only headings, comments or blank lines remain, and a reference list is not an "
+                "obligation; write the obligation as text outside them")
     for nid, files in ids.items():
-        taken = [r["path"] for r in records if r["meta"].get("id") == nid]
+        taken = [r["path"] for r in records if nid in _claimed_ids(r)]
         if len(taken) > 1:
             errors.append(f"{nid}: declared by {len(taken)} files ({', '.join(taken)}); ids are unique")
     effective = {}

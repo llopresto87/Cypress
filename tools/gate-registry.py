@@ -131,7 +131,10 @@ GATES: dict[str, tuple[str, str, str, str]] = {
         "Prime Agent extensions inject what the contract says and fail open",
         FIXTURES, "representation",
         "the shipped hooks run in a synthetic temp plant on synthetic prompt "
-        "envelopes, not a real host session"),
+        "envelopes, not a real host session; the Prime extension's event-bus cases run the "
+        "real extension and core against a simulated host and need a TypeScript runtime "
+        "(Node with type stripping or Bun), so without one they print SKIPPED-PART and the "
+        "gate workflow's opencode-plugin job, which installs one, requires them"),
     "test-opencode-plugin.sh": (
         "the OpenCode 2 plugin runs the three hook cores with no shell and under a timeout, "
         "hands back their text and refusal byte for byte, and fails open", FIXTURES, "representation",

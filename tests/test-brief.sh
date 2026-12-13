@@ -107,6 +107,35 @@ rc=0; so="$(cd "$P3" && "$PY" docs/graph/brief.py --spawn-id p3.t.3 --task t --r
 rm -rf "$P3"
 [[ $x_eff == 0 ]] && ok "X990 PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER: --charter carries the charter, its always_loads and the role's adaptation once, no other role's; an invalid adaptation exits 2 with nothing on stdout" \
   || bad "X990 PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER" "$why"
+# X991 PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS (SPEC-0003): the
+# charter's `name:` read through the composer's parser. A quoted spelling the
+# composer accepts is found here too and the emitted charter is the
+# `agent_compose.py --text` bytes; an id is not a name (the name-keyed rules
+# stay), and two charters of one name stop the brief with exit 2, stdout empty.
+P4="$(mktemp -d)"; cp -R "$T2/." "$P4/"; mkdir -p "$P4/.prime/agent"
+x4=0; why=""
+sed -i.o 's/^name: tester$/name: "tester"/' "$P4/docs/graph/agents/04-tester.md"; rm -f "$P4/docs/graph/agents/04-tester.md.o"
+grep -q '^name: "tester"$' "$P4/docs/graph/agents/04-tester.md" || { x4=1; why="the quoted-name fixture was not written"; }
+pq() { (cd "$P4" && "$PY" docs/graph/brief.py --spawn-id "$2" --task t --route r --charter --part "$T/part.txt" --role "$1"); }
+rc=0; qb="$(pq tester p4.1 2>"$P4/err")" || rc=$?
+[[ $rc -eq 0 ]] || { x4=1; why="${why} quoted name: exit $rc: $(head -c 200 "$P4/err")"; }
+"$PY" - "$P4" "$qb" <<'PY' || { x4=1; why="${why} the brief's charter is not the composed text"; }
+import subprocess, sys
+plant, brief = sys.argv[1], sys.argv[2]
+eff = subprocess.run([sys.executable, "docs/graph/agent_compose.py", "--role", "tester", "--text"],
+                     cwd=plant, capture_output=True, text=True, check=True).stdout.rstrip("\n")
+assert brief.count(eff) == 1
+PY
+rc=0; so="$(pq agent.tester p4.2 2>"$P4/err")" || rc=$?
+[[ $rc -eq 2 && -z "$so" ]] && grep -q "no agent charter named 'agent.tester'" "$P4/err" \
+  || { x4=1; why="${why} an id was accepted as a name: rc $rc"; }
+sed -i.o 's/^name: reviewer$/name: "tester"/' "$P4/docs/graph/agents/03-reviewer.md"; rm -f "$P4/docs/graph/agents/03-reviewer.md.o"
+rc=0; so="$(pq tester p4.3 2>"$P4/err")" || rc=$?
+[[ $rc -eq 2 && -z "$so" ]] && grep -q "2 agent charters are named 'tester'" "$P4/err" \
+  || { x4=1; why="${why} an ambiguous name: rc $rc, stdout ${#so} bytes"; }
+rm -rf "$P4"
+[[ $x4 == 0 ]] && ok "X991 PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS: a quoted name composes to the --text bytes, an id is refused, an ambiguous name exits 2 with nothing on stdout" \
+  || bad "X991 PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS" "$why"
 ptr="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id orchestrator.3.tester.1 \
       --task "write the RED tests for SPEC-0001 increment 2" --route "protocol.test-first RED names tester" \
       --part part.txt --out docs/graph/plans/u/briefs/orchestrator.3.tester.1.md)"

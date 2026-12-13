@@ -3374,6 +3374,16 @@ class RoleAdaptationRoutingTests(_TmpCase):
             "composes": (adaptation_md(extra=("composes:", "  - expertise.ci-config")), "`composes` is not allowed"),
             "unknown agent": (adaptation_md(adapts="agent.nobody"), "names no agent node"),
             "list-valued format": (adaptation_md(adapts=None, fmt="[cypress.role-adaptation/1]"), "format is a list"),
+            # the last value wins in the parser; the occurrences keep the candidate a candidate
+            "repeated adapts": (adaptation_md(extra=("adapts: agent.reviewer",)), "`adapts` is written 2 times"),
+            "repeated identical adapts": (adaptation_md(extra=("adapts: agent.tester",)), "`adapts` is written 2 times"),
+            "role format then ordinary": (adaptation_md(adapts=None, extra=("format: ordinary",)), "`format` is written 2 times"),
+            "ordinary format then role format": (adaptation_md(fmt="ordinary", extra=("format: cypress.role-adaptation/1",)),
+                                                 "`format` is written 2 times"),
+            "list format then ordinary": (adaptation_md(adapts=None, fmt="[cypress.role-adaptation/1, x]", extra=("format: ordinary",)),
+                                          "`format` is written 2 times"),
+            "reference-only body": (adaptation_md().split("\n---\n", 1)[0] + "\n---\n\n# t\n\n## Neighbours\n\n- root\n",
+                                    "renders to no instruction"),
         }
         f = self.graph / "method" / "tester-delta.md"
         with (self.graph / "index.md").open("a", encoding="utf-8") as idx:

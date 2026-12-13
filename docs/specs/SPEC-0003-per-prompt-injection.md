@@ -766,12 +766,22 @@ raw charter body only; carrying the effective prompt is a declared baseline
 correction
 ([ADR-0039](../decisions/adr-0039-role-adaptation-is-a-plant-owned-method-node.md)).
 The cases run the core through its argv envelope and read
-`status-extension.ts` as text: the gate executes no TypeScript. A one-off run
-of the extension under Node against a mocked host on 2026-12-13 is evidence,
-not a gate row. The depth identity these contracts rest on is the existing
-live probe (§6 host facts: `rlmDepth` 0 in a parent and 1 in a child, Prime
-Agent 0.9.8, 2026-10-01); the role-context path itself has had no live Prime
-run.
+`status-extension.ts` as text. Since the 2026-12-13 repair round the
+extension's delivery is also executed: `tests/helpers/prime-status-extension.mjs`
+registers the installed extension on a simulated host event bus, runs the
+emitted command with the installed Python core under the requested cwd,
+arguments and timeout, and asserts the messages and ledger effects. The host
+(its event bus, session metadata and the controlled failures) is simulated; the
+extension and the core are real. The helper needs a TypeScript runtime (Node
+with type stripping, or Bun) that only the seed's gate uses, never a plant; a
+gate without one reports the cases as skipped in part, and the gate
+workflow's `opencode-plugin` job requires them. The depth identity these
+contracts rest on is the existing live probe (§6 host facts: `rlmDepth` 0 in a
+parent and 1 in a child, Prime Agent 0.9.8, 2026-10-01). Whether live Prime
+evaluates the extension module once per session, orders callbacks as the
+helper does, or keeps its session object stable between events is not
+established, so the extension assumes none of it; the role-context path itself
+has had no live Prime run.
 
 ### Contract: PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET
 - **Given:** a plant with a role adaptation bound to the orchestrator, and
@@ -796,6 +806,55 @@ run.
   `--role-context=orchestrator` on the same `pi.exec` that runs the core on
   each reset event, so the role context follows every reset the status text
   follows
+
+### Contract: PRIME_PARENT_DELIVERY_IS_BOUND_TO_A_VERIFIED_SESSION
+- **Given:** `status-extension.ts` registered on an event bus with a session
+  object per session, each reporting an id and an `rlmDepth` that may be
+  absent, empty, changing or throwing
+- **When:** `session_start`, `session_compact`, `session_tree`,
+  `refine_complete` and `before_agent_start` fire, in any interleaving, with
+  late completions of the core
+- **Then:** a session whose id is readable and whose depth is 0 receives its
+  own orchestrator prompt once after each reset (a missed `session_start`
+  runs `startup` first), led by the header line and followed by the status
+  lines, and the ledger of that session and no other is reset before its
+  next prompt is routed
+- **And:** each event reads the session id and depth once, and the core run's
+  `--session-id=` and `--depth=` come from that read; pending text is held
+  only under a readable id, scoped by the plant's cwd, so the same id in two
+  installations is two sessions and no empty key exists
+- **And:** a child (depth above 0) starts no core run, mutates no ledger,
+  receives nothing and consumes no other session's pending text, whether or
+  not its id is readable
+- **And:** a session whose id cannot be read has no pending slot: its own
+  prompt gets one core run derived from that event alone, once per plant for
+  the life of the module, so a depth of 0 gets that run's parent prompt, and
+  an unknown depth gets the not-delivered line and the status lines and no
+  parent instructions; no text composed for another event is reused for it
+- **And:** pending text is delivered only when the same id and the same depth
+  are read again after the awaits; otherwise it is dropped, or, when the depth
+  differs at the prompt, composed again for the current event
+- **And:** resets of one session run in the order they were seen, so an older
+  reset finishing late cannot overwrite a newer one; a core run that fails or
+  is interrupted injects nothing, replays nothing and costs no other session
+  its text
+- **Note:** without a reliable id the extension cannot attribute an event to a
+  session, so it delivers at most that one derived run per plant and resets no
+  ledger for the session; what remains possible there is a missing status or
+  role prompt on later turns, never another session's text
+
+### Contract: PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS
+- **Given:** a plant whose role charter spells its `name` in a form the
+  composer's frontmatter reader accepts, such as `name: "tester"`
+- **When:** `brief.py --role <name> --charter` composes a brief
+- **Then:** the charter is found by the composer's parser and the brief's
+  `## Your charter` section is `agent_compose.py --role <name> --text` byte
+  for byte
+- **And:** only `name` selects: an id such as `agent.tester` is refused as no
+  charter named it, so the name-keyed permission, class, effort, trust,
+  security and logging rules cannot be bypassed by an alias
+- **And:** two charters of one name, or a role with no charter, stop the brief
+  with exit 2 and nothing on stdout, naming the files
 
 ### Contract: PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER
 - **Given:** a plant whose role names `always_loads` and carries a role
@@ -1954,6 +2013,12 @@ contracts it maps to.)
       PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET,
       PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER,
       UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED
+- [ ] AC-22 (10.0.1): a Prime parent's role prompt reaches only the verified
+      session it was composed for, once per reset, and never a child or a
+      session whose identity was not read; a Prime child brief reads its
+      charter through the composer's parser. Maps to
+      PRIME_PARENT_DELIVERY_IS_BOUND_TO_A_VERIFIED_SESSION,
+      PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS
 
 ## 10. Test mapping
 
@@ -2126,7 +2191,9 @@ Techniques the cases rely on:
 | PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X182; a plant whose orchestrator carries a synthetic adaptation: the argv envelope with `--depth=0 --role-context=orchestrator`, once per reset source, leads with the header line and the effective prompt once, then the status lines, exit 0 | tests/test-prompt-hooks.sh | unit | green |
 | PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X183, its depth and role-value Ands; a child depth gets nothing, an absent depth gets the not-delivered line and the status lines, a role other than `orchestrator` is refused on stderr | tests/test-prompt-hooks.sh | unit | green |
 | PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X184, its failure And; an adaptation that does not compose, and the composer missing: the unavailable line with its repair, the status lines, exit 0 | tests/test-prompt-hooks.sh | unit | green |
-| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X186, the extension And; `status-extension.ts` read as text: one `pi.exec`, `--role-context=orchestrator` last on it, reached only through the reset path; no TypeScript runs in the gate | tests/test-prompt-hooks.sh | unit; structural | green |
+| PRIME_PARENT_RECEIVES_ROLE_CONTEXT_ONCE_PER_RESET | X186, the extension And; `status-extension.ts` read as text: one `pi.exec`, `--role-context=orchestrator` last on it, reached only through `runCore`; execution is X187 | tests/test-prompt-hooks.sh | unit; structural | green |
+| PRIME_PARENT_DELIVERY_IS_BOUND_TO_A_VERIFIED_SESSION | X187; the installed extension and Python core on a simulated host event bus (`tests/helpers/prime-status-extension.mjs`): a parent once, every reset event and the missed startup, a late older reset, an unreadable id then a child or an unknown depth, interleaved parents, a child reset, empty/changing ids, one id in two plants, an interrupted core, a composition that fails | tests/test-prompt-hooks.sh | integration; simulated host | green |
+| PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS | X991; `name: "tester"` composes to the `--text` bytes, an id is refused, an ambiguous name exits 2 with nothing on stdout | tests/test-brief.sh | integration | green |
 | UNOPTED_STATUS_HOOK_OUTPUT_IS_UNCHANGED | X185; the stdin envelope and the argv envelope without `--role-context`, in a plant with and without an orchestrator adaptation: byte-identical output | tests/test-prompt-hooks.sh | unit | green |
 | PRIME_CHILD_BRIEF_CARRIES_THE_EFFECTIVE_CHARTER | X990; a synthetic plant whose role names `always_loads` and carries an adaptation: `brief.py --charter` carries the charter body, the always-loaded sections and the adaptation once, no other role's; an invalid adaptation exits 2 naming the role | tests/test-brief.sh | integration | green |
 
@@ -2690,3 +2757,18 @@ Every row is resolved, a residual, or an Unknown. None blocks the move to
 - 2026-12-13 — The §10 rows of the 2026-12-13 contracts turn `green`: X182 to
   X186 and X990 passed in the round's full gate run of 2026-12-13. No live
   Prime session was run.
+- 2026-12-13 — PRIME_PARENT_DELIVERY_IS_BOUND_TO_A_VERIFIED_SESSION and
+  PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS added, with AC-22,
+  for the repair of the 10.0.0 Prime delivery. Observed on the 10.0.0
+  extension against a simulated host: a pending parent prompt held under the
+  empty key was delivered to a later child or to an unknown-depth session, a
+  late older reset overwrote a newer one, an id that changed across the await
+  was delivered, and one module serving two plants shared a key. The
+  extension now snapshots each event's id and depth, holds text only under a
+  verified id scoped by cwd, serializes a session's resets, and rechecks
+  identity at delivery. `brief.py` reads a charter through the composer's
+  parser (a quoted `name:` failed the raw lookup while the composer accepted
+  it). X186 now reads the new shape as text and X187 executes it; the X187 row
+  is green on Node 26 with type stripping and unverified under Bun. No live
+  Prime session was run, so the identity guarantees stay those of the
+  2026-10-01 depth probe.
