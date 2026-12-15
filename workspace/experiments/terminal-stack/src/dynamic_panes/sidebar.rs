@@ -538,7 +538,8 @@ pub(super) enum Click {
     KeyboardExit,
     /// Up/Down on a drill-in page: select the next (+1) or previous (-1) section.
     DrillStep(i32),
-    /// Escape or Left on a drill-in page: back to the destination list.
+    /// Escape or Left on a drill-in page: back to the destination list. Where
+    /// Back cannot act (no console to go back to) Escape ends the session.
     DrillBack,
 }
 
@@ -839,12 +840,14 @@ impl Sidebar {
 
     /// Starts a keyboard session (Ctrl+Shift+E): the keyboard goes to the
     /// destination list, on the active destination or the first row. Returns
-    /// whether the sidebar took the keyboard. It refuses when no plant is
-    /// selected (nothing to navigate).
+    /// whether the sidebar took the keyboard; `run()` records its claim. A plain
+    /// terminal's sidebar ("No project") starts one too, so the chord's keys
+    /// reach no program, though only its enabled rows act. It refuses when it
+    /// shows no console at all (nothing to navigate).
     pub(super) fn begin_keyboard(&mut self) -> bool {
         {
             let mut state = self.state.borrow_mut();
-            if !state.enabled {
+            if !state.enabled && !state.no_project {
                 return false;
             }
             let layout = current_layout(&self.widget, &state);
@@ -1082,6 +1085,14 @@ fn handle_event(
     }
 }
 
+/// Ends a keyboard session: the row loses its ring. Escape on the destination
+/// list does this and asks `run()` for the keyboard back (`Click::KeyboardExit`);
+/// `run()` does it for Escape on a drill page whose Back cannot act (UIB-034).
+pub(super) fn end_keyboard(widget: &mut Widget, state: &RefCell<State>) {
+    state.borrow_mut().keyboard = None;
+    widget.redraw();
+}
+
 /// One key during a keyboard session. Takes the key as a parameter so the whole
 /// table can be driven without a real key event. Every key is consumed while the
 /// session holds the keyboard, so none reaches a terminal.
@@ -1111,7 +1122,7 @@ fn session_key(
             widget.redraw();
         }
         KeyOutcome::Activate => {
-            let current = state.borrow().keyboard;
+            let current = state.borrow().keyboard.filter(|hit| enabled(*hit, &state.borrow()));
             match current {
                 Some(Hit::Destination(destination)) => {
                     (links.borrow_mut().activate)(Click::Destination(destination));
@@ -1122,8 +1133,7 @@ fn session_key(
             }
         }
         KeyOutcome::Exit => {
-            state.borrow_mut().keyboard = None;
-            widget.redraw();
+            end_keyboard(widget, state);
             (links.borrow_mut().activate)(Click::KeyboardExit);
         }
         KeyOutcome::DrillStep(delta) => (links.borrow_mut().activate)(Click::DrillStep(delta)),

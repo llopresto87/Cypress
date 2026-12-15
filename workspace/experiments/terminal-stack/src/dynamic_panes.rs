@@ -573,6 +573,8 @@ struct Focus {
     input: Cell<Option<ConsoleId>>,
     focus_targets: RefCell<HashMap<ConsoleId, FocusTarget>>,
     projected_focus_before: Cell<Option<ConsoleId>>,
+    /// The keyboard surface that claimed the keyboard (see `claim`).
+    claim: RefCell<Option<fltk::widget::Widget>>,
     reader_blocks_input: Cell<bool>,
     review_blocks_input: Cell<bool>,
     arrangement_enabled: bool,
@@ -668,7 +670,6 @@ struct FocusTarget {
 /// The one widget that receives the next typed key once an event-loop turn
 /// ends (SPEC-0002 §6.1): a console, a keyboard surface that claimed it, the
 /// empty-workspace card's first button, or whatever holds it now.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyboardOwner {
     Console(ConsoleId),
@@ -929,12 +930,70 @@ impl Focus {
         })
     }
 
-    /// The keyboard owner this turn ends with (SPEC-0002 §6.1). Today no turn
-    /// decides one: the hand-back stamps of `run()` and FLTK's own fallback do.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// A keyboard surface took the keyboard on purpose (SPEC-0002 §6.1 `claim`):
+    /// the opener of a surface, or a press or a navigation key into a
+    /// single-line field. A newer claim replaces it. FLTK's fallback focus never
+    /// claims, which is what tells it apart from the user's choice.
+    fn claim(&self, root: &impl WidgetExt) {
+        *self.claim.borrow_mut() = Some(root.as_base_widget());
+    }
+
+    /// The surface was left (Escape, Enter, Cancel, Keep, Done, Back to
+    /// console): the keyboard goes back by the end-of-turn rule.
+    fn end_claim(&self) {
+        self.claim.borrow_mut().take();
+    }
+
+    /// Whether the claim still holds: the window is active, the root is shown
+    /// and the keyboard is on it or inside it. One that does not hold is
+    /// dropped, so a later fallback onto the same widget never revives it.
+    fn claim_holds(&self) -> bool {
+        let holds = self.claim.borrow().as_ref().is_some_and(|root| {
+            !root.was_deleted()
+                && root.visible_r()
+                && app::focus().is_some_and(|focused| focused.inside(root))
+        }) && self.observe_window();
+        if !holds {
+            self.end_claim();
+        }
+        holds
+    }
+
+    /// A surface handed the keyboard back this turn: its claim ends, and the
+    /// reader gate the hand-back set to stop input until the end of the turn
+    /// is released with it.
+    fn hand_back(&self) {
+        self.end_claim();
+        self.reader_blocks_input.set(false);
+    }
+
+    /// The keyboard owner this turn ends with (SPEC-0002 §6.1), first match
+    /// wins. `run()` applies it once per event-loop turn; no hand-back stamp
+    /// and no FLTK fallback decides it.
     fn end_turn(&self, surface_claimed: bool, console_shown: bool) -> KeyboardOwner {
-        let _ = (surface_claimed, console_shown);
-        KeyboardOwner::Unchanged
+        if !self.observe_window() || self.modal_dialog.get() {
+            return KeyboardOwner::Unchanged;
+        }
+        // The launch card, the confirmation cards and the terminal review hold
+        // the keyboard by their own state, whatever has FLTK's focus in them.
+        if surface_claimed
+            || self.launch.get().is_some()
+            || self.confirming_dialog.get()
+            || self.review_blocks_input.get()
+        {
+            return KeyboardOwner::Surface;
+        }
+        // A reader gate still set at the end of its turn was never dispatched;
+        // until that is decided (SPEC-0002 §7.1 READER_GATE_NOT_DISPATCHED) it
+        // keeps the keyboard where it is.
+        if self.reader_blocks_input.get() {
+            return KeyboardOwner::Unchanged;
+        }
+        match self.selected.get() {
+            Some(id) if console_shown => KeyboardOwner::Console(id),
+            _ if !console_shown => KeyboardOwner::EmptyCard,
+            _ => KeyboardOwner::Unchanged,
+        }
     }
 
     fn owns(&self, stamp: FocusStamp) -> bool {
@@ -1376,6 +1435,12 @@ impl Pane {
                 }
             }
         }
+    }
+
+    /// Whether the pane holds the keyboard already: FLTK's focus is on it and,
+    /// with a session, its input is open.
+    fn holds_keyboard(&self, id: ConsoleId, focus: &Focus) -> bool {
+        self.frame.has_focus() && (self.session.is_none() || focus.input.get() == Some(id))
     }
 
     /// Whether a program runs in the pane (a stopped or restored placeholder, or
@@ -3107,6 +3172,28 @@ fn drop_accepts(
         })
 }
 
+/// The window-level overlay `widget` sits in: a panel or a name editor, which
+/// focuses its own field when it opens. `None` inside the main layout (`main`),
+/// which is no surface of its own.
+fn overlay_of(widget: &impl WidgetExt, window: &Window, main: &Flex) -> Option<fltk::widget::Widget> {
+    let mut widget = widget.as_base_widget();
+    loop {
+        let parent = widget.parent()?;
+        if parent.as_widget_ptr() == window.as_widget_ptr() {
+            return (widget.as_widget_ptr() != main.as_widget_ptr()).then_some(widget);
+        }
+        widget = parent.as_base_widget();
+    }
+}
+
+/// The opener of a panel or a name editor claims the keyboard for the overlay
+/// that has just focused its own field.
+fn claim_focused_overlay(focus: &Focus, window: &Window, main: &Flex) {
+    if let Some(overlay) = app::focus().and_then(|focused| overlay_of(&focused, window, main)) {
+        focus.claim(&overlay);
+    }
+}
+
 fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bool {
     if focus.launch.get().is_some() || !frame.visible_r() || !frame.active_r() {
         return false;
@@ -3124,6 +3211,14 @@ fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bo
         app::redraw();
     }
     true
+}
+
+/// The empty-workspace card's first button (Open a project, or Restore all):
+/// the first button `project` placed in the host, which holds no other.
+fn empty_card_start(host: &Group) -> Option<Button> {
+    (0..host.children())
+        .filter_map(|index| host.child(index))
+        .find_map(|child| Button::from_dyn_widget(&child))
 }
 
 fn project(
@@ -4414,9 +4509,17 @@ pub(crate) fn run(
         let persist = sidebar_persist.clone();
         let pointer_nav = pointer_nav.clone();
         let mut row = work.clone();
-        let widget = sidebar.widget.clone();
+        let mut widget = sidebar.widget.clone();
         sidebar.links.borrow_mut().activate = Box::new(move |click| {
             let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
+            // The keyboard session was left: its claim ends and the keyboard
+            // goes back to the terminal that was selected, or to the empty card.
+            let leave_session = || {
+                focus.end_claim();
+                if let Some(id) = focus.selected.get() {
+                    send.send(Action::FocusPane(id));
+                }
+            };
             match click {
                 sidebar::Click::Destination(destination) => {
                     let (open, active) = {
@@ -4446,20 +4549,18 @@ pub(crate) fn run(
                         ));
                     }
                 }
-                sidebar::Click::KeyboardExit => {
-                    // Escape on the destination list: the keyboard goes back to
-                    // the terminal that was selected.
-                    if let Some(id) = focus.selected.get() {
-                        send.send(Action::FocusPane(id));
-                    }
-                }
+                sidebar::Click::KeyboardExit => leave_session(),
                 sidebar::Click::DrillStep(delta) => send.send(Action::DrillStep(delta)),
-                sidebar::Click::DrillBack => {
-                    let stamp = stamp();
-                    if stamp.is_some() {
-                        send.send(Action::Inspector(stamp, None, inspector::Event::Close));
+                sidebar::Click::DrillBack => match stamp() {
+                    Some(stamp) => {
+                        send.send(Action::Inspector(Some(stamp), None, inspector::Event::Close));
                     }
-                }
+                    // Back cannot act without a console: Escape leaves the session.
+                    None => {
+                        sidebar::end_keyboard(&mut widget, &state);
+                        leave_session();
+                    }
+                },
                 sidebar::Click::Layout => {
                     let width = state.borrow().current_width();
                     if widget.w() != width {
@@ -4807,7 +4908,6 @@ pub(crate) fn run(
     window.show();
     fit_window(&mut window, DEFAULT_WINDOW_SIZE);
     let startup_resize_epoch = inspector_resize_epoch.get();
-    let mut last_projected_resize_epoch = startup_resize_epoch;
     let mut last_projected_text = text_size;
     let mut fitted_saved_geometry = None;
     theme::Theme::current().style_native_chrome(&window);
@@ -5592,6 +5692,7 @@ pub(crate) fn run(
                             panel.select_key(&path);
                         }
                     }
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::OpenSettings => {
@@ -5631,6 +5732,7 @@ pub(crate) fn run(
                             power_saving,
                         ),
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::PowerSaving(enabled) => {
@@ -5974,6 +6076,7 @@ pub(crate) fn run(
                         anchor,
                         rows,
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::Bookmarks(event) => {
@@ -6974,6 +7077,7 @@ pub(crate) fn run(
                         (frame.0 + input.x, frame.1 + input.y, input.w, input.h),
                         &custom,
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::RenameEnd(commit, refocus) => {
@@ -7013,6 +7117,7 @@ pub(crate) fn run(
                     };
                     let name = workspaces.name(current).unwrap_or_default().to_owned();
                     workspace_editor.begin(current, (rect.x, rect.y, rect.w, rect.h), &name);
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::Workspace(WorkspaceAction::RenameEnd(commit, refocus)) => {
@@ -7038,7 +7143,9 @@ pub(crate) fn run(
                         && !focus.confirming_dialog.get()
                     {
                         if let Some(sidebar) = &mut sidebar {
-                            sidebar.begin_keyboard();
+                            if sidebar.begin_keyboard() {
+                                focus.claim(&sidebar.widget);
+                            }
                         }
                     }
                     continue;
@@ -7088,10 +7195,18 @@ pub(crate) fn run(
                     continue;
                 }
                 Action::FocusPane(id) => {
-                    if !reproject && Bounds::of(&host) == previous_bounds {
-                        if let Some(pane) = panes.get_mut(&id) {
-                            focus_pane(&mut pane.frame, id, &focus, pane.session.is_some());
+                    // A leave queued by a surface (the sidebar session's Escape,
+                    // Done arranging, a name editor, the launch card, the review)
+                    // or an accessibility request: the console takes the keyboard
+                    // when this turn ends, after any reprojection it queued.
+                    if panes.contains_key(&id) && !layout.is_minimized(id) {
+                        if focus.selected.get() != Some(id) {
+                            focus.select(id);
                         }
+                        restore_console_focus = Some(FocusStamp {
+                            console: id,
+                            ownership_epoch: focus.ownership.epoch(),
+                        });
                     }
                     continue;
                 }
@@ -7238,6 +7353,7 @@ pub(crate) fn run(
                                 }
                                 inspector::Event::FocusRecord(index, revision) => {
                                     inspector.focus_record(index, revision);
+                                    focus.claim(&inspector.panel);
                                 }
                                 inspector::Event::OpenRecord(index, revision) => {
                                     if let Some(path) = inspector.record(index, revision).cloned() {
@@ -7439,6 +7555,7 @@ pub(crate) fn run(
                                     if ax_revision.is_some() {
                                         reader.ax_focus_body();
                                     }
+                                    focus.claim(&reader.panel);
                                 }
                                 reader::FocusChange::Console => {
                                     restore_console_focus = Some(stamp);
@@ -8546,6 +8663,7 @@ pub(crate) fn run(
                         if arranging {
                             arrange.panel.show();
                             let _ = arrange.previous.take_focus();
+                            focus.claim(&arrange.panel);
                         } else {
                             // Done arranging: the keyboard goes back to the
                             // selected console.
@@ -9090,6 +9208,7 @@ pub(crate) fn run(
             outer.layout();
             if finding {
                 let _ = find_bar.input.take_focus();
+                focus.claim(&find_bar.panel);
             }
         }
         if focus.arranging.get() && (choosing || reviewing || panes.len() < 2) {
@@ -9167,9 +9286,11 @@ pub(crate) fn run(
         }
         if focus_stop_confirmation {
             let _ = stop_confirmation.keep.take_focus();
+            focus.claim(&stop_confirmation.panel);
         }
         if focus_paste_confirmation {
             let _ = paste_confirmation.keep.take_focus();
+            focus.claim(&paste_confirmation.panel);
         }
         if choosing != was_choosing {
             if choosing {
@@ -9748,37 +9869,18 @@ pub(crate) fn run(
         }
         let bounds = Bounds::of(&host);
         let viewport_resized = bounds != previous_bounds;
-        let window_resize_epoch = inspector_resize_epoch.get();
-        let native_window_resized = window_resize_epoch != last_projected_resize_epoch;
         let text_changed = text_size != last_projected_text;
-        let resize_input = if native_window_resized
-            && viewport_resized
-            && !text_changed
-            && !reproject
-            && !choosing
-            && !reviewing
-            && focus_inspector.is_none()
-            && restore_reader_focus.is_none()
-            && restore_console_focus.is_none()
-        {
-            focus.resize_input_stamp().filter(|stamp| {
-                panes.get(&stamp.console).is_some_and(|pane| {
-                    pane.session.is_some() && pane.frame.visible_r() && pane.frame.has_focus()
-                })
-            })
-        } else {
-            None
-        };
         reproject |= viewport_resized || text_changed;
         previous_bounds = bounds;
-        last_projected_resize_epoch = window_resize_epoch;
         last_projected_text = text_size;
+        // Reprojecting reparents the FLTK frames and can emit temporary
+        // unfocus. The end of this turn gives the keyboard back to the console
+        // that had it; a focus change is reported only if it does not get it.
+        let reprojected_input = reproject.then(|| focus.resize_input_stamp()).flatten();
         if reproject {
-            // Resizing reparents the FLTK frames and can emit temporary
-            // unfocus. Report only if the previous input owner is lost.
             focus
                 .projected_focus_before
-                .set(resize_input.map(|stamp| stamp.console));
+                .set(reprojected_input.map(|stamp| stamp.console));
             clear_console_input(&focus, &mut panes);
             compact = project(
                 &mut host,
@@ -9814,41 +9916,87 @@ pub(crate) fn run(
             // The inspector asked for the keyboard; when it has no control to
             // take it (the sidebar's rows are mouse and chord driven), start a
             // sidebar keyboard session instead.
-            if !inspector
+            if inspector
                 .as_mut()
                 .is_some_and(inspector::Inspector::focus_current_section)
             {
-                if let Some(sidebar) = &mut sidebar {
-                    sidebar.begin_keyboard();
+                if let Some(inspector) = &inspector {
+                    focus.claim(&inspector.panel);
+                }
+            } else if let Some(sidebar) = &mut sidebar {
+                if sidebar.begin_keyboard() {
+                    focus.claim(&sidebar.widget);
                 }
             }
         }
         if let Some(stamp) = restore_reader_focus.filter(|stamp| focus.owns(*stamp)) {
             if let Some(reader) = reader.as_mut().filter(|reader| reader.panel.visible_r()) {
                 reader.ax_focus_body();
+                focus.claim(&reader.panel);
             } else {
                 restore_console_focus = Some(stamp);
             }
         }
-        if let Some(stamp) = restore_console_focus.filter(|stamp| focus.owns(*stamp)) {
-            if let Some(pane) = panes.get_mut(&stamp.console) {
-                focus_pane(
-                    &mut pane.frame,
-                    stamp.console,
-                    &focus,
-                    pane.session.is_some(),
-                );
+        // The one keyboard owner of this turn (SPEC-0002 §6.1). A hand-back
+        // asked for this turn is a leave: it ends the surface's claim. The
+        // newest field a press or a navigation key reached then claims, and
+        // whatever claim still holds keeps the keyboard; otherwise the selected
+        // console, or the empty-workspace card, takes it.
+        let handed_back = restore_console_focus.is_some();
+        if handed_back {
+            focus.hand_back();
+        }
+        if let Some(field) = text_edit_menu::take_noted_field() {
+            // The claim covers the surface the field belongs to, so the keyboard
+            // may move inside it (a query to its results) and still hold.
+            let surface = [
+                inspector.as_ref().map(|inspector| inspector.panel.as_base_widget()),
+                reader.as_ref().map(|reader| reader.panel.as_base_widget()),
+                Some(find_bar.panel.as_base_widget()),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|panel| field.inside(panel))
+            .or_else(|| overlay_of(&field, &window, &root));
+            match surface {
+                Some(surface) => focus.claim(&surface),
+                None => focus.claim(&field),
             }
         }
-        if let Some(stamp) = resize_input.filter(|stamp| focus.can_restore_resize_input(*stamp)) {
-            if let Some(pane) = panes.get_mut(&stamp.console).filter(|pane| {
-                pane.session.is_some() && pane.frame.visible_r() && pane.frame.active_r()
-            }) {
-                if pane.frame.take_focus().is_ok() {
-                    focus.set_input(Some(stamp.console));
-                    pane.frame.redraw();
+        let console_shown = layout.visible().root().is_some();
+        match focus.end_turn(focus.claim_holds(), console_shown) {
+            KeyboardOwner::Console(id) => {
+                let retake = reprojected_input.filter(|stamp| {
+                    !handed_back && stamp.console == id && focus.can_restore_resize_input(*stamp)
+                });
+                if let Some(pane) = panes
+                    .get_mut(&id)
+                    .filter(|pane| !pane.holds_keyboard(id, &focus))
+                {
+                    if retake.is_some() {
+                        // The console had the keyboard before this turn's
+                        // reprojection and nothing else has owned since: give it
+                        // back without a new selection, so stamps in flight hold.
+                        if pane.frame.visible_r()
+                            && pane.frame.active_r()
+                            && pane.frame.take_focus().is_ok()
+                        {
+                            focus.set_input(Some(id));
+                            pane.frame.redraw();
+                        }
+                    } else {
+                        focus_pane(&mut pane.frame, id, &focus, pane.session.is_some());
+                    }
                 }
             }
+            KeyboardOwner::EmptyCard => {
+                // Taken on the card's current button every turn, so a rebuild
+                // of the card (a sidebar toggle, a resize) keeps the keyboard.
+                if let Some(mut start) = empty_card_start(&host).filter(|start| !start.has_focus()) {
+                    let _ = start.take_focus();
+                }
+            }
+            KeyboardOwner::Surface | KeyboardOwner::Unchanged => {}
         }
         focus.finish_focus_projection();
         let project = focus

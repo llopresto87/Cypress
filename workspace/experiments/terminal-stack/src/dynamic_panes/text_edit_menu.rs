@@ -1,6 +1,10 @@
 //! Context menu for single-line FLTK inputs. Only the pressed input owns the
 //! request. Neither popup dismissal nor a delayed clipboard reply may redirect
 //! an edit to whichever widget happens to hold focus afterwards.
+//!
+//! Every production single-line input passes through `handle_input`, so it is
+//! also where a field the user chose is noted for the keyboard owner
+//! (SPEC-0002 §6.1 `claim`, pointer and navigation; see `take_noted_field`).
 use super::{menu_popup, Focus};
 use fltk::{app, enums::Event, input::Input, prelude::*};
 use std::cell::{Cell, RefCell};
@@ -144,6 +148,31 @@ thread_local! {
     // otherwise commit on a temporary Unfocus and hide under the menu.
     static READ_OWNER: Cell<Option<usize>> = const { Cell::new(None) };
     static POPUP_OWNER: Cell<Option<usize>> = const { Cell::new(None) };
+    // The newest field a mouse press or FLTK's navigation key reached since the
+    // event loop last looked.
+    static NOTED: RefCell<Option<Input>> = const { RefCell::new(None) };
+}
+
+/// The field the user chose since the loop last looked, for `run()` to claim
+/// the keyboard with. FLTK's fallback focus never notes one: it delivers no
+/// press and zeroes the event key while it refocuses (`fl_fix_focus`).
+pub(super) fn take_noted_field() -> Option<Input> {
+    NOTED.take().filter(|input| !input.was_deleted())
+}
+
+/// A press in the field, or a Focus that FLTK's own keyboard navigation
+/// delivers (Tab, Shift+Tab, an arrow, with no Ctrl, Alt or Meta: `navkey()`
+/// in Fl_Group.cxx).
+fn chosen_by_user(event: Event) -> bool {
+    use fltk::enums::{Key, Shortcut};
+    match event {
+        Event::Push => true,
+        Event::Focus => {
+            [Key::Tab, Key::Left, Key::Right, Key::Up, Key::Down].contains(&app::event_key())
+                && !app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta)
+        }
+        _ => false,
+    }
 }
 
 /// FLTK normally handles right clicks before the Rust callback, moving
@@ -158,6 +187,9 @@ pub(super) fn install(
 }
 
 pub(super) fn handle_input(input: &mut Input, event: Event, allow_paste: bool) -> bool {
+    if chosen_by_user(event) && input.active_r() && input.visible_r() {
+        NOTED.replace(Some(input.clone()));
+    }
     #[cfg(target_os = "linux")]
     if event == Event::KeyDown && input.has_focus() {
         use fltk::enums::{Key, Shortcut};
