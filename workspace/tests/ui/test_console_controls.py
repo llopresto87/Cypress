@@ -1,0 +1,125 @@
+"""Stop terminal and Clear history (SPEC-0002 §4.2), black box on the shared
+driver (§6.11).
+
+The confirmation is the inline strip of `dynamic_panes/stop_terminal.rs`
+(`Confirmation`): a 32 px row of the window's outer column, directly above
+the status bar while no notice shows, with its two 112 px buttons at the
+right edge, Keep first. Its points below are derived from that layout, not
+read from a screenshot, because no build shows it yet (UIB-002, UIB-003).
+"""
+from __future__ import annotations
+
+import time
+import unittest
+from pathlib import Path
+
+from driver import Session, wait_for
+from test_keyboard import reaches, settled
+
+ONE = (860, 400)                    # the single console's grid
+PANE_MENU = (1278, 90)              # the single console's header "..." button
+MENU_ITEM_X = 1299                  # inside the pane menu, however it is shifted to fit
+STOP_ITEM_Y, CLEAR_ITEM_Y = 118, 166
+STRIP = (1205, 810, 215, 16)        # where the strip's buttons draw, clear of the cursor and borders
+KEEP = (-181, -48)                  # the strip's Keep button (from the right and bottom edges)
+GRID = (295, 120, 1130, 600)        # grid rows above the prompt row, one console
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+def choose(session: Session, control: str, opener: str) -> None:
+    """Choose Stop terminal or Clear history... from the pane menu, opened by
+    its chord (then the keyboard) or by its header button (then the pointer).
+    The menu's inactive items (Review terminal screen, with accessibility
+    off) are skipped by its arrow keys."""
+    if opener == "Ctrl+Shift+M":
+        session.key("ctrl+shift+m")
+        time.sleep(0.4)
+        for _ in range(1 if control == "Stop" else 2):
+            session.key("Down")
+        session.key("Return")
+    else:
+        session.click(*PANE_MENU)
+        time.sleep(0.4)
+        session.click(MENU_ITEM_X, STOP_ITEM_Y if control == "Stop" else CLEAR_ITEM_Y)
+    time.sleep(0.5)
+
+
+def history(session: Session) -> bytes:
+    """The grid one page up into the history, then back to live output."""
+    session.key("shift+Page_Up")
+    time.sleep(0.3)
+    frame = settled(session, GRID)
+    session.key("shift+Page_Down")
+    time.sleep(0.3)
+    return frame
+
+
+class ConsoleControls(unittest.TestCase):
+
+    longMessage = False     # a frame is megabytes: a failure prints its message only
+
+    def test_stop_and_clear_ask_with_keep_focused_and_keep_changes_nothing(self):
+        # CONSOLE_CONTROL_ASKS_WITH_KEEP_FOCUSED and KEEP_LEAVES_THE_CONSOLE_AS_IT_WAS.
+        with Session() as session:
+            console = session.open_console()
+            session.type_line("clear; seq 1 120")
+            time.sleep(0.5)
+            for control in ("Stop", "Clear"):
+                for opener in ("Ctrl+Shift+M", "pane menu by pointer"):
+                    for keep in ("Enter", "Escape", "Keep by pointer"):
+                        with self.subTest(control=control, opener=opener, keep=keep):
+                            session.click(*ONE)
+                            time.sleep(0.3)
+                            quiet = settled(session, STRIP)
+                            scrolled = history(session)
+                            choose(session, control, opener)
+                            self.assertNotEqual(settled(session, STRIP), quiet,
+                                                f"{control} showed no confirmation")
+                            if keep == "Keep by pointer":
+                                session.click(*KEEP)
+                            else:
+                                session.key("Return" if keep == "Enter" else "Escape")
+                            time.sleep(0.5)
+                            self.assertTrue(alive(console), "Keep stopped the program")
+                            self.assertEqual(history(session), scrolled, "Keep changed the history")
+                            reaches(session, f"K{control[0]}{opener[0]}{keep[0]}", console=console)
+
+    def test_confirmed_stop_ends_the_program_and_keeps_the_screen(self):
+        with Session() as session:
+            console = session.open_console()
+            session.type_line("clear; seq 1 5")
+            time.sleep(0.5)
+            screen = settled(session, GRID)
+            choose(session, "Stop", "Ctrl+Shift+M")
+            session.key("Tab")                              # from Keep to Stop terminal
+            session.key("Return")
+            try:
+                wait_for(lambda: not alive(console), timeout=3, what="the shell to end")
+            except AssertionError:
+                self.fail("confirmed Stop left the program running")
+            self.assertEqual(settled(session, GRID), screen, "the tile lost the screen it had")
+
+    def test_confirmed_clear_drops_history_and_keeps_the_screen(self):
+        with Session() as session:
+            session.open_console()
+            session.type_line("clear; seq 1 120")
+            time.sleep(0.5)
+            screen = settled(session, GRID)
+            choose(session, "Clear", "Ctrl+Shift+M")
+            session.key("Tab")                              # from Keep to Clear history
+            session.key("Return")
+            time.sleep(0.5)
+            self.assertEqual(history(session), settled(session, GRID),
+                             "Shift+Page Up still scrolls into the saved history")
+            self.assertEqual(settled(session, GRID), screen, "Clear changed the screen")
+
+
+if __name__ == "__main__":
+    unittest.main()
