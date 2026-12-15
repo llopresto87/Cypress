@@ -765,6 +765,16 @@ impl CatalogView {
         &paths[start..paths.len().min(start + page_size())]
     }
 
+    /// The labels of the visible page (§6.8 of SPEC-0002): a later match in a
+    /// file is numbered by its count over the whole result up to the end of the
+    /// page, not over the page alone. Today's labels until the GREEN of
+    /// SEARCH_MATCH_NUMBERS_CONTINUE_ACROSS_PAGES, which also wires
+    /// `fill_record_lines` to it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn visible_labels(&self) -> Vec<(String, Option<String>)> {
+        super::row_texts(&self.visible().iter().collect::<Vec<_>>())
+    }
+
     #[cfg(feature = "plant-link-check")]
     pub(super) fn page_records(&self) -> Vec<super::record_metadata::Record> {
         self.visible()

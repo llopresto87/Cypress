@@ -31,6 +31,8 @@ mod recorded_usage;
 mod session_handoff;
 #[cfg(feature = "plant-link-check")]
 mod source_prefix;
+#[cfg(all(test, feature = "plant-link-check"))]
+mod search_results_tests;
 mod sidebar_view;
 mod status_head;
 #[cfg(feature = "plant-link-check")]
