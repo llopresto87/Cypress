@@ -15,9 +15,18 @@ environment and removes the scratch on every exit path. Here:
   `workspace.json`, `xwininfo`, pixels at points derived from the window
   origin read at run time.
 - `KeyboardOracle` decides "the keyboard reached console C": the typed command
-  writes a per-scenario nonce and the marker must hold exactly it; every other
-  observed console gained no byte, and every watched field's region is
-  unchanged by a differential frame (KEYBOARD_ORACLE_FAILS_ON_A_LOST_OR_STRAY_KEY).
+  writes a per-scenario nonce to a marker named by the writing shell's PID
+  (`~/<marker>.$$`, every console sharing one HOME) and that marker must hold
+  exactly it; no other shell wrote the marker, every other observed console
+  gained no byte, and every watched field's region is unchanged by a
+  differential frame (KEYBOARD_ORACLE_FAILS_ON_A_LOST_OR_STRAY_KEY).
+
+Consoles: a plain terminal (`open_console`) runs the fixture shell, `bash
+--norc` with a fixed prompt and, where `unshare -n` works, no network. The
+project console `open_project_console` opens runs the host's login shell
+instead: it ignores the fixture shell, reads the host profile, keeps network
+access and shows no fixture prompt, so its PID is not known to the driver. A
+scenario that needs a controlled shell types into plain terminals.
 
 `python3 driver.py run <scenario ...>` is the runner the script calls;
 `python3 driver.py reap <pid file>` is the script's fallback when this
@@ -34,6 +43,7 @@ import sys
 import tempfile
 import time
 import unittest
+import select
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -55,6 +65,7 @@ REGIONS = {
     "sidebar query": (13, 328, 174, 28),   # Search project page: the query field
 }
 TERM_GRACE = 3.0
+DISPLAY_READY = 10.0    # seconds Xvfb has to report its display on -displayfd
 
 
 class RefusedEnvironment(SystemExit):
@@ -134,19 +145,21 @@ class Processes:
         self.children: list[tuple[subprocess.Popen, str]] = []
 
     def start(self, argv: list[str], env: dict[str, str], log: Path, **popen) -> subprocess.Popen:
-        with open(log, "ab") as out:
+        # An interrupt between the fork and the ledger line would leave a child
+        # nobody records; it is held until the child is on the ledger.
+        with _signals_held(), open(log, "ab") as out:
             child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
                                      stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True, **popen)
-        started = start_time(child.pid)
-        if started is None:     # exited at once: nothing left to record
-            child.wait()
-            return child
-        self.children.append((child, started))
-        with open(self.ledger, "a") as ledger:
-            ledger.write(f"{child.pid} {started} {Path(argv[0]).name}\n")
-            ledger.flush()
-            os.fsync(ledger.fileno())
+            started = start_time(child.pid)
+            if started is None:     # exited at once: nothing left to record
+                child.wait()
+                return child
+            self.children.append((child, started))
+            with open(self.ledger, "a") as ledger:
+                ledger.write(f"{child.pid} {started} {Path(argv[0]).name}\n")
+                ledger.flush()
+                os.fsync(ledger.fileno())
         return child
 
     def stop_all(self) -> list[int]:
@@ -273,7 +286,10 @@ class Session:
             self.processes.start(argv, {"PATH": os.environ["PATH"]},
                                  self.dirs["logs"] / "xvfb.log", pass_fds=(write,))
             os.close(write)
-            ready = os.read(read, 64)   # written once the server accepts clients
+            # Written once the server accepts clients; nothing, or EOF, by the
+            # deadline means this display number failed.
+            ready = (os.read(read, 64) if select.select([read], [], [], DISPLAY_READY)[0]
+                     else b"")
             os.close(read)
             if ready.strip() == display[1:].encode():
                 self.display = display
@@ -374,7 +390,7 @@ class Session:
 
     def open_console(self, chord: str = "ctrl+shift+t") -> int:
         """Open a plain terminal with the chord and wait for its first prompt;
-        returns its shell's PID."""
+        returns its shell's PID, the `console` a keyboard oracle binds to."""
         before = self.prompts()
         self.key(chord)
         new = wait_for(lambda: self.prompts() - before, timeout=10, what="a new console prompt")
@@ -383,8 +399,9 @@ class Session:
     def open_project_console(self) -> None:
         """Open the first registered project of the Projects card with its
         default Shell harness and wait for its window to settle. That harness
-        runs the platform shell as a login shell, not SHELL, so it is not the
-        fixture shell and shows no fixture prompt."""
+        runs the host's shell as a login shell, not SHELL: it is not the
+        fixture shell, keeps network access and shows no fixture prompt (see
+        the module docstring)."""
         self.click(*POINTS["projects"])
         self.click(*POINTS["project_open"])
         time.sleep(2)
@@ -402,36 +419,60 @@ class Session:
         path = self.home / name
         return path.read_text() if path.exists() else None
 
-    def keyboard_oracle(self, marker: str, *, others: tuple[Path, ...] = (),
+    def keyboard_oracle(self, marker: str, *, console: int | None = None,
+                        others: tuple[Path, ...] = (),
                         fields: dict[str, tuple[int, int, int, int]] | None = None) -> "KeyboardOracle":
-        return KeyboardOracle(self, marker, others, fields or {})
+        return KeyboardOracle(self, marker, console, others, fields or {})
 
 
 class KeyboardOracle:
     """SPEC-0002 §6.11 `keyboard_oracle`. Created before the typing, it
     records every other console's probe log and every watched field's frame;
-    `command` is what the scenario types into the console it means; `verify`
-    fails unless the marker holds exactly the nonce and nothing else moved."""
+    `command` is what the scenario types into the console it means. The
+    command writes the nonce to `~/<marker>.$$`, so each shell that runs it
+    leaves its own file in the HOME all consoles share. `verify` fails unless
+    the marker of `console` (the PID `open_console` returned) holds exactly the
+    nonce, no other shell wrote one, and nothing else moved. Without `console`
+    (a project console, whose shell the driver does not know) the one shell
+    that wrote the nonce stands in for it."""
 
-    def __init__(self, session: Session, marker: str, others: tuple[Path, ...],
-                 fields: dict[str, tuple[int, int, int, int]]):
-        if session.marker(marker) is not None:
-            raise ValueError(f"marker ~/{marker} exists before its command was typed")
-        self.session, self.marker = session, marker
+    def __init__(self, session: Session, marker: str, console: int | None,
+                 others: tuple[Path, ...], fields: dict[str, tuple[int, int, int, int]]):
+        self.session, self.marker, self.console = session, marker, console
+        if self.written():
+            raise ValueError(f"marker ~/{marker}.* exists before its command was typed")
         self.nonce = "N" + secrets.token_hex(3).upper()
-        self.command = f"printf %s {self.nonce} > ~/{marker}"
+        self.command = f"printf %s {self.nonce} > ~/{marker}.$$"
         self.others = {log: log.read_bytes() for log in others}
         self.fields = {name: (region, session.frame(region)) for name, region in fields.items()}
+
+    def written(self) -> dict[int, str]:
+        """{shell PID: content} of every `~/<marker>.<pid>` now present."""
+        return {int(path.suffix[1:]): path.read_text(errors="replace")
+                for path in self.session.home.glob(f"{self.marker}.*")
+                if path.suffix[1:].isdigit()}
+
+    def _target(self, written: dict[int, str]) -> int | None:
+        if self.console is not None:
+            return self.console
+        return next((pid for pid, content in written.items() if content == self.nonce), None)
 
     def findings(self, timeout: float = 5.0) -> list[str]:
         found = []
         try:
-            wait_for(lambda: self.session.marker(self.marker) == self.nonce,
+            wait_for(lambda: self.written().get(self._target(self.written())) == self.nonce,
                      timeout=timeout, what="the nonce")
         except Timeout:
-            found.append(f"marker ~/{self.marker} holds {self.session.marker(self.marker)!r}, "
-                         f"not exactly {self.nonce!r}")
+            target = self._target(self.written())
+            found.append(f"marker ~/{self.marker}.{target if target is not None else '$$'} holds "
+                         f"{self.written().get(target)!r}, not exactly {self.nonce!r}")
         time.sleep(0.3)     # a stray key's echo or redraw lands before the reads
+        written = self.written()
+        target = self._target(written)
+        if target is not None or self.console is not None:
+            strays = {pid: content for pid, content in written.items() if pid != target}
+            if strays:
+                found.append(f"marker ~/{self.marker} also written by shell(s) {strays!r}")
         for log, before in self.others.items():
             after = log.read_bytes()
             if after != before:
@@ -487,17 +528,38 @@ class Smoke(unittest.TestCase):
 
     def test_smoke(self):
         with Session() as session:
-            session.open_console()
-            oracle = session.keyboard_oracle("SMOKE1")
+            console = session.open_console()
+            oracle = session.keyboard_oracle("SMOKE1", console=console)
             session.type_line(oracle.command)
             oracle.verify()
+
+
+_HELD = {"depth": 0, "signal": None}
 
 
 def _interrupt(signum, frame):
     # Teardown must not be cut short by a second signal; it has its own timeouts.
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, signal.SIG_IGN)
+    if _HELD["depth"]:
+        _HELD["signal"] = signum
+        return
     raise KeyboardInterrupt(f"signal {signum}")
+
+
+@contextmanager
+def _signals_held():
+    """Hold the interrupt over a section that must finish (a child started and
+    recorded), then raise it. Python-level, not `pthread_sigmask`: a blocked
+    mask is inherited across exec, and Xvfb, Openbox and the app would start
+    deaf to the SIGTERM of their own teardown."""
+    _HELD["depth"] += 1
+    try:
+        yield
+    finally:
+        _HELD["depth"] -= 1
+        if not _HELD["depth"] and _HELD["signal"] is not None:
+            raise KeyboardInterrupt(f"signal {_HELD['signal']}")
 
 
 def run(names: list[str]) -> int:

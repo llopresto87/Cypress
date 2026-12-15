@@ -21,6 +21,7 @@ import json
 import os
 import shlex
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 # The shell modes of §6.11 `fixtures.shell_modes`. `bracketed` is bash as it
@@ -62,7 +63,7 @@ def _identity(folder: Path) -> dict:
             "created_seconds": seconds, "created_nanos": int(fraction)}
 
 
-def workspace_json(config_dir: Path, projects: list[Path] = (), **extra) -> Path:
+def workspace_json(config_dir: Path, projects: Sequence[Path] = (), **extra) -> Path:
     """Write config_dir/workspace.json (mode 0600) registering `projects`.
     Version 2 carries no layout, so the app starts its default layout rather
     than a damaged one; `extra` adds top-level keys (appearance, shortcuts)."""

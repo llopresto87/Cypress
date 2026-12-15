@@ -27,11 +27,16 @@ shift
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/../tests/ui" && pwd -P)
 python=$(python3 -c 'import sys; print(sys.executable)')
-# The committed Linux binary may need its bundled X libraries, as its launcher
-# (workspace/cypress-workspace) offers them.
+# The committed Linux binary may need its bundled X libraries, offered by the
+# launcher's rule (workspace/cypress-workspace): only when some library does not
+# resolve, or unconditionally without ldd. ldd resolves in the environment the
+# driver gives the binary, not this shell's.
 libs=${LD_LIBRARY_PATH-}
-if [ -d "$(dirname -- "$binary")/lib" ] && ldd "$binary" 2>/dev/null | grep -q 'not found'; then
-    libs="$(dirname -- "$binary")/lib${libs:+:$libs}"
+if [ -d "$(dirname -- "$binary")/lib" ]; then
+    if ! command -v ldd >/dev/null 2>&1 \
+        || env -i PATH="$PATH" LD_LIBRARY_PATH="$libs" ldd "$binary" 2>/dev/null | grep -q 'not found'; then
+        libs="$(dirname -- "$binary")/lib${libs:+:$libs}"
+    fi
 fi
 
 tmp=$(mktemp -d)        # mode 0700
