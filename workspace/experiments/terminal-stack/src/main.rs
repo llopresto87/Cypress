@@ -36,6 +36,8 @@ mod process_probe;
 mod project_paths;
 #[cfg(all(test, feature = "plant-link-check"))]
 mod terminal_path_links_tests;
+#[cfg(test)]
+mod main_paste_tests;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/plant.rs"]
 mod plant;
@@ -735,39 +737,6 @@ mod clipboard_paste_tests {
     }
 
     #[test]
-    fn paste_shortcuts_follow_each_platforms_convention() {
-        let v = Key::from_char('v');
-        let none = Shortcut::None;
-        // macOS: Command+V only.
-        assert!(paste_shortcut_for(true, v, Shortcut::Meta));
-        assert!(paste_shortcut_for(true, Key::from_char('V'), Shortcut::Meta));
-        let copy = if cfg!(target_os = "macos") {
-            Shortcut::Meta
-        } else {
-            Shortcut::Ctrl | Shortcut::Shift
-        };
-        assert!(clipboard_copy_shortcut(Key::from_char('C'), copy));
-        assert!(!paste_shortcut_for(true, v, Shortcut::Ctrl | Shortcut::Shift));
-        assert!(!paste_shortcut_for(true, Key::Insert, Shortcut::Shift));
-        // Elsewhere: Shift+Insert pastes ...
-        assert!(paste_shortcut_for(false, Key::Insert, Shortcut::Shift));
-        // ... while plain Ctrl+V and the Super key stay with the terminal
-        // program, and Ctrl+Shift+V stays with the Split vertical pane chord.
-        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl));
-        assert!(!paste_shortcut_for(false, v, none));
-        assert!(!paste_shortcut_for(false, v, Shortcut::Meta));
-        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl | Shortcut::Shift));
-        assert!(!paste_shortcut_for(
-            false,
-            Key::Insert,
-            Shortcut::Shift | Shortcut::Alt
-        ));
-        assert!(!paste_shortcut_for(false, Key::Insert, Shortcut::Ctrl));
-        assert!(!paste_shortcut_for(false, Key::Insert, none));
-        assert!(!paste_shortcut_for(false, Key::from_char('b'), Shortcut::Ctrl | Shortcut::Shift));
-    }
-
-    #[test]
     fn focus_changes_discard_stale_pastes_but_keep_accepted_bytes() {
         let paste = ClipboardPaste::default();
         assert!(paste.request(1));
@@ -935,48 +904,6 @@ mod clipboard_paste_tests {
         }));
         assert!(!first.paste_submission_blocked());
         wait_for(&mut first, "OBSERVED=[existing-older-retry]");
-    }
-
-    #[test]
-    #[ignore = "requires PTY access outside the macOS build sandbox"]
-    fn cancelled_multiline_paste_requires_deliberate_recovery_before_enter() {
-        let scratch = dynamic_panes::SyntheticProjects::create().unwrap();
-        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
-        command.args([
-            "-c",
-            r#"IFS= read -r line; printf 'OBSERVED=[%s]\r\n' "$line""#,
-        ]);
-        let mut session = Session::open_command_in(
-            command,
-            scratch.working_directory(false).unwrap(),
-            true,
-            TerminalSize::new(80, 24),
-        )
-        .unwrap();
-        let paste = ClipboardPaste::default();
-        session.write(b"existing-").unwrap();
-        session.block_paste_submission();
-        assert!(paste.write_key(1, &mut session, b"\r".to_vec()));
-        assert!(session.paste_submission_blocked());
-        assert!(session.paste_clipboard(Ok(Some("retry".into())), session.paste_rejection_epoch));
-        assert!(!session.paste_submission_blocked());
-        paste.write_key(1, &mut session, b"\r".to_vec());
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            session.receive();
-            if session
-                .rows()
-                .iter()
-                .any(|row| row.contains("OBSERVED=[existing-retry]"))
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "premature Enter or missing PTY confirmation"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
     }
 
     #[test]

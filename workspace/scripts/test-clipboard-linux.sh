@@ -9,13 +9,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir -m 700 home config runtime labrc
+# Bash turns bracketed paste on at every prompt; the multiline tail tests the
+# paste question, which asks in ordinary mode, so the shell is pinned to it.
+printf 'set enable-bracketed-paste off\n' > inputrc
 mode=${2:-x11}
 case "$mode" in
     x11) set -- ;;
     wayland) set -- dbus-run-session -- ;;
     *) echo "Expected x11 or wayland" >&2; exit 2 ;;
 esac
-env -i HOME="$PWD/home" SHELL=/bin/bash PATH="$PATH" LANG=C.UTF-8 \
+env -i HOME="$PWD/home" SHELL=/bin/bash INPUTRC="$PWD/inputrc" PATH="$PATH" LANG=C.UTF-8 \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" \
     XDG_RUNTIME_DIR="$PWD/runtime" CYPRESS_WORKSPACE_CONFIG_DIR="$PWD/config" \
     xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' "$@" python3 - "$binary" "$mode" <<'PY'

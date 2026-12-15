@@ -47,10 +47,25 @@ fn paste_context_matches(
     expected_revision == current_revision && expected_bracketed == current_bracketed
 }
 
+/// The terminal's state when a paste would be sent (SPEC-0002 §6.5), read
+/// after its pending output is drained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SendContext {
+    /// The program has bracketed paste on.
+    pub(super) bracketed: bool,
+    /// ICANON of the PTY's line discipline; `None` when it cannot be read.
+    pub(super) canonical: Option<bool>,
+    /// The text is the newest program copy the Workspace wrote.
+    pub(super) program_copy: bool,
+}
+
 pub(super) fn confirmation_breaks(
     registered: bool,
+    send: SendContext,
     snapshot: &Result<Option<String>, crate::terminal_paste::PasteError>,
 ) -> usize {
+    // Today every registered multiline paste asks, whatever the send context.
+    let _ = send;
     if !registered {
         return 0;
     }
@@ -81,66 +96,5 @@ pub(super) fn question(breaks: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registered_multiline_paste_requires_confirmation_regardless_of_mode() {
-        let multi: Result<Option<String>, crate::terminal_paste::PasteError> =
-            Ok(Some("one\ntwo".into()));
-        assert_eq!(confirmation_breaks(true, &multi), 1);
-        // A pane we do not register never asks.
-        assert_eq!(confirmation_breaks(false, &multi), 0);
-        // A single line never asks.
-        let single: Result<Option<String>, crate::terminal_paste::PasteError> =
-            Ok(Some("one".into()));
-        assert_eq!(confirmation_breaks(true, &single), 0);
-    }
-
-    #[test]
-    fn changed_terminal_context_cannot_submit_captured_snapshot() {
-        assert!(paste_context_matches(3, 3, false, false));
-        assert!(paste_context_matches(3, 3, true, true));
-        assert!(!paste_context_matches(3, 4, false, false));
-        assert!(!paste_context_matches(3, 3, true, false));
-    }
-
-    #[test]
-    #[ignore = "requires PTY access outside the macOS build sandbox"]
-    fn multiline_requires_confirmation_even_with_a_queued_bracketed_disable() {
-        let scratch = super::super::SyntheticProjects::create().unwrap();
-        let mut command = portable_pty::CommandBuilder::new("/bin/sleep");
-        command.arg("15");
-        let mut session = Session::open_command_in(
-            command,
-            scratch.working_directory(false).unwrap(),
-            true,
-            crate::TerminalSize::new(80, 24),
-        )
-        .unwrap();
-        let (sender, output) = std::sync::mpsc::sync_channel(2);
-        session.output = Some(output);
-        sender.send(b"\x1b[?2004h".to_vec()).unwrap();
-        assert!(session.receive());
-        let revision = session.terminal_revision;
-        let bracketed = session.bracketed_paste();
-        assert!(bracketed);
-        sender.send(b"\x1b[?2004l".to_vec()).unwrap();
-
-        // Staging must request consent without consuming queued terminal
-        // output or trusting the cached bracketed state.
-        assert_eq!(confirmation_breaks(true, &Ok(Some("one\ntwo".into()))), 1);
-        assert!(session.bracketed_paste());
-        assert_eq!(session.terminal_revision, revision);
-
-        // The confirmation path reads pending output before revalidation.
-        assert!(session.receive());
-        assert!(!session.bracketed_paste());
-        assert!(!paste_context_matches(
-            revision,
-            session.terminal_revision,
-            bracketed,
-            session.bracketed_paste()
-        ));
-    }
-}
+#[path = "multiline_paste_tests.rs"]
+mod tests;

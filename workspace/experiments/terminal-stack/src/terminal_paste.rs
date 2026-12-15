@@ -105,6 +105,10 @@ pub enum PasteError {
     InvalidText,
     UnsupportedControl,
     QueueFull,
+    /// The clipboard owner did not answer before the read deadline
+    /// (SPEC-0002 §6.5); no read reports it yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    TimedOut,
 }
 
 impl fmt::Display for PasteError {
@@ -118,6 +122,7 @@ impl fmt::Display for PasteError {
             Self::QueueFull => {
                 f.write_str("Paste exceeds the available terminal input queue space")
             }
+            Self::TimedOut => f.write_str("The clipboard owner did not answer in time"),
         }
     }
 }
@@ -296,6 +301,10 @@ pub fn encode(
     }
     Ok(bytes.chunks(CHUNK_BYTES).map(<[u8]>::to_vec).collect())
 }
+
+#[cfg(test)]
+#[path = "terminal_paste_tests.rs"]
+mod terminal_paste_tests;
 
 #[cfg(test)]
 mod tests {
