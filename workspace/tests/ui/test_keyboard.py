@@ -1,0 +1,764 @@
+"""Keyboard ownership, the right bar and exited-pane copy (SPEC-0002 §4.1,
+§4.2's copy pair and §4.6's right-bar and empty-workspace contracts), black
+box on the shared driver (§6.11). Every keyboard outcome is read by the
+driver's keyboard oracle: exact nonce content in one shell's marker (or the
+exact byte log of a probe pane), and no byte anywhere else. A visual outcome
+is a differential frame: the same window region in two states the contract
+says are equal, each captured settled.
+
+Coordinates are window-relative points of the release layout at 1440x900,
+read from screenshots of the running app; the layout each holds for is named
+beside it. A project console runs the host's login shell, so `project_console`
+`exec`s the fixture shell in it, for a known PID and no network.
+"""
+from __future__ import annotations
+
+import json
+import time
+import unittest
+
+import driver
+from driver import POINTS, REGIONS, Session, wait_for
+
+# Top bar, one workspace.
+OVERFLOW = (1208, 29)            # the "..." overflow button
+RENAME_WORKSPACE = (1193, 279)   # its "Rename workspace" item
+RIGHT_BAR = (1409, 29)           # the Document inspector's top-bar button
+NEW_WORKSPACE = (675, 29)        # "+" beside a single chip
+# Top bar, two workspaces, the first shown (the search field folds to an icon).
+CHIP_2_FROM_1 = (674, 29)
+CHIP_1_FROM_2 = (562, 29)
+SEARCH_ICON_OF_2 = (800, 29)
+# Bars, cards and panels.
+DONE_ARRANGING = (1372, 79)
+INSPECTOR_COLLAPSE = (1413, 89)          # the inspector header's own control, no document
+INSPECTOR_COLLAPSE_WITH_DOCUMENT = (1413, 96)
+DOCUMENT_CLOSE = (1403, 208)             # the document chip's x
+SOURCE_TAB = (1125, 372)
+SIDEBAR_TOGGLE = (253, 85)               # the sidebar's own collapse button
+SIDEBAR_OVERVIEW = (82, 238)             # the sidebar's first destination
+SIDEBAR_SPECIFICATIONS = (96, 324)
+CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button
+RESTORE_ALL = (697, 468)                 # the empty-workspace card's first button, minimized form
+# Regions (x, y, width, height).
+SIDEBAR = (0, 63, 280, 775)
+STATUS_PROJECT = (0, 841, 280, 30)       # the status bar's project name, left of the dock
+INSPECTOR = (990, 63, 446, 775)          # the inspector column, when open
+PROJECTS_PANEL = (288, 63, 700, 383)
+# Panes: one console fills the work area; two sit side by side; with the
+# inspector open, two sit left of it.
+ONE = (860, 400)
+LEFT = (560, 400)
+RIGHT = (1150, 400)
+LEFT_BESIDE_INSPECTOR = (457, 450)
+RIGHT_BESIDE_INSPECTOR = (811, 450)
+FIRST_ROW_OF_ONE = (330, 127)            # the first grid row's first word, one console
+
+
+def project_console(session: Session) -> int:
+    """Open the first registered project and replace its login shell with the
+    fixture shell; returns that shell's PID."""
+    session.open_project_console()
+    before = session.prompts()
+    session.type_line(f"exec {session.dirs['bin'] / 'fixture-shell'} -i")
+    return wait_for(lambda: session.prompts() - before, timeout=10,
+                    what="the fixture shell in the project console").pop()
+
+
+def typed(session: Session, marker: str, *, console: int | None = None, others=(),
+          fields=None) -> tuple[int, int]:
+    """The keyboard oracle in its size form: the nonce and the grid size come
+    from one typed line. Returns the console's (rows, columns)."""
+    oracle = session.keyboard_oracle(marker, console=console, others=others, fields=fields)
+    session.type_line(f"{oracle.command}; stty size > ~/{marker}-size")
+    oracle.verify()
+    size = wait_for(lambda: session.marker(f"{marker}-size"), what="the grid size")
+    rows, columns = size.split()
+    return int(rows), int(columns)
+
+
+def reaches(session: Session, marker: str, **oracle) -> None:
+    """The keyboard oracle: the next typed command reaches exactly its console."""
+    check = session.keyboard_oracle(marker, **oracle)
+    session.type_line(check.command)
+    check.verify()
+
+
+def probe_receives(test: unittest.TestCase, session: Session, log, text: str) -> None:
+    """The keyboard oracle in a probe pane: its byte log gains exactly `text`."""
+    before = log.read_bytes()
+    session.type(text)
+    time.sleep(0.5)
+    test.assertEqual(log.read_bytes()[len(before):], text.encode(),
+                     f"the probe pane did not receive exactly {text!r}")
+
+
+def own_selection(session: Session, text: str, which: str = "clipboard") -> None:
+    """Make `xsel` the owner of CLIPBOARD (or PRIMARY) holding `text`. It stays
+    in the foreground, so the driver records its PID and stops it by that PID;
+    it exits by itself when another client takes the selection."""
+    source = session.root / f"selection-{time.monotonic_ns()}"
+    source.write_text(text)
+    flag = {"clipboard": "-b", "primary": "-p"}[which]
+    session.processes.start(["sh", "-c", f'exec xsel --nodetach {flag} -i < "$0"', str(source)],
+                            session.env, session.dirs["logs"] / "xsel.log")
+    wait_for(lambda: session.selection(which) == text, what=f"{which} to hold the text")
+
+
+def double_click(session: Session, point: tuple[int, int]) -> None:
+    session.xdotool("mousemove", *session.at(*point), "click", "--repeat", "2",
+                    "--delay", "80", "1", settle=0.3)
+
+
+def menu_item(session: Session, pressed: tuple[int, int], row: int) -> None:
+    """Click row `row` (0-based) of the terminal right-click menu opened at `pressed`."""
+    x, y = session.at(*pressed)
+    session.xdotool("mousemove", x + 12, y + 11 + 24 * row, "click", "1", settle=0.4)
+
+
+def settled(session: Session, region) -> bytes:
+    """The region captured twice 200 ms apart and equal (§10 flakiness
+    controls), with the pointer parked on the window's title bar."""
+    session.xdotool("mousemove", *session.at(720, -880), settle=0.1)
+    deadline = time.monotonic() + 3
+    while True:
+        first = session.frame(region)
+        time.sleep(0.2)
+        if session.frame(region) == first:
+            return first
+        if time.monotonic() > deadline:
+            raise driver.Timeout(f"the region {region} never settled")
+
+
+def open_reference(session: Session, at: tuple[int, int]) -> None:
+    """Print SPEC-0001 in the console holding the keyboard and click it: the
+    inspector opens on the plant's spec."""
+    session.type_line("clear; echo SPEC-0001")
+    time.sleep(0.4)
+    session.click(*at)
+    time.sleep(0.8)
+
+
+class KeyboardHandBack(unittest.TestCase):
+    """KEYBOARD_RETURNS_TO_THE_CONSOLE_THAT_HAD_IT, HB-1 to HB-8 (§6.2), and
+    the close of CLOSING_A_CONSOLE_HANDS_THE_KEYBOARD_TO_A_SURVIVOR."""
+
+    longMessage = False     # a frame is megabytes: a failure prints its message only
+
+    def test_closing_arrange_returns_the_keyboard(self):
+        with Session(projects=("orchard-demo",)) as session:
+            console = project_console(session)
+            for page in ("main page", "Search project"):
+                if page == "Search project":
+                    session.key("ctrl+shift+k")
+                    time.sleep(0.5)
+                for close in ("Escape", "Done arranging"):
+                    with self.subTest(page=page, close=close):
+                        session.click(*ONE)
+                        session.key("ctrl+shift+F6")
+                        time.sleep(0.4)
+                        if close == "Escape":
+                            session.key("Escape")
+                        else:
+                            session.click(*DONE_ARRANGING)
+                        time.sleep(0.4)
+                        fields = ({"sidebar query": REGIONS["sidebar query"]}
+                                  if page == "Search project" else None)
+                        reaches(session, f"A{page[0]}{close[0]}", console=console, fields=fields)
+
+    def test_inspector_button_returns_the_keyboard(self):
+        with Session(projects=("orchard-demo",)) as session:
+            console = project_console(session)
+            _, closed = typed(session, "IB0", console=console)
+            session.click(*RIGHT_BAR)
+            _, opened = typed(session, "IB1", console=console)
+            self.assertLess(opened, closed, "the inspector did not open")
+            session.click(*RIGHT_BAR)
+            _, again = typed(session, "IB2", console=console)
+            self.assertEqual(again, closed, "the inspector did not collapse")
+
+    def test_plain_terminal_inspector_button_toggles_and_returns_the_keyboard(self):
+        # PLAIN_TERMINAL_RIGHT_BAR_BUTTON_TOGGLES_THE_INSPECTOR as well.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            console = session.open_console()
+            _, closed = typed(session, "PB0", console=console)
+            session.click(*RIGHT_BAR)
+            _, opened = typed(session, "PB1", console=console)
+            self.assertLess(opened, closed, "the right-bar button did not open the inspector")
+            session.click(*INSPECTOR_COLLAPSE)
+            _, collapsed = typed(session, "PB2", console=console)
+            self.assertEqual(collapsed, closed, "the inspector's collapse control did not close it")
+            session.click(*RIGHT_BAR)
+            _, reopened = typed(session, "PB3", console=console)
+            self.assertEqual(reopened, opened, "the right-bar button did not open it again")
+
+    def test_refused_command_returns_the_keyboard(self):
+        # Two panes: with one, today's reprojection hands the keyboard back.
+        # The workspace cap is not reached: at nine workspaces the app disables
+        # New workspace and hides "+", so no gesture asks for a tenth.
+        with Session() as session:
+            session.open_console()
+            console = session.open_console()
+            session.key("ctrl+shift+q")
+            time.sleep(0.5)
+            reaches(session, "RQ", console=console)
+
+    def test_notice_strip_returns_the_keyboard(self):
+        # Ctrl+Shift+F8 in a plain terminal shows "This terminal is not in a
+        # project ..."; two panes, as above. The strip hides after about 7 s.
+        with Session() as session:
+            session.open_console()
+            console = session.open_console()
+            for before in ("no notice showing", "a notice already showing"):
+                with self.subTest(before=before):
+                    session.click(*RIGHT)
+                    if before == "no notice showing":
+                        time.sleep(8)
+                    else:
+                        session.key("ctrl+shift+F8")
+                        time.sleep(1)
+                        session.click(*RIGHT)
+                    session.key("ctrl+shift+F8")
+                    time.sleep(0.5)
+                    reaches(session, f"NS{before[0]}", console=console)
+
+    def test_search_chord_with_nothing_to_open_returns_the_keyboard(self):
+        with Session() as session:
+            console = session.open_console()
+            session.key("ctrl+shift+k")
+            time.sleep(0.5)
+            reaches(session, "SK", console=console)
+
+    def test_plain_terminal_sidebar_session_takes_and_returns_the_keyboard(self):
+        # AN_ACTION_THAT_ASKS_FOR_TYPING_TAKES_THE_KEYBOARD and
+        # LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE as well.
+        with Session(projects=("orchard-demo",)) as session:
+            session.open_console()              # "No project": no project console yet
+            log = session.start_probe("plain")
+            with self.subTest(sidebar="No project"):
+                session.key("ctrl+shift+e")
+                session.type("zq")
+                time.sleep(0.4)
+                self.assertEqual(log.read_bytes(), b"",
+                                 "keys typed in the sidebar session reached the terminal")
+                session.key("Escape")
+                probe_receives(self, session, log, "N7Q2")
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.open_console()              # carries orchard-demo
+            log = session.start_probe("carried")
+            idle = settled(session, SIDEBAR)
+            with self.subTest(sidebar="a drill page of the carried project"):
+                session.key("ctrl+shift+e")
+                session.key("Return")           # drill into the first destination
+                time.sleep(0.4)
+                # Escape until the session ends, at most twice: once for a Back
+                # that acts, once to leave. It has ended when the sidebar is
+                # drawn as before the session (its main page, no focus ring).
+                for _ in range(2):
+                    session.key("Escape")
+                    time.sleep(0.4)
+                    if settled(session, SIDEBAR) == idle:
+                        break
+                self.assertEqual(settled(session, SIDEBAR), idle,
+                                 "two Escapes did not end the sidebar session")
+                self.assertEqual(log.read_bytes(), b"", "the session's keys reached the terminal")
+                probe_receives(self, session, log, "K4M8")
+
+    def test_closing_the_terminal_menu_returns_the_keyboard(self):
+        with Session() as session:
+            console = session.open_console()
+            session.type_line("clear; echo MENUWORD")
+            for close in ("Escape", "Copy"):
+                with self.subTest(close=close):
+                    session.click(*ONE)
+                    if close == "Copy":
+                        double_click(session, FIRST_ROW_OF_ONE)
+                    session.click(*ONE, button=3)
+                    if close == "Escape":
+                        session.key("Escape")
+                    else:
+                        menu_item(session, ONE, 0)
+                        self.assertEqual(session.selection(), "MENUWORD")
+                    time.sleep(0.3)
+                    reaches(session, f"TM{close[0]}", console=console)
+
+    def test_closing_a_nested_console_hands_the_keyboard_to_a_survivor(self):
+        # CLOSING_A_CONSOLE_HANDS_THE_KEYBOARD_TO_A_SURVIVOR. Split below, not
+        # split right: Ctrl+Shift+V becomes paste on Linux (§6.4).
+        for confirm in ("keyboard", "pointer"):
+            with self.subTest(confirm=confirm), Session() as session:
+                session.open_console()
+                session.open_console()                      # beside the first
+                session.open_console("ctrl+shift+h")        # below the second: a nested split
+                session.key("ctrl+shift+w")
+                time.sleep(0.5)
+                if confirm == "keyboard":
+                    session.key("Tab")
+                    session.key("Return")
+                else:
+                    session.click(*CLOSE_CONSOLE_CONFIRM)
+                time.sleep(0.6)
+                reaches(session, f"NC{confirm[0]}")         # whichever survivor is selected
+
+
+class Surfaces(unittest.TestCase):
+    """AN_ACTION_THAT_ASKS_FOR_TYPING_TAKES_THE_KEYBOARD,
+    LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE,
+    CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE and
+    RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP."""
+
+    SENTINEL = "zq"
+    longMessage = False
+
+    def test_every_surface_takes_the_keyboard_and_gives_it_back(self):
+        # Layout: the project console left, a plain probe right (carrying the
+        # project), selected. Each surface: open, a sentinel that must reach
+        # no program, its leave key, then exactly the nonce in the probe.
+        # Not here, with the reason: Restart terminal (needs a stopped pane:
+        # test_console_controls), Reset all shortcuts and Lower scrollback
+        # (Settings' inner pages), the launch card and the reader fields (a
+        # document's own controls, increment 36's rows), the folder chooser
+        # (a system dialog).
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            project = session.start_probe("project")
+            session.open_console()
+            plain = session.start_probe("surfaces")
+            session.click(*OVERFLOW)                        # a second workspace for its card
+            session.click(1182, 255)
+            session.key("ctrl+shift+1")
+            time.sleep(0.5)
+            session.click(*RIGHT)
+            surfaces = [
+                ("Close console card", ["ctrl+shift+w"], "Escape"),
+                ("Close workspace card", ["ctrl+shift+q"], "Escape"),
+                ("pane title editor", ["ctrl+shift+r"], "Escape"),
+                ("Projects", ["ctrl+shift+p"], "Escape"),
+                ("Bookmarks", ["ctrl+shift+b"], "Escape"),
+                ("Settings", ["ctrl+shift+s"], "Escape"),
+                ("sidebar keyboard session", ["ctrl+shift+e"], "Escape"),
+                ("Search project query", ["search field"], "Escape"),
+                ("terminal find bar", ["ctrl+shift+F11"], "Escape"),
+                ("pane menu", ["ctrl+shift+m"], "Escape"),
+                ("Stop terminal confirmation", ["ctrl+shift+m", "Down", "Return"], "Escape"),
+                ("paste question", ["paste"], "Escape"),
+            ]
+            for name, opens, leave in surfaces:
+                with self.subTest(surface=name):
+                    # Search project opens for the project's own console; from
+                    # the plain terminal the search field opens Overview today
+                    # (increment 33's search-chord row).
+                    pane, log = (LEFT, project) if opens == ["search field"] else (RIGHT, plain)
+                    session.click(*pane)
+                    before = log.read_bytes()
+                    for key in opens:
+                        if key == "search field":
+                            session.click(*SEARCH_ICON_OF_2)
+                        elif key == "paste":
+                            own_selection(session, "pa\nste\n")
+                            session.key("shift+Insert")
+                        else:
+                            session.key(key)
+                    time.sleep(0.5)
+                    session.type(self.SENTINEL)
+                    time.sleep(0.3)
+                    self.assertEqual(log.read_bytes()[len(before):], b"",
+                                     f"keys typed on the {name} reached the program")
+                    session.key(leave)
+                    time.sleep(0.4)
+                    probe_receives(self, session, log, "N" + name[:3].upper().replace(" ", "X"))
+            log = plain
+            with self.subTest(surface="workspace name editor"):
+                session.click(*RIGHT)
+                session.click(602, 29)                      # the shown chip of two
+                time.sleep(0.4)
+                before = log.read_bytes()
+                session.type(self.SENTINEL)
+                self.assertEqual(log.read_bytes()[len(before):], b"")
+                session.key("Escape")
+                time.sleep(0.4)
+                probe_receives(self, session, log, "NWSN")
+
+        # The row's empty-workspace half: every console minimized, so the
+        # card's first button is Restore all; two surfaces, the Projects panel
+        # left by Escape and the workspace name editor left by Enter. Space
+        # (FLTK's key for the focused button) then restores every console (the oracle's grid width is the two-pane
+        # width again).
+        with Session() as session:
+            session.open_console()
+            session.open_console()
+            _, shown = typed(session, "ES0")
+            for name, opens, leave, marker in (("Projects", "ctrl+shift+p", "Escape", "ESP"),
+                                               ("workspace name editor", "chip", "Return", "ESW")):
+                with self.subTest(surface=name, workspace="every console minimized"):
+                    session.click(*LEFT)
+                    session.key("ctrl+shift+d")
+                    session.key("ctrl+shift+d")
+                    time.sleep(0.5)
+                    if opens == "chip":
+                        session.click(603, 29)
+                    else:
+                        session.key(opens)
+                    time.sleep(0.4)
+                    session.key(leave)
+                    time.sleep(0.4)
+                    session.key("space")                    # the focused button: Restore all
+                    time.sleep(0.6)
+                    _, columns = typed(session, marker)
+                    self.assertEqual(columns, shown, f"the card's first button did not restore every console ({columns} columns, not {shown})")
+                    session.click(*RESTORE_ALL)             # whatever Return did, all shown again
+                    time.sleep(0.4)
+
+    def test_a_click_into_an_open_field_keeps_the_keyboard_there(self):
+        # Expected to pass today (a click sets no hand-back stamp); it guards
+        # increment 42. A ticking probe beside the field keeps PTY output
+        # turns coming. Fields shown while a console holds the keyboard: the
+        # Search project query, here; the reader's fields are its own
+        # document's (increment 36). A name editor and Settings close when the
+        # console takes the keyboard back, so they are outside the Given.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.open_console()
+            log = session.start_probe("ticking", "--tick", "0.1")
+            session.click(*LEFT)
+            session.click(*POINTS["search"])                # Search project for the project
+            time.sleep(0.5)
+            session.click(*RIGHT)
+            query = (99, 341)
+            between = {
+                "output only": lambda: None,
+                "a notice strip appears": lambda: session.key("ctrl+shift+F8"),
+                "Ctrl+Shift+Q refused on the last workspace": lambda: session.key("ctrl+shift+q"),
+            }
+            for name, disturb in between.items():
+                with self.subTest(field="Search project query", between=name):
+                    session.click(*RIGHT)
+                    time.sleep(8 if name != "output only" else 0)   # no strip already showing
+                    session.click(*query)
+                    session.key("ctrl+a")
+                    session.key("BackSpace")
+                    disturb()
+                    time.sleep(0.5)
+                    before = log.read_bytes()
+                    session.type("F1X")
+                    session.key("ctrl+a")
+                    session.key("ctrl+c")
+                    time.sleep(0.3)
+                    self.assertEqual(session.selection(), "F1X")
+                    self.assertNotIn(b"F1X", log.read_bytes()[len(before):].replace(b"\r", b""))
+            with self.subTest(field="Search project query", reached="Tab from the field before it"):
+                session.click(*query)
+                session.key("ctrl+a")
+                session.key("BackSpace")
+                session.key("shift+Tab")
+                session.key("Tab")
+                time.sleep(0.5)
+                before = log.read_bytes()
+                session.type("F2X")
+                session.key("ctrl+a")
+                session.key("ctrl+c")
+                time.sleep(0.3)
+                self.assertEqual(session.selection(), "F2X")
+                self.assertNotIn(b"F2X", log.read_bytes()[len(before):])
+            with self.subTest(inverse="a dropped claim is never revived"):
+                session.click(*query)
+                session.click(*RIGHT)
+                session.key("ctrl+shift+F6")
+                time.sleep(0.4)
+                session.key("Escape")
+                time.sleep(0.4)
+                before = log.read_bytes()
+                session.type("F3X")
+                time.sleep(0.5)
+                self.assertEqual(log.read_bytes()[len(before):], b"F3X")
+
+    def test_rename_workspace_from_the_menu_edits_the_chip(self):
+        with Session() as session:
+            session.open_console()
+            session.click(*OVERFLOW)
+            session.click(*RENAME_WORKSPACE)
+            time.sleep(0.4)
+            session.type("touch ~/RENAMED")
+            session.key("Return")
+            time.sleep(0.6)
+            self.assertIsNone(session.marker("RENAMED"), "the typed name ran as a shell command")
+            session.key("alt+F4")                           # window close saves the layout
+            wait_for(lambda: session.app.poll() is not None, what="the app to close")
+            self.assertIn("touch ~/RENAMED", json.dumps(json.loads(session.workspace_json())),
+                          "the workspace name is not the typed text")
+
+
+class ExitedConsoleCopy(unittest.TestCase):
+    """EXITED_CONSOLE_MENU_COPY_COPIES_THE_SELECTION and
+    EXITED_CONSOLE_COPY_CHORD_WORKS_AFTER_THE_MENU."""
+
+    def exited_with_selection(self, session: Session) -> None:
+        session.open_console()
+        session.type_line("clear; echo EXITWORD; exit")
+        time.sleep(1)
+        own_selection(session, "BEFORE")
+        double_click(session, FIRST_ROW_OF_ONE)
+
+    def test_exited_console_menu_copy_copies_the_selection(self):
+        with Session() as session:
+            self.exited_with_selection(session)
+            session.click(*ONE, button=3)
+            menu_item(session, ONE, 0)
+            self.assertEqual(session.selection(), "EXITWORD")
+
+    def test_exited_console_copy_chord_works_after_the_menu(self):
+        with Session() as session:
+            self.exited_with_selection(session)
+            session.click(*ONE, button=3)
+            session.key("Escape")
+            time.sleep(0.3)
+            own_selection(session, "REPLACED")
+            session.key("ctrl+shift+c")
+            time.sleep(0.3)
+            self.assertEqual(session.selection(), "EXITWORD")
+
+
+class EmptyWorkspace(unittest.TestCase):
+    """EMPTY_WORKSPACE_HANDS_THE_KEYBOARD_TO_ITS_CARD and §4.6's empty
+    workspace and plain-terminal inspector contracts."""
+
+    longMessage = False
+
+    def test_empty_workspace_card_holds_the_keyboard(self):
+        # Minimized form, reached by a chip and by a chord, and after each
+        # rebuild: the card's first button restores every console and the
+        # oracle passes. Emptied form, reached at start, by "+" and by closing
+        # the last console: it opens Projects as its top-bar button does. The
+        # button is pressed with Space, FLTK's key for the focused button
+        # (Return activates no plain button today, even with its ring drawn). "At
+        # start" is the emptied form here: a restart restores its consoles
+        # stopped, where no oracle can type.
+        with Session() as session:
+            def projects_by_return():
+                session.key("space")
+                time.sleep(0.6)
+                opened = settled(session, PROJECTS_PANEL)
+                session.key("Escape")
+                time.sleep(0.4)
+                return opened
+            session.click(*POINTS["projects"])
+            time.sleep(0.6)
+            reference = settled(session, PROJECTS_PANEL)
+            session.key("Escape")
+            time.sleep(0.4)
+            with self.subTest(form="emptied", reached="at start"):
+                self.assertEqual(projects_by_return(), reference,
+                                 "Space did not open Projects: the card's first button lacks the keyboard")
+            session.open_console()
+            session.open_console()
+            _, shown = typed(session, "EC0")
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.6)
+            with self.subTest(form="emptied", reached="+"):
+                self.assertEqual(projects_by_return(), reference,
+                                 "Space did not open Projects: the card's first button lacks the keyboard")
+            session.open_console()                          # workspace 2 has one console
+            session.key("ctrl+shift+1")
+            time.sleep(0.4)
+
+            def minimized_there():
+                session.key("ctrl+shift+d")
+                session.key("ctrl+shift+d")
+                time.sleep(0.5)
+
+            def restores(marker):
+                session.key("space")
+                time.sleep(0.6)
+                _, columns = typed(session, marker)
+                self.assertEqual(columns, shown, f"the card's first button did not restore every console ({columns} columns, not {shown})")
+
+            minimized_there()
+            session.key("ctrl+shift+2")
+            time.sleep(0.4)
+            arrivals = {
+                "a chip": lambda: session.click(*CHIP_1_FROM_2),
+                "a chord": lambda: session.key("ctrl+shift+1"),
+            }
+            for name, arrive in arrivals.items():
+                with self.subTest(form="minimized", reached=name):
+                    arrive()
+                    time.sleep(0.6)
+                    restores({"a chip": "ECI", "a chord": "ECO"}[name])
+                session.click(*RESTORE_ALL)
+                time.sleep(0.4)
+                session.click(*LEFT)
+                minimized_there()
+                session.key("ctrl+shift+2")
+                time.sleep(0.4)
+            session.key("ctrl+shift+1")
+            time.sleep(0.6)
+            session.click(*RESTORE_ALL)
+            time.sleep(0.4)
+            session.click(*LEFT)
+            minimized_there()
+            rebuilds = {
+                "Ctrl+Shift+F9": lambda: session.key("ctrl+shift+F9"),
+                "the sidebar's own button": lambda: session.click(*SIDEBAR_TOGGLE),
+                "a window resize": lambda: session.xdotool("windowsize", session.window, 1200, 800,
+                                                           settle=0.6),
+            }
+            for name, rebuild in rebuilds.items():
+                with self.subTest(form="minimized", rebuilt_by=name):
+                    session.click(*RESTORE_ALL)
+                    time.sleep(0.4)
+                    session.click(*LEFT)
+                    minimized_there()
+                    session.click(*RESTORE_ALL)               # Restore all by pointer, then
+                    time.sleep(0.4)
+                    session.click(*LEFT)
+                    minimized_there()                         # minimized: the card is fresh
+                    rebuild()
+                    time.sleep(0.6)
+                    session.key("space")
+                    time.sleep(0.6)
+                    if name == "a window resize":
+                        session.xdotool("windowsize", session.window, 1438, 873, settle=0.6)
+                    if name == "the sidebar's own button":
+                        session.key("ctrl+shift+F9")
+                    _, columns = typed(session, {"Ctrl+Shift+F9": "ERF", "the sidebar's own button": "ERS",
+                                                 "a window resize": "ERW"}[name])
+                    self.assertEqual(columns, shown, f"the card's first button did not restore every console ({columns} columns, not {shown})")
+            session.key("ctrl+shift+2")
+            time.sleep(0.4)
+            with self.subTest(form="emptied", reached="closing the last console"):
+                session.click(*ONE)
+                session.key("ctrl+shift+w")
+                time.sleep(0.4)
+                session.key("Tab")
+                session.key("Return")
+                time.sleep(0.6)
+                self.assertEqual(projects_by_return(), reference,
+                                 "Space did not open Projects: the card's first button lacks the keyboard")
+
+    def test_empty_workspace_shows_no_foreign_document(self):
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            never = settled(session, INSPECTOR)
+            session.click(*LEFT_BESIDE_INSPECTOR)
+            open_reference(session, (338, 128))
+            self.assertNotEqual(settled(session, INSPECTOR), never, "no document opened")
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.6)
+            self.assertEqual(settled(session, INSPECTOR), never,
+                             "the new workspace shows another workspace's document")
+
+    def test_empty_workspace_inspector_controls_open_and_close_it(self):
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.6)
+            closed = settled(session, INSPECTOR)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            opened = settled(session, INSPECTOR)
+            self.assertNotEqual(opened, closed, "the right-bar button did not open the inspector")
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            self.assertEqual(settled(session, INSPECTOR), closed,
+                             "the right-bar button did not close it")
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            session.click(*INSPECTOR_COLLAPSE)
+            time.sleep(0.4)
+            self.assertEqual(settled(session, INSPECTOR), closed,
+                             "the inspector's own collapse control did not close it")
+
+    def test_an_empty_workspace_shows_the_no_console_card_and_hands_back_the_carried_page(self):
+        # EMPTY_WORKSPACE_SIDEBAR_SHOWS_THE_NO_CONSOLE_CARD (red today, UIB-S29)
+        # and CARRIED_PROJECT_RETURNS_UNCHANGED_AFTER_AN_EMPTY_WORKSPACE (its
+        # return passes today: a guard for increment 43).
+        ways = ("+", "a chip", "a chord", "closing the last console of a second workspace",
+                "every console minimized")
+        for index, way in enumerate(ways):
+            selection = "plain terminal" if index % 2 == 0 else "the project's console"
+            with self.subTest(way=way, selection=selection), \
+                    Session(projects=("orchard-demo",)) as session:
+                no_context = (settled(session, SIDEBAR), settled(session, STATUS_PROJECT))
+                project_console(session)
+                session.open_console()                      # plain, carrying the project
+                session.click(*SIDEBAR_SPECIFICATIONS)      # a drill page
+                time.sleep(0.4)
+                session.click(*(RIGHT if selection == "plain terminal" else LEFT))
+                session.click(*RIGHT_BAR)
+                time.sleep(0.4)
+                carried = (settled(session, SIDEBAR), settled(session, STATUS_PROJECT),
+                           settled(session, INSPECTOR))
+                if way == "+":
+                    session.click(*NEW_WORKSPACE)
+                else:
+                    session.click(*NEW_WORKSPACE)           # an empty workspace 2 to reach
+                    time.sleep(0.4)
+                    if way in ("closing the last console of a second workspace",
+                               "every console minimized"):
+                        session.open_console()
+                    session.key("ctrl+shift+1")
+                    time.sleep(0.4)
+                    if way == "a chip":
+                        session.click(*CHIP_2_FROM_1)
+                    elif way == "a chord":
+                        session.key("ctrl+shift+2")
+                    elif way == "every console minimized":
+                        session.key("ctrl+shift+2")
+                        time.sleep(0.4)
+                        session.key("ctrl+shift+d")
+                    else:
+                        session.key("ctrl+shift+2")
+                        time.sleep(0.4)
+                        session.key("ctrl+shift+w")
+                        time.sleep(0.4)
+                        session.key("Tab")
+                        session.key("Return")
+                time.sleep(0.6)
+                with self.subTest(half="the empty workspace shows no project"):
+                    self.assertEqual(settled(session, SIDEBAR), no_context[0],
+                                     "the empty workspace's sidebar shows a project")
+                    self.assertEqual(settled(session, STATUS_PROJECT), no_context[1],
+                                     "the empty workspace's status bar names a project")
+                    session.click(*SIDEBAR_OVERVIEW)
+                    time.sleep(0.4)
+                    self.assertEqual((settled(session, SIDEBAR), settled(session, STATUS_PROJECT)),
+                                     no_context, "a sidebar destination acted in the empty workspace")
+                with self.subTest(half="the carried page comes back"):
+                    session.click(*CHIP_1_FROM_2)
+                    time.sleep(0.6)
+                    self.assertEqual((settled(session, SIDEBAR), settled(session, STATUS_PROJECT),
+                                      settled(session, INSPECTOR)), carried,
+                                     "the carried page did not come back unchanged")
+
+    def test_plain_terminal_inspector_document_controls_act(self):
+        # PLAIN_TERMINAL_INSPECTOR_DOCUMENT_CONTROLS_ACT: Source and then x,
+        # with the project's console selected (the reference) and with a plain
+        # terminal selected, give the same inspector regions.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.open_console()
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            results = {}
+            for selection, pane in (("project console", LEFT_BESIDE_INSPECTOR),
+                                    ("plain terminal", RIGHT_BESIDE_INSPECTOR)):
+                session.click(*LEFT_BESIDE_INSPECTOR)
+                open_reference(session, (338, 128))
+                session.click(*pane)
+                session.click(*SOURCE_TAB)
+                time.sleep(0.4)
+                source = settled(session, INSPECTOR)
+                session.click(*DOCUMENT_CLOSE)
+                time.sleep(0.4)
+                results[selection] = (source, settled(session, INSPECTOR))
+            reference, plain = results["project console"], results["plain terminal"]
+            self.assertEqual(plain[0], reference[0], "Source did not show the source")
+            self.assertEqual(plain[1], reference[1], "the chip's x did not close the document")
+
+
+if __name__ == "__main__":
+    unittest.main()

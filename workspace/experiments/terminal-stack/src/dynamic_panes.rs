@@ -37,6 +37,8 @@ mod terminal_find;
 mod terminal_menu;
 mod text_edit_menu;
 mod terminal_review;
+#[cfg(test)]
+mod keyboard_owner_tests;
 #[cfg(unix)]
 pub(crate) use registration::{exec_registered, EXEC_ARG};
 
@@ -663,6 +665,18 @@ struct FocusTarget {
     negotiation: Arc<terminal_focus::Negotiation>,
 }
 
+/// The one widget that receives the next typed key once an event-loop turn
+/// ends (SPEC-0002 §6.1): a console, a keyboard surface that claimed it, the
+/// empty-workspace card's first button, or whatever holds it now.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyboardOwner {
+    Console(ConsoleId),
+    Surface,
+    EmptyCard,
+    Unchanged,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FocusStamp {
     console: ConsoleId,
@@ -913,6 +927,14 @@ impl Focus {
             console,
             ownership_epoch: self.ownership.epoch(),
         })
+    }
+
+    /// The keyboard owner this turn ends with (SPEC-0002 §6.1). Today no turn
+    /// decides one: the hand-back stamps of `run()` and FLTK's own fallback do.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn end_turn(&self, surface_claimed: bool, console_shown: bool) -> KeyboardOwner {
+        let _ = (surface_claimed, console_shown);
+        KeyboardOwner::Unchanged
     }
 
     fn owns(&self, stamp: FocusStamp) -> bool {
