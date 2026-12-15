@@ -1267,7 +1267,7 @@ impl Inspector {
     pub(super) fn set_open(&mut self, width: i32, open: bool) {
         self.state.parked_catalog = None;
         self.state.set_open(width, open);
-        if !open {
+        if !open && !self.keeps_search() {
             let filtered = self.catalog_filter_base.is_some();
             self.cancel_catalog();
             if filtered || self.state.section() == Some(Section::KnowledgeGraph) {
@@ -1912,6 +1912,13 @@ impl Inspector {
         self.state.section() == Some(Section::Search)
     }
 
+    /// A submitted Search project query keeps its results while the panel is
+    /// closed or hidden, so reopening shows them as they were (SPEC-0002
+    /// REOPENED_SEARCH_SHOWS_ITS_KEPT_RESULTS_WHOLE).
+    fn keeps_search(&self) -> bool {
+        self.is_search() && self.submitted_query.is_some()
+    }
+
     pub(super) fn is_recorded_usage(&self) -> bool {
         self.state.section() == Some(Section::RecordedUsage)
     }
@@ -2214,8 +2221,9 @@ impl Inspector {
     pub(super) fn update_catalog(&mut self, visible: bool, parked_context: Option<Context>) {
         if visible {
             self.state.parked_catalog = None;
-        } else if self.state.keeps_parked_catalog(parked_context) {
-            // The compact Reader temporarily replaced the collection.
+        } else if self.state.keeps_parked_catalog(parked_context) || self.keeps_search() {
+            // The compact Reader temporarily replaced the collection, or a
+            // submitted search keeps its results for the next open.
             return;
         } else if self.state.parked_catalog.is_some() {
             self.cancel_catalog();
@@ -2235,12 +2243,6 @@ impl Inspector {
                 self.catalog = catalog::CatalogView::Unavailable;
                 self.render_catalog();
             }
-        }
-        if !visible && self.is_search() && self.submitted_query.is_some() {
-            self.cancel_catalog();
-            self.catalog = catalog::CatalogView::Unavailable;
-            self.state.revise();
-            self.render_catalog();
         }
         if visible
             && self
