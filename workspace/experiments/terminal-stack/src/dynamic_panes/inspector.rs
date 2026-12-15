@@ -3295,9 +3295,8 @@ impl Inspector {
         let room = list_room(self.panel.w(), app::scrollbar_size());
         fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
         let line_height = fltk::draw::height();
-        let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
         let dim = format!("\u{1}C{}", theme::Role::Muted.color().bits());
-        let (lines, column) = list_lines(&row_texts(&visible), room, &dim, &|text| {
+        let (lines, column) = list_lines(&self.catalog.visible_labels(), room, &dim, &|text| {
             fltk::draw::measure(text, false).0
         });
         if column != self.name_column {
@@ -4992,11 +4991,23 @@ fn is_plain_path(row: &catalog::Row) -> bool {
     true
 }
 
+/// What a list row shows, for a list with nothing before it.
+#[cfg(test)]
+fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
+    row_texts_after(&[], rows)
+}
+
 /// What a list row shows. A path row shows its file name alone (the full path is
 /// the tooltip and what opens); when another row of the same list has the same
 /// file name, its folder follows, dimmed, so the two stay apart. Other rows keep
-/// their own label.
-fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
+/// their own label. `earlier` holds the rows of the pages before this one: a
+/// later match in a file counts them, so its number runs over the whole result
+/// (SPEC-0002 §6.8).
+fn row_texts_after(
+    #[cfg_attr(not(feature = "plant-link-check"), allow(unused_variables))]
+    earlier: &[catalog::Row],
+    rows: &[&catalog::Row],
+) -> Vec<(String, Option<String>)> {
     let name_of = |row: &catalog::Row| -> String {
         row.path
             .file_name()
@@ -5011,12 +5022,17 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
         *counts.entry(name_of(row)).or_default() += 1;
     }
     // Several matches in one file read alike; the later ones carry their number.
+    #[cfg(feature = "plant-link-check")]
     let mut matches_so_far = std::collections::HashMap::<&std::path::Path, usize>::new();
+    #[cfg(feature = "plant-link-check")]
+    for row in earlier.iter().filter(|row| is_numbered_match(row)) {
+        *matches_so_far.entry(row.path.as_path()).or_default() += 1;
+    }
     rows.iter()
         .map(|row| {
             if !is_plain_path(row) {
                 #[cfg(feature = "plant-link-check")]
-                if row.offset.is_some() && row.graph_label.is_none() {
+                if is_numbered_match(row) {
                     let nth = matches_so_far.entry(row.path.as_path()).or_default();
                     *nth += 1;
                     if *nth > 1 {
@@ -5034,6 +5050,12 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
             (name, folder)
         })
         .collect()
+}
+
+/// A search match row: a byte offset into a file, with no graph label of its own.
+#[cfg(feature = "plant-link-check")]
+fn is_numbered_match(row: &catalog::Row) -> bool {
+    row.offset.is_some() && row.graph_label.is_none()
 }
 
 /// A later match in the same file: `SPEC-0001 · Title` reads `SPEC-0001 #2 · Title`.
