@@ -12518,10 +12518,13 @@ mod tests {
         };
         assert!(request.matches_session(&original));
         assert!(!request.matches_session(&replacement));
-        assert!(focus.owns(request.stamp));
+        // The shown question is kept by `keeps_selection` (SPEC-0002 §6.3), not
+        // `owns`: a reselection of the same console sets `selected_at` past the
+        // stamp's epoch, so a request from before it no longer applies.
+        assert!(focus.keeps_selection(request.stamp));
         focus.select(other);
         focus.select(id);
-        assert!(!focus.owns(request.stamp));
+        assert!(!focus.keeps_selection(request.stamp));
     }
 
     #[test]
