@@ -18,6 +18,7 @@ from test_keyboard import LEFT, ONE, RIGHT, away_and_back, menu_item, own_select
 
 SLOT = (0, 844, 700, 26)            # the foot row's left half: the question's text, the status otherwise
 CANCEL = (-181, -17)                # the question's first button (from the right and bottom edges)
+BUTTONS = (1205, 841, 215, 16)      # where the question's two buttons draw (the stop strip's, one row lower)
 TEXT = "S1\nS2\n"
 
 
@@ -131,6 +132,51 @@ class Paste(unittest.TestCase):
             session.key("space")
             wait_for(lambda: session.marker("QB") is not None, timeout=3, what="the pasted commands")
             self.assertEqual((session.marker("QA"), session.marker("QB")), ("", ""))
+
+    def test_question_keys_wrap_back_to_cancel_and_ring_the_focused_button(self):
+        # STRIP_KEYS_MOVE_ACROSS_ITS_BUTTONS_AND_KEEP_A_RING, the paste strip
+        # (R70.4, increment 51): bash pinned ordinary, the question on Cancel.
+        # An even number of navigation keys, a turn apart, returns to Cancel,
+        # so the press writes nothing and answers the question; Shift+Tab from
+        # Cancel rings Paste anyway as Tab does (the buttons' region equals its
+        # frame after Tab). One start per case: a failing case pastes.
+        def press(session: Session, keys: list[str]) -> None:
+            for key in keys:
+                session.key(key)
+                time.sleep(0.3)
+            time.sleep(0.2)
+
+        with self.subTest(case="Shift+Tab rings Paste anyway"), Session(shell_mode="ordinary") as session:
+            session.open_console()
+            own_selection(session, "touch ~/R1\ntouch ~/R2\n")
+            session.key("shift+Insert")
+            time.sleep(0.5)
+            on_cancel = settled(session, BUTTONS)
+            press(session, ["Tab"])
+            on_paste = settled(session, BUTTONS)
+            self.assertNotEqual(on_paste, on_cancel, "the buttons' region shows no ring move (a test defect)")
+            session.key("Escape")
+            time.sleep(0.5)
+            session.key("shift+Insert")
+            time.sleep(0.5)
+            press(session, ["shift+Tab"])
+            self.assertEqual(settled(session, BUTTONS), on_paste, "Shift+Tab from Cancel did not ring Paste anyway")
+        for keys, last in ((["Tab", "Tab"], "Return"),
+                           (["shift+Tab", "shift+Tab"], "Return"),
+                           (["Right", "Right"], "space")):
+            case = f"{', '.join(keys)}, {last}"
+            with self.subTest(case=case), Session(shell_mode="ordinary") as session:
+                session.open_console()
+                own_selection(session, "touch ~/K1\ntouch ~/K2\n")
+                quiet = settled(session, SLOT)
+                session.key("shift+Insert")
+                time.sleep(0.5)
+                self.asks(session, quiet, "Shift+Insert")
+                press(session, keys)
+                session.key(last)
+                time.sleep(1)
+                self.assertEqual((session.marker("K1"), session.marker("K2")), (None, None), f"{case} pasted")
+                self.assertEqual(settled(session, SLOT), quiet, f"{case} left the question up")
 
     def test_question_survives_output_modes_focus_reports_and_resize(self):
         # PASTE_QUESTION_STAYS_UNTIL_ANSWERED and PASTE_ANYWAY_SENDS_EXACTLY_THE_CAPTURED_TEXT:

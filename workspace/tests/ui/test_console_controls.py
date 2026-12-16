@@ -123,6 +123,55 @@ class ConsoleControls(unittest.TestCase):
                              "Shift+Page Up still scrolls into the saved history")
             self.assertEqual(settled(session, GRID), screen, "Clear changed the screen")
 
+    def test_strip_keys_wrap_back_to_keep_and_ring_the_focused_button(self):
+        # STRIP_KEYS_MOVE_ACROSS_ITS_BUTTONS_AND_KEEP_A_RING, the Stop and Clear
+        # strip (R70.4): asked by Ctrl+Shift+M over history (`seq 1 120`, so
+        # Clear history... is offered), the keyboard on Keep. An even number
+        # of navigation keys, a turn apart, returns to Keep, so the press
+        # keeps; and Shift+Tab from Keep rings Clear history as Tab does (the
+        # strip region equals its frame after Tab). One start per case: a
+        # failing case leaves the strip up or the history gone. That Tab, Return
+        # still clears is test_confirmed_clear_drops_history_and_keeps_the_screen.
+        def asked(session: Session, control: str) -> tuple[int, bytes, bytes]:
+            console = session.open_console()
+            session.type_line("clear; seq 1 120")
+            time.sleep(0.5)
+            quiet = settled(session, STRIP)
+            scrolled = history(session)
+            choose(session, control, "Ctrl+Shift+M")
+            return console, quiet, scrolled
+
+        def press(session: Session, keys: list[str]) -> None:
+            for key in keys:
+                session.key(key)
+                time.sleep(0.3)
+            time.sleep(0.2)
+
+        with self.subTest(case="Clear history: Shift+Tab rings Clear history"), Session() as session:
+            asked(session, "Clear")
+            on_keep = settled(session, STRIP)
+            press(session, ["Tab"])
+            on_clear = settled(session, STRIP)
+            self.assertNotEqual(on_clear, on_keep, "the strip region shows no ring move (a test defect)")
+            session.key("Escape")
+            time.sleep(0.5)
+            choose(session, "Clear", "Ctrl+Shift+M")
+            press(session, ["shift+Tab"])
+            self.assertEqual(settled(session, STRIP), on_clear,
+                             "Shift+Tab from Keep did not ring Clear history")
+        for control, keys, last in (("Clear", ["Tab", "Tab"], "Return"),
+                                    ("Clear", ["shift+Tab", "shift+Tab"], "Return"),
+                                    ("Stop", ["Right", "Right"], "space")):
+            with self.subTest(case=f"{control}: {', '.join(keys)}, {last}"), Session() as session:
+                console, quiet, scrolled = asked(session, control)
+                press(session, keys)
+                session.key(last)
+                time.sleep(0.5)
+                self.assertTrue(alive(console), f"{', '.join(keys)}, {last} stopped the program")
+                self.assertEqual(history(session), scrolled, f"{', '.join(keys)}, {last} changed the history")
+                self.assertEqual(settled(session, STRIP), quiet, f"{', '.join(keys)}, {last} left the strip up")
+                reaches(session, f"W{control[0]}{keys[0][0]}", console=console)
+
     def test_inline_confirmation_keeps_the_keyboard_across_a_window_deactivation(self):
         # INLINE_QUESTION_KEEPS_THE_KEYBOARD_ACROSS_A_WINDOW_DEACTIVATION, Stop and
         # Clear: the question up with the keyboard on Keep over a probe, another
