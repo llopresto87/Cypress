@@ -34,14 +34,15 @@ What one shard does (inventory §8.2, bounded):
 - the per-click invariant probe. After the click: I1 (the process lives and
   repaints an Expose within 2 s: an override-redirect `xmessage` the driver
   started is mapped over a chrome pixel and unmapped), I3 (panel signatures
-  learned at setup), I8 (the inspector toggle's face), I6 (session PIDs and
-  the `workspace.json` hash, with the changed keys) and I7 (a printable key
-  typed while the click left a surface open reaches no probe log). Then two
-  Escapes, and I4 (the app's visible window count is no more than the state's
-  without its own surface), I5 (the Escapes ended no session and kept the
-  window), I6's sentinel lines (read with every surface closed, so a panel
-  over a pane is no loss) and, every tenth click, I2 (a one-character sentinel
-  lands in exactly one place: a probe log or a repainted field).
+  learned at setup), I8 (the inspector toggle's face), I6's session PIDs and
+  I7 (a printable key typed while the click left a surface open reaches no
+  probe log). Then two Escapes, and I4 (the app's visible window count is no
+  more than the state's without its own surface), I5 (the Escapes ended no
+  session and kept the window), I6's sentinel lines (read with every surface
+  closed, so a panel over a pane is no loss) and `workspace.json` (after the
+  click or the Escapes, since the app saves after the event; reported with the
+  changed keys) and, every tenth click, I2 (a one-character sentinel lands in
+  exactly one place: a probe log or a repainted field).
 - states and drift: each state is its consoles at rest (`rest`) plus its own
   steps (`state`). After the Escapes a reading equal to `state` goes on; one
   equal to `rest` (the Escapes closed the state's panel or card) re-enters the
@@ -52,8 +53,9 @@ What one shard does (inventory §8.2, bounded):
   never as a pass: I8 under the card's scrim, I8 for clicks on the inspector's
   own toggle, in its open column or on a printed reference (an inspector
   control by design; without the dumper the column is the bound), I6's
-  sentinel lines when the inspector state matches neither baseline, I2 where
-  the keyboard's home is a card button (a typed key shows nowhere there).
+  sentinel lines when the inspector state matches neither baseline, I2 while
+  no console shows (the keyboard's home is then a card button, where a typed
+  key shows nowhere).
 - cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
   (the process-per-call X tools), a reset 10 to 85 s by the number of
   consoles. A 20 px shard is therefore about an hour; `--part K/N` splits it
@@ -367,7 +369,7 @@ class Crawl:
                     for x, y in cells:
                         self.planned += 1
                         clicks.append(Click(self.planned, variant.name, x, y, "L", "token"))
-            state = self.state()
+            state = self.reading()
             for click in clicks:
                 if self.clicks >= self.request["max_clicks"]:
                     self.stopped_by = f"click budget {self.request['max_clicks']}"
@@ -388,7 +390,7 @@ class Crawl:
                 self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
                     state["config"], after["config"]) if "config_sha256" in drift else []})
                 self.reset(variant)
-                state = self.state()
+                state = self.reading()
 
     # -- setup
 
@@ -632,13 +634,6 @@ class Crawl:
                            if crop(frame, width, strip) == sig],
                 "inspector": inspector, "frame": frame, "config": self.config()}
 
-    def state(self) -> dict:
-        """The reading of the state just set up, and whether a console's
-        calibration block shows in it (a console has the keyboard's home)."""
-        reading = self.reading()
-        reading["consoles_shown"] = bool(blocks(reading["frame"], self.geometry[2], BLOCK_RGB))
-        return reading
-
     @staticmethod
     def drifted(now: dict, baseline: dict) -> list[str]:
         """The fingerprint keys that differ; the window list counts by size,
@@ -735,7 +730,7 @@ class Crawl:
             time.sleep(0.6)
         else:
             self.press(click, state["frame"])
-        # After the click: I1, I3, I8, I6 (sessions, config), I7.
+        # After the click: I1, I3, I8, I6 (sessions), I7.
         self.check("I1", click, self.hang())
         if s.app.poll() is not None:
             return {**state, "session_pids": set(), "windows": []}
@@ -757,12 +752,6 @@ class Crawl:
         if now["session_pids"] != state["session_pids"]:
             lost.append(f"session PIDs {sorted(state['session_pids'])} -> "
                         f"{sorted(now['session_pids'])}")
-        if now["config_sha256"] != state["config_sha256"]:
-            lost.append("workspace.json changed at " + ", ".join(
-                config_diff(state["config"], now["config"])))
-        if destructive and lost:
-            self.note(click, "destructive target (inside the card): " + "; ".join(lost))
-            lost = []
         surface = (len(now["windows"]) > len(state["windows"])
                    or [p for p in now["panels"] if p not in state["panels"]])
         if surface:
@@ -774,7 +763,7 @@ class Crawl:
                        if reached else None)
         if click.kind != "planted":     # the plant skips its Escapes
             s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
-        # After the Escapes: I4, I5, I6 (sentinel lines), I2.
+        # After the Escapes: I4, I5, I6 (config, sentinel lines), I2.
         after = self.reading()
         self.check("I4", click, None if len(after["windows"]) <= len(rest["windows"]) else
                    f"{len(after['windows'])} app windows after the Escapes; the state has "
@@ -792,15 +781,26 @@ class Crawl:
         same = [b["sentinel_lines"] for b in (state, rest) if b["inspector"] == after["inspector"]]
         if not same:
             self.undecided["I6"] += 1
-        elif after["sentinel_lines"] not in same and not destructive:
+        elif after["sentinel_lines"] not in same:
             lost.append("a pane's sentinel line changed")
+        # The app saves workspace.json after the event that changed it, so a
+        # click's write may land only after the Escapes.
+        for reading in (after, now):
+            if reading["config_sha256"] != state["config_sha256"]:
+                lost.append("workspace.json changed at " + ", ".join(
+                    config_diff(state["config"], reading["config"])))
+                break
+        if destructive and lost:
+            self.note(click, "destructive target (inside the card): " + "; ".join(lost))
+            lost = []
         self.check("I6", click, "; ".join(lost) or None)
         if click.kind != "planted" and click.index % SENTINEL_EVERY == 0 and not destructive:
-            if state["consoles_shown"]:
+            if blocks(after["frame"], self.geometry[2], BLOCK_RGB):
                 self.check("I2", click, self.sentinel_key())
             else:
-                # The keyboard's home is a card's button, where a typed key
-                # shows nowhere: the proxy cannot tell it from no widget.
+                # No console shows (an empty or all-minimized workspace): the
+                # keyboard's home is a card's button, where a typed key shows
+                # nowhere, and the proxy cannot tell it from no widget.
                 self.undecided["I2"] += 1
         return after
 
