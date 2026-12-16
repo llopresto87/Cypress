@@ -2570,14 +2570,11 @@ fn new_pane(
             Event::Focus => {
                 // AppKit/FLTK restores the actual pane widget after app
                 // activation. A selected pane without this event is not
-                // enough to claim keyboard input or send a focus report.
-                if focus.can_claim_native_input(id)
-                    && event_session.upgrade().is_some_and(|session| {
-                        session
-                            .try_borrow()
-                            .is_ok_and(|session| !session.input_stop.is_stopped())
-                    })
-                {
+                // enough to claim keyboard input or send a focus report. A
+                // pane whose program has exited claims it too, for copying and
+                // the other chords: the session itself writes nothing once its
+                // input has stopped, focus reports included.
+                if focus.can_claim_native_input(id) && event_session.upgrade().is_some() {
                     focus.set_input(Some(id));
                     frame.redraw();
                 }
