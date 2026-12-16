@@ -23,6 +23,7 @@ STOP_ITEM_Y, CLEAR_ITEM_Y = 118, 166
 STRIP = (1205, 810, 215, 16)        # where the strip's buttons draw, clear of the cursor and borders
 KEEP = (-181, -48)                  # the strip's Keep button (from the right and bottom edges)
 GRID = (295, 120, 1130, 600)        # grid rows above the prompt row, one console
+FIVE_ROWS = (295, 120, 1130, 80)    # the grid's rows 1 to 5, above the prompt row and its cursor block
 
 
 def alive(pid: int) -> bool:
@@ -89,14 +90,16 @@ class ConsoleControls(unittest.TestCase):
                             time.sleep(0.5)
                             self.assertTrue(alive(console), "Keep stopped the program")
                             self.assertEqual(history(session), scrolled, "Keep changed the history")
-                            reaches(session, f"K{control[0]}{opener[0]}{keep[0]}", console=console)
+                            reaches(session, f"K{control[0]}{opener[0]}{keep[:2]}", console=console)
 
     def test_confirmed_stop_ends_the_program_and_keeps_the_screen(self):
         with Session() as session:
             console = session.open_console()
             session.type_line("clear; seq 1 5")
             time.sleep(0.5)
-            screen = settled(session, GRID)
+            # Rows 1 to 5 only: an ended session draws no cursor block, and the
+            # cursor is not part of the screen the tile keeps.
+            screen = settled(session, FIVE_ROWS)
             choose(session, "Stop", "Ctrl+Shift+M")
             session.key("Tab")                              # from Keep to Stop terminal
             session.key("Return")
@@ -104,7 +107,7 @@ class ConsoleControls(unittest.TestCase):
                 wait_for(lambda: not alive(console), timeout=3, what="the shell to end")
             except AssertionError:
                 self.fail("confirmed Stop left the program running")
-            self.assertEqual(settled(session, GRID), screen, "the tile lost the screen it had")
+            self.assertEqual(settled(session, FIVE_ROWS), screen, "the tile lost the screen it had")
 
     def test_confirmed_clear_drops_history_and_keeps_the_screen(self):
         with Session() as session:
@@ -125,9 +128,12 @@ class ConsoleControls(unittest.TestCase):
         # Clear: the question up with the keyboard on Keep over a probe, another
         # window takes the focus and the app's window is activated again, then
         # Enter: Keep runs (the strip goes, the program runs on) and the probe
-        # receives no byte.
+        # receives no byte. The console gets history first: without it Clear
+        # history... is inactive and the menu's arrow keys skip it.
         with Session() as session:
             console = session.open_console()
+            session.type_line("seq 1 120")
+            time.sleep(0.5)
             log = session.start_probe("held")
             for control in ("Stop", "Clear"):
                 with self.subTest(control=control):
