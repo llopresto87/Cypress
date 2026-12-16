@@ -24,6 +24,10 @@ from driver import POINTS, REGIONS, Session, wait_for
 # Top bar, one workspace.
 OVERFLOW = (1208, 29)            # the "..." overflow button
 RENAME_WORKSPACE = (1193, 279)   # its "Rename workspace" item
+# One console filling the work area, a plain terminal or a project console.
+PANE_MENU = (1278, 90)           # its header's "..." button
+PANE_MENU_RENAME = (1299, 238)   # that menu's "Rename" item
+PANE_TITLE = (290, 72, 870, 34)  # its header left of the harness label: the title
 RIGHT_BAR = (1409, 29)           # the Document inspector's top-bar button
 BOOKMARKS = (488, 29)            # the top bar's Bookmarks button
 NEW_WORKSPACE = (675, 29)        # "+" beside a single chip
@@ -364,8 +368,9 @@ class Surfaces(unittest.TestCase):
     """AN_ACTION_THAT_ASKS_FOR_TYPING_TAKES_THE_KEYBOARD,
     LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE,
     CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE,
-    WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD and
-    RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP."""
+    WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD,
+    RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP and
+    RENAME_CONSOLE_FROM_THE_PANE_MENU_EDITS_THE_TITLE."""
 
     SENTINEL = "zq"
     longMessage = False
@@ -623,6 +628,43 @@ class Surfaces(unittest.TestCase):
             wait_for(lambda: session.app.poll() is not None, what="the app to close")
             self.assertIn("touch ~/RENAMED", json.dumps(json.loads(session.workspace_json())),
                           "the workspace name is not the typed text")
+
+    def test_rename_console_from_the_pane_menu_edits_the_title(self):
+        # One session per console kind and opener, because the title is saved
+        # only when the window closes: Escape first, then Return, then Alt+F4.
+        for kind in ("terminal", "project"):
+            for opener in ("pointer", "keyboard"):
+                tag = f"PM{kind[0]}{opener[0]}".upper()
+                with Session(projects=("orchard-demo",)) as session:
+                    console = (session.open_console() if kind == "terminal"
+                               else project_console(session))
+                    for leave in ("Escape", "Return"):
+                        with self.subTest(kind=kind, opener=opener, leave=leave):
+                            title = settled(session, PANE_TITLE)
+                            if opener == "pointer":
+                                session.click(*PANE_MENU)
+                                time.sleep(0.3)
+                                session.click(*PANE_MENU_RENAME)
+                            else:
+                                session.key("ctrl+shift+m")
+                                for key in ("Down", "Down", "Return"):  # past the inactive items
+                                    session.key(key)
+                            time.sleep(0.4)
+                            session.type(f"touch ~/{tag}{leave[0]}")
+                            session.key(leave)
+                            time.sleep(0.6)
+                            self.assertIsNone(session.marker(f"{tag}{leave[0]}"),
+                                              "the typed name ran as a shell command")
+                            if leave == "Escape":
+                                self.assertEqual(settled(session, PANE_TITLE), title,
+                                                 "Escape changed the console's title")
+                            reaches(session, f"{tag}{leave[0]}K", console=console)
+                    session.key("alt+F4")                   # window close saves the layout
+                    wait_for(lambda: session.app.poll() is not None, what="the app to close")
+                    with self.subTest(kind=kind, opener=opener, saved="title"):
+                        self.assertEqual(json.loads(session.workspace_json())["layout"].get("titles"),
+                                         [[0, f"touch ~/{tag}R"]],
+                                         "the console's saved title is not the typed text")
 
 
 class ExitedConsoleCopy(unittest.TestCase):
