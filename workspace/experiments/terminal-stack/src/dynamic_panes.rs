@@ -375,8 +375,8 @@ enum Action {
     FocusPane(ConsoleId),
     Review(terminal_review::Event),
     /// A reader request. Its stamp is the selected console's; with none
-    /// selected only the panel's own layout events (expand, collapse) are sent,
-    /// unstamped, as the sidebar's toggle is.
+    /// selected every event is sent unstamped and the handler acts only on the
+    /// panel's own layout events (expand, collapse), as on the sidebar's toggle.
     Reader(
         Option<FocusStamp>,
         Option<reader::Ticket>,
@@ -9473,14 +9473,18 @@ pub(crate) fn run(
             // rather than a stale project.
             sticky_context = None;
         }
-        // A workspace with no console shown gives the sidebar, the reader and
-        // the status bar no project: the carried context is kept, unused, for
-        // the return (SPEC-0002 §6.9 frame_context).
-        let context = layout.visible().root().and(own_context.or_else(|| {
-            sticky_context.filter(|sticky| {
-                selected_without_project && panes.contains_key(&sticky.console)
+        // A workspace with no console shown (new, emptied, or every console
+        // minimized) gives the sidebar, the reader and the status bar no
+        // project: the carried context is kept, unused, for the return, and
+        // the reader presents no document (SPEC-0002 §6.9 frame_context).
+        let workspace_shows_console = layout.visible().root().is_some();
+        let context = own_context
+            .or_else(|| {
+                sticky_context.filter(|sticky| {
+                    selected_without_project && panes.contains_key(&sticky.console)
+                })
             })
-        }));
+            .filter(|_| workspace_shows_console);
         #[cfg(feature = "plant-link-check")]
         if registered_mode {
             use registration::plant_loader::Update;
@@ -9536,6 +9540,7 @@ pub(crate) fn run(
             let project_ready = true;
             #[cfg(feature = "plant-link-check")]
             reader.set_refresh_allowed(project_ready);
+            reader.sync_console_shown(workspace_shows_console);
             reader.select(context);
             reader.complete_due();
             reader.retry_missing_reference(project_ready);
@@ -9619,7 +9624,12 @@ pub(crate) fn run(
         if registered_mode {
             let inspector_visible =
                 !choosing && inspector_placement != inspector::Placement::Hidden;
-            if let Some(watch) = &mut project_watch {
+            if !workspace_shows_console {
+                // With no console shown the watch is left as it is and its
+                // changes wait for the return: re-arming it would refresh the
+                // catalog and drop the carried query's filter (SPEC-0002 §6.9
+                // carried_context.query).
+            } else if let Some(watch) = &mut project_watch {
                 let desired = context
                     .zip(
                         inspector
@@ -9628,8 +9638,11 @@ pub(crate) fn run(
                     )
                     .map(|(context, (plant, collection))| {
                         (
+                            // Keyed by the selected console, not by its
+                            // selection epoch: selecting the same console again
+                            // keeps the watch and the catalog it refreshes.
                             project_sync::Target {
-                                selection: context.selection_epoch,
+                                selection: context.console.serial(),
                                 plant_revision,
                                 collection,
                                 document: reader

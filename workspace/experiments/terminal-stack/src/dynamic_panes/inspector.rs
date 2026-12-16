@@ -48,7 +48,7 @@ mod verification_gates;
 #[cfg(feature = "plant-link-check")]
 mod verification_records;
 
-use super::{reader::Context, ProjectId};
+use super::{reader::Context, ConsoleId, ProjectId};
 use crate::icons::Icon;
 use crate::theme;
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect, Role};
@@ -627,6 +627,12 @@ pub(super) struct Inspector {
     loader: Option<catalog_worker::Loader>,
     state: State,
     shown: Rc<Cell<Option<Context>>>,
+    /// The console and project the query state (the query field's text, the
+    /// submitted search and the filter state) was made with. A frame with no
+    /// context leaves it, so the same console's return finds the query as it
+    /// was, whatever its selection epoch (SPEC-0002 §6.9
+    /// `carried_context.query`).
+    query_owner: Option<(ConsoleId, ProjectId)>,
     selected_line: Rc<Cell<i32>>,
 }
 
@@ -1204,6 +1210,7 @@ impl Inspector {
             loader: None,
             state: State::default(),
             shown,
+            query_owner: None,
             selected_line,
         };
         inspector.render();
@@ -1300,9 +1307,18 @@ impl Inspector {
         self.close_compact(width);
     }
 
+    /// Show `context` (`None`: no console shown, or nothing carried). The
+    /// query state belongs to a console of a project: a change to `None` keeps
+    /// it, stored and unused, and only another console or another project
+    /// clears it. The selection epoch never decides this; `shown` still takes
+    /// the new context, so the inspector's events carry the current epoch.
     pub(super) fn set_context(&mut self, context: Option<Context>) {
         self.state.remember_open_section();
-        let changed = self.shown.replace(context) != context;
+        self.shown.set(context);
+        let changed = context.is_some_and(|context| {
+            let owner = (context.console, context.project);
+            self.query_owner.replace(owner) != Some(owner)
+        });
         if changed {
             self.present_resume(None);
             self.cancel_catalog();
@@ -2219,6 +2235,11 @@ impl Inspector {
     }
 
     pub(super) fn update_catalog(&mut self, visible: bool, parked_context: Option<Context>) {
+        if self.shown.get().is_none() {
+            // No context: the catalog, its filter and a submitted search stay
+            // as they are, unused, for the context's return (`set_context`).
+            return;
+        }
         if visible {
             self.state.parked_catalog = None;
         } else if self.state.keeps_parked_catalog(parked_context) || self.keeps_search() {

@@ -378,6 +378,9 @@ pub(super) struct Reader {
     /// The live consoles and their numbers, to say whether the source console
     /// of the open document is still running.
     live_consoles: Vec<(ConsoleId, u32)>,
+    /// The shown workspace shows a console. Without one no document is
+    /// presented and the empty state says to open a console.
+    console_shown: bool,
     /// The user's choice to hide the inspector. The inspector starts hidden, as
     /// in the reference, and a click on a terminal reference reveals it.
     collapsed: bool,
@@ -1227,6 +1230,7 @@ impl Reader {
             doc_summary: (None, None),
             origin: binding::Origin::default(),
             live_consoles: Vec::new(),
+            console_shown: true,
             collapsed: true,
             auto_revealed: false,
             width: binding::DEFAULT_WIDTH,
@@ -1442,8 +1446,8 @@ impl Reader {
         true
     }
 
-    /// A workspace switch: a document opened from a console that is not in the
-    /// workspace now shown is not presented as live there. It is remembered
+    /// A workspace switch, or no console shown: a document opened from a
+    /// console that is not in view is not presented as live. It is remembered
     /// under its project and the page closed; the selection that follows shows
     /// the project's own last document (this one again when the same project
     /// is selected, as on switching back) or the empty state.
@@ -2883,6 +2887,21 @@ impl Reader {
         }
     }
 
+    /// Whether the shown workspace shows a console. With none (a new or
+    /// emptied workspace, or every console minimized) an open document is left
+    /// as on a workspace switch and comes back by the project rule when a
+    /// console carrying its project is selected again; the empty state says to
+    /// open a console (SPEC-0002 §6.9 `reader_in_empty_workspace`).
+    pub(super) fn sync_console_shown(&mut self, shown: bool) {
+        if !shown {
+            self.leave_foreign_document(|_| false);
+        }
+        if self.console_shown != shown {
+            self.console_shown = shown;
+            self.refresh_doc_header();
+        }
+    }
+
     /// Hand the open document's file to the system's default program.
     fn open_externally(&self) -> Result<(), String> {
         #[cfg(feature = "plant-link-check")]
@@ -2994,7 +3013,7 @@ impl Reader {
                 state.source = source;
                 state.caption = caption;
                 state.chip = Some(chip);
-                state.hint = false;
+                state.hint = None;
                 state.path = path;
                 state.console_closed = closed;
                 state.missing = missing;
@@ -3009,7 +3028,11 @@ impl Reader {
                 state.source.clear();
                 state.caption.clear();
                 state.chip = None;
-                state.hint = page_closed;
+                state.hint = page_closed.then_some(if self.console_shown {
+                    doc_header::Hint::Reference
+                } else {
+                    doc_header::Hint::OpenConsole
+                });
                 state.path = None;
                 state.console_closed = false;
                 state.title = None;
