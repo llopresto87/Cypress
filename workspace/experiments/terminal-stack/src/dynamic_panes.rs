@@ -1373,12 +1373,19 @@ struct PendingClearHistory {
 }
 
 impl ConsoleControlRequest {
+    /// The session this request still acts on. The menu sends a request only
+    /// while it owns the console (`pane_menu::apply`); from then on the request,
+    /// and the Stop or Clear question it opens, belongs to that console while it
+    /// stays selected and no launch intervened, whatever the window did
+    /// (`Focus::keeps_selection`, SPEC-0002 §6.3 inline questions): a window
+    /// deactivation moves the epoch `Focus::owns` reads, and the question
+    /// outlives it.
     fn session(
         &self,
         focus: &Focus,
         panes: &HashMap<ConsoleId, Pane>,
     ) -> Option<Rc<RefCell<Session>>> {
-        if !focus.owns(self.stamp) || focus.review_blocks_input.get() {
+        if !focus.keeps_selection(self.stamp) || focus.review_blocks_input.get() {
             return None;
         }
         let current = panes.get(&self.stamp.console)?.session.as_ref()?;
@@ -1403,7 +1410,7 @@ impl ConsoleControlRequest {
         confirmation_owns_focus: bool,
     ) -> bool {
         confirmation_owns_focus
-            && focus.owns(self.stamp)
+            && focus.keeps_selection(self.stamp)
             && !focus.ownership.blocks_input()
             && !focus.review_intent_blocks_input()
             && !focus.review_blocks_input.get()
@@ -4426,13 +4433,27 @@ pub(crate) fn run(
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
-            if event == Event::KeyDown && app::event_key() == Key::Escape {
-                if let Some(request) = target.borrow().as_ref() {
-                    send.send(Action::ResolveConsoleConfirmation(request.serial, false));
-                }
-                return true;
+            if event != Event::KeyDown {
+                return false;
             }
-            false
+            match app::event_key() {
+                Key::Escape => {
+                    if let Some(request) = target.borrow().as_ref() {
+                        send.send(Action::ResolveConsoleConfirmation(request.serial, false));
+                    }
+                    true
+                }
+                // Enter acts on the focused button as Space and a click do
+                // (FLTK's stock button takes Space only); chords stay chords.
+                Key::Enter | Key::KPEnter
+                    if !app::event_state()
+                        .intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) =>
+                {
+                    button.do_callback();
+                    true
+                }
+                _ => false,
+            }
         });
     }
     let find_dispatch_stamp = Rc::new(Cell::new(None));
@@ -10665,17 +10686,6 @@ pub(crate) fn run(
         if output_ready {
             if let Some(pending) = pending_clear_history.take() {
                 let request = pending.request;
-                if pending.confirmed {
-                    if let Some(session) = request.session(&focus, &panes) {
-                        if session.borrow_mut().clear_scrollback() {
-                            if let Some(pane) = panes.get_mut(&request.stamp.console) {
-                                pane.pointer_queue.reset();
-                                pane.pointer.borrow_mut().leave();
-                                pane.frame.redraw();
-                            }
-                        }
-                    }
-                }
                 // Return before hiding the presently focused confirmation.
                 // Native focus otherwise falls back while the panel is hidden.
                 if !choosing && !reviewing && !finding && !confirming_paste {
@@ -10691,6 +10701,32 @@ pub(crate) fn run(
                 stop_confirmation.panel.hide();
                 outer.layout();
                 focus.confirming_dialog.set(false);
+                // The question's row took its height from the pane, which pushed
+                // the screen's top rows into the history. The pane has it back
+                // before the history goes, so the screen the user had before
+                // asking is the one that stays.
+                let cleared = pending
+                    .confirmed
+                    .then(|| request.session(&focus, &panes))
+                    .flatten();
+                if let Some(session) = cleared {
+                    let pane = panes
+                        .get_mut(&request.stamp.console)
+                        .expect("validated clear history pane");
+                    let mut session = session.borrow_mut();
+                    if pane.frame.visible_r() {
+                        session.resize(TerminalSize::for_text(
+                            pane.frame.w(),
+                            pane.frame.h(),
+                            text_size,
+                        ));
+                    }
+                    if session.clear_scrollback() {
+                        pane.pointer_queue.reset();
+                        pane.pointer.borrow_mut().leave();
+                    }
+                    pane.frame.redraw();
+                }
                 app::awake();
             }
         }
