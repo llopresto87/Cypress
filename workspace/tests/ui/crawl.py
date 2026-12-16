@@ -1,0 +1,1065 @@
+#!/usr/bin/env python3
+"""The bounded click crawl of SPEC-0002 §4.7 (increment 37), on the shared Xvfb
+driver of §6.11.
+
+    workspace/tests/ui/crawl.py --binary /abs/cypress-workspace --shard G04
+        [--part K/N] [--size 1440x900|730x400] [--max-clicks N]
+        [--max-seconds S] [--seed N] [--plant stray-window] [--tree-walk]
+
+Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
+writes a request into a new run directory under `workspace/.build/crawl/`
+(untracked) and runs it as the scenario `crawl.run_<id>` through
+`workspace/scripts/test-ui-linux.sh`, so the crawl gets the driver's whole
+isolation (refused desktop variables, `env -i`, the 0700 scratch, teardown by
+recorded PID, the reaper) and adds none of its own. The run directory keeps
+the report (`report.json`, `report.txt`) and the screenshot of every finding
+after the scratch is gone. A hard wall-clock budget holds twice: the crawl
+stops planning clicks at `--max-seconds`, and the command line sends SIGTERM to
+the script's recorded PID if the whole run outlives that budget by the setup
+margin, which the script's own trap turns into the driver's teardown.
+
+What one shard does (inventory §8.2, bounded):
+
+- (b) grid sweep: every point of the shard's pitch over the window (20 px with
+  `L` only in G04, G06, G12 and G13; 60 px with L, R, M, double and wheel
+  elsewhere), in a seeded permutation, so a budget cut or a `--part` leaves a
+  uniform sample, not the top rows.
+- (c) the pixel finders: before each `L` click the pointer hovers and the
+  region under it is compared with the parked frame (hover diff), and the
+  press is captured before the release (press diff); points that react are
+  listed as found targets. Terminal cells: the console prints a synthetic grid
+  of reference tokens, located by a calibration block printed in a pure
+  colour, and the crawl clicks each token's first, middle and last cell and the
+  cell past its end (the wrapped token's both rows and its cell before too).
+- the per-click invariant probe. After the click: I1 (the process lives and
+  repaints an Expose within 2 s: an override-redirect `xmessage` the driver
+  started is mapped over a chrome pixel and unmapped), I3 (panel signatures
+  learned at setup), I8 (the inspector toggle's face), I6 (session PIDs and
+  the `workspace.json` hash, with the changed keys) and I7 (a printable key
+  typed while the click left a surface open reaches no probe log). Then two
+  Escapes, and I4 (the app's visible window count is no more than the state's
+  without its own surface), I5 (the Escapes ended no session and kept the
+  window), I6's sentinel lines (read with every surface closed, so a panel
+  over a pane is no loss) and, every tenth click, I2 (a one-character sentinel
+  lands in exactly one place: a probe log or a repainted field).
+- states and drift: each state is its consoles at rest (`rest`) plus its own
+  steps (`state`). After the Escapes a reading equal to `state` goes on; one
+  equal to `rest` (the Escapes closed the state's panel or card) re-enters the
+  state by its steps; anything else is drift, recorded with its keys, and
+  resets the app from the config dir saved before setup (stop by recorded
+  PIDs, restore, start, set up again).
+- every check a reading cannot decide is counted as undecided per invariant,
+  never as a pass: I8 under the card's scrim, I8 for clicks on the inspector's
+  own toggle, in its open column or on a printed reference (an inspector
+  control by design; without the dumper the column is the bound), I6's
+  sentinel lines when the inspector state matches neither baseline, I2 where
+  the keyboard's home is a card button (a typed key shows nowhere there).
+- cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
+  (the process-per-call X tools), a reset 10 to 85 s by the number of
+  consoles. A 20 px shard is therefore about an hour; `--part K/N` splits it
+  into disjoint seeded slices that run at once on separate private displays.
+
+What is not here, and fails closed rather than passing:
+
+- (a) the tree walk. It would click 9 points of every rectangle the app's own
+  layout functions report (`top_bar::current_layout(..).rect(item)`,
+  `sidebar::layout`, `pane_header::layout`, the launcher, bookmarks, Settings
+  and status-bar geometry), so edges and corners of every target are tried and
+  each hover or press reaction is matched to a catalog row (CLK-*). It needs
+  the geometry dumper of increment 38, which is PROPOSED and waits on the
+  owner's decision; `--tree-walk` refuses with exit 2. Without it the hover and
+  press maps are reported as found points for review, never as "no missing
+  target", and the destructive targets of §6.11 are masked by window (every
+  click inside the confirmation card in G13 is treated as destructive), not
+  by the confirm buttons' rectangles.
+- Hover diff sees pixels only: a cursor-shape change (no XFixes from the
+  stdlib) and a tooltip slower than the hover settle are not seen.
+
+Python 3 stdlib only; the X work goes through the driver's `Session`.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import driver  # noqa: E402
+from driver import Session, wait_for  # noqa: E402
+from test_keyboard import project_console  # noqa: E402
+
+RUNS = HERE.parents[1] / ".build" / "crawl"
+SCRIPT = HERE.parents[1] / "scripts" / "test-ui-linux.sh"
+PROJECT = "crawl-orchard"                   # synthetic plant name
+
+# Buttons of inventory §8.1: xdotool click arguments per catalog letter.
+BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--delay", "80", "1"),
+           "W": ("4", "click", "5")}
+ALL_BUTTONS = ("L", "R", "M", "2", "W")
+FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
+SIZES = {"1440x900": None, "730x400": (730, 400)}
+WINDOW = (1438, 873)                # the app's client on the 1440x900 display, Openbox frame
+
+# Window-relative points and regions of the release layout at 1x on the
+# driver's display (the scenarios' own, test_keyboard.py).
+PARK_ABOVE = 7                      # the pointer rests on the title bar, this far above the client
+EXPOSE_AT = (6, 6)                  # top-bar chrome the expose probe covers
+INSPECTOR_BUTTON = (-29, 29)        # the top bar's Document inspector toggle (from the right)
+INSPECTOR_TOGGLE = (-41, 17, 24, 24)    # that button's face: it shows the inspector's state
+INSPECTOR_COLUMN = (-448, 60, 448, 780)  # the inspector, when open: every click there is its own
+PROBE_RGB = (0x12, 0x34, 0x57)      # the expose window's colour
+BLOCK_RGB = (0xFF, 0x00, 0xFF)      # the calibration block's colour
+BLOCK_CELLS = 8
+HOVER_BOX = 24
+SETTLE = 0.12
+EXPOSE_LIMIT = 2.0
+SENTINEL_EVERY = 10
+SETUP_MARGIN = 240                  # seconds the command line allows beyond the crawl budget
+MAX_SHOTS = 120
+
+PANELS = {"Projects": "ctrl+shift+p", "Bookmarks": "ctrl+shift+b", "Settings": "ctrl+shift+s"}
+TOKENS = ("SPEC-0001", "ADR-0001", "src/irrigation.py", "src/irrigation.py:1")
+WRAPPED = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"
+
+
+# ------------------------------------------------------------------ states
+
+@dataclass(frozen=True)
+class Variant:
+    """One way into a state: the consoles it opens and the keys or clicks after."""
+    name: str
+    consoles: tuple[str, ...]               # "project", or the chord that opens the console
+    steps: tuple                            # ("key", chord) | ("click", (x, y)) | ("token", text)
+    projects: tuple[str, ...] = (PROJECT,)
+    card: bool = False                      # a confirmation card is the state
+
+
+def _v(name, consoles=("project",), steps=(), **kw) -> Variant:
+    return Variant(name, tuple(consoles), tuple(steps), **kw)
+
+
+# The twelve top-level states of inventory §8.2 (G04S is "G04 split"). G12
+# counts once: its four panels share the shard's points round-robin.
+SHARDS: dict[str, tuple[Variant, ...]] = {
+    "G01": (_v("fresh, no project", consoles=(), projects=()),),
+    # With no saved layout the app starts on the empty workspace: G01 with no
+    # project registered, G02 with one.
+    "G02": (_v("empty workspace", consoles=()),),
+    "G03": (_v("all minimized", consoles=("project", "ctrl+shift+t"),
+               steps=(("key", "ctrl+shift+d"), ("key", "ctrl+shift+d"))),),
+    "G04": (_v("one project console"),),
+    "G05": (_v("one plain terminal", consoles=("ctrl+shift+t",), projects=()),),
+    "G04S": (_v("project console split", consoles=("project", "ctrl+shift+h")),),
+    "G06": (_v("six panes nested", consoles=("project", "ctrl+shift+h", "ctrl+shift+v",
+                                             "ctrl+shift+h", "ctrl+shift+v", "ctrl+shift+h")),),
+    "G08": (_v("zoomed pane", consoles=("project", "ctrl+shift+h"),
+               steps=(("key", "ctrl+shift+z"),)),),
+    "G12": tuple(_v(f"{panel} open", steps=(("key", chord),)) for panel, chord in
+                 (("Projects", "ctrl+shift+p"), ("Bookmarks", "ctrl+shift+b"),
+                  ("Settings General", "ctrl+shift+s"))) + (
+        _v("Settings Shortcuts open", steps=(("key", "ctrl+shift+s"), ("click", (1234, 90)))),),
+    "G13": (_v("Close console card", steps=(("key", "ctrl+shift+w"),), card=True),),
+    "G21": (_v("reader open on SPEC-0001", steps=(("token", "SPEC-0001"),)),),
+    "G30": (_v("sidebar rail", steps=(("click", (253, 85)),)),),
+}
+
+
+# ------------------------------------------------------------------ pixels
+
+def blocks(frame: bytes, width: int, colour: tuple[int, int, int]) -> list[tuple[int, int, int, int]]:
+    """Bounding boxes (x, y, w, h) of the solid runs of `colour`, grouped by
+    overlapping columns on consecutive rows."""
+    needle = bytes(colour)
+    runs: dict[int, list[tuple[int, int]]] = {}
+    start = frame.find(needle)
+    while start != -1:
+        if start % 3:
+            start = frame.find(needle, start + 1)
+            continue
+        pixel = start // 3
+        y, x0 = divmod(pixel, width)
+        x = x0
+        while x < width and frame[(y * width + x) * 3:(y * width + x) * 3 + 3] == needle:
+            x += 1
+        runs.setdefault(y, []).append((x0, x))
+        start = frame.find(needle, (y * width + x) * 3)
+    boxes: list[list[int]] = []         # [x0, y0, x1, y1], inclusive-exclusive
+    for y in sorted(runs):
+        for x0, x1 in runs[y]:
+            for box in boxes:
+                if box[3] == y and x0 < box[2] and x1 > box[0]:
+                    box[0], box[2], box[3] = min(box[0], x0), max(box[2], x1), y + 1
+                    break
+            else:
+                boxes.append([x0, y, x1, y + 1])
+    return [(b[0], b[1], b[2] - b[0], b[3] - b[1]) for b in boxes if b[2] - b[0] > 2]
+
+
+def changed_box(a: bytes, b: bytes, width: int) -> tuple[int, int, int, int] | None:
+    """The bounding box of the pixels that differ between two frames of one size."""
+    row = width * 3
+    rows = [y for y in range(len(a) // row) if a[y * row:(y + 1) * row] != b[y * row:(y + 1) * row]]
+    if not rows:
+        return None
+    left, right = width, 0
+    for y in rows:
+        ra, rb = a[y * row:(y + 1) * row], b[y * row:(y + 1) * row]
+        x = 0
+        while ra[x * 3:x * 3 + 3] == rb[x * 3:x * 3 + 3]:
+            x += 1
+        left = min(left, x)
+        x = width - 1
+        while ra[x * 3:x * 3 + 3] == rb[x * 3:x * 3 + 3]:
+            x -= 1
+        right = max(right, x + 1)
+    return left, rows[0], right - left, rows[-1] + 1 - rows[0]
+
+
+def config_diff(old: str, new: str, depth: int = 3) -> list[str]:
+    """Dotted paths (to `depth`) at which two `workspace.json` texts differ."""
+    def walk(a, b, path: str, level: int) -> list[str]:
+        if a == b:
+            return []
+        if level < depth and isinstance(a, dict) and isinstance(b, dict):
+            return [p for key in sorted(set(a) | set(b), key=str)
+                    for p in walk(a.get(key), b.get(key), f"{path}.{key}", level + 1)]
+        if level < depth and isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+            return [p for i, (x, y) in enumerate(zip(a, b))
+                    for p in walk(x, y, f"{path}[{i}]", level + 1)]
+        return [path or "(document)"]
+    try:
+        return walk(json.loads(old or "null"), json.loads(new or "null"), "", 0)
+    except ValueError:
+        return ["(not JSON)"]
+
+
+def crop(frame: bytes, width: int, box: tuple[int, int, int, int]) -> bytes:
+    x, y, w, h = box
+    return b"".join(frame[((y + r) * width + x) * 3:((y + r) * width + x + w) * 3] for r in range(h))
+
+
+# ------------------------------------------------------------------- crawl
+
+@dataclass
+class Click:
+    index: int
+    variant: str
+    x: int
+    y: int
+    button: str
+    kind: str = "grid"                  # grid | token | planted
+
+    def label(self) -> str:
+        return f"#{self.index} {self.variant} {self.kind} {self.button} at ({self.x}, {self.y})"
+
+
+@dataclass
+class Console:
+    pid: int
+    log: Path
+    sentinel: tuple[int, int, int, int] | None = None   # window-relative strip of grid row 1
+
+
+@dataclass
+class Learned:
+    """What a variant's setup measured once: signatures and the token cells."""
+    inspector: dict[str, bytes] = field(default_factory=dict)      # "now"/"toggled" -> button face
+    panels: dict[str, tuple[tuple[int, int, int, int], bytes]] = field(default_factory=dict)
+    tokens: list[tuple[str, list[tuple[int, int]]]] = field(default_factory=list)
+    token_boxes: list[tuple[int, int, int, int]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+class Crawl:
+    INVARIANTS = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8")
+
+    def __init__(self, request: dict, out: Path):
+        self.request, self.out = request, out
+        self.shard = request["shard"]
+        self.variants = SHARDS[self.shard]
+        self.size = SIZES[request["size"]]
+        self.started = time.monotonic()
+        self.deadline = self.started + request["max_seconds"]
+        self.rng = random.Random(request["seed"])
+        self.checks = {name: 0 for name in self.INVARIANTS}
+        self.undecided = {name: 0 for name in self.INVARIANTS}
+        self.findings: list[dict] = []
+        self.hover: list[tuple[int, int]] = []
+        self.press_only: list[tuple[int, int]] = []
+        self.clicks = 0
+        self.resets = 0
+        self.reentries = 0
+        self.drifts: list[dict] = []
+        self.setup_seconds = 0.0
+        self.shots = 0
+        self.planned = 0
+        self.stopped_by = None
+        self.errors: list[str] = []
+        self.session: Session | None = None
+        self.consoles: list[Console] = []
+        self.expose_window: str | None = None
+
+    # -- the plan
+
+    def plan(self) -> dict[str, list[Click]]:
+        """The shard's clicks per variant: the grid at its pitch and buttons,
+        permuted by the seed, then this part's slice, round-robin over the
+        variants; the token clicks of the console's printed grid are added
+        when the setup has located them."""
+        width, height = self.size or WINDOW
+        fine = self.shard in FINE_STATES and self.size is None
+        pitch = 20 if fine else 60
+        buttons = ("L",) if fine else ALL_BUTTONS
+        points = [(x, y) for y in range(pitch // 2, height, pitch)
+                  for x in range(pitch // 2, width, pitch)]
+        self.rng.shuffle(points)
+        part, parts = self.request["part"]
+        points = points[part - 1::parts]
+        per_variant: dict[str, list[Click]] = {v.name: [] for v in self.variants}
+        n = 0
+        for i, (x, y) in enumerate(points):
+            variant = self.variants[i % len(self.variants)].name
+            for button in buttons:
+                n += 1
+                per_variant[variant].append(Click(n, variant, x, y, button))
+        return per_variant
+
+    # -- the run
+
+    def run(self) -> dict:
+        plan = self.plan()
+        self.planned = sum(map(len, plan.values()))
+        for variant in self.variants:
+            if self.stopped_by:
+                break
+            clicks = plan[variant.name]
+            if self.request["plant"] == "stray-window" and variant is self.variants[0]:
+                clicks = [Click(0, variant.name, 0, 0, "-", "planted")] + clicks
+            self.crawl_variant(variant, clicks)
+        return self.report()
+
+    def crawl_variant(self, variant: Variant, clicks: list[Click]) -> None:
+        self.session = Session(projects=variant.projects)
+        with self.session:
+            self.saved = self.session.root / "config-saved"
+            shutil.copytree(self.session.dirs["config"], self.saved)
+            self.start_expose_probe()
+            learned = Learned()
+            setup = time.monotonic()
+            self.set_up(variant, learned, first=True)
+            self.setup_seconds += time.monotonic() - setup
+            self.session.screenshot(self.out / f"setup-{self.variants.index(variant)}.png")
+            # The token clicks join part 1 only, so the parts of a shard stay disjoint.
+            if self.request["part"][0] == 1 and variant.consoles[:1] == ("project",):
+                for token, cells in learned.tokens:
+                    for x, y in cells:
+                        self.planned += 1
+                        clicks.append(Click(self.planned, variant.name, x, y, "L", "token"))
+            state = self.state()
+            for click in clicks:
+                if self.clicks >= self.request["max_clicks"]:
+                    self.stopped_by = f"click budget {self.request['max_clicks']}"
+                    return
+                if time.monotonic() >= self.deadline:
+                    self.stopped_by = f"wall-clock budget {self.request['max_seconds']} s"
+                    return
+                after = self.one_click(variant, click, state)
+                drift = self.drifted(after, state)
+                if not drift:
+                    continue
+                if variant.steps and not self.drifted(after, self.rest):
+                    # The Escapes closed the state's own surface: enter it again.
+                    self.reentries += 1
+                    self.enter(variant)
+                    if not self.drifted(self.reading(), state):
+                        continue
+                self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
+                    state["config"], after["config"]) if "config_sha256" in drift else []})
+                self.reset(variant)
+                state = self.state()
+
+    # -- setup
+
+    def set_up(self, variant: Variant, learned: Learned | None, first: bool = False) -> None:
+        """Consoles (each turned into a probe pane with a sentinel line and,
+        in the first, the token grid), then on the first setup the
+        signatures, then the state's own steps."""
+        s = self.session
+        if self.size:
+            s.xdotool("windowsize", "--sync", s.window, *self.size, settle=0.5)
+        self.locate()
+        self.consoles = []
+        for i, how in enumerate(variant.consoles):
+            pid = project_console(s) if how == "project" else self.new_console(how)
+            self.consoles.append(self.prepare_console(pid, i, tokens=(i == 0)))
+        time.sleep(0.6)
+        self.locate_sentinels(learned if first else None)
+        if first:
+            self.learn(learned)
+            self.learned = learned
+        self.rest = self.reading()
+        self.enter(variant)
+
+    def enter(self, variant: Variant) -> None:
+        """The state's own steps, from the consoles' rest state."""
+        s = self.session
+        for kind, value in variant.steps:
+            if kind == "key":
+                s.key(value)
+            elif kind == "click":
+                s.click(*value)
+            elif kind == "token":
+                cells = dict(self.learned.tokens)
+                if value not in cells:
+                    raise AssertionError(f"setup of {variant.name}: token {value} not located")
+                s.click(*cells[value][0])
+            time.sleep(0.6)
+        self.park()
+
+    def new_console(self, chord: str) -> int:
+        """A console by its chord. A split of a project console opens the
+        project's login shell, which shows no fixture prompt: it is replaced
+        by the fixture shell as `project_console` does."""
+        s = self.session
+        try:
+            return s.open_console(chord)
+        except driver.Timeout:
+            before = s.prompts()
+            s.type_line(f"exec {s.dirs['bin'] / 'fixture-shell'} -i")
+            return wait_for(lambda: s.prompts() - before, timeout=10,
+                            what=f"the fixture shell in the console {chord} opened").pop()
+
+    def prepare_console(self, pid: int, i: int, tokens: bool) -> Console:
+        """Clear the console, print its sentinel line and the calibration
+        block (and in the first console the token grid), then exec the probe,
+        which logs every byte the console receives and echoes nothing."""
+        s = self.session
+        block = "\\e[48;2;%d;%d;%dm%*s\\e[0m" % (*BLOCK_RGB, BLOCK_CELLS, "")
+        lines = [f"CRAWL{i}", block]
+        if tokens:
+            lines += ["", *TOKENS]
+        body = "\\n".join(line.replace("%", "%%") for line in lines)
+        # The wrapped token starts 6 cells before the right edge, behind a
+        # one-cell calibration mark that places it.
+        mark = "\\e[48;2;%d;%d;%dm \\e[0m" % BLOCK_RGB
+        wrapped = (f"; printf '%*s{mark}%s\\n' $(( $(tput cols) - 7 )) '' {WRAPPED}"
+                   if tokens else "")
+        log = s.home / f"crawl-{i}.log"
+        s.type_line(f"clear; printf '{body}\\n'{wrapped}; exec {s.dirs['bin'] / 'probe'} {log}")
+        wait_for(log.exists, what=f"probe in console {i}")
+        return Console(pid, log)
+
+    def locate_sentinels(self, learned: Learned | None) -> None:
+        """Find each console's calibration block (8 cells, row 2): the strip
+        above it is its sentinel line. On the first setup, the first console's
+        block and the one-cell mark before the wrapped token place the tokens."""
+        frame, width = self.window_frame()
+        found = sorted(blocks(frame, width, BLOCK_RGB), key=lambda b: (b[1], b[0]))
+        wide = [b for b in found if b[2] > b[3]]
+        marks = [b for b in found if b[2] <= b[3]]
+        if len(wide) < len(self.consoles) and learned is not None:
+            # A minimized or hidden pane shows no block: its sentinel is not checked.
+            learned.notes.append(f"{len(wide)} of {len(self.consoles)} calibration blocks "
+                                 "visible: the hidden panes' sentinel lines are not checked")
+        # Blocks come in screen order, which need not be the consoles' order:
+        # the sentinel strips are compared as a whole, so any changed one is I6.
+        for console, (x, y, w, h) in zip(self.consoles, wide):
+            console.sentinel = (x, y - h, int(w / BLOCK_CELLS * 6), h)
+        if learned is None or not self.consoles:
+            return
+        for x, y, w, h in wide:
+            mark = next((m for m in marks if abs(m[1] - (y + 6 * h)) <= 2), None)
+            if mark is not None:
+                self.token_cells(learned, (x, y), w / BLOCK_CELLS, h, mark)
+                return
+        learned.notes.append("the token grid was not located: no token clicks")
+
+    @staticmethod
+    def token_cells(learned: Learned, block: tuple[int, int], cell_w: float, cell_h: int,
+                    mark: tuple[int, int, int, int]) -> None:
+        """Click points of the printed tokens: each token's first, middle and
+        last cell and the cell past its end. Tokens sit at column 0 of rows 4
+        to 7 (the block is row 2), so the cell before them is the grid margin;
+        the wrapped one starts after the mark on row 8, which is its cell
+        before, and continues at column 0 of row 9, so its last cell on row 8
+        and first on row 9 are clicked too."""
+        x0, y0 = block
+
+        def at(col: float, row: int) -> tuple[int, int]:
+            return int(x0 + (col + 0.5) * cell_w), int(y0 + (row - 2) * cell_h + cell_h / 2)
+        for row, token in enumerate(TOKENS, start=4):
+            n = len(token)
+            learned.tokens.append((token, [at(c, row) for c in (0, n // 2, n - 1, n)]))
+            learned.token_boxes.append((x0, y0 + (row - 2) * cell_h, int(n * cell_w), cell_h))
+        mx, my, mw, _ = mark
+        first = (mx + mw - x0) / cell_w            # the column after the mark
+        n, head = len(WRAPPED), 6
+
+        def wrapped(i: int) -> tuple[int, int]:
+            return at(first + i, 8) if i < head else at(i - head, 9)
+        learned.tokens.append((WRAPPED, [at(first - 1, 8)] + [wrapped(i) for i in
+                                                               (0, head - 1, head, n // 2, n - 1, n)]))
+        learned.token_boxes += [(mx + mw, my, int(head * cell_w), cell_h),
+                                (x0, my + cell_h, int((n - head) * cell_w), cell_h)]
+
+    def learn(self, learned: Learned) -> None:
+        """The inspector toggle's face in both states (toggled by that button,
+        twice) and each panel's region and signature (opened by its
+        chord, closed by Escape)."""
+        s = self.session
+        base, width = self.parked_frame_with_width()
+        learned.inspector["now"] = crop(base, width, self.box(INSPECTOR_TOGGLE))
+        s.click(*INSPECTOR_BUTTON)
+        time.sleep(0.6)
+        other, _ = self.parked_frame_with_width()
+        learned.inspector["toggled"] = crop(other, width, self.box(INSPECTOR_TOGGLE))
+        s.click(*INSPECTOR_BUTTON)
+        time.sleep(0.6)
+        back, _ = self.parked_frame_with_width()
+        if crop(back, width, self.box(INSPECTOR_TOGGLE)) != learned.inspector["now"]:
+            learned.notes.append("inspector toggle did not return: I8 undecidable")
+            learned.inspector.clear()
+        elif learned.inspector["toggled"] == learned.inspector["now"]:
+            learned.notes.append("the inspector toggle's face does not change: I8 undecidable")
+            learned.inspector.clear()
+        for panel, chord in PANELS.items():
+            s.key(chord)
+            time.sleep(0.6)
+            shown, _ = self.parked_frame_with_width()
+            s.key("Escape")
+            time.sleep(0.4)
+            box = changed_box(back, shown, width)
+            if box is None:
+                learned.notes.append(f"{panel} did not open by {chord}: I3 blind to it")
+                continue
+            x, y, w, h = box
+            strip = (x + 4, y + 4, max(8, w - 8), min(24, max(4, h - 8)))
+            learned.panels[panel] = (strip, crop(shown, width, strip))
+
+    # -- probes
+
+    def locate(self) -> None:
+        """Read the window's root origin and size once per setup: every
+        capture and click of the state is relative to it."""
+        self.geometry = self.session.origin()
+
+    def capture(self, box: tuple[int, int, int, int]) -> bytes:
+        """8-bit RGB of a window-relative (x, y, width, height) region."""
+        ox, oy, _, _ = self.geometry
+        x, y, w, h = box
+        return self.session._x(["import", "-silent", "-window", "root", "-crop",
+                                f"{w}x{h}+{ox + x}+{oy + y}", "-depth", "8", "rgb:-"]).stdout
+
+    def window_frame(self) -> tuple[bytes, int]:
+        _, _, width, height = self.geometry
+        return self.capture((0, 0, width, height)), width
+
+    def parked_frame_with_width(self) -> tuple[bytes, int]:
+        self.park()
+        return self.window_frame()
+
+    def root(self, x: int, y: int) -> tuple[int, int]:
+        """A root point from window-relative coordinates (negative from the far edge)."""
+        ox, oy, width, height = self.geometry
+        return ox + (x if x >= 0 else width + x), oy + (y if y >= 0 else height + y)
+
+    def box(self, region: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """A window-relative region whose x or y may count from the far edge."""
+        x, y, w, h = region
+        _, _, width, height = self.geometry
+        return (x if x >= 0 else width + x), (y if y >= 0 else height + y), w, h
+
+    def park(self) -> None:
+        ox, oy, width, _ = self.geometry
+        self.session.xdotool("mousemove", ox + width // 2, oy - PARK_ABOVE, settle=0.06)
+
+    def app_windows(self) -> list[str]:
+        out = self.session._x(["xdotool", "search", "--onlyvisible", "--pid",
+                               str(self.session.app.pid)], check=False).stdout
+        return out.decode().split()
+
+    def session_pids(self) -> set[int]:
+        """The app's children that lead a session on a terminal: its consoles."""
+        app = self.session.app.pid
+        found = set()
+        for task in Path(f"/proc/{app}/task").glob("*"):
+            try:
+                children = (task / "children").read_text().split()
+            except OSError:
+                continue
+            for pid in map(int, children):
+                stat = driver._stat(pid)
+                if stat and int(stat[3]) == pid and int(stat[4]) != 0:  # sid, tty_nr
+                    found.add(pid)
+        return found
+
+    def config(self) -> str:
+        path = self.session.dirs["config"] / "workspace.json"
+        return path.read_text(errors="replace") if path.exists() else ""
+
+    def reading(self) -> dict:
+        """One look at the state, the pointer parked: SPEC-0002 §6.11
+        `crawl_fingerprint` (pane count, session PIDs, the app's window count,
+        each pane's sentinel line, the config hash) plus the I3 and I8
+        readings, the crops taken from one capture of the window."""
+        self.park()
+        frame, width = self.window_frame()
+        pids = self.session_pids()
+        learned = self.learned
+        inspector = "undecidable"
+        if learned.inspector:
+            face = crop(frame, width, self.box(INSPECTOR_TOGGLE))
+            inspector = next((name for name, sig in learned.inspector.items() if face == sig),
+                             "neither")
+        return {"pane_count": len(pids), "session_pids": pids,
+                "windows": self.app_windows(),
+                "sentinel_lines": [crop(frame, width, c.sentinel) if c.sentinel else None
+                                   for c in self.consoles],
+                "config_sha256": hashlib.sha256(self.config().encode()).hexdigest(),
+                "panels": [name for name, (strip, sig) in learned.panels.items()
+                           if crop(frame, width, strip) == sig],
+                "inspector": inspector, "frame": frame, "config": self.config()}
+
+    def state(self) -> dict:
+        """The reading of the state just set up, and whether a console's
+        calibration block shows in it (a console has the keyboard's home)."""
+        reading = self.reading()
+        reading["consoles_shown"] = bool(blocks(reading["frame"], self.geometry[2], BLOCK_RGB))
+        return reading
+
+    @staticmethod
+    def drifted(now: dict, baseline: dict) -> list[str]:
+        """The fingerprint keys that differ; the window list counts by size,
+        the frame not at all (a hover or a sidebar page is no drift)."""
+        keys = ("pane_count", "session_pids", "sentinel_lines", "config_sha256", "panels",
+                "inspector")
+        out = [key for key in keys if now[key] != baseline[key]]
+        if len(now["windows"]) != len(baseline["windows"]):
+            out.append("child_window_count")
+        return out
+
+    def start_expose_probe(self) -> None:
+        """An override-redirect `xmessage` in the probe colour, started and
+        stopped by the driver by its PID, kept unmapped between probes. It has
+        no name and no `_NET_WM_PID`: it is the root's one new 8x8 child."""
+        s = self.session
+        colour = "#%02x%02x%02x" % PROBE_RGB
+
+        def children() -> dict[str, str]:
+            out = s._x(["xwininfo", "-root", "-children"]).stdout.decode(errors="replace")
+            return {line.split()[0]: line for line in out.splitlines()
+                    if line.strip().startswith("0x")}
+        before = children()
+        s.processes.start(["xmessage", "-geometry", "8x8+0+0", "-bg", colour, "-fg", colour,
+                           "-xrm", "*overrideRedirect: True", "-xrm", f"*background: {colour}",
+                           " "], s.env, s.dirs["logs"] / "expose.log")
+
+        def window():
+            new = [w for w, line in children().items() if w not in before and " 8x8+" in line]
+            return new[0] if len(new) == 1 else None
+        self.expose_window = wait_for(window, what="the expose probe window")
+        s.xdotool("windowunmap", "--sync", self.expose_window, settle=0)
+
+    def hang(self) -> str | None:
+        """I1: None when the app lives and repaints an exposed chrome pixel
+        within 2 s; undecided (counted) when the probe window did not cover it."""
+        s = self.session
+        if s.app.poll() is not None or not Path(f"/proc/{s.app.pid}").exists():
+            return f"the app exited ({s.app.returncode})"
+        pixel = (EXPOSE_AT[0] + 2, EXPOSE_AT[1] + 2, 1, 1)
+        s.xdotool("windowmove", self.expose_window, *self.root(*EXPOSE_AT), settle=0)
+        s.xdotool("windowmap", "--sync", self.expose_window, settle=0.02)
+        covered = self.capture(pixel)
+        s.xdotool("windowunmap", "--sync", self.expose_window, settle=0)
+        if covered != bytes(PROBE_RGB):
+            self.undecided["I1"] += 1
+            return None
+        try:
+            wait_for(lambda: self.capture(pixel) != bytes(PROBE_RGB), timeout=EXPOSE_LIMIT,
+                     interval=0.05, what="the exposed pixel to repaint")
+        except driver.Timeout:
+            return "the exposed chrome pixel was not repainted within 2 s"
+        return None
+
+    def logs(self) -> list[bytes]:
+        return [c.log.read_bytes() if c.log.exists() else b"" for c in self.consoles]
+
+    # -- one click
+
+    def press(self, click: Click, frame: bytes) -> None:
+        """The click itself; an L click is split into hover, press and
+        release, with a frame of the region under the pointer after the
+        hover and after the press (inventory §8.2 (c))."""
+        s = self.session
+        x, y = self.root(click.x, click.y)
+        if click.button != "L":
+            s.xdotool("mousemove", x, y, "click", *BUTTONS[click.button], settle=SETTLE)
+            return
+        half = HOVER_BOX // 2
+        width = self.geometry[2]
+        box = (min(max(0, click.x - half), width - HOVER_BOX),
+               min(max(0, click.y - half), self.geometry[3] - HOVER_BOX), HOVER_BOX, HOVER_BOX)
+        s.xdotool("mousemove", x, y, settle=0.08)
+        hovered = self.capture(box)
+        s.xdotool("mousedown", "1", settle=0.05)
+        pressed = self.capture(box)
+        s.xdotool("mouseup", "1", settle=SETTLE)
+        if hovered != crop(frame, width, box):
+            self.hover.append((click.x, click.y))
+        elif pressed != hovered:
+            self.press_only.append((click.x, click.y))
+
+    def one_click(self, variant: Variant, click: Click, state: dict) -> dict:
+        """Click, probe, two Escapes, probe; returns the reading after the
+        Escapes. `state` is the reading of the state set up; `self.rest` the
+        reading before its own steps (the same where it has none), which is
+        what the Escapes may legitimately return to."""
+        s, rest = self.session, self.rest
+        self.clicks += 1
+        destructive = variant.card and self.inside_card(click)
+        if click.kind == "planted":
+            # The plant: a card opened and its Escapes skipped (the gate of increment 37).
+            s.key("ctrl+shift+w")
+            time.sleep(0.6)
+        else:
+            self.press(click, state["frame"])
+        # After the click: I1, I3, I8, I6 (sessions, config), I7.
+        self.check("I1", click, self.hang())
+        if s.app.poll() is not None:
+            return {**state, "session_pids": set(), "windows": []}
+        now = self.reading()
+        self.check("I3", click, f"{len(now['panels'])} panels open: {now['panels']}"
+                   if len(now["panels"]) > 1 else None)
+        # The toggle's face is the reading; a scrim over it (the card's) reads
+        # "neither", and the state's own reading falls back to the rest's.
+        decided = ("now", "toggled")
+        was = next((b["inspector"] for b in (state, rest) if b["inspector"] in decided), None)
+        if self.inspector_control(click, state) or not self.learned.inspector:
+            pass
+        elif was is None or now["inspector"] not in decided:
+            self.undecided["I8"] += 1
+        else:
+            self.check("I8", click, None if now["inspector"] == was else
+                       f"the inspector changed from {was} to {now['inspector']}")
+        lost = []
+        if now["session_pids"] != state["session_pids"]:
+            lost.append(f"session PIDs {sorted(state['session_pids'])} -> "
+                        f"{sorted(now['session_pids'])}")
+        if now["config_sha256"] != state["config_sha256"]:
+            lost.append("workspace.json changed at " + ", ".join(
+                config_diff(state["config"], now["config"])))
+        if destructive and lost:
+            self.note(click, "destructive target (inside the card): " + "; ".join(lost))
+            lost = []
+        surface = (len(now["windows"]) > len(state["windows"])
+                   or [p for p in now["panels"] if p not in state["panels"]])
+        if surface:
+            before = self.logs()
+            s.type("k")
+            time.sleep(0.25)
+            reached = [c.pid for c, b, a in zip(self.consoles, before, self.logs()) if a != b]
+            self.check("I7", click, f"a key typed on the open surface reached console(s) {reached}"
+                       if reached else None)
+        if click.kind != "planted":     # the plant skips its Escapes
+            s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
+        # After the Escapes: I4, I5, I6 (sentinel lines), I2.
+        after = self.reading()
+        self.check("I4", click, None if len(after["windows"]) <= len(rest["windows"]) else
+                   f"{len(after['windows'])} app windows after the Escapes; the state has "
+                   f"{len(rest['windows'])} without its own surface")
+        ended = []
+        if after["session_pids"] < now["session_pids"]:
+            ended.append(f"the Escapes ended sessions "
+                         f"{sorted(now['session_pids'] - after['session_pids'])}")
+        if s.window not in after["windows"]:
+            ended.append("the main window is gone")
+        self.check("I5", click, "; ".join(ended) or None)
+        # The sentinel lines are read with every surface closed and lost only
+        # when they match neither baseline with the same inspector state (the
+        # panes reflow with it, and with the sidebar or a minimize).
+        same = [b["sentinel_lines"] for b in (state, rest) if b["inspector"] == after["inspector"]]
+        if not same:
+            self.undecided["I6"] += 1
+        elif after["sentinel_lines"] not in same and not destructive:
+            lost.append("a pane's sentinel line changed")
+        self.check("I6", click, "; ".join(lost) or None)
+        if click.kind != "planted" and click.index % SENTINEL_EVERY == 0 and not destructive:
+            if state["consoles_shown"]:
+                self.check("I2", click, self.sentinel_key())
+            else:
+                # The keyboard's home is a card's button, where a typed key
+                # shows nowhere: the proxy cannot tell it from no widget.
+                self.undecided["I2"] += 1
+        return after
+
+    def inspector_control(self, click: Click, state: dict) -> bool:
+        """A click I8 does not judge: a printed reference (it opens the
+        inspector by design), the inspector's toggle, or, with the inspector
+        open, anything in its column. Without the dumper's rectangles the
+        column is the bound, so I8 in G21 covers only clicks outside it."""
+        x, y, w, h = self.box(INSPECTOR_TOGGLE)
+        on_toggle = x <= click.x < x + w and y <= click.y < y + h
+        x, y, w, h = self.box(INSPECTOR_COLUMN)
+        in_column = state["inspector"] == "toggled" and x <= click.x < x + w and y <= click.y < y + h
+        return click.kind == "token" or self.on_token(click) or on_toggle or in_column
+
+    def on_token(self, click: Click) -> bool:
+        """A grid click on a printed reference token's cells."""
+        return any(x <= click.x < x + w and y <= click.y < y + h
+                   for x, y, w, h in self.learned.token_boxes)
+
+    def sentinel_key(self) -> str | None:
+        """I2 proxy: a typed `z` lands in exactly one place, a probe log or a
+        repainted window region; a field that took it gets a BackSpace."""
+        before_logs = self.logs()
+        before, width = self.window_frame()
+        self.session.type("z")
+        time.sleep(0.3)
+        after, _ = self.window_frame()
+        consoles = sum(1 for b, a in zip(before_logs, self.logs()) if a != b)
+        field = changed_box(before, after, width)
+        if field is not None:
+            self.session.key("BackSpace")
+        places = consoles + (1 if field else 0)
+        if places == 1:
+            return None
+        if places == 0:
+            return "a typed sentinel landed nowhere: the keyboard is on no widget"
+        return (f"a typed sentinel landed in {places} places "
+                f"({consoles} console(s), window region {field})")
+
+    def inside_card(self, click: Click) -> bool:
+        s = self.session
+        ox, oy, _, _ = self.geometry
+        for window in self.app_windows():
+            if window == s.window:
+                continue
+            v = dict(line.split("=", 1) for line in
+                     s.xdotool("getwindowgeometry", "--shell", window, settle=0).split())
+            x, y = int(v["X"]) - ox, int(v["Y"]) - oy
+            if x <= click.x < x + int(v["WIDTH"]) and y <= click.y < y + int(v["HEIGHT"]):
+                return True
+        return False
+
+    # -- results
+
+    def check(self, invariant: str, click: Click, violation: str | None) -> None:
+        self.checks[invariant] += 1
+        if violation is None:
+            return
+        finding = {"invariant": invariant, "click": click.label(), "detail": violation,
+                   "state": self.shard, "consoles": [c.pid for c in self.consoles]}
+        if self.shots < MAX_SHOTS:
+            self.shots += 1
+            path = self.out / f"{len(self.findings) + 1:04d}-{invariant}-{click.index}.png"
+            try:
+                self.session.screenshot(path)
+                finding["screenshot"] = str(path)
+            except (subprocess.SubprocessError, OSError) as failed:
+                finding["screenshot"] = f"failed: {failed}"
+        else:
+            finding["screenshot"] = f"not taken: the run's {MAX_SHOTS} screenshots are used"
+        self.findings.append(finding)
+
+    def note(self, click: Click, text: str) -> None:
+        self.findings.append({"invariant": "expected", "click": click.label(), "detail": text,
+                              "state": self.shard})
+
+    def reset(self, variant: Variant) -> None:
+        """Drift: stop the app and its consoles by their recorded PIDs, put
+        the config dir saved before setup back, start the app, set up again."""
+        s = self.session
+        self.resets += 1
+        began = time.monotonic()
+        shells = [(pid, driver.start_time(pid)) for pid in self.session_pids()]
+        record = next((r for r in s.processes.children if r[0] is s.app), None)
+        if record is not None:
+            driver._terminate([(record[0].pid, record[1])], record[0].poll)
+        driver._terminate([(pid, t) for pid, t in shells if t], lambda: None)
+        config = s.dirs["config"]
+        shutil.rmtree(config)
+        shutil.copytree(self.saved, config)
+        config.chmod(0o700)
+        for log in s.home.glob("crawl-*.log"):
+            log.unlink()
+        s._start_app()
+        self.set_up(variant, None)
+        self.setup_seconds += time.monotonic() - began
+
+    def report(self) -> dict:
+        violations = {name: 0 for name in self.INVARIANTS}
+        for f in self.findings:
+            if f["invariant"] in violations:
+                violations[f["invariant"]] += 1
+        planted = None
+        if self.request["plant"] == "stray-window":
+            planted = any(f["invariant"] == "I4" and " planted " in f["click"] for f in self.findings)
+        complete = self.stopped_by is None and not self.errors
+        return {
+            "shard": self.shard, "variants": [v.name for v in self.variants],
+            "size": self.request["size"], "part": "%d/%d" % tuple(self.request["part"]),
+            "seed": self.request["seed"], "binary": self.request["binary"],
+            "clicks": self.clicks, "planned": self.planned, "complete": complete,
+            "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
+            "seconds": round(time.monotonic() - self.started, 1),
+            "setup_seconds": round(self.setup_seconds, 1),
+            "checks": self.checks, "violations": violations, "undecided": self.undecided,
+            "findings": self.findings, "drifts": self.drifts, "hover_points": self.hover,
+            "press_only_points": self.press_only,
+            "learned": getattr(self, "learned", Learned()).notes,
+            "planted_stray_window_reported_by_I4": planted,
+            "absent": [
+                "(a) tree walk: needs the geometry dumper (increment 38, PROPOSED, owner-gated)",
+                "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
+                "destructive targets masked by window, not by the confirm buttons' rectangles",
+                "cursor-shape hover changes and slow tooltips: not observable by pixels",
+            ],
+            "errors": self.errors,
+        }
+
+
+def write_report(out: Path, report: dict) -> None:
+    (out / "report.json").write_text(json.dumps(report, indent=2, default=list) + "\n")
+    lines = [f"crawl {report['shard']} ({', '.join(report['variants'])}) size {report['size']} "
+             f"part {report['part']} seed {report['seed']}",
+             f"binary {report['binary']}",
+             f"clicks {report['clicks']} of {report['planned']} planned; "
+             f"{'complete' if report['complete'] else 'INCOMPLETE: ' + str(report['stopped_by'] or report['errors'])}; "
+             f"{report['resets']} drift resets, {report['reentries']} state re-entries; "
+             f"{report['seconds']} s, of which setup and "
+             f"resets {report['setup_seconds']} s",
+             "invariant  checked  violated  undecided"]
+    for name in Crawl.INVARIANTS:
+        lines.append(f"{name:9}  {report['checks'][name]:7}  {report['violations'][name]:8}  "
+                     f"{report['undecided'][name]:9}")
+    if report["planted_stray_window_reported_by_I4"] is not None:
+        lines.append(f"planted stray window reported by I4: {report['planted_stray_window_reported_by_I4']}")
+    lines.append(f"hover-reactive points {len(report['hover_points'])}; "
+                 f"press-only points {len(report['press_only_points'])}")
+    for note in report["learned"]:
+        lines.append(f"setup: {note}")
+    for f in report["findings"]:
+        lines.append(f"{f['invariant']}: {f['click']}: {f['detail']}"
+                     + (f" [{f['screenshot']}]" if f.get("screenshot") else ""))
+    for item in report["absent"]:
+        lines.append(f"absent: {item}")
+    (out / "report.txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+# ---------------------------------------------------------------- scenario
+
+class CrawlCase(unittest.TestCase):
+    """One crawl request, run as a scenario of the driver. It fails on any
+    invariant violation, on a budget cut (an incomplete shard is not a pass),
+    and, for the planted run, unless I4 reported the planted stray window."""
+
+    request: dict = {}
+    longMessage = False
+
+    def test_crawl(self):
+        out = RUNS / self.request["run"]
+        crawl = Crawl(self.request, out)
+        try:
+            report = crawl.run()
+        except Exception as failed:
+            crawl.errors.append(f"{type(failed).__name__}: {failed}")
+            report = crawl.report()
+            write_report(out, report)
+            raise
+        write_report(out, report)
+        if self.request["plant"] == "stray-window":
+            self.assertTrue(report["planted_stray_window_reported_by_I4"],
+                            "the planted stray window was not reported by I4")
+            return
+        problems = []
+        if sum(report["violations"].values()):
+            problems.append(f"invariant violations {report['violations']}")
+        if not report["complete"]:
+            problems.append(f"the shard is incomplete: {report['stopped_by']}")
+        self.assertEqual(problems, [], f"see {out / 'report.txt'}")
+
+
+def __getattr__(name: str):
+    """`crawl.run_<id>`: the scenario the command line wrote a request for."""
+    if name.startswith("run_"):
+        request = json.loads((RUNS / name[4:] / "request.json").read_text())
+        return type(name, (CrawlCase,), {"request": request})
+    raise AttributeError(name)
+
+
+# ------------------------------------------------------------ command line
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="crawl.py", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--shard", required=True, choices=sorted(SHARDS))
+    parser.add_argument("--size", default="1440x900", choices=sorted(SIZES))
+    parser.add_argument("--part", default="1/1")
+    parser.add_argument("--max-clicks", type=int, default=5000)
+    parser.add_argument("--max-seconds", type=int, default=3600)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--plant", choices=("stray-window",), default=None)
+    parser.add_argument("--tree-walk", action="store_true")
+    args = parser.parse_args(argv)
+    driver.refuse_desktop(os.environ)
+    if args.tree_walk:
+        print("crawl: the tree walk (inventory §8.2 (a)) needs the geometry dumper of "
+              "increment 38, which is proposed and waits on the owner; nothing was run",
+              file=sys.stderr)
+        return 2
+    part, _, parts = args.part.partition("/")
+    if not (part.isdigit() and parts.isdigit() and 1 <= int(part) <= int(parts)):
+        parser.error("--part takes K/N with 1 <= K <= N")
+    if not os.path.isabs(args.binary):
+        parser.error("--binary takes an absolute path")
+    seed = args.seed if args.seed is not None else secrets.randbelow(2 ** 31)
+    run = (f"{args.shard}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_"
+           f"{secrets.token_hex(2)}")
+    out = RUNS / run
+    out.mkdir(parents=True, mode=0o700)
+    request = {"run": run, "shard": args.shard, "size": args.size,
+               "part": [int(part), int(parts)], "max_clicks": args.max_clicks,
+               "max_seconds": args.max_seconds, "seed": seed, "plant": args.plant,
+               "binary": args.binary}
+    (out / "request.json").write_text(json.dumps(request, indent=2) + "\n")
+    print(f"crawl: run {run}, seed {seed}, output {out}", file=sys.stderr)
+    child = subprocess.Popen([str(SCRIPT), args.binary, f"crawl.run_{run}"])
+
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+    try:
+        return child.wait(timeout=args.max_seconds + SETUP_MARGIN)
+    except subprocess.TimeoutExpired:
+        print(f"crawl: the run outlived {args.max_seconds + SETUP_MARGIN} s; stopping the "
+              f"driver script by its PID {child.pid}", file=sys.stderr)
+        child.send_signal(signal.SIGTERM)
+        try:
+            child.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        return 124
+    except KeyboardInterrupt:
+        # The script's trap turns its SIGTERM into the driver's teardown.
+        child.send_signal(signal.SIGTERM)
+        child.wait()
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
