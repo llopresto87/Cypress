@@ -146,15 +146,19 @@ class KeyboardHandBack(unittest.TestCase):
     longMessage = False     # a frame is megabytes: a failure prints its message only
 
     def test_closing_arrange_returns_the_keyboard(self):
+        # Two consoles: Arrange opens only over more than one shown console, and
+        # with one the Escape would go to the shell. The project console is the
+        # left one.
         with Session(projects=("orchard-demo",)) as session:
             console = project_console(session)
+            session.open_console()
             for page in ("main page", "Search project"):
                 if page == "Search project":
                     session.key("ctrl+shift+k")
                     time.sleep(0.5)
                 for close in ("Escape", "Done arranging"):
                     with self.subTest(page=page, close=close):
-                        session.click(*ONE)
+                        session.click(*LEFT)
                         session.key("ctrl+shift+F6")
                         time.sleep(0.4)
                         if close == "Escape":
@@ -620,8 +624,8 @@ class EmptyWorkspace(unittest.TestCase):
                     time.sleep(0.6)
                     if name == "a window resize":
                         session.xdotool("windowsize", session.window, 1438, 873, settle=0.6)
-                    if name == "the sidebar's own button":
-                        session.key("ctrl+shift+F9")
+                    if name in ("Ctrl+Shift+F9", "the sidebar's own button"):
+                        session.key("ctrl+shift+F9")      # the sidebar back, as `shown` was read
                     _, columns = typed(session, {"Ctrl+Shift+F9": "ERF", "the sidebar's own button": "ERS",
                                                  "a window resize": "ERW"}[name])
                     self.assertEqual(columns, shown, f"the card's first button did not restore every console ({columns} columns, not {shown})")
