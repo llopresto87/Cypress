@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from driver import Session, wait_for
-from test_keyboard import reaches, settled
+from test_keyboard import away_and_back, reaches, settled
 
 ONE = (860, 400)                    # the single console's grid
 PANE_MENU = (1278, 90)              # the single console's header "..." button
@@ -119,6 +119,33 @@ class ConsoleControls(unittest.TestCase):
             self.assertEqual(history(session), settled(session, GRID),
                              "Shift+Page Up still scrolls into the saved history")
             self.assertEqual(settled(session, GRID), screen, "Clear changed the screen")
+
+    def test_inline_confirmation_keeps_the_keyboard_across_a_window_deactivation(self):
+        # INLINE_QUESTION_KEEPS_THE_KEYBOARD_ACROSS_A_WINDOW_DEACTIVATION, Stop and
+        # Clear: the question up with the keyboard on Keep over a probe, another
+        # window takes the focus and the app's window is activated again, then
+        # Enter: Keep runs (the strip goes, the program runs on) and the probe
+        # receives no byte.
+        with Session() as session:
+            console = session.open_console()
+            log = session.start_probe("held")
+            for control in ("Stop", "Clear"):
+                with self.subTest(control=control):
+                    session.click(*ONE)
+                    time.sleep(0.3)
+                    quiet = settled(session, STRIP)
+                    choose(session, control, "Ctrl+Shift+M")
+                    self.assertNotEqual(settled(session, STRIP), quiet,
+                                        f"{control} showed no confirmation")
+                    before = log.read_bytes()
+                    away_and_back(session)
+                    session.key("Return")
+                    time.sleep(0.5)
+                    received = log.read_bytes()[len(before):]
+                    self.assertEqual(received, b"", f"Enter after the window came back reached the "
+                                                    f"program ({received!r})")
+                    self.assertTrue(alive(console), "the program was stopped")
+                    self.assertEqual(settled(session, STRIP), quiet, "Enter on Keep left the confirmation up")
 
 
 if __name__ == "__main__":

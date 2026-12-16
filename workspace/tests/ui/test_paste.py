@@ -14,7 +14,7 @@ import time
 import unittest
 
 from driver import Session, wait_for
-from test_keyboard import LEFT, ONE, RIGHT, menu_item, own_selection, settled
+from test_keyboard import LEFT, ONE, RIGHT, away_and_back, menu_item, own_selection, settled
 
 SLOT = (0, 844, 700, 26)            # the foot row's left half: the question's text, the status otherwise
 CANCEL = (-181, -17)                # the question's first button (from the right and bottom edges)
@@ -206,6 +206,27 @@ class Paste(unittest.TestCase):
                 self.assertEqual(settled(session, SLOT), quiet, "the question outlived its pane's program")
                 self.assertEqual(other.read_bytes(), b"")
                 self.assertEqual((session.marker("W1"), session.marker("W2")), (None, None))
+
+    def test_paste_question_keeps_the_keyboard_across_a_window_deactivation(self):
+        # INLINE_QUESTION_KEEPS_THE_KEYBOARD_ACROSS_A_WINDOW_DEACTIVATION, the
+        # paste question: asked over a probe with the keyboard on Cancel, another
+        # window takes the focus and the app's window is activated again, then
+        # Enter: the paste is cancelled (the question goes) and the probe
+        # receives no byte, neither the text nor the Enter.
+        with Session() as session:
+            session.open_console()
+            log = session.start_probe("held")
+            own_selection(session, TEXT)
+            quiet = settled(session, SLOT)
+            session.key("shift+Insert")
+            time.sleep(0.5)
+            self.asks(session, quiet, "Shift+Insert")
+            away_and_back(session)
+            self.asks(session, quiet, "the question, after the window came back,")
+            session.key("Return")                   # on Cancel
+            time.sleep(0.8)
+            self.assertEqual(log.read_bytes(), b"", "Enter after the window came back reached the program")
+            self.assertEqual(settled(session, SLOT), quiet, "Enter on Cancel left the question up")
 
     def test_enter_works_after_cancel_or_withdrawal(self):
         # CANCEL_OR_WITHDRAWAL_NEVER_BLOCKS_ENTER: the probe in ordinary mode

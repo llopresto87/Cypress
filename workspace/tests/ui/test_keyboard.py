@@ -40,6 +40,7 @@ SOURCE_TAB = (1125, 372)
 SIDEBAR_TOGGLE = (253, 85)               # the sidebar's own collapse button
 SIDEBAR_OVERVIEW = (82, 238)             # the sidebar's first destination
 SIDEBAR_SPECIFICATIONS = (96, 324)
+FILTER_BY_PATH = (99, 239)               # a drill page's filter field, Specifications
 CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button
 RESTORE_ALL = (697, 468)                 # the empty-workspace card's first button, minimized form
 # Regions (x, y, width, height).
@@ -828,18 +829,32 @@ class EmptyWorkspace(unittest.TestCase):
                                  f"{name} then Space did not reach {button} ({acted} acted)")
 
     def test_empty_workspace_shows_no_foreign_document(self):
+        # EMPTY_WORKSPACE_SHOWS_NO_FOREIGN_DOCUMENT (R43.2). The reference is
+        # the start: a workspace with no console that never had a document,
+        # its right bar opened, so it draws the design leaf's empty-workspace
+        # hint (Part 3) as the new workspace must. That hint is told from the
+        # one a selected console keeps ("Click a SPEC or ADR reference ...") by
+        # the inspector of the project console before its document opens. The
+        # foreign-document half passes on 4c3c092; the hint half is red until
+        # increment 68.
         with Session(projects=("orchard-demo",)) as session:
-            project_console(session)
             session.click(*RIGHT_BAR)
             time.sleep(0.4)
             never = settled(session, INSPECTOR)
+            project_console(session)
+            console_hint = settled(session, INSPECTOR)
             session.click(*LEFT_BESIDE_INSPECTOR)
             open_reference(session, (338, 128))
-            self.assertNotEqual(settled(session, INSPECTOR), never, "no document opened")
+            self.assertNotEqual(settled(session, INSPECTOR), console_hint, "no document opened")
             session.click(*NEW_WORKSPACE)
             time.sleep(0.6)
-            self.assertEqual(settled(session, INSPECTOR), never,
-                             "the new workspace shows another workspace's document")
+            with self.subTest(half="no foreign document"):
+                self.assertEqual(settled(session, INSPECTOR), never,
+                                 "the new workspace shows another workspace's document")
+            with self.subTest(half="the empty-workspace hint"):
+                self.assertNotEqual(never, console_hint,
+                                    "a workspace with no console shows the console's hint, "
+                                    "not the design leaf's empty-workspace hint")
 
     def test_empty_workspace_inspector_controls_open_and_close_it(self):
         with Session(projects=("orchard-demo",)) as session:
@@ -863,9 +878,13 @@ class EmptyWorkspace(unittest.TestCase):
                              "the inspector's own collapse control did not close it")
 
     def test_an_empty_workspace_shows_the_no_console_card_and_hands_back_the_carried_page(self):
-        # EMPTY_WORKSPACE_SIDEBAR_SHOWS_THE_NO_CONSOLE_CARD (red today, UIB-S29)
-        # and CARRIED_PROJECT_RETURNS_UNCHANGED_AFTER_AN_EMPTY_WORKSPACE (its
-        # return passes today: a guard for increment 43).
+        # EMPTY_WORKSPACE_SIDEBAR_SHOWS_THE_NO_CONSOLE_CARD and
+        # CARRIED_PROJECT_RETURNS_UNCHANGED_AFTER_AN_EMPTY_WORKSPACE. The
+        # reference is the start, before any project context. For the way
+        # "every console minimized" the status bar shows the minimized
+        # console's dock chip, which the design leaf requires (Part 3), so its
+        # status-bar reference is a plain terminal minimized at start, still
+        # with no project, then restored and closed (R43.1).
         ways = ("+", "a chip", "a chord", "closing the last console of a second workspace",
                 "every console minimized")
         for index, way in enumerate(ways):
@@ -873,6 +892,19 @@ class EmptyWorkspace(unittest.TestCase):
             with self.subTest(way=way, selection=selection), \
                     Session(projects=("orchard-demo",)) as session:
                 no_context = (settled(session, SIDEBAR), settled(session, STATUS_PROJECT))
+                if way == "every console minimized":
+                    session.open_console()
+                    session.key("ctrl+shift+d")
+                    time.sleep(0.5)
+                    no_context = (no_context[0], settled(session, STATUS_PROJECT))
+                    session.click(*RESTORE_ALL)
+                    time.sleep(0.4)
+                    session.click(*ONE)
+                    session.key("ctrl+shift+w")
+                    time.sleep(0.4)
+                    session.key("Tab")
+                    session.key("Return")
+                    time.sleep(0.6)
                 project_console(session)
                 session.open_console()                      # plain, carrying the project
                 session.click(*SIDEBAR_SPECIFICATIONS)      # a drill page
@@ -923,6 +955,54 @@ class EmptyWorkspace(unittest.TestCase):
                     self.assertEqual((settled(session, SIDEBAR), settled(session, STATUS_PROJECT),
                                       settled(session, INSPECTOR)), carried,
                                      "the carried page did not come back unchanged")
+
+    def test_an_empty_workspace_hands_back_the_carried_query_as_left(self):
+        # CARRIED_PROJECT_QUERY_RETURNS_AS_LEFT_AFTER_AN_EMPTY_WORKSPACE (red on
+        # 4c3c092: `Inspector::set_context` empties the query on the change to
+        # the empty workspace's context). Workspace A shows orchard-demo beside
+        # its console in one session and beside a plain terminal in the other.
+        # Each text is set with the project console selected (the plain
+        # terminal's carried page is inert, Q11) and read back before the
+        # switch; then the case's pane is selected and the sidebar captured.
+        # "valve" matches no path, so a lost filter lists SPEC-0001 again.
+        for selection, pane in (("the project's console", LEFT), ("plain terminal", RIGHT)):
+            with Session(projects=("orchard-demo",)) as session:
+                project_console(session)
+                session.open_console()
+                cases = (
+                    ("a drill page's filter", FILTER_BY_PATH, "valve",
+                     lambda: session.click(*SIDEBAR_SPECIFICATIONS), (), "+"),
+                    ("a submitted Search project query", QUERY, "orchard",
+                     lambda: session.key("ctrl+shift+k"), ("Return",), "a chord"),
+                )
+                for case, field, query, page, submit, way in cases:
+                    with self.subTest(selection=selection, case=case):
+                        session.click(*LEFT)
+                        page()
+                        time.sleep(0.5)
+                        session.click(*field)
+                        session.key("ctrl+a")
+                        session.key("BackSpace")
+                        session.type(query)
+                        for key in submit:
+                            session.key(key)
+                        time.sleep(0.8)
+                        self.assertEqual(field_text(session), query, "the field did not take the text")
+                        session.click(*pane)
+                        time.sleep(0.4)
+                        left = settled(session, SIDEBAR)
+                        if way == "+":
+                            session.click(*NEW_WORKSPACE)
+                        else:
+                            session.key("ctrl+shift+2")
+                        time.sleep(0.6)
+                        session.key("ctrl+shift+1")
+                        time.sleep(0.6)
+                        self.assertEqual(settled(session, SIDEBAR), left,
+                                         f"{case} did not come back as left")
+                        session.click(*field)
+                        got = field_text(session)
+                        self.assertEqual(got, query, f"the field holds {got!r}, not {query!r}")
 
     def test_plain_terminal_inspector_document_controls_act(self):
         # PLAIN_TERMINAL_INSPECTOR_DOCUMENT_CONTROLS_ACT: Source and then x,
