@@ -7288,7 +7288,13 @@ pub(crate) fn run(
                             power_saving_forced,
                         };
                         let switcher = top_bar.switcher.borrow().clone();
-                        if let Some(choice) = top_bar::choose_more(availability, &switcher, x, y) {
+                        // The menu's focus hand-off settles before the choice
+                        // runs: read later, it would end a name editor Rename
+                        // workspace has just opened.
+                        let chosen = focus.with_popup_menu(|| {
+                            top_bar::choose_more(availability, &switcher, x, y)
+                        });
+                        if let Some(choice) = chosen {
                             top_bar::apply_more(choice, &focus, send);
                         }
                     }
