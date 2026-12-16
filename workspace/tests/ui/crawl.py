@@ -230,7 +230,12 @@ def changed_box(a: bytes, b: bytes, width: int) -> tuple[int, int, int, int] | N
 
 
 def config_diff(old: str, new: str, depth: int = 3) -> list[str]:
-    """Dotted paths (to `depth`) at which two `workspace.json` texts differ."""
+    """Where two `workspace.json` texts differ, to `depth`: each dotted path
+    with its old and new value, shortened."""
+    def short(value) -> str:
+        text = json.dumps(value)
+        return text if len(text) <= 60 else text[:57] + "..."
+
     def walk(a, b, path: str, level: int) -> list[str]:
         if a == b:
             return []
@@ -240,7 +245,7 @@ def config_diff(old: str, new: str, depth: int = 3) -> list[str]:
         if level < depth and isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
             return [p for i, (x, y) in enumerate(zip(a, b))
                     for p in walk(x, y, f"{path}[{i}]", level + 1)]
-        return [path or "(document)"]
+        return [f"{path or '(document)'} {short(a)} -> {short(b)}"]
     try:
         return walk(json.loads(old or "null"), json.loads(new or "null"), "", 0)
     except ValueError:
