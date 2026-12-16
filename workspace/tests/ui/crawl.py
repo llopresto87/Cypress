@@ -975,6 +975,9 @@ class CrawlCase(unittest.TestCase):
     longMessage = False
 
     def test_crawl(self):
+        if not self.request:    # loaded as `crawl` itself, not as `crawl.run_<id>`
+            self.fail("start the crawl with crawl.py --binary ... --shard ...; it writes the "
+                      "request this scenario runs")
         out = RUNS / self.request["run"]
         crawl = Crawl(self.request, out)
         try:
