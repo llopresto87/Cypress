@@ -43,6 +43,7 @@ SIDEBAR_SPECIFICATIONS = (96, 324)
 FILTER_BY_PATH = (99, 239)               # a drill page's filter field, Specifications
 CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button
 RESTORE_ALL = (697, 468)                 # the empty-workspace card's first button, minimized form
+RESTORE_ALL_BESIDE_INSPECTOR = (473, 468)  # the same button, the inspector open
 # Regions (x, y, width, height).
 SIDEBAR = (0, 63, 280, 775)
 STATUS_PROJECT = (0, 841, 280, 30)       # the status bar's project name, left of the dock
@@ -829,14 +830,17 @@ class EmptyWorkspace(unittest.TestCase):
                                  f"{name} then Space did not reach {button} ({acted} acted)")
 
     def test_empty_workspace_shows_no_foreign_document(self):
-        # EMPTY_WORKSPACE_SHOWS_NO_FOREIGN_DOCUMENT (R43.2). The reference is
-        # the start: a workspace with no console that never had a document,
-        # its right bar opened, so it draws the design leaf's empty-workspace
-        # hint (Part 3) as the new workspace must. That hint is told from the
-        # one a selected console keeps ("Click a SPEC or ADR reference ...") by
-        # the inspector of the project console before its document opens. The
-        # foreign-document half passes on 4c3c092; the hint half is red until
-        # increment 68.
+        # EMPTY_WORKSPACE_SHOWS_NO_FOREIGN_DOCUMENT (R43.2, R43.5). The
+        # reference is the start: a workspace with no console that never had a
+        # document, its right bar opened, so it draws the design leaf's
+        # empty-workspace hint (Part 3) as an empty workspace must. That hint is
+        # told from the one a selected console keeps ("Click a SPEC or ADR
+        # reference ...") by the inspector of the project console before its
+        # document opens. Two ways reach no console shown: every console of
+        # workspace 1 minimized, where the document is left and comes back
+        # when its console is restored and selected (red until increment 68:
+        # the document stays), and a new workspace (passes on 4c3c092). The
+        # hint half is red until increment 68.
         with Session(projects=("orchard-demo",)) as session:
             session.click(*RIGHT_BAR)
             time.sleep(0.4)
@@ -845,10 +849,24 @@ class EmptyWorkspace(unittest.TestCase):
             console_hint = settled(session, INSPECTOR)
             session.click(*LEFT_BESIDE_INSPECTOR)
             open_reference(session, (338, 128))
-            self.assertNotEqual(settled(session, INSPECTOR), console_hint, "no document opened")
+            document = settled(session, INSPECTOR)
+            self.assertNotEqual(document, console_hint, "no document opened")
+            session.click(*LEFT_BESIDE_INSPECTOR)
+            session.key("ctrl+shift+d")
+            time.sleep(0.5)
+            with self.subTest(half="no foreign document", way="every console minimized"):
+                self.assertEqual(settled(session, INSPECTOR), never,
+                                 "workspace 1 with every console minimized shows the document")
+            session.click(*RESTORE_ALL_BESIDE_INSPECTOR)
+            time.sleep(0.6)
+            session.click(*LEFT_BESIDE_INSPECTOR)
+            time.sleep(0.4)
+            with self.subTest(half="the document comes back", way="every console minimized"):
+                self.assertEqual(settled(session, INSPECTOR), document,
+                                 "the document did not come back with its restored console")
             session.click(*NEW_WORKSPACE)
             time.sleep(0.6)
-            with self.subTest(half="no foreign document"):
+            with self.subTest(half="no foreign document", way="a new workspace"):
                 self.assertEqual(settled(session, INSPECTOR), never,
                                  "the new workspace shows another workspace's document")
             with self.subTest(half="the empty-workspace hint"):
