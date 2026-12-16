@@ -590,6 +590,9 @@ struct Focus {
     launch: Cell<Option<LaunchTarget>>,
     paste: ClipboardPaste<ConsoleId>,
     selection_epoch: Cell<u64>,
+    /// The ownership epoch the current selection began at (`select`,
+    /// `clear_selection`): a later move is window activity alone.
+    selected_at: Cell<u64>,
     /// A click landed in a terminal pane since the loop last looked. It only
     /// carries that fact: noting it never moves selection, ownership or a launch.
     terminal_clicked: Cell<bool>,
@@ -779,6 +782,19 @@ impl Focus {
         )
     }
 
+    /// Ask an in-app confirmation card (`confirm::ask`). The card holds the
+    /// keyboard while it is up (`confirming_dialog`), and its nested event loop
+    /// runs as a modal dialog: the card taking the system's keyboard focus is
+    /// not the window going inactive, and no turn inside it judges a keyboard
+    /// claim (SPEC-0002 §6.1 `judged`), so the surface that asked keeps the
+    /// keyboard once it is answered.
+    fn confirm(&self, question: &str, keep: &str, act: &str) -> bool {
+        self.confirming_dialog.set(true);
+        let confirmed = self.with_modal_dialog(|| confirm::ask(question, keep, act), || {});
+        self.confirming_dialog.set(false);
+        confirmed
+    }
+
     /// The toolkit's current answer to "does the window have keyboard focus",
     /// or `None` before a window is attached.
     fn window_focused_now(&self) -> Option<bool> {
@@ -895,6 +911,7 @@ impl Focus {
                 .set(self.selection_epoch.get().wrapping_add(1));
         }
         self.advance_owner();
+        self.selected_at.set(self.ownership.epoch());
     }
 
     fn clear_selection(&self) {
@@ -903,6 +920,7 @@ impl Focus {
                 .set(self.selection_epoch.get().wrapping_add(1));
         }
         self.advance_owner();
+        self.selected_at.set(self.ownership.epoch());
     }
 
     fn launch_focus_is_current(&self, owner_epoch: u64, form_owns_widget: bool) -> bool {
@@ -944,15 +962,22 @@ impl Focus {
         self.claim.borrow_mut().take();
     }
 
-    /// Whether the claim still holds: the window is active, the root is shown
-    /// and the keyboard is on it or inside it. One that does not hold is
-    /// dropped, so a later fallback onto the same widget never revives it.
+    /// Whether the claim still holds: the root is shown and the keyboard is on
+    /// it or inside it. It is judged only on a turn whose window is active with
+    /// no modal dialog running (SPEC-0002 §6.1 `judged`): on any other turn it
+    /// is kept as it is and reads false, because FLTK refocuses the field on
+    /// return with no key that could record a new claim. On a judged turn, one
+    /// that does not hold is dropped, so a later fallback onto the same widget
+    /// never revives it.
     fn claim_holds(&self) -> bool {
+        if self.modal_dialog.get() || !self.observe_window() {
+            return false;
+        }
         let holds = self.claim.borrow().as_ref().is_some_and(|root| {
             !root.was_deleted()
                 && root.visible_r()
                 && app::focus().is_some_and(|focused| focused.inside(root))
-        }) && self.observe_window();
+        });
         if !holds {
             self.end_claim();
         }
@@ -989,6 +1014,14 @@ impl Focus {
         if self.reader_blocks_input.get() {
             return KeyboardOwner::Unchanged;
         }
+        // `run()` passes `console_shown` as "the selected console is shown"
+        // (with none selected, "a console is shown"), so the console arm needs
+        // the selected one itself on screen. Consoles shown with none selected
+        // keep the keyboard where it is. The selected console hidden while
+        // another is shown reads as no console: `run()` applies the empty card
+        // only to a card `project` built, which exists with no console shown,
+        // so that case changes nothing either (a provisional reading of
+        // SPEC-0002 §6.1's last rule row, which this signature cannot carry).
         match self.selected.get() {
             Some(id) if console_shown => KeyboardOwner::Console(id),
             _ if !console_shown => KeyboardOwner::EmptyCard,
@@ -1001,6 +1034,16 @@ impl Focus {
             && self.launch.get().is_none()
             && self.selected.get() == Some(stamp.console)
             && self.ownership.epoch() == stamp.ownership_epoch
+    }
+
+    /// Whether a surface opened over `stamp`'s console still belongs to it: no
+    /// selection change and no launch since, whatever the window did. A window
+    /// deactivation moves the epoch `owns` reads, and a surface holding the
+    /// keyboard outlives it (SPEC-0002 WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD).
+    fn keeps_selection(&self, stamp: FocusStamp) -> bool {
+        self.launch.get().is_none()
+            && self.selected.get() == Some(stamp.console)
+            && stamp.ownership_epoch >= self.selected_at.get()
     }
 
     fn resize_input_stamp(&self) -> Option<FocusStamp> {
@@ -3213,12 +3256,49 @@ fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bo
     true
 }
 
-/// The empty-workspace card's first button (Open a project, or Restore all):
-/// the first button `project` placed in the host, which holds no other.
-fn empty_card_start(host: &Group) -> Option<Button> {
+/// The empty-workspace card's buttons in order (Open a project or Restore all,
+/// New terminal, Bookmarks): the buttons `project` placed in the host, which
+/// holds no other, and none while a console is shown.
+fn empty_card_buttons(host: &Group) -> Vec<Button> {
     (0..host.children())
         .filter_map(|index| host.child(index))
-        .find_map(|child| Button::from_dyn_widget(&child))
+        .filter_map(|child| Button::from_dyn_widget(&child))
+        .collect()
+}
+
+/// A key on an empty-workspace card button (design leaf Part 3): Enter
+/// activates it as Space and a click do, Tab and Right move to the next of the
+/// card's buttons, Shift+Tab and Left to the previous, wrapping at both ends.
+/// Keys with Ctrl, Alt or Meta are left to the shortcuts.
+fn empty_card_key(button: &mut Button) -> bool {
+    use fltk::enums::Shortcut;
+    if app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) {
+        return false;
+    }
+    let step = match app::event_key() {
+        Key::Enter | Key::KPEnter => {
+            button.do_callback();
+            return true;
+        }
+        Key::Tab if app::is_event_shift() => -1,
+        Key::Tab | Key::Right => 1,
+        Key::Left => -1,
+        _ => return false,
+    };
+    let Some(host) = button.parent() else {
+        return false;
+    };
+    let buttons = empty_card_buttons(&host);
+    let Some(index) = buttons
+        .iter()
+        .position(|other| other.as_widget_ptr() == button.as_widget_ptr())
+    else {
+        return false;
+    };
+    let count = buttons.len() as i32;
+    let next = (index as i32 + step).rem_euclid(count) as usize;
+    let _ = buttons[next].clone().take_focus();
+    true
 }
 
 fn project(
@@ -3298,7 +3378,7 @@ fn project(
             theme::outlined::style(&mut button, theme::outlined::Face::Label);
             button.handle(|button, event| {
                 theme::outlined::hover(button, event);
-                false
+                event == Event::KeyDown && empty_card_key(button)
             });
             button.set_callback(move |_| actions.send(action.clone()));
             host.add(&button);
@@ -5826,13 +5906,11 @@ pub(crate) fn run(
                         }
                         Event::Shortcut(edit) => {
                             if edit == shortcuts::Edit::ResetAll {
-                                focus.confirming_dialog.set(true);
-                                let confirmed = confirm::ask(
+                                let confirmed = focus.confirm(
                                     "Put every shortcut back to its default? The shortcuts you changed or cleared are forgotten.",
                                     "Keep my shortcuts",
                                     "Reset all shortcuts",
                                 );
-                                focus.confirming_dialog.set(false);
                                 if !confirmed {
                                     panel.shortcuts_changed(None);
                                     continue;
@@ -6513,7 +6591,8 @@ pub(crate) fn run(
                     let Some(find) = active_find.as_mut().filter(|find| {
                         find.stamp == stamp
                             && focus.find_owner.get() == Some(stamp.console)
-                            && focus.owns(stamp)
+                            && focus.observe_window()
+                            && focus.keeps_selection(stamp)
                     }) else {
                         continue;
                     };
@@ -6858,13 +6937,11 @@ pub(crate) fn run(
                                 continue;
                             }
                             if limit.lines() < scrollback_limit.lines() {
-                                focus.confirming_dialog.set(true);
-                                let confirmed = confirm::ask(
+                                let confirmed = focus.confirm(
                                     "Lowering the limit discards older terminal history in this window. Apply the lower limit?",
                                     "Keep current limit",
                                     "Lower limit",
                                 );
-                                focus.confirming_dialog.set(false);
                                 if !confirmed {
                                     continue;
                                 }
@@ -8174,9 +8251,7 @@ pub(crate) fn run(
                     } else {
                         "Remove the selected stopped console?"
                     };
-                    focus.confirming_dialog.set(true);
-                    let confirmed = confirm::ask(question, "Keep console", "Close console");
-                    focus.confirming_dialog.set(false);
+                    let confirmed = focus.confirm(question, "Keep console", "Close console");
                     if confirmed {
                         // A plain terminal's folder, read before its shell goes.
                         if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
@@ -8238,21 +8313,14 @@ pub(crate) fn run(
                     // Its folder now (the shell's own), else where it was started.
                     let folder = read_terminal_folder(pane).or_else(|| pane.start_dir.clone());
                     if running {
-                        focus.confirming_dialog.set(true);
-                        // The dialog takes the system's keyboard focus: held as the
-                        // window staying active, so the new shell gets the keyboard.
-                        let confirmed = focus.with_modal_dialog(
-                            || {
-                                confirm::ask(
-                                    "Restart this terminal? Its shell and anything running in it \
-                                     end. The pane keeps its place and size.",
-                                    "Keep running",
-                                    "Restart terminal",
-                                )
-                            },
-                            || {},
+                        // The card's loop keeps the window active (`Focus::confirm`),
+                        // so the new shell gets the keyboard.
+                        let confirmed = focus.confirm(
+                            "Restart this terminal? Its shell and anything running in it \
+                             end. The pane keeps its place and size.",
+                            "Keep running",
+                            "Restart terminal",
                         );
-                        focus.confirming_dialog.set(false);
                         if !confirmed {
                             continue;
                         }
@@ -8786,9 +8854,7 @@ pub(crate) fn run(
                             "Close workspace \u{201c}{name}\u{201d}? Its {count} consoles close and their terminal sessions end."
                         ),
                     };
-                    focus.confirming_dialog.set(true);
-                    let confirmed = confirm::ask(&question, "Keep workspace", "Close workspace");
-                    focus.confirming_dialog.set(false);
+                    let confirmed = focus.confirm(&question, "Keep workspace", "Close workspace");
                     if !confirmed {
                         restore_console_focus = selected.and_then(|id| focus.gate_reader(id));
                         continue;
@@ -9185,7 +9251,7 @@ pub(crate) fn run(
                 || reviewing
                 || focus.confirming_dialog.get()
                 || focus.find_owner.get() != Some(find.stamp.console)
-                || !focus.owns(find.stamp)
+                || !focus.keeps_selection(find.stamp)
         }) {
             focus.find_hit.set(None);
             if let Some(id) = active_find.as_ref().map(|find| find.stamp.console) {
@@ -9963,7 +10029,12 @@ pub(crate) fn run(
                 None => focus.claim(&field),
             }
         }
-        let console_shown = layout.visible().root().is_some();
+        // The selected console itself placed by `project`, or with none
+        // selected any console shown (see `Focus::end_turn`).
+        let console_shown = match focus.selected.get() {
+            Some(id) => panes.get(&id).is_some_and(|pane| pane.frame.visible()),
+            None => layout.visible().root().is_some(),
+        };
         match focus.end_turn(focus.claim_holds(), console_shown) {
             KeyboardOwner::Console(id) => {
                 let retake = reprojected_input.filter(|stamp| {
@@ -9990,10 +10061,15 @@ pub(crate) fn run(
                 }
             }
             KeyboardOwner::EmptyCard => {
-                // Taken on the card's current button every turn, so a rebuild
-                // of the card (a sidebar toggle, a resize) keeps the keyboard.
-                if let Some(mut start) = empty_card_start(&host).filter(|start| !start.has_focus()) {
-                    let _ = start.take_focus();
+                // The card's current first button takes it on every turn the
+                // keyboard is on none of the card's buttons, so a rebuild of the
+                // card (a sidebar toggle, a resize) keeps it, and a button Tab
+                // or an arrow moved it to keeps it.
+                let mut buttons = empty_card_buttons(&host);
+                if !buttons.iter().any(|button| button.has_focus()) {
+                    if let Some(start) = buttons.first_mut() {
+                        let _ = start.take_focus();
+                    }
                 }
             }
             KeyboardOwner::Surface | KeyboardOwner::Unchanged => {}
