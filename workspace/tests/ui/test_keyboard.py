@@ -137,7 +137,10 @@ def menu_item(session: Session, pressed: tuple[int, int], row: int) -> None:
 
 
 def field_text(session: Session) -> str:
-    """The text of the field holding the keyboard: Ctrl+A, Ctrl+C, `xsel -b`."""
+    """The text of the field holding the keyboard: Ctrl+A, Ctrl+C, `xsel -b`.
+    CLIPBOARD is first replaced by a sentinel, because Ctrl+C in an empty
+    field copies nothing and would leave an earlier read standing."""
+    own_selection(session, "FIELD-NOT-COPIED")
     session.key("ctrl+a")
     session.key("ctrl+c")
     time.sleep(0.3)
@@ -194,6 +197,29 @@ def open_reference(session: Session, at: tuple[int, int]) -> None:
     time.sleep(0.4)
     session.click(*at)
     time.sleep(0.8)
+
+
+def document_opened(test: unittest.TestCase, session: Session) -> None:
+    """With the inspector open on the console's hint, SPEC-0001 printed in the
+    project console beside it and clicked: the inspector shows a document."""
+    hint = settled(session, INSPECTOR)
+    session.click(*LEFT_BESIDE_INSPECTOR)
+    open_reference(session, (338, 128))
+    test.assertNotEqual(settled(session, INSPECTOR), hint, "no document opened")
+
+
+def filtered(test: unittest.TestCase, session: Session, text: str, console) -> bytes:
+    """On the Specifications drill page, its filter set to `text` and read
+    back, then the console at `console` selected: the sidebar, settled."""
+    session.click(*FILTER_BY_PATH)
+    session.key("ctrl+a")
+    session.key("BackSpace")
+    session.type(text)
+    time.sleep(0.8)
+    test.assertEqual(field_text(session), text, "the field did not take the text")
+    session.click(*console)
+    time.sleep(0.4)
+    return settled(session, SIDEBAR)
 
 
 class KeyboardHandBack(unittest.TestCase):
@@ -686,22 +712,33 @@ class ExitedConsoleCopy(unittest.TestCase):
             self.assertEqual(session.selection(), "EXITWORD")
 
     def test_exited_console_copy_chord_works_after_the_menu(self):
-        with Session() as session:
-            self.exited_with_selection(session)
-            session.click(*ONE, button=3)
-            session.key("Escape")
-            time.sleep(0.3)
-            own_selection(session, "REPLACED")
-            session.key("ctrl+shift+c")
-            time.sleep(0.3)
-            self.assertEqual(session.selection(), "EXITWORD")
+        # The menu closes by a choice or by Escape (R45.1). The register's
+        # measured form (UIB-014) is Copy chosen, then the chord; CLIPBOARD is
+        # replaced between the two, so only the chord can put the word back.
+        closings = {
+            "Copy chosen": lambda session: menu_item(session, ONE, 0),
+            "Escape": lambda session: session.key("Escape"),
+        }
+        for closing, close in closings.items():
+            with self.subTest(menu_closed_by=closing), Session() as session:
+                self.exited_with_selection(session)
+                session.click(*ONE, button=3)
+                close(session)
+                time.sleep(0.3)
+                own_selection(session, "REPLACED")
+                session.key("ctrl+shift+c")
+                time.sleep(0.3)
+                self.assertEqual(session.selection(), "EXITWORD",
+                                 f"Ctrl+Shift+C after the menu closed by {closing} did not copy the selection")
 
 
 class EmptyWorkspace(unittest.TestCase):
     """EMPTY_WORKSPACE_HANDS_THE_KEYBOARD_TO_ITS_CARD, the card's own keys
     (EMPTY_CARD_ENTER_ACTIVATES_THE_FOCUSED_BUTTON,
-    EMPTY_CARD_KEYS_MOVE_ACROSS_ITS_BUTTONS) and §4.6's empty workspace and
-    plain-terminal inspector contracts."""
+    EMPTY_CARD_KEYS_MOVE_ACROSS_ITS_BUTTONS), §4.6's empty workspace and
+    plain-terminal inspector contracts, and the drill filter a document open
+    keeps (OPENING_A_DOCUMENT_KEEPS_THE_DRILL_FILTER), the same watch as the
+    carried query's."""
 
     longMessage = False
 
@@ -1063,6 +1100,59 @@ class EmptyWorkspace(unittest.TestCase):
                         session.click(*field)
                         got = field_text(session)
                         self.assertEqual(got, query, f"the field holds {got!r}, not {query!r}")
+        # With a document open (R68.1 extended): a SPEC reference printed in
+        # P's console opened, then the filter set; both ways into an empty
+        # workspace and back (red on 37f1a3c: the watch key holds the document,
+        # so the return re-arms the watch and the catalog refresh drops the
+        # filter). The return waits 1.5 s, past the watch's first poll.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            document_opened(self, session)
+            session.click(*SIDEBAR_SPECIFICATIONS)
+            time.sleep(0.5)
+            ways = {
+                "+, then Ctrl+Shift+1": (lambda: session.click(*NEW_WORKSPACE),
+                                         lambda: session.key("ctrl+shift+1")),
+                "every console minimized, then Restore all and a console click": (
+                    lambda: session.key("ctrl+shift+d"),
+                    lambda: (session.click(*RESTORE_ALL_BESIDE_INSPECTOR), time.sleep(0.6),
+                             session.click(*LEFT_BESIDE_INSPECTOR))),
+            }
+            for way, (away, back) in ways.items():
+                with self.subTest(selection="the project's console", case="a drill page's filter",
+                                  document="open", way=way):
+                    left = filtered(self, session, "valve", LEFT_BESIDE_INSPECTOR)
+                    away()
+                    time.sleep(0.6)
+                    back()
+                    time.sleep(1.5)
+                    self.assertEqual(settled(session, SIDEBAR), left,
+                                     "the drill page's filter did not come back as left with a document open")
+                    session.click(*FILTER_BY_PATH)
+                    got = field_text(session)
+                    self.assertEqual(got, "valve", f"the field holds {got!r}, not 'valve'")
+
+    def test_opening_a_document_keeps_the_drill_filter(self):
+        # OPENING_A_DOCUMENT_KEEPS_THE_DRILL_FILTER (UIB-039, red on ee9fe38
+        # and 37f1a3c: the document is part of the watch key, the re-armed
+        # watch reports the catalog attached and the refresh resets the
+        # filter). No workspace change. "valve" matches no path, so opening
+        # SPEC-0001 moves no row highlight, and a lost filter lists it again.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            session.click(*SIDEBAR_SPECIFICATIONS)
+            time.sleep(0.5)
+            left = filtered(self, session, "valve", LEFT_BESIDE_INSPECTOR)
+            document_opened(self, session)
+            self.assertEqual(settled(session, SIDEBAR), left,
+                             "opening a document changed the filtered drill page")
+            session.click(*FILTER_BY_PATH)
+            got = field_text(session)
+            self.assertEqual(got, "valve", f"the field holds {got!r}, not 'valve'")
 
     def test_plain_terminal_inspector_document_controls_act(self):
         # PLAIN_TERMINAL_INSPECTOR_DOCUMENT_CONTROLS_ACT: Source and then x,
