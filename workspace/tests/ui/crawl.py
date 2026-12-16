@@ -39,10 +39,19 @@ What one shard does (inventory §8.2, bounded):
   probe log). Then two Escapes, and I4 (the app's visible window count is no
   more than the state's without its own surface), I5 (the Escapes ended no
   session and kept the window), I6's sentinel lines (read with every surface
-  closed, so a panel over a pane is no loss) and `workspace.json` (after the
-  click or the Escapes, since the app saves after the event; reported with the
-  changed keys) and, every tenth click, I2 (a one-character sentinel lands in
-  exactly one place: a probe log or a repainted field).
+  closed, so a panel over a pane is no loss, and found above their calibration
+  block wherever a reflow moved it) and `workspace.json` (after the click or
+  the Escapes, since the app saves after the event) and, every tenth click, I2
+  (a one-character sentinel lands in exactly one place: a probe log or a
+  repainted field).
+- I6's loss (R37.1) is an ended session or a sentinel line gone from a pane
+  that still shows. A session the click adds, ending none, is counted per
+  click as informational, never a violation and never a pass. A changed
+  `workspace.json` key is undecided with its key path and old and new value,
+  since without the dumper the crawl cannot tell the keys the clicked control
+  saves; so is a sentinel line hidden with its pane while every session runs
+  (no more lines missing than panes whose calibration block shows nowhere: a
+  minimize, a new empty workspace).
 - states and drift: each state is its consoles at rest (`rest`) plus its own
   steps (`state`). After the Escapes a reading equal to `state` goes on; one
   equal to `rest` (the Escapes closed the state's panel or card) re-enters the
@@ -52,8 +61,9 @@ What one shard does (inventory §8.2, bounded):
 - every check a reading cannot decide is counted as undecided per invariant,
   never as a pass: I8 under the card's scrim, I8 for clicks on the inspector's
   own toggle, in its open column or on a printed reference (an inspector
-  control by design; without the dumper the column is the bound), I6's
-  sentinel lines when the inspector state matches neither baseline, I2 while
+  control by design; without the dumper the column is the bound), I6 for a
+  changed config key, a hidden sentinel line or an inspector state matching
+  neither baseline (listed per click with the detail), I2 while
   no console shows (the keyboard's home is then a card button, where a typed
   key shows nowhere).
 - cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
@@ -302,7 +312,9 @@ class Crawl:
         self.rng = random.Random(request["seed"])
         self.checks = {name: 0 for name in self.INVARIANTS}
         self.undecided = {name: 0 for name in self.INVARIANTS}
+        self.informational = {name: 0 for name in self.INVARIANTS}
         self.findings: list[dict] = []
+        self.reported: list[dict] = []          # undecided and informational clicks, with detail
         self.hover: list[tuple[int, int]] = []
         self.press_only: list[tuple[int, int]] = []
         self.clicks = 0
@@ -753,10 +765,6 @@ class Crawl:
         else:
             self.check("I8", click, None if now["inspector"] == was else
                        f"the inspector changed from {was} to {now['inspector']}")
-        lost = []
-        if now["session_pids"] != state["session_pids"]:
-            lost.append(f"session PIDs {sorted(state['session_pids'])} -> "
-                        f"{sorted(now['session_pids'])}")
         surface = (len(now["windows"]) > len(state["windows"])
                    or [p for p in now["panels"] if p not in state["panels"]])
         if surface:
@@ -780,25 +788,7 @@ class Crawl:
         if s.window not in after["windows"]:
             ended.append("the main window is gone")
         self.check("I5", click, "; ".join(ended) or None)
-        # The sentinel lines are read with every surface closed and lost only
-        # when they match neither baseline with the same inspector state (the
-        # panes reflow with it, and with the sidebar or a minimize).
-        same = [b["sentinel_lines"] for b in (state, rest) if b["inspector"] == after["inspector"]]
-        if not same:
-            self.undecided["I6"] += 1
-        elif after["sentinel_lines"] not in same:
-            lost.append("a pane's sentinel line changed")
-        # The app saves workspace.json after the event that changed it, so a
-        # click's write may land only after the Escapes.
-        for reading in (after, now):
-            if reading["config_sha256"] != state["config_sha256"]:
-                lost.append("workspace.json changed at " + ", ".join(
-                    config_diff(state["config"], reading["config"])))
-                break
-        if destructive and lost:
-            self.note(click, "destructive target (inside the card): " + "; ".join(lost))
-            lost = []
-        self.check("I6", click, "; ".join(lost) or None)
+        self.data_check(click, state, now, after, destructive)
         if click.kind != "planted" and click.index % SENTINEL_EVERY == 0 and not destructive:
             if blocks(after["frame"], self.geometry[2], BLOCK_RGB):
                 self.check("I2", click, self.sentinel_key())
@@ -808,6 +798,72 @@ class Crawl:
                 # nowhere, and the proxy cannot tell it from no widget.
                 self.undecided["I2"] += 1
         return after
+
+    def data_check(self, click: Click, state: dict, now: dict, after: dict,
+                   destructive: bool) -> None:
+        """I6 (R37.1): a loss is a session of the state that ended or a
+        sentinel line lost. A session the click adds is reported per click as
+        informational; a changed `workspace.json` key, a sentinel line hidden
+        with its pane and a reading the inspector state leaves unjudged are
+        reported as undecided, since without the dumper the clicked control,
+        and so the keys it saves, is unknown. Session PIDs are read right after
+        the click, the sentinel lines after the Escapes, and the config at
+        either (the app saves after the event, so a click's write may land
+        only after the Escapes)."""
+        rest = self.rest
+        ended = state["session_pids"] - now["session_pids"]
+        added = now["session_pids"] - state["session_pids"]
+        same = [b["sentinel_lines"] for b in (state, rest) if b["inspector"] == after["inspector"]]
+        sentinel = self.sentinel_verdict(after, same) if same else "unjudged"
+        keys = next((config_diff(state["config"], r["config"]) for r in (after, now)
+                     if r["config_sha256"] != state["config_sha256"]), [])
+        details = []
+        if ended or added:
+            details.append(f"session PIDs {sorted(state['session_pids'])} -> "
+                           f"{sorted(now['session_pids'])}")
+        details += {"lost": ["a pane's sentinel line changed"],
+                    "hidden": ["sentinel hidden by the clicked control (minimize/new workspace): "
+                               "its calibration block shows nowhere and every session runs"],
+                    "unjudged": ["the inspector state matches neither baseline: the sentinel "
+                                 "lines are not judged"]}.get(sentinel, [])
+        if keys:
+            details.append("workspace.json changed at " + ", ".join(keys))
+        detail = "; ".join(details)
+        if destructive and detail:
+            self.note(click, "destructive target (inside the card): " + detail)
+            self.check("I6", click, None)
+        elif ended or (sentinel == "lost" and not added):
+            self.check("I6", click, detail)
+        elif added:
+            self.unjudged("I6", "informational", click,
+                          "the click added a session and ended none: " + detail)
+        elif detail:
+            self.unjudged("I6", "undecided", click, detail)
+        else:
+            self.check("I6", click, None)
+
+    def sentinel_verdict(self, after: dict, baselines: list[list]) -> str | None:
+        """The sentinel lines after the Escapes against the baselines with the
+        same inspector state: None when every line shows, at its place or
+        above its calibration block wherever a reflow moved it (the sidebar,
+        a split); "hidden" when no more lines are missing than panes whose
+        block shows nowhere (a minimize, a new empty workspace); "lost"
+        otherwise, a line gone from a pane that still shows."""
+        if after["sentinel_lines"] in baselines:
+            return None
+        frame, width = after["frame"], self.geometry[2]
+        wide = [b for b in blocks(frame, width, BLOCK_RGB) if b[2] > b[3]]
+        shown = {crop(frame, width, (x, y - h, int(w / BLOCK_CELLS * 6), h))
+                 for x, y, w, h in wide if y >= h}
+        verdict = "lost"
+        for lines in baselines:
+            expected = [line for line in lines if line is not None]
+            missing = sum(1 for line in expected if line not in shown)
+            if not missing:
+                return None
+            if missing <= len(expected) - len(wide):
+                verdict = "hidden"
+        return verdict
 
     def inspector_control(self, click: Click, state: dict) -> bool:
         """A click I8 does not judge: a printed reference (it opens the
@@ -878,6 +934,14 @@ class Crawl:
             finding["screenshot"] = f"not taken: the run's {MAX_SHOTS} screenshots are used"
         self.findings.append(finding)
 
+    def unjudged(self, invariant: str, verdict: str, click: Click, detail: str) -> None:
+        """A click an invariant reports without judging it: `undecided` (never
+        a pass) or `informational` (an effect the contract does not count as
+        a loss), counted per invariant and listed with its detail."""
+        (self.undecided if verdict == "undecided" else self.informational)[invariant] += 1
+        self.reported.append({"invariant": invariant, "verdict": verdict, "click": click.label(),
+                              "detail": detail, "state": self.shard})
+
     def note(self, click: Click, text: str) -> None:
         self.findings.append({"invariant": "expected", "click": click.label(), "detail": text,
                               "state": self.shard})
@@ -921,7 +985,8 @@ class Crawl:
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
             "checks": self.checks, "violations": violations, "undecided": self.undecided,
-            "findings": self.findings, "drifts": self.drifts, "hover_points": self.hover,
+            "informational": self.informational, "findings": self.findings,
+            "reported": self.reported, "drifts": self.drifts, "hover_points": self.hover,
             "press_only_points": self.press_only,
             "learned": getattr(self, "learned", Learned()).notes,
             "planted_stray_window_reported_by_I4": planted,
@@ -945,10 +1010,10 @@ def write_report(out: Path, report: dict) -> None:
              f"{report['resets']} drift resets, {report['reentries']} state re-entries; "
              f"{report['seconds']} s, of which setup and "
              f"resets {report['setup_seconds']} s",
-             "invariant  checked  violated  undecided"]
+             "invariant  checked  violated  undecided  informational"]
     for name in Crawl.INVARIANTS:
         lines.append(f"{name:9}  {report['checks'][name]:7}  {report['violations'][name]:8}  "
-                     f"{report['undecided'][name]:9}")
+                     f"{report['undecided'][name]:9}  {report['informational'][name]:13}")
     if report["planted_stray_window_reported_by_I4"] is not None:
         lines.append(f"planted stray window reported by I4: {report['planted_stray_window_reported_by_I4']}")
     lines.append(f"hover-reactive points {len(report['hover_points'])}; "
@@ -958,6 +1023,8 @@ def write_report(out: Path, report: dict) -> None:
     for f in report["findings"]:
         lines.append(f"{f['invariant']}: {f['click']}: {f['detail']}"
                      + (f" [{f['screenshot']}]" if f.get("screenshot") else ""))
+    for r in report["reported"]:
+        lines.append(f"{r['invariant']} {r['verdict']}: {r['click']}: {r['detail']}")
     for item in report["absent"]:
         lines.append(f"absent: {item}")
     (out / "report.txt").write_text("\n".join(lines) + "\n")
