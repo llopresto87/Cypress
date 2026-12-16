@@ -19,6 +19,20 @@ pub(super) struct Target {
     pub(super) image: Option<Document>,
 }
 
+/// Whether two watch targets list the same catalog: the same plant root, plant
+/// revision and collection. The selected console, the open document and its
+/// image are not part of it, and `plant_revision` moves on macOS only, so the
+/// root is what tells two projects apart elsewhere (SPEC-0002 §6.9
+/// `project_watch`).
+fn same_catalog(
+    (target, plant): (&Target, &Plant),
+    (other, other_plant): (&Target, &Plant),
+) -> bool {
+    target.plant_revision == other.plant_revision
+        && target.collection == other.collection
+        && plant.root_path() == other_plant.root_path()
+}
+
 #[derive(Default, Debug)]
 pub(super) struct Changes {
     pub(super) metadata: bool,
@@ -34,10 +48,24 @@ pub(super) struct Changes {
 
 impl Changes {
     pub(super) fn refreshes_catalog(&self, collection: Option<Collection>) -> bool {
-        // The document cursor checks its ancestry on the next scan step.
         // Reinstalling a subscription on Reader or Inspector navigation is
-        // not evidence that the underlying directory changed.
+        // not evidence that the underlying directory changed: a retarget that
+        // keeps the catalog (`same_catalog`) reports no `catalog_attached`.
+        // The document cursor checks its ancestry on the next scan step, so
+        // Documents is not refreshed by any attach.
         self.catalog || (self.catalog_attached && collection != Some(Collection::Documents))
+    }
+
+    /// What a retarget to the same catalog delivers under the new target: the
+    /// plant's own changes. Document, image and health belong to the old
+    /// subscription; the new one reports its own.
+    fn carried(self) -> Self {
+        Self {
+            metadata: self.metadata,
+            catalog: self.catalog,
+            catalog_attached: self.catalog_attached,
+            ..Self::default()
+        }
     }
 }
 
@@ -77,6 +105,28 @@ impl Outcomes {
         wake
     }
 
+    /// Hand an unpolled outcome of the watch being replaced (`from`) to its
+    /// successor (`to`) when the retarget keeps the catalog, or drop it.
+    fn retarget(&mut self, from: u64, to: u64, carry: bool) {
+        if self.pending.as_ref().is_some_and(|(id, _)| *id == from) {
+            self.pending = self
+                .pending
+                .take()
+                .filter(|_| carry)
+                .map(|(_, changes)| (to, changes.carried()));
+        }
+    }
+
+    /// The outcome of the current generation. An older one stays until the
+    /// worker carries it over or drops it (`retarget`): the UI bumps the
+    /// generation before the worker sees the new target.
+    fn take_current(&mut self, generation: u64) -> Option<Changes> {
+        if self.pending.as_ref()?.0 != generation {
+            return None;
+        }
+        self.take().map(|(_, changes)| changes)
+    }
+
     fn take(&mut self) -> Option<(u64, Changes)> {
         let (generation, changes) = self.pending.take()?;
         if changes.unavailable || changes.git_unavailable {
@@ -86,6 +136,36 @@ impl Outcomes {
         }
         Some((generation, changes))
     }
+}
+
+/// A worker's retarget to `next` as generation `generation`, replacing the
+/// watch `previous` (its generation, target and plant): returns whether it
+/// keeps the catalog (`same_catalog`). Then the old watch's unpolled outcome
+/// and its debounced changes are delivered under the new target, and the new
+/// watch reports no `catalog_attached`; otherwise both are dropped with the
+/// old generation and a new watch reports the catalog attached
+/// (SPEC-0002 §6.9 `project_watch`).
+fn retarget(
+    outcome: &std::sync::Mutex<Outcomes>,
+    previous: Option<(u64, &Target, &Plant)>,
+    next: Option<&(Target, Plant)>,
+    generation: u64,
+    dirty: &mut Changes,
+) -> bool {
+    let carry = previous
+        .zip(next)
+        .is_some_and(|((_, old, old_plant), (target, plant))| {
+            same_catalog((old, old_plant), (target, plant))
+        });
+    if let Some((from, _, _)) = previous {
+        outcome.lock().unwrap().retarget(from, generation, carry);
+    }
+    *dirty = if carry {
+        std::mem::take(dirty).carried()
+    } else {
+        Changes::default()
+    };
+    carry
 }
 
 #[cfg(test)]
@@ -215,8 +295,12 @@ mod macos {
         }
 
         pub(in crate::dynamic_panes) fn poll(&self) -> Option<Changes> {
-            let (generation, changes) = self.shared.outcome.lock().unwrap().take()?;
-            (self.key.is_some() && self.generation == generation).then_some(changes)
+            self.key.as_ref()?;
+            self.shared
+                .outcome
+                .lock()
+                .unwrap()
+                .take_current(self.generation)
         }
     }
 
@@ -479,12 +563,24 @@ mod macos {
             match command {
                 Some(Command::Stop) => return,
                 Some(Command::Set(generation, next)) => {
-                    installed = None;
-                    dirty = Changes::default();
-                    debounce = None;
+                    let previous = installed.take();
+                    let carry = retarget(
+                        &shared.outcome,
+                        previous
+                            .as_ref()
+                            .map(|old| (old.generation, &old.target, &old.plant)),
+                        next.as_ref(),
+                        generation,
+                        &mut dirty,
+                    );
+                    debounce = debounce.filter(|_| dirty.catalog || dirty.metadata);
+                    // The old watch is closed before the new one subscribes; a HEAD
+                    // it saw move but had not compared yet is compared here.
+                    let git_head_version = previous.and_then(|old| old.git_head_version);
                     if let Some((target, plant)) = next {
-                        let (watch, changes) =
-                            Installed::new(&shared.queue, generation, target, plant, true);
+                        let (watch, mut changes) =
+                            Installed::new(&shared.queue, generation, target, plant, !carry);
+                        changes.catalog |= carry && git_head_version != watch.git_head_version;
                         publish(shared, generation, changes);
                         installed = Some(watch);
                     }

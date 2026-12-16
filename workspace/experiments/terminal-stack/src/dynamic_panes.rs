@@ -9642,11 +9642,12 @@ pub(crate) fn run(
         if registered_mode {
             let inspector_visible =
                 !choosing && inspector_placement != inspector::Placement::Hidden;
-            if !workspace_shows_console {
-                // With no console shown the watch is left as it is and its
-                // changes wait for the return: re-arming it would refresh the
-                // catalog and drop the carried query's filter (SPEC-0002 §6.9
-                // carried_context.query).
+            if context.is_none() {
+                // With no context (no console shown, or none with a project)
+                // the watch is left as it is and its changes wait for the
+                // return, as the inspector keeps the query: re-arming it would
+                // refresh the catalog and drop the carried query's filter
+                // (SPEC-0002 §6.9 carried_context.query).
             } else if let Some(watch) = &mut project_watch {
                 let desired = context
                     .zip(
@@ -9658,7 +9659,9 @@ pub(crate) fn run(
                         (
                             // Keyed by the selected console, not by its
                             // selection epoch: selecting the same console again
-                            // keeps the watch and the catalog it refreshes.
+                            // keeps the watch. Any retarget that keeps the plant
+                            // and collection leaves the catalog as it is
+                            // (project_sync, SPEC-0002 §6.9 project_watch).
                             project_sync::Target {
                                 selection: context.console.serial(),
                                 plant_revision,
