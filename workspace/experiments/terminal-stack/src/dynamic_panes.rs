@@ -11016,7 +11016,12 @@ pub(crate) fn run(
                         .map(|pane| pane.session.is_some() || pane.last_cwd.is_some()),
                     workspaces: true,
                 };
-                match pane_menu::choose(&snapshot, request.x, request.y) {
+                // The menu's focus hand-off settles before the choice runs:
+                // read later, it would end the title editor Rename has just
+                // opened (every popup `run()` opens settles this way).
+                let chosen =
+                    focus.with_popup_menu(|| pane_menu::choose(&snapshot, request.x, request.y));
+                match chosen {
                     Some(pane_menu::Choice::MoveToWorkspace) => {
                         pending_workspace_menu =
                             Some(WorkspaceMenu::Move(request.console, request.x, request.y));
@@ -11039,7 +11044,7 @@ pub(crate) fn run(
                 ];
                 let top = dock_menu_top(y, entries.len());
                 let right = app::first_window().map(|window| window.w());
-                match menu_popup::popup(&entries, x, top, 170, right) {
+                match focus.with_popup_menu(|| menu_popup::popup(&entries, x, top, 170, right)) {
                     Some(0) => send.send(Action::Dock(status_bar::DockClick::Restore(id))),
                     Some(1) => {
                         rename_after_restore = Some(id);
@@ -11077,7 +11082,7 @@ pub(crate) fn run(
                 entries.push(menu_popup::Entry::new("Restore all", true));
                 let top = dock_menu_top(y, entries.len());
                 let right = app::first_window().map(|window| window.w());
-                match menu_popup::popup(&entries, x, top, 220, right) {
+                match focus.with_popup_menu(|| menu_popup::popup(&entries, x, top, 220, right)) {
                     Some(index) if index < ids.len() => {
                         send.send(Action::Dock(status_bar::DockClick::Restore(ids[index])));
                     }
