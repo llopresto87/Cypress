@@ -62,15 +62,6 @@ def settled(session: Session, region) -> bytes:
     return last
 
 
-def relaunch(session: Session) -> None:
-    """Close the window by the window manager, which saves the layout, and
-    start the app again on the same display, configuration and fixtures."""
-    if session.app.poll() is None:
-        session.key("alt+F4")
-        wait_for(lambda: session.app.poll() is not None, timeout=10, what="the app to exit")
-    session._start_app()
-
-
 def card(session: Session) -> tuple[int, int]:
     """The root origin of the one confirmation card window now shown."""
     def find():
@@ -147,7 +138,7 @@ class SearchAndSidebars(unittest.TestCase):
         with Session(projects=("orchard-demo",)) as session:
             session.open_project_console()          # A, on its main page
             session.click(*NEW_WORKSPACE)           # an empty workspace, shown
-            relaunch(session)
+            session.relaunch()
             session.click(*SEARCH_BUTTON)           # no project in context
             session.click(*CHIP_1)                  # A is shown
             first = settled(session, SIDEBAR)
@@ -169,7 +160,7 @@ class Window(unittest.TestCase):
             off = []
             for launch in range(1, 6):
                 fixtures.workspace_json(session.dirs["config"], window=SAVED_WINDOW)
-                relaunch(session)
+                session.relaunch()
                 info = session._x(["xwininfo", "-id", session.window]).stdout.decode()
                 top = int(next(line.split(":")[1] for line in info.splitlines()
                                if "Absolute upper-left Y" in line))

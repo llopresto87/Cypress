@@ -14,6 +14,7 @@ beside it. A project console runs the host's login shell, so `project_console`
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 import unittest
 
@@ -24,6 +25,7 @@ from driver import POINTS, REGIONS, Session, wait_for
 OVERFLOW = (1208, 29)            # the "..." overflow button
 RENAME_WORKSPACE = (1193, 279)   # its "Rename workspace" item
 RIGHT_BAR = (1409, 29)           # the Document inspector's top-bar button
+BOOKMARKS = (488, 29)            # the top bar's Bookmarks button
 NEW_WORKSPACE = (675, 29)        # "+" beside a single chip
 # Top bar, two workspaces, the first shown (the search field folds to an icon).
 CHIP_2_FROM_1 = (674, 29)
@@ -45,6 +47,7 @@ SIDEBAR = (0, 63, 280, 775)
 STATUS_PROJECT = (0, 841, 280, 30)       # the status bar's project name, left of the dock
 INSPECTOR = (990, 63, 446, 775)          # the inspector column, when open
 PROJECTS_PANEL = (288, 63, 700, 383)
+BOOKMARKS_PANEL = (420, 190, 698, 235)   # below its find field, above the empty card's buttons
 # Panes: one console fills the work area; two sit side by side; with the
 # inspector open, two sit left of it.
 ONE = (860, 400)
@@ -53,6 +56,17 @@ RIGHT = (1150, 400)
 LEFT_BESIDE_INSPECTOR = (457, 450)
 RIGHT_BESIDE_INSPECTOR = (811, 450)
 FIRST_ROW_OF_ONE = (330, 127)            # the first grid row's first word, one console
+# Fields a click can claim.
+QUERY = (99, 341)                        # the sidebar's Search project query
+OUTLINE_TAB = (1197, 372)                # the reader's tabs, a Markdown document open
+OUTLINE_FILTER = (1365, 414)
+READER_FIND = (1414, 372)                # the reader's find button, Source tab
+READER_FIND_FIELD = (1090, 422)
+GO_TO_BYTE = (1299, 386)                 # Source of a non-Markdown file
+# Settings, Shortcuts page.
+SETTINGS_SHORTCUTS = (1234, 90)
+SETTINGS_BODY = (1100, 600)
+RESET_ALL_SHORTCUTS = (976, 774)         # the page scrolled to its end
 
 
 def project_console(session: Session) -> int:
@@ -114,6 +128,43 @@ def menu_item(session: Session, pressed: tuple[int, int], row: int) -> None:
     """Click row `row` (0-based) of the terminal right-click menu opened at `pressed`."""
     x, y = session.at(*pressed)
     session.xdotool("mousemove", x + 12, y + 11 + 24 * row, "click", "1", settle=0.4)
+
+
+def field_text(session: Session) -> str:
+    """The text of the field holding the keyboard: Ctrl+A, Ctrl+C, `xsel -b`."""
+    session.key("ctrl+a")
+    session.key("ctrl+c")
+    time.sleep(0.3)
+    return session.selection()
+
+
+def typed_into_field(session: Session, log, text: str, settle: float = 0.5) -> tuple[str, bytes]:
+    """Type `text`, after `settle` seconds of the ticking probe's output turns;
+    returns the field's text and what the probe received meanwhile."""
+    time.sleep(settle)
+    before = log.read_bytes()
+    session.type(text)
+    time.sleep(0.5)
+    received = log.read_bytes()[len(before):]
+    return field_text(session), received
+
+
+def away_and_back(session: Session) -> None:
+    """Another X client's window takes the focus (an `xmessage` decoy over
+    the status bar, started and stopped by the driver by its PID), then the
+    app's window is activated again."""
+    title = f"decoy-{time.monotonic_ns()}"
+    session.processes.start(["xmessage", "-geometry", "+1300+862", "-title", title, title],
+                            session.env, session.dirs["logs"] / "xmessage.log")
+
+    def decoy():
+        try:
+            return session.xdotool("search", "--onlyvisible", "--name", title, settle=0).split()
+        except subprocess.CalledProcessError:
+            return None
+    session.xdotool("windowactivate", "--sync", wait_for(decoy, what="the decoy window")[-1],
+                    settle=1.0)
+    session.xdotool("windowactivate", "--sync", session.window, settle=1.0)
 
 
 def settled(session: Session, region) -> bytes:
@@ -310,7 +361,8 @@ class KeyboardHandBack(unittest.TestCase):
 class Surfaces(unittest.TestCase):
     """AN_ACTION_THAT_ASKS_FOR_TYPING_TAKES_THE_KEYBOARD,
     LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE,
-    CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE and
+    CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE,
+    WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD and
     RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP."""
 
     SENTINEL = "zq"
@@ -416,12 +468,15 @@ class Surfaces(unittest.TestCase):
                     time.sleep(0.4)
 
     def test_a_click_into_an_open_field_keeps_the_keyboard_there(self):
-        # Expected to pass today (a click sets no hand-back stamp); it guards
-        # increment 42. A ticking probe beside the field keeps PTY output
-        # turns coming. Fields shown while a console holds the keyboard: the
-        # Search project query, here; the reader's fields are its own
-        # document's (increment 36). A name editor and Settings close when the
-        # console takes the keyboard back, so they are outside the Given.
+        # The fields of the Given that stay shown while a console holds the
+        # keyboard: the Search project query and the reader's outline filter,
+        # find field and Go to byte. A name editor and a Settings field close
+        # when the console is clicked (measured on 3f02e87 and 87cf699: the
+        # pane title editor commits and Settings closes), so they are outside
+        # the Given. A ticking probe selected beside the field keeps PTY output
+        # turns coming. The field subtests pass before increment 42 (a click
+        # sets no hand-back stamp) and guard it; the last inverse subtest is
+        # red until increment 42 (UIB-010's fallback onto the query).
         with Session(projects=("orchard-demo",)) as session:
             project_console(session)
             session.open_console()
@@ -429,8 +484,6 @@ class Surfaces(unittest.TestCase):
             session.click(*LEFT)
             session.click(*POINTS["search"])                # Search project for the project
             time.sleep(0.5)
-            session.click(*RIGHT)
-            query = (99, 341)
             between = {
                 "output only": lambda: None,
                 "a notice strip appears": lambda: session.key("ctrl+shift+F8"),
@@ -440,34 +493,24 @@ class Surfaces(unittest.TestCase):
                 with self.subTest(field="Search project query", between=name):
                     session.click(*RIGHT)
                     time.sleep(8 if name != "output only" else 0)   # no strip already showing
-                    session.click(*query)
+                    session.click(*QUERY)
                     session.key("ctrl+a")
                     session.key("BackSpace")
                     disturb()
-                    time.sleep(0.5)
-                    before = log.read_bytes()
-                    session.type("F1X")
-                    session.key("ctrl+a")
-                    session.key("ctrl+c")
-                    time.sleep(0.3)
-                    self.assertEqual(session.selection(), "F1X")
-                    self.assertNotIn(b"F1X", log.read_bytes()[len(before):].replace(b"\r", b""))
+                    text, received = typed_into_field(session, log, "F1X")
+                    self.assertEqual(text, "F1X")
+                    self.assertNotIn(b"F1X", received.replace(b"\r", b""))
             with self.subTest(field="Search project query", reached="Tab from the field before it"):
-                session.click(*query)
+                session.click(*QUERY)
                 session.key("ctrl+a")
                 session.key("BackSpace")
                 session.key("shift+Tab")
                 session.key("Tab")
-                time.sleep(0.5)
-                before = log.read_bytes()
-                session.type("F2X")
-                session.key("ctrl+a")
-                session.key("ctrl+c")
-                time.sleep(0.3)
-                self.assertEqual(session.selection(), "F2X")
-                self.assertNotIn(b"F2X", log.read_bytes()[len(before):])
+                text, received = typed_into_field(session, log, "F2X")
+                self.assertEqual(text, "F2X")
+                self.assertNotIn(b"F2X", received)
             with self.subTest(inverse="a dropped claim is never revived"):
-                session.click(*query)
+                session.click(*QUERY)
                 session.click(*RIGHT)
                 session.key("ctrl+shift+F6")
                 time.sleep(0.4)
@@ -477,6 +520,92 @@ class Surfaces(unittest.TestCase):
                 session.type("F3X")
                 time.sleep(0.5)
                 self.assertEqual(log.read_bytes()[len(before):], b"F3X")
+
+        # The reader's fields: the project console prints two references and
+        # opens them (its own selection drives the reader's tabs); the ticking
+        # probe beside it is clicked before each field.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.open_console()
+            log = session.start_probe("ticking", "--tick", "0.1")
+            session.click(*LEFT)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.6)
+            session.click(*LEFT_BESIDE_INSPECTOR)
+            session.type_line("clear; printf 'SPEC-0001\\nsrc/irrigation.py\\n'")
+            time.sleep(0.4)
+            fields = (
+                ("outline filter", (338, 128), [OUTLINE_TAB], OUTLINE_FILTER, "F4X"),
+                ("reader find field", (338, 128), [SOURCE_TAB, READER_FIND], READER_FIND_FIELD, "F5X"),
+                ("Go to byte", (338, 145), [], GO_TO_BYTE, "37"),
+            )
+            for name, reference, shows, field, text in fields:
+                with self.subTest(field=name):
+                    session.click(*LEFT_BESIDE_INSPECTOR)
+                    session.click(*reference)
+                    time.sleep(0.8)
+                    for control in shows:
+                        session.click(*control)
+                        time.sleep(0.5)
+                    session.click(*RIGHT_BESIDE_INSPECTOR)  # the probe holds the keyboard
+                    session.click(*field)
+                    session.key("ctrl+a")
+                    session.key("BackSpace")
+                    got, received = typed_into_field(session, log, text)
+                    self.assertEqual(got, text, f"the {name} holds {got!r}, not {text!r}")
+                    self.assertNotIn(text.encode(), received, f"keys typed in the {name} reached the program")
+
+    def test_window_deactivation_keeps_a_claimed_field(self):
+        # WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD. A field claimed by a click
+        # (the Search project query) or by its opener (the terminal find bar),
+        # the ticking probe selected; another X window takes the focus and the
+        # app's window is activated again; the typed text is in the field and
+        # the probe received none of it. Then Settings, its Reset all
+        # shortcuts answered Keep (Escape), whose nested loop is modal: the
+        # typed text reaches no program. Regressions of 87cf699 (3f02e87 passes).
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            session.open_console()
+            log = session.start_probe("ticking", "--tick", "0.1")
+            session.click(*LEFT)
+            session.click(*POINTS["search"])                # Search project for the project
+            time.sleep(0.5)
+            claims = {
+                "Search project query, clicked": lambda: session.click(*QUERY),
+                "terminal find bar, opened": lambda: session.key("ctrl+shift+F11"),
+            }
+            for (name, claim), text in zip(claims.items(), ("A1X", "A2X")):
+                with self.subTest(field=name):
+                    session.click(*RIGHT)
+                    claim()
+                    time.sleep(0.5)
+                    session.key("ctrl+a")
+                    session.key("BackSpace")
+                    away_and_back(session)
+                    got, received = typed_into_field(session, log, text)
+                    self.assertNotIn(text.encode(), received,
+                                     f"keys typed after the window came back reached the program "
+                                     f"({name}: it received {received!r})")
+                    self.assertEqual(got, text, f"the field holds {got!r}, not {text!r} ({name})")
+                    session.key("Escape")
+                    time.sleep(0.4)
+            with self.subTest(surface="Settings", answered="Keep on Reset all shortcuts"):
+                session.click(*RIGHT)
+                session.key("ctrl+shift+s")
+                time.sleep(0.8)
+                session.click(*SETTINGS_SHORTCUTS)
+                time.sleep(0.5)
+                session.xdotool("mousemove", *session.at(*SETTINGS_BODY))
+                session.xdotool("click", "--repeat", "80", "--delay", "10", "5", settle=0.5)
+                session.click(*RESET_ALL_SHORTCUTS)
+                time.sleep(0.8)
+                session.key("Escape")                       # Keep my shortcuts
+                time.sleep(0.6)
+                before = log.read_bytes()
+                session.type("K1X")
+                time.sleep(0.5)
+                self.assertEqual(log.read_bytes()[len(before):], b"",
+                                 "keys typed after Keep on Reset all shortcuts reached the program")
 
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
@@ -525,8 +654,10 @@ class ExitedConsoleCopy(unittest.TestCase):
 
 
 class EmptyWorkspace(unittest.TestCase):
-    """EMPTY_WORKSPACE_HANDS_THE_KEYBOARD_TO_ITS_CARD and §4.6's empty
-    workspace and plain-terminal inspector contracts."""
+    """EMPTY_WORKSPACE_HANDS_THE_KEYBOARD_TO_ITS_CARD, the card's own keys
+    (EMPTY_CARD_ENTER_ACTIVATES_THE_FOCUSED_BUTTON,
+    EMPTY_CARD_KEYS_MOVE_ACROSS_ITS_BUTTONS) and §4.6's empty workspace and
+    plain-terminal inspector contracts."""
 
     longMessage = False
 
@@ -640,6 +771,61 @@ class EmptyWorkspace(unittest.TestCase):
                 time.sleep(0.6)
                 self.assertEqual(projects_by_return(), reference,
                                  "Space did not open Projects: the card's first button lacks the keyboard")
+
+    def card_action(self, keys: list[str], press: str) -> str:
+        """On a fresh start, where the card's first button holds the keyboard,
+        press `keys` a turn apart, then `press`: which of the card's three
+        actions ran, read by its outcome, or "nothing". Projects and Bookmarks
+        are told by their panel region against the one their top-bar button
+        opens (differential), taken after the outcome so the Given is untouched."""
+        with Session() as session:
+            before = session.prompts()
+            for key in keys:
+                session.key(key)
+                time.sleep(0.3)
+            session.key(press)
+            time.sleep(0.8)
+            if session.prompts() - before:
+                return "New terminal"
+            panels = (("Open a project", POINTS["projects"], PROJECTS_PANEL),
+                      ("Bookmarks", BOOKMARKS, BOOKMARKS_PANEL))
+            shown = {name: settled(session, region) for name, _, region in panels}
+            session.key("Escape")
+            time.sleep(0.4)
+            for name, button, region in panels:
+                session.click(*button)
+                time.sleep(0.6)
+                opened = settled(session, region) == shown[name]
+                session.key("Escape")
+                time.sleep(0.4)
+                if opened:
+                    return name
+            return "nothing"
+
+    def test_enter_on_the_empty_card_activates_the_focused_button(self):
+        # EMPTY_CARD_ENTER_ACTIVATES_THE_FOCUSED_BUTTON. The card at start
+        # (emptied form): Enter on its first button opens Projects, and Enter
+        # on New terminal, reached by Tab, opens a console, as clicks would.
+        for button, keys in (("Open a project", []), ("New terminal", ["Tab"])):
+            with self.subTest(button=button):
+                acted = self.card_action(keys, "Return")
+                self.assertEqual(acted, button, f"Enter on {button} did not act ({acted} did)")
+
+    def test_keys_move_across_the_empty_card_buttons(self):
+        # EMPTY_CARD_KEYS_MOVE_ACROSS_ITS_BUTTONS. The card at start, its first
+        # button holding the keyboard; a navigation key, later turns, then
+        # Space: the button the key moved to acts, and the buttons wrap
+        # (design leaf Part 3). One start per case: the keyboard's place after
+        # a panel closes is not this contract's Given.
+        for name, keys, button in (("Tab", ["Tab"], "New terminal"),
+                                   ("Right", ["Right"], "New terminal"),
+                                   ("Shift+Tab", ["shift+Tab"], "Bookmarks"),
+                                   ("Left", ["Left"], "Bookmarks"),
+                                   ("Tab three times", ["Tab", "Tab", "Tab"], "Open a project")):
+            with self.subTest(keys=name):
+                acted = self.card_action(keys, "space")
+                self.assertEqual(acted, button,
+                                 f"{name} then Space did not reach {button} ({acted} acted)")
 
     def test_empty_workspace_shows_no_foreign_document(self):
         with Session(projects=("orchard-demo",)) as session:

@@ -23,21 +23,27 @@ enum Want {
 #[test]
 fn end_turn_gives_the_keyboard_to_the_first_matching_owner() {
     use Want::*;
-    // (case, window inactive, modal dialog, surface claimed, console shown, stale stamp, owner)
+    // (case, window inactive, modal dialog, surface claimed, console shown, stale stamp,
+    //  a console selected, owner)
     let rows = [
-        ("an inactive window keeps its focus", true, false, false, true, false, Unchanged),
-        ("an inactive window outranks a surface claim", true, false, true, true, false, Unchanged),
-        ("a system dialog keeps its focus", false, true, true, true, false, Unchanged),
-        ("a claimed surface keeps the keyboard", false, false, true, true, false, Surface),
-        ("a claimed surface outranks the empty card", false, false, true, false, false, Surface),
-        ("no claim: the selected console takes it", false, false, false, true, false, SelectedConsole),
-        ("a stamp made stale by an epoch move does not matter", false, false, false, true, true, SelectedConsole),
-        ("no console shown: the empty card takes it", false, false, false, false, false, EmptyCard),
-        ("no console shown after an epoch move: the empty card", false, false, false, false, true, EmptyCard),
+        ("an inactive window keeps its focus", true, false, false, true, false, true, Unchanged),
+        ("an inactive window outranks a surface claim", true, false, true, true, false, true, Unchanged),
+        ("a system dialog keeps its focus", false, true, true, true, false, true, Unchanged),
+        ("a claimed surface keeps the keyboard", false, false, true, true, false, true, Surface),
+        ("a claimed surface outranks the empty card", false, false, true, false, false, true, Surface),
+        ("no claim: the selected console takes it", false, false, false, true, false, true, SelectedConsole),
+        ("a stamp made stale by an epoch move does not matter", false, false, false, true, true, true, SelectedConsole),
+        ("no console shown: the empty card takes it", false, false, false, false, false, true, EmptyCard),
+        ("no console shown after an epoch move: the empty card", false, false, false, false, true, true, EmptyCard),
+        ("consoles shown, none selected: the keyboard stays", false, false, false, true, false, false, Unchanged),
     ];
     let mut wrong = Vec::new();
-    for (case, inactive, modal, claimed, shown, stale, want) in rows {
-        let (focus, id) = selected_console();
+    for (case, inactive, modal, claimed, shown, stale, selected, want) in rows {
+        let (focus, id) = if selected {
+            selected_console()
+        } else {
+            (Focus::default(), Layout::default().open_first().expect("a first console"))
+        };
         if stale {
             focus.advance_owner();
         }

@@ -246,6 +246,16 @@ class Session:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    def relaunch(self) -> None:
+        """Close the app by the window manager (Alt+F4, which saves its layout),
+        wait for its recorded PID to exit, and start it again on the same
+        display, HOME, configuration and fixtures. Every process stays on the
+        ledger, so teardown still stops exactly what was started."""
+        if self.app.poll() is None:
+            self.key("alt+F4")
+            wait_for(lambda: self.app.poll() is not None, timeout=10, what="the app to exit")
+        self._start_app()
+
     def close(self) -> None:
         survivors = self.processes.stop_all()
         if survivors:
