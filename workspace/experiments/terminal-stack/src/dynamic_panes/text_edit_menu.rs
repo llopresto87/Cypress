@@ -4,9 +4,8 @@
 //!
 //! Every production single-line input passes through `handle_input`, so it is
 //! also where a field the user chose is noted for the keyboard owner
-//! (SPEC-0002 §6.1 `claim`, pointer and navigation; see `take_noted_field`),
-//! and where a chord is kept from typing a control character into it (see
-//! `types_a_control_character`).
+//! (SPEC-0002 §6.1 `claim`, pointer and navigation; see `take_noted_field`).
+//! Each one's handler chain ends in `refuses_a_control_character`.
 use super::{menu_popup, Focus};
 use fltk::{app, enums::Event, input::Input, prelude::*};
 use std::cell::{Cell, RefCell};
@@ -177,15 +176,20 @@ fn chosen_by_user(event: Event) -> bool {
     }
 }
 
-/// FLTK's `Fl_Input::handle_key` types Ctrl+I, J, L and M, with or without
-/// Shift, into the field as a literal Tab, LF, FF or CR, and no single-line
-/// field holds one (SPEC-0002 §7.3 FIELD_INSERTS_A_CONTROL_CHARACTER). Every
-/// other key event's C0 text is already an editing command or passed on. The
-/// Tab and Enter keys stay FLTK's: navigation, the Enter callback, the parent's
+/// The last say on a key event the field and its owner both declined, before
+/// FLTK's own `Fl_Input::handle_key`, which types Ctrl+I, J, L and M, with or
+/// without Shift, into the field as a literal Tab, LF, FF or CR. No single-line
+/// field holds one (SPEC-0002 §7.3 FIELD_INSERTS_A_CONTROL_CHARACTER), so such
+/// a key is consumed. Coming last, it leaves a chord the owner binds (a panel
+/// chord remapped onto one of these letters) with the owner. Every other key
+/// event's C0 text is already an editing command or passed on, and the Tab and
+/// Enter keys stay FLTK's: navigation, the Enter callback, the parent's
 /// shortcuts.
-fn types_a_control_character() -> bool {
+pub(super) fn refuses_a_control_character(input: &Input, event: Event) -> bool {
     use fltk::enums::Key;
-    ![Key::Tab, Key::Enter, Key::KPEnter].contains(&app::event_key())
+    event == Event::KeyDown
+        && input.has_focus()
+        && ![Key::Tab, Key::Enter, Key::KPEnter].contains(&app::event_key())
         && app::event_text().starts_with(['\t', '\n', '\x0c', '\r'])
 }
 
@@ -197,7 +201,11 @@ pub(super) fn install(
     mut handler: impl FnMut(&mut Input, Event) -> bool + 'static,
 ) {
     input.super_handle_first(false);
-    input.handle(move |input, event| handle_input(input, event, true) || handler(input, event));
+    input.handle(move |input, event| {
+        handle_input(input, event, true)
+            || handler(input, event)
+            || refuses_a_control_character(input, event)
+    });
 }
 
 pub(super) fn handle_input(input: &mut Input, event: Event, allow_paste: bool) -> bool {
@@ -215,9 +223,6 @@ pub(super) fn handle_input(input: &mut Input, event: Event, allow_paste: bool) -
         {
             crate::terminal_paste::prepare_copy();
         }
-    }
-    if event == Event::KeyDown && input.has_focus() && types_a_control_character() {
-        return true;
     }
     if matches!(event, Event::Unfocus | Event::Hide | Event::Deactivate) {
         let owner = input.as_widget_ptr() as usize;

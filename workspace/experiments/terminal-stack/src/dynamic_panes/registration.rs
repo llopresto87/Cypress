@@ -588,6 +588,7 @@ impl Form {
             // Keep the other editing commands, but never request clipboard data.
             super::text_edit_menu::handle_input(input, event, false)
                 || handle_form_event(event, send, &paste_focus)
+                || super::text_edit_menu::refuses_a_control_character(input, event)
         });
         let arguments_generation = generation.clone();
         let edited_paste = rejected_argument_paste.clone();
