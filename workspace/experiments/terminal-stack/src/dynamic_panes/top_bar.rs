@@ -1453,7 +1453,7 @@ pub(super) fn apply_more(choice: MoreChoice, focus: &Rc<Focus>, send: app::Sende
         MoreChoice::TerminalReferences => {
             if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
                 send.send(Action::Reader(
-                    stamp,
+                    Some(stamp),
                     None,
                     None,
                     reader::Event::FindReferences,

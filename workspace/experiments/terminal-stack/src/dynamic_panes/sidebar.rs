@@ -1571,7 +1571,9 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
         (None, false) => {
             draw::set_draw_color(colour(t.border));
             draw::draw_rounded_rect(x, y, card.w, card.h, 6);
-            draw::set_draw_color(colour(t.muted));
+            // Both lines are essential text: `text`, then `muted` (never
+            // `faint`, which is for decoration).
+            draw::set_draw_color(colour(t.text));
             draw::set_font(theme::fonts::chrome_font(), 14);
             draw::draw_text2(
                 "No console selected",
@@ -1582,7 +1584,7 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
                 Align::Left | Align::Inside,
             );
             draw::set_font(theme::fonts::chrome_font(), 12);
-            draw::set_draw_color(colour(t.faint));
+            draw::set_draw_color(colour(t.muted));
             draw::draw_text2(
                 "Open one from Projects",
                 x + 14,

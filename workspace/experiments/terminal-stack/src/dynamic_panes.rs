@@ -374,8 +374,11 @@ enum Action {
     Accessibility(accesskit::ActionRequest, Option<u64>),
     FocusPane(ConsoleId),
     Review(terminal_review::Event),
+    /// A reader request. Its stamp is the selected console's; with none
+    /// selected only the panel's own layout events (expand, collapse) are sent,
+    /// unstamped, as the sidebar's toggle is.
     Reader(
-        FocusStamp,
+        Option<FocusStamp>,
         Option<reader::Ticket>,
         Option<u64>,
         reader::Event,
@@ -671,8 +674,9 @@ struct FocusTarget {
 }
 
 /// The one widget that receives the next typed key once an event-loop turn
-/// ends (SPEC-0002 §6.1): a console, a keyboard surface that claimed it, the
-/// empty-workspace card's first button, or whatever holds it now.
+/// ends (SPEC-0002 §6.1): a console, a keyboard surface that claimed it, a
+/// button of the empty-workspace card (the first, unless the keyboard is
+/// already on one of them), or whatever holds it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyboardOwner {
     Console(ConsoleId),
@@ -948,6 +952,17 @@ impl Focus {
         })
     }
 
+    /// The gate of a side-bar request that also acts with no console selected
+    /// (a toggle, the reader's collapse): the selected console's reader gate,
+    /// or with none selected no stamp, while the window is active and no launch
+    /// runs. The outer `None` refuses the request.
+    fn gate_side_bar(&self) -> Option<Option<FocusStamp>> {
+        match self.selected.get() {
+            Some(id) => self.gate_reader(id).map(Some),
+            None => (self.observe_window() && self.launch.get().is_none()).then_some(None),
+        }
+    }
+
     /// A keyboard surface took the keyboard on purpose (SPEC-0002 §6.1 `claim`):
     /// the opener of a surface, or a press or a navigation key into a
     /// single-line field. A newer claim replaces it. FLTK's fallback focus never
@@ -1008,12 +1023,11 @@ impl Focus {
         {
             return KeyboardOwner::Surface;
         }
-        // A reader gate still set at the end of its turn was never dispatched;
-        // until that is decided (SPEC-0002 §7.1 READER_GATE_NOT_DISPATCHED) it
-        // keeps the keyboard where it is.
-        if self.reader_blocks_input.get() {
-            return KeyboardOwner::Unchanged;
-        }
+        // A gated reader request is dispatched in the turn that gated it, and
+        // dispatching releases the gate, so one still set here was refused or
+        // never sent (a plain terminal, nothing to open): it is cleared and the
+        // keyboard handed back (SPEC-0002 §7.1 READER_GATE_NOT_DISPATCHED).
+        self.reader_blocks_input.set(false);
         // `run()` passes `console_shown` as "the selected console is shown"
         // (with none selected, "a console is shown"), so the console arm needs
         // the selected one itself on screen. Consoles shown with none selected
@@ -2368,7 +2382,7 @@ fn new_pane(
                         focus.paste.cancel_later_terminal_keys(id);
                         let event = project_file_event(&links, &token)
                             .unwrap_or(reader::Event::Open(token));
-                        send.send(Action::Reader(stamp, None, None, event));
+                        send.send(Action::Reader(Some(stamp), None, None, event));
                     }
                 }
             }
@@ -2657,7 +2671,7 @@ fn new_pane(
                     if let Some(send) = reader_actions {
                         if let Some(stamp) = focus.gate_reader(id) {
                             send.send(Action::Reader(
-                                stamp,
+                                Some(stamp),
                                 None,
                                 None,
                                 reader::Event::FindReferences,
@@ -2680,7 +2694,14 @@ fn new_pane(
                 }
                 if search_shortcut(key, state) {
                     if let Some(send) = inspector_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
+                        // A plain terminal with no project carried has nothing
+                        // to search: nothing opens and the keyboard stays here
+                        // (SPEC-0002 §7.8 Q7's working assumption).
+                        let nothing_to_search = focus.is_plain_terminal(id)
+                            && focus.reference_console.get().is_none();
+                        if let Some(stamp) =
+                            (!nothing_to_search).then(|| focus.gate_reader(id)).flatten()
+                        {
                             send.send(Action::Inspector(
                                 Some(stamp),
                                 None,
@@ -3917,7 +3938,7 @@ fn bench_step(
         Step::OpenDocument => {
             if let Some(stamp) = slots.first().and_then(|&id| focus.gate_reader(id)) {
                 send.send(Action::Reader(
-                    stamp,
+                    Some(stamp),
                     None,
                     None,
                     reader::Event::Open("ADR-001".into()),
@@ -4363,8 +4384,9 @@ pub(crate) fn run(
                 // An open document is bound to its own ticket (its source plant
                 // and console), not to the focused console: a focus change
                 // updates the sidebar but must not drop the document's events.
-                // The input gate is still the console that holds the keyboard.
-                if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                // The input gate is still the console that holds the keyboard;
+                // with none selected the panel's collapse still acts.
+                if let Some(stamp) = focus.gate_side_bar() {
                     send.send(Action::Reader(stamp, ticket, None, event));
                 }
             },
@@ -4517,9 +4539,10 @@ pub(crate) fn run(
                 }
                 top_bar::Item::LeftSidebar => chrome::toggle_inspector(&focus, send),
                 top_bar::Item::RightInspector => {
-                    // Collapse or expand the document inspector. The open
-                    // document, if any, stays bound to its source console.
-                    if let Some(stamp) = stamp() {
+                    // Collapse or expand the document inspector, whatever is
+                    // selected. The open document, if any, stays bound to its
+                    // source console.
+                    if let Some(stamp) = focus.gate_side_bar() {
                         let event = if state.borrow().right_open {
                             reader::Event::Collapse
                         } else {
@@ -7058,7 +7081,7 @@ pub(crate) fn run(
                                             .and_then(|id| focus.gate_reader(id))
                                         {
                                             send.send(Action::Reader(
-                                                stamp,
+                                                Some(stamp),
                                                 Some(ticket),
                                                 Some(revision),
                                                 event,
@@ -7535,24 +7558,43 @@ pub(crate) fn run(
                         let inspector_covers_reader = inspector.as_ref().is_some_and(|inspector| {
                             inspector.placement(window.w()) == inspector::Placement::WorkArea
                         });
-                        if focus.owns(stamp)
-                            && panes
-                                .get(&stamp.console)
-                                .and_then(|pane| pane.project)
-                                .is_some_and(|project| reader.supports_project(project))
+                        // The panel's own layout events need no project, and an
+                        // event on the open document is bound by its ticket, so
+                        // both act with a plain terminal selected; the layout
+                        // events alone act with no console selected.
+                        let layout_only = reader::binding::needs_no_document(&event);
+                        let authorized = match stamp {
+                            Some(stamp) => {
+                                focus.owns(stamp)
+                                    && (layout_only
+                                        || ticket.is_some()
+                                        || panes
+                                            .get(&stamp.console)
+                                            .and_then(|pane| pane.project)
+                                            .is_some_and(|project| reader.supports_project(project)))
+                            }
+                            None => {
+                                layout_only
+                                    && focus.selected.get().is_none()
+                                    && focus.observe_window()
+                                    && focus.launch.get().is_none()
+                            }
+                        };
+                        if authorized
                             && ticket.is_none_or(|ticket| reader.presents(ticket))
                             && ax_revision.is_none_or(|revision| reader.ax_revision_is(revision))
                             && (!inspector_covers_reader || intentional_open)
                         {
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
+                            let console = stamp.map(|stamp| stamp.console);
                             if !focus.paste.has_pending()
                                 && matches!(
                                     event,
                                     reader::Event::FindReferences | reader::Event::OpenChoice
                                 )
                             {
-                                if let Some(pane) = panes.get_mut(&stamp.console) {
+                                if let Some(pane) = console.and_then(|id| panes.get_mut(&id)) {
                                     if let Some(session) = &pane.session {
                                         if session.borrow_mut().receive() && pane.frame.visible_r()
                                         {
@@ -7581,14 +7623,14 @@ pub(crate) fn run(
                                         Some(inspector::Event::Open(inspector::Section::Documents))
                                     };
                                     if let Some(forwarded) = forwarded {
-                                        send.send(Action::Inspector(Some(stamp), None, forwarded));
+                                        send.send(Action::Inspector(stamp, None, forwarded));
                                     }
                                     reader::FocusChange::Keep
                                 }
                                 reader::Event::FindReferences => {
-                                    picker_opened = Some(stamp);
-                                    let choices = panes
-                                        .get(&stamp.console)
+                                    picker_opened = stamp;
+                                    let choices = console
+                                        .and_then(|id| panes.get(&id))
                                         .map_or_else(Default::default, |pane| {
                                             pane_references(pane, document_reader)
                                         });
@@ -7598,7 +7640,7 @@ pub(crate) fn run(
                                     if let Some(token) =
                                         reader.selected_reference().map(str::to_owned)
                                     {
-                                        if panes.get(&stamp.console).is_some_and(|pane| {
+                                        if console.and_then(|id| panes.get(&id)).is_some_and(|pane| {
                                             pane_reference_is_visible(pane, &token)
                                         }) {
                                             reader.handle(reader::Event::Open(token))
@@ -7611,7 +7653,7 @@ pub(crate) fn run(
                                 }
                                 reader::Event::Open(ref token)
                                     if ticket.is_none()
-                                        && !panes.get(&stamp.console).is_some_and(|pane| {
+                                        && !console.and_then(|id| panes.get(&id)).is_some_and(|pane| {
                                             pane_reference_is_visible(pane, token)
                                         }) =>
                                 {
@@ -7635,7 +7677,7 @@ pub(crate) fn run(
                                     focus.claim(&reader.panel);
                                 }
                                 reader::FocusChange::Console => {
-                                    restore_console_focus = Some(stamp);
+                                    restore_console_focus = stamp;
                                 }
                             }
                         }
@@ -9425,11 +9467,14 @@ pub(crate) fn run(
             // rather than a stale project.
             sticky_context = None;
         }
-        let context = own_context.or_else(|| {
+        // A workspace with no console shown gives the sidebar, the reader and
+        // the status bar no project: the carried context is kept, unused, for
+        // the return (SPEC-0002 §6.9 frame_context).
+        let context = layout.visible().root().and(own_context.or_else(|| {
             sticky_context.filter(|sticky| {
                 selected_without_project && panes.contains_key(&sticky.console)
             })
-        });
+        }));
         #[cfg(feature = "plant-link-check")]
         if registered_mode {
             use registration::plant_loader::Update;

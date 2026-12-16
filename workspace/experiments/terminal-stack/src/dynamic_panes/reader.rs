@@ -1668,9 +1668,11 @@ impl Reader {
 
     /// Per-pass layout fit, called from the main loop (cheap when nothing changed):
     /// the compact header for a short panel, and the reading measure for a wide one.
+    /// The no-document header follows the height too: an empty state drawn while
+    /// the panel was still collapsed is otherwise kept compact once it opens.
     fn fit_layout(&mut self) {
         let compact = self.panel.h() < doc_header::COMPACT_BELOW;
-        if self.is_open() && self.doc_header.state.borrow().compact != compact {
+        if self.doc_header.state.borrow().compact != compact {
             self.refresh_doc_header();
         } else if self.is_open() {
             // A title that wraps (or stops wrapping) with the panel's width.

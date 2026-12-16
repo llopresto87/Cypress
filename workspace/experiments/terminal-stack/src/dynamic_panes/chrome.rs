@@ -11,16 +11,8 @@ use super::*;
 /// Collapse or expand the sidebar (and the inspector it hosts). The command the
 /// retired toolbar button and Control+Shift+F9 queued, with the same gates.
 pub(super) fn toggle_inspector(focus: &Rc<Focus>, send: app::Sender<Action>) {
-    if let Some(id) = focus.selected.get() {
-        if let Some(stamp) = focus.gate_reader(id) {
-            send.send(Action::Inspector(
-                Some(stamp),
-                None,
-                inspector::Event::Toggle,
-            ));
-        }
-    } else if focus.observe_window() && focus.launch.get().is_none() {
-        send.send(Action::Inspector(None, None, inspector::Event::Toggle));
+    if let Some(stamp) = focus.gate_side_bar() {
+        send.send(Action::Inspector(stamp, None, inspector::Event::Toggle));
     }
 }
 
