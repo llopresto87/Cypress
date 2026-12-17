@@ -2738,7 +2738,11 @@ fn new_pane(
                     }
                     return true;
                 }
-                if session.user_stop_requested {
+                // A registered chord no handler above took is unavailable here
+                // (its command does not apply, its handler's precondition does
+                // not hold): it is swallowed, never sent to the program
+                // (SPEC-0002 §6.4, UNAVAILABLE_REGISTERED_CHORD_REACHES_NO_PROGRAM).
+                if session.user_stop_requested || shortcuts::registered(key, state) {
                     return true;
                 }
                 if let Some(bytes) =

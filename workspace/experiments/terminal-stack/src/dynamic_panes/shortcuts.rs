@@ -10,8 +10,9 @@
 //! matched before this module existed.
 //!
 //! Precedence while a terminal has the keyboard: a key that is exactly a
-//! registered chord runs its command and never reaches the terminal; any other
-//! key goes to the terminal untouched. [`rules::validate`] refuses every chord a
+//! registered chord runs its command where it applies and never reaches the
+//! terminal, where it does not either ([`registered`]); any other key goes to
+//! the terminal untouched. [`rules::validate`] refuses every chord a
 //! terminal program could need, so a custom shortcut cannot take one. While the
 //! Settings recorder listens ([`recording`]) no key runs a command and no key
 //! reaches a terminal.
@@ -203,15 +204,29 @@ impl Table {
         self.overrides.iter().any(|(edited, _)| *edited == id)
     }
 
-    /// The row other than `except` that holds `binding` (its digits family
-    /// included).
-    pub(super) fn owner(&self, binding: Binding, except: &str) -> Option<&'static Spec> {
-        SPECS.iter().filter(|spec| spec.id != except).find(|spec| match spec.target {
+    /// Whether `spec` answers to `binding` now, the digits row to its whole
+    /// Ctrl+Shift+1 to 9 family.
+    fn holds(&self, spec: &Spec, binding: Binding) -> bool {
+        match spec.target {
             Target::Digits => {
                 binding.mods == Mods::CTRL_SHIFT && binding.char().is_some_and(|c| ('1'..='9').contains(&c))
             }
             _ => self.binding(spec) == Some(binding),
-        })
+        }
+    }
+
+    /// The row other than `except` that holds `binding` (its digits family
+    /// included).
+    pub(super) fn owner(&self, binding: Binding, except: &str) -> Option<&'static Spec> {
+        SPECS.iter().filter(|spec| spec.id != except).find(|spec| self.holds(spec, binding))
+    }
+
+    /// Whether a key event is exactly a chord of this table, whatever its row
+    /// does and whether or not it applies now (SPEC-0002 §6.4): such a key never
+    /// reaches a terminal, run or not.
+    pub(super) fn registered(&self, key: Key, state: Shortcut) -> bool {
+        Binding::from_event(key, state)
+            .is_some_and(|binding| SPECS.iter().any(|spec| self.holds(spec, binding)))
     }
 
     /// The command a key event runs, if it is exactly a registered chord.
@@ -366,6 +381,11 @@ pub(super) fn resolve(key: Key, state: Shortcut, context: Context) -> Option<Com
         return None;
     }
     LIVE.with(|table| table.borrow().resolve(key, state, context))
+}
+
+/// Whether a key is exactly a chord of the live table (see [`Table::registered`]).
+pub(super) fn registered(key: Key, state: Shortcut) -> bool {
+    LIVE.with(|table| table.borrow().registered(key, state))
 }
 
 pub(super) fn apply(edit: Edit) -> Result<(), Refusal> {
