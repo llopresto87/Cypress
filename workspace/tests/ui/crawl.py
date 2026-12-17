@@ -4,7 +4,8 @@ driver of §6.11.
 
     workspace/tests/ui/crawl.py --binary /abs/cypress-workspace --shard G04
         [--part K/N] [--size 1440x900|730x400] [--max-clicks N]
-        [--max-seconds S] [--seed N] [--plant stray-window] [--tree-walk]
+        [--max-seconds S] [--seed N] [--plant all|two-panels|menu|stray-window]
+        [--tree-walk]
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -16,7 +17,15 @@ the report (`report.json`, `report.txt`) and the screenshot of every finding
 after the scratch is gone. A hard wall-clock budget holds twice: the crawl
 stops planning clicks at `--max-seconds`, and the command line sends SIGTERM to
 the script's recorded PID if the whole run outlives that budget by the setup
-margin, which the script's own trap turns into the driver's teardown.
+margin, which the script's own trap turns into the driver's teardown. A run
+cut by a failure, that SIGTERM or an interrupt still writes its report, marked
+INTERRUPTED where a signal or an exit cut it.
+
+The setup stops the run, rather than crawling a state it cannot read, when the
+app's client is not at `WINDOW` (a smaller client puts clicks on the Openbox
+frame, whose root menu starts programs outside the driver's ledger) or when a
+console's PID is not among the sessions the crawl reads from `/proc` (the
+driver's private helpers it relies on have changed).
 
 What one shard does (inventory §8.2, bounded):
 
@@ -33,8 +42,9 @@ What one shard does (inventory §8.2, bounded):
   cell past its end (the wrapped token's both rows and its cell before too).
 - the per-click invariant probe. After the click: I1 (the process lives and
   repaints an Expose within 2 s: an override-redirect `xmessage` the driver
-  started is mapped over a chrome pixel and unmapped), I3 (panel signatures
-  learned at setup), I8 (the inspector toggle's face), I6's session PIDs and
+  started is mapped over a chrome pixel and unmapped), I3 (each panel's title
+  strip, learned at setup inside the panel's own body, below the top bar all
+  panels share), I8 (the inspector toggle's face), I6's session PIDs and
   I7 (a printable key typed while the click left a surface open reaches no
   probe log). Then two Escapes, and I4 (the app's visible window count is no
   more than the state's without its own surface), I5 (the Escapes ended no
@@ -58,14 +68,33 @@ What one shard does (inventory §8.2, bounded):
   state by its steps; anything else is drift, recorded with its keys, and
   resets the app from the config dir saved before setup (stop by recorded
   PIDs, restore, start, set up again).
-- every check a reading cannot decide is counted as undecided per invariant,
-  never as a pass: I8 under the card's scrim, I8 for clicks on the inspector's
-  own toggle, in its open column or on a printed reference (an inspector
-  control by design; without the dumper the column is the bound), I6 for a
-  changed config key, a hidden sentinel line or an inspector state matching
-  neither baseline (listed per click with the detail), I2 while
-  no console shows (the keyboard's home is then a card button, where a typed
-  key shows nowhere).
+- accounting: per state variant (G12's four panels each on their own) and per
+  invariant, every click is judged (passed or violated), undecided,
+  informational or not judged, and the four add up to the clicks. Undecided is
+  a check the reading cannot settle, never a pass, and each such click is
+  listed in `report.json` with its state and reason: I1 when the expose probe
+  did not cover its pixel, I8 under the card's scrim, on an unreadable toggle
+  face, and for clicks on the inspector's own toggle, in its open column or on
+  a printed reference (an inspector control by design; without the dumper the
+  column is the bound), I6 for a changed config key, a hidden sentinel line,
+  an inspector state matching neither baseline and every click inside the
+  confirmation card (a destructive target), I2 while no console shows (the
+  keyboard's home is then a card button, where a typed key shows nowhere). Not
+  judged means the invariant does not apply to the click: I2 off the tenth
+  click and on destructive targets, I7 when no surface opened, every check
+  after the app exited. An invariant judged on no click fails a complete run
+  (the spec's "checked" is the judged count: pass plus finding).
+- plants (the planted gate, `--plant all`, on G04; §6.11 `crawl_plants`): each
+  plant is one click whose Escapes are skipped, and the run passes only if
+  every plant is reported by its own invariant (`PLANTS`): I1 a stopped app,
+  I2 the keyboard off the app, I3 two panels, I4 a context menu (one window
+  more than the state's, which a checker allowing one extra window misses)
+  and the Close console card, I6 an ended session. The app shows one panel at
+  a time (a second chord replaces the first), so the I3 plant is a planted
+  reading, said so in the report: Bookmarks' title strip is shown over the
+  open Projects panel by an override-redirect image window the driver started
+  (ImageMagick `display`, the package of the `import` the crawl reads pixels
+  with). I5, I7 and I8 have no plant (owner question §7.8 Q13).
 - cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
   (the process-per-call X tools), a reset 10 to 85 s by the number of
   consoles. A 20 px shard is therefore about an hour; `--part K/N` splits it
@@ -86,6 +115,14 @@ What is not here, and fails closed rather than passing:
   by the confirm buttons' rectangles.
 - Hover diff sees pixels only: a cursor-shape change (no XFixes from the
   stdlib) and a tooltip slower than the hover settle are not seen.
+- I3 knows the three panels it learned by their title strips: a panel opened
+  under another panel's title is not seen, and no other in-window surface is a
+  panel to it. I7 recognises a surface only as a new app window or a learned
+  panel: an in-window surface (a popover, an inline menu or card drawn inside
+  the main window) is not recognised, and no key is typed on it.
+- Coverage (§6.11 `crawl_coverage`, printed in every report as `COVERAGE`):
+  the crawl checks the invariants after the clicks it sends, not after "every
+  possible click".
 
 Python 3 stdlib only; the X work goes through the driver's `Session`.
 """
@@ -122,7 +159,7 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
 SIZES = {"1440x900": None, "730x400": (730, 400)}
-WINDOW = (1438, 873)                # the app's client on the 1440x900 display, Openbox frame
+WINDOW = (1, 22, 1438, 873)         # the app's client (x, y, w, h) on the 1440x900 display, in Openbox's frame
 
 # Window-relative points and regions of the release layout at 1x on the
 # driver's display (the scenarios' own, test_keyboard.py).
@@ -141,7 +178,30 @@ SENTINEL_EVERY = 10
 SETUP_MARGIN = 240                  # seconds the command line allows beyond the crawl budget
 MAX_SHOTS = 120
 
+TOP_BAR = 60                        # the top bar every panel shares; a panel's own body is below it
+TITLE = (16, 12, 112, 32)           # a panel's title strip, from its body's top-left corner
+
 PANELS = {"Projects": "ctrl+shift+p", "Bookmarks": "ctrl+shift+b", "Settings": "ctrl+shift+s"}
+COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at 20 px (G04, G06, "
+            "G12, G13). Never sent: triple, Shift/Ctrl/Alt clicks, drag, side buttons, hover-only "
+            "targets, file drop. States: G01 G02 G03 G04 G05 G04S G06 G08 G12 G13 G21 G30 only "
+            "(not G14 to G20, G23 to G29, the drill, the launch card; not macOS, Windows or the "
+            "accessibility mode); the tree walk is absent. \"Every possible click\" is not claimed.")
+
+# The planted gate (§6.11 crawl_plants): plant -> (the invariant that must report it, what it does).
+PLANTS = {
+    "hang": ("I1", "the app is stopped (SIGSTOP by its recorded PID) over the expose probe, then "
+                   "continued"),
+    "no-widget": ("I2", "the keyboard is moved onto the driver's own expose window before I2's "
+                        "typed sentinel"),
+    "two-panels": ("I3", "PLANTED READING: Projects opened by its chord, Bookmarks' title strip "
+                         "shown at its place by an override-redirect image window, since the "
+                         "app shows one panel at a time"),
+    "menu": ("I4", "the terminal's context menu, right-clicked at the window's centre, its "
+                   "Escapes skipped: one window more than the state's"),
+    "stray-window": ("I4", "the Close console card opened, its Escapes skipped"),
+    "lost-session": ("I6", "the first console's process stopped by its recorded PID"),
+}
 TOKENS = ("SPEC-0001", "ADR-0001", "src/irrigation.py", "src/irrigation.py:1")
 WRAPPED = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"
 
@@ -239,6 +299,26 @@ def changed_box(a: bytes, b: bytes, width: int) -> tuple[int, int, int, int] | N
     return left, rows[0], right - left, rows[-1] + 1 - rows[0]
 
 
+def panel_corner(a: bytes, b: bytes, width: int) -> tuple[int, int] | None:
+    """The top-left corner of a panel that opened between two frames: its
+    top is the first changed row below the top bar, its left the first
+    column changed on at least half of the changed rows there (a pane header
+    the panel reflows changes on a few rows only)."""
+    row = width * 3
+    rows = [y for y in range(TOP_BAR, len(a) // row)
+            if a[y * row:(y + 1) * row] != b[y * row:(y + 1) * row]]
+    if not rows:
+        return None
+    counts = [0] * width
+    for y in rows:
+        ra, rb = a[y * row:(y + 1) * row], b[y * row:(y + 1) * row]
+        for x in range(width):
+            if ra[x * 3:x * 3 + 3] != rb[x * 3:x * 3 + 3]:
+                counts[x] += 1
+    left = next((x for x, n in enumerate(counts) if n * 2 >= len(rows)), None)
+    return None if left is None else (left, rows[0])
+
+
 def config_diff(old: str, new: str, depth: int = 3) -> list[str]:
     """Where two `workspace.json` texts differ, to `depth`: each dotted path
     with its old and new value, shortened."""
@@ -277,9 +357,17 @@ class Click:
     y: int
     button: str
     kind: str = "grid"                  # grid | token | planted
+    plant: str | None = None            # a key of PLANTS, for a planted click
 
     def label(self) -> str:
-        return f"#{self.index} {self.variant} {self.kind} {self.button} at ({self.x}, {self.y})"
+        what = f"planted {self.plant}" if self.plant else f"{self.kind} {self.button}"
+        return f"#{self.index} {self.variant} {what} at ({self.x}, {self.y})"
+
+
+@dataclass(frozen=True)
+class Undecided:
+    """A check's verdict when the reading cannot settle it: never a pass."""
+    reason: str
 
 
 @dataclass
@@ -301,6 +389,7 @@ class Learned:
 
 class Crawl:
     INVARIANTS = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8")
+    VERDICTS = ("judged", "violated", "undecided", "informational")    # judged = passed + violated
 
     def __init__(self, request: dict, out: Path):
         self.request, self.out = request, out
@@ -310,9 +399,10 @@ class Crawl:
         self.started = time.monotonic()
         self.deadline = self.started + request["max_seconds"]
         self.rng = random.Random(request["seed"])
-        self.checks = {name: 0 for name in self.INVARIANTS}
-        self.undecided = {name: 0 for name in self.INVARIANTS}
-        self.informational = {name: 0 for name in self.INVARIANTS}
+        # Per variant: its clicks and, per verdict, the count per invariant.
+        self.counts = {v.name: {"clicks": 0, **{verdict: dict.fromkeys(self.INVARIANTS, 0)
+                                                for verdict in self.VERDICTS}}
+                       for v in self.variants}
         self.findings: list[dict] = []
         self.reported: list[dict] = []          # undecided and informational clicks, with detail
         self.hover: list[tuple[int, int]] = []
@@ -325,10 +415,12 @@ class Crawl:
         self.shots = 0
         self.planned = 0
         self.stopped_by = None
+        self.interrupted: str | None = None
         self.errors: list[str] = []
         self.session: Session | None = None
         self.consoles: list[Console] = []
         self.expose_window: str | None = None
+        self.overlay: str | None = None         # the two-panels plant's window, while mapped
 
     # -- the plan
 
@@ -337,7 +429,7 @@ class Crawl:
         permuted by the seed, then this part's slice, round-robin over the
         variants; the token clicks of the console's printed grid are added
         when the setup has located them."""
-        width, height = self.size or WINDOW
+        width, height = self.size or WINDOW[2:]
         fine = self.shard in FINE_STATES and self.size is None
         pitch = 20 if fine else 60
         buttons = ("L",) if fine else ALL_BUTTONS
@@ -358,14 +450,25 @@ class Crawl:
     # -- the run
 
     def run(self) -> dict:
+        # §6.11 crawl_driver_coupling: the four private driver names the crawl
+        # calls must still be there (R37.3), or the run stops before a click.
+        missing = [name for owner, name in ((Session, "_x"), (Session, "_start_app"),
+                                            (driver, "_stat"), (driver, "_terminate"))
+                   if not callable(getattr(owner, name, None))]
+        if missing:
+            raise AssertionError(f"the driver no longer has {missing}, which the crawl calls "
+                                 "(CRAWL_DRIVER_INTERNAL_CHANGED); stopping")
         plan = self.plan()
         self.planned = sum(map(len, plan.values()))
         for variant in self.variants:
             if self.stopped_by:
                 break
             clicks = plan[variant.name]
-            if self.request["plant"] == "stray-window" and variant is self.variants[0]:
-                clicks = [Click(0, variant.name, 0, 0, "-", "planted")] + clicks
+            if variant is self.variants[0]:
+                width, height = self.size or WINDOW[2:]
+                at = {"menu": (width // 2, height // 2)}    # the right click's point
+                clicks = [Click(0, variant.name, *at.get(plant, (0, 0)), "-", "planted", plant)
+                          for plant in self.request["plants"]] + clicks
             self.crawl_variant(variant, clicks)
         return self.report()
 
@@ -423,6 +526,13 @@ class Crawl:
         for i, how in enumerate(variant.consoles):
             pid = project_console(s) if how == "project" else self.new_console(how)
             self.consoles.append(self.prepare_console(pid, i, tokens=(i == 0)))
+        # I5 and I6 read sessions through the driver's private `_stat` and the
+        # app's /proc children: a console they cannot see stops the run.
+        unseen = {c.pid for c in self.consoles} - self.session_pids()
+        if unseen:
+            raise AssertionError(f"setup of {variant.name}: the consoles {sorted(unseen)} are not "
+                                 "among the app's session PIDs the crawl reads (session_pids, "
+                                 "driver._stat): I5 and I6 would read nothing; stopping")
         time.sleep(0.6)
         self.locate_sentinels(learned if first else None)
         if first:
@@ -535,8 +645,9 @@ class Crawl:
 
     def learn(self, learned: Learned) -> None:
         """The inspector toggle's face in both states (toggled by that button,
-        twice) and each panel's region and signature (opened by its
-        chord, closed by Escape)."""
+        twice) and each panel's signature (opened by its chord, closed by
+        Escape): its title strip, inside its own body below the top bar the
+        panels share, where no other panel's pixels can match it."""
         s = self.session
         base, width = self.parked_frame_with_width()
         learned.inspector["now"] = crop(base, width, self.box(INSPECTOR_TOGGLE))
@@ -559,20 +670,40 @@ class Crawl:
             shown, _ = self.parked_frame_with_width()
             s.key("Escape")
             time.sleep(0.4)
-            box = changed_box(back, shown, width)
-            if box is None:
+            corner = panel_corner(back, shown, width)
+            if corner is None:
                 learned.notes.append(f"{panel} did not open by {chord}: I3 blind to it")
                 continue
-            x, y, w, h = box
-            strip = (x + 4, y + 4, max(8, w - 8), min(24, max(4, h - 8)))
-            learned.panels[panel] = (strip, crop(shown, width, strip))
+            strip = (corner[0] + TITLE[0], corner[1] + TITLE[1], *TITLE[2:])
+            signature = crop(shown, width, strip)
+            if signature == crop(back, width, strip):
+                learned.notes.append(f"{panel}'s title strip {strip} shows nothing new: "
+                                     "I3 blind to it")
+                continue
+            learned.panels[panel] = (strip, signature)
+        names = list(learned.panels)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                (ax, ay, aw, ah), _ = learned.panels[a]
+                (bx, by, bw, bh), _ = learned.panels[b]
+                if ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah:
+                    learned.notes.append(f"the title strips of {a} and {b} overlap: I3 cannot "
+                                         "see the two open together")
 
     # -- probes
 
     def locate(self) -> None:
         """Read the window's root origin and size once per setup: every
-        capture and click of the state is relative to it."""
+        capture and click of the state is relative to it. A client other than
+        `WINDOW` (at `--size`) stops the run: the grid and the layout points
+        would put clicks on the Openbox frame, whose root menu starts programs
+        outside the driver's ledger."""
         self.geometry = self.session.origin()
+        expected = (*WINDOW[:2], *(self.size or WINDOW[2:]))
+        if self.geometry != expected:
+            raise AssertionError(f"the app's client is at {self.geometry}, not {expected} "
+                                 "(x, y, width, height): the crawl's points would miss it; "
+                                 "stopping")
 
     def capture(self, box: tuple[int, int, int, int]) -> bytes:
         """8-bit RGB of a window-relative (x, y, width, height) region."""
@@ -684,9 +815,9 @@ class Crawl:
         self.expose_window = wait_for(window, what="the expose probe window")
         s.xdotool("windowunmap", "--sync", self.expose_window, settle=0)
 
-    def hang(self) -> str | None:
+    def hang(self) -> str | Undecided | None:
         """I1: None when the app lives and repaints an exposed chrome pixel
-        within 2 s; undecided (counted) when the probe window did not cover it."""
+        within 2 s; undecided when the probe window did not cover it."""
         s = self.session
         if s.app.poll() is not None or not Path(f"/proc/{s.app.pid}").exists():
             return f"the app exited ({s.app.returncode})"
@@ -696,8 +827,8 @@ class Crawl:
         covered = self.capture(pixel)
         s.xdotool("windowunmap", "--sync", self.expose_window, settle=0)
         if covered != bytes(PROBE_RGB):
-            self.undecided["I1"] += 1
-            return None
+            return Undecided("the expose probe did not cover the chrome pixel: no Expose was "
+                             "caused to answer")
         try:
             wait_for(lambda: self.capture(pixel) != bytes(PROBE_RGB), timeout=EXPOSE_LIMIT,
                      interval=0.05, what="the exposed pixel to repaint")
@@ -740,31 +871,29 @@ class Crawl:
         what the Escapes may legitimately return to."""
         s, rest = self.session, self.rest
         self.clicks += 1
+        self.counts[variant.name]["clicks"] += 1
         destructive = variant.card and self.inside_card(click)
-        if click.kind == "planted":
-            # The plant: a card opened and its Escapes skipped (the gate of increment 37).
-            s.key("ctrl+shift+w")
-            time.sleep(0.6)
+        if click.plant:
+            self.plant(click)
         else:
             self.press(click, state["frame"])
         # After the click: I1, I3, I8, I6 (sessions), I7.
-        self.check("I1", click, self.hang())
+        try:
+            verdict = self.hang()
+        finally:
+            if click.plant == "hang":
+                s.app.send_signal(signal.SIGCONT)
+                time.sleep(0.5)
+        self.check("I1", click, verdict)
         if s.app.poll() is not None:
             return {**state, "session_pids": set(), "windows": []}
         now = self.reading()
         self.check("I3", click, f"{len(now['panels'])} panels open: {now['panels']}"
                    if len(now["panels"]) > 1 else None)
-        # The toggle's face is the reading; a scrim over it (the card's) reads
-        # "neither", and the state's own reading falls back to the rest's.
-        decided = ("now", "toggled")
-        was = next((b["inspector"] for b in (state, rest) if b["inspector"] in decided), None)
-        if self.inspector_control(click, state) or not self.learned.inspector:
-            pass
-        elif was is None or now["inspector"] not in decided:
-            self.undecided["I8"] += 1
-        else:
-            self.check("I8", click, None if now["inspector"] == was else
-                       f"the inspector changed from {was} to {now['inspector']}")
+        if self.overlay:                # the two-panels plant has been read: take it away
+            s.xdotool("windowunmap", "--sync", self.overlay, settle=0.1)
+            self.overlay = None
+        self.check("I8", click, self.inspector_verdict(click, state, now))
         surface = (len(now["windows"]) > len(state["windows"])
                    or [p for p in now["panels"] if p not in state["panels"]])
         if surface:
@@ -774,7 +903,7 @@ class Crawl:
             reached = [c.pid for c, b, a in zip(self.consoles, before, self.logs()) if a != b]
             self.check("I7", click, f"a key typed on the open surface reached console(s) {reached}"
                        if reached else None)
-        if click.kind != "planted":     # the plant skips its Escapes
+        if not click.plant:             # a plant skips its Escapes
             s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
         # After the Escapes: I4, I5, I6 (config, sentinel lines), I2.
         after = self.reading()
@@ -789,15 +918,83 @@ class Crawl:
             ended.append("the main window is gone")
         self.check("I5", click, "; ".join(ended) or None)
         self.data_check(click, state, now, after, destructive)
-        if click.kind != "planted" and click.index % SENTINEL_EVERY == 0 and not destructive:
-            if blocks(after["frame"], self.geometry[2], BLOCK_RGB):
-                self.check("I2", click, self.sentinel_key())
+        if click.plant == "no-widget" or (not click.plant and click.index % SENTINEL_EVERY == 0
+                                          and not destructive):
+            # With no console showing (an empty or all-minimized workspace) the
+            # keyboard's home is a card's button, where a typed key shows
+            # nowhere, and the proxy cannot tell it from no widget.
+            if not blocks(after["frame"], self.geometry[2], BLOCK_RGB):
+                self.check("I2", click, Undecided("no console shows: a key typed on the card's "
+                                                  "button shows nowhere"))
+            elif click.plant == "no-widget":
+                # The plant: the keyboard on the driver's own window, then back.
+                s.xdotool("windowmap", "--sync", self.expose_window, settle=0.05)
+                s.xdotool("windowfocus", "--sync", self.expose_window, settle=0.1)
+                try:
+                    self.check("I2", click, self.sentinel_key())
+                finally:
+                    s.xdotool("windowunmap", "--sync", self.expose_window, settle=0.05)
+                    s.xdotool("windowactivate", "--sync", s.window, settle=0.2)
             else:
-                # No console shows (an empty or all-minimized workspace): the
-                # keyboard's home is a card's button, where a typed key shows
-                # nowhere, and the proxy cannot tell it from no widget.
-                self.undecided["I2"] += 1
+                self.check("I2", click, self.sentinel_key())
         return after
+
+    def plant(self, click: Click) -> None:
+        """A planted click of the gate (PLANTS): what its invariant must
+        report, its Escapes skipped. `hang` stops the app, which `one_click`
+        continues after I1; `no-widget` acts at I2's typed sentinel, in
+        `one_click`; `lost-session` stops the first console by its recorded
+        PID; `stray-window` opens the Close console card; `menu` right-clicks
+        the window's centre (G04's console: its context menu, one window more
+        than the state's); `two-panels` opens Projects and shows Bookmarks'
+        title strip at its place in an override-redirect image window, since
+        the app shows one panel at a time (a second chord replaces the
+        first)."""
+        s = self.session
+        if click.plant == "hang":
+            s.app.send_signal(signal.SIGSTOP)
+        elif click.plant == "no-widget":
+            pass
+        elif click.plant == "lost-session":
+            if not self.consoles:
+                raise AssertionError("the lost-session plant needs a console; the state has none")
+            pid = self.consoles[0].pid
+            driver._terminate([(pid, driver.start_time(pid))], lambda: None)
+        elif click.plant == "stray-window":
+            s.key("ctrl+shift+w")
+        elif click.plant == "menu":
+            s.xdotool("mousemove", *self.root(click.x, click.y), "click", "3", settle=0.1)
+        else:
+            if not {"Projects", "Bookmarks"} <= set(self.learned.panels):
+                raise AssertionError("the two-panels plant needs the Projects and Bookmarks "
+                                     f"signatures; setup learned {list(self.learned.panels)}")
+            overlay = self.overlay_window(*self.learned.panels["Bookmarks"])
+            s.xdotool("windowactivate", "--sync", s.window, settle=0.2)
+            s.key(PANELS["Projects"])
+            time.sleep(0.6)
+            s.xdotool("windowmap", "--sync", overlay, settle=0.1)
+            self.overlay = overlay
+        time.sleep(0.6)
+
+    def overlay_window(self, strip: tuple[int, int, int, int], image: bytes) -> str:
+        """An unmapped override-redirect window showing `image` at the
+        window-relative `strip`: ImageMagick's `display`, started by the
+        driver by PID, its window unmanaged before it is shown again."""
+        s = self.session
+        x, y, w, h = strip
+        rx, ry = self.root(x, y)
+        path = s.root / "plant-panel.ppm"
+        path.write_bytes(b"P6\n%d %d\n255\n" % (w, h) + image)
+        title = f"crawl-plant-{secrets.token_hex(3)}"
+        s.processes.start(["display", "-borderwidth", "0", "-title", title,
+                           "-geometry", f"+{rx}+{ry}", str(path)], s.env, s.dirs["logs"] / "plant.log")
+        window = wait_for(lambda: s._x(["xdotool", "search", "--name", f"^{title}$"],
+                                       check=False).stdout.split() or None,
+                          timeout=10, what="the planted panel's window")[-1].decode()
+        s.xdotool("windowunmap", "--sync", window, settle=0.2)
+        s.xdotool("set_window", "--overrideredirect", "1", window, settle=0)
+        s.xdotool("windowmove", "--sync", window, rx, ry, settle=0)
+        return window
 
     def data_check(self, click: Click, state: dict, now: dict, after: dict,
                    destructive: bool) -> None:
@@ -829,16 +1026,17 @@ class Crawl:
         if keys:
             details.append("workspace.json changed at " + ", ".join(keys))
         detail = "; ".join(details)
-        if destructive and detail:
-            self.note(click, "destructive target (inside the card): " + detail)
-            self.check("I6", click, None)
+        if destructive:
+            # Masked by window: a confirm button may end a session by design.
+            self.check("I6", click, Undecided("destructive target (inside the confirmation card)"
+                                              + (": " + detail if detail else "")))
         elif ended or (sentinel == "lost" and not added):
             self.check("I6", click, detail)
         elif added:
             self.unjudged("I6", "informational", click,
                           "the click added a session and ended none: " + detail)
         elif detail:
-            self.unjudged("I6", "undecided", click, detail)
+            self.check("I6", click, Undecided(detail))
         else:
             self.check("I6", click, None)
 
@@ -865,16 +1063,32 @@ class Crawl:
                 verdict = "hidden"
         return verdict
 
-    def inspector_control(self, click: Click, state: dict) -> bool:
-        """A click I8 does not judge: a printed reference (it opens the
-        inspector by design), the inspector's toggle, or, with the inspector
-        open, anything in its column. Without the dumper's rectangles the
-        column is the bound, so I8 in G21 covers only clicks outside it."""
+    def inspector_verdict(self, click: Click, state: dict, now: dict) -> str | Undecided | None:
+        """I8 from the toggle's face after the click. Undecided where the face
+        cannot be read (no two faces learned, or a scrim, the card's, reads
+        "neither"; the state's own reading falls back to the rest's) and for
+        an inspector control by design: a printed reference (it opens the
+        inspector), the toggle itself, or, with the inspector open, anything
+        in its column. Without the dumper's rectangles the column is the
+        bound, so I8 in G21 judges only clicks outside it."""
+        if not self.learned.inspector:
+            return Undecided("the inspector toggle's face is not readable in this state "
+                             "(see the setup notes)")
         x, y, w, h = self.box(INSPECTOR_TOGGLE)
-        on_toggle = x <= click.x < x + w and y <= click.y < y + h
-        x, y, w, h = self.box(INSPECTOR_COLUMN)
-        in_column = state["inspector"] == "toggled" and x <= click.x < x + w and y <= click.y < y + h
-        return click.kind == "token" or self.on_token(click) or on_toggle or in_column
+        cx, cy, cw, ch = self.box(INSPECTOR_COLUMN)
+        control = ("a printed reference" if click.kind == "token" or self.on_token(click) else
+                   "the inspector's toggle" if x <= click.x < x + w and y <= click.y < y + h else
+                   "the open inspector's column" if state["inspector"] == "toggled"
+                   and cx <= click.x < cx + cw and cy <= click.y < cy + ch else None)
+        if control:
+            return Undecided(f"a click on {control}, an inspector control by design")
+        decided = ("now", "toggled")
+        was = next((b["inspector"] for b in (state, self.rest) if b["inspector"] in decided), None)
+        if was is None or now["inspector"] not in decided:
+            return Undecided(f"the toggle's face reads {now['inspector']} after the click and "
+                             f"{state['inspector']} in the state: covered, not readable")
+        return None if now["inspector"] == was else \
+            f"the inspector changed from {was} to {now['inspector']}"
 
     def on_token(self, click: Click) -> bool:
         """A grid click on a printed reference token's cells."""
@@ -916,12 +1130,20 @@ class Crawl:
 
     # -- results
 
-    def check(self, invariant: str, click: Click, violation: str | None) -> None:
-        self.checks[invariant] += 1
-        if violation is None:
+    def check(self, invariant: str, click: Click, verdict: str | Undecided | None) -> None:
+        """One invariant's verdict on a click: None passes, a text is a
+        violation (a finding with its screenshot), Undecided is reported."""
+        if isinstance(verdict, Undecided):
+            self.unjudged(invariant, "undecided", click, verdict.reason)
             return
-        finding = {"invariant": invariant, "click": click.label(), "detail": violation,
-                   "state": self.shard, "consoles": [c.pid for c in self.consoles]}
+        counts = self.counts[click.variant]
+        counts["judged"][invariant] += 1
+        if verdict is None:
+            return
+        counts["violated"][invariant] += 1
+        finding = {"invariant": invariant, "click": click.label(), "detail": verdict,
+                   "state": self.shard, "variant": click.variant, "plant": click.plant,
+                   "consoles": [c.pid for c in self.consoles]}
         if self.shots < MAX_SHOTS:
             self.shots += 1
             path = self.out / f"{len(self.findings) + 1:04d}-{invariant}-{click.index}.png"
@@ -937,14 +1159,11 @@ class Crawl:
     def unjudged(self, invariant: str, verdict: str, click: Click, detail: str) -> None:
         """A click an invariant reports without judging it: `undecided` (never
         a pass) or `informational` (an effect the contract does not count as
-        a loss), counted per invariant and listed with its detail."""
-        (self.undecided if verdict == "undecided" else self.informational)[invariant] += 1
+        a loss), counted per invariant and listed with its click, state and
+        reason, every one (the register classifies them one by one)."""
+        self.counts[click.variant][verdict][invariant] += 1
         self.reported.append({"invariant": invariant, "verdict": verdict, "click": click.label(),
-                              "detail": detail, "state": self.shard})
-
-    def note(self, click: Click, text: str) -> None:
-        self.findings.append({"invariant": "expected", "click": click.label(), "detail": text,
-                              "state": self.shard})
+                              "state": self.shard, "variant": click.variant, "detail": detail})
 
     def reset(self, variant: Variant) -> None:
         """Drift: stop the app and its consoles by their recorded PIDs, put
@@ -954,8 +1173,11 @@ class Crawl:
         began = time.monotonic()
         shells = [(pid, driver.start_time(pid)) for pid in self.session_pids()]
         record = next((r for r in s.processes.children if r[0] is s.app), None)
-        if record is not None:
-            driver._terminate([(record[0].pid, record[1])], record[0].poll)
+        if record is None:
+            raise AssertionError("reset: the app is not in the driver's process ledger "
+                                 "(Processes.children): it cannot be stopped by its recorded PID; "
+                                 "stopping")
+        driver._terminate([(record[0].pid, record[1])], record[0].poll)
         driver._terminate([(pid, t) for pid, t in shells if t], lambda: None)
         config = s.dirs["config"]
         shutil.rmtree(config)
@@ -968,54 +1190,82 @@ class Crawl:
         self.setup_seconds += time.monotonic() - began
 
     def report(self) -> dict:
-        violations = {name: 0 for name in self.INVARIANTS}
-        for f in self.findings:
-            if f["invariant"] in violations:
-                violations[f["invariant"]] += 1
-        planted = None
-        if self.request["plant"] == "stray-window":
-            planted = any(f["invariant"] == "I4" and " planted " in f["click"] for f in self.findings)
+        """The run's report. `counts` per variant and `totals` hold, per
+        invariant, the clicks judged (passed + violated), violated,
+        undecided, informational and not judged (the invariant did not apply
+        to the click); the four besides `violated` add up to the clicks."""
+        def table(rows: list[dict]) -> dict:
+            out = {"clicks": sum(r["clicks"] for r in rows)}
+            for verdict in self.VERDICTS:
+                out[verdict] = {i: sum(r[verdict][i] for r in rows) for i in self.INVARIANTS}
+            out["not_judged"] = {i: out["clicks"] - sum(out[v][i] for v in self.VERDICTS
+                                                        if v != "violated")
+                                 for i in self.INVARIANTS}
+            return out
+        totals = table(list(self.counts.values()))
+        plants = {name: {"invariant": PLANTS[name][0], "how": PLANTS[name][1], "reported": any(
+            f["plant"] == name and f["invariant"] == PLANTS[name][0] for f in self.findings)}
+            for name in self.request["plants"]}
         complete = self.stopped_by is None and not self.errors
         return {
             "shard": self.shard, "variants": [v.name for v in self.variants],
             "size": self.request["size"], "part": "%d/%d" % tuple(self.request["part"]),
             "seed": self.request["seed"], "binary": self.request["binary"],
             "clicks": self.clicks, "planned": self.planned, "complete": complete,
+            "interrupted": self.interrupted,
             "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
-            "checks": self.checks, "violations": violations, "undecided": self.undecided,
-            "informational": self.informational, "findings": self.findings,
+            "counts": {name: table([c]) for name, c in self.counts.items()}, "totals": totals,
+            "judged_on_no_click": [i for i in self.INVARIANTS if not totals["judged"][i]],
+            "findings": self.findings,
             "reported": self.reported, "drifts": self.drifts, "hover_points": self.hover,
             "press_only_points": self.press_only,
             "learned": getattr(self, "learned", Learned()).notes,
-            "planted_stray_window_reported_by_I4": planted,
+            "plants": plants,
             "absent": [
                 "(a) tree walk: needs the geometry dumper (increment 38, PROPOSED, owner-gated)",
                 "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
                 "destructive targets masked by window, not by the confirm buttons' rectangles",
                 "cursor-shape hover changes and slow tooltips: not observable by pixels",
+                "I3: only the three learned panels, by their title strips; a panel under "
+                "another's title is not seen",
+                "I7: in-window surfaces (a popover, an inline menu or card drawn in the main "
+                "window) are not recognised; only a new app window or a learned panel is",
             ],
+            "coverage": COVERAGE,
             "errors": self.errors,
         }
 
 
 def write_report(out: Path, report: dict) -> None:
     (out / "report.json").write_text(json.dumps(report, indent=2, default=list) + "\n")
+    status = ("complete" if report["complete"] else report["interrupted"] or
+              "INCOMPLETE: " + str(report["stopped_by"] or report["errors"]))
     lines = [f"crawl {report['shard']} ({', '.join(report['variants'])}) size {report['size']} "
              f"part {report['part']} seed {report['seed']}",
              f"binary {report['binary']}",
-             f"clicks {report['clicks']} of {report['planned']} planned; "
-             f"{'complete' if report['complete'] else 'INCOMPLETE: ' + str(report['stopped_by'] or report['errors'])}; "
+             f"clicks {report['clicks']} of {report['planned']} planned; {status}; "
              f"{report['resets']} drift resets, {report['reentries']} state re-entries; "
              f"{report['seconds']} s, of which setup and "
              f"resets {report['setup_seconds']} s",
-             "invariant  checked  violated  undecided  informational"]
-    for name in Crawl.INVARIANTS:
-        lines.append(f"{name:9}  {report['checks'][name]:7}  {report['violations'][name]:8}  "
-                     f"{report['undecided'][name]:9}  {report['informational'][name]:13}")
-    if report["planted_stray_window_reported_by_I4"] is not None:
-        lines.append(f"planted stray window reported by I4: {report['planted_stray_window_reported_by_I4']}")
+             "judged = passed + violated; not judged = the invariant did not apply to the click"]
+    tables = [("all variants", report["totals"])]
+    if len(report["counts"]) > 1:
+        tables = [*report["counts"].items(), *tables]
+    for title, t in tables:
+        lines += [f"{title}: {t['clicks']} clicks",
+                  "invariant  judged  violated  undecided  informational  not-judged"]
+        for name in Crawl.INVARIANTS:
+            lines.append(f"{name:9}  {t['judged'][name]:6}  {t['violated'][name]:8}  "
+                         f"{t['undecided'][name]:9}  {t['informational'][name]:13}  "
+                         f"{t['not_judged'][name]:10}")
+    if report["judged_on_no_click"]:
+        lines.append(f"JUDGED ON NO CLICK: {', '.join(report['judged_on_no_click'])} "
+                     "(a complete run fails on it)")
+    for name, plant in report["plants"].items():
+        lines.append(f"plant {name} reported by {plant['invariant']}: {plant['reported']} "
+                     f"({plant['how']})")
     lines.append(f"hover-reactive points {len(report['hover_points'])}; "
                  f"press-only points {len(report['press_only_points'])}")
     for note in report["learned"]:
@@ -1027,6 +1277,7 @@ def write_report(out: Path, report: dict) -> None:
         lines.append(f"{r['invariant']} {r['verdict']}: {r['click']}: {r['detail']}")
     for item in report["absent"]:
         lines.append(f"absent: {item}")
+    lines.append(f"COVERAGE: {report['coverage']}")
     (out / "report.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
@@ -1036,7 +1287,8 @@ def write_report(out: Path, report: dict) -> None:
 class CrawlCase(unittest.TestCase):
     """One crawl request, run as a scenario of the driver. It fails on any
     invariant violation, on a budget cut (an incomplete shard is not a pass),
-    and, for the planted run, unless I4 reported the planted stray window."""
+    on an invariant a complete run judged on no click, and, for a planted
+    run, unless every plant was reported by its invariant."""
 
     request: dict = {}
     longMessage = False
@@ -1049,21 +1301,28 @@ class CrawlCase(unittest.TestCase):
         crawl = Crawl(self.request, out)
         try:
             report = crawl.run()
-        except Exception as failed:
+        except BaseException as failed:
+            # A failure, the driver's SIGTERM or SIGINT (a KeyboardInterrupt:
+            # the command line's timeout, an operator) or an exit: the partial
+            # report is written, marked, and the run ends as it would have.
             crawl.errors.append(f"{type(failed).__name__}: {failed}")
-            report = crawl.report()
-            write_report(out, report)
+            if not isinstance(failed, Exception):
+                crawl.interrupted = f"INTERRUPTED by {type(failed).__name__}: {failed}"
+            write_report(out, crawl.report())
             raise
         write_report(out, report)
-        if self.request["plant"] == "stray-window":
-            self.assertTrue(report["planted_stray_window_reported_by_I4"],
-                            "the planted stray window was not reported by I4")
+        if self.request["plants"]:
+            missed = [name for name, plant in report["plants"].items() if not plant["reported"]]
+            self.assertEqual(missed, [], f"plants not reported by their invariant; see "
+                                         f"{out / 'report.txt'}")
             return
         problems = []
-        if sum(report["violations"].values()):
-            problems.append(f"invariant violations {report['violations']}")
+        if sum(report["totals"]["violated"].values()):
+            problems.append(f"invariant violations {report['totals']['violated']}")
         if not report["complete"]:
             problems.append(f"the shard is incomplete: {report['stopped_by']}")
+        elif report["judged_on_no_click"]:
+            problems.append(f"judged on no click: {report['judged_on_no_click']}")
         self.assertEqual(problems, [], f"see {out / 'report.txt'}")
 
 
@@ -1086,7 +1345,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--max-clicks", type=int, default=5000)
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--plant", choices=("stray-window",), default=None)
+    parser.add_argument("--plant", choices=("all", *PLANTS), default=None,
+                        help="the planted gate: `all` runs every plant, in order")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
@@ -1105,9 +1365,10 @@ def main(argv: list[str]) -> int:
            f"{secrets.token_hex(2)}")
     out = RUNS / run
     out.mkdir(parents=True, mode=0o700)
+    plants = list(PLANTS) if args.plant == "all" else [args.plant] if args.plant else []
     request = {"run": run, "shard": args.shard, "size": args.size,
                "part": [int(part), int(parts)], "max_clicks": args.max_clicks,
-               "max_seconds": args.max_seconds, "seed": seed, "plant": args.plant,
+               "max_seconds": args.max_seconds, "seed": seed, "plants": plants,
                "binary": args.binary}
     (out / "request.json").write_text(json.dumps(request, indent=2) + "\n")
     print(f"crawl: run {run}, seed {seed}, output {out}", file=sys.stderr)
