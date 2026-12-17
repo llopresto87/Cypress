@@ -284,9 +284,14 @@ costs about 40 cache reads, so the handoff costs more than it saves.
 5. Library idioms this increment taught, and any durable tool it built,
    are named in the worker handbacks; the close-out librarian persists
    them (§3.7/§3.8).
-6. If using version control, commit. Commit message:
-   `feat(<scope>): <contract slug> — implements SPEC-NNNN`
+6. Commit in the repository that owns the change. Name every contract
+   slug the change implements in the GREEN subject:
+   `feat(<scope>): <CONTRACT_SLUG>[, <SLUG>…] — implements SPEC-NNNN`
    or `fix(<scope>): <bug slug> — fixes SPEC-NNNN`.
+   In an umbrella, `cycle.py` combines the current branch histories of
+   the root and its immediate project repositories. Each repository
+   contributes its own commits. Scratch directories and linked directories
+   contribute none.
 
 ### Removing a test that catches nothing
 

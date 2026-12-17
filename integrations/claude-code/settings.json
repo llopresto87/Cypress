@@ -4,6 +4,18 @@
   "_hooks_comment": "UserPromptSubmit runs route-hook.py on every prompt and injects its output (hookSpecificOutput.additionalContext) so the route-first step happens deterministically. Both Claude Code and VS Code Copilot (Agent Hooks, Preview) read this .claude/settings.json hooks block. Path: Claude Code sets $CLAUDE_PROJECT_DIR to the repo root even when the session cwd is a subdirectory, so use it; Copilot falls back to $PWD (its hook cwd is the workspace root). The interpreter is the Python install.sh found at the seed's floor: `python3` when it is at the floor, else the python3.<n> it wrote in its place. '|| true' keeps it fail-open: a context hook always lets the prompt through. A script that is not there prints one 'cypress: hook script missing' line instead of nothing, and `install.sh --check` runs each context hook once (SPEC-0003, SPEC-0001).",
   "outputStyle": "orchestrator",
   "_outputStyle_comment": "The main session is no subagent, so .claude/agents/00-orchestrator.md never reaches it. install.sh places the orchestrator's charter and its always_loads as .claude/output-styles/orchestrator.md; keep-coding-instructions keeps Claude Code's own prompt, and CLAUDE.md still loads.",
+  "permissions": {
+    "deny": [
+      "Edit(//tmp/**)",
+      "Edit(//private/tmp/**)",
+      "Edit(//var/tmp/**)",
+      "Edit(//private/var/tmp/**)",
+      "Edit(//var/folders/**)",
+      "Edit(//private/var/folders/**)",
+      "Edit(//dev/shm/**)",
+      "Edit(//run/user/**)"
+    ]
+  },
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -50,6 +62,15 @@
           {
             "type": "command",
             "command": "f=\"${CLAUDE_PROJECT_DIR:-$PWD}/.claude/resume-hook.py\"; if [ -f \"$f\" ]; then python3 -S \"$f\"; else printf '%s\\n' \"cypress: hook script missing: $f; the guard is off. Re-run install.sh to restore it.\" >&2; fi"
+          }
+        ]
+      },
+      {
+        "matcher": "^(Bash|Write|Edit|MultiEdit|NotebookEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-$PWD}/.claude/durable-hook.py\"; if [ -f \"$f\" ]; then python3 -I -B \"$f\" || exit 2; else echo \"CYPRESS project write guard missing. Restore durable-hook.py before writing.\" >&2; exit 2; fi"
           }
         ]
       }

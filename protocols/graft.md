@@ -704,19 +704,14 @@ in the proposal, and the stamp records the plant as a 6.0.0-layout plant.
 A plant grown or last grafted before 7.0.0 carries lifecycle status as body
 prose (an ADR's `## Status` line, a spec's `**Status:**` bullet) in a
 vocabulary per kind, which nothing can query and which drifts from its index
-rows. The graft runs
-`python3 <seed>/tools/status-migrate.py --root <plant>/docs/graph` (dry run)
-and reports its table in the graft record; on the steward's ratification it
-re-runs with `--write`, moving each value into frontmatter in the schema's one
-vocabulary (`docs/graph/_schema.md` §"Lifecycle status") and leaving the body
-line as a pointer. What the tool cannot map it reports rather than invents: a
-threat model's `active` means "in force", not lifecycle debt, and its new home
-is the steward's call via `--map`; a companion the old record never stated is
-written `not recorded: <why>`. This moves plant-authored frontmatter, so it
-runs only on ratification, and it moves the plant's own value unchanged (the
-territory list above). The installer has already placed
-`docs/graph/status-register.py`; Phase 7 runs its lint after the write
-(`graft.gate.status-register`).
+rows. A newer plant can also import an older document. Check the records
+on every graft. Use the reviewed migration below for a single unambiguous
+status and date. For older vocabularies compare the dry run of
+`python3 <seed>/tools/status-migrate.py --root <plant>/docs/graph`. Its table
+helps the owner resolve exceptions. A threat model's `active` can mean "in
+force". Never classify it as an ADR or guess its lifecycle. Settle the
+meaning, date, evidence and any successor with the author. Preserve the
+original annotation. Phase 7 runs the installed status register.
 
 #### Shape migration: plant-authored artifacts whose form the seed has changed
 
@@ -739,6 +734,49 @@ in prose, with the reason; a graft that fast-forwards machinery without reading
 why it changed will re-apply the old shape's assumptions to the new files and
 call it done. The entries between the two versions are the migration's
 specification.
+
+**Check the actual records before placement.** From the new seed run
+`python3 tools/graft-shapes.py "$PLANT"`. Keep the report private. It can
+contain project text. The rehearsal saves `shapes-before.json` and
+`shapes-after.json` beside the ledger and compares the seed forms to the
+ledger base. Review changed forms even if no record fails. A new heading
+alone cannot tell you whether it applies retroactively.
+
+- `retain` keeps a readable form. `optional` offers a separate improvement
+  such as the two conversions below. Neither authorizes a rewrite.
+- `block` names an unresolved decision. Have the responsible author settle it
+  and review dependent briefs, references and verdicts. For an ambiguous
+  contract or failure key, establish which meaning each caller intended.
+  Keep plan history and invalidate affected evidence.
+- `migrate` shows the status, date and companions that would move and the
+  pointer left behind. Confirm the date really applies to the status.
+  Inspect every diff. The tool withholds the digest while any record blocks.
+
+After ratification, first try the exact proposal on a checkpointed copy.
+Apply it to the quiet target only if its fresh review produces the same digest.
+Use a new private backup directory outside both trees for each application.
+
+```sh
+python3 tools/graft-shapes.py "$PLANT" --apply "$DIGEST" --steward-ratified --backup-dir "$BACKUP"
+python3 tools/graft-shapes.py "$PLANT"
+```
+
+The second command must exit 0. The digest covers the proposed forms,
+files and output bytes. It grants no authority. The tool backs up all
+originals before replacing the first file. If interrupted, compare the
+files with `plan.json` in that backup, restore from the checkpoint or
+review the remaining proposal anew. Rehearse again from the reconciled
+records. After placement run the status, spec and plan checks, including
+`grill-lint.py --plan <path>` for each additional plan. Confirm the same
+increment IDs, dependencies, contract meanings and sign-offs survived.
+Record the rechecks and the owner's decisions. The shape check cannot
+establish that a project's tests still prove the claimed behavior.
+
+**When a future release changes a form**, name its compatibility rule in
+the release notes. Extend the seed's `graft-shapes.py` survey and GR-shapes
+tests with an old record, a current one and an ambiguous case. Require a
+second pass with no rewrite. A new meaning or an unknown form goes to the
+owner until a reviewed conversion exists.
 
 **The worked example, monolithic plan-of-record to ledger + child files
 (7.16.0).** A plan's §9 holds every increment ever planned: contracts, RED
@@ -1410,14 +1448,14 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.kernel` | every kernel destination this plant carries holds the seed's `core/AGENTS.md` body | the same audit's kernel-currency check gates the exit code, but it reads exactly two files, `<plant>/AGENTS.md` and `<plant>/CLAUDE.md`. In compose mode (the stamp's `kernel_mode: compose`) AGENTS.md is the plant's hub and is not compared, and CLAUDE.md is compared after its `@AGENTS.md` line and the blank line. A plant whose stamp lists `github-copilot` has a third, and the audit is silent on it: add `cmp <plant>/.github/copilot-instructions.md <seed>/core/AGENTS.md` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.schema` | the plant's `_schema.md` still describes the machinery this graft installed | the same audit's node-schema line | report: it does **not** gate the exit code, so read the line; the remedy is a ratified MERGE (Phase 3) | detective |
 | `graft.gate.engine` | the plant runs the seed's current graph engines, each with its own config preserved | the same audit's engine-currency check, via the three `--engine=<plant>:<seed>` pairs `graft.gate.customization` passes, each reported on its own line naming its plant file. Each value is a **pair**; a single path is malformed and the audit refuses it rather than skipping the check | report: the audit prints `graph engine STALE` without gating the exit code, as `graft.gate.schema` does, so read the line: ratify only when every engine is current, or is a superset recorded as KEEP-PLANT. Reconcile a stale engine with `tools/graft-graph-engine.py`. The one thing here that gates is a malformed or unreadable `--engine` pair, and it gates because the check did not run | detective |
-| `graft.gate.workflow` | installed workflow and configured engines agree with the new seed, recorded hosts pass their checks | `python3 <seed>/tools/graft-ready.py <plant> <seed>` after adoption and any later remedy. The rehearsal checks the staged files and host results only | BLOCK on a missing or divergent component or failed check. Follow the Phase 7 adoption steps and verify the applied plant again | hard |
+| `graft.gate.workflow` | workflow and engines agree with the new seed, project records are compatible and recorded hosts pass | `python3 <seed>/tools/graft-ready.py <plant> <seed>` after adoption and any remedy. Rehearsal compares the project records before and after placement | BLOCK on required shape work, unexpected record changes in rehearsal, divergent machinery or a failed check. Reconcile and verify the applied plant again | soft |
 | `graft.gate.scaffolds` | no `docs/graph/` leaf is still byte-identical to its `templates/docs/**` template; an unfilled model map, `docs/graph/models.md`, is a `DISCLOSED` line and passes (every agent inherits its caller's model) | `tools/graft-audit.py <plant> <seed> --unfilled` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.coverage` | every capability this graft carried was grown, or is answered | `python3 <seed>/tools/growth-audit.py <plant> <seed> --after-graft`; non-zero blocks | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.routes` | the upgraded graph routes, the agent router is clean, and every context hook the plant wires runs and prints its context | `python3 docs/graph/graph-lint.py`, a representative `--plan`, `python3 docs/graph/agent-lint.py --lint` and `--eval` where installed, the eval gated on the plant's own adversarial baseline: a graft that brings the routing corpus, or changes the plant's roster, records it first with `--eval --record-baseline`, because the seed's budget was measured over the seed's roster and a plant's extra specialists change the number (SPEC-0002); then `install.sh <host> --check --project-dir <plant>` once for each host in the stamp's `tools`. That check runs each wired `UserPromptSubmit` and `SessionStart` hook once, on an envelope with no session id, writes nothing in the plant, and fails naming any hook whose script is missing, exits non-zero or prints nothing (SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK). The hooks are fail-open in a session, so this is the step that finds a dead one before a session runs without its route. The same check names each agent or skill in a harness directory with no graph home: `RETIRED` for an `origin: seed` one the running seed does not ship, `ORPHAN` for one the plant authored there (SPEC-0001 CHECK_FLAGS_RETIRED_HARNESS_ENTRY, CHECK_FLAGS_ORPHAN_HARNESS_ENTRY), and each `origin: seed` protocol or method node the seed no longer ships `RETIRED` (CHECK_FLAGS_RETIRED_GRAPH_NODE). Those lines do not gate this row; they feed migration steps (c) and (d). Its `ADAPTATION` lines do gate it (Phase 3, "A plant's role adaptations are rootstock"); `tools/graft-run.py` reads them from the stage copy's graph with the seed's own composer, so they stay on the row even when the installer stopped on them, and then the row says that placement and recomposition did not run and that its other findings describe the copy as it stands. `tools/graft-run.py`'s rehearsal runs this second half once per host on the stage copy and reports, in this row, the hooks that ran, the hooks that failed and the flagged entries, then `RETIRED_LINT_CLAUSE`: how many graph-lint errors name a RETIRED node's `id`, which ids, and that each clears with that node's deletion by name, migration (d); the row still takes graph-lint's verdict (SPEC-0001 GRAFT_RUN_TIES_LINT_ERRORS_TO_RETIRED_NODES) | BLOCK: fix the node, not the linter. A failed hook is restored by re-running the installer for its host, which is an apply with its own backup date, as under `graft.gate.projection-drift` | soft |
 | `graft.gate.status-register` | a migrated plant's lifecycle status is queryable and agrees with its index rows | `python3 docs/graph/status-register.py --root docs/graph` | BLOCK, or N-A where no status migration was ratified | soft |
 | `graft.gate.plans` | the upgraded engines raise no new defect over the plans the plant already has, so the next work session starts on a green plan | `python3 docs/graph/grill-lint.py` and `python3 docs/graph/spec-lint.py` on the plant before the graft and again after it; `tools/graft-run.py` runs both on the stage copy and names each defect present only after the upgrade (a new rule over an existing §6 row, for example an unpressed `expensive` decision); defects the plans already had are counted, not gated | BLOCK: put each raised defect to the owner as a numbered decision (Phase 8) with its remedy, for a press verdict the pass or `waived by owner <date>`, and record the answer in the plan before the next work session; a work session that meets the defect at its gate is doing a graft's unfinished work | soft |
 | `graft.gate.prose` | the prose this graft authored into the plant meets the plant's own prose floor | `python3 docs/graph/prose-lint.py --file <node>` for each node Phases 4–6 wrote or re-wove (`--against <rev>` where the plant's Git state names one) | BLOCK the item: re-author; never lower the linter | soft |
-| `graft.gate.adopted-instructions` | every instruction file the kernel replaced has a ledger row, and every ledger row has an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Three outcomes, and the command separates them: no backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
+| `graft.gate.adopted-instructions` | every project instruction file the kernel replaced has a ledger row and an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Exempt only byte-identical copies of the current or ledger-base seed kernel, optionally preceded by the exact compose import and blank line. No backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
 | `graft.gate.recreated-nodes` | a node the installer re-created is re-applied or ratified, so no deliberate deletion is silently reverted | `.cypress/recreated-nodes.txt`, this run's whole list (the next run rewrites it, so read it before any remedy re-runs the installer), less each node the ledger classes SEED-NEW: new in the seed, it was never the plant's to delete | report each path; a deliberate deletion the steward confirms is re-applied, else ratified in the plant's record | detective |
 | `graft.gate.roster-delta` | the specialists this graft added or renamed are handed to the plant's next session | diff the plant's `docs/graph/agents/` against the base seed's roster; cite `delegation.harness-registration` | report: this session cannot verify them spawnable, and saying it did would be the claim the fact exists to prevent | detective |
 | `graft.gate.stamp` | the plant records the seed it now carries, with dated provenance | read `version` from `<plant>/.cypress/seed.json` and compare with the seed's `manifest.json`; `growth-audit.py` reports `STALE` when stamp and coverage record disagree | BLOCK: a stamp that disagrees with the coverage record means the upgrade was audited against a seed the plant does not carry | soft |
@@ -1430,9 +1468,9 @@ files against the ledger and the record, after every remedy has run.
 Every row names its command, or the judgment and who owns it (`rule.verify`): a
 row whose Command cell reads `none` names its judge.
 
-The Class column uses `verify.gate-classes`. Nothing here is `hard`: no
-harness prevents a steward applying an upgrade, and saying so is the point of
-the column.
+Classes follow `verify.gate-classes`. The read-only workflow check is soft
+and failure blocks sign-off. Automatic adoption checks readers before
+writing engines and runs host checks after placement.
 
 **What `--tokens` is, and what a clean result is worth.** The customization
 audit's whole verdict is bounded by the vocabulary it is given. Explicit tokens
@@ -1842,8 +1880,8 @@ State the summary in the chat, and record a provenance entry in the plant's own
 ## Shape migrations proposed (plant-authored artifacts in a superseded form; N/A if none)
 - <artifact — form it carries → form the seed now defines, the version that changed it, what that buys, and the conversion; PROPOSED / RATIFIED / DECLINED; applied only once RATIFIED.>
 
-## Status migrated (pre-7.0.0 plant; N/A otherwise)
-- <status-migrate.py table: path — old value → `status` + companions; items reported-not-migrated, with the steward's `--map` decision>
+## Status migrated (including individual older records)
+- <reviewed digest and backup, path, original status and date, resulting companions, owner decisions and applied checks, or no conversion needed>
 
 ## Evidence-first migration (pre-8.7.0 base; N/A otherwise)
 - <base version; delivery_rules.py --scan findings by page; conversion proposed, started or declined by the owner>

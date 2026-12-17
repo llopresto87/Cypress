@@ -69,14 +69,14 @@ bytes. This spec holds what their existing tests assert.
     SPEC-0023-plant-lint-engines (FRONTMATTER_STATUS_REGISTER_READS_LIKE_THE_SHARED_READER);
   - the register's finding on a file it cannot read, held by
     `tests/test-lint-audibility.sh` and stated by no spec (§11);
-  - `status-migrate.py`'s report-only kinds, `--map` and `--kind`, which no test
-    exercises (§11);
+  - prompt and data contract mappings, `--map` and `--kind` (§11);
   - the ledger form's own lint (`grill-lint.py` resolving the index), which
     checks the form, where `verify-ledger.py` checks that nothing moved.
 
 ## 3. User-facing behavior
 
-A steward grafting an older plant runs `python3 <seed>/tools/status-migrate.py
+For a graft, use the reviewed record migration in SPEC-0012. A steward
+investigating older mappings separately runs `python3 <seed>/tools/status-migrate.py
 --root <plant>/docs/graph`, reads the table of what would move, then adds
 `--write`. Each migrated record gains `status:`, its date when the record holds
 one, its owner and companions, and its body section becomes a pointer; a record
@@ -195,6 +195,13 @@ flag, a case function), with the step after it.
   status lint names the date as owed rather than the migration stamping the
   day it ran
 - **Check:** covered — tests/test-status-migrate.sh::adr-0008-undated.md (step 6)
+
+### Contract: MIGRATE_KEEPS_THREAT_MODELS_OUT_OF_ADRS
+- **Given:** a threat model in the decisions directory whose old status
+  also belongs to the ADR vocabulary
+- **When:** the steward runs the legacy migration without a mapping
+- **Then:** it reports an owner decision and leaves the record untouched.
+- **Check:** test — tests/test-status-migrate.sh::threat_is_not_adr
 
 ### The status register
 
@@ -462,16 +469,19 @@ exit 1
 
 ## 10. Test design
 
-None: every contract is `covered` by an existing step or case of
-`tests/test-status-migrate.sh`, `tests/test-status-register.sh` or
-`tests/test-verify-ledger.sh`, read for what it asserts. No new test is owed.
+The original cases cover the register, migration and ledger. The directory
+collision needs a separate regression.
+
+| Risk | Test | Covers | Origin | Status |
+|---|---|---|---|---|
+| a threat model is silently accepted as a decision | tests/test-status-migrate.sh::threat_is_not_adr | MIGRATE_KEEPS_THREAT_MODELS_OUT_OF_ADRS | bug | green |
 
 ## 11. Open questions
 
 | Question | Why it matters | Current assumption | Owner | Resolves by |
 |---|---|---|---|---|
 | `status-register.py`'s docstring and its `--root` help both say the default is `.`; the code's default is `docs/graph/` when it exists and the working directory otherwise, and the default sweep skips `tests/fixtures/` subtrees | a reader of `--help` expects a whole-tree sweep and gets the graph; REGISTER_DEFAULT_ROOT_PREFERS_THE_GRAPH and REGISTER_DEFAULT_SWEEP_SKIPS_VIOLATION_FIXTURES assert the code | the code is right; the docstring and help are stale | architect | a later round edits the two strings |
-| `status-migrate.py` reports threat models, prompt contracts and data contracts without migrating them, and applies `--map KIND:OLD=NEW` and `--kind`; no test exercises any of the three | they keep a threat model's `active`, which means "in force", from being rewritten without the owner's mapping: an integrity guard with no test | uncovered, owed a decision | owner | a decision to add a case or record the gap as accepted |
+| Are prompt and data contracts, `--map` and `--kind` covered end to end? | Incorrect mappings can change lifecycle meaning | Only the threat model collision has a regression | owner | a separate mapping case |
 | `status-migrate.py` replaces each `:` in a `status_note` with ` -` (an annotation `owner: dev` lands as `owner - dev`), while its `split_annotation` docstring says nothing the author wrote is dropped, only relocated | the note is the author's text, changed on the way; seen on a probe of 2026-11-30, no test asserts it | the replacement keeps the frontmatter one `key: value` per line; the docstring overstates | architect | a later round |
 | `verify-ledger.py` exits 1 on an index row that points at a leaf not on disk and on a ledger with no index table; no case asserts either | the first is part of the byte-for-byte proof: a row naming nothing is a leaf the rebuild cannot hold | uncovered, owed a decision | owner | a decision to add a case or record the gap as accepted |
 | `verify-ledger.py`'s docstring promises exit 2 on a read error; a leaf it cannot read raises a `PermissionError` out of `main`, a traceback and exit 1, seen on a probe of 2026-11-30 | exit 1 reads as "the rebuild differs" | the code's behaviour stands until a round fixes it; no test asserts it | architect | a later round |
@@ -479,6 +489,8 @@ None: every contract is `covered` by an existing step or case of
 | `tests/test-status-register.sh` introduces its last block as "Cases 12-15"; case 15 was folded into case 1 | a stale count in a test comment | the session edits the comment; this spec does not touch `tests/` | session | the session after this spec lands |
 
 ## 12. Changelog
+
+- 2026-12-17 — Threat models in the decisions folder bypass the ADR mapper.
 
 - 2026-11-30 — created back-written from the existing tests by the owner's
   decision of 2026-11-30 to pay the spec debt found by the evidence-first

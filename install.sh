@@ -655,6 +655,16 @@ def walk(a, b, path):
             else:
                 out.append(p)
     elif isinstance(a, list):
+        # New seed rules can take the old positions of local rules. Match whole
+        # entries in permission and hook arrays, report only the old path.
+        if isinstance(b, list) and path.startswith(("permissions.", "hooks.")):
+            remaining = list(b)
+            for i, v in enumerate(a):
+                if v in remaining:
+                    remaining.remove(v)
+                else:
+                    out.append(f"{path}[{i}]")
+            return
         for i, v in enumerate(a):
             p = f"{path}[{i}]"
             if isinstance(b, list) and i < len(b):
@@ -847,7 +857,8 @@ seed_kernel_body() {
     local f="$1" k="$SEED_ROOT/core/AGENTS.md"
     cmp -s "$k" "$f" && return 0
     earlier_seed_kernel "$f" && return 0
-    [[ "$(head -n 1 "$f" 2>/dev/null)" == "$COMPOSE_IMPORT" ]] || return 1
+    # Never discard a plant instruction on line two as a compose separator.
+    cmp -s <(printf '%s\n\n' "$COMPOSE_IMPORT") <(head -n 2 "$f") || return 1
     cmp -s "$k" <(tail -n +3 "$f") || earlier_seed_kernel <(tail -n +3 "$f")
 }
 
@@ -2766,6 +2777,8 @@ install_claude_code() {
     # Bounded-execution guard (PreToolUse on Bash; referenced by settings.json).
     place_file "$SEED_ROOT/integrations/claude-code/bound-hook.py" \
                "$PROJECT_DIR/.claude/bound-hook.py"
+    place_file "$SEED_ROOT/integrations/claude-code/durable-hook.py" \
+               "$PROJECT_DIR/.claude/durable-hook.py"
     # Cold-resume guard (PreToolUse on SendMessage; referenced by settings.json).
     place_file "$SEED_ROOT/integrations/claude-code/resume-hook.py" \
                "$PROJECT_DIR/.claude/resume-hook.py"
@@ -2822,7 +2835,7 @@ install_opencode() {
     local backups_before=${#BACKUPS_MADE[@]}
     place_file "$SEED_ROOT/integrations/opencode/opencode.json" "$PROJECT_DIR/opencode.json"
     name_dropped_settings_keys "$PROJECT_DIR/opencode.json" "$backups_before"
-    # The hook core: the same route-hook.py, status-hook.py and bound-hook.py
+    # The hook core: the same route-hook.py, status-hook.py and the two write and execution guards
     # Claude Code runs, byte-identical, so every hooked host keeps one decision
     # (ADR-0024). The plugin below is the OpenCode 2 envelope that runs them
     # from here: it finds this directory beside its own.
@@ -2833,6 +2846,8 @@ install_opencode() {
                "$PROJECT_DIR/.opencode/hooks/status-hook.py"
     place_file "$SEED_ROOT/integrations/claude-code/bound-hook.py" \
                "$PROJECT_DIR/.opencode/hooks/bound-hook.py"
+    place_file "$SEED_ROOT/integrations/claude-code/durable-hook.py" \
+               "$PROJECT_DIR/.opencode/hooks/durable-hook.py"
     # Route suggestion, status register and the bounded-execution guard through
     # the cores. OpenCode 2 loads .opencode/plugins/ by convention; the plugin
     # imports only the host's bundled package, so no install step follows.
@@ -2845,7 +2860,7 @@ install_opencode() {
     log "  .opencode/agents/     (projection of docs/graph/agents/, model: lines from the map)"
     log "  .opencode/skills/     (harness projection of docs/graph/skills/)"
     log "  .opencode/commands/   (tool-specific slash commands)"
-    log "  .opencode/hooks/      (route-hook.py, status-hook.py, bound-hook.py — the hook core the plugin runs)"
+    log "  .opencode/hooks/      (route-hook.py, status-hook.py, bound-hook.py, durable-hook.py — the hook core the plugin runs)"
     log "  .opencode/plugins/    (cypress.ts — route suggestion, status register, bounded execution)"
     log "  opencode.json         (commit to share with team)"
     log_registration_notice ".opencode/agents/"
@@ -2942,7 +2957,7 @@ install_codex() {
     render_codex_agents "$STAGE/codex/agents"
     project_codex_agents "$STAGE/codex/agents"
     local script
-    for script in route-hook.py status-hook.py bound-hook.py compact-hook.py; do
+    for script in route-hook.py status-hook.py bound-hook.py durable-hook.py compact-hook.py; do
         place_file "$SEED_ROOT/integrations/claude-code/$script" "$PROJECT_DIR/.codex/$script"
     done
     place_file "$SEED_ROOT/integrations/codex/hook.py" "$PROJECT_DIR/.codex/hook.py"
@@ -3857,7 +3872,7 @@ report_recreated_nodes() {
 # code-anchor line or its not-checked line even when the status register is
 # absent or silent (SPEC-0003 STATUS_HOOK_RESETS_WITHOUT_REGISTER), so "printed
 # nothing" names a broken script, never a quiet plant. A PreToolUse guard
-# (bound-hook.py, resume-hook.py) is not run, only looked for: a missing script
+# is not run. Check the durability guard against its seed source. A missing script
 # fails the check naming the event, matcher and path
 # (CHECK_REPORTS_A_MISSING_BLOCKING_HOOK_SCRIPT). Each hook runs on the interpreter its
 # command or extension names (place_hook wrote it), so an interpreter this
@@ -3900,6 +3915,46 @@ def interpreter_problem(name):
                 f"{'.'.join(map(str, FLOOR))} ({got or 'no version'})")
     return usable[name]
 
+
+integrations = Path(os.environ["SEED_TOOLS"]).parent / "integrations"
+claude = integrations / "claude-code"
+
+
+def durable_core(folder):
+    dest = root / folder / "durable-hook.py"
+    if dest.read_bytes() != (claude / dest.name).read_bytes():
+        raise ValueError(f"STALE {dest}")
+
+
+def durable_settings(settings):
+    """Local guards may coexist. Neither a lookalike command nor an inactive hook counts."""
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    template = (claude / "settings.json").read_text(encoding="utf-8")
+    deny = (data.get("permissions") or {}).get("deny")
+    if not isinstance(deny, list) or not all(rule in deny for rule in json.loads(template)["permissions"]["deny"]):
+        raise ValueError("merge permissions.deny for system temporary storage")
+    if data.get("disableAllHooks"):
+        raise ValueError("project hooks are disabled")
+    for group in data["hooks"].get("PreToolUse", []):
+        match = re.search(r"\b(python3(?:\.\d+)?) -I -B ", json.dumps(group))
+        if match:
+            want = json.loads(template.replace("python3 -I", match[1] + " -I"))
+            if group in [g for g in want["hooks"]["PreToolUse"] if "durable-hook.py" in str(g)]:
+                problem = interpreter_problem(match[1])
+                if problem:
+                    raise ValueError(problem)
+                return
+    raise ValueError("merge the current PreToolUse write guard")
+
+
+if " claude-code " in os.environ["CYPRESS_CHECK_HOSTS"] or (root / ".claude/durable-hook.py").is_file():
+    try:
+        durable_core(".claude")
+        durable_settings(root / ".claude/settings.json")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        print(f"[seed] WARNING: --check: .claude/durable-hook.py: {error}. "
+              "Preserve local settings during graft.", file=sys.stderr)
+        failed = 1
 
 for rel in (".claude/settings.json", ".github/hooks/route.json", ".github/hooks/status.json"):
     path = root / rel
@@ -3966,7 +4021,7 @@ if " codex " in os.environ["CYPRESS_CHECK_HOSTS"] or (root / ".codex/hook.py").i
         sys.path.insert(0, str(seed / "codex"))
         from wiring import verify
         runner = verify(cx / "hooks.json")
-        for script in ("hook.py", "route-hook.py", "status-hook.py", "bound-hook.py", "compact-hook.py"):
+        for script in ("hook.py", "route-hook.py", "status-hook.py", "bound-hook.py", "durable-hook.py", "compact-hook.py"):
             origin = "codex" if script == "hook.py" else "claude-code"
             if (cx / script).read_bytes() != (seed / origin / script).read_bytes():
                 raise ValueError(f"STALE .codex/{script}")
@@ -3997,6 +4052,13 @@ oc_plugin = root / ".opencode/plugins/cypress.ts"
 oc_guards = []
 if oc_plugin.is_file():
     runner = TS_RUNNER.search(oc_plugin.read_text(encoding="utf-8", errors="replace"))
+    try:
+        durable_core(".opencode/hooks")
+        if "durable-hook.py" not in oc_plugin.read_text(encoding="utf-8"):
+            raise ValueError("merge the write guard into the OpenCode plugin")
+    except (OSError, ValueError) as error:
+        print(f"[seed] WARNING: --check: OpenCode durable-hook.py: {error}", file=sys.stderr)
+        failed = 1
     for event, script in (("UserPromptSubmit", "route-hook.py"), ("SessionStart", "status-hook.py")):
         hooks.append((event, ".opencode/hooks/" + script, "argv", runner.group(1) if runner else "python3"))
     oc_guards.append(("shell", ".opencode/hooks/bound-hook.py"))
@@ -4027,6 +4089,10 @@ for matcher, script, *guarded in guards:
     name = f"hook PreToolUse[{matcher}] {script}"
     if (root / script).is_file():
         print(f"[seed] --check: {name} is present; a guard is not run.")
+    elif script == ".claude/durable-hook.py":
+        print(f"[seed] WARNING: --check: {name} is wired but missing. "
+              "Writes block until the project guard is restored.", file=sys.stderr)
+        failed = 1
     elif guarded and not guarded[0]:
         # An older seed's wiring runs the script with no existence test: the
         # interpreter exits 2 on a missing file and the host blocks the tool

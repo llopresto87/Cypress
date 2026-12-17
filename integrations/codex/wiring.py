@@ -32,7 +32,7 @@ def project_bindings(path):
                     raise ValueError(f"{path}: malformed {event} hook")
                 cmd = hook.get("command", "")
                 owned = isinstance(cmd, str) and cmd.startswith("root=$(git rev-parse --show-toplevel ") and any(
-                    f"$root/.codex/{name}" in cmd for name in ("hook.py", "bound-hook.py")
+                    f"$root/.codex/{name}" in cmd for name in ("hook.py", "bound-hook.py", "durable-hook.py")
                 )
                 if owned:
                     managed.setdefault(event, []).append({**group, "hooks": [hook]})

@@ -848,14 +848,20 @@ case_interpreter_floor() {
   # (a) found: claude-code and prime-agent wired on python<floor>.
   rc=0; out="$(PATH="$bin:$base" bash "$ROOT/install.sh" claude-code prime-agent --project-dir "$T/a" 2>&1)" || rc=$?
   [[ $rc -eq 0 ]] || { arm_fail "(a) the install on python$floor exited $rc: $(tail -3 <<<"$out")"; arms_done "E16 HOOKS_RUN_ON_THE_FLOOR_INTERPRETER"; return; }
-  python3 - "$T/a/.claude/settings.json" "python$floor" <<'PY' || arm_fail "(a) .claude/settings.json: see the line above"
+  python3 - "$T/a/.claude/settings.json" "python$floor" "$ROOT/integrations/claude-code/settings.json" <<'PY' || arm_fail "(a) .claude/settings.json: see the line above"
 import json, re, sys
 want, cmds = sys.argv[2], []
-for entries in json.load(open(sys.argv[1], encoding="utf-8"))["hooks"].values():
+actual = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]
+expected = json.load(open(sys.argv[3], encoding="utf-8"))["hooks"]
+for entries in expected.values():
+    for group in entries:
+        for hook in group["hooks"]:
+            hook["command"] = hook["command"].replace("python3 ", want + " ")
+for entries in actual.values():
     for e in entries:
         cmds += [h["command"] for h in e["hooks"]]
 bad = [c for c in cmds if want not in c or re.search(r"(^|[\s;])python3\s", c)]
-if len(cmds) != 8 or bad:
+if not cmds or actual != expected or bad:
     sys.exit(f"{len(cmds)} hook command(s); not calling {want} alone: {bad}")
 PY
   for f in route-extension.ts status-extension.ts; do
@@ -1121,7 +1127,7 @@ p = sys.argv[1] + "/.claude/settings.json"
 d = json.load(open(p))
 d["theme"] = "dark"
 d["permissions"] = {"deny": ["Bash(rm:*)", "Read(.env)", "WebFetch"]}
-d["hooks"]["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "command": "true"}]})
+d["hooks"]["PreToolUse"].insert(0, {"matcher": "Write", "hooks": [{"type": "command", "command": "true"}]})
 json.dump(d, open(p, "w"), indent=2)
 p = sys.argv[1] + "/opencode.json"
 d = json.load(open(p))
@@ -1133,9 +1139,10 @@ PY
   local line bak
   line="$(grep 'settings.json: ' <<<"$out" | grep 'not in the new file' || true)"
   [[ -n "$line" ]] || arm_fail "(a) no line names the keys .claude/settings.json lost"
-  for k in 'hooks.PreToolUse\[2\]' 'permissions' 'theme'; do
-    grep -q "$k" <<<"$line" || arm_fail "(a) the settings line does not name $k: ${line:0:300}"
+  for k in 'hooks.PreToolUse[0]' 'permissions.deny[0]' 'permissions.deny[1]' 'permissions.deny[2]' 'theme'; do
+    grep -Fq "$k" <<<"$line" || arm_fail "(a) the settings line does not name $k: ${line:0:300}"
   done
+  ! grep -Eq 'hooks\.PreToolUse\[[1-9]' <<<"$line" || arm_fail "(a) reordered stock hooks were reported lost"
   bak="$(ls -1 "$T"/.claude/settings.json.bak-* 2>/dev/null | head -1)"
   [[ -n "$bak" ]] && grep -qF "$bak" <<<"$line" || arm_fail "(a) the settings line does not name the backup ${bak:-<none>}"
   grep -q 'upgrade by graft' <<<"$line" || arm_fail "(a) the settings line does not say edited host settings upgrade by graft"

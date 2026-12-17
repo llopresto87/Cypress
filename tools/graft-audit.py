@@ -354,6 +354,7 @@ ADAPTER_MACHINERY = {
     ".claude/status-hook.py": "integrations/claude-code/status-hook.py",
     ".claude/compact-hook.py": "integrations/claude-code/compact-hook.py",
     ".claude/bound-hook.py": "integrations/claude-code/bound-hook.py",
+    ".claude/durable-hook.py": "integrations/claude-code/durable-hook.py",
     ".claude/resume-hook.py": "integrations/claude-code/resume-hook.py",
     ".claude/agent-lint.py": "integrations/claude-code/agent-lint.py",
     ".claude/frontmatter.py": "templates/knowledge-graph/frontmatter.py",
@@ -363,6 +364,7 @@ ADAPTER_MACHINERY = {
     ".codex/route-hook.py": "integrations/claude-code/route-hook.py",
     ".codex/status-hook.py": "integrations/claude-code/status-hook.py",
     ".codex/bound-hook.py": "integrations/claude-code/bound-hook.py",
+    ".codex/durable-hook.py": "integrations/claude-code/durable-hook.py",
     ".codex/compact-hook.py": "integrations/claude-code/compact-hook.py",
     ".github/hooks/route-hook.py": "integrations/claude-code/route-hook.py",
     ".github/hooks/status-hook.py": "integrations/claude-code/status-hook.py",
@@ -380,6 +382,7 @@ ADAPTER_MACHINERY = {
     ".opencode/hooks/route-hook.py": "integrations/claude-code/route-hook.py",
     ".opencode/hooks/status-hook.py": "integrations/claude-code/status-hook.py",
     ".opencode/hooks/bound-hook.py": "integrations/claude-code/bound-hook.py",
+    ".opencode/hooks/durable-hook.py": "integrations/claude-code/durable-hook.py",
     ".opencode/plugins/cypress.ts": "integrations/opencode/cypress-plugin.ts",
     "EXPERT_SEED_INSTALL_PROMPT.md": "INSTALL_PROMPT.md",
 }
@@ -1069,7 +1072,8 @@ def _expand(word: str) -> list:
     if m:
         paths = [word[:m.start()] + alt.strip() + word[m.end():]
                  for alt in m.group(1).split(",")]
-    return [p.strip().lstrip("./") for p in paths if p.strip()]
+    return [p.strip().removeprefix("./") for p in paths if p.strip() and not Path(p.strip()).is_absolute()
+            and ".." not in Path(p.strip()).parts]
 
 
 def kept_artifacts(body):

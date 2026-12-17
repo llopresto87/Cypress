@@ -63,6 +63,14 @@ decisions produce and shrinks a suite no design produced.
   another increment's behaviour exists is the exception, named with its
   reason in the plan.
 
+- **Keep the conditions that matter together.** At the decision that
+  consumes the data, name a plausible mistake the proposed check would
+  miss. If the contract distinguishes two sources even when their values
+  coincide, make those values coincide in one case and check both sources.
+  If that case would hide swapped inputs, use a distinguishable pair in
+  another existing case. Strengthen a row before adding one. Keep the
+  expected result grounded in the contract.
+
 ## Shrinking (`suite-design.shrink`)
 
 - **Shrink on purpose, and only what no design produced.** An inherited

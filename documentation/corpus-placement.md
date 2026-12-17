@@ -68,7 +68,7 @@ named, whether or not a manifest matched them:
 | skill (generic or stack-keyed) | `docs/graph/skills/<name>.md`, a routable skill node | frontmatter `origin: corpus@<seed version>` |
 
 ```
-$ ./install.sh claude-code --expertise library-corpus/pypi/fastapi,tool-corpus/ops/resolved-dependency-gate --project-dir /tmp/ep
+$ mkdir -p .cypress && example=$(mktemp -d ./.cypress/corpus.XXXXXX) && ./install.sh claude-code --expertise library-corpus/pypi/fastapi,tool-corpus/ops/resolved-dependency-gate --project-dir "$example"
 ...
 [seed] placing the corpus pages recorded or listed for this plant (--expertise)
 [seed]   docs/graph/libraries/fastapi.md  (library-corpus/pypi/fastapi, corpus@8.1.0)

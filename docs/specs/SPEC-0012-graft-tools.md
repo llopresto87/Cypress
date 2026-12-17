@@ -33,7 +33,7 @@ status_evidence: tests/test-graft-tools.sh (the GT, GA, GL and GR cases each con
 
 ## 1. Summary
 
-Three seed tools carry a graft's mechanical half, and each runs against a
+Seed tools carry a graft's mechanical half, and each runs against a
 plant, which is somebody else's repository. `tools/graft-audit.py` reads the
 backups an install left and says whether the fast-forward buried a plant
 customization or overwrote plant knowledge, reports template scaffolds a
@@ -63,6 +63,7 @@ what an existing case in `tests/test-graft-tools.sh` already asserts.
   - `tools/graft-audit.py --record`
   - `tools/graft-ledger.py`: the classes, and the base by tag, by content
     lineage, as a lower bound and from `--base-dir`
+  - `tools/graft-shapes.py` and record compatibility in `tools/graft-ready.py`
   - `tools/graft-run.py`: the stage refusal, the untouched plant, the stage
     copy and its install log, the engines in the stage, the derived tokens,
     the gate table and the exit code it sets, the base passed to the audit,
@@ -528,6 +529,22 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   Rehearsal and live activation are separate evidence.
 - **Check:** test — tests/test-graft-tools.sh::case_graft_adopts_workflow (GR-ready)
 
+### Contract: GRAFT_RECONCILES_RECORD_SHAPES
+- **Given:** project records of mixed ages, including specs and decisions
+  with dated status in prose, even under a current seed stamp
+- **When:** the steward rehearses a graft and checks the applied workflow
+- **Then:** both checks hold handoff for required conversions or unresolved
+  meanings. The survey preserves valid records and separates optional work.
+  It flags ambiguous contract keys. An unreadable lint verdict blocks the
+  rehearsal even when the same reader failed before placement.
+- **And:** only the reviewed digest, ratification and a new external backup
+  directory permit the bounded status move. Back up the entire write set
+  before replacing a file. Refuse stale inputs, links and unresolved records.
+  Recheck the output hashes. Preserve the decision body, coverage, trust
+  choices, evidence and plan IDs. An interrupted writer can leave a prefix
+  applied. Survey again before resuming.
+- **Check:** test — tests/test-graft-tools.sh::case_graft_record_shapes (GR-shapes)
+
 ### Contract: GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE
 - **Given:** that run, and the Phase 7 table of the seed's `protocols/graft.md`
   (at least ten rows)
@@ -687,10 +704,11 @@ and add the adaptation node to it.
   RECORD_WITH_NO_READABLE_FILE_FAILS_CLOSED,
   UNFILLED_REMEDIES_NEED_UNFILLED_AND_EXCLUDE_EACH_OTHER,
   GRAFT_RUN_REFUSES_A_STAGE_INSIDE_THE_PLANT and
-  GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL.
+  GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL and GRAFT_RECONCILES_RECORD_SHAPES.
 - **Side effects:** `graft-ledger.py` writes nothing, bytecode included.
   `graft-audit.py` writes only under `--unfilled --rename` or `--prune`.
-  `graft-run.py` writes only in the stage.
+  `graft-run.py` writes only in the stage. An approved `graft-shapes.py`
+  apply writes the reviewed records and a private backup outside the plant.
 
 ## 6. Data shapes
 
@@ -704,7 +722,15 @@ and add the adaptation node to it.
 - `graft-ledger.py <plant> <seed> [--base] [--base-dir <dir>]`
 - `graft-run.py <plant> <seed> --stage <dir> [--tools <a,b,...>]`
 
+- `graft-shapes.py <plant> [--json] [--apply SHA256 --steward-ratified --backup-dir NEW]`
+  reports `cypress.graft-shapes/1` with target version, seed form hashes,
+  per-record action, reason and hashes, proposed diffs and an approval
+  digest only for a complete actionable proposal.
+
 ### Exit codes, as the code returns them
+
+- graft-shapes returns 0 when compatible, 1 for a migration or decision and
+  2 for a refused or incomplete operation.
 
 - graft-audit: 0 clean; 1 a gate hit (CUSTOMIZED, a knowledge overwrite, an
   `UNMAPPED` backup, a STALE or EXTENDED kernel, an `--engine` check that did
@@ -807,6 +833,8 @@ base: v1.1.0 (from the tag of the stamped version 1.1.0)
 
 - [x] AC-10: the applied plant must pass GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW before handoff.
 
+- [x] AC-11: GRAFT_RECONCILES_RECORD_SHAPES holds for the applied workflow and the reviewed record migration.
+
 ## 10. Test design
 
 Every contract of the 2026-11-30 back-writing is `covered` by an existing case
@@ -821,6 +849,7 @@ on the state earlier cases leave in the same temporary directory.
 
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
+| a stamped plant loses decisions or uses an incompatible record | tests/test-graft-tools.sh::case_graft_record_shapes | GRAFT_RECONCILES_RECORD_SHAPES | design | green |
 | the version advances while the installed workflow stays behind or replacement loses plant test settings | tests/test-graft-tools.sh::case_graft_adopts_workflow | GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW | design | green |
 | a graft rewrites, retargets or drops a plant's role adaptation, or passes one the running seed cannot compose | tests/test-graft-tools.sh::case_graft_preserves_role_adaptations | GRAFT_PRESERVES_ROLE_ADAPTATIONS | design | green |
 | a lost line in a graph source's backup is hidden by an adaptation that carries the same words, or a derived file's changes hide behind its generated section | tests/test-graft-tools.sh::case_audit_source_loss_is_found_at_its_owner | GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER | design | green |
@@ -843,6 +872,9 @@ on the state earlier cases leave in the same temporary directory.
 | The comment above the GA cases in `tests/test-graft-tools.sh` (near line 862) says the GA cases other than GA-C3 are contained and no spec owns them | this spec now owns GA-C1, GA-C2, GA-C4 and GA-C5 | the comment is stale; the session that lands this spec fixes it | architect | the session landing this spec |
 
 ## 12. Changelog
+
+- 2026-12-17 — Added the record survey, bounded status migration and
+  rehearsal and applied compatibility checks (GR-shapes).
 
 - 2026-12-13 — Added applied workflow readiness and bounded engine adoption
   (GR-ready). A current stamp alone cannot close a graft.

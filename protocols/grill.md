@@ -212,6 +212,11 @@ unchanged either way: the required fields live with the increment, in whichever
 file holds it, and `grill-lint.py` refuses an index row with no file, a file no
 row points at, and an increment defined twice.
 
+Keep existing IDs when splitting work. A numeric ID may take a lowercase
+suffix with digits, such as `12b3`. Use the full ID in its heading, ledger
+row and dependencies. Keep a single value for each field. A repeated label
+makes the plan ambiguous and fails lint.
+
 Increments live under §9 ONLY (inline, or in the ledger files it
 indexes), because `grill-lint.py` runs its plan checks (dependency order,
 required fields, spec alignment) on §9 and its ledger alone. A second spec

@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.36 (decision fidelity and scoped verification, 2026-12-17), 0.35 (umbrella history and lettered increment IDs, 2026-12-13), 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -968,6 +968,10 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **When:** `spec-lint.py --slice SLUG` runs, with or without `--lines`
 - **Then:** it prints the contract's block and each §10 row whose Covers cell
   names the slug, under its table header
+- **And:** if one spec gives a requested slug more than one declaration,
+  including a contract and a failure, name the conflicting lines and withhold
+  that key everywhere (exit 1). Still print the unaffected keys. For a unique
+  declaration in each of multiple specs print each with the existing notice.
 ### Contract: SPEC_LINT_READS_A_TEST_CELL_AS_THE_WORTH_CHECK_DOES
 - **Test file:** `tests/test-spec-lint.sh`
 - **Given:** a live new-form spec whose §10 Test cell names a TypeScript test
@@ -1381,7 +1385,8 @@ through `grill-lint.py`'s own `plan_graph` and `pack`, the spawn log
 (`spawns.jsonl` beside the plan), the batch record and the question files
 (`docs/graph/plans/<unit>/batch-record.txt` and `questions/batch-<N>.md`), and
 git: an increment is committed (landed) when every contract slug its §9 row
-names appears in the slug of a GREEN commit subject on the current branch, in
+names appears in a GREEN commit subject on the current branch of the umbrella
+or one of its immediate project repositories, in
 the `feat(<scope>): <slug> — implements SPEC-NNNN`, `fix(<scope>): <slug> —
 fixes SPEC-NNNN` or `fix(<scope>): <slug> — adds regression for SPEC-NNNN`
 format `test-first.cycle` defines, and the report
@@ -1417,13 +1422,30 @@ GREEN wave has handed back.
   the last tip; `mismatch:` lines; `question:` per unruled entry that touches
   no increment by number, file or contract; and `ruling pass: owed — ...` or
   `ruling pass: not owed — no unruled question entry and nothing held`; exit 0
+- **And:** for implementer work of kind `increment`, use the assigned
+  numeric or lettered IDs in `increments` and the matching `unit`. The
+  task may mention a dependency or no increment. Neither `first_case`
+  nor a grouped precheck offer changes lane ownership. Check the unit
+  before interpreting those markers. Keep task parsing for old entries
+  without structured assignments and other kinds of work. Malformed
+  unmarked history cannot refuse the whole cycle. Keep marked local
+  assignments strict.
+- **And:** when a marked GREEN changes phase, flag the old assignment for
+  reconciliation and reserve its visible lane until it lands. Report a
+  missing target and never guess a replacement. Preserve other ready work.
+  Keep a stable plan per unit. A prepared brief says nothing about whether
+  the worker started. Existing holds and dispatch authority still apply.
+  For replacement work, reconcile outstanding workers and rulings, use
+  a fresh unit and re-establish required evidence before dispatch.
 - **And:** a GREEN is ready only once its own RED is recorded and neither is
   held; a RED's other dependents only once its own GREEN is committed
 - **And:** when no increment is ready the ready lines are one line, `ready:
   nothing is ready to spawn`, and the exit is 0
 - **And:** an increment is committed once every contract slug of its §9 row
   appears in the slug of a GREEN `feat`/`fix` commit subject on the current
-  branch; an unrelated commit, and a RED, spec or plan commit naming the slug,
+  branch of the root or an immediate child repository. Each history counts
+  independently, including when the umbrella has no Git history. An unrelated
+  commit and a RED, spec or plan commit naming the slug
   land nothing; with no git history, or no contract, it is `landed: unknown`
 
 ### Contract: CYCLE_DRIVER_NAMES_THE_HOLD_CONDITION
@@ -1454,11 +1476,15 @@ GREEN wave has handed back.
 ### Contract: CYCLE_DRIVER_REFUSES_MALFORMED_INPUT
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a batch record line of an unknown kind, a spawn log line that is
-  not a JSON object, a §9 with a dependency defect, or a `record-red` for an
-  increment that is not a RED
+  not a JSON object, a malformed `first_case` assignment for this unit,
+  a §9 with a
+  dependency defect, or a `record-red` for an increment that is not a RED
 - **When:** `cycle.py` runs
 - **Then:** it prints no report, writes nothing, and exits 2 with one stderr
   line `cycle: <file>[:<line>]: <reason>`
+- **And:** a `first_case` row requires a positive integer item, role
+  `implementer`, kind `increment`, a single unit directory name, one positive
+  increment ID and exactly one SHA-256 design digest keyed by that ID.
 
 ### Contract: CYCLE_DRIVER_IS_DETERMINISTIC_AND_READ_ONLY
 - **Test file:** `tests/test-cycle.sh`
@@ -1630,7 +1656,7 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   handback:` line naming the record command, a `transitions:` line naming the
   states the batch moves through and the record that moves it, and a `direct
   execution:` line that says `not eligible` with the reason (several increments,
-  not one file, a spec contract, or the trust reading `brief.py --direct` refuses
+  not one file, a known or unresolved spec reference, or the trust reading `brief.py --direct` refuses
   on) or `candidate` with the facts the tools established, leaving "mechanical"
   to the lead; where a batch's files are on a trust path or the plant marks none,
   the effort and model are left to composition; a closing line names the
@@ -1648,7 +1674,7 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
 - **Then:** only the first prints `reuse` (exit 0); every other prints `run: <why>`
   (exit 1). Future dates, missing offsets and invalid lifetimes require a run.
   The identity hashes the command, the stated environment with the
-  interpreter and platform the tool adds, and the bytes of every input file,
+  interpreter and platform the tool adds, and each input file's path, mode and bytes,
   never a commit; a check with no `--env` tries each environment recorded for
   the command, still bound to this interpreter and platform
 - **And:** a record without `--result`, `--env`, a known `--by` role, or
@@ -1656,7 +1682,14 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   exist, a blank `--env`, and a call with neither `--input` nor `--tree` are
   refused (exit 2);
   `--tree` takes every tracked file and every untracked file not ignored, outside
-  `docs/graph/plans/`, so a file nobody named still changes the identity
+  `docs/graph/plans/`, so a file nobody named still changes the identity.
+  Refuse `--tree` for a different checkout root, a gitlink or a direct child
+  checkout, including an ignored one. Explicit `--input` still accepts named
+  files. Without a tree identity, the gate runs without reuse or recording.
+  Include Git mode alongside the clean blob ID and file mode alongside bytes
+  for modified and new files. Detect executable changes even if the
+  checkout ignores mode changes. An unscoped check never inherits a row's
+  scoped pass or a legacy automatic behavioral pass. Retain all vetoes.
 
 ### Contract: CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED
 - **Test file:** `tests/test-cycle.sh`
@@ -1711,10 +1744,14 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   test as `assertion:` or `error:`, how many more were not shown, and the path of
   the full log under `plans/<unit>/gates/` (created exclusively, never
   overwritten); a row with no command is refused (exit 2)
-- **And:** a pass is recorded in the evidence ledger by the tree's identity and
-  reused by the next `gate` or `precheck` on the same command, tree and
-  environment inside its freshness, and not after an input changed or with
-  `--rerun`
+- **And:** `gate` and `precheck` reuse a fresh, eligible pass only for the same
+  command, environment, whole tree and authored build sheet, unless `--rerun`
+  is set. Each command adds its increment's sheet as a file input when present,
+  even on an optional row. Creating, editing or removing it changes the identity.
+  Other rows' sheets, logs and ledger writes stay outside `--tree`.
+  An automatic pass must also match the plan path, unit and row. Vetoes
+  still apply to the entire input identity. Rerun a gate naming another
+  plan file directly. Force a rerun whenever an indirect input is missing.
 
 ### Contract: CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET
 - **Test file:** `tests/test-cycle.sh`
@@ -1743,10 +1780,16 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   A multi-row brief names one slice with the unique slugs in assignment
   order. The worker keeps each row's binding, evidence and gate. A row
   without a contract keeps its own review or run instructions.
+  An unstructured spec reference requires recovery from the original row.
+  Show known slugs in the same read. Decline a first-case shortcut on an
+  unresolved link and keep the full Acceptance list even with a pointer.
 - **And:** a non-default plan follows the dispatch and gate commands.
   One brief can use the private map request of SPEC-0007 §6. Each row
   must match the separate impact and affected-tests answers. An old
-  reader or missing row falls back to the separate queries.
+  reader or missing row falls back to the separate queries. Within one
+  brief, an identical complete map and display can refer to the first
+  answer. Keep row paths and all distinct commands. Omit a projected Run
+  or Review only when that same field, value and row reach the handback.
 
 ### Contract: CYCLE_DRIVER_PRECHECKS_A_HANDBACK
 - **Test file:** `tests/test-cycle.sh`
@@ -1759,6 +1802,20 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   and files another live lane names as not attributed, `scope: NOT ESTABLISHED`
   (exit 1) when git cannot support the attribution, and the sheet's acceptance
   items to answer in the handback
+- **And:** `precheck N,M --unit U --spawn ID --by implementer` can check
+  one assigned batch. The composition-time `precheck_basis` binds the
+  plan, ordered GREENs, role, baseline, row text, RED file hashes and
+  test IDs, current design and sheet inputs. Before any gate, require every prerequisite, the
+  current assignment, a usable tree, and a gate for each row. Reject a
+  mismatch or stale assignment (exit 2). Check the binding between
+  commands and after each row. Refer a sibling's files to the same
+  assignment for inspection unless another live writer also names them.
+  Name each such file. Even a single-row check cannot attribute work
+  to a sibling under a stale binding. Report scope as unestablished.
+  Check the checkout across the batch. Emit each row's precheck in
+  order, stop at the first failed or unestablished row (exit 1) and name
+  pending IDs. Preserve completed checks and revalidate on retry. No
+  grouped result accepts an increment, grants authority or replaces review.
 
 ### Contract: CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE
 - **Test file:** `tests/test-cycle.sh`
@@ -1771,6 +1828,11 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   `tester`): a pair owes a sheet only where a tester is owed, a RED that cites no
   test is never ready and its GREEN is not held for it, and a legacy digest does
   not authorize a row whose sheet exists
+
+- **And:** one cycle observation may share the parsed plan, spec sections
+  and path claims across assignments. Resolve each test owner from its own
+  scope. Reopen the inputs at the next observation, including revalidation
+  after a command. An unreadable trust map cannot authorize a merge.
 
 ### Contract: CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION
 - **Test file:** `tests/test-cycle.sh`
@@ -1785,6 +1847,12 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   proof on an eligible pass. A command containing the words `non-test` cannot
   declare its own exemption. Interruptions leave no ledger row. A future or
   undated instant or an invalid freshness interval cannot establish freshness.
+- **And:** only a pass with the same identifiable inputs before and after the
+  command goes into the ledger. Bind a pass to its plan, unit, increment,
+  declaration and any authored sheet. The trailing non-test waiver changes
+  the proof required, so a behavioral pass can cover the same operation.
+  A command that changes its tree or sheet still reports its result. A
+  failure still vetoes reuse on the starting identity.
 
 ### Contract: CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE
 - **Test file:** `tests/test-cycle.sh`
@@ -3703,12 +3771,12 @@ gives.
 | TOKEN_LEDGER_READS_A_CLAUDE_CODE_TRANSCRIPT | X506 a hand transcript with a repeated message id, a 1h write and a `<synthetic>` record sums once per message; an empty transcript records `not recorded`; seen red first | tests/test-brief.sh | fixture | green |
 | BRIEF_LOG_PRINTS_THE_DERIVABLE_METRICS | X515 a hand spawn log and ledger print `tests/fixtures/brief-log/log.out`; the three lines pass `session-metrics.py` in a delivery entry; no ledger, a broken ledger line and an empty log give their lines; seen red first | tests/test-brief.sh | fixture | green |
 | BRIEF_NOTICES_AN_UNDERSIZED_BATCH | X516 an undersized RED with two more ready notices once and logs it; the exact batch, a security and a concurrency GREEN of one, and a GREEN with nothing else ready do not; an unknown increment is skipped, not refused; seen red first | tests/test-brief.sh | integration (installed plant) | green |
-| BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES | X545 batch read bindings and a Run: increment's brief asks for the command and its result under `gates:`, a Review: increment's for the confirmation; a RED increment's carries no section; seen red first | tests/test-brief.sh | integration (installed plant) | green |
+| BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES | X545 exact projection sharing, batch read bindings and a Run: increment's brief asks for the command and its result under `gates:`, a Review: increment's for the confirmation; a RED increment's carries no section; seen red first | tests/test-brief.sh | integration (installed plant) | green |
 | RESUME_GUARD_FOLLOWS_THE_CONFIGURED_CACHE_LIFETIME | X507 workers idle 4, 30 and 90 minutes against `5m`, `1h`, an invalid value and unset through the variable, the project setting and the agent frontmatter, plus each precedence step; a configured `1h` with a 5m-only last write, a one-hour last write and no write; seen red first | tests/test-resume-hook.sh | fixture | green |
-| CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE | X508 a fresh plan prints the ready RED and prose batches in order; an unrelated commit lands nothing, commits naming every contract slug land their increments, and with no git every increment is `landed: unknown`, exit 0; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE | X508 numeric and lettered assignments flag phase drift and reserve their shared file when the task names another increment or none. An umbrella combines root and child GREENs, excluding linked and scratch directories; a fresh plan prints the ready RED and prose batches in order; an unrelated commit lands nothing, commits naming every contract slug land their increments, and with no git every increment is `landed: unknown`, exit 0; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_NAMES_THE_HOLD_CONDITION | X509 a hand fixture holds one increment under each of the three conditions and two by dependency; the report matches `tests/fixtures/cycle/held.out` byte for byte; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_CHECKS_THE_RED_HASHES | X510 a recorded RED file changed and one removed print `mismatch:` lines, exit 1; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_REFUSES_MALFORMED_INPUT | X511 an unknown record kind, a spawn log line that is not JSON, a forward dependency and a `record-red` of a GREEN each exit 2 with one `cycle:` stderr line and no report; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_REFUSES_MALFORMED_INPUT | X511 a malformed first-case assignment in this unit, an unknown record kind, a spawn log line that is not JSON, a forward dependency and a `record-red` of a GREEN each exit 2 with one `cycle:` stderr line and no report; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_IS_DETERMINISTIC_AND_READ_ONLY | X512 two runs give byte-identical output and leave the tree and git status unchanged; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RECORDS_ATOMICALLY | X513 `record-red` and `record-tip` write the lines `tests/fixtures/cycle/record.out` holds; a re-record with other hashes is refused without `--ruling` and keeps `ruled` lines with it; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RUNS_IN_A_FRESH_PLANT | X514 the placed `docs/graph/cycle.py` runs from a fresh install with a spawn log `brief.py` wrote; seen red first | tests/test-cycle.sh | integration (installed plant) | green |
@@ -3726,16 +3794,16 @@ gives.
 | BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION | X952 `--direct` logs role `session`, `--log` prints it as `produced_by: session`, the Spawns line counts it apart, an empty condition is refused | tests/test-brief.sh | fixture | green |
 | BRIEF_BINDS_A_PRECOMPUTED_ROUTE | X953 the brief carries one fingerprinted route; the check says ok for the same task, role and graph and names mismatch or stale for a changed task line, role, unknown fingerprint and a modified node; owed because a worker that trusted a stale route would load the wrong nodes silently | tests/test-brief.sh | fixture | green |
 | CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN | X980 the plain report is a prefix of the `--next` output, each ready batch gets its spawn, compose and record lines, nothing is written | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS | X981 a pass is reused for identical inputs inside its freshness and run again for a changed input, command, environment, an expired, external or failed result and an excluded author; owed because a reused result on changed inputs is a false green | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS | X981 nested checkout fallback and a pass is reused for identical inputs inside its freshness and run again for a changed input, command, environment, an expired, external or failed result and an excluded author; owed because a reused result on changed inputs is a false green | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED | X982 the default batch is unchanged and the opt-in arm gives an increment citing another spec its own batch; owed because the arm must not move a default | tests/test-cycle.sh | integration (installed plant) | green |
 | TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS | X954 a timestamped transcript stores its span and `--log` prints it as informational worker time; one without timestamps stores none; owed because a duration that is inferred would be a fabricated measurement | tests/test-brief.sh | fixture | green |
 | TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS | X957 a recheck over a claimed trust path prints no cheaper class and one off it prints the row's class; owed because the cheaper recheck row must never reach a trust-path review | tests/test-brief.sh | fixture | green |
 | BRIEF_LISTS_THE_CHANGED_FILES_FROM_GIT | X958 a changed graph file and an untracked source file land in their two lists with their slots, and an unknown ref is refused; owed because a list read from git is what replaces the hand-written one | tests/test-brief.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_RUNS_A_GATE_QUIETLY | X983 a pass with counts, nothing collected failing, failures classed as assertion or error with the log path, a row with no command refused; owed because a quiet gate that hid a failure or an empty run is a false green | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET | X984 optional first-case selection and independent contract reads, no sheet, an open decision, a complete sheet, a decision with no home, no floor; owed because the hold is what makes the sheet exist before the code | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_PRECHECKS_A_HANDBACK | X985 gate line, out-of-scope file, acceptance items | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE | X986 a sheet follows the tester determination, a no-test RED is not ready, a legacy digest does not bypass a sheet | tests/test-cycle.sh | integration (installed plant) | green |
-| CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION | X987 behavioral proof, exemption removal, interruption, skips-only, unreadable, timeout, non-test, omitted failures, reuse | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET | X984 unresolved links, optional first-case selection and independent contract reads, no sheet, an open decision, a complete sheet, a decision with no home, no floor; owed because the hold is what makes the sheet exist before the code | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_PRECHECKS_A_HANDBACK | X985 gate, scope, acceptance, assignment binding, changed inputs, early stop and retry | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE | X986 a shared snapshot preserves distinct decisions and refreshes changed sources, a sheet follows the tester determination, a no-test RED is not ready, a legacy digest does not bypass a sheet | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION | X987 behavioral proof, exemption removal, interruption, skips-only, unreadable, timeout, non-test, omitted failures, sheet changes and input stability on reuse | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE | X988 committed stray, dirty-before, no git | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_ACCEPTANCE_FOLLOWS_THE_RECORDED_OUTCOME | X989 trust handoff and shared correction round, spawn alone, blocked, stale revision, accepted | tests/test-cycle.sh | integration (installed plant) | green |
 | GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS | X959 refusal, the two waivers, an increment brief, the per-increment sums | tests/test-brief.sh | fixture | green |
@@ -4586,3 +4654,11 @@ kept outside the seed.
 - 2026-12-13 (version 0.34). X953 covers nested plans. The brief tests
   compare shared index reads with ordinary queries before and after a
   dependency change and check the older reader fallback.
+- 2026-12-17 — X508 and X511 cover structured assignments, unit and phase
+  checks, and historical task parsing. X986 shares one observation across
+  row decisions and checks the next observation against changed inputs.
+- 2026-12-17 (version 0.36). X545 keeps the full bindings behind shared
+  answers. X984 surfaces incomplete references and the first distinguishing
+  case. X985 covers an offered multi-row author check. X981 and X987
+  protect reuse across checkout, assignment and sheet changes. The slice
+  reader refuses a key that has two meanings in the same spec.

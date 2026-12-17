@@ -739,17 +739,30 @@ A confirmed parent can ask for explicit recovery by putting
 alone never resets the session. See F8 in `tests/test-opencode-plugin.sh`
 and `tests/helpers/opencode-recovery.ts` for the event cases.
 
+### Contract: DURABLE_WORK_PATHS
+- **Given:** a model asks to write to a system temporary directory or a
+  local link to one, and the host invokes the installed guard
+- **When:** Claude Code supplies Bash or file arguments, Codex supplies
+  Bash or an apply_patch command, or OpenCode supplies shell or edit resources
+- **Then:** the guard refuses detected temporary destinations before execution.
+  Return exit 2 with project recovery guidance, or deny at permission evaluation.
+  Keep safe reads and recovery copies possible. Preserve earlier denials.
+- **And:** a missing write guard blocks matched actions. On Claude Code keep
+  direct edit denies in project permissions as well. The installer checks
+  the required entries. The check never executes project-supplied guard code.
+  This covers tool inputs only. Unreported actions and arbitrary writes
+  inside running programs are outside the contract.
+
 ### Contract: OPENCODE_SHELL_GUARD_REFUSES_WITH_THE_CORES_REASON
 - **Given:** a stub host context and `bound-hook.py`
 - **When:** the plugin's permission hook sees a shell action whose command the
   core refuses, one it allows, and an action that is not a shell command
 - **Then:** the refused command is set to `deny` with the core's stderr as the
   message, byte for byte, so the reason reaches the model and it can re-issue
-  the command in bounded form; the others keep the effect the host decided
-- **And:** with the core missing, slower than its timeout, or the hook
-  registration throwing, the command is allowed and nothing is injected: a
-  missing guard never blocks every command, and `--check` reports it
-  (OPENCODE_CHECK_NAMES_THE_EARLIER_SHAPE)
+  the command in bounded form. Any remaining call still faces DURABLE_WORK_PATHS.
+- **And:** failure of the bounded-command core alone leaves the write check
+  active. If registration fails neither guard runs. The installation checks
+  the cores (OPENCODE_CHECK_NAMES_THE_EARLIER_SHAPE).
 
 ### Contract: OPENCODE_PLUGIN_CASES_RUN_IN_CI
 - **Given:** `.github/workflows/gate.yml` and `tests/test-opencode-plugin.sh`
@@ -2181,6 +2194,7 @@ Techniques the cases rely on:
 | LEDGER_CORRUPT_FULL | X120; three shapes | tests/test-prompt-hooks.sh | integration | green |
 | LEDGER_UNKNOWN_VERSION_FULL | X121, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
 | LEDGER_EXPIRED_FULL | X122, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
+| DURABLE_WORK_PATHS | Commands, file arguments, redirects, patch moves, links, hook loss and recovery copies | tests/helpers/durable.py | integration via tests/test-bound-hook.sh | green |
 | CLAUDE_COMPACT_RECOVERS_CURRENT_RULES | Installed commands on concurrent reads, scoped loads, role edits, repeated compact, expiry, unsafe paths and clear | tests/helpers/compact.py | integration via tests/test-prompt-hooks.sh | green |
 | STATUS_HOOK_RESETS_LEDGER | X123; `startup` and an absent source | tests/test-prompt-hooks.sh | integration | green |
 | STATUS_HOOK_NO_LEDGER_WRITES_NOTHING | X124; three ids | tests/test-prompt-hooks.sh | integration | green |
@@ -2860,3 +2874,6 @@ acae09968cf2bef3e58e06b302c8f7a7d3f3a1d6466978a8ac91edd3358eff00  templates/prom
   wrapper applies the shared routing and ledger contract to Codex events
   and supplies parent role context, status and recovery at session start.
   Live host activation remains unverified.
+- 2026-12-17. Add the durable work guard and keep its failure policy
+  separate from bounded execution. Scripted checks cover command and
+  permission envelopes. Live enforcement and new sign-offs remain open.

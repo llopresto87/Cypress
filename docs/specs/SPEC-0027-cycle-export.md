@@ -159,7 +159,8 @@ plan defaults to `docs/graph/plans/grill.md` and must have that shape.
 `design_floor` (`from N` of §0, or null), `increment_count`, `increments`,
 `questions` (`unruled` with `id`, `file`, `provisional`; `unattributed` ids),
 `not_run`, `unavailable` (reason per status), `truncated` (null, or `reason`,
-`kept`, `omitted`, `detail`) and `limits`. Each increment: `number`, `title`,
+`kept`, `omitted`, `detail`) and `limits`. Numeric increment IDs remain JSON numbers. Lettered IDs such as `12b3` are
+strings in the increment, dependencies and design floor. Each increment: `number`, `title`,
 `phase`, `depends_on`, `contracts`, `red` (`recorded`, `wrong_reason`, `tests`,
 `files` of `path`, `recorded`, `now`, `state` one of `match`, `mismatch`, `missing`,
 `refused`, `too-large`, `unreadable`), `ruling_hold` (the `delegation.waves`

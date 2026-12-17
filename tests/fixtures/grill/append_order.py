@@ -25,5 +25,5 @@ appended = "\n".join([
     "- Depends on: increment 1",
     "", "",
 ])
-incs[-1] = incs[-1].rstrip() + "\n- Depends on: increment 1; increment 3\n\n"
+incs[-1] = re.sub(r"(?m)^- Depends on: .*", "- Depends on: increment 1; increment 3", incs[-1])
 p.write_text(t[:s] + head + incs[0] + appended + incs[1] + t[e:])

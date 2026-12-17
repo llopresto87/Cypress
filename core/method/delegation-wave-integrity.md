@@ -87,17 +87,19 @@ session records each suite or gate run it makes itself with `python3
 docs/graph/cycle.py evidence record --unit U --command CMD --tree --env E --by
 session --result pass|fail --fresh-for SECONDS` (or `--external` when the result
 depends on external state, time, credentials, a deployment or nondeterminism,
-which is never reused). `--tree` takes every file git tracks or does not ignore;
-what it leaves out (installed dependencies, env files, generated code) goes into
-`--env`, with the runtime and dependency versions. The interpreter and platform
-are bound to the identity by the tool, and a commit hash is never part of it.
+which is never reused). `--tree` covers Git-visible files outside
+`docs/graph/plans/`. It refuses gitlinks and direct child checkouts.
+Name the complete inputs with repeated `--input` if needed, including
+the caller, tests and expected data. Bind runtime, dependencies and hidden
+inputs in `--env`. The tool also binds the interpreter and platform.
 
-For a repeated suite, ask `evidence check` with that command and `--tree`.
-Skip only on `reuse`. For gates use `cycle.py gate N` or `precheck N` directly
-with `--by` the running role. Both consult that ledger and record interpreted
-runs, never a timeout, interruption or unreadable result. Behavioral reuse
-requires a pass showing test execution. Use `--rerun` if ignored inputs or
-installed dependencies changed. A check with no `--env` tries the environments
+Use `evidence check` for explicit records. Skip only on `reuse`. Gates use
+`cycle.py gate N` or `precheck N` with `--by` the running role. A brief may
+offer one precheck for its assigned GREENs. Each row keeps its own gate,
+scope and answers. Automatic reuse needs the same plan row, tree and sheet
+and, for behavior, proof a test ran. A timeout, interruption or unreadable
+result records nothing. Rerun every time (`--rerun`) when dependencies,
+deeper ignored roots or other inputs escape that identity. A check with no `--env` tries the environments
 recorded for that command against this interpreter and platform. Any recorded
 failure or external result on the identity, a stale or unknown-author record,
 or a malformed ledger answers `run`.

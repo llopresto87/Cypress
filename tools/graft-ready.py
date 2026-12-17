@@ -21,12 +21,13 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 engine = runpy.run_path(str(HERE / "graft-graph-engine.py"))
 audit = runpy.run_path(str(HERE / "graft-audit.py"))
+shapes = runpy.run_path(str(HERE / "graft-shapes.py"))
 HOSTS = {"claude-code", "opencode", "prime-agent", "codex", "github-copilot"}
 
 
 def workflow_files():
     for tool in ("brief", "cycle", "agent_compose", "frontmatter", "source-index",
-                 "plant_walk", "source_readers", "source_paths", "code-anchor"):
+                 "plant_walk", "source_readers", "source_paths", "code-anchor", "status-register"):
         name = tool + ".py"
         yield name, audit["DELIVERED_TOOLS"][name]
     for node in ("delegation-cycle-economy", "delegation-wave-integrity"):
@@ -174,6 +175,7 @@ def main():
     plant, seed = args.plant.resolve(), args.seed.resolve()
     try:
         hosts, changes = inspect(plant, seed, args.adopt_engines_from)
+        shapes["check"](plant)
         if args.adopt_engines_from:
             publish(changes)
             inspect(plant, seed)
@@ -182,10 +184,12 @@ def main():
         for host in hosts:
             subprocess.run(["bash", seed / "install.sh", host, "--check", "--project-dir", plant],
                            cwd=plant, check=True, stdin=subprocess.DEVNULL)
+        if args.adopt_engines_from:
+            shapes["check"](plant)
     except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as e:
         print(f"workflow BLOCK: {e}", file=sys.stderr)
         return 1
-    print("workflow PASS: engines, brief, cycle, source index, instructions and host checks. "
+    print("workflow PASS: engines, record shapes, brief, cycle, source index, instructions and host checks. "
           "Start a new plant session. Live activation is unverified.")
     return 0
 

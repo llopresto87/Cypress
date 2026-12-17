@@ -360,7 +360,10 @@ and leaves configured engines in place. A symlink updates only linked files.
 Neither proves the plant can use the new workflow.
 
 Rehearse with `python3 tools/graft-run.py "$PLANT" . --stage "$STAGE"`
-from the seed. Keep the pre-install ledger base. After the owner ratifies
+from the seed. Keep the pre-install ledger base. Review
+`python3 tools/graft-shapes.py "$PLANT"` even if the stamp is current.
+Resolve required changes under [record migration](protocols/graft.md#shape-migration-plant-authored-artifacts-whose-form-the-seed-has-changed).
+After the owner ratifies
 the proposal, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates-authoring-class-authors-session-gates)
 for placement with `--keep-diverged`, engine adoption and the remaining gates.
 On the applied plant, as on a new plant at the end of growth, check

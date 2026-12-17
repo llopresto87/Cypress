@@ -206,6 +206,8 @@ def iter_targets(root: Path, kinds: set):
         for f in sorted(p.glob("*.md")):
             if f.name.lower() in ("readme.md", "index.md") or f.name.startswith("_"):
                 continue
+            if kind == "adr" and f.name.lower().startswith("threat-model-"):
+                continue  # never map a threat model through the ADR vocabulary
             yield kind, f
     for d, kind in sorted(REPORT_ONLY_DIRS.items()):
         p = root / d
@@ -216,8 +218,9 @@ def iter_targets(root: Path, kinds: set):
                 yield kind, f
     p = root / "decisions"
     if p.is_dir():
-        for f in sorted(p.glob("threat-model-*.md")):
-            yield "threat-model", f
+        for f in sorted(p.glob("*.md")):
+            if f.name.lower().startswith("threat-model-"):
+                yield "threat-model", f
 
 
 def main() -> int:

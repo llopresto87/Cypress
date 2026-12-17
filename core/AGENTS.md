@@ -13,17 +13,14 @@
 > Open `docs/graph/index.md`, the fallback map, only when the router
 > fails, the plan stays empty or wrong, or the task explores the graph.
 
-This file is the **bootstrap kernel**, read on every session of every
-host: tier classification, the rule anchors and the boundaries.
-Everything else lives in `docs/graph/` and loads through the router.
+Every host loads this **bootstrap kernel** each session. Route other
+instructions through `docs/graph/`.
 
 ## 0. Classify the tier, out loud, before acting
 
-Process is proportional to risk; the tier is the unit of
-proportionality. When in doubt, classify up: escalating mid-task is
-normal and cheap, and a tier or contained lane chosen low to skip
-process is a violation. Full discipline and execution paths:
-`method.tiers`.
+Match process to risk. When in doubt, classify up. Escalate mid-task
+as needed. Never choose a lower tier or contained lane to skip process.
+See `method.tiers`.
 
 | Tier | The task is… | Path |
 |------|--------------|------|
@@ -68,8 +65,7 @@ you may only propose one.
 
 ## 3. The eight rules — anchors
 
-Non-negotiable; the anchor binds always, the full statement lives in the
-owning node.
+Each rule always applies. Its owner holds the full text.
 
 ### 3.1 The spec rule
 Every non-trivial behavior has an executable spec in
@@ -123,6 +119,9 @@ tool is built by `agent.tool-smith`.
 
 ## 4. Boundaries
 
+- Never write to system temp (/tmp, $TMPDIR or aliases). Save work in
+  project files as you go. Log resumption steps in the session record.
+  Use ignored project scratch only for disposable files.
 - Deleting files, force-pushing, dropping tables and rotating secrets
   each wait for an explicit confirmation in the chat that names the
   resource.

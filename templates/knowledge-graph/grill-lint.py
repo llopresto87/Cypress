@@ -104,7 +104,10 @@ RETIRED_STATUSES = {"superseded", "retired", "deprecated", "withdrawn"}
 
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 SECTION_RE = re.compile(r"^##\s+(\d+)\.\s*(.*)$", re.M)
-INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+)\b(.*)$", re.M)
+# An increment id is a number, optionally lettered: `35`, `35a`, `35d4`. An id
+# is a string; `inc_key` orders ids numerically, then by suffix.
+INC_ID = r"\d+(?:[a-z][a-z0-9]*)?"
+INCREMENT_RE = re.compile(rf"^###\s+Increment\s+({INC_ID})\b(.*)$", re.M)
 # An index row: a table row whose first cell is the increment number and whose
 # last cell names the file holding it. `| 3 | Persist | planned | `plans/grill/
 # increment-03-persist.md` |`
@@ -114,7 +117,7 @@ INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+)\b(.*)$", re.M)
 # `[detail](path)` link — the idiomatic way to point at a file — or a three
 # column table all went UNSEEN. An index row nobody parses is an increment that
 # is never validated, which is the orphan failure arriving through the parser.
-INDEX_ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|(.*)\|\s*$", re.M)
+INDEX_ROW_RE = re.compile(rf"^\|\s*({INC_ID})\s*\|(.*)\|\s*$", re.M)
 # The path ends `<stem>/<file>.md`, the plan's ledger (`index_path_re`).
 FIELD_RE = re.compile(r"^\s*-\s*([A-Za-z][^:]{0,40}):(.*)$")
 LABEL_ONLY_RE = re.compile(r"^\s*-\s*[^:]+:\s*$")
@@ -125,7 +128,7 @@ LIB_REF_RE = re.compile(r"docs/graph/libraries/([\w.\-]+)\.md")
 ADR_REF_RE = re.compile(r"(?<![\w.-]:)\bADR-(\d{4})\b")
 QUALIFIED_ADR_RE = re.compile(r"(?<![\w.-])([A-Za-z0-9_][\w.-]*):ADR-(\d{4})\b")
 ADR_FILE_RE = re.compile(r"^(?:adr-)?(\d{4})\b")
-INC_REF_RE = re.compile(r"\bincrement\s+(\d+)", re.I)
+INC_REF_RE = re.compile(rf"\bincrement\s+({INC_ID})\b", re.I)
 CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
 CONTRACT_DECL_RE = re.compile(r"^###\s+Contract:\s*([A-Z][A-Z0-9_]{2,})\s*$", re.M)
 STATUS_RE = re.compile(r"\*\*Status:\*\*\s*([\w-]+)")
@@ -247,14 +250,22 @@ def unpressed_decisions(body: str, pressed: set[str]) -> list[tuple[str, str]]:
     return out
 
 
-def fields(block: str) -> dict[str, str]:
+def inc_key(n: str) -> tuple:
+    """Sort key of an increment id: 35 < 35a < 35d1 < 35d2 < 35e < 36."""
+    return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n))
+
+
+def fields(block: str, repeated: list[str] | None = None) -> dict[str, str]:
     """`- Label: value` fields of an increment block; a value continues on
     indented lines until the next label. Strikethrough markers are dropped.
+    A label written twice keeps its last value and is appended to `repeated`:
+    a reader taking the first would see a different increment.
 
     A `- Label:` line inside a fence is an example, not a field; an indented
     fenced line is still text of the current value, so a RED command written
     as a fence under its label is a value and not a blank."""
     out: dict[str, str] = {}
+    live: set[str] = set()
     current = None
     lines = block.splitlines()
     for raw, inside in zip(lines, fenced(lines)):
@@ -262,6 +273,16 @@ def fields(block: str) -> dict[str, str]:
         m = None if inside else FIELD_RE.match(ln)
         if m:
             current = m.group(1).strip()
+            # Older plans sometimes have only a struck label. Keep it as
+            # a fallback, but only live labels can collide or take priority.
+            if re.match(r"^\s*-\s*~~", raw) and "~~" in raw.split(":", 1)[-1]:
+                if current in live:
+                    current = None
+                    continue
+            else:
+                if current in live and repeated is not None:
+                    repeated.append(current)
+                live.add(current)
             out[current] = m.group(2).strip()
         elif current and ln.startswith((" ", "\t")) and ln.strip():
             out[current] = (out[current] + " " + ln.strip()).strip()
@@ -291,8 +312,8 @@ def ledger_target(rel: str, plan: Path) -> Path:
 
 
 def increments(body: str, errs: list | None = None,
-               plan: Path = PLAN) -> list[tuple[int, str, str]]:
-    """(number, title, block) per increment in §9, in either form.
+               plan: Path = PLAN) -> list[tuple[str, str, str]]:
+    """(id, title, block) per increment in §9, in either form.
 
     INLINE — `### Increment N — title` written straight into §9. Every plant
     already has this, so it keeps working unchanged.
@@ -318,7 +339,7 @@ def increments(body: str, errs: list | None = None,
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         title = m.group(2).strip(" —-–:").strip()
-        out.append((int(m.group(1)), title, body[m.end():end]))
+        out.append((m.group(1), title, body[m.end():end]))
 
     inline_nums = {n for n, _t, _b in out}
     seen = set(inline_nums)
@@ -330,7 +351,7 @@ def increments(body: str, errs: list | None = None,
         path_m = path_re.search(row.group(2))
         if not path_m:
             continue
-        num, rel = int(row.group(1)), path_m.group(1).strip()
+        num, rel = row.group(1), path_m.group(1).strip()
         referenced.add(Path(rel).name)
         # Containment. `Path.__truediv__` DISCARDS the left side when the right
         # is absolute, and `..` walks out, so an index row reading
@@ -365,7 +386,7 @@ def increments(body: str, errs: list | None = None,
             continue
         for j, m in enumerate(cm):
             end = cm[j + 1].start() if j + 1 < len(cm) else len(child)
-            n = int(m.group(1))
+            n = m.group(1)
             if j == 0 and n != num and errs is not None:
                 errs.append(f"§9: the index says increment {num} but {rel} is "
                             f"headed `Increment {n}` — renumbering one and not "
@@ -402,7 +423,7 @@ def increments(body: str, errs: list | None = None,
     return out
 
 
-def plan_graph(incs: list[tuple[int, str, str]], fails: list):
+def plan_graph(incs: list[tuple[str, str, str]], fails: list):
     """(graph, efforts, dependency_defect, lib_needed, contract_refs) of the §9
     increments; each field defect is appended to `fails`. A graph row is
     (number, title, increment deps, library deps, contracts, Phase:, Files touched:).
@@ -410,18 +431,22 @@ def plan_graph(incs: list[tuple[int, str, str]], fails: list):
     `cycle.py` all take it from here."""
     numbers = [n for n, _, _ in incs]
     known = set(numbers)
-    lib_needed: dict[str, list[int]] = {}
-    contract_refs: dict[str, dict[str, list[int]]] = {}
-    graph: list[tuple[int, str, list[int], list[str], list[str], str, str]] = []
-    efforts: dict[int, str] = {}
+    lib_needed: dict[str, list[str]] = {}
+    contract_refs: dict[str, dict[str, list[str]]] = {}
+    graph: list[tuple[str, str, list[str], list[str], list[str], str, str]] = []
+    efforts: dict[str, str] = {}
     dependency_defect = False
     for n, title, block in incs:
-        f = fields(block)
+        repeated: list[str] = []
+        f = fields(block, repeated)
+        for name in dict.fromkeys(repeated):
+            fails.append(f"§9 increment {n}: `{name}:` is written twice — one label, one value; "
+                         f"strike the old value inside the one field")
         for name in REQUIRED_FIELDS:
             if not f.get(name, "").strip():
                 fails.append(f"§9 increment {n}: `{name}:` is blank (`none` is a value; blank is not)")
         dep = f.get("Depends on", "")
-        inc_deps = [int(x) for x in INC_REF_RE.findall(dep)]
+        inc_deps = INC_REF_RE.findall(dep)
         for d in inc_deps:
             if d not in known:
                 fails.append(f"§9 increment {n}: depends on increment {d}, which does not exist")
@@ -537,7 +562,7 @@ def cites_row(value: str, risk: str, test: str) -> bool:
                for q in (q.strip().rstrip(".…").strip() for q in QUOTED_RE.findall(value)))
 
 
-def kind_checks(incs: list[tuple[int, str, str]], specs: dict[str, tuple[Path, str]],
+def kind_checks(incs: list[tuple[str, str, str]], specs: dict[str, tuple[Path, str]],
                 shown: str) -> list[str]:
     """The checks contract kinds add to §9 (`grill.increment-shape`): a
     test-kind contract's increment cites a §10 row covering it; an increment
@@ -649,20 +674,20 @@ def shared_file(x: str, y: str) -> str | None:
     return x
 
 
-def levels(graph: list[tuple]) -> tuple[dict[int, int], dict[int, set[int]]]:
+def levels(graph: list[tuple]) -> tuple[dict[str, int], dict[str, set[str]]]:
     """(wave per increment, every increment each transitively depends on).
 
     The checks refused every forward, missing and self dependency before this
     runs, so what is left is acyclic in document order and one pass levels it."""
-    wave: dict[int, int] = {}
-    after: dict[int, set[int]] = {}
+    wave: dict[str, int] = {}
+    after: dict[str, set[str]] = {}
     for n, _title, deps, *_ in graph:
         wave[n] = 1 + max((wave[d] for d in deps), default=0)
         after[n] = set(deps).union(*(after[d] for d in deps))
     return wave, after
 
 
-def file_tokens(graph: list[tuple]) -> dict[int, list[str]]:
+def file_tokens(graph: list[tuple]) -> dict[str, list[str]]:
     """The paths each increment's `Files touched:` names.
 
     A bare name is a path only when its extension ends a slashed path of this
@@ -685,18 +710,18 @@ EFFORT_RE = re.compile(r"^\s*(medium-low|medium-hard|low|medium|hard)\b", re.I)
 WORKER = {"RED": "tester", "GREEN": "implementer", "prose": "writer"}
 
 
-def effort_labels(graph: list[tuple], efforts: dict[int, str]) -> dict[int, str | None]:
+def effort_labels(graph: list[tuple], efforts: dict[str, str]) -> dict[str, str | None]:
     """Each increment's `Effort:` label, or None when it carries none."""
-    label: dict[int, str | None] = {}
+    label: dict[str, str | None] = {}
     for n, *_ in graph:
         m = EFFORT_RE.match(efforts.get(n, ""))
         label[n] = m.group(1).lower() if m else None
     return label
 
 
-def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
-         label: dict[int, str | None], order: dict[int, int],
-         warns: list[str], specs: dict[int, set[str]] | None = None) -> list[tuple[list[int], str]]:
+def pack(members: list[str], ph: str, tokens: dict[str, list[str]],
+         label: dict[str, str | None], order: dict[str, int],
+         warns: list[str], specs: dict[str, set[str]] | None = None) -> list[tuple[list[str], str]]:
     """The batches the effort table gives `members` of one phase, in §9 order:
     (increments, `increments 1, 4 (hardest low, size 7)`) per spawn. The one
     packing of `delegation.effort-scale`: `--batches` packs a wave, `cycle.py`
@@ -707,7 +732,7 @@ def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
     # units: increments joined by a shared file, in §9 order
     parent = {n: n for n in members}
 
-    def root(x: int) -> int:
+    def root(x: str) -> str:
         while parent[x] != x:
             x = parent[x]
         return x
@@ -715,12 +740,12 @@ def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
         for b in members[i + 1:]:
             if any(shared_file(x, y) for x in tokens[a] for y in tokens[b]):
                 parent[root(b)] = root(a)
-    units: dict[int, list[int]] = {}
+    units: dict[str, list[str]] = {}
     for n in members:
         units.setdefault(root(n), []).append(n)
     ordered = sorted(units.values(), key=lambda u: order[u[0]])
 
-    def cap(unit: list[int]) -> int:
+    def cap(unit: list[str]) -> int:
         if ph == "prose":
             return len(unit)
         sizes = [BATCH_SIZE[ph][label[n]] if label[n] else 1 for n in unit]
@@ -728,7 +753,7 @@ def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
 
     # A unit larger than its size runs as consecutive batches, each a fresh
     # spawn: a shared file means one writer at a time, never a bigger spawn.
-    batches: list[list[int]] = []
+    batches: list[list[str]] = []
     after_prev: set[int] = set()            # batch index that waits for the one before
     if ph == "prose":
         batches = ordered
@@ -772,7 +797,7 @@ def pack(members: list[int], ph: str, tokens: dict[int, list[str]],
     return out
 
 
-def batch_report(graph: list[tuple], efforts: dict[int, str],
+def batch_report(graph: list[tuple], efforts: dict[str, str],
                  dependency_defect: bool) -> tuple[list[str], list[str]]:
     """The `--batches` report: the spawns the effort table gives each wave.
 
@@ -791,7 +816,7 @@ def batch_report(graph: list[tuple], efforts: dict[int, str],
     order = {n: i for i, (n, *_) in enumerate(graph)}
     warns: list[str] = []
     label = effort_labels(graph, efforts)
-    cells: dict[tuple[int, str], list[int]] = {}
+    cells: dict[tuple[str, str], list[str]] = {}
     for n, *_, phase, _files in graph:
         ph = phase.split()[0] if phase else ""
         if ph in PHASES:

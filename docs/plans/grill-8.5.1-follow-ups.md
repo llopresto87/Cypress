@@ -581,6 +581,28 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 39
 
+### Increment 41: Reconcile project records across a graft
+- Spec contracts: SPEC-0012/GRAFT_RECONCILES_RECORD_SHAPES
+- Files touched: `tools/graft-shapes.py`, `tools/graft-ready.py`, `tools/graft-run.py`, `tools/status-migrate.py`, graft instructions, specs and tests
+- Tests to write (RED): GR-shapes in `tests/test-graft-tools.sh::case_graft_record_shapes` and GR-ready in `tests/test-graft-tools.sh::case_graft_adopts_workflow`. Challenge a current stamp over a legacy ADR, an ambiguous spec and a failed plan reader.
+- Behavior added: inventory project records before and after placement. Show the exact proposed changes. Apply only ratified, dated migrations with backups and preserve decisions and evidence.
+- Gate: the graft, status and growth suites and `bash tests/run.sh`
+- Rollback path: restore changed records from the external backup with their original engines. Check for intervening edits before restoring any file.
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 39
+
+### Increment 42: Protect project work across restarts
+- Spec contracts: SPEC-0003/DURABLE_WORK_PATHS
+- Files touched: `core/AGENTS.md`, `integrations/`, `install.sh`, graft checks, hook fixtures, specs and documentation
+- Tests to write (RED): DURABLE_WORK_PATHS in `tests/test-bound-hook.sh` and the OpenCode permission fixture. Exercise the missing guard, volatile outputs, recovery reads and an old kernel with one project instruction.
+- Behavior added: require persistent work files. Refuse exposed temporary destinations before writing. Check installation and preserve local guard settings. Distinguish unchanged seed kernel backups from unfiled plant instructions.
+- Gate: the hook, installation and graft suites and `bash tests/run.sh`
+- Rollback path: restore the previous settings and guards together with the kernel from the pre-graft snapshot, retaining all local rules and saved work
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 41
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -628,3 +650,5 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-13: increment 37 appended: the 10.0.1 repair round for role adaptation. It carries the contracts the round added or widened. Live-host runs stay `not run` and agent-behavior outcomes are unmeasured.
 - 2026-12-13: increments 38 and 39 appended for the shared reads, review sequence and installation checks. Synthetic fixtures exercise the handoff. Live prompt use, quality, elapsed work and billing remain unmeasured.
 - 2026-12-13: increment 40 covers Claude Code session recovery with synthetic events. Live retention and adherence remain unverified.
+- 2026-12-17. Increment 41 checks existing project records at graft and growth handoff.
+- 2026-12-17. Increment 42 guards explicit writes to temporary storage and reconciles older seed kernels.

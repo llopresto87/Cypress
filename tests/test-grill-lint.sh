@@ -163,6 +163,14 @@ fails() { expect_rc 1 "$1" -- lint; }   # the lint exits 1 and names $1
 # 1. clean plan -> PASS; --list prints the increment graph
 write_plan
 expect_rc 0 '2 Persist submissions  <- 1' -- lint --list
+write_plan "sub:Increment 1 —=Increment 35d4 —" DEP2="increment 35d4"
+expect_rc 0 '2 Persist submissions  <- 35d4' -- lint --list
+write_plan "sub:Increment 1 —=Increment 35d4 —" DEP2="increment 35d"
+fails 'increment 35d, which does not exist'
+write_plan $'sub:- Depends on: none=- Depends on: none\n- Depends on: none'
+fails 'is written twice'
+write_plan $'sub:- Depends on: none=- Depends on: none\n- ~~Depends on: increment 9~~ (superseded)'
+expect_rc 0 'grill lint: PASS' -- lint
 # 2. forward dependency: increment 1 depends on increment 2
 write_plan DEP1="increment 2"; fails 'increment 1: depends on increment 2, listed after it'
 # 3. dependency on a row that does not exist

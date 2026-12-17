@@ -34,6 +34,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P); f=\"$root/.codex/durable-hook.py\"; if [ -f \"$f\" ]; then python3 -I -B \"$f\" || exit 2; else echo \"CYPRESS project write guard missing. Restore durable-hook.py before writing.\" >&2; exit 2; fi",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

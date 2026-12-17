@@ -205,10 +205,10 @@ case_plan_impact_is_reported() {
     || { echo "a spec no increment cites has no 'no increment cites' line: $(flat "$TMP/x650b.out")"; return 1; }
   # an increment file under plans/grill/ is read too
   mkdir -p "$p/docs/graph/plans/grill"
-  printf -- '### Increment 4 — Refund\n- Spec contracts: SPEC-0502/REFUND_RESTORES_THE_BALANCE\n' > "$p/docs/graph/plans/grill/increment-04-refund.md"
+  printf -- '### Increment 4a2 — Refund\n- Spec contracts: SPEC-0502/REFUND_RESTORES_THE_BALANCE\n' > "$p/docs/graph/plans/grill/increment-04-refund.md"
   before="$(digest "$p")"
   python3 "$TOOL" --dry-run "$p/docs/graph/specs/SPEC-0502-refunds.md" >"$TMP/x650c.out" 2>&1 || true
-  grep -Fq ' plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 4);' "$TMP/x650c.out" \
+  grep -Fq ' plan: 1 increment(s) cite a contract of this spec that the conversion gives the test kind (increment 4a2);' "$TMP/x650c.out" \
     || { echo "an increment file under plans/grill is not read: $(flat "$TMP/x650c.out")"; return 1; }
   # no plant root: the plan is not looked up, and the line says so
   mkdir -p "$TMP/x650loose"; cp "$s" "$TMP/x650loose/SPEC-0501-orders.md"

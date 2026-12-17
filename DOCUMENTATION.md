@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 11.0.0
+- Version documented: 12.0.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -644,7 +644,43 @@ the lead can add `--first-case 2` to the proposed `brief.py --role implementer
 `## Acceptance` section that exercises a settled boundary, such as explicit zero.
 Leave the flag off when there is no such case. Return an open decision to its
 owner. A changed sheet needs a new approval. The spawn log records the selected
-number and design hash. It cannot tell whether the worker used the cue.
+number and design hash. A brief proves preparation only. The worker's
+use of the case requires separate evidence.
+
+For an implementer of kind `increment`, the logged unit and increment IDs
+determine the reserved lanes even when the task names another increment.
+After replanning, reconcile changed or retired assignments with the worker
+before reassigning files. Preserve the log. Unrelated work can proceed.
+
+One invocation can read the plan, contracts and trust map together. Each
+row still has its own test owner, required evidence and review path.
+Run the command again when a source changes. The next invocation starts
+from the current files.
+
+If two conditions must hold together, cite one §10 case that exercises both.
+Before editing, check whether the implementation will still have the input
+that distinguishes the expected outcomes. When replacing a test, identify
+which case still catches the original failure. Recover incomplete references
+from the original row and spec. If a single spec declares a requested key
+twice, resolve the conflict before relying on the slice.
+
+For a batch already assigned to one implementer, use the exact precheck
+command in the brief when offered. For example, `python3 docs/graph/cycle.py
+precheck 3,4 --unit u --spawn impl.a --by implementer` checks two GREENs in
+order. Each retains its gate, scope and Acceptance answers. A failed gate
+leaves later rows pending. Check for changes and holds before retrying.
+A stale or mismatched assignment exits 2. Keep the existing single-row
+path for old briefs and other work. Each command needs its usual permission.
+If an amendment changes an assigned GREEN's phase, account for outstanding
+writers, holds and rulings first. Use a fresh unit for replacement work.
+Re-establish its approvals and test evidence. Preserve the old records.
+
+Automatic gate passes stay with their plan row. Use `evidence check` for
+separately recorded checks. Re-run checks recorded before the mode and
+scope checks arrived. A nested Git checkout can hide changes from
+the parent. In that case run each gate separately. For an explicit record,
+name all inputs including those in the child. Use `--rerun` on every gate
+whose external dependencies can change outside the recorded identity.
 
 Keep the first diff separate from corrections during `precheck`. The session
 briefs the reviewer on the tested revision and records the verdict with
@@ -658,8 +694,12 @@ work. The session still owes the tip run and final verification.
 `cycle.py evidence record|check` compares the command, environment, inputs,
 freshness and author against the unit's ledger. For gates, use `cycle.py gate`
 or `precheck` directly. Both require evidence of test execution for a behavioral
-pass. A build-only or older unmarked pass requires a fresh run. Rerun when
-ignored inputs or installed dependencies change. Keep independent checks
+pass. Automatic reuse requires a current pass for this plan, unit, increment,
+checkout and build sheet. A gitlink or a direct child checkout prevents
+whole-tree reuse, even if the parent ignores the child. Use explicit
+`--input` files for a separate, fully specified check. Use `--rerun` on
+every gate with hidden inputs such as ignored files or external state.
+Verify the actual caller on integration. Keep independent checks
 independent ([delegation.evidence-reuse](core/method/delegation-wave-integrity.md)).
 
 `docs/graph/cycle.py --unit <unit>` prints the state of a build cycle in one
@@ -1079,7 +1119,9 @@ steps run from the seed, and none of these tools is placed into a plant:
 `tools/graft-ledger.py` prints the base and each machinery file's three-way
 class, `tools/graft-run.py` rehearses the install, engines, audits and lints on
 a copy outside the plant and prints the gate table, `tools/graft-graph-engine.py`
-reconciles the engines, `tools/graft-ready.py` checks the applied workflow
+reconciles the engines, `tools/graft-shapes.py` checks project records and
+can apply a reviewed lifecycle migration with external backups,
+`tools/graft-ready.py` checks the applied workflow, record compatibility
 and hosts after graft or growth, `tools/graft-audit.py` classifies the backups, and
 `tools/spec-convert.py` writes the mechanical part of a spec's move to the kinds
 form once the steward has ratified it ([spec conversion](#enf-spec-convert)).
@@ -1562,7 +1604,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 869 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 907 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -2076,6 +2118,7 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-route-hook"></a>A routing pointer is added to each prompt | `integrations/claude-code/route-hook.py`, `integrations/claude-code/settings.json`, `integrations/prime-agent/route-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/` | **not a control**: the hook fires and adds text, and holds nothing. Following the pointer is **judgment** (the session) | It fails open, so a broken script adds nothing and the prompt goes on. The suggestion comes from `graph-lint.py --plan`, a keyword heuristic that exits 0 whatever it suggests. Which turns a host runs it on is host-dependent | [host capability matrix, Routing hook](documentation/host-capability-matrix.md) |
 | <a id="enf-compact-hook"></a>Claude Code gets a recovery checklist and current instructions after compaction | `integrations/claude-code/compact-hook.py`, `integrations/claude-code/settings.json` | **not a control**. A fail-open hook supplies context. | A missed event, shell-only read or full budget can leave files to reopen manually. The hook cannot establish compliance. | [Claude adapter recovery](integrations/claude-code/README.md#recovery-after-compaction) |
 | <a id="enf-status-hook"></a>A lifecycle status summary and the code-anchor line are added when a session starts | `integrations/claude-code/status-hook.py`, `integrations/prime-agent/status-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/`, `tools/status-register.py`, `tools/code-anchor.py` | **not a control**: the hook fires and adds text, and holds nothing | It fails open and is silent on a register error. The anchor line fails toward checking instead: no anchor, an unreadable one, or a comparison that did not finish within 5 s gives a line saying code facts are unverified. Acting on either line is left to the session, and a worker sees neither unless its brief carries the anchor line. On opencode the summary arrives with a session's first prompt in each host process, since no session-start event runs it | [host capability matrix, Status hook](documentation/host-capability-matrix.md) |
+| <a id="enf-durable-work"></a>Keep work through a restart | `integrations/claude-code/durable-hook.py`, Claude settings, Codex project hooks and the OpenCode permission plugin | **hard** on detected volatile writes when the host runs the guard. Claude also denies direct edits under the named roots. **Brief** elsewhere. Save deliverables at their project paths, checkpoint unfinished work in the session record and keep disposable scratch in a local ignored directory. See [coverage and limits](integrations/claude-code/README.md#persistent-work). |
 | <a id="enf-pre-bash-guard"></a>A shell command is checked for an unbounded blocking-prone call before it runs | `integrations/claude-code/bound-hook.py`, `integrations/claude-code/settings.json`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/hooks.json` | **hard** for a matched command on a host that fires the hook; **not a control** for any other command, and on a host that does not fire it | It fails open: an internal error, unreadable input or a missing command is allowed through, and so is a call when the hook script itself is missing (the settings command prints one line and exits 0, the opencode plugin allows the call; `install.sh --check` reports the script). It matches command words against a fixed list, so a call made by indirection, such as a script file whose name is on no list, passes; evasion takes no effort. It reads the shell tool's calls only. Which hosts fire it is host-dependent | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
 | <a id="enf-cold-resume-guard"></a>New work is not sent to a worker whose prompt cache has expired; a worker the host cut off is resumed | `integrations/claude-code/resume-hook.py`, `integrations/claude-code/settings.json` | **hard** on Claude Code for a `SendMessage` to a worker idle past its prompt-cache lifetime whose last assistant record is not a host API error. It is **not a control** on other hosts, where `delegation.continuation` is doctrine | It fails open: unreadable input, an unknown worker or a missing transcript is allowed, and so is a message when the hook script is missing (one line on stderr; `install.sh --check` reports it). A first line starting `continuation:` passes by the caller's own declaration, so it can be claimed falsely. The guard allows messages within the worker's cache lifetime | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
 | <a id="enf-injection-dedup"></a>Text already injected in a session is named by id, not repeated | `integrations/claude-code/route-hook.py`, `integrations/opencode/cypress-plugin.ts`, `docs/specs/SPEC-0003-per-prompt-injection.md` | **not a control**: it saves repeated text and binds nothing | On any doubt about its ledger it injects in full. Whether a host sends the session id it keys on is host-dependent | [host capability matrix, Per-session injection dedup](documentation/host-capability-matrix.md) |

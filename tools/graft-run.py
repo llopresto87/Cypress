@@ -12,7 +12,8 @@ WHAT IT DOES, IN ORDER
   1. copies the plant into <stage>/<plant name> (.git included; a symlink is
      copied as a link, never followed)
   2. graft-ledger.py on the copy, before anything is written: the base and the
-     three-way table (ledger.txt)
+     three-way table (ledger.txt). Survey project records with graft-shapes.py
+     before and after placement. Keep both proposals and block on any change.
   3. install.sh in the copy, once, for the adapters the stamp's `tools` names
      (or --tools, see below), with --symlink only when the plant's placed protocols are links already;
      the whole output is captured (install.log), because the re-created notice
@@ -505,6 +506,13 @@ def main() -> int:
     worth_before = ((copy / GRAPH_HOME / "worth-check.py").is_file(),
                     os.path.lexists(copy / GRAPH_HOME / WORTH_BASELINE))
 
+    shapes = runpy.run_path(str(Path(__file__).with_name("graft-shapes.py")))
+    try:
+        shape_report, _ = shapes["survey"](copy)
+        (run.logs / "shapes-before.json").write_text(json.dumps(shape_report, indent=2) + "\n")
+    except (OSError, ValueError) as e:
+        print(f"record survey BLOCK before placement: {e}")
+        return 1
     plans_before = plan_defects(run, "before")    # the plant's own engines
 
     # 2. the ledger, before the installer writes
@@ -515,6 +523,7 @@ def main() -> int:
                 if c in DIVERGED and (copy / p).is_file() and not (copy / p).is_symlink()}
     base_line = line_of(out, r"^base: ")
     base_rev = base_line.split()[1] if base_line and "!!" not in base_line else ""
+    changed_forms = shapes["changed_forms"](base_rev)
     print(f"ledger: {line_of(out, r'^totals: ') or f'not printed (exit {rc})'}; "
           f"{base_line or 'base: not found'}")
     lower = line_of(out, r"base predates seed history")
@@ -618,7 +627,20 @@ def main() -> int:
         print(worth_line)
 
     plans_after = plan_defects(run, "after")      # the seed's engines, after step 4
+    try:
+        if shapes["check"](copy, run.logs / "shapes-after.json") != shape_report:
+            raise ValueError("project records changed under placement. Compare both shapes reports")
+        notes = [r for r in shape_report["records"] if r["action"] == "optional"]
+        print(f"project records: {len(shape_report['records'])} checked, {len(notes)} optional "
+              "changes (shapes-before.json, shapes-after.json)")
+    except (OSError, ValueError) as e:
+        adoption = "; ".join(filter(None, (adoption, f"{e} (shapes-before.json, shapes-after.json)")))
     judgment = trust_items(run, g) + worth_judgment
+    if changed_forms is None:
+        judgment.append("Unknown shape baseline. Compare the former seed forms before handoff.")
+    elif changed_forms:
+        judgment.append("Review applicability to existing records before handoff. Changed since "
+                        + base_rev + ": " + ", ".join(changed_forms))
     after = porcelain(run)
     evidence = {
         "plans_before": plans_before, "plans_after": plans_after,
@@ -863,6 +885,7 @@ def check_coverage(run, ev):
 
 HOOK_RAN = re.compile(r"--check: hook \S+ \S+ ran and printed its context")
 HOOK_FAILED = re.compile(r"WARNING: --check: (hook \S+ \S+ (is wired but|failed|printed nothing)"
+                         r"|(?:\.claude/|OpenCode )durable-hook\.py:"
                          r"|\S+ is not a readable hook config|Codex hooks:|could not classify the harness)")
 HARNESS_FLAG = re.compile(r"--check: (RETIRED|ORPHAN) (\S+):")
 # graft-audit.py --harness's role-adaptation line: `ADAPTATION <node>: <class>: <finding>; <repair>`
@@ -954,13 +977,23 @@ def plan_defects(run, tag: str):
     for lint in PLAN_LINTS:
         f = run.copy / GRAPH_HOME / lint
         if f.is_file():
-            _, text = run.sh(f"plans-{tag}.txt", [sys.executable, f])
+            rc, text = run.sh(f"plans-{tag}.txt", [sys.executable, f])
             out[lint] = {m.group(1).strip() for m in map(DEFECT.match, text.splitlines()) if m}
+            prefix = lint.split("-")[0] + " lint: "
+            verdict = re.findall("^" + prefix + r"(PASS|SKIP|FAIL)\b", text, re.M)
+            comparable = ((rc == 0 and verdict in (["PASS"], ["SKIP"])) or
+                          (rc == 1 and "FAIL" in verdict and out[lint]))
+            if not comparable or "Traceback (most recent call last)" in text:
+                out[lint] = None  # a failed reader is never a comparable defect set
     return out
 
 
 def check_plans(run, ev):
     before, after = ev.get("plans_before") or {}, ev.get("plans_after") or {}
+    for tag, results in (("before", before), ("after", after)):
+        for lint, defects in results.items():
+            if defects is None:
+                return "BLOCK", f"{lint} failed without a usable verdict (plans-{tag}.txt)"
     if not after:
         return "N-A", "no docs/graph/grill-lint.py or spec-lint.py in the stage copy"
     raised, kept = [], 0
@@ -998,8 +1031,26 @@ def check_adopted(run, ev):
     if not baks and not text:
         return "N-A", "no kernel backup and no instruction ledger: nothing to report"
     unmatched = [b for b in baks if b not in text]
+    # install.sh deliberately omits an unchanged seed kernel from the
+    # instruction ledger. Prove that independently from the backed-up bytes.
+    forwarded = []
+    if unmatched:
+        kernels = {(run.seed / "core/AGENTS.md").read_bytes()}
+        if ev.get("base_rev"):
+            old = subprocess.run(["git", "-C", run.seed, "show", f"{ev['base_rev']}:core/AGENTS.md"],
+                                 capture_output=True, env=run.env)
+            if old.returncode == 0:
+                kernels.add(old.stdout)
+        for b in unmatched:
+            path = run.copy / b
+            if path.is_file() and not path.is_symlink():
+                body = path.read_bytes()
+                if body.removeprefix(b"@AGENTS.md\n\n") in kernels:
+                    forwarded.append(b)
+        unmatched = [b for b in unmatched if b not in forwarded]
     open_rows = len(re.findall(r"^- \[ \] ", text, re.M))
-    why = (f"{len(baks)} kernel backup(s), {len(unmatched)} with no ledger row"
+    why = (f"{len(baks)} kernel backup(s), {len(forwarded)} verified seed copies, "
+           f"{len(unmatched)} with no ledger row"
            + (f" ({', '.join(unmatched)})" if unmatched else "")
            + f"; {open_rows} unstruck row(s) for docs-librarian")
     return ("BLOCK" if unmatched else "PASS"), why

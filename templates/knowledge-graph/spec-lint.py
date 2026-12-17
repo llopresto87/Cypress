@@ -42,8 +42,10 @@ header, and with --refs `file:line` pointers to the §6/§7 headings the block
 cites (pointers, never their text). --lines prints `file:start-end` ranges
 instead of text. Headings inside ``` or ~~~ fences are text (the CommonMark
 fence rule grill-lint uses). A slug declared in several specs is sliced from
-each, with a stderr note naming every file. Exit 0 every slug found; 1 a slug
-is missing (the found ones still print) or a spec is misnamed; 2 usage error.
+each, with a stderr note naming every file. If any one spec repeats a
+requested slug, report the conflicting lines and omit that slug everywhere.
+Exit 0 for all slugs found, 1 for missing or ambiguous slugs or misnamed
+specs (unaffected slugs still print), 2 for usage errors.
 
 FORM — a spec whose §0 reads `- **Contract form:** kinds` gives each contract
 a `- **Check:**` line of kind test, run, review or covered, and each kind owes
@@ -720,22 +722,39 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
         slugs = list(dict.fromkeys(slugs))
     batch = refs and body and not as_lines and len(slugs) > 1
     out: list[str] = []
-    missing = set(slugs)
     found_in: dict[str, list[str]] = {slug: [] for slug in slugs}
     specs, misnamed = spec_paths()
     for p in misnamed:
         print(f"spec lint: {misnamed_message(p)}", file=sys.stderr)
+    # A later file can invalidate an earlier match. Resolve all requested
+    # slugs before collecting shared rows, criteria or cited sections.
+    ambiguous: set[str] = set()
+    sources = []
     for spec in specs:
         lines = spec.read_text(encoding="utf-8", errors="replace").splitlines()
         heads = headings(lines)
-        nums = numbered(heads)
         name = spec.relative_to(ROOT) if ROOT in spec.parents else spec
         declared: dict[str, tuple[str, Head]] = {}
         for h in heads:
             head_line = lines[h[0] - 1]
             for kind, rx in (("contract", CONTRACT_RE), ("failure", FAILURE_RE)):
-                if m := rx.match(head_line):
-                    declared.setdefault(m.group(1), (kind, h))
+                if not (m := rx.match(head_line)) or m.group(1) not in found_in:
+                    continue
+                slug = m.group(1)
+                if slug in declared:
+                    ambiguous.add(slug)
+                    first = declared[slug][1][0]
+                    print(f"spec lint: ambiguous {slug} in {name} at lines {first} and {h[0]}. "
+                          "Resolve the duplicate headings before using this key.", file=sys.stderr)
+                else:
+                    declared[slug] = (kind, h)
+        if declared:
+            sources.append((name, lines, heads, declared))
+
+    slugs = [slug for slug in slugs if slug not in ambiguous]
+    missing = set(slugs)
+    for name, lines, heads, declared in sources:
+        nums = numbered(heads)
         # Key by source positions within this spec, never by similar text
         # across contracts or by a line number from a different spec.
         tables: dict[int, set[int]] = {}
@@ -804,7 +823,7 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
                   file=sys.stderr)
     if out:
         print("\n".join(out))
-    return 1 if missing or misnamed else 0
+    return 1 if ambiguous or missing or misnamed else 0
 
 
 BODY_CAP = 80       # lines of a cited section `--body` prints before pointing at the rest

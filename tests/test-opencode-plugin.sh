@@ -171,7 +171,7 @@ make_plant() {
            "$d/docs/graph/nodes" "$d/node_modules/@opencode/plugin"
   cp "$PLUGIN" "$d/.opencode/plugins/cypress.ts"
   if [[ "${2:-}" != no-cores ]]; then
-    for h in route-hook.py status-hook.py bound-hook.py; do cp "$CORES/$h" "$d/.opencode/hooks/$h"; done
+    for h in route-hook.py status-hook.py bound-hook.py durable-hook.py; do cp "$CORES/$h" "$d/.opencode/hooks/$h"; done
   fi
   for f in graph-lint.py frontmatter.py source_paths.py; do
     cp "$ROOT/templates/knowledge-graph/$f" "$d/docs/graph/$f"
@@ -231,12 +231,16 @@ try {
     await prompt("empty", "ses_root", "   ");
     await evaluate("refused", process.env.FIX_REFUSED!);
     await evaluate("allowed", process.env.FIX_ALLOWED!);
-    await evaluate("not-shell", process.env.FIX_REFUSED!, "edit");
+    await evaluate("not-shell", process.env.FIX_REFUSED!, "read");
+    await evaluate("scratch", "touch /tmp/scratch/only.md");
+    await evaluate("scratch-file", "/tmp/scratch/only.md", "edit");
+    await evaluate("project-file", "/home/team/project/tmp/test.md", "edit");
   } else if (scenario === "gone") {
     await prompt("gone", "ses_gone", P);
   } else {
     await prompt("root1", "ses_root", P);
-    await evaluate("refused", process.env.FIX_REFUSED!);
+    // Keep the timeout test independent of the temporary fixture's directory.
+    await evaluate("refused", scenario === "slow" ? "tail -f log" : process.env.FIX_REFUSED!);
   }
 } catch (e) {
   out.threw = String(e);
@@ -336,6 +340,9 @@ b = core("twin", "bound-hook.py", [], json.dumps(
     {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": REFUSED}}))
 check(b.returncode == 2 and b.stderr, f"harness: bound-hook.py did not refuse {REFUSED!r}")
 e = m["effects"]
+for key in ("scratch", "scratch-file"):
+    check(e.get(key, {}).get("effect") == "deny" and "volatile" in e[key]["message"], f"F3 allowed {key}")
+check(e.get("project-file") == {"effect": "ask", "message": None}, "F3 changed a durable edit")
 check(e.get("refused") == {"effect": "deny", "message": b.stderr},
       f"F3 refused command: {e.get('refused')!r}, expected deny with the core's stderr {b.stderr!r}")
 check(e.get("allowed") == {"effect": "ask", "message": None}, f"F3 allowed command was changed: {e.get('allowed')!r}")
@@ -356,12 +363,16 @@ for name, label in (("missing", "F5 cores missing"), ("slow", "F6 cores past the
     r = load(name)
     check(r["threw"] is None, f"{label}: the plugin threw: {r['threw']}")
     check(r["synthetic"] == [], f"{label}: something was injected: {r['synthetic']!r}")
-    check(r["effects"].get("refused") == {"effect": "ask", "message": None},
-          f"{label}: the command was not left as the host decided it (ask): {r['effects'].get('refused')!r}")
+    effect = r["effects"].get("refused", {})
+    if name == "missing":
+        check(effect.get("effect") == "deny" and "durable-hook.py" in effect["message"],
+              f"{label}: missing write guard did not block")
+    else:
+        check(effect == {"effect": "ask", "message": None}, f"{label}: unexpected result {effect!r}")
 s = load("slow")
 check(s["ms"].get("root1", 99_999) < 4_000 and s["ms"].get("refused", 99_999) < 3_000,
       f"F6 the plugin waited past its timeout: {s['ms']}")
-print("  F5 cores missing: nothing injected, nothing refused, no throw — OK" if not problems else "")
+print("  F5 cores missing: no injection, missing write guard refuses, no throw — OK" if not problems else "")
 print("  F6 cores slower than the timeout: killed, nothing injected, nothing refused — OK" if not problems else "")
 
 n = load("nohook")

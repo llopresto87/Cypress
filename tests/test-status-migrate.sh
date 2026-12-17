@@ -109,4 +109,14 @@ a8="$TMP/g6/decisions/adr-0008-undated.md"
 grep -q '^status: accepted$' "$a8" || fail "an undated status must still migrate"
 grep -q '^status_date:' "$a8" && { cat "$a8" >&2; fail "a status date was invented for a record that holds none"; }
 echo "  an undated status gets no invented date — OK"
+# MIGRATE_KEEPS_THREAT_MODELS_OUT_OF_ADRS
+threat_is_not_adr() {
+  local f="$TMP/graph/decisions/threat-model-example.md"
+  printf '# Risks\n- **Status:** accepted\n- **Date:** 2026-01-02\n' > "$f"
+  cp "$f" "$TMP/risk.before"
+  run 0 --root "$TMP/graph" --write
+  cmp "$TMP/risk.before" "$f" || fail "threat model was silently mapped as an ADR"
+  grep -q 'threat-model:.*needs an owner decision' "$TMP/out" || fail "missing threat model decision"
+}
+threat_is_not_adr
 echo "test-status-migrate: PASS"

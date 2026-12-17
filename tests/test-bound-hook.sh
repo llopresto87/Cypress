@@ -251,4 +251,6 @@ oc_expect 'timeout 60 npm install'           0 "python3 -S, compact JSON: a boun
 oc_expect 'ls -la'                           0 "python3 -S, compact JSON: an ordinary command passes with stderr empty"
 oc_expect "$(printf 'echo "a\\nb" && make test')" 2 "python3 -S, compact JSON: a command holding a quote and a backslash still reaches the core whole"
 
+# DURABLE_WORK_PATHS: the host receives a refusal before a file or shell write.
+python3 -IB "$ROOT/tests/helpers/durable.py"
 echo "test-bound-hook: PASS"

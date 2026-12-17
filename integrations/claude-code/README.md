@@ -204,6 +204,30 @@ non-zero or prints nothing. The status hook ends with its anchor line even
 when the register is absent. The check writes
 nothing in the plant, and graft runs it under `graft.gate.routes`.
 
+**Persistent work** <a id="persistent-work"></a>
+
+Put deliverables where they belong in the project. During long work, save
+incremental results and the next step in the session record. For disposable
+scratch, use an ignored directory inside a persistent checkout. Check its
+resolved location. A relative `./tmp/` inside that checkout can survive a
+restart. System `/tmp/` can lose the only copy.
+
+The project's `permissions.deny` entries refuse direct edits under shared
+temporary roots. `durable-hook.py` additionally checks file and notebook
+paths, symlink targets and explicit shell destinations, including redirects,
+shell temp variables and default `mktemp`. A refusal exits 2 and leaves the
+call unexecuted. Ordinary reads and copying a lost file back into the
+project remain possible. A missing write guard blocks matched calls.
+Restore it and run `install.sh claude-code --check`. During graft merge
+both the deny entries and the PreToolUse group with any project rules.
+Restart the host and verify the project and hook trust settings.
+
+The shell check is conservative. Split an ambiguous command into a read
+and a write with an explicit project path. It sees tool arguments only.
+It cannot police runtime-computed paths, arbitrary scripts, remote tools,
+unreported actions, or a host that skips hooks. A build can still manage
+its own temporary files. Project storage also needs normal backups.
+
 `bound-hook.py` (PreToolUse, matcher `Bash`) is a guard and is wired without
 `|| true`. It exits 2, and the host then does not run the command, when a shell
 command that can hang (service control, process signalling, package managers,

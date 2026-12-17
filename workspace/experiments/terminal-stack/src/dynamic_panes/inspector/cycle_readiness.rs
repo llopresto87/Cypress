@@ -574,10 +574,19 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         )),
     });
     for inc in increments {
-        let number = inc
-            .get("number")
-            .and_then(Value::as_u64)
-            .ok_or("an increment has no number")?;
+        let number = match inc.get("number") {
+            Some(Value::Number(n)) if n.is_u64() => n.to_string(),
+            Some(Value::String(id))
+                if id.starts_with(|c: char| c.is_ascii_digit())
+                    && id.bytes().any(|b| b.is_ascii_lowercase())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) =>
+            {
+                id.clone()
+            }
+            _ => return Err("an increment has no number".to_owned()),
+        };
         let phase = text(inc, "phase")?.ok_or("an increment has no phase")?;
         let hold = text(inc, "ruling_hold")?;
         let status = match hold {
@@ -937,6 +946,26 @@ mod tests {
               "unavailable":{{"landed":"needs git","ready":"needs git: a batch is ready only when"}},
               "truncated":null{extra}}}"#
         )
+    }
+
+    #[test]
+    fn lettered_increment_ids_survive_the_export() {
+        let data = doc("").replace(
+            r#""number":2"#,
+            r#""number":"12b3","depends_on":[1,"12b2"]"#,
+        );
+        let parsed = parse(data.as_bytes()).unwrap();
+        assert!(parsed.entries[2]
+            .caption
+            .starts_with("Increment 12b3 · GREEN"));
+        assert!(parsed.entries[2]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("Depends on · 1, 12b2"));
+        for invalid in ["abc", "-1", "3 4", "1.5", ""] {
+            assert!(parse(data.replace("12b3", invalid).as_bytes()).is_err());
+        }
     }
 
     #[test]

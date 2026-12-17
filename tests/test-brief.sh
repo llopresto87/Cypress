@@ -501,18 +501,59 @@ import sys
 t = open(sys.argv[1]).read()
 t = t.replace("- Phase: GREEN", "- Run: `make build && grep -c Send dist/index.html`\n- Phase: GREEN", 1)
 t = t.replace("- Phase: prose", "- Review (names what the reviewer confirms): the guide's wording\n- Phase: prose", 1)
+t = t.replace("### Increment 8 ", """### Increment 7b2 — check the guide
+- Files touched: `docs/guide.md`
+- Spec contracts: none
+- Run: `make build && grep -c Send dist/index.html`
+- Review: the guide's wording
+- Gate: `make docs`
+- Phase: prose
+- Depends on: none
+
+### Increment 8 """)
 open(sys.argv[2], "w").write(t)
 PY
 ev() { (cd "$T" && "$PY" docs/graph/brief.py --role "$1" --spawn-id "e7.$1.$2" --task t --route r --effort "low (x)" \
      --part part.txt --plan "$d/grill.md" --unit u --increments "$2" 2>/dev/null); }
 got="$(ev implementer 3)"
 [[ "$(sed -n '/^## Handback/,$p' <<<"$got" | grep -c '^## Evidence this hand-back owes')" == 1 ]] \
+  && [[ $(grep -cF 'make build && grep -c Send' <<<"$got") == 1 ]] \
+  && grep -qxF 'evidence: Tests to write: none — increment 1 wrote them' <<<"$got" \
   && grep -qF -- '- increment 3 runs `make build && grep -c Send dist/index.html`: put that command and its result under `gates:` executed' <<<"$got" \
   || { bad "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES" "run: $(tail -4 <<<"$got")"; x545=1; }
 got="$(ev reviewer 7)"
 grep -qF -- "- increment 7 is reviewed for the guide's wording: confirm it, or name what fails it, in the report body" <<<"$got" \
   || { bad "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES" "review: $(tail -4 <<<"$got")"; x545=1; }
 ! grep -q 'Evidence this hand-back owes' <<<"$(ev tester 1)" || { bad "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES" "a RED increment got the section"; x545=1; }
+# The same value on two rows still binds twice. A row with only Run and Review
+# must never say it has no evidence. Standalone sheets have no handback.
+got="$(ev implementer 3,7,7b2)"
+[[ $(grep -cF 'make build && grep -c Send' <<<"$got") == 2 && $(grep -cF "the guide's wording" <<<"$got") == 2 ]] \
+  && grep -q '^[-] increment 3 runs ' <<<"$got" && grep -q '^[-] increment 7 is reviewed for ' <<<"$got" \
+  && grep -q '^[-] increment 7b2 runs ' <<<"$got" && grep -q '^[-] increment 7b2 is reviewed for ' <<<"$got" \
+  && ! grep -q 'evidence: the row names none' <<<"$got" \
+  || { bad "X545 writer evidence per row" "$(tail -12 <<<"$got")"; x545=1; }
+sheet="$(cd "$T" && "$PY" docs/graph/cycle.py sheet 7b2 --unit u --plan "$d/grill.md")"
+grep -q '^evidence: Run: .*Send dist/index.html.*; Review: the guide' <<<"$sheet" \
+  || { bad "X545 standalone evidence" "$sheet"; x545=1; }
+# An earlier engine can leave the handback empty or return a different
+# field. The cycle still projects the plan through the installed template.
+gl="$T/docs/graph/grill-lint.py"; mv "$gl" "$T/grill.saved"
+got="$(ev implementer 7b2)"
+grep -qxF "$(grep '^evidence:' <<<"$sheet")" <<<"$got" && ! grep -q '^## Evidence' <<<"$got" \
+  || { bad "X545 no handback evidence" "$(tail -10 <<<"$got")"; x545=1; }
+cp "$T/grill.saved" "$gl"
+cat >> "$gl" <<'PY'
+del pack
+def fields(block):
+    return {"Run": "`make build`"} if "make docs" in block else {}
+PY
+got="$(ev implementer 3,7b2)"
+mv "$T/grill.saved" "$gl"
+grep -q '^[-] increment 7b2 runs `make build`:' <<<"$got" \
+  && [[ $(grep -c '^evidence: .*Run: .*Send dist/index.html' <<<"$got") == 2 ]] \
+  && grep -qxF "$(grep '^evidence:' <<<"$sheet")" <<<"$got" \
+  || { bad "X545 partial handback evidence" "$(tail -15 <<<"$got")"; x545=1; }
 [[ $x545 == 0 ]] && ok "X545 BRIEF_NAMES_THE_EVIDENCE_A_RUN_OR_REVIEW_OWES: a Run: or Review: increment's brief names the evidence its hand-back owes; a RED increment's does not"
 # A shared contract gets one read per worker. The row-specific obligations
 # and independent review remain visible, including non-spec work in a batch.
@@ -604,6 +645,8 @@ extra = (inc(9, "RED vault", "SPEC-0001/VAULT", "tests/test_vault.sh", "vault.ca
                "tests/test_parse.sh` and `app/parse.py", "parse.empty_input_regression", "low", "RED and GREEN", "none")
          + inc(13, "reproduce and fix the stale lock", "none — contained lane (tiers.contained-lane)",
                "tests/test_lock.sh` and `app/vault/lock.py", "lock.stale_regression", "low", "RED and GREEN", "none")
+         + inc("12b3", "RED suffix", "SPEC-0001/ALPHA", "tests/test_suffix.sh",
+               "suffix.case_one", "low", "RED", "none")
          + inc(14, "flip the stateful cache flag", "SPEC-0001/CACHE_FLAG", "app/cache.py",
                "none — run contract; proved by `make check`", "medium", "GREEN", "none"))
 assert "### Increment 8" in t
@@ -634,6 +677,10 @@ import json, sys
 r = [json.loads(l) for l in open(sys.argv[1])][-1]
 assert r["spawn_id"] == "e8.2" and r["merged"] == [1, 3], r
 PY
+got="$(mg suffix implementer merged 12b3)"
+[[ "${got%%|*}" == 0 ]] && grep -q 'increment 12b3' "$T/mg.out" && \
+  "$PY" -c 'import json,sys; r=json.loads(open(sys.argv[1]).readlines()[-1]); assert r["increments"] == r["merged"] == ["12b3"]' "$d/spawns.jsonl" \
+  || { bad "X570 lettered increment" "$got"; x570=1; }
 got="$(cd "$T" && "$PY" docs/graph/brief.py --role implementer --kind merged --spawn-id e8.2b --task t --route r --part part.txt 2>&1 >/dev/null)" && rc=0 || rc=$?
 [[ $rc == 2 ]] && grep -q "merged reads --increments" <<<"$got" || { bad "X570 LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF" "no increments: $rc $got"; x570=1; }
 [[ $x570 == 0 ]] && ok "X570 LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF: a low-band increment off trust paths composes one implementer brief, RED seen first and both observations recorded, logged as merged"
@@ -927,7 +974,7 @@ plan.write_text("## 9. Implementation Plan\n" + "".join(f"""
 - Phase: GREEN
 - Depends on: none
 - Rollback path: revert
-""" for n, path in enumerate(["src/a.py", "src/b.py"], 1)))
+""" for n, path in [("1", "src/a.py"), ("2", "src/b.py"), ("2b3", "src/a.py"), ("3", "src/b.py")]))
 c = cycle.Cycle(plan, "u")
 run = subprocess.run
 def collect(mode):
@@ -950,5 +997,39 @@ def collect(mode):
     return rows
 assert collect("") == collect("old") == collect("partial")
 assert any("--plan 'docs/graph/plans/team one/order.md'" in l for l in c.next_actions() if "compose:" in l)
+
+# X545: two interleaved groups, including a lettered row. Check the installed
+# writer against each individual answer, not just the number of printed maps.
+brief = cycle.HERE / "brief.py"
+ids = ["2b3", "2", "1", "3"]
+def writer(nums):
+    p = run([sys.executable, str(brief), "--role", "implementer", "--spawn-id", "maps", "--task", "t",
+             "--route", "r", "--part", "part.txt", "--plan", str(plan), "--unit", "u", "--increments", nums],
+            cwd=root, capture_output=True, text=True, check=True)
+    return p.stdout.split("## Build sheet", 1)[1]
+batch = writer(",".join(ids))
+rows = batch.split("build sheet: increment ")[1:]
+assert len(rows) == len(ids)
+for n, row in zip(ids, rows):
+    assert row.startswith(n + " — ") and f"cycle.py gate {n} " in row and "authored part:" in row, row
+    assert "change map: " + c.tokens[n][0] + "\n" in row and "Tests to write: none — covered" in row
+assert "confirmed dependents: none found" in rows[0] and "covering tests: src/test_flow.py" in rows[1], rows
+assert batch.count("confirmed dependents:") == 2 and batch.count("where to start reading") == 1, batch
+assert "same results as increment 2b3" in rows[2] and "same results as increment 2\n" in rows[3], rows
+assert "confirmed dependents: none found" in writer("1")  # no reference across briefs
+
+# Equal-looking previews can hide different answers. Conversely, an identical
+# long answer can yield distinct per-file commands to read the rest.
+spec = importlib.util.spec_from_file_location("brief", brief)
+composer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(composer)
+def capped(last):
+    return {"impact": {"dependents": [{"path": p, "link": "certain"} for p in list("abcdefgh") + [last]],
+                       "incomplete": []}, "affected-tests": {"tests": [], "incomplete": []}}
+with patch.object(c, "brief_maps", return_value={"1": capped("x"), "2b3": capped("y"), "2": capped("x")}) as request:
+    preview = "\n".join(composer.build_sheet_section(plan, "u", "1,2b3,2", "tester", c))
+request.assert_called_once_with(["1", "2b3", "2"])
+assert preview.count("more: python3 docs/graph/source-index.py impact src/a.py") == 2, preview
+assert preview.count("more: python3 docs/graph/source-index.py impact src/b.py") == 1, preview
 PY
 [[ "$fail" == 0 ]] && echo "test-brief: PASS" || { echo "test-brief: FAIL"; exit 1; }

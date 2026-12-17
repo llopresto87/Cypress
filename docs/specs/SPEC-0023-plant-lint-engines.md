@@ -1064,3 +1064,9 @@ case that needs an installed plant shares the module's single install
   corrected behavior.
 - 2026-12-13. Extended slice-rows to cover repeated slugs and shared
   evidence within a batch. The line report still binds each slug to its rows.
+- 2026-12-17. Extended slice-exit. If one spec declares a requested slug
+  twice outside fences, even once as a contract and once as a failure,
+  `--slice` exits 1 and names the slug, file and conflicting lines on stderr.
+  It omits that slug from every file and keeps the other requested slices,
+  including their shared evidence. One declaration per file still prints
+  every match.

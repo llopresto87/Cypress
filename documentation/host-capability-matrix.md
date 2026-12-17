@@ -105,7 +105,7 @@ hosts and targets no frozen host.
 | Per-session injection dedup | mechanically enforced | unsupported⁸ | projected¹⁰ | degraded³ | mechanically enforced⁵ |
 | Pre-tool guard | mechanically enforced | mechanically enforced | projected¹⁰ | unsupported | unsupported |
 | Protocol commands | mechanically enforced | mechanically enforced | projected¹¹ | mechanically enforced | mechanically enforced |
-| Always-applied instructions | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (67 063 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (29 972 B) | mechanically enforced (18 601 B) |
+| Always-applied instructions | mechanically enforced (67 027 B, recorded exemption) | mechanically enforced (67 027 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (29 936 B) | mechanically enforced (18 565 B) |
 
 ¹ The leaf/coordinator split (who holds the spawn tool at all: `Agent` on Claude Code, `Task` accepted) is read by the
 harness from each agent's `tools:` line, and ADR-0003 classes that read
@@ -531,7 +531,15 @@ without running the anchor comparison.
 
 ### Pre-tool guard
 
-Claude Code wires both guards through `PreToolUse`, on `Bash` → `bound-hook.py` and
+**Durable work paths.** The kernel requires project storage on every
+host. A separate [write guard](../DOCUMENTATION.md#enf-durable-work)
+covers Claude file tools and Bash, Codex Bash and `apply_patch`, and
+OpenCode shell and edit resources exposed at permission evaluation.
+These additions were checked with synthetic events. Project trust, active
+hooks and the tools the host exposes govern actual enforcement. No write
+interception is claimed for Prime Agent or Copilot.
+
+Claude Code wires the execution and continuation guards through `PreToolUse`, on `Bash` → `bound-hook.py` and
 `PreToolUse` on `SendMessage` → `resume-hook.py` (`.claude/settings.json`,
 the cold-resume guard: [row](../DOCUMENTATION.md#enf-cold-resume-guard)).
 `bound-hook.py` is wired, like `resume-hook.py`, without the
@@ -635,11 +643,11 @@ function's own computation against current sources:
 
 | Harness | Formula | Measured |
 |---|---|---|
-| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 063 B (recorded exemption) |
-| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 063 B (recorded exemption) |
-| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 24 328 B |
-| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 18 601 B |
-| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 29 972 B |
+| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 027 B (recorded exemption) |
+| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 027 B (recorded exemption) |
+| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 24 292 B |
+| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 18 565 B |
+| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 29 936 B |
 
 The component figures live in `check_eager_surface()` in `tests/seed-lint.py`,
 their one home, and `check_published_figures()` beside it holds this table to
@@ -714,12 +722,12 @@ the provider applies it.
 Re-run to reproduce, from the seed root:
 
 ```sh
-# eager-surface bytes per harness. seed-lint prints a figure only when it
-# fails, so force every harness over the line in a throwaway copy and read
-# the five numbers out of the failures:
-cp -a . /tmp/eager && cd /tmp/eager \
-  && sed -i 's/^EAGER_BUDGET = .*/EAGER_BUDGET = 1000/' tests/seed-lint.py \
-  && python3 tests/seed-lint.py | grep 'eager surface'
+# Read the bytes loaded on every session from the same linter that checks them.
+python3 -IB - <<'PY'
+import runpy
+lint = runpy.run_path("tests/seed-lint.py")
+print(lint["eager_surfaces"](lint["KERNEL"].stat().st_size))
+PY
 python3 tests/seed-lint.py   # in the seed itself: fails loudly if any harness
                              # exceeds its budget/exemption, silent otherwise
 

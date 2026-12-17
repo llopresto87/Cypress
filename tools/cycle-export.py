@@ -310,6 +310,10 @@ def build(root: Path, plan_rel: str, unit: str) -> dict:
     cyc.committed, cyc.unknown = set(), list(cyc.order)     # git is not read; nothing below uses either
 
     unruled, holding, unattributed = cyc.question_state()
+
+    def public_id(value):
+        return int(value) if isinstance(value, str) and value.isdecimal() else value
+
     incs = []
     for n in sorted(cyc.order, key=cyc.order.get):
         reds = [{"path": clip(p, 300), "recorded": h[:12], "now": reader.hash12(p)}
@@ -319,8 +323,8 @@ def build(root: Path, plan_rel: str, unit: str) -> dict:
                 r["now"] if r["now"] in ("missing", "refused", "too-large", "unreadable") else "mismatch")
         design = cyc.design.get(n)
         incs.append({
-            "number": n, "title": clip(cyc.inc_blocks[n][0]), "phase": cyc.phase[n],
-            "depends_on": cyc.deps[n], "contracts": sorted(cyc.contracts[n]),
+            "number": public_id(n), "title": clip(cyc.inc_blocks[n][0]), "phase": cyc.phase[n],
+            "depends_on": [public_id(dep) for dep in cyc.deps[n]], "contracts": sorted(cyc.contracts[n]),
             "red": {"recorded": n in cyc.recorded(), "wrong_reason": clip(cyc.wrong.get(n)) or None,
                     "tests": sorted(clip(t) for t in cyc.tests.get(n, ())), "files": reds},
             "ruling_hold": clip(cyc.ruling_hold(n, holding)) or None,
@@ -335,7 +339,7 @@ def build(root: Path, plan_rel: str, unit: str) -> dict:
     doc = {
         "schema": SCHEMA, "plan": plan_rel, "unit": unit,
         "engine": str(ENGINE.relative_to(HERE.parent)) if HERE.parent in ENGINE.parents else ENGINE.name,
-        "design_floor": cyc.design_floor, "increment_count": len(incs),
+        "design_floor": public_id(cyc.design_floor), "increment_count": len(incs),
         "increments": incs,
         "questions": {
             "unruled": [{"id": e["id"], "file": e["file"], "provisional": e["provisional"]} for e in unruled],

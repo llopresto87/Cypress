@@ -11,7 +11,8 @@ and why, what the tip may see red, and whether the RED hashes still hold
   - the batch record, `docs/graph/plans/<unit>/batch-record.txt`;
   - the question files, `docs/graph/plans/<unit>/questions/batch-<N>.md`;
   - git: an increment has landed when every contract slug its §9 row names
-    appears in the slug of a GREEN commit subject on the current branch, in
+    appears in the slug of a GREEN commit subject on the current branch of
+    the plant or of any git repository directly under the plant root, in
     the format `test-first.cycle` defines (`feat(<scope>): <slug> — implements
     SPEC-NNNN`, `fix(<scope>): <slug> — fixes SPEC-NNNN`, or the earlier
     `fix(<scope>): <slug> — adds regression for SPEC-NNNN`); a
@@ -26,6 +27,7 @@ the record only carries what they decided.
 Usage:
   python3 docs/graph/cycle.py --unit UNIT [--plan P] [--next] [--accepted]
   python3 docs/graph/cycle.py gate|precheck N --unit UNIT [--timeout S] [--rerun] [--by ROLE] [--not-by ROLE]...
+  python3 docs/graph/cycle.py precheck N,M --unit UNIT --spawn ID --by implementer [--plan P]
   python3 docs/graph/cycle.py evidence record|check --unit UNIT --command CMD --input PATH... [--env E]
       [--result pass|fail] [--by ROLE] [--fresh-for SECONDS | --external] [--not-by ROLE]...
   python3 docs/graph/cycle.py record-red N --unit UNIT --file PATH... --test ID... [--ruling RID]
@@ -58,7 +60,7 @@ matches its hash (the GREEN is re-briefed from the recorded RED); 2 with one
 stderr line `cycle: <file>[:<line>]: <reason>` on malformed input or a
 refused write, and no report.
 
-`gate N` and `precheck N` run through that ledger: a recorded pass for the same command, tree and
+`gate N` and `precheck N` run through that ledger: a recorded pass for the same command, tree, authored sheet and
 environment also needs recorded execution proof for a behavioral gate. An interpreted run is recorded (a timeout, an interruption or an uninterpretable
 result never is), and a run that cannot show a test executed has not passed; a non-test gate says
 `non-test` in its `Gate:` line. `precheck` sorts the files changed since the worker's brief was
@@ -85,6 +87,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -99,10 +102,14 @@ RISK_RE = re.compile(r"^(routine|consequential)\s+[—–-]\s+(.+)$")
 CAUSE_RE = re.compile(r"^(requirement|design|specialist|context|plan|implementation|integration|verification|capability|emergent):[a-z0-9][a-z0-9-]*$")
 REVISION_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 UPSTREAM = {"requirement", "design", "specialist", "context", "plan", "capability"}
-NAMED_RE = re.compile(r"\bincrements?\s+(\d+(?:\s*(?:,|and|to|-|–)\s*\d+)*)", re.I)
+# An id is grill-lint.py's INC_ID: a number, optionally lettered (`35d4`).
+POSITIVE_INC_ID = r"[1-9][0-9]*(?:[a-z][a-z0-9]*)?"
+NAMED_RE = re.compile(r"\bincrements?\s+(\d+(?:[a-z][a-z0-9]*)?(?:\s*(?:,|and|to|-|–)\s*\d+(?:[a-z][a-z0-9]*)?)*)\b", re.I)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SLUG_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
 GREEN_SUBJECT = re.compile(r"^(?:feat|fix)\([^)]*\): (.+?) — (?:implements|fixes|adds regression for) SPEC-\d+\s*$")
+# Children of the plant root never searched for a nested code repository.
+NOT_CODE = {"tmp", "build", "dist", "out", "target", "node_modules"}
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
 
 
@@ -120,7 +127,7 @@ ENGINES = (HERE / "grill-lint.py",
 
 
 def grill_lint(rel=str, engines=None):
-    """(the first engine that carries plan_graph and pack, the older engine it
+    """(the first engine with plan_graph, pack and increment ordering, the older engine it
     passed over or None). SPEC-0011 CYCLE_DRIVER_FALLS_BACK_TO_THE_TEMPLATE_ENGINE.
     `engines` replaces the nearest-first list: cycle-export.py passes only the
     seed's own template, never a copy that sits in the plant it reads."""
@@ -131,7 +138,7 @@ def grill_lint(rel=str, engines=None):
             spec = importlib.util.spec_from_file_location("cypress_grill_lint", path)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            if hasattr(mod, "plan_graph") and hasattr(mod, "pack"):
+            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key")):
                 mod.ENGINE_PATH = path
                 return mod, older
             older = older or path
@@ -141,17 +148,17 @@ def grill_lint(rel=str, engines=None):
     raise Refusal(f"{HERE / 'grill-lint.py'}: not found beside cycle.py")
 
 
-def named(text: str) -> set[int]:
-    """Increment numbers a text names: `increment 7`, `increments 3, 4`, `1-8`."""
-    out: set[int] = set()
+def named(text: str) -> set[str]:
+    """Increment ids a text names: `increment 7`, `increments 3, 4`, `1-8`, `35d4`."""
+    out: set[str] = set()
     for m in NAMED_RE.finditer(text or ""):
         parts = re.split(r"\s*(?:,|and)\s*", m.group(1))
         for p in parts:
             r = re.split(r"\s*(?:to|-|–)\s*", p)
             if len(r) == 2 and r[0].isdigit() and r[1].isdigit() and 0 <= int(r[1]) - int(r[0]) <= 1000:
-                out.update(range(int(r[0]), int(r[1]) + 1))
-            else:
-                out.update(int(x) for x in r if x.isdigit())
+                out.update(map(str, range(int(r[0]), int(r[1]) + 1)))
+            else:  # a lettered endpoint (`35d4`) names itself; no expansion
+                out.update(x for x in r if x)
     return out
 
 
@@ -210,24 +217,23 @@ def design_section(text: str) -> str:
     return "\n".join(out)
 
 
-def design_floor(gl, sections: dict) -> int | None:
+def design_floor(gl, sections: dict) -> str | None:
     """Absent is a legacy plan; malformed is not a waiver."""
     values = DESIGN_RE.findall(gl.mask_fences(sections.get(0, "")))
     if not values:
         return None
-    if len(values) != 1 or not re.fullmatch(r"from [1-9][0-9]*", values[0]):
+    if len(values) != 1 or not re.fullmatch(rf"from {POSITIVE_INC_ID}", values[0]):
         raise Refusal("§0 Design readiness must occur once as `from N` (positive increment number)")
-    return int(values[0].split()[1])
+    return values[0].split()[1]
 
 
 def meaningful(value: str) -> bool:
     return bool(value.strip()) and not value.strip().startswith("<") and value.strip().lower() not in {"none", "n/a", "pending", "tbd", "—"}
 
 
-def spec_design(gl, path: Path, slugs: set[str]) -> tuple[list[str], bool]:
-    """Design input, not status/evidence progress. Use the plan engine's own
-    section and contract readers; capture common design sections conservatively."""
-    text = gl.strip_comments(read_utf8(path, str(path)))
+def _design_index(gl, path: Path, raw: str):
+    """Parse common design sections and contract blocks once per spec snapshot."""
+    text = gl.strip_comments(raw)
     status = gl.spec_status(text)
     if status not in {"draft", "active", "implemented"}:
         raise Refusal(f"{path.name}: design spec status {status!r} cannot authorize work")
@@ -241,8 +247,6 @@ def spec_design(gl, path: Path, slugs: set[str]) -> tuple[list[str], bool]:
     selected = {}
     for i, m in enumerate(matches):
         slug = m.group(1)
-        if slug not in slugs:
-            continue
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         # Stop at the next non-contract subsection, e.g. declared values.
         heading = re.search(r"^###\s", gl.mask_fences(body[m.end():end]), re.M)
@@ -252,31 +256,53 @@ def spec_design(gl, path: Path, slugs: set[str]) -> tuple[list[str], bool]:
         # Only the result on a Check line changes during ordinary execution.
         block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*run[^\n]*?)\s*→[^\n]*$", r"\1", block, flags=re.M)
         block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*review)\s*[—–-][^\n]*$", r"\1", block, flags=re.M)
-        if slug in selected:
-            raise Refusal(f"{path.name}: duplicate contract {slug}")
-        selected[slug] = block
-    if set(selected) != slugs:
-        raise Refusal(f"{path.name}: missing design contracts {', '.join(sorted(slugs - set(selected)))}")
+        selected[slug] = None if slug in selected else block
     # Ticking an acceptance criterion records progress, not a design change.
     secs[9] = re.sub(r"^(\s*-\s*)\[[xX]\]", r"\1[ ]", secs.get(9, ""), flags=re.M)
     common += [f"§{n}: {secs.get(n, '').strip()}" for n in (1, 2, 3, 5, 6, 7, 8, 9)]
-    return common + [selected[s] for s in sorted(selected)], trust
+    return common, selected, trust
+
+
+def spec_design(gl, path: Path, slugs: set[str], *, cycle=None) -> tuple[list[str], bool]:
+    """A duplicate invalidates only a decision that needs that contract."""
+    if cycle is None:
+        index = _design_index(gl, path, read_utf8(path, str(path)))
+    else:
+        if path not in cycle.design_specs:
+            cycle.design_specs[path] = _design_index(gl, path, cycle.spec_text(path))
+        index = cycle.design_specs[path]
+    common, selected, trust = index
+    for slug, block in selected.items():
+        if block is None and slug in slugs:
+            raise Refusal(f"{path.name}: duplicate contract {slug}")
+    missing = slugs - selected.keys()
+    if missing:
+        raise Refusal(f"{path.name}: missing design contracts {', '.join(sorted(missing))}")
+    return common + [selected[s] for s in sorted(slugs)], trust
 
 
 class Cycle:
-    def __init__(self, plan: Path, unit: str):
+    def __init__(self, plan: Path, unit: str, *, plan_text: str | None = None):
         self.plan = plan.resolve()
         if not self.plan.is_file():
             raise Refusal(f"{plan}: no plan")
-        r = git(self.plan.parent, "rev-parse", "--show-toplevel")
-        if r.returncode == 0:
-            self.top = Path(r.stdout.strip()).resolve()
-        else:
-            self.top = next((d for d in self.plan.parents if (d / "docs" / "graph").is_dir()), self.plan.parent)
+        # A graph inside a non-Git umbrella may itself sit in an unrelated checkout.
+        self.top = next((d for d in self.plan.parents if (d / "docs" / "graph").is_dir()), None)
+        if self.top is None:
+            r = git(self.plan.parent, "rev-parse", "--show-toplevel")
+            self.top = Path(r.stdout.strip()).resolve() if r.returncode == 0 else self.plan.parent
         self.unit_dir = self.plan.parent / unit
         self.record_path = self.unit_dir / "batch-record.txt"
         self.gl, self.older_engine = grill_lint(self.rel)
-        self._read_plan()
+        # One decision snapshot, just like the plan, records and questions.
+        # Never share it across a gate, another process or a revalidation.
+        self.specs: dict[Path, str] = {}
+        self.design_specs = {}
+        self.owner_inputs = {}
+        if plan_text is None:
+            self._read_plan()
+        else:
+            self._parse_plan(plan_text)
         self._read_record()
         self._read_spawns()
         self._read_questions()
@@ -289,6 +315,11 @@ class Cycle:
             return str(p)
 
     # ---- inputs --------------------------------------------------------------
+    def spec_text(self, path: Path) -> str:
+        if path not in self.specs:
+            self.specs[path] = read_utf8(path, str(path))
+        return self.specs[path]
+
     def _read_plan(self):
         self._parse_plan(self.plan.read_text(encoding="utf-8", errors="replace"))
 
@@ -300,9 +331,9 @@ class Cycle:
         self.plan_sections = gl.sections(text)
         self.design_floor = design_floor(gl, self.plan_sections)
         sheets = SHEET_RE.findall(gl.mask_fences(self.plan_sections.get(0, "")))
-        if sheets and (len(sheets) != 1 or not re.fullmatch(r"from [1-9][0-9]*", sheets[0])):
+        if sheets and (len(sheets) != 1 or not re.fullmatch(rf"from {POSITIVE_INC_ID}", sheets[0])):
             raise Refusal("§0 Build sheets must occur once as `from N` (positive increment number)")
-        self.sheet_floor = int(sheets[0].split()[1]) if sheets else None
+        self.sheet_floor = sheets[0].split()[1] if sheets else None
         fails: list[str] = []
         incs = gl.increments(self.plan_sections.get(9, ""), fails, self.plan)
         self.inc_blocks = {n: (title, block) for n, title, block in incs}
@@ -328,10 +359,10 @@ class Cycle:
                                and r in self.deps[g] and self.contracts[g] & self.contracts[r]]
                            for r in numbers if self.phase[r] == "RED"}
 
-    def _known(self, n: str, where: str) -> int:
-        if not n.isdigit() or int(n) not in self.order:
+    def _known(self, n: str, where: str) -> str:
+        if n not in self.order:
             raise Refusal(f"{where}: increment {n} is not in §9 of {self.rel(self.plan)}")
-        return int(n)
+        return n
 
     def _read_record(self):
         self._blank_record()
@@ -341,19 +372,19 @@ class Cycle:
         self._parse_record(read_utf8(self.record_path, shown), shown)
 
     def _blank_record(self):
-        self.red: dict[int, dict[str, str]] = {}
-        self.tests: dict[int, set[str]] = {}
-        self.wrong: dict[int, str] = {}
-        self.design: dict[int, dict] = {}
+        self.red: dict[str, dict[str, str]] = {}
+        self.tests: dict[str, set[str]] = {}
+        self.wrong: dict[str, str] = {}
+        self.design: dict[str, dict] = {}
         self.reviews: list[dict] = []
-        self.ruled: set[tuple[str, int, str, str]] = set()
+        self.ruled: set[tuple[str, str, str, str]] = set()
         self.expected: set[str] = set()
         self.not_run: set[str] = set()
-        self.fails: set[tuple[int, str]] = set()
+        self.fails: set[tuple[str, str]] = set()
 
     def _parse_record(self, text: str, shown: str):
         """The batch record's lines from its text (state initialised by _read_record)."""
-        extra: list[tuple[str, int, str, str]] = []
+        extra: list[tuple[str, str, str, str]] = []
         for i, raw in enumerate(text.splitlines(), 1):
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -433,7 +464,7 @@ class Cycle:
                                      verdict=f[4], causes=f[5:]))
 
     def _read_spawns(self):
-        self.in_flight: dict[int, tuple[str, str]] = {}
+        self.in_flight: dict[str, tuple[str, str]] = {}
         log = self.plan.parent / "spawns.jsonl"
         self.spawns: list[dict] = []
         if not log.is_file():
@@ -450,6 +481,9 @@ class Cycle:
                 row = None
             if not isinstance(row, dict):
                 raise Refusal(f"{shown}:{i}: not a JSON object")
+            # Compare numeric, legacy string and lettered log entries as plan IDs.
+            if isinstance(row.get("increments"), list):
+                row["increments"] = [str(n) for n in row["increments"]]
             self.spawns.append(row)
 
     def _read_questions(self):
@@ -475,29 +509,50 @@ class Cycle:
                     "provisional": body.get("proposed reading", "").lower().startswith("provisional"),
                     "text": f"{body.get('where', '')} {body.get('work held', '')}"})
 
+    def _commit_roots(self):
+        """Read only the umbrella and its immediate, independent worktrees."""
+        yield self.top
+        try:
+            children = sorted(self.top.iterdir())
+        except OSError:
+            return
+        for child in children:
+            if child.name.startswith(".") or child.name in NOT_CODE or child.is_symlink():
+                continue
+            if child.is_dir() and (child / ".git").exists():
+                yield child
+
     def _read_commits(self):
-        log = git(self.top, "log", "--format=%s", "HEAD")
-        named_slugs = None
-        if log.returncode == 0:
-            named_slugs = {s for line in log.stdout.splitlines()
-                           if (m := GREEN_SUBJECT.match(line)) for s in SLUG_RE.findall(m.group(1))}
-        self.committed: set[int] = set()
-        self.unknown: list[int] = []
+        named_slugs = set()
+        has_history = False
+        for root in self._commit_roots():
+            marker = root / ".git"
+            if marker.is_symlink() or not (marker.is_dir() or marker.is_file()):
+                continue
+            log = git(root, "log", "--format=%s", "HEAD")
+            if log.returncode:
+                continue
+            has_history = True
+            for line in log.stdout.splitlines():
+                if match := GREEN_SUBJECT.match(line):
+                    named_slugs.update(SLUG_RE.findall(match.group(1)))
+        self.committed: set[str] = set()
+        self.unknown: list[str] = []
         for n in self.order:
-            if named_slugs is None or not self.contracts[n]:
+            if not has_history or not self.contracts[n]:
                 self.unknown.append(n)
             elif self.contracts[n] <= named_slugs:
                 self.committed.add(n)
 
     # ---- derived state ---------------------------------------------------------
-    def recorded(self) -> set[int]:
+    def recorded(self) -> set[str]:
         return {n for n in self.red if n not in self.wrong}
 
-    def lane_live(self, r: int) -> bool:
+    def lane_live(self, r: str) -> bool:
         """An observed RED holds its files as a live lane until its own GREEN commits."""
         return not any(g in self.committed for g in self.own_greens.get(r, []))
 
-    def satisfied(self, d: int, n: int) -> bool:
+    def satisfied(self, d: str, n: str) -> bool:
         if self.phase[d] == "RED" and self.test_owner(d) == "none":
             return True     # no test is owed, so there is no RED to wait for
         if self.phase[d] == "RED":
@@ -507,7 +562,7 @@ class Cycle:
             return any(g in self.committed for g in og)
         return d in self.committed
 
-    def touches(self, e: dict, n: int) -> int:
+    def touches(self, e: dict, n: str) -> int:
         """0, or the condition (1, or 2 for its own RED's test) an entry holds n under."""
         text = e["text"]
         if any(p in text for p in self.red.get(n, {})):
@@ -517,10 +572,10 @@ class Cycle:
             return 1
         return 0
 
-    def governed(self, n: int) -> bool:
-        return self.design_floor is not None and n >= self.design_floor and self.phase[n] in ("RED", "GREEN")
+    def governed(self, n: str) -> bool:
+        return self.design_floor is not None and self.gl.inc_key(n) >= self.gl.inc_key(self.design_floor) and self.phase[n] in ("RED", "GREEN")
 
-    def visual_design(self, n: int) -> list[Path]:
+    def visual_design(self, n: str) -> list[Path]:
         """The design leaves a §9 row's optional `Visual design:` line names,
         relative to docs/graph/ (`design/x.md`, or `docs/graph/design/x.md`, bare
         or in backticks); a path that is not a file under docs/graph/design/ is
@@ -541,16 +596,16 @@ class Cycle:
             leaves.add(path)
         return sorted(leaves)
 
-    def design_basis(self, n: int) -> tuple[str, str, str]:
+    def design_basis(self, n: str) -> tuple[str, str, str]:
         return self._design_basis(n, True)
 
-    def legacy_digest(self, n: int) -> str:
+    def legacy_digest(self, n: str | int) -> str:
         """The digest design-v1 recorded: a row recorded before design-v2 stays
         ready until its inputs change, so no plant's recorded design goes stale
         by upgrading."""
-        return self._design_basis(n, False)[1]
+        return self._design_basis(str(n), False)[1]
 
-    def _design_basis(self, n: int, narrow: bool) -> tuple[str, str, str]:
+    def _design_basis(self, n: str, narrow: bool) -> tuple[str, str, str]:
         title, block = self.inc_blocks[n]
         f = self.gl.fields(block)
         value = f.get("Design", "")
@@ -571,7 +626,7 @@ class Cycle:
             candidates = sorted((self.plan.parent.parent / "specs").glob(sid + "-*.md"))
             if len(candidates) != 1:
                 raise Refusal(f"increment {n}: expected one spec {sid} in {self.plan.parent.parent / 'specs'}")
-            content, trust = spec_design(self.gl, candidates[0], slugs)
+            content, trust = spec_design(self.gl, candidates[0], slugs, cycle=self)
             consequential = consequential or trust
             parts += [sid] + content
         if consequential and risk != "consequential":
@@ -586,7 +641,7 @@ class Cycle:
         digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
         return risk, digest, basis
 
-    def review_holds(self, n: int) -> list[str]:
+    def review_holds(self, n: str) -> list[str]:
         acknowledged = set(self.design.get(n, {}).get("resolved", []))
         rows = [r for r in self.reviews if r["increment"] == n and r["verdict"] == "blocked"]
         seen: dict[str, set[str]] = {}
@@ -599,7 +654,7 @@ class Cycle:
                     holds.append(f"{cause} ({r['spawn']})")
         return sorted(set(holds))
 
-    def design_hold(self, n: int) -> str:
+    def design_hold(self, n: str) -> str:
         if not self.governed(n):
             return ""
         try:
@@ -616,8 +671,8 @@ class Cycle:
             return "no reconciled design recorded"
         # design-v1 never hashed the sheet: it stays valid for a row that owes and holds no
         # sheet, and for no row whose sheet is required or has been written since
-        legacy = "" if self.sheet_required(n) or self.sheet_path(n).is_file() else self.legacy_digest(n)
-        if row["digest"] not in (digest, legacy):
+        if row["digest"] != digest and (self.sheet_required(n) or self.sheet_path(n).is_file()
+                                        or row["digest"] != self.legacy_digest(n)):
             return "approved design is stale; reconcile affected changes and record-design again"
         if risk == "consequential" and not meaningful(row["challenge"]):
             return "independent consequential design challenge not recorded"
@@ -631,7 +686,7 @@ class Cycle:
         holding = [e for e in unruled if not e["provisional"]]
         return unruled, holding, [e for e in holding if not any(self.touches(e, n) for n in self.order)]
 
-    def ruling_hold(self, n: int, holding: list) -> str:
+    def ruling_hold(self, n: str, holding: list) -> str:
         """The hold condition of `delegation.waves` 1-3 that holds increment n, or ""
         (from the plan, the batch record and the question files alone: no git, no
         file read). The cycle report and cycle-export.py both read it here."""
@@ -650,11 +705,44 @@ class Cycle:
                 why.append((3, f"condition 3: tip failure {tid} attributed to it"))
         return min(why, key=lambda w: w[0])[1] if why else ""
 
+    def _flight_targets(self, row: dict) -> set[str]:
+        """Structured author assignments take precedence over names in free text."""
+        cue, group = "first_case" in row, "precheck_basis" in row
+        unit, ids = row.get("unit"), row.get("increments")
+        author = row.get("role") == "implementer" and row.get("kind") == "increment"
+        local = self.unit_dir.name
+        if not (cue or group):
+            # Legacy rows carry no checked grant. Preserve their task fallback
+            # and never let a malformed historical entry disable other units.
+            if author and isinstance(unit, str) and unit:
+                if unit != local:
+                    return set()
+                if isinstance(ids, list) and ids and all(re.fullmatch(POSITIVE_INC_ID, n) for n in ids):
+                    return set(ids)
+            return named(str(row.get("task", ""))) & self.order.keys()
+        valid_unit = isinstance(unit, str) and unit.strip() and "/" not in unit and unit not in (".", "..")
+        if valid_unit and unit != local:
+            return set()   # assignment validation is local to the selected unit
+        kind = "first-case" if cue else "grouped precheck"
+        if not (author and valid_unit and not (cue and group)
+                and isinstance(ids, list) and all(re.fullmatch(POSITIVE_INC_ID, n) for n in ids)
+                and len(set(ids)) == len(ids)):
+            raise Refusal(f"spawns.jsonl: invalid {kind} assignment")
+        if cue:
+            item, design = row["first_case"], row.get("design")
+            if not (type(item) is int and item > 0 and len(ids) == 1
+                    and isinstance(design, dict) and design.keys() == set(ids)
+                    and isinstance(design[ids[0]], str) and SHA_RE.fullmatch(design[ids[0]])):
+                raise Refusal("spawns.jsonl: invalid first-case assignment")
+        elif group and (len(ids) < 2 or not SHA_RE.fullmatch(str(row["precheck_basis"]))):
+            raise Refusal("spawns.jsonl: invalid grouped precheck assignment")
+        return set(ids)
+
     def state(self):
         nums = sorted(self.order, key=self.order.get)
         recorded = self.recorded()
         unruled, holding, unattributed = self.question_state()
-        held: dict[int, str] = {}
+        held: dict[str, str] = {}
         for n in nums:
             why = self.ruling_hold(n, holding)
             if why:
@@ -668,11 +756,23 @@ class Cycle:
                     prefix = "design readiness: " if held[via].startswith("design readiness:") else ""
                     held[n] = prefix + f"with increment {via}, which it depends on"
 
-        flight: dict[int, str] = {}
+        flight: dict[str, str] = {}
+        waits: list[str] = []
         for row in self.spawns:
             role = str(row.get("role", ""))
-            for n in sorted(named(str(row.get("task", ""))) & set(nums)):
+            for n in sorted(self._flight_targets(row), key=self.gl.inc_key):
+                # An amended plan cannot retroactively invalidate a well-formed
+                # log. Retain the visible lane until reconciled, never guess a
+                # replacement target from the task or revive the old offer.
+                if n not in self.phase:
+                    waits.append(f"reconcile: increment {n} left this plan. Check the old assignment before dispatch.")
+                    continue
                 ph = self.phase[n]
+                if ph != "GREEN" and ("first_case" in row or "precheck_basis" in row):
+                    if n not in self.committed:
+                        flight[n] = ("was assigned as GREEN, reconcile the old lane before dispatch. "
+                                     "Use a fresh unit for replacement work")
+                    continue
                 fits = (role == "tester") if ph == "RED" else (role == "implementer") if ph == "GREEN" \
                     else role not in NOT_PROSE_WORKERS
                 done = (n in self.red or n in self.wrong) if ph == "RED" else n in self.committed
@@ -680,14 +780,13 @@ class Cycle:
                     flight[n] = f"{row.get('spawn_id', '?')} ({role}), " + \
                         ("no RED recorded" if ph == "RED" else "not committed")
 
-        lanes: list[tuple[int, str, set[int]]] = []     # (owner, file, increments the lane admits)
-        for m in sorted(flight):
+        lanes: list[tuple[str, str, set[str]]] = []     # (owner, file, increments the lane admits)
+        for m in sorted(flight, key=self.gl.inc_key):
             lanes += [(m, t, {m}) for t in self.tokens[m]]
-        for r in sorted(recorded):
+        for r in sorted(recorded, key=self.gl.inc_key):
             if self.lane_live(r):
                 lanes += [(r, p, {r, *self.own_greens.get(r, [])}) for p in sorted(self.red[r])]
-        ready: dict[str, list[int]] = {"RED": [], "prose": [], "GREEN": []}
-        waits: list[str] = []
+        ready: dict[str, list[str]] = {"RED": [], "prose": [], "GREEN": []}
         for n in nums:
             ph = self.phase[n]
             if ph not in ready or n in self.committed or n in held or n in flight \
@@ -704,7 +803,7 @@ class Cycle:
 
         expected = sorted({t for r in recorded if self.lane_live(r) for t in self.tests.get(r, ())})
         mismatches = []
-        for r in sorted(recorded):
+        for r in sorted(recorded, key=self.gl.inc_key):
             if not self.lane_live(r):
                 continue
             for p, want in sorted(self.red[r].items()):
@@ -730,9 +829,9 @@ class Cycle:
                     out.append(f"ready {ph} {worker[ph]}: {describe}")
         if not any(ready.values()):
             out.append("ready: nothing is ready to spawn")
-        out += [f"in flight: increment {n} — {flight[n]}" for n in sorted(flight)]
+        out += [f"in flight: increment {n} — {flight[n]}" for n in sorted(flight, key=self.gl.inc_key)]
         out += waits
-        out += [f"held: increment {n} — {held[n]}" for n in sorted(held)]
+        out += [f"held: increment {n} — {held[n]}" for n in sorted(held, key=self.gl.inc_key)]
         if self.committed:
             out.append("landed (inferred from commit subjects): increment(s) "
                        + ", ".join(map(str, sorted(self.committed, key=self.order.get))))
@@ -782,13 +881,13 @@ class Cycle:
                                               for e in unruled))
         ruling_held = [n for n in held if not held[n].startswith("design readiness:")]
         if ruling_held:
-            why.append("held increments " + ", ".join(map(str, sorted(ruling_held))))
-        design_held = sorted(n for n in held if held[n].startswith("design readiness:"))
+            why.append("held increments " + ", ".join(sorted(ruling_held, key=self.gl.inc_key)))
+        design_held = sorted((n for n in held if held[n].startswith("design readiness:")), key=self.gl.inc_key)
         if why:
             out.append(f"ruling pass: owed — {'; '.join(why)}")
         elif design_held:
             out.append("ruling pass: not owed — no unruled question entry; increment(s) "
-                       + ", ".join(map(str, design_held)) + " held for design readiness (record-design)")
+                       + ", ".join(design_held) + " held for design readiness (record-design)")
         else:
             out.append("ruling pass: not owed — no unruled question entry and nothing held")
         if show_next:
@@ -802,7 +901,7 @@ class Cycle:
                 out += self.next_actions(ready)
         return out, 1 if mismatches or (accepted_only and acceptance) else 0
 
-    def pack_ready(self, members: list[int], ph: str):
+    def pack_ready(self, members: list[str], ph: str):
         """The batches of `delegation.effort-scale`; with CYCLE_PACK_AFFINITY=1 the
         opt-in context-affinity arm (a unit joins the batch before it only when
         both cite a common spec), when the plant's engine supports it."""
@@ -819,7 +918,7 @@ class Cycle:
             return ""
         return " --plan " + shlex.quote(self.rel(self.plan))
 
-    def direct_eligibility(self, members: list[int], brief, reasons=None) -> str:
+    def direct_eligibility(self, members: list[str], brief, reasons=None) -> str:
         """What the tools can establish about `tiers.direct-execution` for a batch:
         one increment, one file, no spec contract, no trust claim. Whether the
         change is mechanical stays the lead's judgment, so the answer is at most
@@ -830,20 +929,22 @@ class Cycle:
         files = self.tokens.get(n, [])
         if len(files) != 1:
             return f"not eligible: increment {n} names {len(files)} files, not one"
+        if self.unresolved_contract(n):
+            return f"not eligible: increment {n} has unresolved spec references"
         if self._refs_of(n):
             return f"not eligible: increment {n} cites a spec contract, so it is not the contained lane"
         if brief is None:
             return "not established: brief.py is not beside cycle.py, so trust claims were not read"
         try:
             if reasons is None:
-                reasons = brief.trust_reasons({0: files})
+                reasons = brief.trust_reasons({0: files}, cycle=self)
         except Exception:
             return "not established: the trust claims could not be read"
         if reasons:   # the same fail-closed reading `brief.py --direct` refuses on
             return f"not eligible: {reasons[0]}"
         return f"candidate: one file ({files[0]}), no spec contract, no trust claim; the lead confirms the change is mechanical"
 
-    def _refs_of(self, n: int) -> set[str]:
+    def _refs_of(self, n: str) -> set[str]:
         return {f"{sid}/{slug}" for sid, slug in self.contract_refs(n)}
 
     def next_actions(self, ready=None) -> list[str]:
@@ -882,7 +983,7 @@ class Cycle:
                 reasons = None
                 if role in ("tester", "implementer") and brief is not None and files:
                     try:
-                        reasons = brief.trust_reasons({0: files})
+                        reasons = brief.trust_reasons({0: files}, cycle=self)
                     except Exception:
                         pass  # Unknown is never a clearance.
                 on_trust = reasons is None or bool(reasons)
@@ -931,7 +1032,7 @@ class Cycle:
         return out
 
     # ---- the build sheet, the gate and the precheck (plan 9.1) -------------------
-    def sheet_path(self, n: int) -> Path:
+    def sheet_path(self, n: str) -> Path:
         return self.unit_dir / "build" / f"increment-{n}.md"
 
     def _brief(self):
@@ -945,7 +1046,7 @@ class Cycle:
                 self._brief_mod = None
         return self._brief_mod
 
-    def test_owner(self, n: int) -> str:
+    def test_owner(self, n: str) -> str:
         """The one determination of who writes a RED's test (`tiers.execution-paths`):
         `none` (the row cites no test, so no RED writer is owed), `merged` (a test is
         owed and one implementer writes it and the code), `tester` (independent
@@ -959,18 +1060,18 @@ class Cycle:
         if r not in cache:
             brief = self._brief()
             try:
-                owed, _h, cites = brief.who_writes_the_test(self.plan, str(r), "", False)
+                owed, _h, cites = brief.who_writes_the_test(self.plan, str(r), "", False, cycle=self)
                 cache[r] = "none" if not cites else "tester" if owed else "merged"
             except (Exception, SystemExit):
                 cache[r] = "unread"
         return cache[r]
 
-    def sheet_required(self, n: int) -> bool:
+    def sheet_required(self, n: str) -> bool:
         """A completed sheet is owed where it pays: a governed row whose design is
         consequential, or a RED or GREEN whose test and code go to two workers (an
         independent tester is owed). A merged or no-test RED/GREEN pair, however many
         plan rows it has, owes none for that reason."""
-        if not self.governed(n) or self.sheet_floor is None or n < self.sheet_floor:
+        if not self.governed(n) or self.sheet_floor is None or self.gl.inc_key(n) < self.gl.inc_key(self.sheet_floor):
             return False
         value = self.gl.fields(self.inc_blocks[n][1]).get("Design", "")
         m = RISK_RE.fullmatch(value)
@@ -985,7 +1086,7 @@ class Cycle:
         rows = [l for l in self.plan_sections.get(section, "").splitlines() if l.strip().startswith("|")]
         return max(0, len(rows) - 2)
 
-    def sheet_text(self, n: int) -> str:
+    def sheet_text(self, n: str) -> str:
         p = self.sheet_path(n)
         return re.sub(r"<!--.*?-->", "", read_utf8(p, self.rel(p)), flags=re.S)
 
@@ -996,7 +1097,7 @@ class Cycle:
             return None
         return [line.strip()[1:].strip() for line in match[1].splitlines() if line.strip().startswith("-")]
 
-    def assignments(self, n: int):
+    def assignments(self, n: str):
         """Briefs for this row and its own REDs, never another unit or a mere prerequisite."""
         reds = {r for r, greens in self.own_greens.items() if n in greens}
         for row in self.spawns:
@@ -1005,26 +1106,29 @@ class Cycle:
                 if n in nums or any(r in nums for r in reds):
                     yield row
 
-    def check_first_case(self, n: int, item: int, state) -> None:
-        """A pointer can narrow attention only on the first dispatch of a ready GREEN."""
-        if n not in state[5]["GREEN"] or not self.sheet_required(n):
-            raise Refusal("--first-case needs a ready GREEN that owes a build sheet")
-        if any(r.get("role") == "implementer" and (n in r["increments"] or r.get("kind") == "merged")
-               for r in self.assignments(n)):
-            raise Refusal("--first-case needs a first dispatch")
+    def check_red_inputs(self, n: str) -> None:
         for red, greens in self.own_greens.items():
             if n in greens:
                 for path, want in self.red.get(red, {}).items():
                     f = self.top / path
                     if not f.is_file() or sha256(f) != want:
                         raise Refusal(f"RED {red} changed: {path}")
+
+    def check_first_case(self, n: str, item: int, state) -> None:
+        """A pointer can narrow attention only on the first dispatch of a ready GREEN."""
+        if n not in state[5]["GREEN"] or not self.sheet_required(n) or self.unresolved_contract(n):
+            raise Refusal("--first-case needs a ready GREEN with resolved contract references that owes a build sheet")
+        if any(r.get("role") == "implementer" and (n in r["increments"] or r.get("kind") == "merged")
+               for r in self.assignments(n)):
+            raise Refusal("--first-case needs a first dispatch")
+        self.check_red_inputs(n)
         text = self.sheet_text(n)
         items = self.sheet_items(text, "Acceptance") or []
         if (len(re.findall(r"^## Acceptance[ \t]*$", text, re.M)) != 1
                 or not 1 <= item <= len(items) or SHEET_NA_RE.match(items[item - 1])):
             raise Refusal("--first-case needs a numbered check in one Acceptance section")
 
-    def sheet_problems(self, n: int) -> list[str]:
+    def sheet_problems(self, n: str) -> list[str]:
         """Why the authored sheet does not yet let the increment start. Mechanical only:
         every section holds content of the right form or a justified `n/a — <why>`,
         no template placeholder remains, every shared value is classified, every
@@ -1104,7 +1208,7 @@ class Cycle:
                     out.append(f"an acceptance item is not a check ({len(x.split())} word(s)): {x[:60]}")
         return out
 
-    def _owner_clash(self, n: int, item: str) -> str:
+    def _owner_clash(self, n: str, item: str) -> str:
         """A shared value one sheet of this unit gives to a different owner than another's
         (two homes for one fact: the duplicate ownership that costs test amendments)."""
         def parts(x):
@@ -1124,24 +1228,41 @@ class Cycle:
                             f"one fact has one home")
         return ""
 
-    def contract_refs(self, n: int) -> list[tuple[str, str]]:
+    def contract_refs(self, n: str) -> list[tuple[str, str]]:
         fields = self.gl.fields(self.inc_blocks[n][1])
         return self.gl.CONTRACT_REF_RE.findall(fields.get("Spec contracts", ""))
 
-    def contract_read(self, nums: list[int]) -> str:
-        """One ordered read for the worker. spec-lint still reports all files for ambiguous slugs."""
+    def unresolved_contract(self, n: str) -> bool:
+        """A missing structured link is not evidence that the row is contained."""
+        field = self.gl.fields(self.inc_blocks[n][1]).get("Spec contracts", "").strip()
+        remainder, matched = self.gl.CONTRACT_REF_RE.subn("", field)
+        if not matched:
+            explicit = r"none(?:\s*\(contained[ -]lane\)|\s*[—–-]\s*contained[ -]lane(?:\s*\(tiers\.contained-lane\))?)?"
+            return re.fullmatch(explicit, field, re.I) is None
+        return bool(re.search(r"\bSPEC-\d+", remainder, re.I))
+
+    def contract_read(self, nums: list[str]) -> str:
+        """Report unresolved rows alongside one ordered read of the known slugs."""
         slugs = dict.fromkeys(slug for n in nums for _, slug in self.contract_refs(n))
+        missing = [n for n in nums if self.unresolved_contract(n)]
+        lines = []
+        if missing:
+            lines.append("contracts: unresolved in §9 increment(s) " + ", ".join(missing)
+                         + ". Read those rows and governing specs. Resolve authority and ambiguity before acting.")
         if slugs:
-            return f"contracts: python3 docs/graph/spec-lint.py --slice --refs --body {' '.join(slugs)}"
-        return "contracts: none (a contained-lane row: its cause, boundary and evidence are in the row)"
+            lines.append(f"contracts: python3 docs/graph/spec-lint.py --slice --refs --body {' '.join(slugs)}")
+        return "\n".join(lines) or "contracts: none named (check the row's cause, boundary and evidence)"
 
-    def contract_label(self, n: int) -> str:
-        return ", ".join(f"{sid}/{slug}" for sid, slug in self.contract_refs(n)) or "none (see row)"
+    def contract_label(self, n: str) -> str:
+        labels = [f"{sid}/{slug}" for sid, slug in self.contract_refs(n)]
+        if self.unresolved_contract(n):
+            labels.append("unresolved (read §9 and governing spec)")
+        return ", ".join(labels) or "none (see row)"
 
-    def brief_maps(self, nums: list[int]) -> dict[int, dict]:
+    def brief_maps(self, nums: list[str | int]) -> dict[str, dict]:
         """One bounded index request per worker, never shared across briefs."""
         tool = HERE / "source-index.py"
-        groups = {n: sorted(self.tokens[n]) for n in nums if self.tokens.get(n)}
+        groups = {n: sorted(self.tokens[n]) for n in map(str, nums) if self.tokens.get(n)}
         if not groups or not tool.is_file():
             return {}
         try:
@@ -1157,8 +1278,10 @@ class Cycle:
             pass
         return {}  # Earlier or unavailable reader. Keep the two original queries and fallback.
 
-    def projection(self, n: int, *, batch: bool = False, maps: dict | None = None) -> list[str]:
+    def projection(self, n: str | int, *, batch: bool = False, maps: dict | None = None,
+                   shown=None, handback=()) -> list[str]:
         """A single row owns its evidence, gate and sheet even when the brief shares a spec read."""
+        n = str(n)
         title, block = self.inc_blocks[n]
         f = self.gl.fields(block)
         out = [f"build sheet: increment {n} — {title}",
@@ -1168,10 +1291,12 @@ class Cycle:
         if files and (HERE / "source-index.py").is_file():
             if maps is None:
                 maps = self.brief_maps([n])
-            out += self.change_map(files, ran=maps.get(n))
+            out += self.change_map(files, ran=maps.get(n), n=n, shown=shown)
         fx = {k.split("(")[0].strip(): v.strip() for k, v in f.items()}
-        ev = "; ".join(f"{k}: {fx[k]}" for k in ("Tests to write", "Run", "Review") if fx.get(k))
-        out.append("evidence: " + (ev or "the row names none"))
+        evidence = [(k, fx[k]) for k in ("Tests to write", "Run", "Review") if fx.get(k)]
+        ev = "; ".join(f"{k}: {v}" for k, v in evidence if (n, k, v) not in handback)
+        if ev or not evidence:
+            out.append("evidence: " + (ev or "the row names none"))
         out.append(f"gate: {f.get('Gate', 'not named')}  (cycle.py gate {n} --unit {self.unit_dir.name}{self.plan_flag()})")
         p = self.sheet_path(n)
         need = self.sheet_required(n)
@@ -1184,7 +1309,7 @@ class Cycle:
                                             if need else "not owed for this row (routine, contained, or before the plan's `Build sheets:` floor)"))
         return out
 
-    def change_map(self, files: list[str], cap: int = 8, *, ran=None) -> list[str]:
+    def change_map(self, files: list[str], cap: int = 8, *, ran=None, n=None, shown=None) -> list[str]:
         """The row's files' direct dependents and covering tests, read from source-index.py
         at brief time (never stored): confirmed (`certain`) apart from inferred (`maybe`),
         with what the index could not resolve. An orientation, not a read boundary; a
@@ -1193,6 +1318,7 @@ class Cycle:
         cmd = f"python3 docs/graph/source-index.py {{}} {' '.join(files)}"
         try:
             if ran is None:
+                shown = None  # Older readers answer each row separately.
                 ran = {}
                 for q, extra in (("impact", ["--depth", "1"]), ("affected-tests", [])):
                     r = subprocess.run([sys.executable, str(tool), q, *extra, "--json", *files], cwd=str(self.top),
@@ -1210,13 +1336,22 @@ class Cycle:
         def row(label, items, query):
             more = f" (+{len(items) - cap} more: {cmd.format(query)})" if len(items) > cap else ""
             return f"  {label}: " + (", ".join(items[:cap]) + more if items else "none found")
-        return [row("confirmed dependents", sure, "impact"),
-                row("inferred candidates (maybe, unconfirmed)", maybe, "impact"),
-                row("covering tests", tnames, "affected-tests"),
-                "  unresolved: " + (", ".join(gaps[:cap]) if gaps else "none reported")
-                + "; the map is where to start reading, not where to stop"]
+        lines = [row("confirmed dependents", sure, "impact"),
+                 row("inferred candidates (maybe, unconfirmed)", maybe, "impact"),
+                 row("covering tests", tnames, "affected-tests"),
+                 "  unresolved: " + (", ".join(gaps[:cap]) if gaps else "none reported")]
+        if shown is not None:
+            # Check both the full answer behind the cap and any path-specific commands.
+            answer = ran, tuple(lines)
+            for prior, previous in shown.items():
+                if prior != n and previous == answer:
+                    return [f"  same results as increment {prior}"]
+            shown[n] = answer
+        if shown is None or len(shown) == 1:
+            lines[-1] += "; the map is where to start reading, not where to stop"
+        return lines
 
-    def init_sheet(self, n: int) -> str:
+    def init_sheet(self, n: str) -> str:
         p = self.sheet_path(n)
         if p.exists():
             raise Refusal(f"{self.rel(p)} already exists")
@@ -1225,15 +1360,7 @@ class Cycle:
         p.write_text(SHEET_TEMPLATE.format(n=n, title=title), encoding="utf-8")
         return f"wrote {self.rel(p)}: fill each section; an `open:` line holds the increment until it is answered"
 
-    def run_gate(self, n: int, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
-        """Run the commands the row's `Gate:` names in backticks, quietly, through the
-        evidence ledger: a recorded pass for the same command, tree and environment is
-        reused (`verify.reuse`); otherwise the command runs under a timeout with its
-        output streamed to a log, and only a result the wrapper can interpret is
-        recorded. One line per command; a failure names its tests by class, how many
-        more there are, and the log. A run that cannot show it executed a test has not
-        passed (a non-test gate says `non-test` in its `Gate:` line)."""
-        o = dict(timeout=1800, rerun=False, by="session", fresh_for=900, not_by=[]) | (opts or {})
+    def gate_commands(self, n: str) -> tuple[list[str], bool]:
         f = self.gl.fields(self.inc_blocks[n][1])
         gate = f.get("Gate", "")
         cmds = re.findall(r"`([^`]+)`", gate)
@@ -1241,18 +1368,69 @@ class Cycle:
             raise Refusal(f"increment {n}: its `Gate:` names no command in backticks")
         # Only a declaration outside the commands can waive test execution.
         nontest = bool(re.search(r"\bnon-test\b", re.sub(r"`[^`]*`", "", gate), re.I))
+        return cmds, nontest
+
+    def gate_inputs(self, n: str, command: str) -> list[str]:
+        """--tree excludes plans. Bind this row's authored sheet explicitly,
+        even when optional. Decline other literal plan inputs. Callers must
+        still force a rerun for hidden dependencies."""
+        sheet = self.sheet_path(n)
+        try:
+            mode = sheet.lstat().st_mode
+        except FileNotFoundError:
+            inputs = []
+        else:
+            if not stat.S_ISREG(mode):
+                raise Refusal(f"increment {n}: the sheet is not a regular file")
+            inputs = [sheet.relative_to(self.top).as_posix()]
+        if "plans/" in command and any("plans/" in w and w not in inputs for w in shlex.split(command)):
+            raise Refusal(f"increment {n}: a plan input is outside this row's automatic gate")
+        return inputs
+
+    def run_gate(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
+        """Run the commands the row's `Gate:` names in backticks, quietly, through the
+        evidence ledger. Reuse needs the same command, tree, authored sheet and
+        environment (`verify.reuse`). Otherwise the command runs under a timeout with
+        its output streamed to a log. Only a stable, interpreted pass can be reused.
+        One line per command; a failure names its tests by class, how many
+        more there are, and the log. A run that cannot show it executed a test has not
+        passed (a non-test gate says `non-test` in its `Gate:` line)."""
+        o = dict(timeout=1800, rerun=False, by="session", fresh_for=900, not_by=[]) | (opts or {})
+        cmds, nontest = self.gate_commands(n)
         required_proof = "" if nontest else BEHAVIORAL_PROOF
         log_dir.mkdir(parents=True, exist_ok=True)
         ledger = self.unit_dir / "evidence.jsonl"
+        # Bind a pass even when the sheet is absent. Vetoes still apply to
+        # every result on the same command, environment and input identity.
+        # The trailing non-test waiver changes the proof needed, not
+        # the operation. A behavioral pass still suffices in that direction.
+        title, block = self.inc_blocks[n]
+        block = re.sub(r"^([ \t]*-[ \t]*Gate:.*`)[ \t]+non-test[ \t]*$", r"\1", block, flags=re.M | re.I)
+        row_digest = hashlib.sha256(json.dumps([title, block]).encode()).hexdigest()
+        scope = [self.rel(self.plan), self.unit_dir.name, n, row_digest]
+
+        def snapshot(command: str) -> tuple[str, str, list[str]] | None:
+            try:
+                inputs = self.gate_inputs(n, command)
+                env = GATE_ENV + evidence_here()
+                current = tree_tokens(self.top)
+                if "group_tree" in o and current != o["group_tree"]:
+                    return None
+                ident = evidence_identity(self.top, command, env, inputs, tree=True, snapshot=current)
+                return ident, env, inputs + ["--tree"]
+            except (Refusal, OSError, ValueError):
+                return None  # uncertain inputs: run without reuse or recording
+
         lines, worst = [], 0
         for i, cmd in enumerate(cmds, 1):
-            ident = ""
-            try:
-                ident = evidence_identity(self.top, cmd, GATE_ENV + evidence_here(), [], tree=True)
-            except Refusal:
-                pass        # no git tree to identify: the gate runs and records nothing
-            if ident and not o["rerun"]:
-                verdict, why = ledger_verdict(ledger, {ident}, o["not_by"], required_proof=required_proof)
+            if i > 1 and "validate_group" in o:
+                o["validate_group"]()
+            before = snapshot(cmd)
+            if not before and "group_tree" in o:
+                raise Refusal(f"increment {n}: grouped inputs changed or unavailable before the gate")
+            if before and not o["rerun"]:
+                verdict, why = ledger_verdict(ledger, {before[0]}, o["not_by"], required_proof=required_proof,
+                                              gate_scope=scope)
                 if verdict == "reuse":
                     lines.append(f"reused: `{cmd}` — {why}")
                     continue
@@ -1276,12 +1454,21 @@ class Cycle:
                                  "contract (an import, fixture or locator problem), which is a wrong RED, not an observed one")
                 if total > len(shown):
                     lines.append(f"  … {total - len(shown)} more failure(s) not shown; all of them are in {self.rel(res['log'])}")
-            if ident and status in ("pass", "fail"):     # an incomplete or uninterpretable run records nothing
-                record_evidence(ledger, ident, cmd, GATE_ENV + evidence_here(), ["--tree"],
-                                status, o["by"], o["fresh_for"], proof=required_proof if ok else "")
+            if before and status in ("pass", "fail"):
+                # A changed input leaves neither endpoint proved. Keep a failure
+                # as a veto on the starting identity even if the command wrote files.
+                if ok and snapshot(cmd) != before:
+                    if "group_tree" in o:
+                        lines[-1] = f"NOT ESTABLISHED: `{cmd}` changed or lost its inputs during grouped precheck"
+                        return 1, lines
+                    lines[-1] += "; inputs changed or unavailable, pass not recorded"
+                    continue
+                ident, env, inputs = before
+                record_evidence(ledger, ident, cmd, env, inputs,
+                                status, o["by"], o["fresh_for"], proof=required_proof if ok else "", gate_scope=scope)
         return worst, lines
 
-    def spawn_row(self, n: int, spawn: str = "") -> dict | None:
+    def spawn_row(self, n: str, spawn: str = "") -> dict | None:
         """The brief that started this increment's work: the named spawn, else the latest
         implementer or tester brief of this unit naming the increment."""
         rows = [r for r in self.spawns if r.get("unit") == self.unit_dir.name
@@ -1289,7 +1476,7 @@ class Cycle:
                 and (r.get("spawn_id") == spawn if spawn else r.get("role") in ("implementer", "tester"))]
         return rows[-1] if rows else None
 
-    def scope(self, n: int, spawn: str = "") -> tuple[bool, list[str]]:
+    def scope(self, n: str, spawn: str = "") -> tuple[bool, list[str]]:
         """(established, lines): the files changed since this worker's brief was composed
         (the commits since its recorded HEAD and the working tree), sorted into the row's
         own files, mechanical plan artifacts, files dirty before the brief, files another
@@ -1324,9 +1511,14 @@ class Cycle:
             return False, [f"scope: NOT ESTABLISHED — {e}; no clean-scope claim is made"]
         named = set(self.tokens.get(n, []))
         _, _, _, flight, *_ = self.state()
-        others = {t for m in set(flight) | {r for r in self.recorded() if self.lane_live(r)} if m != n
-                  for t in self.tokens.get(m, [])}
+        siblings = {m: self.tokens.get(m, []) for m in (row or {}).get("increments", [])
+                    if m != n and "precheck_basis" in row and self.spawn_row(m) is row}
+        # A file another writer also names cannot be safely attributed
+        # to a sibling just because this brief mentions it.
+        others = {t for m in set(flight) | {r for r in self.recorded() if self.lane_live(r)}
+                  if m != n and m not in siblings for t in self.tokens.get(m, [])}
         own, mech, pre, other, outside = [], [], [], [], []
+        sibling: dict[str, list[str]] = {}
         for p in sorted(changed):
             if p.startswith("docs/graph/plans/"):
                 mech.append(p)
@@ -1336,26 +1528,44 @@ class Cycle:
                 pre.append(p)
             elif any(self.gl.shared_file(p, t) for t in others):
                 other.append(p)
+            elif m := next((m for m, ts in siblings.items() if any(self.gl.shared_file(p, t) for t in ts)), None):
+                sibling.setdefault(m, []).append(p)
             else:
                 outside.append(p)
         out = ["scope: " + (f"{len(outside)} changed file(s) outside the row's files, each owing a reason in the "
                             f"handback: {', '.join(outside[:8])}" if outside else
+                            "attributable files within row" if siblings else
                             "every attributable changed file is one the row names")]
         if pre:
             out.append(f"  not attributed — dirty before the brief was composed: {', '.join(pre[:6])}")
+        for m, paths in sibling.items():
+            out.append(f"  same assignment — check increment {m}: {', '.join(paths)}")
         if other:
             out.append(f"  not attributed — files another live lane names: {', '.join(other[:6])}")
         if note:
             out.append(f"  limit: {note}")
         return not note or bool(base), out
 
-    def precheck(self, n: int, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
+    def precheck(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
         """The author's own check before handback, in one call: the gate (reused when the
         ledger holds a valid pass), the diff attributable to this worker against the
         row's files, and the acceptance items of its sheet as questions. The reviewer
         reads it as the author's claim and judges the evidence it names."""
         rc, out = self.run_gate(n, log_dir, opts)
-        established, lines = self.scope(n, (opts or {}).get("spawn", ""))
+        options = opts or {}
+        spawn = options.get("spawn", "")
+        row = self.spawn_row(n, spawn)
+        try:
+            current = self
+            if row and "precheck_basis" in row and "validate_group" not in options:
+                # A single check can run on a batch member. Never let a
+                # later amendment retroactively cover an out-of-lane edit.
+                current = Cycle(self.plan, self.unit_dir.name)
+                if current.validate_group(row.get("spawn_id", ""), row["increments"]) != row["precheck_basis"]:
+                    raise Refusal("assignment changed during precheck")
+            _, lines = current.scope(n, spawn)
+        except (Refusal, ValueError, OSError) as exc:
+            lines = [f"scope: NOT ESTABLISHED — {exc}. Reconcile the original assignment."]
         out += lines
         if lines and lines[0].startswith("scope: NOT ESTABLISHED"):
             rc = max(rc, 1)
@@ -1363,11 +1573,100 @@ class Cycle:
         if p.is_file():
             items = self.sheet_items(self.sheet_text(n), "Acceptance")
             if items:
-                out.append("answer in the handback, each with its evidence (the author's claim; the reviewer checks it):")
+                if "validate_group" in options:
+                    out.append("handback with evidence per item for independent review:")
+                else:
+                    out.append("answer in the handback, each with its evidence (the author's claim; the reviewer checks it):")
                 out += [f"  - {x}" for x in items]
         return rc, out
 
-    def review_roles(self, n: int) -> list[str]:
+    def group_basis(self, row: dict, *, dispatch: bool = False) -> str:
+        """Bind one existing assignment. Never turn a list of IDs into a new batch."""
+        ids = [str(n) for n in row["increments"]]
+        base, dirty = row.get("base_head"), row.get("base_dirty")
+        if not (row.get("role") == "implementer" and row.get("kind") == "increment"
+                and row.get("unit") == self.unit_dir.name and len(set(ids)) == len(ids) >= 2
+                and all(re.fullmatch(POSITIVE_INC_ID, n) and self.phase.get(n) == "GREEN" for n in ids)
+                and isinstance(base, str) and REVISION_RE.fullmatch(base)
+                and isinstance(dirty, list) and all(isinstance(p, str) for p in dirty)
+                and git(self.top, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0):
+            raise Refusal("grouped precheck needs one current GREEN implementer assignment with a lane baseline")
+        held, _, _, _, _, ready, *_ = self.state()
+        parts = [self.rel(self.plan), self.unit_dir.name, row["spawn_id"], base, dirty]
+        for n in ids:
+            if self.unresolved_contract(n):
+                raise Refusal(f"increment {n}: resolve the contract before grouped precheck")
+            if (n in held or (dispatch and n not in ready["GREEN"])
+                    or not all(self.satisfied(d, n) for d in self.deps[n])):
+                raise Refusal(f"increment {n}: held or prerequisites not met")
+            for cmd in self.gate_commands(n)[0]:
+                self.gate_inputs(n, cmd)
+            self.check_red_inputs(n)
+            if self.governed(n) and (not isinstance(row.get("design"), dict)
+                                     or row["design"].get(n) != self.design_basis(n)[1]
+                                     or (n in self.committed and self.design_hold(n))):
+                raise Refusal(f"increment {n}: reconcile the design before precheck")
+            sheet = self.sheet_path(n)
+            parts.append([n, self.inc_blocks[n], self.design.get(n),
+                          sha256(sheet) if sheet.is_file() else None,
+                          {r: [self.red.get(r), sorted(self.tests.get(r, ()))]
+                           for r, gs in self.own_greens.items() if n in gs}])
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    def offer_group(self, row: dict) -> str:
+        """An optional fast path. Older, incomplete and ineligible briefs stay single."""
+        try:
+            if ("first_case" in row or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", row["spawn_id"])
+                    or self.unit_dir.name.startswith("-")
+                    or any(c in self.rel(self.plan) + self.unit_dir.name for c in "\r\n`")
+                    or any(r.get("spawn_id") == row["spawn_id"] for r in self.spawns)):
+                return ""
+            basis = self.group_basis(row, dispatch=True)
+            tree_tokens(self.top)    # a group needs one identifiable checkout
+            return basis
+        except (Refusal, OSError, ValueError):
+            return ""
+
+    def validate_group(self, spawn: str, ids: list[str]) -> str:
+        """One binding for running a batch and for attributing a sibling's changes."""
+        rows = [r for r in self.spawns if r.get("spawn_id") == spawn]
+        if (len(rows) != 1 or rows[0].get("increments") != ids or not rows[0].get("precheck_basis")
+                or any(self.spawn_row(n) is not rows[0] for n in ids)):
+            raise Refusal("name exactly the current grouped assignment in brief order")
+        if self.group_basis(rows[0]) != rows[0]["precheck_basis"]:
+            raise Refusal("grouped precheck inputs changed since dispatch")
+        return rows[0]["precheck_basis"]
+
+    def precheck_group(self, ids: list[str], opts: dict) -> int:
+        """Validate all rows up front. Recheck the assignment after each row."""
+        spawn = opts["spawn"]
+        if not spawn or opts["by"] != "implementer":
+            raise Refusal("grouped precheck requires --spawn ID --by implementer")
+
+        try:
+            c, expected = self, self.validate_group(spawn, ids)
+
+            def revalidate():
+                current = Cycle(self.plan, self.unit_dir.name)
+                if current.validate_group(spawn, ids) != expected:
+                    raise Refusal("grouped precheck assignment changed during verification")
+                return current
+
+            opts = dict(opts, group_tree=tree_tokens(self.top), validate_group=revalidate)
+            for i, n in enumerate(ids):
+                print(f"precheck: increment {n}", flush=True)
+                rc, lines = c.precheck(n, c.unit_dir / "gates", opts)
+                print("\n".join(lines), flush=True)
+                if rc:
+                    if ids[i + 1:]:
+                        print("pending: " + ",".join(ids[i + 1:]))
+                    return rc
+                c = revalidate()
+        except (OSError, ValueError) as e:
+            raise Refusal(f"grouped precheck: {e}") from e
+        return 0
+
+    def review_roles(self, n: str) -> list[str]:
         """Retain a security obligation even when a later map no longer names it."""
         roles = ["reviewer"]
         explicit = any(r.get("security_path") or r.get("trust") or r.get("role") == "security"
@@ -1380,14 +1679,14 @@ class Cycle:
         try:
             trust = brief is None or any(
                 reason != "the plant marks no trust path, so the doubt is read as one"
-                for reason in brief.trust_reasons({n: self.tokens.get(n, [])}))
+                for reason in brief.trust_reasons({n: self.tokens.get(n, [])}, cycle=self))
         except Exception:
             trust = True
         if trust:
             roles.append("security")
         return roles
 
-    def review_checks(self, n: int) -> dict:
+    def review_checks(self, n: str) -> dict:
         """In pass order, map each owed role to (hold reason, current outcome or None).
         Only a current block can contribute findings to a joint fix round."""
         # record-review preserves verdict order in the batch record. Security
@@ -1433,7 +1732,7 @@ class Cycle:
         return [f"increment {n}: {reason}" for n, checks in queue.items() if n in self.committed
                 for reason, _ in checks.values() if reason]
 
-    def review_handoff(self, n: int, checks: dict, held: dict) -> str:
+    def review_handoff(self, n: str, checks: dict, held: dict) -> str:
         """Next unresolved step, never a delivery claim or permission to edit."""
         if n in held or self.review_holds(n):
             return "resolve the hold before proceeding"
@@ -1456,8 +1755,8 @@ class Cycle:
         rows += [(1, n, t, f"test {n} {t}") for n, ts in self.tests.items() for t in ts]
         rows += [(2, n, "", f"wrong {n} {why}") for n, why in self.wrong.items()]
         rows += [(3, n, f"{rid} {p}", f"ruled {rid} {n} {s} {p}") for rid, n, s, p in self.ruled]
-        rows += [(4, 0, t, f"expected-red {t}") for t in self.expected]
-        rows += [(5, 0, t, f"not-run {t}") for t in self.not_run]
+        rows += [(4, "", t, f"expected-red {t}") for t in self.expected]
+        rows += [(5, "", t, f"not-run {t}") for t in self.not_run]
         rows += [(6, n, t, f"fail {n} {t}") for n, t in self.fails]
         for n, r in self.design.items():
             rows.append((7, n, "0", f"design {n} {r['digest']} {r['evidence']}"))
@@ -1467,13 +1766,13 @@ class Cycle:
         rows += [(8, i, "", " ".join(["review", str(r["increment"]), r["spawn"], r["role"],
                                       r["revision"], r["verdict"], *r["causes"]]))
                  for i, r in enumerate(self.reviews)]
-        text = "\n".join([HEADER] + [r[3] for r in sorted(rows)]) + "\n"
+        text = "\n".join([HEADER] + [r[3] for r in sorted(rows, key=lambda r: (r[0], self.gl.inc_key(r[1]) if isinstance(r[1], str) else (r[1],), r[2]))]) + "\n"
         self.unit_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.record_path.with_name(f".{self.record_path.name}.tmp")
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, self.record_path)
 
-    def record_red(self, n: int, files: list[str], tests: list[str], wrong: str | None, ruling: str | None) -> str:
+    def record_red(self, n: str, files: list[str], tests: list[str], wrong: str | None, ruling: str | None) -> str:
         shown = self.rel(self.plan)
         if n not in self.order:
             raise Refusal(f"{shown}: increment {n} is not in §9")
@@ -1529,7 +1828,7 @@ class Cycle:
         return (f"recorded: tip — {len(self.expected)} expected-red, {len(self.not_run)} not run, "
                 f"{len(self.fails)} failure(s) attributed in {rec}")
 
-    def record_design(self, nums: list[int], evidence: str, challenge: str, resolution: str) -> str:
+    def record_design(self, nums: list[str], evidence: str, challenge: str, resolution: str) -> str:
         evidence, challenge, resolution = (" ".join(v.split()) for v in (evidence, challenge, resolution))
         if not meaningful(evidence):
             raise Refusal("record-design needs the reconciled design evidence reference")
@@ -1556,7 +1855,7 @@ class Cycle:
         self.write_record()
         return "recorded: design readiness for increments " + ", ".join(map(str, new))
 
-    def record_review(self, n: int, spawn: str, revision: str, verdict: str, causes: list[str]) -> str:
+    def record_review(self, n: str, spawn: str, revision: str, verdict: str, causes: list[str]) -> str:
         if not spawn or any(c.isspace() for c in spawn):
             raise Refusal("record-review --spawn is one spawn id, without spaces")
         if n not in self.order or not self.governed(n):
@@ -1589,32 +1888,46 @@ def evidence_here() -> str:
 def tree_tokens(top: Path) -> list[tuple[str, str]]:
     """(path, token) for every file git tracks or sees untracked outside docs/graph/plans/
     (the plans hold the ledgers and logs, which change with every record). A tracked file
-    git reports clean is identified by its blob id, so the check does not read it; a
+    git reports clean is identified by its mode and blob id without reading it. A
     modified, untracked or flag-hidden file (assume-unchanged, skip-worktree) is identified
-    by its bytes. Ignored files are not in it and belong in the stated environment."""
+    by mode and bytes. Ignored files belong in the stated environment."""
     def run(*args):
         r = subprocess.run(["git", "-C", str(top), *args], capture_output=True)
         if r.returncode != 0:
             raise Refusal(f"--tree needs a git checkout at the plant root (git {args[0]} failed)")
         return r.stdout.decode("utf-8", "surrogateescape")
+    if run("rev-parse", "--show-prefix").rstrip("\n"):
+        raise Refusal("--tree needs the plant root to be the checkout root")
+    nested = "--tree cannot cover a nested checkout. Name complete inputs with --input or rerun."
+    # A plant may ignore a whole sibling project. Check only for root markers,
+    # never run Git or inspect source inside the child to infer its inputs.
+    if any((d / ".git").exists() for d in top.iterdir() if d.name != ".git" and d.is_dir()):
+        raise Refusal(nested)
     blobs = {}
     for rec in run("ls-files", "-s", "-z").split("\0"):
         if rec:
             meta, path = rec.split("\t", 1)
             mode, sha, _stage = meta.split()
-            if mode != "160000":
-                blobs[path] = sha
+            if mode == "160000":   # even if a submodule is absent or reports clean
+                raise Refusal(nested)
+            blobs[path] = mode + ":" + sha
     hidden = {rec[2:] for rec in run("ls-files", "-v", "-z").split("\0") if rec and rec[0] != "H"}
-    bytes_of = {x for x in run("diff", "--name-only", "-z").split("\0") if x} | hidden \
+    # Honor the actual executable bit even in a checkout that ignores
+    # local mode changes. This override applies only to our read.
+    changed = run("-c", "core.fileMode=true", "diff", "--name-only", "-z")
+    bytes_of = {x for x in changed.split("\0") if x} | hidden \
         | {x for x in run("ls-files", "--others", "--exclude-standard", "-z").split("\0") if x}
     out = []
     for path in sorted(set(blobs) | bytes_of):
+        if path.endswith("/"):  # ls-files --others collapses embedded repositories
+            raise Refusal(nested)
         if path.startswith("docs/graph/plans/"):
             continue
         f = top / path
         if path in bytes_of or path not in blobs:
             if f.is_file():
-                out.append((path, "sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()))
+                mode = stat.S_IMODE(f.stat().st_mode)
+                out.append((path, f"sha256:{mode:o}:" + hashlib.sha256(f.read_bytes()).hexdigest()))
             elif path in blobs:
                 out.append((path, "deleted"))
         else:
@@ -1622,9 +1935,10 @@ def tree_tokens(top: Path) -> list[tuple[str, str]]:
     return out
 
 
-def evidence_identity(top: Path, command: str, env: str, inputs: list[str], tree: bool = False) -> str:
+def evidence_identity(top: Path, command: str, env: str, inputs: list[str], tree: bool = False,
+                      *, snapshot=None) -> str:
     """What a check's result depends on, as one hash: the command, the stated
-    environment, the bytes of every named input (a directory taken file by file),
+    environment, the mode and bytes of each named input (directories file by file),
     and with `tree` every file git sees (`tree_tokens`). A changed input, command or
     environment is a new identity."""
     h = hashlib.sha256()
@@ -1636,26 +1950,29 @@ def evidence_identity(top: Path, command: str, env: str, inputs: list[str], tree
         if not files:
             raise Refusal(f"evidence input {name}: no such file or directory")
         for f in files:
-            h.update(f.relative_to(top).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+            # Keep file boundaries unambiguous even for binary inputs.
+            part = [f.relative_to(top).as_posix(), stat.S_IMODE(f.stat().st_mode), sha256(f)]
+            h.update(json.dumps(part).encode() + b"\0")
     if tree:
         h.update(b"tree\0")
-        for path, token in tree_tokens(top):
+        for path, token in tree_tokens(top) if snapshot is None else snapshot:
             h.update(path.encode("utf-8", "surrogateescape") + b"\0" + token.encode() + b"\0")
     return h.hexdigest()
 
 
 def ledger_rows(path: Path) -> list:
     raw = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-        try:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        for line in lines:
             raw.append(json.loads(line))
-        except ValueError:
-            raw.append(None)
+    except (OSError, ValueError):
+        return [None]   # a partial ledger cannot establish a reusable pass
     return raw
 
 
 def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = None,
-                   *, required_proof: str = "") -> tuple[str, str]:
+                   *, required_proof: str = "", gate_scope: list[str] | None = None) -> tuple[str, str]:
     """(`reuse`|`run`, the reason) for a check identity: every doubt answers `run`
     (`verify.reuse`): no record, a malformed ledger, external state, a recorded failure,
     no usable role, missing proof, or stale."""
@@ -1664,7 +1981,8 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
     rows = []
     for r in raw:
         try:
-            if not isinstance(r, dict):
+            if (not isinstance(r, dict) or not isinstance(r.get("id"), str)
+                    or not isinstance(r.get("by"), str)):
                 raise ValueError
             if r.get("id") in idents:
                 r["_at"] = datetime.datetime.fromisoformat(r["at"])
@@ -1686,6 +2004,15 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
         return "run", (f"no recorded result here was made by a known role outside "
                        f"{', '.join(not_by) or 'the excluded ones'} ({tag})")
     # Proof qualifies an individual pass. Failures and external results veto the whole identity.
+    if gate_scope is None:
+        # A v11 behavioral gate carried proof but no row scope.
+        usable = [r for r in usable if "gate_scope" not in r and "proof" not in r]
+        if not usable:
+            return "run", f"only row-scoped passes are available. Check the original gate ({tag})"
+    else:
+        usable = [r for r in usable if r.get("gate_scope") == gate_scope]
+        if not usable:
+            return "run", f"no matching pass for this plan, unit and increment ({tag})"
     if required_proof:
         usable = [r for r in usable if r.get("proof") == required_proof]
         if not usable:
@@ -1703,13 +2030,16 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
 
 
 def record_evidence(path: Path, ident: str, command: str, env: str, inputs: list, result: str,
-                    by: str, fresh_for: int, external: bool = False, *, proof: str = "") -> None:
+                    by: str, fresh_for: int, external: bool = False, *, proof: str = "",
+                    gate_scope: list[str] | None = None) -> None:
     import datetime
     rec = dict(id=ident, command=command, env=env, inputs=inputs, result=result, by=by,
                fresh_for=fresh_for, external=external,
                at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
     if proof:
         rec["proof"] = proof
+    if gate_scope is not None:
+        rec["gate_scope"] = gate_scope
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -1740,6 +2070,7 @@ this file points at it. -->
 - open: <a question still unanswered; the increment is held until it is answered>
 
 ## Acceptance
+<!-- For a joint boundary cite the §10 case and keep its conditions together at the decision. -->
 - <each reviewer checklist item that applies, written as a check the implementer answers before handback>
 """
 
@@ -1932,24 +2263,19 @@ def evidence_main(argv: list[str]) -> int:
             if Path(name).is_absolute() or ".." in Path(name).parts:
                 raise Refusal(f"evidence input {name}: give a path relative to the plant root")
         inputs = list(a.input)
-        if a.tree:
-            tree_tokens(top)        # refuses with one line when there is no git checkout
+        # Compare all candidate environments against one observation of the checkout.
+        snapshot = tree_tokens(top) if a.tree else None
         if not inputs and not a.tree:
             raise Refusal("name the inputs with --input, or take the whole tree with --tree")
         here = evidence_here()
         path = plan.parent / a.unit / "evidence.jsonl"
-        raw = []
-        for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-            try:
-                raw.append(json.loads(line))
-            except ValueError:
-                raw.append(None)
+        raw = ledger_rows(path)
         if a.env:
             envs = [a.env.strip()]
         else:   # the environments recorded for this command, re-bound to this interpreter and platform
             envs = sorted({str(r.get("env", "")).split(" | python ")[0] for r in raw
                            if isinstance(r, dict) and r.get("command") == a.command and r.get("env")})
-        idents = {evidence_identity(top, a.command, e + here, inputs, a.tree): e for e in envs}
+        idents = {evidence_identity(top, a.command, e + here, inputs, a.tree, snapshot=snapshot): e for e in envs}
         env = (a.env.strip() + here) if a.env else ""
         ident = next(iter(idents), "") if a.env else ""
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -1970,7 +2296,7 @@ def evidence_main(argv: list[str]) -> int:
         verdict, why = ledger_verdict(path, set(idents) or {ident or "none"}, a.not_by, raw)
         print(f"{verdict}: {why}")
         return 0 if verdict == "reuse" else 1
-    except Refusal as e:
+    except (Refusal, OSError) as e:
         print(f"cycle: {e}", file=sys.stderr)
         return 2
 
@@ -1983,7 +2309,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog=f"cycle.py{' ' + cmd if cmd else ''}", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     if cmd == "record-red":
-        ap.add_argument("increment", type=int)
+        ap.add_argument("increment")
         ap.add_argument("--file", action="append", default=[])
         ap.add_argument("--test", action="append", default=[])
         ap.add_argument("--wrong")
@@ -1992,18 +2318,19 @@ def main(argv: list[str]) -> int:
         ap.add_argument("--not-run", action="append", default=[])
         ap.add_argument("--fail", nargs=2, action="append", default=[], metavar=("N", "ID"))
     elif cmd == "record-design":
-        ap.add_argument("increments", nargs="+", type=int)
+        ap.add_argument("increments", nargs="+")
         ap.add_argument("--evidence", required=True)
         ap.add_argument("--challenge", default="")
         ap.add_argument("--resolution", default="")
     elif cmd == "record-review":
-        ap.add_argument("increment", type=int)
+        ap.add_argument("increment")
         ap.add_argument("--spawn", required=True)
         ap.add_argument("--revision", required=True)
         ap.add_argument("--verdict", choices=("accepted", "blocked"), required=True)
         ap.add_argument("--cause", action="append", default=[])
     elif cmd in ("sheet", "gate", "precheck"):
-        ap.add_argument("increment", type=int)
+        ap.add_argument("increment", help="N or an offered assignment N,M with --spawn ID --by implementer"
+                         if cmd == "precheck" else "N")
         if cmd == "sheet":
             ap.add_argument("--init", action="store_true", help="write the authored part's skeleton")
         else:
@@ -2036,7 +2363,8 @@ def main(argv: list[str]) -> int:
             print(cyc.record_design(args.increments, args.evidence, args.challenge, args.resolution))
             return 0
         if cmd in ("sheet", "gate", "precheck"):
-            if args.increment not in cyc.order:
+            grouped = cmd == "precheck" and "," in args.increment
+            if not grouped and args.increment not in cyc.order:
                 raise Refusal(f"increment {args.increment} is not in §9")
             if cmd == "sheet":
                 print(cyc.init_sheet(args.increment) if args.init else "\n".join(cyc.projection(args.increment)))
@@ -2045,6 +2373,8 @@ def main(argv: list[str]) -> int:
                 raise Refusal(f"--by {args.by!r}: a roster role or `session`")
             opts = dict(timeout=args.timeout, rerun=args.rerun, by=args.by, fresh_for=args.fresh_for,
                         not_by=args.not_by, spawn=getattr(args, "spawn", ""))
+            if grouped:
+                return cyc.precheck_group(args.increment.split(","), opts)
             rc, lines = (cyc.run_gate if cmd == "gate" else cyc.precheck)(args.increment, cyc.unit_dir / "gates", opts)
             print("\n".join(lines))
             return rc

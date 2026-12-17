@@ -218,7 +218,7 @@ CASE=13; run_rc 0 lint
 # heading of the same or higher level (fenced headings are text), its §10
 # row(s) each under its table header, and with --refs file:line pointers to the
 # §6/§7 headings it cites. --lines prints ranges. Exit 0 all found, 1 any
-# missing (found ones still printed), 2 usage error.
+# missing or ambiguous (other slugs still printed), 2 usage error.
 SL="$TMP/slice"
 mkdir -p "$SL/docs/graph/specs"
 cp "$ROOT/templates/knowledge-graph/spec-lint.py" "$SL/docs/graph/"
@@ -374,7 +374,6 @@ has -F 'AC-1 FIRST and SECOND agree.'
 has -F 'AC-1 THIRD and FOURTH agree.'
 has -F 'Both need this text.'
 has -F 'Other roles need this text.'
-rm "$SL/docs/graph/specs/SPEC-9995-joint.md" "$SL/docs/graph/specs/SPEC-9994-other.md"
 
 # Exit codes and stderr (slice_unknown_slug_exits_one_and_prints_the_known_ones,
 # slice_fenced_heading_is_not_a_slug,
@@ -389,13 +388,46 @@ for f in SPEC-9996-share-a SPEC-9997-share-b; do
   printf -- '---\nstatus: draft\n---\n# fixture\n## 4. Functional contracts\n### Contract: SHARED_TWICE\nShared body.\n' \
     > "$SL/docs/graph/specs/$f.md"
 done
+# A fenced example of the same key is still part of the second block.
+shared="$SL/docs/graph/specs/SPEC-9997-share-b.md"
+printf '~~~markdown\n### Failure: SHARED_TWICE\n~~~\n' >> "$shared"
 out="$(slice SHARED_TWICE 2>"$errf")" && rc=0 || rc=$?
 [[ $rc -eq 0 ]] || fail "slug in two specs: exit $rc, want 0"
+has -F 'SPEC-9996-share-a.md:6-7'
+has -F 'SPEC-9997-share-b.md:6-10'
+has -F '### Failure: SHARED_TWICE'
 out="$(cat "$errf")"
 has -F SHARED_TWICE
 has -F SPEC-9996-share-a.md
 has -F SPEC-9997-share-b.md
 run_rc 2 slice
+
+# A real collision in the later file invalidates even the earlier match.
+printf '### Failure: SHARED_TWICE\nInterrupted.\n' >> "$shared"
+slice SHARED_TWICE > "$TMP/actual" 2>"$errf" && rc=0 || rc=$?
+out="$(cat "$errf")"
+[[ $rc -eq 1 ]] || fail "contract/failure collision: exit $rc, want 1"
+[[ ! -s "$TMP/actual" ]] || fail "ambiguous slug printed a slice"
+has -F 'ambiguous SHARED_TWICE in docs/graph/specs/SPEC-9997-share-b.md at lines 6 and 11'
+has -i 'resolve'
+hasnt -F 'no `###'
+hasnt -F 'each sliced'
+
+# Repeated contracts and repeated failures must lose only their own output.
+# FIRST still needs its shared criterion, row and §6.1, but not SECOND's §6.2.
+printf '### Contract: SECOND\nConflicting contract.\n' >> "$SL/docs/graph/specs/SPEC-9995-joint.md"
+printf '### Failure: BETA_BREAKS\nConflicting failure.\n' >> "$SPECF"
+for mode in --body --lines; do
+  slice --refs "$mode" FIRST THIRD > "$TMP/expected" 2>"$errf"
+  [[ ! -s "$errf" ]] || fail "unrequested duplicates affected $mode"
+  slice --refs "$mode" SECOND FIRST BETA_BREAKS THIRD SECOND > "$TMP/actual" 2>"$errf" && rc=0 || rc=$?
+  out="$(cat "$errf")"
+  [[ $rc -eq 1 ]] || fail "mixed $mode: exit $rc, want 1"
+  has -F 'ambiguous SECOND in docs/graph/specs/SPEC-9995-joint.md'
+  has -F 'ambiguous BETA_BREAKS in docs/graph/specs/SPEC-9999-slice.md'
+  cmp "$TMP/expected" "$TMP/actual" || fail "mixed $mode changed the unaffected slices"
+done
+rm "$SL/docs/graph/specs/SPEC-9995-joint.md" "$SL/docs/graph/specs/SPEC-9994-other.md"
 CASE=""
 
 # ---- ROW CELLS ------------------------------------------------------------

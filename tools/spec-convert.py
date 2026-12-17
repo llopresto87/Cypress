@@ -94,7 +94,7 @@ DEFAULT_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__",
                      "dist", "build", "target", ".next"}
 
 # the plan lint's own patterns (templates/knowledge-graph/grill-lint.py)
-INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+)\b", re.M)
+INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+(?:[a-z][a-z0-9]*)?)\b", re.M)
 CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
 ENGINES = ("spec-lint.py", "grill-lint.py")
 
@@ -418,10 +418,10 @@ def plan_line(spec: Path, root: Path | None, slugs: list[str]) -> str:
         for i in range(1, len(parts) - 1, 2):      # [before, number, body, number, body, ...]
             if any(sid == m.group(1) and slug in want
                    for sid, slug in CONTRACT_REF_RE.findall(parts[i + 1])):
-                hit.add(int(parts[i]))
+                hit.add(parts[i])
     if not hit:
         return " plan: no increment cites a contract of this spec"
-    ids = sorted(hit)
+    ids = sorted(hit, key=lambda n: tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n)))
     shown = ", ".join(str(n) for n in ids[:8]) + (f" +{len(ids) - 8} more" if len(ids) > 8 else "")
     return (f" plan: {len(ids)} increment(s) cite a contract of this spec that the conversion gives "
             f"the test kind ({'increment' if len(ids) == 1 else 'increments'} {shown}); the plant's "

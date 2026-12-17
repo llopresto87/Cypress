@@ -1768,6 +1768,9 @@ case_audit_record_kept_delta_lost() {
   cp "$s/protocols/merged.md" "$p/docs/graph/protocols/merged.md"     # overwritten after the merge
   printf 'seed k\na plant rule\n' > "$p/docs/graph/method/kept.md"
   cp "$s/protocols/old.md" "$p/docs/graph/protocols/old.md"           # an older graft's entry only
+  mkdir -p "$s/integrations/claude-code" "$p/.claude"
+  echo '{}' > "$s/integrations/claude-code/settings.json"
+  echo '{"hooks": {}}' > "$p/.claude/settings.json"
   cat > "$p/docs/graph/changelog.md" <<'MD'
 # Graft — synthetic — seed 1.0.0 → 1.1.0 — 2026-01-02
 
@@ -1780,6 +1783,7 @@ case_audit_record_kept_delta_lost() {
 - `protocols/merged.md` — kept: the plant's section — gained: the seed's step
 
 ## Kept as the plant's (divergence preserved) → harvest candidates
+- `./.claude/settings.json` — retained local hooks
 - `method/kept.md` — the plant's version stands; raised upstream because: a rule
 MD
   python3 "$AUDIT" "$p" "$s" --record "$p/docs/graph/changelog.md" >"$RW/k1.out" 2>&1 && rc=0 || rc=$?
@@ -1985,6 +1989,11 @@ collect_case X500 case_run_keeps_diverged_machinery "INSTALL_KEEPS_DIVERGED_MACH
 collect_case GL-f case_ledger_new_adapter_file_is_seed_new "an adapter file the seed added, in a directory the plant carries, is SEED-NEW; an adapter directory the plant lacks gets no row"
 collect_case GL-codex case_ledger_codex_hook_provenance "a configured .codex directory alone adds no ledger rows, and shared hook cores are new placements at a frozen Codex base"
 
+case_graft_record_shapes() {
+  python3 -IB "$ROOT/tests/helpers/graft_shapes.py"
+}
+collect_case GR-shapes case_graft_record_shapes "GRAFT_RECONCILES_RECORD_SHAPES: reviewed conversion, unchanged project decisions, incompatible forms and failing readers"
+
 case_graft_adopts_workflow() {
   set -e
   local p="$TMP/ready" g="$TMP/ready/docs/graph" ready="$ROOT/tools/graft-ready.py"
@@ -1993,6 +2002,14 @@ case_graft_adopts_workflow() {
   sgit -C "$p" init -q
   bash "$ROOT/install.sh" claude-code --project-dir "$p" >"$TMP/first.log" 2>&1
   grep -q 'GROW IN FULL' "$TMP/first.log"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  # A new stamp does not make a status in prose visible to the register.
+  mkdir -p "$g/decisions"
+  printf '# ADR-0001\n## Status\naccepted\n## Date\n2026-03-21\n' >"$g/decisions/adr-0001-legacy.md"
+  expect_rc 1 'graft-shapes.py' -- python3 "$ready" "$p" "$ROOT"
+  local digest
+  digest="$(python3 "$ROOT/tools/graft-shapes.py" "$p" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["approval"])')" || [ "$?" = 1 ]
+  python3 "$ROOT/tools/graft-shapes.py" "$p" --apply "$digest" --steward-ratified --backup-dir "$TMP/record-backup"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
   # Reproduce the gap after placement from an older plant. Keep a custom
   # layout, a project node, an execution record and the installation stamp.

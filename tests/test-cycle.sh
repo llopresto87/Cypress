@@ -110,6 +110,26 @@ rc=0; out="$(C "$P9" --unit u 2>&1)" || rc=$?
   && ok "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES: a RED, spec or plan commit naming the slug lands nothing: still expected-red and still checked" \
   || bad "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES (RED committed alone)" "rc $rc: $out"
 
+# GREEN evidence can be split across independent repositories in one umbrella.
+U="$T/umbrella"; setup "$U"
+for child in api ui tmp; do G "$U" init -q "$child"; done
+G "$U/api" commit -q --allow-empty -m "feat(api): ALPHA — implements SPEC-0001"
+G "$U/tmp" commit -q --allow-empty -m "feat(scratch): DELTA — implements SPEC-0001"
+ln -s tmp "$U/alias"
+out="$(C "$U" --unit u)"
+grep -qx 'landed (inferred from commit subjects): increment(s) 1, 3' <<<"$out" \
+  && ok "X508 one child lands its contracts; empty, scratch and linked directories add none" \
+  || bad "X508 single child" "$out"
+G "$U/ui" commit -q --allow-empty -m "feat(ui): GAMMA — implements SPEC-0001"
+G "$U" commit -q --allow-empty -m "feat(root): BETA — implements SPEC-0001"
+out="$(C "$U" --unit u)"
+grep -qx 'landed (inferred from commit subjects): increment(s) 1, 2, 3, 4, 5, 6' <<<"$out" \
+  && ok "X508 combine umbrella and sibling GREEN subjects" || bad "X508 multiple children" "$out"
+mv "$U/.git" "$T/umbrella-git"
+out="$(C "$U" --unit u)"
+grep -qx 'landed (inferred from commit subjects): increment(s) 1, 3, 5, 6' <<<"$out" \
+  && ok "X508 sibling histories work without umbrella history" || bad "X508 no umbrella git" "$out"
+
 # X508 with no git history, landing is unknown and the driver still reports
 P10="$T/p10"; cp -R "$P" "$P10"; rm -rf "$P10/.git"
 rc=0; out="$(C "$P10" --unit u 2>&1)" || rc=$?
@@ -463,6 +483,23 @@ rc=0; E check --command "x" --input tests/in.txt --env " " >/dev/null 2>&1 || rc
 E record --command "make all" --tree --env py --by session --result pass --fresh-for 600 >/dev/null || x=1
 grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --env py)" || x=1
 grep -q '^reuse: pass by session' <<<"$(E check --command "make all" --tree --not-by implementer)" || x=1   # a worker's check, no --env
+# A script can stop being executable without changing its bytes.
+(
+  P="$T/mode981"; setup "$P"
+  printf '#!/bin/sh\nexit 0\n' >"$P/script"; chmod 755 "$P/script"
+  G "$P" add script; G "$P" update-index --chmod=+x script
+  E record --command ./script --tree --env py --by session --result pass --fresh-for 600 >/dev/null || exit 1
+  grep -q '^reuse:' <<<"$(E check --command ./script --tree --env py)" || exit 1
+  E record --command ./script --input script --env py --by session --result pass --fresh-for 600 >/dev/null || exit 1
+  grep -q '^reuse:' <<<"$(E check --command ./script --input script --env py)" || exit 1
+  # A local ignore-mode setting cannot make a tracked script runnable.
+  G "$P" config core.fileMode false; chmod 644 "$P/script"
+  grep -q '^run:' <<<"$(E check --command ./script --tree --env py || true)" || exit 1
+  grep -q '^run:' <<<"$(E check --command ./script --input script --env py || true)" || exit 1
+  G "$P" update-index --chmod=-x script
+  grep -q '^run:' <<<"$(E check --command ./script --tree --env py || true)"
+) && ok "X981 executable mode matters to the checkout" || bad "X981 mode change" "a cached pass survived"
+
 # A future or timezone-less timestamp and a non-positive or non-integer TTL cannot authorize reuse.
 "$PY" -B - "$P/docs/graph" <<'PY' || x=1
 import sys
@@ -475,6 +512,7 @@ row = cycle.ledger_rows(ledger)[-1]
 now = datetime.now(timezone.utc)
 cases = [dict(at=(now + timedelta(days=1)).isoformat()), dict(at=now.replace(tzinfo=None).isoformat())]
 cases += [dict(at=now.isoformat(), fresh_for=t) for t in (0, -1, True, 600.5, "600", None)]
+cases += [dict(by=[]), dict(proof="behavioral-test:v1")]  # invalid, or an old automatic gate pass
 for change in cases:
     verdict, why = cycle.ledger_verdict(ledger, {row["id"]}, [], [row | change])
     if verdict != "run":
@@ -485,6 +523,35 @@ echo 'new' > "$P/README.extra"
 grep -q '^run: no recorded result' <<<"$(E check --command "make all" --tree --env py || true)" || x=1
 [[ $x == 0 ]] && ok "X981 CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS: a pass is reused only for the same command, environment and input bytes inside its freshness, by a known role not excluded, with no failure or external result on the identity; careless records and inputs are refused" \
   || bad "X981 CYCLE_DRIVER_REUSES_A_CHECK_ONLY_ON_THE_SAME_INPUTS" "see the cases above"
+
+# X981 A parent's tree omits a nested checkout's inputs. A second gate must
+# actually see the child's changed bytes, including an ignored top-level app.
+x=0; P="$T/nested"; setup "$P"
+PL="$P/docs/graph/plans/grill.md"
+edit "$PL" '- Phase: GREEN' $'- Gate: non-test `grep -qx safe app/input`\n- Phase: GREEN'
+mkdir "$P/app"; G "$P/app" init -q; echo safe >"$P/app/input"
+G "$P/app" add input; G "$P/app" commit -qm safe
+echo '/app/' >>"$P/.gitignore"; G "$P" add -A; G "$P" commit -qm outer
+for root in ignored gitlink; do
+  if [[ $root == gitlink ]]; then
+    G "$P" update-index --add --cacheinfo "160000,$(G "$P/app" rev-parse HEAD),app"
+    G "$P" commit -qm linked
+  fi
+  echo safe >"$P/app/input"
+  o="$(C "$P" gate 3 --unit u)" || x=1
+  grep -q '^pass:' <<<"$o" || x=1
+  rc=0; E record --command check --tree --env py --by session --result pass --fresh-for 600 >"$T/root.out" 2>&1 || rc=$?
+  [[ $rc == 2 ]] && grep -q 'nested' "$T/root.out" || x=1
+  E record --command check --input app/input --env py --by session --result pass --fresh-for 600 >/dev/null || x=1
+  grep -q '^reuse:' <<<"$(E check --command check --input app/input --env py)" || x=1
+  echo unsafe >"$P/app/input"
+  grep -q '^run:' <<<"$(E check --command check --input app/input --env py || true)" || x=1
+  rc=0; o="$(C "$P" gate 3 --unit u)" || rc=$?
+  [[ $rc == 1 && $o == FAIL:* ]] || { x=1; echo "$root, changed child: $o"; }
+done
+[[ $x == 0 ]] && ok "X981 nested checkout reruns, explicit inputs remain usable" \
+  || bad "X981 nested checkout" "$o"
+
 
 # X982 CYCLE_DRIVER_PACKS_BY_SPEC_AFFINITY_ONLY_WHEN_ASKED: by default the ready
 # RED batch is the table's; with CYCLE_PACK_AFFINITY=1 an increment citing a
@@ -582,6 +649,130 @@ grep -q '^pass: ' <<<"$o" && grep -q '^scope: 1 changed file(s) outside the row.
 [[ $x == 0 ]] && ok "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: the gate, the changed files the row does not name, and the sheet's acceptance items in one call" \
   || bad "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK" "$o"
 
+# X985 One logged implementer assignment can use one invocation. Change the
+# last row or fail the first and no subsequent gate may run.
+(
+  P="$T/group985"; setup "$P"
+  PL="$P/docs/graph/plans/grill.md"; U="$P/docs/graph/plans/u"
+  mkdir -p "$U/build"; echo task > "$P/part.txt"
+  edit "$PL" '- Files touched: `src/alpha.py`' $'- Files touched: `src/alpha.py`\n- Gate: `sh alpha.sh`'
+  edit "$PL" '- Files touched: `src/beta.py`' $'- Files touched: `src/beta.py`\n- Gate: `sh beta.sh`'
+  edit "$PL" '`src/beta.py`' '`src/beta.py`, `src/b1`, `src/b2`, `src/b3`, `src/b4`, `src/b5`, `src/b6`'
+  for n in 3 4; do printf '## Acceptance\n- answer item %s\n' "$n" >"$U/build/increment-$n.md"; done
+  cat >"$P/alpha.sh" <<'GATE'
+dir=docs/graph/plans/u
+echo alpha >> "$dir/ran"
+case "$(cat "$dir/mode")" in
+  skip) echo '== 3 skipped in 0.1s =='; exit 0 ;;
+  stale) echo changed >> "$dir/build/increment-4.md" ;;
+  rewrite) echo changed > earlier-input ;;
+esac
+echo '== 1 passed in 0.1s =='
+GATE
+  printf 'echo beta >> docs/graph/plans/u/ran\necho "== 2 passed in 0.1s =="\n' >"$P/beta.sh"
+  echo ok >"$U/mode"
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+  C "$P" record-red 2 --unit u --file tests/test_beta.sh --test beta.case_one >/dev/null
+  G "$P" add -A; G "$P" commit -qm base
+  write_brief() {
+    Bf "$1" --role implementer --task 'implement after increment 7' --kind increment --label low --unit u --increments 3,4 >"$T/group.brief" 2>"$T/group.err"
+  }
+  log="$U/../spawns.jsonl"
+  # A literal input outside automatic coverage, or an unsafe command
+  # rendering, keeps the brief and the lane, without an unusable offer.
+  edit "$PL" 'sh beta.sh' 'sh beta.sh docs/graph/plans/other.md'
+  write_brief fallback || exit 1
+  ! grep -q 'precheck 3,4' "$T/group.brief" || exit 1
+  [[ $(C "$P" --unit u | grep -c '^in flight: increment [34] — fallback') == 2 ]] || exit 1
+  rm "$log"; G "$P" checkout -q -- docs/graph/plans/grill.md
+  write_brief 'impl.`data`' || exit 1
+  ! grep -q 'precheck 3,4' "$T/group.brief" || exit 1
+  rm "$log"; write_brief impl.a || exit 1
+  grep -q 'precheck 3,4 .*--spawn impl.a --by implementer.*--rerun' "$T/group.brief" || exit 1
+  mkdir -p "$P/src"; echo alpha > "$P/src/alpha.py"; echo beta > "$P/src/beta.py"
+  touch "$P"/src/b{1..6}
+  group() { C "$P" precheck "$1" --unit u --spawn impl.a --by implementer "${@:2}"; }
+  refuses() {
+    local rc=0
+    group "$@" >"$T/group.out" 2>"$T/group.err" || rc=$?
+    [[ $rc == 2 && ! -s "$T/group.out" && ! -f "$U/ran" ]] || exit 1
+  }
+  for ids in 4,3 3,3 3, 3,4,8 3,9; do refuses "$ids"; done
+  refuses 3,4 --by reviewer
+  refuses 3,4 --spawn another
+  cp "$PL" "$U/../other.md"; refuses 3,4 --plan docs/graph/plans/other.md
+  echo bad >>"$P/tests/test_beta.sh"; refuses 3,4; G "$P" checkout -q -- tests/test_beta.sh
+  edit "$PL" 'sh beta.sh' 'sh alpha.sh'; refuses 3,4; G "$P" checkout -q -- docs/graph/plans/grill.md
+  # Unchanged RED bytes do not imply an unchanged set of test IDs.
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.other >/dev/null
+  refuses 3,4
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+  # The first command changes the last row's sheet. The second command
+  # of the first row is already outside the approved assignment.
+  cp "$log" "$U/original"; rm "$log"
+  edit "$PL" '`sh alpha.sh`' '`sh alpha.sh` and `sh beta.sh`'
+  write_brief impl.a || exit 1
+  echo stale >"$U/mode"; rc=0; group 3,4 >"$T/group.out" 2>"$T/group.err" || rc=$?
+  [[ $rc == 2 && "$(cat "$U/ran")" == alpha ]] || exit 1
+  rm "$U/ran"; mv "$U/original" "$log"
+  G "$P" checkout -q -- docs/graph/plans/u/build/increment-4.md docs/graph/plans/grill.md
+  echo skip >"$U/mode"; rc=0; group 3,4 >"$T/group.out" 2>"$T/group.err" || rc=$?
+  [[ $rc == 1 && "$(cat "$U/ran")" == alpha ]] || exit 1
+  grep -qx 'pending: 4' "$T/group.out" || exit 1
+  echo stale >"$U/mode"; rc=0; group 3,4 --rerun >"$T/group.out" 2>"$T/group.err" || rc=$?
+  [[ $rc == 2 && "$(cat "$U/ran")" == $'alpha\nalpha' ]] || exit 1
+  G "$P" checkout -q -- docs/graph/plans/u/build/increment-4.md
+  echo ok >"$U/mode"; group 3,4 --rerun >"$T/group.out" || exit 1
+  [[ $(grep -c '^pass:' "$T/group.out") == 2 && $(grep -c '^scope:' "$T/group.out") == 2 ]] || exit 1
+  [[ $(grep -c 'same assignment' "$T/group.out") == 2 ]] || exit 1
+  grep -q 'same assignment.*src/beta.py' "$T/group.out" || exit 1  # seventh file
+  ! grep -q 'another live lane' "$T/group.out" || exit 1
+  for n in 3 4; do
+    grep -qx "precheck: increment $n" "$T/group.out" && grep -qx "  - answer item $n" "$T/group.out" || exit 1
+  done
+  [[ $(group 3,4 | grep -c '^reused:') == 2 && "$(cat "$U/ran")" == $'alpha\nalpha\nalpha\nbeta' ]] || exit 1
+  echo rewrite >"$U/mode"; rc=0; group 3,4 --rerun >"$T/group.out" 2>"$T/group.err" || rc=$?
+  [[ $rc != 0 && "$(tail -1 "$U/ran")" == alpha ]] || exit 1
+  rm "$P/earlier-input" "$U/ran"
+  # A sibling and a separate active writer both claim the changed file.
+  echo ok >"$U/mode"; cp "$log" "$U/solo"
+  edit "$PL" 'docs/guide.md' 'src/beta.py'
+  echo '{"role":"implementer","kind":"increment","unit":"u","increments":[7]}' >> "$log"
+  C "$P" precheck 3 --unit u --spawn impl.a --by implementer >"$T/group.out" || exit 1
+  grep -q 'another live lane names: src/beta.py' "$T/group.out" || exit 1
+  ! grep -q 'same assignment.*src/beta.py' "$T/group.out" || exit 1
+  mv "$U/solo" "$log"; rm -f "$U/ran"
+  G "$P" checkout -q -- docs/graph/plans/grill.md
+  # Single-row precheck must not grant an amended sibling an extra file.
+  edit "$PL" '`src/beta.py`' '`src/beta.py`, `src/stray`'
+  touch "$P/src/stray"; rc=0
+  C "$P" precheck 3 --unit u --by implementer --spawn impl.a >"$T/group.out" || rc=$?
+  [[ $rc == 1 ]] && grep -q '^scope: NOT ESTABLISHED' "$T/group.out" || exit 1
+  ! grep -q 'same assignment.*stray' "$T/group.out" || exit 1
+  rm -f "$U/ran" "$P/src/stray"; G "$P" checkout -q -- docs/graph/plans/grill.md
+  # An amendment of 3 leaves 4 reserved and unrelated work visible.
+  edit "$PL" '- Phase: GREEN' '- Phase: prose'
+  refuses 3,4
+  state="$(C "$P" --unit u --next)" || exit 1
+  grep -q '^in flight: increment 3 .*reconcile' <<<"$state" && grep -q '^in flight: increment 4 ' <<<"$state" \
+    && grep -q '^ready RED tester: increment 8 ' <<<"$state" || exit 1
+  G "$P" checkout -q -- docs/graph/plans/grill.md
+  # Historical plain briefs cannot poison an unrelated unit. Strict
+  # validation remains local to assignments bearing a new marker.
+  echo '{"role":"implementer","kind":"increment","unit":"a/b","increments":["1"],"task":"x"}' >>"$log"
+  echo '{"role":"implementer","kind":"increment","unit":5,"increments":"1","task":"x"}' >>"$log"
+  echo '{"role":"implementer","kind":"increment","unit":"u","increments":[3,3]}' >>"$log"
+  state="$(C "$P" --unit u --next)" || exit 1
+  [[ $(grep -c '^in flight: increment [34] ' <<<"$state") == 2 ]] || exit 1
+  state="$(C "$P" --unit replacement --next)" || exit 1
+  ! grep -q '^in flight:' <<<"$state" || exit 1
+  grep -q '^ready RED tester: increments 1, 2, 8 ' <<<"$state" || exit 1
+  cp "$P/docs/graph/plans/spawns.jsonl" "$U/dup"; cat "$U/dup" >> "$P/docs/graph/plans/spawns.jsonl"
+  refuses 3,4
+) && ok "X985 grouped precheck: bind every row, stop on a skip or change, retry and keep separate proof" \
+  || bad "X985 grouped precheck" "$(cat "$T/group.err" "$T/group.out" 2>/dev/null)"
+
+
 # X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE: a RED/GREEN pair owes a build sheet
 # only where an independent tester is owed; a merged pair, however many plan rows it
 # has, owes none for that reason; a legacy design digest never authorizes a row whose
@@ -604,12 +795,76 @@ edit "$PL" "- Tests to write (RED): beta.case_one" "- Tests to write (RED): none
 [[ $x == 0 ]] && ok "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE: a sheet is owed for an independent tester and not for a merged or no-test pair; a legacy digest does not bypass a sheet; no RED writer for a row with no test" \
   || bad "X986 CYCLE_DRIVER_DECIDES_THE_TEST_OWNER_ONCE" "$(C "$P" --unit u 2>&1 | grep -E 'held|ready')"
 
+# X986 The plan and §10 are shared within a read of the cycle, but
+# decisions stay row-specific. A fresh cycle observes changed authority.
+(
+  P="$T/shared986"; cp -R "$T/split" "$P"
+  PL="$P/docs/graph/plans/grill.md"
+  edit "$PL" $'Files touched: `tests/test_beta.sh`\n- Tests to write (RED): none' $'Files touched: `tests/test_beta.sh`\n- Tests to write (RED): beta.case_one'
+  "$PY" -IB - "$P/docs/graph" <<'PY'
+from pathlib import Path
+import collections, sys
+g=Path(sys.argv[1]).resolve(); sys.path.insert(0,str(g))
+import cycle
+f=g/"specs/SPEC-0001-design.md"
+p=g/"plans/grill.md"
+cross=g/"nodes/crosscut.gate.md"
+node=cross.read_text()
+cross.write_text(node.replace("app/trusted/**","src/alpha.py"))
+opens=collections.Counter()
+def observe(event, a):
+    if event=="open" and a[0] in (str(p), str(f)):
+        opens[Path(a[0]).name]+=1
+    if event=="subprocess.Popen" and "--trust-claims" in a[1]:
+        opens["trust"]+=1
+sys.addaudithook(observe)
+def roles():
+    c=cycle.Cycle(p,"u")
+    # The design and test assignment both need this spec.
+    return c.test_owner("1"),c.test_owner("2"),c.design_basis("2")[1]
+a,b,basis=roles()
+assert (a,b)==("tester","merged"), (a,b)
+assert (opens[p.name],opens[f.name],opens["trust"])==(1,1,1),opens
+cross.write_text(node)
+f.write_text(f.read_text().replace("beta is correct", "a different requirement") +
+    "\n## 10. Test mapping\n\n| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |\n"
+    "|---|---|---|---|---|\n| repeated action | test_beta.py::case_one, unit | BETA | bug | failing |\n")
+a,b,changed=roles()
+assert (a,b)==("merged","tester") and basis!=changed,(a,b,basis,changed)
+PY
+) && ok "X986 a single plan, spec and trust read with distinct row decisions and fresh invalidation" \
+  || bad "X986 shared inputs" "the owner, design or read counts differ"
+
+
+# X984 A prose link or a partially parsed row can still be governed.
+# Preserve every known slug while sending the unresolved part to its owner.
+x=0; P="$T/old-link"; setup "$P"; echo read >"$P/part.txt"
+PL="$P/docs/graph/plans/grill.md"
+edit "$PL" $'GREEN alpha\n- Spec contracts: SPEC-0001/ALPHA' $'GREEN alpha\n- Spec contracts: SPEC-0001 slice A'
+edit "$PL" $'GREEN beta\n- Spec contracts: SPEC-0001/BETA' $'GREEN beta\n- Spec contracts: SPEC-0001/BETA, SPEC-0002 slice B'
+edit "$PL" '- Spec contracts: none' '- Spec contracts: none (contained lane)'
+o="$(Bf old-link --role implementer --increments 3 --unit u 2>/dev/null)" || x=1
+grep -q 'contracts: unresolved in §9 increment(s) 3' <<<"$o" && ! grep -q 'contracts: none' <<<"$o" || x=1
+for role in reviewer security; do
+  o="$(Bf "$role-link" --role "$role" --increments 3,4,7 --unit u 2>/dev/null)" || x=1
+  grep -q 'contracts: unresolved in §9 increment(s) 3, 4' <<<"$o" && grep -q -- '--body BETA$' <<<"$o" \
+    && grep -q 'increment 4: SPEC-0001/BETA.*unresolved' <<<"$o" && grep -q 'increment 7: none' <<<"$o" || x=1
+done
+! grep -q 'increment 7: .*unresolved' <<<"$o" || x=1
+edit "$PL" 'none (contained lane)' 'none (check SPEC-0002)'
+o="$(C "$P" --unit u --next)" || x=1
+grep -q 'direct execution: not eligible: .*unresolved' <<<"$o" || x=1
+[[ $x == 0 ]] && ok "X984 incomplete contract references stay visible to authors and assessors" \
+  || bad "X984 contract recovery" "$(grep -E 'contracts:|^- increment [347]:' <<<"$o")"
+
+
 # X984 A pointer is an opt-in for one ready GREEN with an approved authored
 # sheet. It cannot grant dispatch, copy acceptance text or steer a reviewer.
 x=0; P="$T/cue"; cp -R "$T/split" "$P"; PL="$P/docs/graph/plans/grill.md"
 cp "$T/governed.md" "$PL"; echo task > "$P/part.txt"
 edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
 edit "$PL" '- Files touched: `src/alpha.py`' $'- Design: consequential — preserve boundaries\n- Files touched: `src/alpha.py`'
+edit "$PL" 'docs/guide.md' 'src/alpha.py'
 S="$P/docs/graph/plans/u/build/increment-3.md"
 sheet "$P/docs/graph/plans/u/build/increment-1.md" "$NA" "$NA" "$NA" "$OK_ACC"
 sheet "$S" "$NA" "$NA" "$NA" 'explicit zero disables retries'
@@ -636,7 +891,17 @@ printf '%s\n' '{"role":"implementer","unit":"u","increments":[1],"kind":"merged"
 refused cue merged
 rm "$log"
 b="$(cue early 2>"$T/cue.err")" || x=1
-grep -q 'Before editing, work' <<<"$b" && ! grep -q 'explicit zero' <<<"$b" && grep -q '"first_case": 1' "$log" || x=1
+grep -q 'Before editing, work.*can distinguish' <<<"$b" && ! grep -q 'explicit zero' <<<"$b" && grep -q '"first_case": 1' "$log" || x=1
+# X508 The task "t" names no increment. GREEN 3 still owns the file 7 needs.
+reserved() {
+  local n="$1" report
+  report="$(C "$P" --unit u --next)" \
+    && grep -qx "in flight: increment $n — early (implementer), not committed" <<<"$report" \
+    && grep -qx "waits: increment 7 — shares src/alpha.py with the live lane of increment $n" <<<"$report" \
+    && grep -q '^next: nothing to spawn' <<<"$report" \
+    || { x=1; echo "X508 missing first-case reservation for $n: $report" >&2; }
+}
+reserved 3
 refused cue duplicate
 b="$(Bf plain --role implementer --kind increment --increments 3 --unit u 2>/dev/null)" || x=1
 ! grep -q 'Before editing, work' <<<"$b" || x=1
@@ -649,6 +914,44 @@ done
 [[ ! -e "$P/unexpected-map" ]] || x=1
 [[ $x == 0 ]] && ok "X984 early acceptance pointer and independent contract reads" \
   || bad "X984 early acceptance pointer" "$(cat "$T/cue.err")"
+
+# X508, X511 Replay the same assignment with a lettered id and a misleading task.
+# Rebuild the record for this variant so no numeric approval can carry over.
+x=0; rm "$log" "$P/$REC"
+cp "$T/base/docs/graph/source-index.py" "$P/docs/graph/source-index.py"
+edit "$PL" "Increment 3 —" "Increment 3d4 —"
+edit "$PL" "increment 3," "increment 3d4,"
+mv "$S" "$P/docs/graph/plans/u/build/increment-3d4.md"
+C "$P" record-design 1 3d4 --unit u --evidence settled --challenge c >/dev/null
+C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+cue early --increments 3d4 --task "after increment 7" >/dev/null 2>"$T/cue.err"
+reserved 3d4
+# The optional marker cannot change lane ownership. Only a legacy
+# assignment without structured IDs uses the task rule.
+cp "$log" "$T/lettered.jsonl"
+edit "$log" '"first_case": 1, ' ''
+reserved 3d4
+edit "$log" '"increments": ["3d4"], ' ''
+out="$(C "$P" --unit u)" || x=1
+grep -qx 'in flight: increment 7 — early (implementer), not committed' <<<"$out" \
+  && grep -q '^waits: increment 3d4 .*live lane of increment 7$' <<<"$out" || x=1
+mv "$T/lettered.jsonl" "$log"
+echo changed >> "$P/docs/graph/plans/u/build/increment-3d4.md"
+held '^held: increment 3d4 — design readiness: approved design is stale'
+edit "$log" '"first_case": 1' '"first_case": true'
+refused C "$P" --unit u --next
+grep -qx 'cycle: spawns.jsonl: invalid first-case assignment' "$T/cue.err" || x=1
+edit "$log" '"first_case": true' '"first_case": 1'
+edit "$PL" '- Phase: GREEN' '- Phase: prose'
+out="$(C "$P" --unit u --next)" || x=1
+grep -q '^in flight: increment 3d4 .*reconcile' <<<"$out" \
+  && grep -q '^waits: increment 7 .*live lane of increment 3d4$' <<<"$out" || x=1
+edit "$log" '"unit": "u"' '"unit": "other"'
+edit "$log" '"first_case": 1' '"first_case": true'
+out="$(C "$P" --unit u)" || x=1
+! grep -q '^in flight:' <<<"$out" || x=1  # foreign, even if its GREEN is absent here
+[[ $x == 0 ]] && ok "X508 and X511 first-case reservations and legacy task parsing" \
+  || bad "X508 and X511 first-case controls" "$out"
 
 # X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: a run that
 # executed only skips, an unrecognized format and a timeout are not passes; a
@@ -734,6 +1037,72 @@ for veto in "--result fail --fresh-for 600" "--result pass --external"; do
 done
 [[ $x == 0 ]] && ok "X987 behavioral reuse requires independent proof and respects all same-identity vetoes" \
   || bad "X987 gate proof, roles and vetoes" "$(tail -3 "$ledger")"
+
+# Row 8 can't borrow a pass from row 4 even when neither has a sheet yet.
+# The same command may select a scoped input internally.
+edit "$PL" '`echo KeyboardInterrupt; exit 130`' "\`$cmd\`"
+o="$(C "$P" gate 8 --unit u)"
+[[ "$o" == pass:* && "$(C "$P" precheck 8 --unit u)" == reused:* ]] \
+  && ok "X987 automatic passes stay with the checked plan and row" || bad "X987 row scope" "$o"
+
+# Unscoped lookup cannot erase the checked row. A separate, explicitly
+# recorded observation still works in the general ledger.
+only=$(tail -1 "$ledger")
+cp "$ledger" "$T/gate-scope"
+printf '%s\n' "$only" >"$ledger"
+grep -q '^run:' <<<"$(E check --command "$cmd" --tree --env "$gate_env")" \
+  && grep -q '^reused:' <<<"$(C "$P" gate 8 --unit u)" \
+  && ok "X987 evidence check cannot launder a row-scoped pass" \
+  || bad "X987 unscoped lookup" "$only"
+mv "$T/gate-scope" "$ledger"
+
+# Reusing a row number in a changed plan must not revive its gate.
+edit "$PL" "RED delta" "RED changed"
+[[ "$(C "$P" gate 8 --unit u)" == pass:* ]] \
+  && ok "X987 a changed declaration with an unchanged command is rechecked" \
+  || bad "X987 the new row borrowed an older pass" "$cmd"
+
+# X987 Even an optional sheet belongs to this row. Its creation invalidates
+# the pass above. A real check of its contents must see an edit and a removal.
+s=docs/graph/plans/u/build/increment-4.md
+mkdir -p "$P/${s%/*}"
+sheet "$P/$s" "$NA" "$NA" "$NA" "$OK_ACC"
+created="$(C "$P" precheck 4 --unit u)"
+check="grep -Fxq -- '- $OK_ACC' $s && $cmd"
+edit "$PL" "\`$cmd\`" "\`$check\`"
+first="$(C "$P" gate 4 --unit u)"
+echo unrelated > "$P/${s%/*}/increment-2.md"
+same="$(C "$P" precheck 4 --unit u)"
+# Row 8 explicitly names the other sheet. After its removal neither row
+# can use a prior pass, even with identical command text.
+edit "$PL" "\`$cmd\`" "\`$check\`"
+other="$(C "$P" gate 8 --unit u)"
+sheet "$P/$s" "$NA" "$NA" "$NA" "a different acceptance check"
+rc=0; changed="$(C "$P" gate 4 --unit u)" || rc=$?
+rm "$P/$s"
+rc2=0; removed="$(C "$P" precheck 4 --unit u)" || rc2=$?
+rc3=0; foreign="$(C "$P" gate 8 --unit u)" || rc3=$?
+[[ "$created" == pass:* && "$first" == pass:* && "$same" == reused:* && "$other" == pass:* &&
+   $rc == 1 && "$changed" == FAIL:* && $rc2 == 1 && "$removed" == FAIL:* && $rc3 == 1 && "$foreign" == FAIL:* ]] \
+  && ok "X987 gate and precheck bind the current sheet only, including creation and removal" \
+  || bad "X987 sheet reuse" "created: ${created%%$'\n'*}; first: $first; sibling: ${same%%$'\n'*}; other: $other; edited ($rc): $changed; removed ($rc2): ${removed%%$'\n'*}"
+
+# X987 A passing command that changes its inputs cannot supply a pass for
+# either end of the run, even if the original bytes are restored.
+for target in "$s" tests/self.txt; do
+  echo original > "$P/$target"
+  mutator="echo changed > $target && $cmd"
+  edit "$PL" "\`$check\`" "\`$mutator\`"
+  before="$(sha "$ledger")"
+  first="$(C "$P" gate 4 --unit u)"
+  echo original > "$P/$target"
+  again="$(C "$P" precheck 4 --unit u)"
+  [[ "$first" == pass:* && "$again" == pass:* && "$(cat "$P/$target")" == changed && "$(sha "$ledger")" == "$before" ]] \
+    && ok "X987 a pass that writes $target cannot authorize reuse" \
+    || bad "X987 self-changing gate ($target)" "$first; restored: ${again%%$'\n'*}"
+  rm "$P/$target"
+  check="$mutator"
+done
 
 # X988 CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE: the files changed since the brief's
 # recorded HEAD, committed or not, are the worker's; a file dirty before the brief

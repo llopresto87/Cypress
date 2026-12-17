@@ -196,16 +196,20 @@ recovery instructions and writes no files.
   `bound-hook.py`. A command the core refuses is denied through the host with
   the core's reason as the message, byte for byte, so the model reads the
   reason and can re-issue the command in bounded form
-  (`toolcraft.bounded-execution`). Other actions keep the effect the host
-  decided.
+  (`toolcraft.bounded-execution`).
+- **Persistent work.** For shell and edit resources the host submits,
+  the permission hook checks the shared [write guard](../claude-code/README.md#persistent-work).
+  A refusal, missing guard or timeout of that check denies the action.
+  Other actions keep the effect the host decided.
 - **Child sessions.** The plugin counts the `parentID` links above a session
   and passes that depth; the core gives a child session nothing. When the host
   cannot identify the session, the usual route and status cores run without
   a depth. Only a confirmed parent receives the compose kernel, handoff
   guidance or recovery checklist.
-- **Failure.** A missing core, a timeout or an error injects nothing and
-  refuses nothing, and each hook is registered in its own guard, so a hook the
-  host lacks leaves the others working. `install.sh opencode --check` names a
+- **Failure.** Missing context cores and timeouts supply no context.
+  A failure of the bounded-command check leaves the write check in force.
+  Each hook registers independently, so a hook the host lacks leaves the
+  others working. `install.sh opencode --check` names a
   missing core or plugin. The kernel's own FIRST MOVE is the route-first floor
   without the plugin.
 

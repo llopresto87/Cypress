@@ -178,14 +178,37 @@ function synthetic(a: any): boolean {
 }
 
 async function onEvaluate(ctx: any, a: any): Promise<void> {
-  if (a?.action !== "shell") return;
-  const command = Array.isArray(a.resources) ? a.resources[0] : undefined;
-  if (typeof command !== "string" || !command.trim()) return;
-  const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
-  const r = await runCore(ctx, "bound-hook.py", [], input, BOUND_TIMEOUT_MS);
-  if (r && r.code === 2 && r.stderr) {
+  const shell = a?.action === "shell";
+  if (!shell && a?.action !== "edit") return;
+  const resources = a.resources;
+  const unavailable = "CYPRESS cannot check project write paths. Restore durable-hook.py before writing.";
+  if (!Array.isArray(resources) || !resources.length) {
     a.effect = "deny";
-    a.message = r.stderr;
+    a.message = unavailable;
+    return;
+  }
+  for (const resource of resources) {
+    if (typeof resource !== "string" || !resource.trim()) {
+      a.effect = "deny";
+      a.message = unavailable;
+      return;
+    }
+    const input = JSON.stringify({ hook_event_name: "PreToolUse", cwd: projectDir(ctx),
+      tool_name: shell ? "Bash" : "Edit", tool_input: shell ? { command: resource } : { file_path: resource } });
+    if (shell) {
+      const bound = await runCore(ctx, "bound-hook.py", [], input, BOUND_TIMEOUT_MS);
+      if (bound?.code === 2 && bound.stderr) {
+        a.effect = "deny";
+        a.message = bound.stderr;
+        return;
+      }
+    }
+    const checked = await runCore(ctx, "durable-hook.py", [], input, BOUND_TIMEOUT_MS);
+    if (checked?.code !== 0) {
+      a.effect = "deny";
+      a.message = checked?.stderr || unavailable;
+      return;
+    }
   }
 }
 
@@ -425,7 +448,12 @@ export default Plugin.define({
     } catch { /* no read history */ }
     try {
       await ctx.permission.hook("evaluate", async (a: any) => {
-        try { await onEvaluate(ctx, a); } catch { /* a guard that fails allows the call */ }
+        try { await onEvaluate(ctx, a); } catch {
+          if (a?.action === "shell" || a?.action === "edit") {
+            a.effect = "deny";
+            a.message = "CYPRESS could not check the project write destination.";
+          }
+        }
       });
     } catch { /* no evaluate hook */ }
     return () => stop.abort();

@@ -89,16 +89,17 @@ SEED_PLACED = frozenset(
     + [f".agents/skills/cypress-{c}/SKILL.md" for c in _COMMANDS]
     + [f".github/prompts/{c}.prompt.md" for c in _COMMANDS]
     + [".codex/cypress-kernel.md", ".opencode/hooks/cypress-kernel.md"]
-    + [".claude/agent-lint.py", ".claude/bound-hook.py", ".claude/frontmatter.py", ".claude/resume-hook.py",
+    + [".claude/agent-lint.py", ".claude/bound-hook.py", ".claude/durable-hook.py", ".claude/frontmatter.py", ".claude/resume-hook.py",
        ".claude/route-hook.py", ".claude/status-hook.py", ".claude/compact-hook.py", ".claude/settings.json", ".claude/output-styles/orchestrator.md",
        ".codex/hooks.json", ".codex/hook.py", ".codex/route-hook.py", ".codex/status-hook.py",
-       ".codex/bound-hook.py", ".codex/compact-hook.py",
+       ".codex/bound-hook.py", ".codex/durable-hook.py", ".codex/compact-hook.py",
        ".codex/codex-config-snippet.toml", ".github/copilot-instructions.md",
        ".github/hooks/route.json", ".github/hooks/status.json", ".github/hooks/route-hook.py", ".github/hooks/status-hook.py",
        ".prime/agent/APPEND_SYSTEM.md", ".prime/agent/settings.json",
        ".prime/agent/extensions/route-extension.ts", ".prime/agent/extensions/status-extension.ts",
        ".prime/agent/hooks/route-hook.py", ".prime/agent/hooks/status-hook.py",
        ".opencode/hooks/route-hook.py", ".opencode/hooks/status-hook.py", ".opencode/hooks/bound-hook.py",
+       ".opencode/hooks/durable-hook.py",
        ".opencode/plugins/cypress.ts",
        "AGENTS.md", "CLAUDE.md", "opencode.json", "EXPERT_SEED_INSTALL_PROMPT.md"])
 # A seed skill's companion folder, projected one level down as

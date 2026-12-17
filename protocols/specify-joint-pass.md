@@ -166,7 +166,8 @@ fingerprint, and a design-v1 digest, which never hashed a sheet, no longer
 authorizes a row that owes or holds one. The tool checks form and resolution;
 the architect judges that the design is right. On the first dispatch of one
 ready GREEN that owes a sheet, the lead can point the implementer to a settled
-boundary before editing (`brief.py --first-case N`, the Nth Acceptance bullet).
+boundary before editing. When conditions must coincide, name the §10 case
+and preserve their conjunction in one Acceptance check (`brief.py --first-case N`, the Nth Acceptance bullet).
 Open questions go to `delegation.question-file`.
 
 ## Neighbours

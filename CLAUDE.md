@@ -148,6 +148,11 @@ no prose of its own, because CI has no access to the judgment
 
 ## Conventions
 
+- Keep ongoing work and recovery notes on persistent project storage.
+  Never put model-authored work in system temp, including `/tmp` or
+  `$TMPDIR`. Generated test fixtures may use process-managed temporary
+  directories when their loss costs no work.
+
 - A round with a behavior change ends in a version bump (`manifest.json`) and a
   `CHANGELOG.md` entry (append-only; a later entry supersedes an earlier one,
   which stays as written), through `docs/skills/seed-release.md`.

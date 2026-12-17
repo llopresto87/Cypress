@@ -59,6 +59,18 @@ if [[ "$before" == "$after" ]] && ! cmp -s "$T/legacy.txt" "$T/legacy2.txt" \
   ok "X1001 CYCLE_EXPORT_NEVER_APPROXIMATES_A_GIT_STATUS: landing three increments changes the report and not one byte of the export, and each status that needs git is listed as unavailable with its reason"
 else bad "X1001 CYCLE_EXPORT_NEVER_APPROXIMATES_A_GIT_STATUS" "export changed with git history, or an unavailable status is missing"; fi
 
+# The cycle and export agree on suffixes and keep the original numeric JSON types.
+L="$T/lettered"; setup "$L"
+sed 's/Increment 1 —/Increment 1a2 —/; s/increment 1$/increment 1a2/' "$FX/grill.md" > "$L/docs/graph/plans/grill.md"
+C "$L" record-red 1a2 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+E "$L" --unit u > "$T/lettered.json"
+"$PY" - "$T/lettered.json" <<'PYIDS' || bad "X1000 mixed increment IDs" "ID, dependency or RED changed"
+import json, sys
+rows = json.load(open(sys.argv[1]))["increments"]
+assert rows[0]["number"] == "1a2" and rows[0]["red"]["recorded"]
+assert rows[2]["number"] == 3 and rows[2]["depends_on"] == ["1a2"]
+PYIDS
+
 # X1002 CYCLE_EXPORT_READS_ONLY_UNDER_THE_PLANT_ROOT
 P="$T/p2"; setup "$P"; record "$P"
 OUT="$T/outside.txt"; echo "outside the plant" > "$OUT"

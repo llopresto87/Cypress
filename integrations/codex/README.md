@@ -66,6 +66,7 @@ unrecorded.
 | SessionStart | On startup, resume, fork, clear and compact, reset routing and supply the effective parent orchestrator, status and code anchor. A composition failure gives a repair instruction. |
 | UserPromptSubmit | Route eligible prompts with the shared router. Repeated suggestions use the session ledger. A suggestion provides no evidence the worker read a node. |
 | PreToolUse on Bash | Apply the same bounded-command rule as Claude Code. A refusal exits 2. A missing guard warns and allows the call. |
+| PreToolUse on Bash and apply_patch | A separate [write guard](../claude-code/README.md#persistent-work) checks shell commands and patch destinations including moves. A refusal or a missing script exits 2. Trust the project and hooks before relying on this. |
 | PostToolUse on Bash | Save eligible local Markdown references when a simple cat, head, tail or sed selection agrees with returned text. The record contains paths only. |
 | PreCompact and compact start | Check the reference ledger, then supply recent paths and earlier route suggestions with the refreshed parent context. Clear discards the read history. |
 

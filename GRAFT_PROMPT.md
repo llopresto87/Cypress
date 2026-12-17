@@ -84,7 +84,10 @@ an owner rule in the graft's session record, beside the value it became.
 
 Work from the **new seed**. The plant's installed protocol may predate the
 upgrade. Save the original ledger base, rehearse on a copy, and show the
-diff before seeking ratification. After authorized placement follow Phase 7's
+diff before seeking ratification. Survey project records with
+`tools/graft-shapes.py` even on a recent plant. Follow `graft.migration` for
+dated status moves, optional conversions and questions for the owner.
+After authorized placement follow Phase 7's
 engine adoption and run `tools/graft-ready.py` against the applied plant.
 Keep the results separate. For a plant with the former Codex adapter, include
 its old Markdown agent and skill projections and their replacements in the

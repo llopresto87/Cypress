@@ -707,7 +707,7 @@ def batch_notice(plan: Path, unit: str, increments: str, cycle=None) -> str:
     and grill-lint.py's own `pack`. Never a refusal: a problem is a skip line."""
     try:
         c = cycle or _load("cypress_cycle", "cycle.py").Cycle(plan, unit)
-        nums = [int(x) for x in increments.split(",") if x.strip()]
+        nums = [x.strip() for x in increments.split(",") if x.strip()]
         unknown = [n for n in nums if n not in c.order]
         if not nums or unknown:
             return f"batch notice skipped — increment {', '.join(map(str, unknown)) or increments!r} is not in §9"
@@ -729,9 +729,15 @@ def batch_notice(plan: Path, unit: str, increments: str, cycle=None) -> str:
         return f"batch notice skipped — {e}"
 
 
-def evidence_owed(plan: Path, increments: str, cycle=None) -> list[str]:
+HANDBACK_LINES = {
+    "Run": "- increment {n} runs {value}: put that command and its result under `gates:` executed",
+    "Review": "- increment {n} is reviewed for {value}: confirm it, or name what fails it, in the report body",
+}
+
+
+def evidence_owed(plan: Path, increments: str, cycle=None) -> list[tuple[str, str, str]]:
     """The evidence the briefed increments' hand-back owes, from their §9 `Run:`
-    and `Review:` fields (`grill.increment-shape`): one line per field, read
+    and `Review:` fields (`grill.increment-shape`): (increment, field, value), read
     through grill-lint.py's own field reader. An increment with neither, or a
     plan it cannot read, owes nothing here; the brief is composed either way."""
     try:
@@ -742,18 +748,13 @@ def evidence_owed(plan: Path, increments: str, cycle=None) -> list[str]:
             gl = _load("cypress_grill_lint", "grill-lint.py")
             text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
             rows = gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())
-        wanted = {int(x) for x in increments.split(",") if x.strip()}
+        wanted = {x.strip() for x in increments.split(",") if x.strip()}
         out = []
         for n, _title, block in rows:
             if n not in wanted:
                 continue
             f = {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()}
-            if f.get("Run"):
-                out.append(f"- increment {n} runs {f['Run']}: put that command and its result "
-                           f"under `gates:` executed")
-            if f.get("Review"):
-                out.append(f"- increment {n} is reviewed for {f['Review']}: confirm it, or name "
-                           f"what fails it, in the report body")
+            out.extend((n, k, f[k]) for k in HANDBACK_LINES if f.get(k))
         return out
     except Exception:  # evidence lines never block the brief
         return []
@@ -796,21 +797,16 @@ def path_like(piece: str) -> bool:
     return "/" in piece or bool(re.search(r"\.\w+$|[*?]", piece))
 
 
-def trust_reasons(paths: dict) -> list[str]:
-    """The trust-path reasons a tester RED spawn is owed for {increment: [path]}:
-    a claim of a `trust: true` crosscut (`graph-lint.py --trust-claims`), a plant
-    that marks none, and every claim that cannot be read (fail closed): the nodes
-    directory missing, a node that does not open or parse, a crosscut below
-    `nodes/` where graph-lint.py reads no node, an increment naming no path, and
-    graph-lint.py not answering. Each unread reason names what fixes it."""
+def _read_trust(files: list[str]) -> tuple[list[str], dict]:
+    """Use the installed trust reader. An unreadable map never grants clearance."""
     unread = "the trust-path claims cannot be read: "
     nodes = GRAPH / "nodes"
     if not nodes.is_dir():
-        return [unread + "docs/graph/nodes/ is missing; restore it, the directory graph-lint.py --trust-claims reads"]
+        return [unread + "docs/graph/nodes/ is missing; restore it, the directory graph-lint.py --trust-claims reads"], {}
     try:
         fm = _load("cypress_frontmatter", "frontmatter.py")
     except Exception as e:
-        return [unread + f"frontmatter.py does not load ({e.__class__.__name__}); restore docs/graph/frontmatter.py"]
+        return [unread + f"frontmatter.py does not load ({e.__class__.__name__}); restore docs/graph/frontmatter.py"], {}
     marked, broken, below = False, [], []
     for p in sorted(nodes.rglob("*.md")):
         if p.name.startswith("_") or p.name == "index.md":
@@ -839,70 +835,117 @@ def trust_reasons(paths: dict) -> list[str]:
         out.append(unread + ", ".join(below) + " sits below nodes/, where graph-lint.py reads no node; "
                    "move it up into docs/graph/nodes/")
     if out:
-        return out
+        return out, {}
     if not marked:
-        return ["the plant marks no trust path, so the doubt is read as one"]
-    for n, ps in paths.items():
-        if not ps:
-            out.append(f"increment {n} names no path under Files touched, so its trust path cannot be read; "
-                       f"name the files it touches")
-    files = sorted({p for ps in paths.values() for p in ps})
+        return ["the plant marks no trust path, so the doubt is read as one"], {}
     if not files:
-        return out
+        return [], {}
     r = None
     try:
+        if any(f.startswith("-") for f in files):
+            raise ValueError("ambiguous path option")
         r = subprocess.run([sys.executable, str(GRAPH / "graph-lint.py"), "--trust-claims", *files],
                            capture_output=True, text=True, timeout=60)
         claims = json.loads(r.stdout)["claims"]
-        if r.returncode != 0 or not isinstance(claims, dict):
+        if (r.returncode != 0 or not isinstance(claims, dict) or not claims.keys() <= set(files)
+                or any(not isinstance(ids, list) or not ids or not all(isinstance(s, str) and s for s in ids)
+                       for ids in claims.values())):
             raise ValueError("no claims")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         why = ((r.stderr if r else "").strip().splitlines() or [""])[-1]
         return out + [unread + "graph-lint.py --trust-claims did not answer" + (f" ({why})" if why else "")
-                      + "; run it and repair what it names"]
+                      + "; run it and repair what it names"], {}
+    return [], claims
+
+
+def trust_reasons(paths: dict, *, cycle=None) -> list[str]:
+    """The trust-path reasons a tester RED spawn is owed for {increment: [path]}:
+    a claim of a `trust: true` crosscut (`graph-lint.py --trust-claims`), a plant
+    that marks none, and every claim that cannot be read (fail closed): the nodes
+    directory missing, a node that does not open or parse, a crosscut below
+    `nodes/` where graph-lint.py reads no node, an increment naming no path, and
+    graph-lint.py not answering. Each unread reason names what fixes it."""
+    files = sorted({p for ps in paths.values() for p in ps})
+    # One map for this cycle only. Claims are per path, not per request.
+    # An unexpected path gets its own lookup and never inherits an all-clear.
+    observed = cycle.owner_inputs if cycle is not None else {}
+    if cycle is not None and "trust" not in observed:
+        requested = {p for ps in cycle.tokens.values() for p in ps} | set(files)
+        # Ownership also considers bare paths omitted by the lane reader.
+        requested.update(p for *_, raw in cycle.graph for p in cycle.gl.path_pieces(raw) if path_like(p))
+        if sum(len(p.encode()) + 1 for p in requested) <= 64 * 1024 and all(not p.startswith("-") for p in requested):
+            observed["trust"] = (requested, _read_trust(sorted(requested)))
+    if "trust" in observed and observed["trust"][0].issuperset(files):
+        problems, claims = observed["trust"][1]
+    else:
+        problems, claims = _read_trust(files)
+    if problems:
+        return problems.copy()
+    claims = {p: claims[p] for p in files if p in claims}
+    out = []
+    for n, ps in paths.items():
+        if not ps:
+            out.append(f"increment {n} names no path under Files touched, so its trust path cannot be read; "
+                       f"name the files it touches")
     if claims:
         out.append("on a trust path (" + "; ".join(f"{p}: {', '.join(i)}" for p, i in sorted(claims.items())) + ")")
     return out
 
 
-def bug_origins(slugs: list[str]) -> tuple[list[str], str]:
+def bug_origins(slugs: list[str], *, cycle=None) -> tuple[list[str], str]:
     """(`SPEC-NNNN §10 origin bug` for each contract a §10 risk row of origin
     `bug` covers, read through spec-lint.py's own row reader, "") or ([], the
     reason the rows cannot be read), which refuses the merged brief (fail closed)."""
     if not slugs:
         return [], ""
     unread = "the §10 origins cannot be read: "
-    try:
-        sl = _load("cypress_spec_lint", "spec-lint.py")
-    except Exception as e:
-        return [], unread + f"spec-lint.py does not load ({e.__class__.__name__}); restore docs/graph/spec-lint.py"
+    observed = cycle.owner_inputs if cycle is not None else {}
+    if "reader" not in observed:
+        try:
+            observed["reader"] = _load("cypress_spec_lint", "spec-lint.py")
+        except Exception as e:
+            return [], unread + f"spec-lint.py does not load ({e.__class__.__name__}); restore docs/graph/spec-lint.py"
+    sl = observed["reader"]
     out, closed = [], []
+    bugs = observed.setdefault("bugs", {})
+    wanted = {}
     for ref in slugs:
         sid, _, slug = ref.partition("/")
+        wanted.setdefault(sid, set()).add(slug)
+    for sid, names in wanted.items():
         for f in sorted((GRAPH / "specs").glob(f"{sid}-*.md")):
-            try:
-                text = f.read_text(encoding="utf-8", errors="replace")
-            except OSError as e:
-                closed.append(f"{f.name} does not open ({e.strerror or e.__class__.__name__})")
-                continue
-            rows = sl.risk_rows(sl.section_lines(text, 10))
-            if any(r["origin"].lower() == "bug" and slug in re.findall(r"[A-Z][A-Z0-9_]+", r["covers"])
-                   for r in rows):
+            if f not in bugs:
+                try:
+                    text = cycle.spec_text(f) if cycle is not None else f.read_text(encoding="utf-8")
+                    rows = sl.risk_rows(sl.section_lines(text, 10))
+                    bugs[f] = {s for r in rows if r["origin"].lower() == "bug"
+                               for s in re.findall(r"[A-Z][A-Z0-9_]+", r["covers"])}
+                except Exception as e:
+                    closed.append(f"{f.name} does not open ({getattr(e, 'strerror', None) or e.__class__.__name__})")
+                    continue
+            if names & bugs[f]:
                 out.append(f"{sid} §10 origin bug")
     if closed:
         return [], unread + "; ".join(sorted(set(closed))) + "; make it readable"
     return sorted(set(out)), ""
 
 
-def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: bool):
+def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: bool, *, cycle=None):
     """(reasons a tester RED spawn is owed, hardest label, increments citing a §10 test)
     for the briefed increments (`delegation.effort-scale`); no reasons means one
     implementer writes the test and the code (`tiers.execution-paths`)."""
-    gl = _load("cypress_grill_lint", "grill-lint.py")
-    text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
-    wanted = [int(x) for x in increments.split(",") if x.strip()]
-    rows = {n: (title, {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()})
-            for n, title, block in gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())}
+    observed = cycle.owner_inputs if cycle is not None else {}
+    gl = cycle.gl if cycle is not None else _load("cypress_grill_lint", "grill-lint.py")
+    if "rows" not in observed:
+        if cycle is not None:
+            entries = ((n, title, block) for n, (title, block) in cycle.inc_blocks.items())
+        else:
+            text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
+            entries = gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())
+        observed["rows"] = {n: (title, {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()})
+                            for n, title, block in entries}
+    rows = observed["rows"]
+    wanted = [x.strip() for x in increments.split(",") if x.strip()]
     unknown = [n for n in wanted if n not in rows]
     if unknown:
         raise SystemExit(f"brief: increment {', '.join(map(str, unknown))} is not in §9 of {plan}")
@@ -912,7 +955,9 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
     # each cited RED's own GREEN joins the reading: its code is what the test judges
     wanted += [g for g in rows for n in cites if g not in wanted and slugs(g) & slugs(n)
                and re.search(rf"\bincrement {n}\b", rows[g][1].get("Depends on", ""))]
-    band, band_unread = low_band()
+    if "band" not in observed:
+        observed["band"] = low_band()
+    band, band_unread = observed["band"]
     order = list(LABELS)
     labels = [rows[n][1].get("Effort", "").split()[0] if rows[n][1].get("Effort") else "" for n in wanted]
     hardest = max(labels, key=lambda x: order.index(x) if x in order else len(order))
@@ -925,14 +970,14 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
     else:
         # `Files touched:` is free text: its paths come through grill-lint.py's own reader
         owed += trust_reasons({n: [p for p in gl.path_pieces(rows[n][1].get("Files touched", "")) if path_like(p)]
-                               for n in wanted})
+                               for n in wanted}, cycle=cycle)
     words = " ".join(rows[n][0] + " " + " ".join(rows[n][1].values()) for n in wanted)
     if alone or re.search(r"\b(stateful|concurren\w*)\b", words, re.I):
         owed.append(f"stateful or concurrent ({alone or 'the increment says so'})")
     # a bug reproduction owes a tester in a spec'd increment; a contained-lane
     # defect (no spec contract over it, `tiers.contained-lane`) keeps one worker
     specd = [n for n in cites if slugs(n)]
-    bugs, bugs_unread = bug_origins(sorted({s for n in specd for s in slugs(n)}))
+    bugs, bugs_unread = bug_origins(sorted({s for n in specd for s in slugs(n)}), cycle=cycle)
     if bugs_unread:
         owed.append(bugs_unread)
     if bugs or re.search(r"\b(bug|regression|reproduc\w*)\b", " ".join(rows[n][0] for n in specd), re.I):
@@ -941,14 +986,14 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
 
 
 def build_sheet_section(plan: Path, unit: str, increments: str, role: str,
-                        cycle=None, first_case: int | None = None) -> list[str]:
+                        cycle=None, first_case: int | None = None, handback=()) -> list[str]:
     """The build sheet of each briefed increment, projected now (plan 9.1): the tester
     and implementer get the projection and the authored part's path; the reviewer and
     security get only the spec slice to read, so they judge from the spec itself and
     not from the sheet both authors worked from. Advisory: an unreadable plan adds nothing."""
     try:
         c = cycle or _load("cypress_cycle", "cycle.py").Cycle(plan, unit)
-        nums = [int(x) for x in increments.split(",") if x.strip() and int(x) in c.order]
+        nums = [x.strip() for x in increments.split(",") if x.strip() and x.strip() in c.order]
     except Exception:
         return []
     if not nums:
@@ -964,10 +1009,13 @@ def build_sheet_section(plan: Path, unit: str, increments: str, role: str,
     if len(nums) > 1:
         out.append(c.contract_read(nums))
     if first_case:
-        out.append(f"Before editing, work through Acceptance item {first_case} in the approved sheet. Check every item at handback.")
+        out.append(f"Before editing, work through Acceptance item {first_case} in the approved sheet. "
+                   "Check that the chosen interface can distinguish inputs that require different outcomes. "
+                   "Raise a lost distinction now. Answer every item at handback.")
     maps = c.brief_maps(nums)
+    shown = {}
     for n in nums:
-        out += c.projection(n, batch=len(nums) > 1, maps=maps) + [""]
+        out += c.projection(n, batch=len(nums) > 1, maps=maps, shown=shown, handback=handback) + [""]
     out.append("Read beyond the map as needed. Check `git status --short` and `git diff --name-only HEAD`. "
                "Reread for edits, new regions, changes (including other lanes) or compaction. Skip unchanged repeats.")
     return out
@@ -1048,14 +1096,21 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
         return [], False, [], None
     try:
         cy = _load("cypress_cycle", "cycle.py")
-        gl, _ = cy.grill_lint()
-        secs = gl.sections(gl.strip_comments(plan.read_text(encoding="utf-8")))
-        if cy.design_floor(gl, secs) is None:
-            return [], False, [], None  # legacy plan, until next planning pass
         if "/" in unit or unit in (".", ".."):
             raise ValueError("--unit must be a single directory name")
-        c = cy.Cycle(plan, unit)
-        nums = list(dict.fromkeys(int(x) for x in increments.split(",")))
+        raw = plan.read_text(encoding="utf-8")
+        try:
+            c = cy.Cycle(plan, unit, plan_text=raw)
+        except Exception:
+            # An old plan can still supply an advisory brief without a
+            # usable cycle. Never fall back past a readiness floor.
+            gl, _ = cy.grill_lint()
+            if cy.design_floor(gl, gl.sections(gl.strip_comments(raw))) is not None:
+                raise
+            return [], False, [], None
+        if c.design_floor is None:
+            return [], False, [], c
+        nums = list(dict.fromkeys(x.strip() for x in increments.split(",") if x.strip()))
         if any(n not in c.order for n in nums):
             raise ValueError("brief names an increment not in §9")
         # A merged RED/GREEN must carry the design of both, even if only RED
@@ -1065,9 +1120,9 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
             nums = sorted(set(nums) | greens, key=c.order.get)
         governed = [n for n in nums if c.governed(n)]
         if not governed:
-            return [], False, [], None
+            return [], False, [], c
         affected = {n: c.tokens[n] for n in set(governed) | greens}
-        trust = [reason for reason in trust_reasons(affected)
+        trust = [reason for reason in trust_reasons(affected, cycle=c)
                  if reason != "the plant marks no trust path, so the doubt is read as one"]
         consequential = bool(trust or security_path or alone or "trust" in kind.split(","))
         state = c.state()
@@ -1158,7 +1213,7 @@ def main() -> int:
                     help="before editing, trace this settled Acceptance bullet (1-based) on one ready GREEN")
     a = ap.parse_args()
     if a.first_case is not None and (a.role != "implementer" or a.kind != "increment"
-                                     or not re.fullmatch(r"[1-9][0-9]*", a.increments) or a.no_increment):
+                                     or not re.fullmatch(r"[1-9][0-9]*(?:[a-z][a-z0-9]*)?", a.increments) or a.no_increment):
         ap.error("--first-case needs --role implementer --kind increment and one --increments N --unit U")
     if a.revision and (a.role not in ("reviewer", "security") or not a.increments
                        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", a.revision)):
@@ -1230,7 +1285,7 @@ def main() -> int:
                 raise SystemExit("brief: --kind merged reads --increments and --unit, for --role implementer "
                                  "(tiers.execution-paths)")
             try:
-                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path)
+                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path, cycle=cycle)
             except (OSError, ValueError, ImportError) as e:
                 raise SystemExit(f"brief: --kind merged cannot read the plan {a.plan}: {e}")
             # an increment that cites no §10 test owes no test, so no tester, whatever
@@ -1242,13 +1297,13 @@ def main() -> int:
                 s = "s" if "," in a.increments else ""
                 raise SystemExit(f"brief: increment{s} {a.increments} owe{'' if s else 's'} a tester RED spawn: "
                                  f"{'; '.join(owed)}; compose --role tester (delegation.effort-scale)")
-            merged = [int(x) for x in a.increments.split(",") if x.strip()]
+            merged = [x.strip() for x in a.increments.split(",") if x.strip()]
             if not a.effort:
                 a.effort = derive_effort(a.role, "increment", a.label or hardest, False, [], header) \
                     .replace(f"{a.role} increment", f"{a.role} merged", 1)
         elif a.role == "tester" and a.increments:
             try:
-                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path)
+                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path, cycle=cycle)
             except (Exception, SystemExit):  # a notice never blocks a tester brief
                 owed, cites = ["unread"], []
             if not cites and owed != ["unread"] and a.kind in ("", "red", "red-trust") and not a.tester_reason.strip():
@@ -1335,16 +1390,18 @@ def main() -> int:
                 "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "
                 f"Other checks: `python3 docs/graph/cycle.py evidence check --unit {a.unit} --command CMD "
                 "--tree --not-by implementer`. Cite only `reuse`. Exclude the actual author for independent checks."]
-    if a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security"):
-        if cycle is None:
-            try:
-                cycle = _load("cypress_cycle", "cycle.py").Cycle(Path(a.plan), a.unit)
-            except Exception:
-                pass  # Advisory projection and batch notice keep their existing fallbacks.
-        out += build_sheet_section(Path(a.plan), a.unit, a.increments, a.role, cycle, a.first_case)
-    owed = evidence_owed(Path(a.plan), a.increments, cycle) if a.increments else []
+    sheet = a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security")
+    if sheet and cycle is None:
+        try:
+            cycle = _load("cypress_cycle", "cycle.py").Cycle(plan, a.unit)
+        except Exception:
+            pass  # Advisory projection and batch notice keep their existing fallbacks.
+    owed = evidence_owed(plan, a.increments, cycle) if a.increments else []
+    if sheet:
+        out += build_sheet_section(plan, a.unit, a.increments, a.role, cycle, a.first_case, handback=owed)
     if owed:
-        out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""] + owed
+        out += ["", "## Evidence this hand-back owes (its run and review contracts)", ""]
+        out.extend(HANDBACK_LINES[k].format(n=n, value=v) for n, k, v in owed)
     if warn_coverage:
         print("brief: the task line routes no expertise.* or subsystem.* node; name the files it "
               "touches or their stack in --task, so the worker loads that expertise "
@@ -1362,7 +1419,9 @@ def main() -> int:
            "effort": a.effort, "emulated": a.emulated, "trust": trust,
            "brief": a.out, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     if a.increments:
-        rec.update(unit=a.unit, increments=[int(x) for x in a.increments.split(",") if x.strip()], kind=a.kind)
+        # Keep the numeric JSON contract while preserving lettered IDs verbatim.
+        ids = (x.strip() for x in a.increments.split(","))
+        rec.update(unit=a.unit, increments=[int(n) if n.isdecimal() else n for n in ids if n], kind=a.kind)
         if a.role in ("implementer", "tester"):   # the lane baseline cycle.py precheck bounds its scope by
             try:
                 head = subprocess.run(["git", "-C", str(plant), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
@@ -1379,10 +1438,17 @@ def main() -> int:
         rec["security_path"] = True
     if design:
         rec["design"] = {str(n): digest for n, _risk, digest, *_ in design}
+    if (a.role == "implementer" and a.kind == "increment" and not a.first_case and "," in a.increments
+            and a.spawn_id and hasattr(cycle, "offer_group") and (basis := cycle.offer_group(rec))):
+        rec["precheck_basis"] = basis
+        ids = ",".join(map(str, rec["increments"]))
+        out += ["", f"Before handback: `python3 docs/graph/cycle.py precheck {ids} --unit {shlex.quote(a.unit)}"
+                f" --spawn {shlex.quote(a.spawn_id)} --by implementer{cycle.plan_flag()}`. "
+                "Add `--rerun` for hidden inputs. Answer each row separately."]
     if notice:
         rec["notice"] = notice
     if merged:
-        rec["merged"] = merged
+        rec["merged"] = rec["increments"]
     if routed:
         rec["route_fp"], rec["route_load"] = routed
     with open(log, "a", encoding="utf-8") as fh:

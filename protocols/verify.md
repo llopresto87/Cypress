@@ -295,6 +295,9 @@ questions decide whether an assertion is a witness or an echo:
 - **Composition, or a count?** An aggregate total passes again the
   moment offsetting errors cancel; a count returns to its expected value
   while the underlying set is wrong. Assert what the result is made of.
+  For a result assembled from several components, exercise the actual
+  caller with inputs that expose a missing or misdirected argument.
+  Component approvals cover only the revisions and scope they name.
   Where completeness matters and no gate can check it, do the full set
   difference: a spot-check of the newest items is not an audit. Report
   new coverage as the delta, never the run total, and establish "no

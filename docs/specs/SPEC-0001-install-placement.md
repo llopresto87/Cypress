@@ -1023,8 +1023,10 @@ its own record, and that slug stays as written in §12's history.
   backup, as `BACKUP_BEFORE_REPLACE` says, and one warning per file names each
   key path of the plant's JSON that the new file lacks (an object key by its
   dotted path, a list entry by its index: `theme`,
-  `hooks.PreToolUse[2]`), the backup's path, and that edited host settings
-  upgrade by graft, which keeps the edited file
+  `hooks.PreToolUse[0]`), the backup's path, and that edited host settings
+  upgrade by graft, which keeps the edited file. Match hook and permission
+  entries by value so reordering alone is harmless and a new deny rule
+  cannot hide a local rule lost at the same index.
 - **And:** the warning appears only when a key is dropped, so a re-install
   over an unedited file prints none, and the file is always replaced whole
 
@@ -1475,7 +1477,8 @@ its own record, and that slug stays as written in §12's history.
 - **And:** a wired command that names no script under the plant is said on
   one line and not run
 - **And:** a blocking hook (`PreToolUse`) is a guard and not a context hook,
-  and is never run by `--check`; its script is only looked for
+  and is never run by `--check`. Check presence and verify the durable write
+  guard against the seed (SPEC-0003/DURABLE_WORK_PATHS)
   (CHECK_REPORTS_A_MISSING_BLOCKING_HOOK_SCRIPT)
 - **And:** each hook runs on the interpreter its command or extension names;
   a name this machine cannot find on PATH, or an interpreter below the Python
@@ -1503,7 +1506,8 @@ its own record, and that slug stays as written in §12's history.
 ### Contract: CHECK_REPORTS_A_MISSING_BLOCKING_HOOK_SCRIPT
 - **Given:** an installed plant whose `.claude/settings.json` wires a
   `PreToolUse` command naming a script under the plant, and that script is
-  absent or not a regular file
+  absent or not a regular file. The separate durable write guard names the
+  block instead (SPEC-0003/DURABLE_WORK_PATHS).
 - **When:** `install.sh <host> --check --project-dir <target>` runs
 - **Then:** it exits non-zero and prints on stderr one line per such hook,
   `[seed] WARNING: --check: hook PreToolUse[<matcher>] <script> is wired but the script is missing; the guard is off; re-run install.sh to restore it`
@@ -1942,7 +1946,9 @@ The installed `.codex/hooks.json` wires `SessionStart`,
 as shared helpers. The `PreToolUse` Bash guard matches `^Bash$` and runs
 `.codex/bound-hook.py`, preserving exit 2 for a refusal. `--check` verifies
 wiring and feeds synthetic payloads to the context cores. It checks the
-Bash guard structurally. Codex host trust, wrapper execution in Codex and
+Bash guard structurally. A second PreToolUse group binds Bash and
+`apply_patch` to `.codex/durable-hook.py`. A missing write guard blocks.
+Codex host trust, wrapper execution in Codex and
 model behavior are outside that check.
 
 ### Selective placement (8.0.0)
@@ -3568,3 +3574,6 @@ only version surface it has, and it moves with each entry here.
   the tier, projection, check and hook contracts for native Codex files,
   including the compatibility snippet and the separate Bash guard. Live
   activation remains outside the placement check.
+- 2026-12-17. Verify the shared durability guard and keep legacy guard
+  behavior separate. A compose prefix requires the literal blank line.
+  Existing sign-offs predate this change.
