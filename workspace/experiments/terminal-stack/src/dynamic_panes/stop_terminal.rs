@@ -1,5 +1,13 @@
 use crate::theme::{self, tokens::tokens, Role};
-use fltk::{button::Button, draw, enums::Align, frame::Frame, group::Flex, prelude::*};
+use fltk::{
+    app,
+    button::Button,
+    draw,
+    enums::{Align, Key, Shortcut},
+    frame::Frame,
+    group::Flex,
+    prelude::*,
+};
 
 const STOP_QUESTION: &str = "Stop this terminal and keep the console pane?";
 const STOP_LABEL: &str = "Stop terminal";
@@ -382,6 +390,9 @@ pub(super) fn output_fixture() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The strip's widgets. Cloning shares them (FLTK widget handles), so a
+/// button's key handler can hold the strip it belongs to.
+#[derive(Clone)]
 pub(super) struct Confirmation {
     pub(super) panel: Flex,
     pub(super) question: Frame,
@@ -411,6 +422,34 @@ impl Confirmation {
 
     pub(super) fn owns_focus(&self) -> bool {
         self.keep.has_focus() || self.stop.has_focus()
+    }
+
+    /// The strip's keyboard order (SPEC-0002 STRIP_KEYS_MOVE_ACROSS_ITS_BUTTONS_AND_KEEP_A_RING),
+    /// for a key that reached `from`, one of its two buttons. Tab, Shift+Tab,
+    /// Left and Right with no Ctrl, Alt or Meta move the keyboard to the other
+    /// button: with two buttons one move in either direction is a wrap, so an
+    /// even number of moves lands back on the safe button the question opened
+    /// on, and the button holding the keyboard draws its ring. Up and Down move
+    /// nowhere, the strip being one row. Returns whether the key was one of
+    /// these: the button's handler consumes it, so FLTK's group navigation
+    /// never takes the keyboard off the strip.
+    pub(super) fn navigate(&self, from: &Button) -> bool {
+        if app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) {
+            return false;
+        }
+        match app::event_key() {
+            Key::Tab | Key::Left | Key::Right => {
+                let mut other = if from.is_same(&self.keep) {
+                    self.stop.clone()
+                } else {
+                    self.keep.clone()
+                };
+                let _ = other.take_focus();
+                true
+            }
+            Key::Up | Key::Down => true,
+            _ => false,
+        }
     }
 
     pub(super) fn with_labels(question_text: &str, cancel: &str, confirm: &str) -> Self {

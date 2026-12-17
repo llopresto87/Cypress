@@ -4416,9 +4416,9 @@ pub(crate) fn run(
         mut text_size,
     } = chrome::build_footer(&palette);
     let mut stop_confirmation = stop_terminal::Confirmation::new();
-    for (button, confirm) in [
-        (&mut stop_confirmation.keep, false),
-        (&mut stop_confirmation.stop, true),
+    for (mut button, confirm) in [
+        (stop_confirmation.keep.clone(), false),
+        (stop_confirmation.stop.clone(), true),
     ] {
         let target = confirmation_target.clone();
         button.set_callback(move |_| {
@@ -4428,6 +4428,7 @@ pub(crate) fn run(
         });
         let target = confirmation_target.clone();
         let confirmation_focus = focus.clone();
+        let strip = stop_confirmation.clone();
         button.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
@@ -4435,6 +4436,9 @@ pub(crate) fn run(
             }
             if event != Event::KeyDown {
                 return false;
+            }
+            if strip.navigate(button) {
+                return true;
             }
             match app::event_key() {
                 Key::Escape => {
