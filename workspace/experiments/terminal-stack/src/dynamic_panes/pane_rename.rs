@@ -4,7 +4,8 @@
 //! over the title in the pane's header (the header draws the generated number and
 //! project name around it, see `pane_header::editor_pill`), gives it the
 //! keyboard, and hides it again. It owns no state beyond which console it edits:
-//! Enter, Escape and losing the keyboard only send `Action::RenameEnd`, and the
+//! Enter, Escape and losing the keyboard only send `Action::RenameEnd` (a workspace
+//! switch queues its command, which ends the edit keeping the text), and the
 //! main loop applies the text, so every change goes through the same gates and
 //! the same save path as the other pane commands.
 use super::*;
@@ -26,7 +27,11 @@ pub(super) struct Renamer {
 
 impl Renamer {
     /// Create the editor as the topmost child of `window`, hidden.
-    pub(super) fn new(window: &mut fltk::window::Window, send: app::Sender<Action>) -> Self {
+    pub(super) fn new(
+        window: &mut fltk::window::Window,
+        focus: &Rc<Focus>,
+        send: app::Sender<Action>,
+    ) -> Self {
         let active: Rc<Cell<Option<Active>>> = Rc::new(Cell::new(None));
         window.begin();
         let mut input = Input::new(0, 0, 10, 10, None);
@@ -37,20 +42,31 @@ impl Renamer {
         // commit; this only bounds what a paste can put here.
         input.set_maximum_size(4 * registration::MAX_TITLE_CHARS as i32);
         let live = active.clone();
+        let focus = focus.clone();
         super::text_edit_menu::install(&mut input, move |input, event| match event {
-            Event::KeyDown => match app::event_key() {
-                Key::Enter | Key::KPEnter => {
-                    send.send(Action::RenameEnd(true, true));
-                    true
+            Event::KeyDown => {
+                let key = app::event_key();
+                // A workspace switch types nothing: the switch ends the edit
+                // keeping its text (SPEC-0002
+                // WORKSPACE_CHORD_ENDS_A_TITLE_EDIT_KEEPING_ITS_TEXT).
+                if let Some(command) = PaneCommand::workspace_switch(key, app::event_state(), &focus) {
+                    command.queue(&focus, send, false);
+                    return true;
                 }
-                Key::Escape => {
-                    send.send(Action::RenameEnd(false, true));
-                    true
+                match key {
+                    Key::Enter | Key::KPEnter => {
+                        send.send(Action::RenameEnd(true, true));
+                        true
+                    }
+                    Key::Escape => {
+                        send.send(Action::RenameEnd(false, true));
+                        true
+                    }
+                    // Focus movement and vertical arrows stay in the editor.
+                    Key::Tab | Key::Up | Key::Down => true,
+                    _ => false,
                 }
-                // Focus movement and vertical arrows stay in the editor.
-                Key::Tab | Key::Up | Key::Down => true,
-                _ => false,
-            },
+            }
             // A double-click selects the whole text.
             Event::Released if app::event_clicks() => {
                 let len = input.value().len() as i32;

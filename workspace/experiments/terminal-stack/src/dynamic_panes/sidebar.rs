@@ -1058,7 +1058,16 @@ fn handle_event(
         }
         Event::KeyUp if state.borrow().keyboard.is_some() => true,
         Event::KeyDown if state.borrow().keyboard.is_some() => {
-            session_key(widget, state, links, app::event_key(), app::is_event_shift())
+            let key = app::event_key();
+            // A workspace switch is the window's: it switches from here as a
+            // chip click does (SPEC-0002
+            // WORKSPACE_CHORD_SWITCHES_FROM_THE_READER_AND_THE_SIDEBAR).
+            if PaneCommand::from_shortcut(key, app::event_state(), false, false)
+                .is_some_and(PaneCommand::switches_workspace)
+            {
+                return false;
+            }
+            session_key(widget, state, links, key, app::is_event_shift())
         }
         Event::MouseWheel => {
             let (handled, scrolled) = {
@@ -1095,7 +1104,8 @@ pub(super) fn end_keyboard(widget: &mut Widget, state: &RefCell<State>) {
 
 /// One key during a keyboard session. Takes the key as a parameter so the whole
 /// table can be driven without a real key event. Every key is consumed while the
-/// session holds the keyboard, so none reaches a terminal.
+/// session holds the keyboard, so none reaches a terminal; a workspace switch
+/// never gets here (`handle_event` leaves it to the window).
 fn session_key(
     widget: &mut Widget,
     state: &Rc<RefCell<State>>,

@@ -93,6 +93,24 @@ impl Command {
         )
     }
 
+    /// The workspace switch a key event is (Ctrl+Shift+1 to 9, . and ,), when
+    /// it applies now. It switches from any keyboard surface that does not keep
+    /// the key for itself, as a chip click does (SPEC-0002
+    /// WORKSPACE_CHORD_SWITCHES_FROM_THE_READER_AND_THE_SIDEBAR).
+    pub(super) fn workspace_switch(key: Key, state: Shortcut, focus: &Focus) -> Option<Self> {
+        Self::from_shortcut(key, state, focus.arrangement_enabled, focus.arranging.get())
+            .filter(|command| command.switches_workspace() && command.available(focus))
+    }
+
+    /// Shows another workspace: Ctrl+Shift+1 to 9, . and , (never arrangement
+    /// dependent, so a surface with no `Focus` can tell it apart).
+    pub(super) fn switches_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Workspace(WorkspaceCommand::Show(_) | WorkspaceCommand::Next | WorkspaceCommand::Previous)
+        )
+    }
+
     pub(super) fn available(self, focus: &Focus) -> bool {
         self != Self::SelectAttention || focus.attention_available.get()
     }

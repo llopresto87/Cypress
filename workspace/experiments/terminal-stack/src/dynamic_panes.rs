@@ -4869,7 +4869,7 @@ pub(crate) fn run(
         .as_ref()
         .map(|_| settings::Settings::new(&mut window, send));
     // The inline title editor, above everything else in the window.
-    let mut renamer = pane_rename::Renamer::new(&mut window, send);
+    let mut renamer = pane_rename::Renamer::new(&mut window, &focus, send);
     let mut workspace_editor = workspace_switch::NameEditor::new(
         &mut window,
         send,
@@ -4980,22 +4980,30 @@ pub(crate) fn run(
             PaneCommand::Rename.queue(&shortcut_focus, send, false);
             return true;
         }
-        if event == Event::Shortcut
-            && (shortcut_focus.selected.get().is_none()
-                || app::focus().is_some_and(|widget| {
-                    shortcut_widgets
-                        .iter()
-                        .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
-                }))
-        {
-            if let Some(command) = PaneCommand::from_shortcut(
-                app::event_key(),
-                app::event_state(),
-                shortcut_focus.arrangement_enabled,
-                shortcut_focus.arranging.get(),
-            )
-            .filter(|command| command.available(&shortcut_focus))
-            {
+        // A workspace switch runs from any focus that did not consume it (the
+        // reader, the sidebar); the other commands only with no console
+        // selected or from a chrome control.
+        if event == Event::Shortcut {
+            let (key, state) = (app::event_key(), app::event_state());
+            let command = PaneCommand::workspace_switch(key, state, &shortcut_focus).or_else(|| {
+                (shortcut_focus.selected.get().is_none()
+                    || app::focus().is_some_and(|widget| {
+                        shortcut_widgets
+                            .iter()
+                            .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
+                    }))
+                .then(|| {
+                    PaneCommand::from_shortcut(
+                        key,
+                        state,
+                        shortcut_focus.arrangement_enabled,
+                        shortcut_focus.arranging.get(),
+                    )
+                    .filter(|command| command.available(&shortcut_focus))
+                })
+                .flatten()
+            });
+            if let Some(command) = command {
                 command.queue(&shortcut_focus, send, false);
                 return true;
             }
