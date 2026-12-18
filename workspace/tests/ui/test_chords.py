@@ -23,6 +23,7 @@ QUERY = (99, 341)                           # the Search project query
 READER_BODY = (1150, 520)                   # the inspector's rendered document
 SPEC_ROW = (127, 269)                       # the first record of the Specifications page
 SIDEBAR_SPECIFICATIONS = (96, 324)
+GRID_OF_ONE = (298, 119, 700, 400)          # the upper grid of one console
 
 
 def restart(session: Session) -> None:
@@ -59,6 +60,39 @@ class Chords(unittest.TestCase):
                     time.sleep(0.3)
                     self.assertEqual(log.read_bytes()[len(before):], b"",
                                      f"{chord} wrote bytes to the program")
+
+    def test_shift_page_keys_reach_a_program_in_the_alternate_screen(self):
+        # UNAVAILABLE_REGISTERED_CHORD_REACHES_NO_PROGRAM, its alternate-screen
+        # exemption (R72.4, confirmed by the owner on 2026-12-18): the console
+        # has no history there, so Shift+Page Up and Shift+Page Down are the
+        # full-screen program's keys.
+        with Session() as session:
+            session.open_console()
+            log = session.start_probe("alternate", "--modes", "1049")
+            for key, sent in (("shift+Prior", b"\x1b[5;2~"), ("shift+Next", b"\x1b[6;2~")):
+                with self.subTest(screen="alternate", key=key):
+                    before = log.read_bytes()
+                    session.key(key)
+                    time.sleep(0.3)
+                    self.assertEqual(log.read_bytes()[len(before):], sent,
+                                     f"{key} did not reach the program in the alternate screen")
+        # Guard: on the primary screen, with history above, the keys page the
+        # history and the program receives nothing.
+        with Session() as session:
+            session.open_console()
+            session.type_line("seq 1 200")
+            time.sleep(0.5)
+            log = session.start_probe("primary")
+            live = settled(session, GRID_OF_ONE)
+            session.key("shift+Prior")
+            time.sleep(0.3)
+            with self.subTest(screen="primary"):
+                self.assertNotEqual(settled(session, GRID_OF_ONE), live,
+                                    "Shift+Page Up did not page the history")
+                session.key("shift+Next")
+                time.sleep(0.3)
+                self.assertEqual(log.read_bytes(), b"",
+                                 "Shift+Page Up or Down on the primary screen wrote bytes to the program")
 
     def test_search_chord_equals_a_click_on_the_search_field(self):
         # SEARCH_CHORD_EQUALS_THE_SEARCH_FIELD and STOPPED_PANE_ANSWERS_BUILT_IN_CHORDS:

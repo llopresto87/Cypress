@@ -10723,7 +10723,7 @@ pub(crate) fn run(
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
                             match dropped {
                                 Some(text) => Ok(Some(text)),
-                                None if primary => crate::terminal_paste::primary_text(),
+                                None if primary => crate::terminal_paste::primary_text(None),
                                 None => crate::terminal_paste::clipboard_text(),
                             }
                         }) {

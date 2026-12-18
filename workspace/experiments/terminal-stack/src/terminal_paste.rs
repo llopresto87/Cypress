@@ -183,8 +183,13 @@ pub fn clipboard_text() -> Result<Option<String>, PasteError> {
 /// by the same reader, deadline and outcomes as `clipboard_text`. Where FLTK
 /// is not on X11 (Wayland) its paste is asked for the primary selection,
 /// never CLIPBOARD. macOS and Windows have no PRIMARY: nothing is read.
+///
+/// RED stub (SPEC-0002 §6.5 signatures, increment 75): `workspace` is the
+/// Workspace selection's text; it is not read yet, so the behaviour is
+/// unchanged until increment 75's GREEN.
 #[cfg(target_os = "linux")]
-pub fn primary_text() -> Result<Option<String>, PasteError> {
+pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteError> {
+    let _ = workspace;
     if let Some(result) = x11::selection_text(x11::Selection::Primary, READ_DEADLINE) {
         return result;
     }
@@ -192,8 +197,24 @@ pub fn primary_text() -> Result<Option<String>, PasteError> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn primary_text() -> Result<Option<String>, PasteError> {
+pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteError> {
+    let _ = workspace;
     Ok(None)
+}
+
+/// Settle a toolkit read once FLTK's paste has returned (SPEC-0002 §6.5
+/// `reader.toolkit`): `Some` ends the read with that result, `None` waits on.
+///
+/// RED stub (increment 76): it returns `delivered` as is, so a read with
+/// nothing delivered still waits whatever `waits` says.
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn toolkit_outcome(
+    delivered: Option<Result<Option<String>, PasteError>>,
+    waits: bool,
+) -> Option<Result<Option<String>, PasteError>> {
+    let _ = waits;
+    delivered
 }
 
 /// FLTK's paste of `source` (0 the primary selection, 1 the clipboard).

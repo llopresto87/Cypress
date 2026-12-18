@@ -1,9 +1,15 @@
-//! The clipboard read of SPEC-0002 §6.5 (`read_outcome`, `read_rule`) against
-//! a real X selection owner. Display tests: run under xvfb-run with
+//! The clipboard read of SPEC-0002 §6.5 (`read_outcome`, `read_rule`).
+//!
+//! Display tests, against a real X selection owner: run under xvfb-run with
 //! WAYLAND_DISPLAY unset, as `-- --ignored terminal_paste_tests`. An owner is
 //! `xsel` kept in the foreground (`--nodetach`), or, for a legacy owner that
 //! offers only STRING, a python-xlib script; either is this test's child,
 //! stopped, continued and killed by its PID only.
+//!
+//! In-process tests, with no display: the reads a backend without X11 makes
+//! (Wayland, macOS, Windows; none of them runs in this cycle, SPEC-0002 §5
+//! Compatibility). They run in the ordinary `cargo test`, where FLTK has opened
+//! no display, so no X11 reader can answer.
 
 use super::*;
 use std::{
@@ -43,10 +49,14 @@ impl Owner {
     /// A legacy owner of CLIPBOARD: it lists TARGETS as STRING only, refuses
     /// UTF8_STRING (property None) and answers STRING with `bytes`.
     fn string_only(bytes: &[u8]) -> Self {
+        Self::legacy(bytes, "once")
+    }
+
+    fn legacy(bytes: &[u8], refusals: &str) -> Self {
         assert!(std::env::var_os("WAYLAND_DISPLAY").is_none(), "WAYLAND_DISPLAY must be unset");
         let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut child = Command::new("python3")
-            .args(["-c", STRING_ONLY_OWNER, &hex])
+            .args(["-c", STRING_ONLY_OWNER, &hex, refusals])
             .stdout(Stdio::piped())
             .spawn()
             .expect("python3 with python-xlib on the test display");
@@ -54,6 +64,12 @@ impl Owner {
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
         assert_eq!(ready.trim(), "owner", "the STRING-only owner never owned the clipboard");
         Self(child)
+    }
+
+    /// The same legacy owner, answering every refused target with a second,
+    /// identical refusal.
+    fn string_only_refusing_twice(bytes: &[u8]) -> Self {
+        Self::legacy(bytes, "twice")
     }
 
     fn signal(&self, name: &str) {
@@ -94,8 +110,9 @@ while True:
         e.requestor.change_property(prop, Xatom.STRING, 8, data)
     else:
         prop = X.NONE
-    e.requestor.send_event(event.SelectionNotify(time=e.time, requestor=e.requestor,
-        selection=e.selection, target=e.target, property=prop))
+    for _ in range(2 if prop == X.NONE and sys.argv[2] == "twice" else 1):
+        e.requestor.send_event(event.SelectionNotify(time=e.time, requestor=e.requestor,
+            selection=e.selection, target=e.target, property=prop))
     d.flush()
 "#;
 
@@ -185,6 +202,17 @@ fn a_copy_made_by_the_app_itself_reads_back_as_that_copy() {
     // Guard: once another program copies, the app's old copy is not served.
     let _other = Owner::new("another program's copy");
     assert_eq!(on_toolkit(clipboard_text), Ok(Some("another program's copy".to_owned())));
+    // The app copies over that program and reads in the same batch, no event
+    // handled between: FLTK's copy is not flushed yet, and the ownership
+    // question must still see it, or the other program's text is served.
+    let (same_batch, took) = on_toolkit(|| {
+        copy("copied and read at once");
+        let start = Instant::now();
+        (clipboard_text(), start.elapsed())
+    });
+    assert_eq!(same_batch, Ok(Some("copied and read at once".to_owned())),
+               "a read in the same batch as the app's own copy missed it");
+    assert!(took < READ_DEADLINE / 3, "a read in the same batch as the app's own copy took {took:?}");
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -197,4 +225,58 @@ fn an_owner_that_offers_only_string_is_read_as_its_ascii_text() {
     // Guard: STRING is Latin-1; a byte above ASCII is refused, never repaired.
     let _latin1 = Owner::string_only(b"caf\xe9");
     assert_eq!(on_toolkit(clipboard_text), Err(PasteError::InvalidText));
+    // Guard: only ASCII STRING is read, so bytes that are also valid UTF-8
+    // ("café" in UTF-8, "cafÃ©" in Latin-1) are refused too, never guessed at.
+    let _utf8_shaped = Owner::string_only(b"caf\xc3\xa9");
+    assert_eq!(on_toolkit(clipboard_text), Err(PasteError::InvalidText));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn a_repeated_refusal_of_utf8_is_not_taken_as_the_string_answer() {
+    // The reply to the STRING request is the one naming STRING: an owner that
+    // refuses UTF8_STRING twice leaves a second refusal queued, which must not
+    // be read as "no text".
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _legacy = Owner::string_only_refusing_twice(b"text after two refusals");
+    assert_eq!(on_toolkit(clipboard_text), Ok(Some("text after two refusals".to_owned())));
+}
+
+#[test]
+fn without_an_x11_answer_primary_text_is_the_workspace_selection_at_once() {
+    // CONSOLE_SELECTION_IS_WHAT_MIDDLE_CLICK_PASTES, the branch with no X11
+    // (Wayland, macOS, Windows): FLTK has opened no display in this process,
+    // so no reader answers and the Workspace selection comes back as it is.
+    // Never under --include-ignored: the display tests open one.
+    let at_once = Duration::from_millis(250); // a third of the 750 ms read deadline
+    let start = Instant::now();
+    let selected = primary_text(Some("selected in a console"));
+    let took = start.elapsed();
+    assert_eq!(selected, Ok(Some("selected in a console".to_owned())),
+               "a middle click without X11 did not paste the Workspace selection");
+    assert!(took < at_once, "the Workspace selection took {took:?} to read");
+    let start = Instant::now();
+    let nothing = primary_text(None);
+    let took = start.elapsed();
+    assert_eq!(nothing, Ok(None), "an empty Workspace selection read as something");
+    assert!(took < at_once, "an empty Workspace selection took {took:?} to read");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_toolkit_read_that_cannot_answer_later_is_empty_at_once() {
+    // WAYLAND_EMPTY_CLIPBOARD_IS_REPORTED_AT_ONCE: where FLTK's paste delivers
+    // inside the call or never (Wayland, Windows), nothing delivered is "no
+    // text" now, not a wait that ends in a timeout.
+    assert_eq!(toolkit_outcome(None, false), Some(Ok(None)),
+               "a read that cannot answer later still waits");
+    // Guards: X11 can answer later, so it waits; a delivery ends the read as it is.
+    assert_eq!(toolkit_outcome(None, true), None, "an X11 read stopped waiting");
+    for waits in [false, true] {
+        let delivered = || Some(Ok(Some("delivered".to_owned())));
+        assert_eq!(toolkit_outcome(delivered(), waits), delivered(), "waits {waits}");
+        assert_eq!(toolkit_outcome(Some(Err(PasteError::TooLarge)), waits),
+                   Some(Err(PasteError::TooLarge)), "waits {waits}");
+    }
 }
