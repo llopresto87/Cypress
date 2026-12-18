@@ -52,6 +52,22 @@ impl Viewport {
         self.locate(term, x, y, true)
     }
 
+    /// Which edge of the grid a pointer row is past: -1 above the top, 1
+    /// below the bottom, 0 on the grid's rows.
+    pub(crate) fn past_edge<T>(&self, term: &Term<T>, y: i32) -> i32 {
+        let height = self
+            .height
+            .min((term.screen_lines() as i32).saturating_mul(self.cell_height));
+        let y = y.saturating_sub(self.y);
+        if y < 0 {
+            -1
+        } else if y >= height {
+            1
+        } else {
+            0
+        }
+    }
+
     fn locate<T>(&self, term: &Term<T>, x: i32, y: i32, clamp: bool) -> Option<CellPosition> {
         if self.cell_width <= 0 || self.cell_height <= 0 {
             return None;

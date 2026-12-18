@@ -1918,6 +1918,45 @@ fn grid_rect(frame: &Frame) -> crate::grid_damage::GridRect {
 
 /// The pane's terminal content changed: repaint the rows that differ, or the
 /// whole pane when that cannot be told (`grid_damage`).
+/// How often a drag held past a pane's edge scrolls one more line.
+const AUTOSCROLL_INTERVAL: f64 = 0.05;
+
+/// The repeating tick of a selection drag held past the grid's top or bottom
+/// edge (SPEC-0002 §6.7 `autoscroll`). It stops itself once the pointer says
+/// the drag is no longer there (release, focus loss, a drag back inside) and
+/// when the pane, its session or its pointer is gone.
+fn start_autoscroll(
+    frame: Frame,
+    session: std::rc::Weak<RefCell<Session>>,
+    pointer: std::rc::Weak<RefCell<crate::terminal_pointer::Pointer>>,
+    running: Rc<Cell<bool>>,
+    attention: Rc<Cell<terminal_attention::Attention>>,
+) {
+    app::add_timeout3(AUTOSCROLL_INTERVAL, move |handle| {
+        let mut frame = frame.clone();
+        let held = !frame.was_deleted()
+            && session.upgrade().zip(pointer.upgrade()).is_some_and(|(session, pointer)| {
+                let (Ok(mut session), Ok(mut pointer)) =
+                    (session.try_borrow_mut(), pointer.try_borrow_mut())
+                else {
+                    // Busy with an event this instant: try again next tick.
+                    return true;
+                };
+                let viewport = console_viewport(&frame, session.geometry.actual.text);
+                if !pointer.autoscroll(&mut session.term, viewport) {
+                    return false;
+                }
+                request_grid_repaint(&mut frame, &mut session, attention.get());
+                true
+            });
+        if held {
+            app::repeat_timeout3(AUTOSCROLL_INTERVAL, handle);
+        } else {
+            running.set(false);
+        }
+    });
+}
+
 fn request_grid_repaint(frame: &mut Frame, session: &mut Session, attention: terminal_attention::Attention) {
     let status = crate::grid_damage::status_key(&attention.header_status(&session.status_label()));
     let text = session.geometry.actual.text;
@@ -2391,6 +2430,8 @@ fn new_pane(
     let pointer_session = event_session.clone();
     let pointer_focus = Rc::downgrade(&focus);
     let pointer_attention = attention.clone();
+    // The repeating tick of a drag held past the grid's edge is running.
+    let autoscrolling = Rc::new(Cell::new(false));
     let route_pointer = Rc::new(move |frame: &mut Frame, input: PointerInput| {
         let Some(focus) = pointer_focus.upgrade() else {
             return;
@@ -2514,6 +2555,18 @@ fn new_pane(
             PointerAction::Redraw => {
                 // A selection or a scroll: the rows that changed.
                 request_grid_repaint(frame, &mut session, pointer_attention.get());
+            }
+            PointerAction::Autoscroll => {
+                request_grid_repaint(frame, &mut session, pointer_attention.get());
+                if !autoscrolling.replace(true) {
+                    start_autoscroll(
+                        frame.clone(),
+                        pointer_session.clone(),
+                        Rc::downgrade(&pointer_state),
+                        autoscrolling.clone(),
+                        pointer_attention.clone(),
+                    );
+                }
             }
             PointerAction::PastePrimary => {
                 // The same queue, read and rules as Shift+Insert, of PRIMARY.

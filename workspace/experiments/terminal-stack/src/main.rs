@@ -5593,7 +5593,9 @@ fn fixed_terminal_fixture(
                     fixture_link_at(term, viewport, position, real_link_mode)
                 });
                 match action {
-                    terminal_pointer::Action::Redraw => {
+                    // The legacy fixture has no edge autoscroll tick: the drag
+                    // past the edge extends the selection to the edge only.
+                    terminal_pointer::Action::Redraw | terminal_pointer::Action::Autoscroll => {
                         f.redraw();
                     }
                     terminal_pointer::Action::Report(bytes) => {

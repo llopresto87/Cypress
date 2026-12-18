@@ -39,6 +39,13 @@ pub struct Pointer {
     /// press was, so the instant a modifier or FLTK's own click flag changes
     /// between press and release cannot change the outcome.
     armed_explicit: bool,
+    /// The press was a Shift+click on a reference over an existing selection:
+    /// the release opens it and the selection stays as it was.
+    armed_over_selection: bool,
+    /// A local drag is held past the top or bottom edge of the grid, at this
+    /// pointer position: the pane's repeating tick scrolls the view toward
+    /// that edge and extends the selection (SPEC-0002 §6.7 `autoscroll`).
+    autoscroll: Option<(i32, i32)>,
 }
 
 /// How far (in pixels, per axis) the pointer may stray between press and release
@@ -69,6 +76,10 @@ pub enum Action {
     /// release report goes to the program and the reference opens as well.
     ReleaseOpen(Vec<u8>, String),
     Open(String),
+    /// A local drag is held past the top or bottom edge: the selection was
+    /// extended to the edge, and the pane keeps calling
+    /// [`Pointer::autoscroll`] until it reports the drag is no longer there.
+    Autoscroll,
     /// A middle press with no mouse tracking: paste the primary selection
     /// (SPEC-0002 MIDDLE_CLICK_PASTES_PRIMARY). Under tracking the middle
     /// button stays the program's.
@@ -118,6 +129,7 @@ impl Pointer {
     pub fn cancel(&mut self) {
         self.gesture = None;
         self.press_at = None;
+        self.autoscroll = None;
         self.link.cancel();
         self.hover = None;
         self.link_hover = None;
@@ -369,19 +381,31 @@ impl Pointer {
                     return Action::None;
                 }
                 let had_selection = term.renderable_content().selection.is_some();
-                let candidate = if !had_selection && ((!reporting && plain_click) || explicit_click)
+                // Shift+click with a selection extends it from its original
+                // anchor (SPEC-0002 §6.7 `shift_click`), unless the cell is a
+                // reference: that click keeps opening it, as the guide says,
+                // and leaves the selection as it was.
+                let extend = had_selection && input.single_click && shift_only;
+                let candidate = if extend
+                    || (!had_selection && ((!reporting && plain_click) || explicit_click))
                 {
                     identifier(term, position, explicit_click)
                 } else {
                     None
                 };
+                self.armed_over_selection = extend && candidate.is_some();
                 self.link.begin(input.x, input.y, candidate);
                 self.press_at = Some((input.x, input.y));
                 self.armed_explicit = explicit_click;
                 self.gesture = Some(Gesture::Local);
                 // On Push, single_click is false only for repeated clicks.
                 // A tracked, unshifted press already returned to the program.
-                if input.single_click {
+                if self.armed_over_selection {
+                    return Action::None;
+                }
+                if extend {
+                    terminal_selection::update(term, position);
+                } else if input.single_click {
                     terminal_selection::begin(term, position);
                 } else {
                     terminal_selection::begin_word(term, position);
@@ -409,10 +433,20 @@ impl Pointer {
                     return Action::None;
                 }
                 match self.gesture.as_mut() {
+                    Some(Gesture::Local) if self.armed_over_selection => {}
                     Some(Gesture::Local) => {
                         if let Some(position) = viewport.clamped_position(term, input.x, input.y) {
                             terminal_selection::update(term, position);
-                            return Action::Redraw;
+                            // Past the top or bottom edge of a primary screen
+                            // the view scrolls toward it while the drag is held.
+                            self.autoscroll = (viewport.past_edge(term, input.y) != 0
+                                && !term.mode().contains(TermMode::ALT_SCREEN))
+                            .then_some((input.x, input.y));
+                            return if self.autoscroll.is_some() {
+                                Action::Autoscroll
+                            } else {
+                                Action::Redraw
+                            };
                         }
                     }
                     Some(Gesture::Terminal {
@@ -451,18 +485,19 @@ impl Pointer {
                     _ => self.gesture.take(),
                 };
                 self.press_at = None;
+                self.autoscroll = None;
                 // Whether this release opens is decided by the press (armed with
                 // the reference and the kind of click), the slop and the grid
                 // under the pointer: not by FLTK's click flag or the modifier
                 // state at the release, which differ between X11 and Wayland.
                 let explicit_armed = std::mem::take(&mut self.armed_explicit);
+                let over_selection = std::mem::take(&mut self.armed_over_selection);
                 match gesture {
                     Some(Gesture::Local) => {
                         let candidate = if viewport_matches
-                            && term.renderable_content().selection.is_none()
+                            && (over_selection || term.renderable_content().selection.is_none())
                         {
-                            position
-                                .and_then(|position| identifier(term, position, explicit_armed))
+                            position.and_then(|position| identifier(term, position, explicit_armed))
                         } else {
                             None
                         };
@@ -603,6 +638,36 @@ impl Pointer {
             }
             _ => Action::None,
         }
+    }
+}
+
+impl Pointer {
+    /// One tick of a drag held past the grid's top or bottom edge: scroll the
+    /// view one line toward that edge and extend the selection to the row now
+    /// under the edge. Returns whether the drag is still held there; the pane's
+    /// repeating tick stops once it is not (a release, a cancel, a drag back
+    /// inside, a switch to the alternate screen).
+    pub(crate) fn autoscroll<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        viewport: Viewport,
+    ) -> bool {
+        let Some((x, y)) = self.autoscroll else {
+            return false;
+        };
+        let direction = viewport.past_edge(term, y);
+        if !matches!(self.gesture, Some(Gesture::Local))
+            || direction == 0
+            || term.mode().contains(TermMode::ALT_SCREEN)
+        {
+            self.autoscroll = None;
+            return false;
+        }
+        terminal_selection::scroll(term, Scroll::Delta(-direction));
+        if let Some(position) = viewport.clamped_position(term, x, y) {
+            terminal_selection::update(term, position);
+        }
+        true
     }
 }
 
