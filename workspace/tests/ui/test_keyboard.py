@@ -409,8 +409,10 @@ class Surfaces(unittest.TestCase):
         # test_console_controls), Reset all shortcuts and Lower scrollback
         # (Settings' inner pages), the launch card and the reader fields (a
         # document's own controls, increment 36's rows), the folder chooser
-        # (a system dialog).
-        with Session(projects=("orchard-demo",)) as session:
+        # (a system dialog). The multiline-paste warning is saved on, as in
+        # test_paste.WARNING_ON, so the paste question opens (§6.5 rule W).
+        with Session(projects=("orchard-demo",),
+                     workspace={"appearance": {"confirm_multiline_paste": True}}) as session:
             project_console(session)
             project = session.start_probe("project")
             session.open_console()

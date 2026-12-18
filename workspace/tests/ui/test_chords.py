@@ -150,6 +150,28 @@ class Chords(unittest.TestCase):
                         session.key("Escape")
                     time.sleep(0.4)
 
+    def test_stopped_pane_notice_only_for_a_chord_that_needs_a_session(self):
+        # STOPPED_PANE_ANSWERS_BUILT_IN_CHORDS, the notice's scope: on a
+        # stopped plain terminal with accessibility off (no terminal review),
+        # Ctrl+Shift+F7 is swallowed silently, as on a running pane, since a
+        # "needs a running console" notice would state a false why; F11 (find)
+        # does need the session and shows the notice, which also shows the
+        # frame can change after the pause.
+        with Session() as session:
+            session.open_console()
+            restart(session)
+            session.click(*ONE)
+            time.sleep(8)                               # any earlier notice has gone
+            before = settled(session, WINDOW)
+            session.key("ctrl+shift+F7")
+            time.sleep(0.6)
+            self.assertEqual(settled(session, WINDOW), before,
+                             "Ctrl+Shift+F7 without the terminal review changed the window (a notice)")
+            session.key("ctrl+shift+F11")
+            time.sleep(0.6)
+            self.assertNotEqual(settled(session, WINDOW), before,
+                                "Ctrl+Shift+F11 on a stopped pane showed no notice")
+
     def test_workspace_chords_switch_from_the_reader_and_the_sidebar(self):
         # WORKSPACE_CHORD_SWITCHES_FROM_THE_READER_AND_THE_SIDEBAR: from each
         # place the keyboard can be, the chips after the chord equal the chips
@@ -215,6 +237,34 @@ class Chords(unittest.TestCase):
                       if isinstance(node, dict)]
             self.assertIn("TITLEX", json.dumps(json.loads(session.workspace_json())),
                           f"the pane title is not the typed text: {titles}")
+
+    def test_chord_for_a_missing_workspace_keeps_the_title_edit(self):
+        # WORKSPACE_CHORD_ENDS_A_TITLE_EDIT_KEEPING_ITS_TEXT, its unavailable
+        # side (§6.4: an unavailable chord has no side effect): with two
+        # workspaces, Ctrl+Shift+5 neither switches nor ends the edit, so a
+        # letter typed after it joins the title that Enter saves.
+        with Session() as session:
+            session.open_console()
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.5)
+            session.key("ctrl+shift+1")
+            time.sleep(0.5)
+            shown_1 = settled(session, CHIPS)
+            session.click(*ONE)
+            session.key("ctrl+shift+r")
+            time.sleep(0.4)
+            session.key("ctrl+a")
+            session.type("TITLEX")
+            session.key("ctrl+shift+5")
+            time.sleep(0.5)
+            self.assertEqual(settled(session, CHIPS), shown_1, "Ctrl+Shift+5 changed the chips")
+            session.type("Y")
+            session.key("Return")
+            time.sleep(0.4)
+            session.key("alt+F4")
+            wait_for(lambda: session.app.poll() is not None, what="the app to close")
+            self.assertIn("TITLEXY", session.workspace_json(),
+                          "the title edit ended at Ctrl+Shift+5 (the typed letter is not in the title)")
 
     def test_chords_insert_nothing_in_single_line_fields(self):
         # CHORD_INSERTS_NOTHING_IN_A_SINGLE_LINE_FIELD.
