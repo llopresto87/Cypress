@@ -363,8 +363,9 @@ control character in a path, is refused whole with a note in the pane. Dropped
 text without file links pastes as text. Stopped panes, the sidebar, the top bar
 and any open panel refuse the drop. The dropped files are never opened or read.
 
-On Linux and Windows, paste with Ctrl+Shift+V or Shift+Insert; copy with
-Ctrl+Shift+C; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
+On Linux, paste with Ctrl+Shift+V or Shift+Insert; on Windows, with
+Shift+Insert (Ctrl+Shift+V there is Split right); copy with Ctrl+Shift+C on
+both; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
 the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL) whether or
 not the paste question is switched on. On Wayland and X11 the
 clipboard read waits up to 0.75 s for the selection owner; if none answers
@@ -555,7 +556,9 @@ project registrations reported missing or replaced after a fresh check. It leave
 any stopped panes visible for removal.
 
 For an existing pane, **Split right** and **Split below** (the Split and move
-menu, Ctrl+Shift+V and Ctrl+Shift+H) open another console of the same kind: a
+menu, Ctrl+Shift+H for Split below, and Ctrl+Shift+V for Split right except on
+Linux, where Ctrl+Shift+V pastes and Split right has no default key) open another
+console of the same kind: a
 project console opens the launch form for a console below or to the right, and a
 plain terminal opens another plain terminal. **Cancel** or Escape leaves the
 existing panes in place. **New console** also splits when a console is selected.

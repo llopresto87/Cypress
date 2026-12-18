@@ -66,9 +66,11 @@ get the terminal menu when the running program handles mouse clicks. In text
 fields the menu also offers Cut, Delete and Select All where allowed.
 
 Use **Command+C** and **Command+V** on macOS, **Ctrl+Shift+C** and
-**Shift+Insert** on Linux and Windows. **Ctrl+C** still interrupts a command
-and **Ctrl+Shift+V** splits the pane. Pasting text with line breaks asks for
-confirmation even when the program has enabled bracketed paste.
+**Shift+Insert** on Linux and Windows; on Linux **Ctrl+Shift+V** pastes too,
+while on Windows it splits the pane. **Ctrl+C** still interrupts a command.
+A paste with line breaks asks for confirmation only while the multiline-paste
+warning (Settings › Behaviour) is on, which it is not by default, and never
+when the program has enabled bracketed paste.
 
 ### The project's documents next to the terminal
 
