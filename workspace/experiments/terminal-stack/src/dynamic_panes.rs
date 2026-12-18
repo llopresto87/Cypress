@@ -549,6 +549,7 @@ fn settings_values(
     hide_inspector: bool,
     resume_sessions: bool,
     power_saving: bool,
+    paste_warning: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -559,6 +560,7 @@ fn settings_values(
         hide_inspector,
         resume_sessions,
         power_saving,
+        paste_warning,
     }
 }
 
@@ -4524,30 +4526,12 @@ pub(crate) fn run(
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
-            if event != Event::KeyDown {
-                return false;
-            }
-            if strip.navigate(button) {
-                return true;
-            }
-            match app::event_key() {
-                Key::Escape => {
+            event == Event::KeyDown
+                && strip.answer_key(button, || {
                     if let Some(request) = target.borrow().as_ref() {
                         send.send(Action::ResolveConsoleConfirmation(request.serial, false));
                     }
-                    true
-                }
-                // Enter acts on the focused button as Space and a click do
-                // (FLTK's stock button takes Space only); chords stay chords.
-                Key::Enter | Key::KPEnter
-                    if !app::event_state()
-                        .intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) =>
-                {
-                    button.do_callback();
-                    true
-                }
-                _ => false,
-            }
+                })
         });
     }
     let find_dispatch_stamp = Rc::new(Cell::new(None));
@@ -4798,6 +4782,7 @@ pub(crate) fn run(
     let paste_confirmation_target = Rc::new(Cell::new(None));
     let mut pending_multiline: Option<multiline_paste::Pending> = None;
     let mut paste_confirmation_serial = 0u64;
+    let paste_strip = paste_confirmation.clone();
     for (button, confirm) in [
         (&mut paste_confirmation.keep, false),
         (&mut paste_confirmation.stop, true),
@@ -4810,18 +4795,18 @@ pub(crate) fn run(
         });
         let target = paste_confirmation_target.clone();
         let confirmation_focus = focus.clone();
+        let strip = paste_strip.clone();
         button.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
-            if event == Event::KeyDown && app::event_key() == Key::Escape {
-                if let Some(serial) = target.get() {
-                    send.send(Action::ResolveMultilinePaste(serial, false));
-                }
-                return true;
-            }
-            false
+            event == Event::KeyDown
+                && strip.answer_key(button, || {
+                    if let Some(serial) = target.get() {
+                        send.send(Action::ResolveMultilinePaste(serial, false));
+                    }
+                })
         });
     }
     root.fixed(&paste_confirmation.panel, status_bar::STATUS_BAR_HEIGHT);
@@ -5194,6 +5179,10 @@ pub(crate) fn run(
     // `harness_resume`), and whether a restored pane resumes it on start.
     let mut harness_watch = harness_resume::Watch::default();
     let mut resume_sessions = true;
+    // The multiline-paste warning (Settings › Behaviour, SPEC-0002 §6.5): off
+    // unless the saved preference or the switch turns it on. The send path
+    // reads it for each paste; nothing else sets it.
+    let mut paste_warning = false;
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -5357,6 +5346,7 @@ pub(crate) fn run(
                         }
                         bookmark_records = saved_bookmarks;
                         resume_sessions = appearance.resume_sessions != Some(false);
+                        paste_warning = appearance.confirm_multiline_paste;
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -5957,6 +5947,7 @@ pub(crate) fn run(
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                             resume_sessions,
                             power_saving,
+                            paste_warning,
                         ),
                     );
                     claim_focused_overlay(&focus, &window, &root);
@@ -5992,6 +5983,7 @@ pub(crate) fn run(
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                             resume_sessions,
                             power_saving,
+                            paste_warning,
                         ));
                     }
                     continue;
@@ -6018,6 +6010,7 @@ pub(crate) fn run(
                                 enabled,
                                 resume_sessions,
                                 power_saving,
+                                paste_warning,
                             ));
                             continue;
                         }
@@ -6043,12 +6036,42 @@ pub(crate) fn run(
                                 reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                                 resume_sessions,
                                 power_saving,
+                                paste_warning,
                             ));
                             continue;
                         }
                         Event::PowerSaving(enabled) => {
                             // The one path the top bar's battery button takes too.
                             send.send(Action::PowerSaving(enabled));
+                            continue;
+                        }
+                        Event::PasteWarning(enabled) => {
+                            // Saved at once; it decides from the next paste on
+                            // and never answers, sends or withdraws a question
+                            // already shown (SPEC-0002 §6.5 held_question).
+                            paste_warning = enabled;
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                if let Err(error) = preferences.submit(
+                                    registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::ConfirmMultilinePaste(
+                                            enabled,
+                                        ),
+                                    ),
+                                ) {
+                                    eprintln!("Could not queue the paste warning setting: {error}");
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
+                                power_saving,
+                                paste_warning,
+                            ));
                             continue;
                         }
                         Event::Shortcut(edit) => {
@@ -6814,20 +6837,18 @@ pub(crate) fn run(
                         focus.confirming_dialog.set(false);
                         if let Some(session) = pending.session(&panes) {
                             let mut session = session.borrow_mut();
-                            // Include pending mode updates before deciding whether the
-                            // captured plain submission still belongs to this grid.
+                            // P3: the captured text is encoded for the mode in
+                            // effect after the program's pending output. Cancel
+                            // sends nothing and leaves Enter free (SPEC-0002
+                            // CANCEL_OR_WITHDRAWAL_NEVER_BLOCKS_ENTER); a refused
+                            // send says why through `paste_clipboard`'s notice.
                             session.receive();
-                            let current = pending.is_current(&focus, &session);
-                            let accepted = confirm
+                            if confirm
                                 && paste_confirmation.panel.visible_r()
-                                && current
+                                && pending.is_current(&focus, &session)
                                 && !session.keyboard_input_paused(session.keyboard_rejection_epoch)
-                                && session.paste_clipboard(
-                                    Ok(Some(pending.text)),
-                                    pending.rejection_epoch,
-                                );
-                            if !accepted {
-                                session.block_paste_submission();
+                            {
+                                session.paste_clipboard(Ok(Some(pending.text)), pending.rejection_epoch);
                             }
                             if let Some(pane) = panes.get_mut(&pending.stamp.console) {
                                 pane.frame.redraw();
@@ -9480,7 +9501,14 @@ pub(crate) fn run(
         }) {
             if let Some(pending) = pending_multiline.take() {
                 if let Some(session) = pending.session(&panes) {
-                    session.borrow_mut().block_paste_submission();
+                    // Withdrawn by the app: nothing is sent and Enter stays
+                    // free. A pane that ended shows its own state; a user who
+                    // moved away is told the paste was not sent.
+                    let mut session = session.borrow_mut();
+                    if session.exit_status.is_none() && !session.connection_closed {
+                        session.input_notice = Some(multiline_paste::WITHDRAWN_NOTICE.into());
+                    }
+                    drop(session);
                     if let Some(pane) = panes.get_mut(&pending.stamp.console) {
                         pane.frame.redraw();
                     }
@@ -10481,6 +10509,7 @@ pub(crate) fn run(
                         reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                         resume_sessions,
                         power_saving,
+                        paste_warning,
                     ));
                     panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
                 }
@@ -10645,11 +10674,12 @@ pub(crate) fn run(
                             }
                         }) {
                             let mut terminal = session.borrow_mut();
+                            // The mode a paste is sent in is the one in effect
+                            // after the program's pending output (SPEC-0002 §6.5).
+                            terminal.receive();
                             let send = multiline_paste::SendContext {
                                 bracketed: terminal.bracketed_paste(),
-                                // The warning switch is increment 51's; until
-                                // it lands every registered paste is asked.
-                                warning: true,
+                                warning: paste_warning,
                             };
                             let breaks = multiline_paste::confirmation_breaks(
                                 registered_mode,
@@ -10668,8 +10698,6 @@ pub(crate) fn run(
                                             ownership_epoch: focus.ownership.epoch(),
                                         },
                                         session: Rc::downgrade(&session),
-                                        revision: terminal.terminal_revision,
-                                        bracketed: terminal.bracketed_paste(),
                                         rejection_epoch,
                                         breaks,
                                         text,

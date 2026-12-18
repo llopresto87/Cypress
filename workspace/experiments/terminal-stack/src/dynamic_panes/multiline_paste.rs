@@ -6,12 +6,12 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// A held paste question (SPEC-0002 §6.5 `held_question`): the captured text
+/// waits here until the user answers or the pane changes or ends.
 pub(super) struct Pending {
     pub(super) serial: u64,
     pub(super) stamp: FocusStamp,
     pub(super) session: Weak<RefCell<Session>>,
-    pub(super) revision: u64,
-    pub(super) bracketed: bool,
     pub(super) rejection_epoch: u64,
     pub(super) breaks: usize,
     pub(super) text: String,
@@ -25,26 +25,17 @@ impl Pending {
             .then(|| session.clone())
     }
 
+    /// Whether the question still belongs on screen: its pane keeps the
+    /// keyboard and its program runs. Program output, redraws, mode changes,
+    /// focus reports and resizes never withdraw it; the mode is read again
+    /// when Paste anyway sends (P3).
     pub(super) fn is_current(&self, focus: &Focus, session: &Session) -> bool {
         focus.owns(self.stamp)
             && !focus.review_blocks_input.get()
             && !focus.reader_blocks_input.get()
-            && paste_context_matches(
-                self.revision,
-                session.terminal_revision,
-                self.bracketed,
-                session.bracketed_paste(),
-            )
+            && session.exit_status.is_none()
+            && !session.connection_closed
     }
-}
-
-fn paste_context_matches(
-    expected_revision: u64,
-    current_revision: u64,
-    expected_bracketed: bool,
-    current_bracketed: bool,
-) -> bool {
-    expected_revision == current_revision && expected_bracketed == current_bracketed
 }
 
 /// The terminal's state when a paste would be sent (SPEC-0002 §6.5), read
@@ -57,19 +48,18 @@ pub(super) struct SendContext {
     pub(super) warning: bool,
 }
 
+/// How many line breaks the paste question asks about; 0 sends at once.
+/// W: the warning off never asks. P1: a bracketed paste is sent at once.
+/// P2: an ordinary-mode paste with a line break, in a registered workspace,
+/// asks. Every paste still goes through `terminal_paste::encode` when sent.
 pub(super) fn confirmation_breaks(
     registered: bool,
     send: SendContext,
     snapshot: &Result<Option<String>, crate::terminal_paste::PasteError>,
 ) -> usize {
-    // Today every registered multiline paste asks, whatever the send context
-    // (the RED stub: rules W and P1 of SPEC-0002 §6.5 are increment 51's).
-    let _ = send;
-    if !registered {
+    if !send.warning || send.bracketed || !registered {
         return 0;
     }
-    // A PTY application can switch bracketed mode independently of our
-    // latest observation, including after any bounded output drain.
     snapshot
         .as_ref()
         .ok()
@@ -77,6 +67,10 @@ pub(super) fn confirmation_breaks(
         .and_then(|text| crate::terminal_paste::plain_line_breaks(text).ok())
         .unwrap_or(0)
 }
+
+/// The pane notice when the app withdraws a question because the user moved
+/// to another pane. It never says "press Ctrl+C": that can quit an agent.
+pub(super) const WITHDRAWN_NOTICE: &str = "Paste not sent: you left this pane before answering.";
 
 pub(super) fn confirmation() -> Confirmation {
     Confirmation::with_labels(

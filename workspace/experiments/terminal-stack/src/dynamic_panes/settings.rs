@@ -255,6 +255,8 @@ pub(super) enum Event {
     ResumeSessions(bool),
     /// Power saving mode on (true) or off (false).
     PowerSaving(bool),
+    /// Ask (true) or not (false) before an ordinary-mode multiline paste.
+    PasteWarning(bool),
     /// Change, reset or clear a keyboard shortcut (already checked against the
     /// rules here; `run()` applies it, asks before a reset of all, and saves).
     Shortcut(super::shortcuts::Edit),
@@ -275,6 +277,8 @@ pub(super) struct Values {
     pub(super) resume_sessions: bool,
     /// Power saving mode is on (the switch, or the environment, set it).
     pub(super) power_saving: bool,
+    /// The multiline-paste warning is on (SPEC-0002 §6.5); off by default.
+    pub(super) paste_warning: bool,
 }
 
 impl Default for Values {
@@ -288,6 +292,7 @@ impl Default for Values {
             hide_inspector: false,
             resume_sessions: true,
             power_saving: false,
+            paste_warning: false,
         }
     }
 }
@@ -320,7 +325,7 @@ impl Section {
             Section::Terminal => "Colours inside every console. Separate from the interface.",
             Section::Text => "Size of the text in every console.",
             Section::Scrollback => "Lines of history kept for each console.",
-            Section::Behaviour => "How the inspector, restored consoles and redrawing behave.",
+            Section::Behaviour => "How the inspector, restored consoles, redrawing and pasting behave.",
         }
     }
 }
@@ -338,6 +343,7 @@ enum Item {
     HideInspector,
     ResumeSessions,
     PowerSaving,
+    PasteWarning,
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
@@ -383,7 +389,7 @@ impl Item {
             Item::TextSize | Item::Scrollback | Item::HideInspector | Item::ResumeSessions => {
                 CONTROL_H
             }
-            Item::PowerSaving => CONTROL_H + POWER_NOTE_H,
+            Item::PowerSaving | Item::PasteWarning => CONTROL_H + POWER_NOTE_H,
             Item::Gap => GAP_H,
             Item::ShortcutGroup(_) => shortcuts_page::GROUP_H,
             Item::Shortcut(_) => shortcuts_page::SHORTCUT_H,
@@ -428,6 +434,8 @@ enum Hit {
     ResumeSessions(bool),
     /// The On (true) or Off (false) segment of the power saving toggle.
     PowerSaving(bool),
+    /// The On (true) or Off (false) segment of the paste warning toggle.
+    PasteWarning(bool),
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row: start recording its new chord.
@@ -460,6 +468,7 @@ enum Stop {
     HideInspector,
     ResumeSessions,
     PowerSaving,
+    PasteWarning,
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row (Enter records), its Reset and its Clear.
@@ -492,6 +501,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::HideInspector => out.push(Stop::HideInspector),
             Item::ResumeSessions => out.push(Stop::ResumeSessions),
             Item::PowerSaving => out.push(Stop::PowerSaving),
+            Item::PasteWarning => out.push(Stop::PasteWarning),
             Item::Shortcut(_) | Item::ShortcutResetAll => shortcuts_page::push_stops(row.item, &mut out),
             Item::About(_) => about_page::push_stops(row.item, &mut out),
             Item::Section(_) | Item::Message(_) | Item::Gap | Item::ShortcutGroup(_) => {}
@@ -538,7 +548,7 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
             let (off, on) = toggle_geometry(rect);
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
-        (Item::PowerSaving, Stop::PowerSaving) => {
+        (Item::PowerSaving, Stop::PowerSaving) | (Item::PasteWarning, Stop::PasteWarning) => {
             let (off, on) = toggle_geometry(control_part(rect));
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
@@ -652,6 +662,7 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     items.push(Item::HideInspector);
     items.push(Item::ResumeSessions);
     items.push(Item::PowerSaving);
+    items.push(Item::PasteWarning);
     items.push(Item::Gap);
     items.push(Item::ResetRow(ResetKind::All));
     // Room under the last row, so a scroll to the end (or a re-scroll after a
@@ -903,12 +914,13 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     None
                 }
             }
-            Item::PowerSaving => {
+            Item::PowerSaving | Item::PasteWarning => {
+                let hit = if row.item == Item::PasteWarning { Hit::PasteWarning } else { Hit::PowerSaving };
                 let (off, on) = toggle_geometry(control_part(rect));
                 if on.contains(x, y) {
-                    Some(Hit::PowerSaving(true))
+                    Some(hit(true))
                 } else if off.contains(x, y) {
-                    Some(Hit::PowerSaving(false))
+                    Some(hit(false))
                 } else {
                     None
                 }
@@ -1482,7 +1494,26 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             state.values.resume_sessions,
             Hit::ResumeSessions,
         ),
-        Item::PowerSaving => paint_power_saving(rect, ox, oy, state),
+        Item::PowerSaving => paint_noted_toggle(
+            rect,
+            ox,
+            oy,
+            state,
+            "Power saving mode",
+            "Lowers the redraw rate under heavy output to use less CPU, for example on a Raspberry Pi",
+            state.values.power_saving,
+            Hit::PowerSaving,
+        ),
+        Item::PasteWarning => paint_noted_toggle(
+            rect,
+            ox,
+            oy,
+            state,
+            "Ask before pasting text with line breaks",
+            "Off by default. When on, a paste that can run lines as commands waits for Paste anyway.",
+            state.values.paste_warning,
+            Hit::PasteWarning,
+        ),
         Item::ShortcutGroup(_) | Item::Shortcut(_) | Item::ShortcutResetAll => {
             shortcuts_page::paint_row(item, rect, ox, oy, state)
         }
@@ -2027,14 +2058,24 @@ fn paint_toggle(
     }
 }
 
-/// "Power saving mode": an Off/On switch like the hide-inspector one, with a
-/// one-line note under it.
-fn paint_power_saving(rect: R, ox: i32, oy: i32, state: &State) {
+/// An Off/On switch like the hide-inspector one, with a one-line note under
+/// it: Power saving mode and the paste warning.
+#[allow(clippy::too_many_arguments)]
+fn paint_noted_toggle(
+    rect: R,
+    ox: i32,
+    oy: i32,
+    state: &State,
+    label: &str,
+    note: &str,
+    value: bool,
+    hit: fn(bool) -> Hit,
+) {
     let t = tokens();
     let top = control_part(rect);
     let (off, on) = toggle_geometry(top);
     text(
-        "Power saving mode",
+        label,
         R { x: rect.x + 8, y: top.y, w: off.x - rect.x - 16, h: top.h },
         ox,
         oy,
@@ -2044,7 +2085,7 @@ fn paint_power_saving(rect: R, ox: i32, oy: i32, state: &State) {
         Align::Left | Align::Inside,
     );
     text(
-        "Lowers the redraw rate under heavy output to use less CPU, for example on a Raspberry Pi",
+        note,
         R { x: rect.x + 8, y: top.y + top.h - 8, w: rect.w - 16, h: POWER_NOTE_H },
         ox,
         oy,
@@ -2055,7 +2096,7 @@ fn paint_power_saving(rect: R, ox: i32, oy: i32, state: &State) {
     );
     let whole = R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h };
     fill_round(whole, ox, oy, 5, t.input, Some(t.border));
-    let chosen = if state.values.power_saving { on } else { off };
+    let chosen = if value { on } else { off };
     fill_round(
         R { x: chosen.x + 3, y: chosen.y + 3, w: chosen.w - 6, h: chosen.h - 6 },
         ox,
@@ -2066,16 +2107,15 @@ fn paint_power_saving(rect: R, ox: i32, oy: i32, state: &State) {
     );
     draw::set_draw_color(colour(t.border));
     draw::draw_line(ox + on.x, oy + whole.y + 6, ox + on.x, oy + whole.y + whole.h - 6);
-    for (segment, label, value) in [(off, "Off", false), (on, "On", true)] {
+    for (segment, label, segment_value) in [(off, "Off", false), (on, "On", true)] {
         paint_segment(
             segment,
             ox,
             oy,
             label,
-            state.values.power_saving == value,
-            state.hover == Some(Hit::PowerSaving(value)),
-            state.pressed == Some(Hit::PowerSaving(value))
-                && state.hover == Some(Hit::PowerSaving(value)),
+            value == segment_value,
+            state.hover == Some(hit(segment_value)),
+            state.pressed == Some(hit(segment_value)) && state.hover == Some(hit(segment_value)),
             true,
         );
     }
@@ -2315,6 +2355,11 @@ impl Shared {
                 }
             }
             Hit::PowerSaving(value) => self.choose_power_saving(value),
+            Hit::PasteWarning(value) => {
+                if self.state.borrow().values.paste_warning != value {
+                    self.emit(Event::PasteWarning(value));
+                }
+            }
             Hit::Page(page) => self.show_page(canvas, page),
             Hit::ShortcutRow(index) => self.start_recording(index),
             Hit::ShortcutReset(index) => {
@@ -2448,6 +2493,10 @@ impl Shared {
                 let now = self.state.borrow().values.power_saving;
                 Hit::PowerSaving(!now)
             }
+            Stop::PasteWarning => {
+                let now = self.state.borrow().values.paste_warning;
+                Hit::PasteWarning(!now)
+            }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
             other => match shortcuts_page::stop_hit(other).or_else(|| about_page::stop_hit(other)) {
@@ -2497,6 +2546,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
             c"Whether Start console on a restored pane takes up the Claude Code, OpenCode, Codex or Prime Agent session that ran in it",
         ),
         Hit::PowerSaving(_) => Some(c"Lower the redraw rate under heavy output to use less CPU"),
+        Hit::PasteWarning(_) => Some(c"Whether a paste whose line breaks would act as Enter waits for Paste anyway"),
         _ => shortcuts_page::tooltip(hit).or_else(|| about_page::tooltip(hit)),
     }
 }

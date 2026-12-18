@@ -317,8 +317,8 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     pub(in crate::dynamic_panes) power_saving: Option<bool>,
     /// The multiline-paste warning (Settings › Behaviour), saved as
     /// `appearance.confirm_multiline_paste` (SPEC-0002
-    /// PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART). RED stub: never read or
-    /// written until increment 51.
+    /// PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART). Off is the default:
+    /// only JSON `true` reads as on, and the key is written only while on.
     pub(in crate::dynamic_panes) confirm_multiline_paste: bool,
     /// The top bar at half height (Settings › Interface), saved as
     /// `appearance.top_bar_height` (SPEC-0002
@@ -525,7 +525,7 @@ impl Preferences {
             terminal: decode_terminal(&value["appearance"]["terminal"]),
             resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
             power_saving: value["appearance"]["power_saving"].as_bool(),
-            confirm_multiline_paste: false,
+            confirm_multiline_paste: value["appearance"]["confirm_multiline_paste"].as_bool() == Some(true),
             top_bar_half: false,
         };
         Ok(SavedWorkspace {
@@ -633,8 +633,9 @@ impl Preferences {
                 saved.appearance.resume_sessions = (!enabled).then_some(false);
             }
             AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
-            // RED stubs (SPEC-0002 §6.10): the GREENs of increments 51 and 74.
-            AppearanceEdit::ConfirmMultilinePaste(_) | AppearanceEdit::TopBarHalf(_) => {}
+            AppearanceEdit::ConfirmMultilinePaste(on) => saved.appearance.confirm_multiline_paste = on,
+            // RED stub (SPEC-0002 §6.10): the GREEN of increment 74.
+            AppearanceEdit::TopBarHalf(_) => {}
         }
         self.write(&saved)
     }
@@ -827,6 +828,9 @@ impl Preferences {
         // Omitted, not null, when empty: an untouched file is what it was.
         if saved.appearance.resume_sessions == Some(false) {
             document["appearance"]["resume_sessions"] = json!(false);
+        }
+        if saved.appearance.confirm_multiline_paste {
+            document["appearance"]["confirm_multiline_paste"] = json!(true);
         }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);

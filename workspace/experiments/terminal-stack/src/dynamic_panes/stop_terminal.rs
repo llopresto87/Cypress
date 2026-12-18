@@ -452,6 +452,32 @@ impl Confirmation {
         }
     }
 
+    /// A key that reached one of the strip's two buttons: the move keys of
+    /// `navigate`; Escape answers the safe way through `cancel`; Enter or
+    /// keypad Enter with no Ctrl, Alt or Meta acts on the focused button as
+    /// Space and a click do (FLTK's stock button takes Space only). Returns
+    /// whether the key was consumed; chords stay chords. One rule for the
+    /// Stop and Clear strip and the paste question.
+    pub(super) fn answer_key(&self, button: &mut Button, cancel: impl FnOnce()) -> bool {
+        if self.navigate(button) {
+            return true;
+        }
+        match app::event_key() {
+            Key::Escape => {
+                cancel();
+                true
+            }
+            Key::Enter | Key::KPEnter
+                if !app::event_state()
+                    .intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) =>
+            {
+                button.do_callback();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn with_labels(question_text: &str, cancel: &str, confirm: &str) -> Self {
         let mut panel = Flex::default().row();
         panel.set_frame(fltk::enums::FrameType::NoBox);

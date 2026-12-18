@@ -264,7 +264,9 @@ their processes and update their PTY geometry.
   default; see [Registered workspace](#registered-workspace)). **Power saving mode** (off by default) lowers the redraw rate
   under heavy output to use less CPU, for example on a Raspberry Pi. It takes
   effect at once and is remembered. A pane that has been quiet for a moment
-  still shows typing and prompts immediately.
+  still shows typing and prompts immediately. **Ask before pasting text with
+  line breaks** (off by default) holds a paste whose line breaks would act as
+  Enter until you choose **Paste anyway**; see [Terminal behaviour](#terminal-behaviour).
 
 Colour choices are not limited: a typed value is `#rrggbb` or `#rgb` (the `#` is
 optional) and is applied whatever its contrast. Contrast is advisory only, shown
@@ -330,12 +332,20 @@ Paste, Delete and Select All menu. Disabled actions respect field restrictions.
 Click a terminal pane and paste clipboard UTF-8 text into that shell (the
 shortcut per system is given below). In bracketed-paste mode, original line endings
 are preserved. In ordinary mode, pasted line breaks act like Enter and can
-submit input. The registered workspace asks before sending any paste with
-line breaks because a PTY application can change paste modes at any time.
-The prompt shows the number of breaks and keeps the clipboard text private.
-A change to the terminal or its focus cancels the request.
-Canceling discards later queued keystrokes for that pane. Retry the paste
-or press Ctrl+C before submitting the existing command line.
+submit input, as in xterm and GNOME Terminal. A paste is sent at once, whole,
+in the paste mode the program has when it is sent. With **Ask before pasting
+text with line breaks** switched on (Settings › Behaviour), the registered
+workspace asks before sending a paste with line breaks into a program that has
+bracketed paste off; a program with bracketed paste on, such as a coding agent,
+still gets the paste at once. The question shows the number of breaks and
+keeps the clipboard text private, with the keyboard on **Cancel**; Tab,
+Shift+Tab, Left and Right move between its two buttons and Enter or Space runs
+the focused one. Program output, mode changes, focus reports and resizes leave
+it in place; selecting another pane or the program ending withdraws it, and
+nothing is sent. **Paste anyway** sends the captured text in the paste mode in
+effect at that moment. After Cancel, Escape or a withdrawal, typing and Enter
+work as usual. Switching the setting off while a question shows leaves that
+question until it is answered.
 Each paste is limited to 64 KiB including bracket markers. The
 pane reports oversized input, invalid UTF-8, unsupported control characters,
 or insufficient queue space without inserting a partial paste. Paste is
@@ -353,10 +363,10 @@ control character in a path, is refused whole with a note in the pane. Dropped
 text without file links pastes as text. Stopped panes, the sidebar, the top bar
 and any open panel refuse the drop. The dropped files are never opened or read.
 
-On Linux and Windows, paste with Shift+Insert; copy with Ctrl+Shift+C; macOS keeps
-Command+V and Command+C. Ctrl+Shift+V is Split vertical, and plain Ctrl+V and
-Ctrl+C reach the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL),
-and a paste with line breaks asks for confirmation first. On Wayland and X11 the
+On Linux and Windows, paste with Ctrl+Shift+V or Shift+Insert; copy with
+Ctrl+Shift+C; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
+the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL) whether or
+not the paste question is switched on. On Wayland and X11 the
 clipboard read waits up to 0.75 s for the selection owner; if none answers
 nothing is pasted.
 
@@ -588,7 +598,10 @@ sidebar's collapsed state and width, the document inspector's collapsed state an
 width, **Hide the document inspector when a terminal is clicked** and **Resume
 coding sessions when starting a restored pane** (stored only when off), and
 **Power saving mode** (`appearance.power_saving`, an optional true or false; any
-other value is ignored). It holds
+other value is ignored), and **Ask before pasting text with line breaks**
+(`appearance.confirm_multiline_paste`, stored as `true` only while on; any other
+value reads as off; an older build that saves the file drops it, so the setting
+reads as off again). It holds
 no executables, arguments, environment, transcripts or documents. A file written
 by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while
