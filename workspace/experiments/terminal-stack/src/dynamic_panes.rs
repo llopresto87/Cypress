@@ -909,11 +909,13 @@ impl Focus {
     /// runs as a modal dialog: the card taking the system's keyboard focus is
     /// not the window going inactive, and no turn inside it judges a keyboard
     /// claim (SPEC-0002 §6.1 `judged`), so the surface that asked keeps the
-    /// keyboard once it is answered.
+    /// keyboard once it is answered. A card asked while another question
+    /// holds the flag (the paste question) leaves the flag as it found it, so
+    /// answering the card does not lift the outer question's hold.
     fn confirm(&self, question: &str, keep: &str, act: &str) -> bool {
-        self.confirming_dialog.set(true);
+        let was = self.confirming_dialog.replace(true);
         let confirmed = self.with_modal_dialog(|| confirm::ask(question, keep, act), || {});
-        self.confirming_dialog.set(false);
+        self.confirming_dialog.set(was);
         confirmed
     }
 
@@ -11199,10 +11201,14 @@ pub(crate) fn run(
                 }
             }
         }
+        // Not while a question holds the keyboard: the asking pane's own
+        // header stays pressable, and the menu's commands are refused then
+        // (the `PaneCommand` gate) or would nest a confirmation inside it.
         if let Some(request) = pending_pane_menu.take() {
             if focus.selected.get() == Some(request.console)
                 && focus.observe_window()
                 && focus.launch.get().is_none()
+                && !focus.confirming_dialog.get()
             {
                 let snapshot = pane_menu::Snapshot {
                     console: request.console,

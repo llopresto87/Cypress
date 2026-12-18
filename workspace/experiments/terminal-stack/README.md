@@ -348,7 +348,8 @@ work as usual. Switching the setting off while a question shows leaves that
 question until it is answered.
 Each paste is limited to 64 KiB including bracket markers. The
 pane reports oversized input, invalid UTF-8, unsupported control characters,
-or insufficient queue space without inserting a partial paste. Paste is
+insufficient queue space, or a clipboard that did not answer in time,
+without inserting a partial paste. Paste is
 available in both macOS trials.
 
 Dropping files works like pasting. Drag one or more files from a file manager
@@ -368,8 +369,9 @@ Shift+Insert (Ctrl+Shift+V there is Split right); copy with Ctrl+Shift+C on
 both; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
 the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL) whether or
 not the paste question is switched on. On Wayland and X11 the
-clipboard read waits up to 0.75 s for the selection owner; if none answers
-nothing is pasted.
+clipboard read waits up to 0.75 s for the selection owner; if none answers,
+nothing is pasted and the pane shows "The clipboard did not answer in time.
+Try the paste again."
 
 Terminal color queries report the effective palette. OSC 4 reports indexed
 colors, and OSC 10, 11 and 12 report foreground, background and cursor colors.
