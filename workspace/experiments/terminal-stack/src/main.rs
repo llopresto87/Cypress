@@ -672,17 +672,29 @@ fn clipboard_paste_shortcut(key: Key, state: Shortcut) -> bool {
     paste_shortcut_for(cfg!(target_os = "macos"), key, state)
 }
 
-/// Command+V on macOS; Shift+Insert elsewhere. Ctrl+Shift+V is not available
-/// off macOS: the workspace's pane chords already use it for Split vertical.
-/// Plain Ctrl+V still reaches the terminal program as a control character.
+/// Command+V on macOS; Shift+Insert elsewhere, and on Linux Ctrl+Shift+V as
+/// well, as in most Linux terminals (SPEC-0002 CTRL_SHIFT_V_PASTES_ON_LINUX).
+/// Windows keeps Ctrl+Shift+V for Split vertical. Plain Ctrl+V still reaches
+/// the terminal program as a control character.
 fn paste_shortcut_for(macos: bool, key: Key, state: Shortcut) -> bool {
     let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
     let held = state & modifiers;
     if macos {
         (key == Key::from_char('v') || key == Key::from_char('V')) && held == Shortcut::Meta
     } else {
-        key == Key::Insert && held == Shortcut::Shift
+        (key == Key::Insert && held == Shortcut::Shift)
+            || (cfg!(target_os = "linux") && linux_paste_chord(key, held))
     }
+}
+
+/// Ctrl+Shift+V, the paste chord Linux shares with the shortcut table: a
+/// shortcut the user binds to it takes it, because the pane routes a registered
+/// chord before it checks for paste (§7.3 SAVED_OVERRIDE_HOLDS_CTRL_SHIFT_V), so
+/// the shortcut rules do not refuse it as a clipboard chord.
+fn linux_paste_chord(key: Key, state: Shortcut) -> bool {
+    let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
+    (key == Key::from_char('v') || key == Key::from_char('V'))
+        && state & modifiers == Shortcut::Ctrl | Shortcut::Shift
 }
 
 fn clipboard_copy_shortcut(key: Key, state: Shortcut) -> bool {

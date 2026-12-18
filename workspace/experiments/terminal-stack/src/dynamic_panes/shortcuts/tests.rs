@@ -15,16 +15,20 @@ fn ids_are_unique_and_every_default_is_distinct_and_canonical() {
     for (index, spec) in SPECS.iter().enumerate() {
         assert!(SPECS[index + 1..].iter().all(|other| other.id != spec.id), "{}", spec.id);
         assert!(
-            SPECS[index + 1..].iter().all(|other| other.default != spec.default),
+            spec.default.is_none() || SPECS[index + 1..].iter().all(|other| other.default != spec.default),
             "{} shares its default",
             spec.id
         );
-        assert_eq!(Binding::parse(&spec.default.text()), Some(spec.default), "{}", spec.id);
+        if let Some(default) = spec.default {
+            assert_eq!(Binding::parse(&default.text()), Some(default), "{}", spec.id);
+        }
     }
     // Every customizable default passes the rules it will be held to.
     let table = Table::default();
     for spec in SPECS.iter().filter(|spec| customizable(spec)) {
-        assert_eq!(validate(spec.default, spec.id, &table), Ok(()), "{}", spec.id);
+        if let Some(default) = spec.default {
+            assert_eq!(validate(default, spec.id, &table), Ok(()), "{}", spec.id);
+        }
     }
 }
 
@@ -36,7 +40,7 @@ fn every_group_has_rows_and_every_command_row_resolves_to_its_command() {
     let table = Table::default();
     for spec in SPECS {
         if let Target::Command(command, _) = spec.target {
-            let b = spec.default;
+            let Some(b) = spec.default else { continue };
             assert_eq!(table.resolve(b.key(), b.mods.to_state(), ANY), Some(command), "{}", spec.id);
         }
     }
@@ -107,7 +111,7 @@ mod validation {
         assert_eq!(check(paste, mac), Err(Reason::Clipboard));
         // The registry lists the same chords main.rs acts on.
         for (id, b) in [("clipboard.copy", copy), ("clipboard.paste", paste)] {
-            assert_eq!(spec(id).unwrap().default, b);
+            assert_eq!(spec(id).unwrap().default, Some(b));
             assert!(
                 crate::clipboard_copy_shortcut(b.key(), b.mods.to_state())
                     || crate::clipboard_paste_shortcut(b.key(), b.mods.to_state()),

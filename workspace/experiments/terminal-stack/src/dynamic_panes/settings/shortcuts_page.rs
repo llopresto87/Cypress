@@ -316,7 +316,7 @@ fn paint_shortcut(index: usize, rect: R, ox: i32, oy: i32, state: &State) {
     } else {
         match (spec.target, table.binding(spec)) {
             (Target::Digits, _) => {
-                let mut caps = spec.default.caps(MAC);
+                let mut caps = spec.default.map_or_else(Vec::new, |binding| binding.caps(MAC));
                 if let Some(last) = caps.last_mut() {
                     *last = "1\u{2013}9".to_owned();
                 }

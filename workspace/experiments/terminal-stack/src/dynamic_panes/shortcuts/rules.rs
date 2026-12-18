@@ -25,7 +25,9 @@
 //! * Escape, Enter, Tab, Backspace and Space, with any modifier: they stay with
 //!   the terminal and with keyboard focus ([`Reason::EditingKey`]).
 //! * The clipboard chords (`main.rs`: `clipboard_copy_shortcut`,
-//!   `clipboard_paste_shortcut`) ([`Reason::Clipboard`]), and any chord another
+//!   `clipboard_paste_shortcut`) ([`Reason::Clipboard`]), except Linux's
+//!   Ctrl+Shift+V, which a shortcut may take from paste
+//!   (`main.rs`: `linux_paste_chord`), and any chord another
 //!   command or a built-in key already holds ([`Reason::Taken`]).
 use super::binding::{Binding, Mods};
 use super::{Spec, Table, Target};
@@ -158,7 +160,8 @@ fn safe_chord(binding: Binding, mac: bool) -> Result<(), Reason> {
 fn clipboard(binding: Binding, mac: bool, table: &Table) -> bool {
     let host = mac == cfg!(target_os = "macos");
     let (key, state) = (binding.key(), binding.mods.to_state());
-    (host && (crate::clipboard_copy_shortcut(key, state) || crate::clipboard_paste_shortcut(key, state)))
+    let paste = crate::clipboard_paste_shortcut(key, state) && !crate::linux_paste_chord(key, state);
+    (host && (crate::clipboard_copy_shortcut(key, state) || paste))
         || table.owner(binding, "").is_some_and(|spec| spec.id.starts_with("clipboard."))
 }
 

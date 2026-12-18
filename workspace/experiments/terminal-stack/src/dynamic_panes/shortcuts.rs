@@ -90,22 +90,29 @@ pub(super) struct Spec {
     pub(super) id: &'static str,
     pub(super) label: &'static str,
     pub(super) group: Group,
-    pub(super) default: Binding,
+    /// The chord the row answers to until the user changes it, if any.
+    pub(super) default: Option<Binding>,
     pub(super) target: Target,
 }
 
 const MAC: bool = cfg!(target_os = "macos");
+const LINUX: bool = cfg!(target_os = "linux");
 
 const fn cs(c: char) -> Binding {
     Binding::ctrl_shift(Key::from_char(c))
 }
 
 const fn command(id: &'static str, label: &'static str, group: Group, default: Binding, command: Command) -> Spec {
+    unbound(id, label, group, Some(default), command)
+}
+
+/// A command row whose default chord can be none.
+const fn unbound(id: &'static str, label: &'static str, group: Group, default: Option<Binding>, command: Command) -> Spec {
     Spec { id, label, group, default, target: Target::Command(command, When::Always) }
 }
 
 const fn builtin(id: &'static str, label: &'static str, group: Group, default: Binding) -> Spec {
-    Spec { id, label, group, default, target: Target::Builtin }
+    Spec { id, label, group, default: Some(default), target: Target::Builtin }
 }
 
 /// The registry. Ids are stable: they are what the preferences file stores.
@@ -115,7 +122,9 @@ pub(super) const SPECS: &[Spec] = &[
     command("console.rename", "Rename console", Group::Consoles, cs('r'), Command::Rename),
     command("console.menu", "Console menu", Group::Consoles, cs('m'), Command::PaneMenu),
     command("console.split-horizontal", "Split horizontally", Group::Consoles, cs('h'), Command::Split(Axis::Horizontal)),
-    command("console.split-vertical", "Split vertically", Group::Consoles, cs('v'), Command::Split(Axis::Vertical)),
+    // On Linux Ctrl+Shift+V pastes (`main.rs`: `linux_paste_chord`); Split right
+    // stays in the Split and move menu there.
+    unbound("console.split-vertical", "Split vertically", Group::Consoles, if LINUX { None } else { Some(cs('v')) }, Command::Split(Axis::Vertical)),
     command("console.zoom", "Zoom console", Group::Consoles, cs('z'), Command::Zoom),
     command("console.minimize", "Minimize console", Group::Consoles, cs('d'), Command::Minimize),
     command("console.close", "Close console", Group::Consoles, cs('w'), Command::Close),
@@ -126,13 +135,13 @@ pub(super) const SPECS: &[Spec] = &[
     command("navigate.previous", "Previous console", Group::Navigation, Binding::ctrl_shift(Key::PageUp), Command::SelectOrder(Order::Earlier)),
     command("navigate.next", "Next console", Group::Navigation, Binding::ctrl_shift(Key::PageDown), Command::SelectOrder(Order::Later)),
     command("navigate.attention", "Next console needing attention", Group::Navigation, Binding::ctrl_shift(Key::F5), Command::SelectAttention),
-    Spec { id: "arrange.toggle", label: "Arrange panes", group: Group::Arranging, default: Binding::ctrl_shift(Key::F6), target: Target::Command(Command::ToggleArrange, When::Arrangement) },
-    Spec { id: "arrange.move-earlier", label: "Move console earlier (while arranging)", group: Group::Arranging, default: cs('['), target: Target::Command(Command::Move(Order::Earlier), When::Arranging) },
-    Spec { id: "arrange.move-later", label: "Move console later (while arranging)", group: Group::Arranging, default: cs(']'), target: Target::Command(Command::Move(Order::Later), When::Arranging) },
+    Spec { id: "arrange.toggle", label: "Arrange panes", group: Group::Arranging, default: Some(Binding::ctrl_shift(Key::F6)), target: Target::Command(Command::ToggleArrange, When::Arrangement) },
+    Spec { id: "arrange.move-earlier", label: "Move console earlier (while arranging)", group: Group::Arranging, default: Some(cs('[')), target: Target::Command(Command::Move(Order::Earlier), When::Arranging) },
+    Spec { id: "arrange.move-later", label: "Move console later (while arranging)", group: Group::Arranging, default: Some(cs(']')), target: Target::Command(Command::Move(Order::Later), When::Arranging) },
     command("workspace.next", "Next workspace", Group::Workspaces, cs('.'), Command::Workspace(WorkspaceCommand::Next)),
     command("workspace.previous", "Previous workspace", Group::Workspaces, cs(','), Command::Workspace(WorkspaceCommand::Previous)),
     command("workspace.close", "Close the shown workspace", Group::Workspaces, cs('q'), Command::Workspace(WorkspaceCommand::Close)),
-    Spec { id: "workspace.show", label: "Show workspace 1 to 9", group: Group::Workspaces, default: cs('1'), target: Target::Digits },
+    Spec { id: "workspace.show", label: "Show workspace 1 to 9", group: Group::Workspaces, default: Some(cs('1')), target: Target::Digits },
     command("panel.projects", "Projects", Group::Panels, cs('p'), Command::Projects),
     command("panel.bookmarks", "Bookmarks", Group::Panels, cs('b'), Command::Bookmarks),
     command("panel.settings", "Settings", Group::Panels, cs('s'), Command::Settings),
@@ -196,7 +205,7 @@ impl Table {
     pub(super) fn binding(&self, spec: &Spec) -> Option<Binding> {
         match self.overrides.iter().find(|(id, _)| *id == spec.id) {
             Some((_, binding)) => *binding,
-            None => Some(spec.default),
+            None => spec.default,
         }
     }
 
@@ -258,7 +267,7 @@ impl Table {
 
     fn set(&mut self, id: &'static str, value: Option<Binding>) {
         self.overrides.retain(|(edited, _)| *edited != id);
-        let default = spec(id).map(|spec| spec.default);
+        let default = spec(id).and_then(|spec| spec.default);
         if value != default {
             self.overrides.push((id, value));
             // Registry order, so two tables with the same overrides are equal.
@@ -280,7 +289,7 @@ impl Table {
             return Err(Refusal { reason: Reason::Fixed, binding: cs('?') });
         };
         if !customizable(row) {
-            return Err(Refusal { reason: Reason::Fixed, binding: row.default });
+            return Err(Refusal { reason: Reason::Fixed, binding: row.default.unwrap_or(cs('?')) });
         }
         match edit {
             Edit::Set(_, binding) => {
@@ -289,9 +298,10 @@ impl Table {
             }
             Edit::Reset(_) => {
                 // A default can be taken by another command's override meanwhile.
-                validate(row.default, id, self)
-                    .map_err(|reason| Refusal { reason, binding: row.default })?;
-                self.set(row.id, Some(row.default));
+                if let Some(default) = row.default {
+                    validate(default, id, self).map_err(|reason| Refusal { reason, binding: default })?;
+                }
+                self.set(row.id, row.default);
             }
             Edit::Clear(_) => self.set(row.id, None),
             Edit::ResetAll => {}
@@ -326,7 +336,7 @@ impl Table {
             };
             // Release every replaced default before checking conflicts. A saved
             // map can contain swaps or refer to a key cleared later in the file.
-            if binding != row.default {
+            if Some(binding) != row.default {
                 table.set(row.id, None);
                 candidates.push((row, binding));
             }
@@ -339,7 +349,7 @@ impl Table {
             candidates.retain(|&(row, binding)| {
                 if let Err(reason) = validate(binding, row.id, &table) {
                     ignored.push(format!("\"{}\": {}", row.id, reason.message(binding, MAC)));
-                    table.set(row.id, Some(row.default));
+                    table.set(row.id, row.default);
                     return false;
                 }
                 if table.binding(row) != Some(binding) {
