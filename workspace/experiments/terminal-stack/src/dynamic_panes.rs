@@ -704,6 +704,10 @@ struct Focus {
     launch: Cell<Option<LaunchTarget>>,
     paste: ClipboardPaste<ConsoleId>,
     selection_epoch: Cell<u64>,
+    /// The console a paste question is asking about (`multiline_paste::Pending`):
+    /// a press in it leaves the keyboard on the question (`focus_pane`), and its
+    /// ring is drawn in `warning` while the question shows.
+    paste_asking: Cell<Option<ConsoleId>>,
     /// The ownership epoch the current selection began at (`select`,
     /// `clear_selection`): a later move is window activity alone.
     selected_at: Cell<u64>,
@@ -2289,6 +2293,7 @@ fn new_pane(
                 && session.exit_status.is_none(),
             placeholder: false,
             input,
+            asking: draw_focus.paste_asking.get() == Some(id),
             buttons: true,
             hover: draw_header_hover.get(),
             pressed: draw_header_pressed.get(),
@@ -2309,6 +2314,7 @@ fn new_pane(
                 header.selected,
                 header.running,
                 header.input,
+                header.asking,
                 // The find outline is drawn over the grid: when it comes or
                 // goes, a row repaint would not reach all of it.
                 draw_focus.find_hit.get().is_some_and(|(console, revision, _)| {
@@ -3031,6 +3037,7 @@ fn stopped_pane(
                 running: false,
                 placeholder: true,
                 input: false,
+                asking: false,
                 buttons: true,
                 hover: draw_header_hover.get(),
                 pressed: draw_header_pressed.get(),
@@ -3357,6 +3364,12 @@ fn claim_focused_overlay(focus: &Focus, window: &Window, main: &Flex) {
 fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bool {
     if focus.launch.get().is_some() || !frame.visible_r() || !frame.active_r() {
         return false;
+    }
+    // A press in the pane a paste question asks about is no pane change: the
+    // pane stays selected and the keyboard stays on the question's focused
+    // button (SPEC-0002 PASTE_QUESTION_IS_WITHDRAWN_ONLY_BY_A_PANE_CHANGE_OR_END).
+    if focus.paste_asking.get() == Some(id) && focus.selected.get() == Some(id) {
+        return true;
     }
     if focus.input.get().is_some_and(|active| active != id) {
         let _ = focus.clear_input();
@@ -6838,23 +6851,38 @@ pub(crate) fn run(
                         if let Some(session) = pending.session(&panes) {
                             let mut session = session.borrow_mut();
                             // P3: the captured text is encoded for the mode in
-                            // effect after the program's pending output. Cancel
-                            // sends nothing and leaves Enter free (SPEC-0002
-                            // CANCEL_OR_WITHDRAWAL_NEVER_BLOCKS_ENTER); a refused
-                            // send says why through `paste_clipboard`'s notice.
+                            // effect after up to `OUTPUT_CHUNKS_PER_RECEIVE`
+                            // pending output chunks. Cancel sends nothing and
+                            // leaves Enter free (SPEC-0002
+                            // CANCEL_OR_WITHDRAWAL_NEVER_BLOCKS_ENTER); a Paste
+                            // anyway that sends nothing says why
+                            // (`paste_anyway_notice`).
                             session.receive();
-                            if confirm
-                                && paste_confirmation.panel.visible_r()
-                                && pending.is_current(&focus, &session)
-                                && !session.keyboard_input_paused(session.keyboard_rejection_epoch)
-                            {
-                                session.paste_clipboard(Ok(Some(pending.text)), pending.rejection_epoch);
+                            let current = paste_confirmation.panel.visible_r()
+                                && pending.is_current(&focus, &session);
+                            if confirm {
+                                let input_held =
+                                    session.keyboard_input_paused(session.keyboard_rejection_epoch);
+                                let running =
+                                    session.exit_status.is_none() && !session.connection_closed;
+                                if current && !input_held {
+                                    session.paste_clipboard(Ok(Some(pending.text)), pending.rejection_epoch);
+                                } else if let Some(notice) =
+                                    multiline_paste::paste_anyway_notice(current, input_held, running)
+                                {
+                                    session.input_notice = Some(notice.into());
+                                }
                             }
-                            if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                            if let Some(pane) = panes.get_mut(&pending.console) {
                                 pane.frame.redraw();
                             }
-                            if focus.owns(pending.stamp) {
-                                restore_console_focus = Some(pending.stamp);
+                            // The console takes the keyboard back by the rule
+                            // that kept the question up, not by ownership.
+                            if current {
+                                restore_console_focus = Some(FocusStamp {
+                                    console: pending.console,
+                                    ownership_epoch: focus.ownership.epoch(),
+                                });
                             }
                         }
                     }
@@ -9509,7 +9537,7 @@ pub(crate) fn run(
                         session.input_notice = Some(multiline_paste::WITHDRAWN_NOTICE.into());
                     }
                     drop(session);
-                    if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                    if let Some(pane) = panes.get_mut(&pending.console) {
                         pane.frame.redraw();
                     }
                 }
@@ -9518,6 +9546,15 @@ pub(crate) fn run(
             focus.confirming_dialog.set(false);
         }
         let confirming_paste = pending_multiline.is_some();
+        let asking = pending_multiline.as_ref().map(|pending| pending.console);
+        let was_asking = focus.paste_asking.replace(asking);
+        if was_asking != asking {
+            for id in [was_asking, asking].into_iter().flatten() {
+                if let Some(pane) = panes.get_mut(&id) {
+                    pane.frame.redraw();
+                }
+            }
+        }
         let mut focus_paste_confirmation = false;
         if paste_confirmation.panel.visible() != confirming_paste {
             if let Some(pending) = &pending_multiline {
@@ -10675,7 +10712,8 @@ pub(crate) fn run(
                         }) {
                             let mut terminal = session.borrow_mut();
                             // The mode a paste is sent in is the one in effect
-                            // after the program's pending output (SPEC-0002 §6.5).
+                            // after up to `OUTPUT_CHUNKS_PER_RECEIVE` pending
+                            // output chunks (SPEC-0002 §6.5).
                             terminal.receive();
                             let send = multiline_paste::SendContext {
                                 bracketed: terminal.bracketed_paste(),
@@ -10693,10 +10731,8 @@ pub(crate) fn run(
                                     let serial = paste_confirmation_serial;
                                     pending_multiline = Some(multiline_paste::Pending {
                                         serial,
-                                        stamp: FocusStamp {
-                                            console: id,
-                                            ownership_epoch: focus.ownership.epoch(),
-                                        },
+                                        console: id,
+                                        selection: focus.selection_epoch.get(),
                                         session: Rc::downgrade(&session),
                                         rejection_epoch,
                                         breaks,

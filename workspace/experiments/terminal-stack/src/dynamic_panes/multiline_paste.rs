@@ -1,4 +1,4 @@
-use super::{stop_terminal::Confirmation, Focus, FocusStamp, Pane};
+use super::{stop_terminal::Confirmation, Focus, Pane};
 use crate::{pane_layout::ConsoleId, Session};
 use std::{
     cell::RefCell,
@@ -10,7 +10,13 @@ use std::{
 /// waits here until the user answers or the pane changes or ends.
 pub(super) struct Pending {
     pub(super) serial: u64,
-    pub(super) stamp: FocusStamp,
+    /// The pane asked about.
+    pub(super) console: ConsoleId,
+    /// `Focus.selection_epoch` when the paste was captured: it moves only when
+    /// the selected console's id changes, so a press in the pane itself, a
+    /// window deactivation or a launch refused while the question shows leave
+    /// it as it was (R73.1).
+    pub(super) selection: u64,
     pub(super) session: Weak<RefCell<Session>>,
     pub(super) rejection_epoch: u64,
     pub(super) breaks: usize,
@@ -19,20 +25,24 @@ pub(super) struct Pending {
 
 impl Pending {
     pub(super) fn session(&self, panes: &HashMap<ConsoleId, Pane>) -> Option<Rc<RefCell<Session>>> {
-        let session = panes.get(&self.stamp.console)?.session.as_ref()?;
+        let session = panes.get(&self.console)?.session.as_ref()?;
         self.session
             .ptr_eq(&Rc::downgrade(session))
             .then(|| session.clone())
     }
 
-    /// Whether the question still belongs on screen: its pane keeps the
-    /// keyboard and its program runs. Program output, redraws, mode changes,
-    /// focus reports and resizes never withdraw it; the mode is read again
+    /// Whether the question still belongs on screen (SPEC-0002 §6.5
+    /// `held_question`): its pane is still the selected console, the selection
+    /// has not moved away and back since the capture, and its program runs.
+    /// Only a change of the selected console's id or the session's end
+    /// withdraws it; a press in its own pane, a window deactivation, program
+    /// output, redraws, mode changes, focus reports and resizes never do. A
+    /// launch, the reader gate and the review are refused while it shows
+    /// (`confirming_dialog`), so they need no test here. The mode is read again
     /// when Paste anyway sends (P3).
     pub(super) fn is_current(&self, focus: &Focus, session: &Session) -> bool {
-        focus.owns(self.stamp)
-            && !focus.review_blocks_input.get()
-            && !focus.reader_blocks_input.get()
+        focus.selected.get() == Some(self.console)
+            && focus.selection_epoch.get() == self.selection
             && session.exit_status.is_none()
             && !session.connection_closed
     }
@@ -76,18 +86,24 @@ pub(super) const WITHDRAWN_NOTICE: &str = "Paste not sent: you left this pane be
 /// `paste_anyway_not_sent`), first match wins: an ended session says nothing;
 /// a question no longer current says it was withdrawn; paused or
 /// backpressured input asks for a retry; otherwise the paste is sent.
-#[allow(dead_code)]
 pub(super) fn paste_anyway_notice(
     current: bool,
     input_held: bool,
     session_running: bool,
 ) -> Option<&'static str> {
-    let _ = (current, input_held, session_running);
-    None
+    if !session_running {
+        None
+    } else if !current {
+        Some(WITHDRAWN_NOTICE)
+    } else if input_held {
+        Some(crate::PASTE_RETRY_NOTICE)
+    } else {
+        None
+    }
 }
 
 pub(super) fn confirmation() -> Confirmation {
-    Confirmation::with_labels(
+    Confirmation::caution(
         "Pasted line breaks may submit terminal input.",
         "Cancel",
         "Paste anyway",

@@ -126,7 +126,27 @@ pub(crate) fn style_on(button: &mut Button, face: Face, backdrop: Backdrop) {
     button.set_label_size(12);
     // The stock drawing (box, label, focus box) is replaced, not added to.
     button.super_draw(false);
-    button.draw(move |button| paint(button, face, backdrop));
+    button.draw(move |button| paint(button, face, backdrop, Ring::AfterKeyboard));
+}
+
+/// `style_on` for a button of a question strip that moves the keyboard onto
+/// its safe button by itself (design leaf workspace-paste-and-empty-states,
+/// Part 2): the label is 13 px, the face is the widget inset 3 px, and the
+/// focused button always draws its ring outside the face, whatever the pointer
+/// did last, so a danger outline never hides it.
+pub(crate) fn style_strip(button: &mut Button, face: Face, backdrop: Backdrop) {
+    style_on(button, face, backdrop);
+    button.set_label_size(13);
+    button.draw(move |button| paint(button, face, backdrop, Ring::Outside));
+}
+
+/// Where and when a focused button draws its ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ring {
+    /// Over the outline, only while `focus_ring_visible`.
+    AfterKeyboard,
+    /// Outside a face inset 3 px, always while focused.
+    Outside,
 }
 
 /// Repaints a button when the pointer enters or leaves it.
@@ -192,9 +212,11 @@ pub(crate) fn style_choice_on(choice: &mut fltk::menu::Choice, backdrop: Backdro
     });
 }
 
-fn paint(button: &Button, face: Face, backdrop: Backdrop) {
+fn paint(button: &Button, face: Face, backdrop: Backdrop, ring: Ring) {
     let t = tokens();
-    let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());
+    let (bx, by, bw, bh) = (button.x(), button.y(), button.w(), button.h());
+    let inset = if ring == Ring::Outside { 3 } else { 0 };
+    let (x, y, w, h) = (bx + inset, by + inset, bw - 2 * inset, bh - 2 * inset);
     let hovered = app::belowmouse::<fltk::widget::Widget>()
         .is_some_and(|below| below.as_widget_ptr() == button.as_widget_ptr());
     let look = if !button.active_r() {
@@ -214,17 +236,21 @@ fn paint(button: &Button, face: Face, backdrop: Backdrop) {
     if face == Face::Primary && look != Look::Disabled {
         paint = primary_colours(&t, look);
     }
-    draw::push_clip(x, y, w, h);
+    draw::push_clip(bx, by, bw, bh);
     draw::set_draw_color(color(backdrop.rgb(&t)));
-    draw::draw_rectf(x, y, w, h);
+    draw::draw_rectf(bx, by, bw, bh);
     draw::set_draw_color(color(paint.fill));
     draw::draw_rounded_rectf(x, y, w, h, RADIUS);
     draw::set_draw_color(color(paint.line));
     draw::draw_rounded_rect(x, y, w, h, RADIUS);
-    if look != Look::Disabled && button.has_focus() && super::focus_ring_visible() {
+    let ringed = look != Look::Disabled
+        && button.has_focus()
+        && (ring == Ring::Outside || super::focus_ring_visible());
+    if ringed {
+        let radius = RADIUS + inset.min(2);
         draw::set_draw_color(color(t.accent_bright));
-        draw::draw_rounded_rect(x, y, w, h, RADIUS);
-        draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, RADIUS - 1);
+        draw::draw_rounded_rect(bx, by, bw, bh, radius);
+        draw::draw_rounded_rect(bx + 1, by + 1, bw - 2, bh - 2, radius - 1);
     }
     match face {
         Face::Icon(icon) => icons::draw_in(icon, x, y, w, h, ICON_SIZE, paint.ink),
