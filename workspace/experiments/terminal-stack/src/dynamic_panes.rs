@@ -314,12 +314,14 @@ fn frame_context(
 }
 
 /// Where a pane's built-in chords send their requests: the reader, the
-/// inspector (each absent when the window has none) and the window.
+/// inspector (each absent when the window has none) and the window; `review`
+/// says whether the window has the terminal review (accessibility on).
 #[derive(Clone, Copy)]
 struct ChordRoutes {
     reader: Option<app::Sender<Action>>,
     inspector: Option<app::Sender<Action>>,
     workspace: app::Sender<Action>,
+    review: bool,
 }
 
 /// The built-in chords that need no running program, answered alike by a
@@ -2222,6 +2224,7 @@ fn new_pane(
         reader: reader_actions,
         inspector: inspector_actions,
         workspace: workspace_actions,
+        review: review_enabled,
     };
     let mut frame = Frame::default();
     let draw_session = Rc::downgrade(&session);
@@ -2766,7 +2769,7 @@ fn new_pane(
                         return true;
                     }
                 }
-                if review_enabled && review_shortcut(key, state) {
+                if routes.review && review_shortcut(key, state) {
                     focus.request_review(id);
                     return true;
                 }
@@ -3139,7 +3142,10 @@ fn stopped_pane(
         Event::KeyDown if focus.selected.get() == Some(id) && !shortcuts::recording() => {
             // The same table as a running pane (SPEC-0002 §6.4
             // `stopped_pane_rule`): a command, a built-in that needs no
-            // program, or for one that does a notice saying why it did nothing.
+            // program, or for one that needs one a notice saying why it did
+            // nothing. A built-in this window lacks for another reason (no
+            // review, no reader, no inspector) is swallowed silently, as on a
+            // running pane: the notice would state a false why.
             let key = app::event_key();
             let state = app::event_state();
             if let Some(command) = PaneCommand::from_shortcut(
@@ -3157,10 +3163,19 @@ fn stopped_pane(
                 return true;
             }
             if let Some(builtin) = shortcuts::builtin_row(key, state) {
-                routes.workspace.send(Action::ConsoleNotice(format!(
-                    "{} needs a running console: start this one first",
-                    builtin.label
-                )));
+                let needs_session = match builtin.id {
+                    "terminal.find" | "clipboard.copy" | "clipboard.paste"
+                    | "terminal.history-up" | "terminal.history-down" => true,
+                    "terminal.review" => routes.review,
+                    "panel.references" => routes.reader.is_some(),
+                    _ => false,
+                };
+                if needs_session {
+                    routes.workspace.send(Action::ConsoleNotice(format!(
+                        "{} needs a running console: start this one first",
+                        builtin.label
+                    )));
+                }
                 return true;
             }
             false
@@ -5026,6 +5041,7 @@ pub(crate) fn run(
         reader: reader_enabled.then_some(send),
         inspector: inspector_enabled.then_some(send),
         workspace: send,
+        review: review_enabled,
     };
     let mut number = 0u64;
     if stopped_fixture || retry_fixture || arrange_fixture {
@@ -7200,7 +7216,12 @@ pub(crate) fn run(
                             }
                         } else if request.target.0 >= inspector::NODE_BASE {
                             if let Some(inspector) = &mut inspector {
-                                inspector.set_context(focus.reader_context(&panes));
+                                inspector.set_context(frame_context(
+                                    &focus,
+                                    &panes,
+                                    &mut sticky_context,
+                                    layout.visible().root().is_some(),
+                                ));
                                 inspector
                                     .sync_presentation(window.w(), inspector_resize_epoch.get());
                                 if let Some((context, revision, event)) =
@@ -8908,6 +8929,12 @@ pub(crate) fn run(
                     }
                 }
                 Action::Workspace(WorkspaceAction::Show(index, select)) => {
+                    // A chord for a workspace that does not exist does nothing:
+                    // an edit in progress keeps going (SPEC-0002 §6.4, an
+                    // unavailable chord has no side effect).
+                    if index >= workspaces.len() {
+                        continue;
+                    }
                     if renamer.is_active() || workspace_editor.is_active() {
                         // An edit in progress keeps its text first, then the
                         // switch runs.
@@ -11682,7 +11709,7 @@ mod tests {
 
     fn stopped(id: ConsoleId, project: Option<ProjectId>, kind: PaneKind) -> Pane {
         let (send, _receive) = app::channel::<Action>();
-        let routes = ChordRoutes { reader: None, inspector: None, workspace: send };
+        let routes = ChordRoutes { reader: None, inspector: None, workspace: send, review: false };
         let mut pane =
             stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send, routes);
         pane.kind = kind;
