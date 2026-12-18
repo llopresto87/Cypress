@@ -123,6 +123,15 @@ pub fn begin_word<T>(term: &mut Term<T>, position: CellPosition) {
     ));
 }
 
+/// The whole line under the cell, its wrapped continuation included.
+pub fn begin_line<T>(term: &mut Term<T>, position: CellPosition) {
+    term.selection = Some(Selection::new(
+        SelectionType::Lines,
+        position.point,
+        position.side,
+    ));
+}
+
 pub fn update<T>(term: &mut Term<T>, position: CellPosition) {
     if let Some(selection) = &mut term.selection {
         selection.update(position.point, position.side);

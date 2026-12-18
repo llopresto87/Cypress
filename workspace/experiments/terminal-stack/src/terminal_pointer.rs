@@ -102,6 +102,9 @@ pub(crate) struct Input {
     pub(crate) button: Option<Button>,
     modifiers: Modifiers,
     single_click: bool,
+    /// FLTK's count of the clicks that followed the first in quick
+    /// succession: 1 on a double-click, 2 on a triple-click.
+    repeat: i32,
     local_only: bool,
     display_offset: Option<usize>,
     wheel_x: i32,
@@ -232,6 +235,7 @@ impl Input {
             local_only: false,
             display_offset: Some(display_offset),
             single_click: !app::event_clicks() && (event == Event::Push || app::event_is_click()),
+            repeat: app::event_clicks_num(),
             wheel_x: app::event_dx_value(),
             wheel_y: app::event_dy_value(),
         }
@@ -407,6 +411,8 @@ impl Pointer {
                     terminal_selection::update(term, position);
                 } else if input.single_click {
                     terminal_selection::begin(term, position);
+                } else if input.repeat >= 2 {
+                    terminal_selection::begin_line(term, position);
                 } else {
                     terminal_selection::begin_word(term, position);
                 }
@@ -700,6 +706,7 @@ pub(crate) fn offscreen_viewport_fixture() {
         button: Some(Button::Left),
         modifiers: Modifiers::default(),
         single_click: true,
+        repeat: 0,
         local_only: false,
         display_offset: Some(display_offset),
         wheel_x: 0,
@@ -834,6 +841,7 @@ mod tests {
             button: Some(Button::Left),
             modifiers: Modifiers::default(),
             single_click: true,
+            repeat: 0,
             local_only: false,
             display_offset: None,
             wheel_x: 0,
