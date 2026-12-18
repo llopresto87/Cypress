@@ -69,6 +69,10 @@ pub enum Action {
     /// release report goes to the program and the reference opens as well.
     ReleaseOpen(Vec<u8>, String),
     Open(String),
+    /// A middle press with no mouse tracking: paste the primary selection
+    /// (SPEC-0002 MIDDLE_CLICK_PASTES_PRIMARY). Under tracking the middle
+    /// button stays the program's.
+    PastePrimary,
 }
 
 impl Action {
@@ -349,6 +353,9 @@ impl Pointer {
                         self.hover = Some(position.point);
                     }
                     return action;
+                }
+                if button == Button::Middle && !reporting {
+                    return Action::PastePrimary;
                 }
                 if button != Button::Left {
                     return Action::None;

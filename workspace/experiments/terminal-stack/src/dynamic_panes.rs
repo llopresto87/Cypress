@@ -2507,6 +2507,14 @@ fn new_pane(
                 // A selection or a scroll: the rows that changed.
                 request_grid_repaint(frame, &mut session, pointer_attention.get());
             }
+            PointerAction::PastePrimary => {
+                // The same queue, read and rules as Shift+Insert, of PRIMARY.
+                if terminal_menu::can_paste(&session)
+                    && !focus.paste.request_primary_paste(id, &mut session)
+                {
+                    frame.redraw();
+                }
+            }
             PointerAction::Open(_) if focus.is_plain_terminal(id) => {
                 // No plant to resolve against: say so, and search nothing.
                 workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
@@ -10657,20 +10665,26 @@ pub(crate) fn run(
             }
         }
         let mut dropped_text: Option<String> = None;
+        let mut primary = false;
         let output_ready = focus
             .paste
             .drain_stamped(|input, keyboard_epoch| match match input {
-                // A drop is a paste whose text is already in hand.
+                // A drop is a paste whose text is already in hand; a middle
+                // click is a paste of PRIMARY.
                 ClipboardInput::Dropped(id, epoch, text) => {
-                    dropped_text = Some(text);
+                    (dropped_text, primary) = (Some(text), false);
+                    ClipboardInput::Paste(id, epoch)
+                }
+                ClipboardInput::PastePrimary(id, epoch) => {
+                    (dropped_text, primary) = (None, true);
                     ClipboardInput::Paste(id, epoch)
                 }
                 other => {
-                    dropped_text = None;
+                    (dropped_text, primary) = (None, false);
                     other
                 }
             } {
-                ClipboardInput::Dropped(..) => {}
+                ClipboardInput::Dropped(..) | ClipboardInput::PastePrimary(..) => {}
                 ClipboardInput::Paste(id, rejection_epoch) => {
                     let mut accepted = false;
                     if let Some((pane, session)) = panes
@@ -10709,6 +10723,7 @@ pub(crate) fn run(
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
                             match dropped {
                                 Some(text) => Ok(Some(text)),
+                                None if primary => crate::terminal_paste::primary_text(),
                                 None => crate::terminal_paste::clipboard_text(),
                             }
                         }) {

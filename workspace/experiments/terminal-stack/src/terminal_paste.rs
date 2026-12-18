@@ -168,23 +168,47 @@ const READ_DEADLINE: std::time::Duration = std::time::Duration::from_millis(750)
 /// its own (`x11`), except while the Workspace itself owns CLIPBOARD; then,
 /// and on the other backends, FLTK's paste delivers to a stable widget of its
 /// own, separate from file drops (for its own copy, synchronously from its
-/// buffer). The caller checks the
-/// initiating pane's focus before and after the read.
+/// buffer). The caller checks the initiating pane's focus before and after
+/// the read.
 #[cfg(not(target_os = "macos"))]
 pub fn clipboard_text() -> Result<Option<String>, PasteError> {
     #[cfg(target_os = "linux")]
-    if let Some(result) = x11::clipboard_text(READ_DEADLINE) {
+    if let Some(result) = x11::selection_text(x11::Selection::Clipboard, READ_DEADLINE) {
         return result;
     }
-    toolkit_clipboard_text()
+    toolkit_selection_text(1)
 }
 
+/// Read PRIMARY for one middle-click paste (SPEC-0002 §6.5 `source: primary`),
+/// by the same reader, deadline and outcomes as `clipboard_text`. Where FLTK
+/// is not on X11 (Wayland) its paste is asked for the primary selection,
+/// never CLIPBOARD. macOS and Windows have no PRIMARY: nothing is read.
+#[cfg(target_os = "linux")]
+pub fn primary_text() -> Result<Option<String>, PasteError> {
+    if let Some(result) = x11::selection_text(x11::Selection::Primary, READ_DEADLINE) {
+        return result;
+    }
+    toolkit_selection_text(0)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn primary_text() -> Result<Option<String>, PasteError> {
+    Ok(None)
+}
+
+/// FLTK's paste of `source` (0 the primary selection, 1 the clipboard).
 #[cfg(not(target_os = "macos"))]
-fn toolkit_clipboard_text() -> Result<Option<String>, PasteError> {
+fn toolkit_selection_text(source: i32) -> Result<Option<String>, PasteError> {
     use std::time::Instant;
 
     toolkit::DELIVERED.with(|slot| slot.borrow_mut().take());
-    toolkit::RECEIVER.with(fltk::app::paste_text);
+    toolkit::RECEIVER.with(|receiver| {
+        if source == 0 {
+            fltk::app::paste_text2(receiver)
+        } else {
+            fltk::app::paste_text(receiver)
+        }
+    });
     let deadline = Instant::now() + READ_DEADLINE;
     loop {
         if let Some(result) = toolkit::DELIVERED.with(|slot| slot.borrow_mut().take()) {
@@ -201,7 +225,8 @@ fn toolkit_clipboard_text() -> Result<Option<String>, PasteError> {
     }
 }
 
-/// The X11 CLIPBOARD read (SPEC-0002 §6.5 `read_rule`).
+/// The X11 read of CLIPBOARD or PRIMARY (SPEC-0002 §6.5 `reader`,
+/// `read_rule`): one reader, the selection its one parameter.
 ///
 /// FLTK's own X11 paste (fltk-sys 1.5.23, `Fl_x.cxx`) cannot be trusted with
 /// large text: its INCR loop (`getIncrData`) takes any PropertyNotify, of any
@@ -217,15 +242,18 @@ fn toolkit_clipboard_text() -> Result<Option<String>, PasteError> {
 /// the window, reading properties) are not bounded by it, and a failed wait
 /// on the connection is reported as `TimedOut` too.
 ///
-/// While the Workspace itself owns CLIPBOARD this read is not made: the FLTK
-/// thread is the owner and cannot answer while blocked here, so FLTK's own
-/// buffer is served instead. Ownership is the server's answer, not FLTK's
+/// While the Workspace itself owns the selection this read is not made: the
+/// FLTK thread is the owner and cannot answer while blocked here, so FLTK's
+/// own buffer is served instead. Ownership is the server's answer, not FLTK's
 /// flag alone, so a copy another program made after the app's, whose
-/// SelectionClear FLTK has not handled yet, is read from that program.
+/// SelectionClear FLTK has not handled yet, is read from that program. The
+/// server is asked on FLTK's own connection: FLTK's copy buffers its
+/// XSetSelectionOwner unflushed, and one connection's requests are handled
+/// in order, so the answer already reflects a copy made just before.
 ///
-/// A legacy owner that refuses UTF8_STRING is asked for STRING. Its bytes
-/// pass the same exact UTF-8 check: ASCII is read as itself and Latin-1 is
-/// refused as invalid text, never converted.
+/// A legacy owner that refuses UTF8_STRING is asked for STRING. Only ASCII
+/// STRING is read, as itself; any other byte (Latin-1) is refused as invalid
+/// text, never converted.
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{clipboard_utf8, PasteError, MAX_PASTE_BYTES};
@@ -288,11 +316,13 @@ mod x11 {
     }
 
     extern "C" {
-        static fl_display: *mut Display;
-        static fl_message_window: Window;
+        // FLTK writes these at run time (`Fl_x.cxx`), so they are mutable
+        // here and read by value, never through a reference.
+        static mut fl_display: *mut Display;
+        static mut fl_message_window: Window;
         /// FLTK's flags for owning PRIMARY and CLIPBOARD (`Fl_x.cxx`), set by
         /// its copy and cleared on SelectionClear.
-        static fl_i_own_selection: [c_char; 2];
+        static mut fl_i_own_selection: [c_char; 2];
         fn XGetSelectionOwner(display: *mut Display, selection: Atom) -> Window;
         fn Fl_using_wayland() -> c_int;
         fn XDisplayString(display: *mut Display) -> *mut c_char;
@@ -358,7 +388,7 @@ mod x11 {
 
     impl Drop for Connection {
         fn drop(&mut self) {
-            // SAFETY: opened by `clipboard_text`, used by this read only.
+            // SAFETY: opened by `selection_text`, used by this read only.
             unsafe { XCloseDisplay(self.0) };
         }
     }
@@ -371,35 +401,62 @@ mod x11 {
         more: bool,
     }
 
+    /// The selection a paste reads: FLTK's index for it (its `fl_i_own_selection`
+    /// slot and paste source) and its atom.
+    #[derive(Clone, Copy)]
+    pub(super) enum Selection {
+        Primary,
+        Clipboard,
+    }
+
+    impl Selection {
+        fn index(self) -> usize {
+            match self {
+                Self::Primary => 0,
+                Self::Clipboard => 1,
+            }
+        }
+
+        fn name(self) -> &'static CStr {
+            match self {
+                Self::Primary => c"PRIMARY",
+                Self::Clipboard => c"CLIPBOARD",
+            }
+        }
+    }
+
     /// The read on FLTK's X11 display, or `None` when FLTK is not on X11, the
     /// display does not take another connection, or FLTK itself owns
-    /// CLIPBOARD (FLTK's paste then reads).
-    pub(super) fn clipboard_text(deadline: Duration) -> Option<Result<Option<String>, PasteError>> {
+    /// `selection` (FLTK's paste then reads).
+    pub(super) fn selection_text(
+        selection: Selection,
+        deadline: Duration,
+    ) -> Option<Result<Option<String>, PasteError>> {
         let deadline = Instant::now() + deadline;
         // SAFETY: on the FLTK thread, after FLTK opened its display; FLTK's
-        // connection is only read for its name.
-        let display = unsafe {
-            if Fl_using_wayland() != 0 || fl_display.is_null() {
+        // globals are read by value on its own thread, and its connection is
+        // used for the owner query only, a round trip that also sends any
+        // XSetSelectionOwner its copy left buffered.
+        let connection = unsafe {
+            let fltk = (&raw const fl_display).read();
+            if Fl_using_wayland() != 0 || fltk.is_null() {
                 return None;
             }
-            XOpenDisplay(XDisplayString(fl_display))
+            let window = (&raw const fl_message_window).read();
+            if (&raw const fl_i_own_selection).read()[selection.index()] != 0
+                && window != 0
+                && XGetSelectionOwner(fltk, XInternAtom(fltk, selection.name().as_ptr(), 0))
+                    == window
+            {
+                return None;
+            }
+            let display = XOpenDisplay(XDisplayString(fltk));
+            if display.is_null() {
+                return None;
+            }
+            Connection(display)
         };
-        if display.is_null() {
-            return None;
-        }
-        let connection = Connection(display);
-        // SAFETY: both connections are open; FLTK's globals are read on its
-        // own thread.
-        let own = unsafe {
-            fl_i_own_selection[1] != 0
-                && fl_message_window != 0
-                && XGetSelectionOwner(display, XInternAtom(display, c"CLIPBOARD".as_ptr(), 0))
-                    == fl_message_window
-        };
-        if own {
-            return None;
-        }
-        Some(read(&connection, deadline).and_then(|bytes| match bytes {
+        Some(read(&connection, selection, deadline).and_then(|bytes| match bytes {
             None => Ok(None),
             Some(bytes) => text(bytes),
         }))
@@ -420,13 +477,17 @@ mod x11 {
         Ok((!text.is_empty()).then(|| text.to_owned()))
     }
 
-    fn read(connection: &Connection, deadline: Instant) -> Result<Option<Vec<u8>>, PasteError> {
+    fn read(
+        connection: &Connection,
+        selection: Selection,
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>, PasteError> {
         let display = connection.0;
         // SAFETY: `display` is this read's open connection; every call below
         // names only the window and atoms created on it.
         unsafe {
             let atom = |name: &CStr| XInternAtom(display, name.as_ptr(), 0);
-            let clipboard = atom(c"CLIPBOARD");
+            let selection = atom(selection.name());
             let utf8 = atom(c"UTF8_STRING");
             let string = atom(c"STRING");
             let incr = atom(c"INCR");
@@ -456,30 +517,40 @@ mod x11 {
             // An owner that answers on another property then finds nothing
             // here, which reads as invalid text rather than an empty paste.
             XDeleteProperty(display, window, property);
-            let mut answered = false;
+            let mut answered = None;
             for target in [utf8, string] {
-                XConvertSelection(display, clipboard, target, property, window, time);
+                XConvertSelection(display, selection, target, property, window, time);
+                // The answer to this request: a late refusal of the previous
+                // target is not it.
                 let reply = next_event(display, deadline, |event| {
                     event.kind == SELECTION_NOTIFY
                         && event.selection.requestor == window
-                        && event.selection.selection == clipboard
+                        && event.selection.selection == selection
+                        && event.selection.target == target
                 })?;
                 if reply.selection.property != NONE {
-                    answered = true;
+                    answered = Some(target);
                     break;
                 }
             }
-            if !answered {
+            let Some(target) = answered else {
                 // No owner, or one with no text in either form: nothing to paste.
                 return Ok(None);
-            }
+            };
+            let ascii = |bytes: Vec<u8>| {
+                if target == string && !bytes.is_ascii() {
+                    Err(PasteError::InvalidText)
+                } else {
+                    Ok(Some(bytes))
+                }
+            };
             let value = take(display, window, property);
             if value.kind != incr {
                 return match value {
                     Value { more: true, .. } => Err(PasteError::TooLarge),
                     Value {
                         format: 8, bytes, ..
-                    } => Ok(Some(bytes)),
+                    } => ascii(bytes),
                     _ => Err(PasteError::InvalidText),
                 };
             }
@@ -496,7 +567,7 @@ mod x11 {
                     continue;
                 }
                 if chunk.bytes.is_empty() {
-                    return Ok(Some(bytes));
+                    return ascii(bytes);
                 }
                 if chunk.format != 8 {
                     return Err(PasteError::InvalidText);

@@ -254,6 +254,8 @@ impl PointerQueue {
 
 enum ClipboardInput<T> {
     Paste(T, u64),
+    /// A middle-click paste: the same read and rules as `Paste`, of PRIMARY.
+    PastePrimary(T, u64),
     /// Text delivered by a file drop: a paste whose text is already in hand.
     Dropped(T, u64, String),
     Copy(T, Result<Option<String>, terminal_selection::CopyError>),
@@ -287,10 +289,18 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
     }
 
     fn request_paste(&self, target: T, session: &mut Session) -> bool {
-        if self.push_stamped(
-            ClipboardInput::Paste(target, session.paste_rejection_epoch),
-            session.keyboard_rejection_epoch,
-        ) {
+        self.request_read(ClipboardInput::Paste(target, session.paste_rejection_epoch), session)
+    }
+
+    fn request_primary_paste(&self, target: T, session: &mut Session) -> bool {
+        self.request_read(
+            ClipboardInput::PastePrimary(target, session.paste_rejection_epoch),
+            session,
+        )
+    }
+
+    fn request_read(&self, input: ClipboardInput<T>, session: &mut Session) -> bool {
+        if self.push_stamped(input, session.keyboard_rejection_epoch) {
             return true;
         }
         session.block_paste_submission();
@@ -339,7 +349,9 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         // Keep preceding and independent keys. A submit key after a canceled
         // paste would act on the old command line instead of the pasted text.
         self.pending.borrow_mut().retain(|(input, _)| match input {
-            ClipboardInput::Paste(id, _) if matches(*id) => {
+            ClipboardInput::Paste(id, _) | ClipboardInput::PastePrimary(id, _)
+                if matches(*id) =>
+            {
                 if !canceled.contains(id) {
                     canceled.push(*id);
                 }
@@ -369,7 +381,9 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
     fn discard_paste_submissions(&self, target: T) {
         let mut dependent = true;
         self.pending.borrow_mut().retain(|(input, _)| match input {
-            ClipboardInput::Paste(id, _) | ClipboardInput::PasteRecovery(id, _)
+            ClipboardInput::Paste(id, _)
+            | ClipboardInput::PastePrimary(id, _)
+            | ClipboardInput::PasteRecovery(id, _)
                 if *id == target =>
             {
                 dependent = false;
@@ -396,6 +410,7 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         self.pending.borrow_mut().retain(|(input, _)| {
             let session = match input {
                 ClipboardInput::Paste(id, _)
+                | ClipboardInput::PastePrimary(id, _)
                 | ClipboardInput::Dropped(id, _, _)
                 | ClipboardInput::Copy(id, _)
                 | ClipboardInput::CopySelection(id)
@@ -5542,7 +5557,8 @@ fn fixed_terminal_fixture(
                             f.redraw();
                         }
                     }
-                    terminal_pointer::Action::None => {}
+                    // The legacy fixture keeps the middle button out of paste.
+                    terminal_pointer::Action::None | terminal_pointer::Action::PastePrimary => {}
                     terminal_pointer::Action::ReleaseOpen(bytes, _) => {
                         // The legacy fixture does not open a reference under
                         // mouse tracking: only the program's release.
@@ -5873,7 +5889,8 @@ fn fixed_terminal_fixture(
             }
         }
         let output_ready = clipboard_paste.drain_stamped(|input, keyboard_epoch| match input {
-            ClipboardInput::Dropped(..) => {}
+            // The legacy fixture has neither file drops nor middle-click paste.
+            ClipboardInput::Dropped(..) | ClipboardInput::PastePrimary(..) => {}
             ClipboardInput::Paste(index, rejection_epoch) => {
                 let owns_paste = || {
                     native_window_is_key(&window)
