@@ -165,8 +165,10 @@ const READ_DEADLINE: std::time::Duration = std::time::Duration::from_millis(750)
 /// Read the clipboard for one explicitly requested paste.
 ///
 /// macOS reads the pasteboard directly. On X11 the read has a connection of
-/// its own (`x11`); on the other backends FLTK's paste delivers to a stable
-/// widget of its own, separate from file drops. The caller checks the
+/// its own (`x11`), except while the Workspace itself owns CLIPBOARD; then,
+/// and on the other backends, FLTK's paste delivers to a stable widget of its
+/// own, separate from file drops (for its own copy, synchronously from its
+/// buffer). The caller checks the
 /// initiating pane's focus before and after the read.
 #[cfg(not(target_os = "macos"))]
 pub fn clipboard_text() -> Result<Option<String>, PasteError> {
@@ -210,7 +212,20 @@ fn toolkit_clipboard_text() -> Result<Option<String>, PasteError> {
 /// opens its own connection with a fresh window, stamps the request with a
 /// server time, follows INCR on that window and property only, and closes
 /// the connection on return, so a reply to an earlier read can never reach a
-/// later one. The FLTK thread blocks at most `deadline`.
+/// later one. The FLTK thread waits for the owner at most `deadline` in all;
+/// the server round-trips (opening the display, interning atoms, creating
+/// the window, reading properties) are not bounded by it, and a failed wait
+/// on the connection is reported as `TimedOut` too.
+///
+/// While the Workspace itself owns CLIPBOARD this read is not made: the FLTK
+/// thread is the owner and cannot answer while blocked here, so FLTK's own
+/// buffer is served instead. Ownership is the server's answer, not FLTK's
+/// flag alone, so a copy another program made after the app's, whose
+/// SelectionClear FLTK has not handled yet, is read from that program.
+///
+/// A legacy owner that refuses UTF8_STRING is asked for STRING. Its bytes
+/// pass the same exact UTF-8 check: ASCII is read as itself and Latin-1 is
+/// refused as invalid text, never converted.
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{clipboard_utf8, PasteError, MAX_PASTE_BYTES};
@@ -274,6 +289,11 @@ mod x11 {
 
     extern "C" {
         static fl_display: *mut Display;
+        static fl_message_window: Window;
+        /// FLTK's flags for owning PRIMARY and CLIPBOARD (`Fl_x.cxx`), set by
+        /// its copy and cleared on SelectionClear.
+        static fl_i_own_selection: [c_char; 2];
+        fn XGetSelectionOwner(display: *mut Display, selection: Atom) -> Window;
         fn Fl_using_wayland() -> c_int;
         fn XDisplayString(display: *mut Display) -> *mut c_char;
         fn XOpenDisplay(name: *const c_char) -> *mut Display;
@@ -351,8 +371,9 @@ mod x11 {
         more: bool,
     }
 
-    /// The read on FLTK's X11 display, or `None` when FLTK is not on X11 or
-    /// the display does not take another connection (FLTK's paste then reads).
+    /// The read on FLTK's X11 display, or `None` when FLTK is not on X11, the
+    /// display does not take another connection, or FLTK itself owns
+    /// CLIPBOARD (FLTK's paste then reads).
     pub(super) fn clipboard_text(deadline: Duration) -> Option<Result<Option<String>, PasteError>> {
         let deadline = Instant::now() + deadline;
         // SAFETY: on the FLTK thread, after FLTK opened its display; FLTK's
@@ -367,6 +388,17 @@ mod x11 {
             return None;
         }
         let connection = Connection(display);
+        // SAFETY: both connections are open; FLTK's globals are read on its
+        // own thread.
+        let own = unsafe {
+            fl_i_own_selection[1] != 0
+                && fl_message_window != 0
+                && XGetSelectionOwner(display, XInternAtom(display, c"CLIPBOARD".as_ptr(), 0))
+                    == fl_message_window
+        };
+        if own {
+            return None;
+        }
         Some(read(&connection, deadline).and_then(|bytes| match bytes {
             None => Ok(None),
             Some(bytes) => text(bytes),
@@ -396,6 +428,7 @@ mod x11 {
             let atom = |name: &CStr| XInternAtom(display, name.as_ptr(), 0);
             let clipboard = atom(c"CLIPBOARD");
             let utf8 = atom(c"UTF8_STRING");
+            let string = atom(c"STRING");
             let incr = atom(c"INCR");
             let property = atom(c"CYPRESS_PASTE");
             let window =
@@ -420,14 +453,24 @@ mod x11 {
                 0,
             );
             let time = next_event(display, deadline, new_value)?.property.time;
-            XConvertSelection(display, clipboard, utf8, property, window, time);
-            let reply = next_event(display, deadline, |event| {
-                event.kind == SELECTION_NOTIFY
-                    && event.selection.requestor == window
-                    && event.selection.selection == clipboard
-            })?;
-            if reply.selection.property == NONE {
-                // No owner, or one with no text: nothing to paste.
+            // An owner that answers on another property then finds nothing
+            // here, which reads as invalid text rather than an empty paste.
+            XDeleteProperty(display, window, property);
+            let mut answered = false;
+            for target in [utf8, string] {
+                XConvertSelection(display, clipboard, target, property, window, time);
+                let reply = next_event(display, deadline, |event| {
+                    event.kind == SELECTION_NOTIFY
+                        && event.selection.requestor == window
+                        && event.selection.selection == clipboard
+                })?;
+                if reply.selection.property != NONE {
+                    answered = true;
+                    break;
+                }
+            }
+            if !answered {
+                // No owner, or one with no text in either form: nothing to paste.
                 return Ok(None);
             }
             let value = take(display, window, property);
@@ -441,11 +484,17 @@ mod x11 {
                 };
             }
             // INCR: the owner writes each chunk after the previous one was
-            // deleted; an empty chunk ends the text.
+            // deleted; a zero-length chunk ends the text (ICCCM 2.7.2). A
+            // property already gone is no chunk: an owner that appended
+            // twice before the delete left one notification with nothing
+            // behind it, which must not end the text early.
             let mut bytes = Vec::new();
             loop {
                 next_event(display, deadline, new_value)?;
                 let chunk = take(display, window, property);
+                if chunk.kind == NONE {
+                    continue;
+                }
                 if chunk.bytes.is_empty() {
                     return Ok(Some(bytes));
                 }
@@ -460,7 +509,9 @@ mod x11 {
         }
     }
 
-    /// Read and delete `property`, at most `RAW_BYTES` of it.
+    /// Read and delete `property`, at most `RAW_BYTES + 4` bytes of it: the
+    /// request counts 32-bit units, and one past the limit shows a longer
+    /// value as `more`.
     ///
     /// SAFETY: `display` is open and `window` was created on it.
     unsafe fn take(display: *mut Display, window: Window, property: Atom) -> Value {
