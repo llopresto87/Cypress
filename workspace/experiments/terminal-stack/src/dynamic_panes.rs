@@ -284,6 +284,113 @@ fn search_shortcut(key: Key, state: Shortcut) -> bool {
         && !state.intersects(Shortcut::Alt | other)
 }
 
+/// The project the frame shows (SPEC-0002 §6.9 `frame_context`): the selected
+/// console's own; with a plain terminal or nothing selected, the project last
+/// carried (`carried`, kept here). A workspace with no console shown (new,
+/// emptied, or every console minimized) gives the sidebar, the reader and the
+/// status bar no project: the carried context is kept, unused, for the return.
+fn frame_context(
+    focus: &Focus,
+    panes: &HashMap<ConsoleId, Pane>,
+    carried: &mut Option<reader::Context>,
+    workspace_shows_console: bool,
+) -> Option<reader::Context> {
+    let own = focus.reader_context(panes);
+    let selected_without_project = focus
+        .selected
+        .get()
+        .map_or(true, |id| panes.get(&id).map_or(true, |pane| pane.kind == PaneKind::Terminal));
+    if own.is_some() {
+        *carried = own;
+    } else if !selected_without_project {
+        // A project console whose project is not known yet: show nothing
+        // rather than a stale project.
+        *carried = None;
+    }
+    own.or_else(|| {
+        carried.filter(|carried| selected_without_project && panes.contains_key(&carried.console))
+    })
+    .filter(|_| workspace_shows_console)
+}
+
+/// Where a pane's built-in chords send their requests: the reader, the
+/// inspector (each absent when the window has none) and the window.
+#[derive(Clone, Copy)]
+struct ChordRoutes {
+    reader: Option<app::Sender<Action>>,
+    inspector: Option<app::Sender<Action>>,
+    workspace: app::Sender<Action>,
+}
+
+/// The built-in chords that need no running program, answered alike by a
+/// running pane and a stopped one (SPEC-0002 §6.4 `stopped_pane_rule`): the
+/// appearance settings, the terminal references, the plant navigation and the
+/// search. Returns whether the key was one of them and was answered.
+fn panel_chord(
+    key: Key,
+    state: Shortcut,
+    id: ConsoleId,
+    project: Option<ProjectId>,
+    focus: &Focus,
+    routes: ChordRoutes,
+) -> bool {
+    // The appearance chord belongs to every registered-mode console: a
+    // project's, and a plain terminal (which has no project).
+    if matches!(project, None | Some(ProjectId::Registered(_)))
+        && key == Key::F10
+        && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+    {
+        if focus.observe_window() && focus.launch.get().is_none() {
+            routes.workspace.send(Action::Appearance(
+                AppearanceAction::Focus,
+                focus.ownership.begin_navigation_action(),
+            ));
+        }
+        return true;
+    }
+    if references_shortcut(key, state) && focus.is_plain_terminal(id) {
+        routes.workspace.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
+        return true;
+    }
+    if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
+        if let Some(send) = routes.reader {
+            if let Some(stamp) = focus.gate_reader(id) {
+                send.send(Action::Reader(Some(stamp), None, None, reader::Event::FindReferences));
+            }
+            return true;
+        }
+    }
+    if inspector_shortcut(key, state) {
+        if let Some(send) = routes.inspector {
+            if let Some(stamp) = focus.gate_reader(id) {
+                send.send(Action::Inspector(Some(stamp), None, inspector::Event::Toggle));
+            }
+            return true;
+        }
+    }
+    if search_shortcut(key, state) {
+        if let Some(send) = routes.inspector {
+            // The chord is the top bar's search field (SPEC-0002
+            // SEARCH_CHORD_EQUALS_THE_SEARCH_FIELD): Search project for the
+            // project the sidebar shows, the console's own or the one a plain
+            // terminal carries. With none shown there is nothing to search:
+            // nothing opens and the keyboard stays here (§7.8 Q7).
+            if focus.shows_project.get() {
+                if let Some(stamp) = focus.gate_reader(id) {
+                    send.send(Action::Inspector(
+                        Some(stamp),
+                        None,
+                        inspector::Event::Open(inspector::Section::Search),
+                    ));
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Clone)]
 enum Action {
     PaneCommand(PaneCommand, u64, bool),
@@ -621,6 +728,9 @@ struct Focus {
     modal_dialog: Cell<bool>,
     pending_startup: RefCell<Option<std::sync::Weak<registration::Cancellation>>>,
     reference_console: Cell<Option<ConsoleId>>,
+    /// The frame shows a project: the selected console's own, or the one a
+    /// plain terminal carries (SPEC-0002 §6.9 `frame_context`).
+    shows_project: Cell<bool>,
     #[cfg(target_os = "macos")]
     native_window: RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>>,
     /// Elsewhere the toolkit reports window activity: set once the window is shown.
@@ -2108,6 +2218,11 @@ fn new_pane(
 ) -> Pane {
     let session = Rc::new(RefCell::new(session));
     focus.register_focus_target(id, &session);
+    let routes = ChordRoutes {
+        reader: reader_actions,
+        inspector: inspector_actions,
+        workspace: workspace_actions,
+    };
     let mut frame = Frame::default();
     let draw_session = Rc::downgrade(&session);
     let draw_focus = focus.clone();
@@ -2628,21 +2743,6 @@ fn new_pane(
                     focus.request_terminal_find(id);
                     return true;
                 }
-                // The appearance chord belongs to every registered-mode console:
-                // a project's, and a plain terminal (which has no project).
-                if matches!(project, None | Some(ProjectId::Registered(_)))
-                    && key == Key::F10
-                    && state.contains(Shortcut::Ctrl | Shortcut::Shift)
-                    && !state.intersects(Shortcut::Alt | Shortcut::Meta)
-                {
-                    if focus.observe_window() && focus.launch.get().is_none() {
-                        workspace_actions.send(Action::Appearance(
-                            AppearanceAction::Focus,
-                            focus.ownership.begin_navigation_action(),
-                        ));
-                    }
-                    return true;
-                }
                 if let Some(command) = PaneCommand::from_shortcut(
                     key,
                     state,
@@ -2652,6 +2752,9 @@ fn new_pane(
                 .filter(|command| command.available(&focus))
                 {
                     command.queue(&focus, pane_actions, true);
+                    return true;
+                }
+                if panel_chord(key, state, id, project, &focus, routes) {
                     return true;
                 }
                 if !read_only_reader
@@ -2666,54 +2769,6 @@ fn new_pane(
                 if review_enabled && review_shortcut(key, state) {
                     focus.request_review(id);
                     return true;
-                }
-                if references_shortcut(key, state) && focus.is_plain_terminal(id) {
-                    workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
-                    return true;
-                }
-                if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
-                    if let Some(send) = reader_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
-                            send.send(Action::Reader(
-                                Some(stamp),
-                                None,
-                                None,
-                                reader::Event::FindReferences,
-                            ));
-                        }
-                        return true;
-                    }
-                }
-                if inspector_shortcut(key, state) {
-                    if let Some(send) = inspector_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
-                            send.send(Action::Inspector(
-                                Some(stamp),
-                                None,
-                                inspector::Event::Toggle,
-                            ));
-                        }
-                        return true;
-                    }
-                }
-                if search_shortcut(key, state) {
-                    if let Some(send) = inspector_actions {
-                        // A plain terminal with no project carried has nothing
-                        // to search: nothing opens and the keyboard stays here
-                        // (SPEC-0002 §7.8 Q7's working assumption).
-                        let nothing_to_search = focus.is_plain_terminal(id)
-                            && focus.reference_console.get().is_none();
-                        if let Some(stamp) =
-                            (!nothing_to_search).then(|| focus.gate_reader(id)).flatten()
-                        {
-                            send.send(Action::Inspector(
-                                Some(stamp),
-                                None,
-                                inspector::Event::Open(inspector::Section::Search),
-                            ));
-                        }
-                        return true;
-                    }
                 }
                 if terminal_menu::menu_key(key, state) && frame.has_focus() {
                     pane_actions.send(Action::TerminalMenu(
@@ -2921,6 +2976,7 @@ fn stopped_pane(
     title: String,
     focus: Rc<Focus>,
     pane_actions: app::Sender<Action>,
+    routes: ChordRoutes,
 ) -> Pane {
     let palette = theme::selected();
     let mut frame = Frame::default();
@@ -3080,16 +3136,31 @@ fn stopped_pane(
             focused
         }
         Event::Focus => true,
-        Event::KeyDown if focus.selected.get() == Some(id) => {
+        Event::KeyDown if focus.selected.get() == Some(id) && !shortcuts::recording() => {
+            // The same table as a running pane (SPEC-0002 §6.4
+            // `stopped_pane_rule`): a command, a built-in that needs no
+            // program, or for one that does a notice saying why it did nothing.
+            let key = app::event_key();
+            let state = app::event_state();
             if let Some(command) = PaneCommand::from_shortcut(
-                app::event_key(),
-                app::event_state(),
+                key,
+                state,
                 focus.arrangement_enabled,
                 focus.arranging.get(),
             )
             .filter(|command| command.available(&focus))
             {
                 command.queue(&focus, pane_actions, true);
+                return true;
+            }
+            if panel_chord(key, state, id, project, &focus, routes) {
+                return true;
+            }
+            if let Some(builtin) = shortcuts::builtin_row(key, state) {
+                routes.workspace.send(Action::ConsoleNotice(format!(
+                    "{} needs a running console: start this one first",
+                    builtin.label
+                )));
                 return true;
             }
             false
@@ -4498,7 +4569,6 @@ pub(crate) fn run(
         let state = top_bar.state.clone();
         let switcher = top_bar.switcher.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
-            let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
             match item {
                 top_bar::Item::Workspace => {
                     // Leave the launcher or the launch form and return to the
@@ -4579,18 +4649,14 @@ pub(crate) fn run(
                 }
                 top_bar::Item::Search => {
                     // Open the existing "Search project" section for the
-                    // focused console's plant, revealing the inspector first.
-                    let stamp = stamp();
-                    if stamp.is_none()
-                        && !(focus.observe_window() && focus.launch.get().is_none())
-                    {
-                        return;
+                    // project the sidebar shows, revealing the inspector first.
+                    if let Some(stamp) = focus.gate_side_bar() {
+                        send.send(Action::Inspector(
+                            stamp,
+                            None,
+                            inspector::Event::Open(inspector::Section::Search),
+                        ));
                     }
-                    send.send(Action::Inspector(
-                        stamp,
-                        None,
-                        inspector::Event::Open(inspector::Section::Search),
-                    ));
                 }
                 // The workspace switcher queues the commands its chords queue,
                 // with the same gates.
@@ -4947,6 +5013,12 @@ pub(crate) fn run(
     });
 
     let mut panes = HashMap::new();
+    // A stopped pane's built-in chords reach what a running one's do.
+    let stopped_routes = ChordRoutes {
+        reader: reader_enabled.then_some(send),
+        inspector: inspector_enabled.then_some(send),
+        workspace: send,
+    };
     let mut number = 0u64;
     if stopped_fixture || retry_fixture || arrange_fixture {
         let first = layout.open_first().expect("fixture first pane");
@@ -4961,11 +5033,12 @@ pub(crate) fn run(
                 "Example · Console 1".into(),
                 focus.clone(),
                 send,
+                stopped_routes,
             ),
         );
         panes.insert(
             second,
-            stopped_pane(second, None, "Console 2".into(), focus.clone(), send),
+            stopped_pane(second, None, "Console 2".into(), focus.clone(), send, stopped_routes),
         );
         if retry_fixture {
             for (id, status) in [
@@ -4985,7 +5058,7 @@ pub(crate) fn run(
             assert!(layout.resize(inner, 0.38));
             panes.insert(
                 third,
-                stopped_pane(third, None, "Console 3".into(), focus.clone(), send),
+                stopped_pane(third, None, "Console 3".into(), focus.clone(), send, stopped_routes),
             );
         }
         focus.select(first);
@@ -5474,6 +5547,7 @@ pub(crate) fn run(
                                     format!("Console {number}"),
                                     focus.clone(),
                                     send,
+                                    stopped_routes,
                                 );
                                 if terminal {
                                     // A plain terminal comes back as a stopped
@@ -7346,7 +7420,14 @@ pub(crate) fn run(
                     let by_pointer = pointer_nav.replace(false);
                     if let Some(inspector) = &mut inspector {
                         let current = focus.reader_context(&panes);
-                        inspector.set_context(current);
+                        // The project the frame shows, so Search project opened
+                        // from a plain terminal searches the project it carries.
+                        inspector.set_context(frame_context(
+                            &focus,
+                            &panes,
+                            &mut sticky_context,
+                            layout.visible().root().is_some(),
+                        ));
                         let placement =
                             inspector.sync_presentation(window.w(), inspector_resize_epoch.get());
                         let authorized = stamp.map_or_else(
@@ -9487,30 +9568,9 @@ pub(crate) fn run(
             }
             outer.layout();
         }
-        let own_context = focus.reader_context(&panes);
-        let selected_without_project = focus
-            .selected
-            .get()
-            .map_or(true, |id| panes.get(&id).map_or(true, |pane| pane.kind == PaneKind::Terminal));
-        if let Some(own) = own_context {
-            sticky_context = Some(own);
-        } else if !selected_without_project {
-            // A project console whose project is not known yet: show nothing
-            // rather than a stale project.
-            sticky_context = None;
-        }
-        // A workspace with no console shown (new, emptied, or every console
-        // minimized) gives the sidebar, the reader and the status bar no
-        // project: the carried context is kept, unused, for the return, and
-        // the reader presents no document (SPEC-0002 §6.9 frame_context).
         let workspace_shows_console = layout.visible().root().is_some();
-        let context = own_context
-            .or_else(|| {
-                sticky_context.filter(|sticky| {
-                    selected_without_project && panes.contains_key(&sticky.console)
-                })
-            })
-            .filter(|_| workspace_shows_console);
+        let context = frame_context(&focus, &panes, &mut sticky_context, workspace_shows_console);
+        focus.shows_project.set(context.is_some());
         #[cfg(feature = "plant-link-check")]
         if registered_mode {
             use registration::plant_loader::Update;
@@ -11614,7 +11674,9 @@ mod tests {
 
     fn stopped(id: ConsoleId, project: Option<ProjectId>, kind: PaneKind) -> Pane {
         let (send, _receive) = app::channel::<Action>();
-        let mut pane = stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send);
+        let routes = ChordRoutes { reader: None, inspector: None, workspace: send };
+        let mut pane =
+            stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send, routes);
         pane.kind = kind;
         pane
     }

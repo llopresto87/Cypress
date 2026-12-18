@@ -229,6 +229,12 @@ impl Table {
             .is_some_and(|binding| SPECS.iter().any(|spec| self.holds(spec, binding)))
     }
 
+    /// The built-in row a key event is exactly, if any.
+    fn builtin_row(&self, key: Key, state: Shortcut) -> Option<&'static Spec> {
+        let binding = Binding::from_event(key, state)?;
+        SPECS.iter().find(|spec| spec.target == Target::Builtin && self.holds(spec, binding))
+    }
+
     /// The command a key event runs, if it is exactly a registered chord.
     pub(super) fn resolve(&self, key: Key, state: Shortcut, context: Context) -> Option<Command> {
         let binding = Binding::from_event(key, state)?;
@@ -386,6 +392,11 @@ pub(super) fn resolve(key: Key, state: Shortcut, context: Context) -> Option<Com
 /// Whether a key is exactly a chord of the live table (see [`Table::registered`]).
 pub(super) fn registered(key: Key, state: Shortcut) -> bool {
     LIVE.with(|table| table.borrow().registered(key, state))
+}
+
+/// The built-in row of the live table a key is exactly (see [`Table::builtin_row`]).
+pub(super) fn builtin_row(key: Key, state: Shortcut) -> Option<&'static Spec> {
+    LIVE.with(|table| table.borrow().builtin_row(key, state))
 }
 
 pub(super) fn apply(edit: Edit) -> Result<(), Refusal> {
