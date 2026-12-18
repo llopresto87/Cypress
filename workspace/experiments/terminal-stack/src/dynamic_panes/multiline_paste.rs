@@ -72,6 +72,20 @@ pub(super) fn confirmation_breaks(
 /// to another pane. It never says "press Ctrl+C": that can quit an agent.
 pub(super) const WITHDRAWN_NOTICE: &str = "Paste not sent: you left this pane before answering.";
 
+/// The pane notice when Paste anyway sends nothing (SPEC-0002 §6.5
+/// `paste_anyway_not_sent`), first match wins: an ended session says nothing;
+/// a question no longer current says it was withdrawn; paused or
+/// backpressured input asks for a retry; otherwise the paste is sent.
+#[allow(dead_code)]
+pub(super) fn paste_anyway_notice(
+    current: bool,
+    input_held: bool,
+    session_running: bool,
+) -> Option<&'static str> {
+    let _ = (current, input_held, session_running);
+    None
+}
+
 pub(super) fn confirmation() -> Confirmation {
     Confirmation::with_labels(
         "Pasted line breaks may submit terminal input.",

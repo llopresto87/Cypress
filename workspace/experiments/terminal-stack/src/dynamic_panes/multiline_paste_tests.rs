@@ -35,6 +35,15 @@ fn the_paste_question_is_asked_only_with_the_warning_on_for_an_ordinary_multilin
 }
 
 #[test]
+fn a_paste_anyway_no_longer_current_says_it_was_not_sent() {
+    // (current, input_held, session_running)
+    assert_eq!(paste_anyway_notice(false, false, true), Some(WITHDRAWN_NOTICE), "no longer current");
+    assert_eq!(paste_anyway_notice(false, true, false), None, "session ended");
+    assert_eq!(paste_anyway_notice(true, true, true), Some(crate::PASTE_RETRY_NOTICE), "input held");
+    assert_eq!(paste_anyway_notice(true, false, true), None, "sent");
+}
+
+#[test]
 #[ignore = "requires PTY access outside the macOS build sandbox"]
 fn multiline_requires_confirmation_even_with_a_queued_bracketed_disable() {
     let scratch = super::super::SyntheticProjects::create().unwrap();
