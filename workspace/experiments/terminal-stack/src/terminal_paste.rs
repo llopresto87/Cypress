@@ -106,8 +106,7 @@ pub enum PasteError {
     UnsupportedControl,
     QueueFull,
     /// The clipboard owner did not answer before the read deadline
-    /// (SPEC-0002 §6.5); no read reports it yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// (SPEC-0002 §6.5 `read_outcome`).
     TimedOut,
 }
 
@@ -122,12 +121,14 @@ impl fmt::Display for PasteError {
             Self::QueueFull => {
                 f.write_str("Paste exceeds the available terminal input queue space")
             }
-            Self::TimedOut => f.write_str("The clipboard owner did not answer in time"),
+            Self::TimedOut => {
+                f.write_str("The clipboard did not answer in time. Try the paste again.")
+            }
         }
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn clipboard_utf8(bytes: &[u8]) -> Result<&str, PasteError> {
     if bytes.len() > MAX_PASTE_BYTES {
         return Err(PasteError::TooLarge);
@@ -156,19 +157,33 @@ pub fn clipboard_text() -> Result<Option<String>, PasteError> {
     })
 }
 
+/// How long a paste waits for the clipboard owner (SPEC-0002 §5 Performance):
+/// a local owner serves the 65 536-byte limit in well under a millisecond.
+#[cfg(not(target_os = "macos"))]
+const READ_DEADLINE: std::time::Duration = std::time::Duration::from_millis(750);
+
 /// Read the clipboard for one explicitly requested paste.
 ///
-/// macOS reads the pasteboard directly. On the other backends give
-/// clipboard replies their own stable widget, separate from file drops.
-/// The caller checks the initiating pane's focus before and after the read.
+/// macOS reads the pasteboard directly. On X11 the read has a connection of
+/// its own (`x11`); on the other backends FLTK's paste delivers to a stable
+/// widget of its own, separate from file drops. The caller checks the
+/// initiating pane's focus before and after the read.
 #[cfg(not(target_os = "macos"))]
 pub fn clipboard_text() -> Result<Option<String>, PasteError> {
-    use std::time::{Duration, Instant};
+    #[cfg(target_os = "linux")]
+    if let Some(result) = x11::clipboard_text(READ_DEADLINE) {
+        return result;
+    }
+    toolkit_clipboard_text()
+}
 
-    const WAIT: Duration = Duration::from_millis(750);
+#[cfg(not(target_os = "macos"))]
+fn toolkit_clipboard_text() -> Result<Option<String>, PasteError> {
+    use std::time::Instant;
+
     toolkit::DELIVERED.with(|slot| slot.borrow_mut().take());
     toolkit::RECEIVER.with(fltk::app::paste_text);
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + READ_DEADLINE;
     loop {
         if let Some(result) = toolkit::DELIVERED.with(|slot| slot.borrow_mut().take()) {
             return result;
@@ -176,11 +191,357 @@ pub fn clipboard_text() -> Result<Option<String>, PasteError> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             // The selection owner never answered: nothing was pasted.
-            return Ok(None);
+            return Err(PasteError::TimedOut);
         }
         // The reply itself wakes FLTK. An unresponsive clipboard owner
         // needs just the deadline, not 75 polling wakeups.
         let _ = fltk::app::wait_for(remaining.as_secs_f64());
+    }
+}
+
+/// The X11 CLIPBOARD read (SPEC-0002 §6.5 `read_rule`).
+///
+/// FLTK's own X11 paste (fltk-sys 1.5.23, `Fl_x.cxx`) cannot be trusted with
+/// large text: its INCR loop (`getIncrData`) takes any PropertyNotify, of any
+/// window or property, as the next chunk and an empty read as the end, so a
+/// selection sent incrementally (xsel: above 4 000 bytes) races to an empty
+/// paste; and its request carries the last event time, which an owner that
+/// took the selection later refuses, also as an empty paste. Here each read
+/// opens its own connection with a fresh window, stamps the request with a
+/// server time, follows INCR on that window and property only, and closes
+/// the connection on return, so a reply to an earlier read can never reach a
+/// later one. The FLTK thread blocks at most `deadline`.
+#[cfg(target_os = "linux")]
+mod x11 {
+    use super::{clipboard_utf8, PasteError, MAX_PASTE_BYTES};
+    use std::{
+        ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr},
+        ptr,
+        time::{Duration, Instant},
+    };
+
+    enum Display {}
+    type Window = c_ulong;
+    type Atom = c_ulong;
+    type Time = c_ulong;
+
+    const PROPERTY_NOTIFY: c_int = 28;
+    const SELECTION_NOTIFY: c_int = 31;
+    const PROPERTY_NEW_VALUE: c_int = 0;
+    const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
+    const PROP_MODE_APPEND: c_int = 2;
+    const ANY_PROPERTY_TYPE: Atom = 0;
+    const NONE: Atom = 0;
+
+    /// CRLF becomes LF below, so the owner may send up to twice the limit of
+    /// text that still fits; the limit itself is checked after conversion.
+    const RAW_BYTES: usize = 2 * MAX_PASTE_BYTES;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct SelectionEvent {
+        kind: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: *mut Display,
+        requestor: Window,
+        selection: Atom,
+        target: Atom,
+        property: Atom,
+        time: Time,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PropertyEvent {
+        kind: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: *mut Display,
+        window: Window,
+        atom: Atom,
+        time: Time,
+        state: c_int,
+    }
+
+    #[repr(C)]
+    union Event {
+        kind: c_int,
+        selection: SelectionEvent,
+        property: PropertyEvent,
+        pad: [c_long; 24],
+    }
+
+    extern "C" {
+        static fl_display: *mut Display;
+        fn Fl_using_wayland() -> c_int;
+        fn XDisplayString(display: *mut Display) -> *mut c_char;
+        fn XOpenDisplay(name: *const c_char) -> *mut Display;
+        fn XCloseDisplay(display: *mut Display) -> c_int;
+        fn XConnectionNumber(display: *mut Display) -> c_int;
+        fn XDefaultRootWindow(display: *mut Display) -> Window;
+        fn XCreateSimpleWindow(
+            display: *mut Display,
+            parent: Window,
+            x: c_int,
+            y: c_int,
+            width: c_uint,
+            height: c_uint,
+            border_width: c_uint,
+            border: c_ulong,
+            background: c_ulong,
+        ) -> Window;
+        fn XSelectInput(display: *mut Display, window: Window, mask: c_long) -> c_int;
+        fn XInternAtom(display: *mut Display, name: *const c_char, only_if_exists: c_int) -> Atom;
+        fn XChangeProperty(
+            display: *mut Display,
+            window: Window,
+            property: Atom,
+            kind: Atom,
+            format: c_int,
+            mode: c_int,
+            data: *const c_uchar,
+            elements: c_int,
+        ) -> c_int;
+        fn XDeleteProperty(display: *mut Display, window: Window, property: Atom) -> c_int;
+        fn XConvertSelection(
+            display: *mut Display,
+            selection: Atom,
+            target: Atom,
+            property: Atom,
+            requestor: Window,
+            time: Time,
+        ) -> c_int;
+        fn XFlush(display: *mut Display) -> c_int;
+        fn XPending(display: *mut Display) -> c_int;
+        fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
+        fn XGetWindowProperty(
+            display: *mut Display,
+            window: Window,
+            property: Atom,
+            offset: c_long,
+            length: c_long,
+            delete: c_int,
+            requested: Atom,
+            actual: *mut Atom,
+            format: *mut c_int,
+            items: *mut c_ulong,
+            bytes_after: *mut c_ulong,
+            data: *mut *mut c_uchar,
+        ) -> c_int;
+        fn XFree(data: *mut c_void) -> c_int;
+    }
+
+    /// One read's connection; closing it destroys the window, so a late
+    /// reply has nowhere to land.
+    struct Connection(*mut Display);
+
+    impl Drop for Connection {
+        fn drop(&mut self) {
+            // SAFETY: opened by `clipboard_text`, used by this read only.
+            unsafe { XCloseDisplay(self.0) };
+        }
+    }
+
+    /// A property's value as it was read (and deleted) from the window.
+    struct Value {
+        kind: Atom,
+        format: c_int,
+        bytes: Vec<u8>,
+        more: bool,
+    }
+
+    /// The read on FLTK's X11 display, or `None` when FLTK is not on X11 or
+    /// the display does not take another connection (FLTK's paste then reads).
+    pub(super) fn clipboard_text(deadline: Duration) -> Option<Result<Option<String>, PasteError>> {
+        let deadline = Instant::now() + deadline;
+        // SAFETY: on the FLTK thread, after FLTK opened its display; FLTK's
+        // connection is only read for its name.
+        let display = unsafe {
+            if Fl_using_wayland() != 0 || fl_display.is_null() {
+                return None;
+            }
+            XOpenDisplay(XDisplayString(fl_display))
+        };
+        if display.is_null() {
+            return None;
+        }
+        let connection = Connection(display);
+        Some(read(&connection, deadline).and_then(|bytes| match bytes {
+            None => Ok(None),
+            Some(bytes) => text(bytes),
+        }))
+    }
+
+    /// The owner's bytes with CRLF as LF, as FLTK's paste delivers them,
+    /// checked against the limit and for exact UTF-8 without NUL.
+    fn text(mut bytes: Vec<u8>) -> Result<Option<String>, PasteError> {
+        let mut kept = 0;
+        for index in 0..bytes.len() {
+            if !(bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n')) {
+                bytes[kept] = bytes[index];
+                kept += 1;
+            }
+        }
+        bytes.truncate(kept);
+        let text = clipboard_utf8(&bytes)?;
+        Ok((!text.is_empty()).then(|| text.to_owned()))
+    }
+
+    fn read(connection: &Connection, deadline: Instant) -> Result<Option<Vec<u8>>, PasteError> {
+        let display = connection.0;
+        // SAFETY: `display` is this read's open connection; every call below
+        // names only the window and atoms created on it.
+        unsafe {
+            let atom = |name: &CStr| XInternAtom(display, name.as_ptr(), 0);
+            let clipboard = atom(c"CLIPBOARD");
+            let utf8 = atom(c"UTF8_STRING");
+            let incr = atom(c"INCR");
+            let property = atom(c"CYPRESS_PASTE");
+            let window =
+                XCreateSimpleWindow(display, XDefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
+            XSelectInput(display, window, PROPERTY_CHANGE_MASK);
+            let new_value = |event: &Event| {
+                event.kind == PROPERTY_NOTIFY
+                    && event.property.window == window
+                    && event.property.atom == property
+                    && event.property.state == PROPERTY_NEW_VALUE
+            };
+
+            // A server time for the request (ICCCM 2.4): an empty append.
+            XChangeProperty(
+                display,
+                window,
+                property,
+                utf8,
+                8,
+                PROP_MODE_APPEND,
+                ptr::null(),
+                0,
+            );
+            let time = next_event(display, deadline, new_value)?.property.time;
+            XConvertSelection(display, clipboard, utf8, property, window, time);
+            let reply = next_event(display, deadline, |event| {
+                event.kind == SELECTION_NOTIFY
+                    && event.selection.requestor == window
+                    && event.selection.selection == clipboard
+            })?;
+            if reply.selection.property == NONE {
+                // No owner, or one with no text: nothing to paste.
+                return Ok(None);
+            }
+            let value = take(display, window, property);
+            if value.kind != incr {
+                return match value {
+                    Value { more: true, .. } => Err(PasteError::TooLarge),
+                    Value {
+                        format: 8, bytes, ..
+                    } => Ok(Some(bytes)),
+                    _ => Err(PasteError::InvalidText),
+                };
+            }
+            // INCR: the owner writes each chunk after the previous one was
+            // deleted; an empty chunk ends the text.
+            let mut bytes = Vec::new();
+            loop {
+                next_event(display, deadline, new_value)?;
+                let chunk = take(display, window, property);
+                if chunk.bytes.is_empty() {
+                    return Ok(Some(bytes));
+                }
+                if chunk.format != 8 {
+                    return Err(PasteError::InvalidText);
+                }
+                bytes.extend_from_slice(&chunk.bytes);
+                if bytes.len() > RAW_BYTES {
+                    return Err(PasteError::TooLarge);
+                }
+            }
+        }
+    }
+
+    /// Read and delete `property`, at most `RAW_BYTES` of it.
+    ///
+    /// SAFETY: `display` is open and `window` was created on it.
+    unsafe fn take(display: *mut Display, window: Window, property: Atom) -> Value {
+        let mut kind = NONE;
+        let mut format = 0;
+        let mut items = 0;
+        let mut after = 0;
+        let mut data = ptr::null_mut();
+        let status = XGetWindowProperty(
+            display,
+            window,
+            property,
+            0,
+            (RAW_BYTES / 4 + 1) as c_long,
+            1,
+            ANY_PROPERTY_TYPE,
+            &mut kind,
+            &mut format,
+            &mut items,
+            &mut after,
+            &mut data,
+        );
+        let length = match format {
+            8 => items as usize,
+            16 => items as usize * 2,
+            32 => items as usize * std::mem::size_of::<c_long>(),
+            _ => 0,
+        };
+        let bytes = if status == 0 && !data.is_null() {
+            std::slice::from_raw_parts(data, length).to_vec()
+        } else {
+            Vec::new()
+        };
+        if !data.is_null() {
+            XFree(data.cast());
+        }
+        if status != 0 {
+            XDeleteProperty(display, window, property);
+        }
+        Value {
+            kind,
+            format,
+            bytes,
+            more: after != 0,
+        }
+    }
+
+    /// The next event `wanted` takes, waiting on the connection until the
+    /// deadline; every other event on this read's window is dropped.
+    ///
+    /// SAFETY: `display` is open.
+    unsafe fn next_event(
+        display: *mut Display,
+        deadline: Instant,
+        wanted: impl Fn(&Event) -> bool,
+    ) -> Result<Event, PasteError> {
+        XFlush(display);
+        loop {
+            while XPending(display) > 0 {
+                let mut event = Event { pad: [0; 24] };
+                XNextEvent(display, &mut event);
+                if wanted(&event) {
+                    return Ok(event);
+                }
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(PasteError::TimedOut);
+            }
+            let mut connection = libc::pollfd {
+                fd: XConnectionNumber(display),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let milliseconds = remaining.as_millis().clamp(1, c_int::MAX as u128) as c_int;
+            if libc::poll(&mut connection, 1, milliseconds) < 0
+                && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                return Err(PasteError::TimedOut);
+            }
+        }
     }
 }
 
