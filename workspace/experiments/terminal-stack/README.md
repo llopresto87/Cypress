@@ -368,10 +368,10 @@ On Linux, paste with Ctrl+Shift+V or Shift+Insert; on Windows, with
 Shift+Insert (Ctrl+Shift+V there is Split right); copy with Ctrl+Shift+C on
 both; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
 the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL) whether or
-not the paste question is switched on. On Wayland and X11 the
-clipboard read waits up to 0.75 s for the selection owner; if none answers,
-nothing is pasted and the pane shows "The clipboard did not answer in time.
-Try the paste again."
+not the paste question is switched on. On X11 the clipboard read waits up to
+0.75 s for the selection owner; if none answers, nothing is pasted and the pane
+shows "The clipboard did not answer in time. Try the paste again." On Wayland
+a clipboard with no text says so at once.
 
 Terminal color queries report the effective palette. OSC 4 reports indexed
 colors, and OSC 10, 11 and 12 report foreground, background and cursor colors.

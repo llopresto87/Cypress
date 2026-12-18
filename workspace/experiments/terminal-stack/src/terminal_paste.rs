@@ -50,6 +50,12 @@ mod wayland {
         (current.wrapping_sub(previous) as i32) > 0
     }
 
+    /// Whether FLTK runs on its Wayland backend.
+    pub(super) fn active() -> bool {
+        // SAFETY: a read of FLTK's backend choice, made once FLTK is open.
+        unsafe { Fl_using_wayland() != 0 }
+    }
+
     pub(super) fn prepare_copy() {
         // SAFETY: only called from an explicit copy/cut on the FLTK thread.
         // No event dispatch or retained pointers. Check backend, seat identity
@@ -204,17 +210,20 @@ pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteErro
 
 /// Settle a toolkit read once FLTK's paste has returned (SPEC-0002 §6.5
 /// `reader.toolkit`): `Some` ends the read with that result, `None` waits on.
-///
-/// RED stub (increment 76): it returns `delivered` as is, so a read with
-/// nothing delivered still waits whatever `waits` says.
+/// A delivery ends the read as it is. Nothing delivered waits only where the
+/// owner can still answer later (`waits`, FLTK on X11); FLTK's Wayland paste
+/// delivers inside the call or never (fltk-sys 1.5.23,
+/// `fl_wayland_clipboard_dnd.cxx:617-650`), so there nothing delivered is an
+/// empty selection at once.
 #[cfg(not(target_os = "macos"))]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn toolkit_outcome(
     delivered: Option<Result<Option<String>, PasteError>>,
     waits: bool,
 ) -> Option<Result<Option<String>, PasteError>> {
-    let _ = waits;
-    delivered
+    match delivered {
+        None if !waits => Some(Ok(None)),
+        delivered => delivered,
+    }
 }
 
 /// FLTK's paste of `source` (0 the primary selection, 1 the clipboard).
@@ -230,9 +239,14 @@ fn toolkit_selection_text(source: i32) -> Result<Option<String>, PasteError> {
             fltk::app::paste_text(receiver)
         }
     });
+    #[cfg(target_os = "linux")]
+    let waits = !wayland::active();
+    #[cfg(not(target_os = "linux"))]
+    let waits = false;
     let deadline = Instant::now() + READ_DEADLINE;
     loop {
-        if let Some(result) = toolkit::DELIVERED.with(|slot| slot.borrow_mut().take()) {
+        let delivered = toolkit::DELIVERED.with(|slot| slot.borrow_mut().take());
+        if let Some(result) = toolkit_outcome(delivered, waits) {
             return result;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
