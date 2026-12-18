@@ -8,6 +8,21 @@ pub(crate) fn copy(text: &str) {
     fltk::app::copy(text);
 }
 
+/// Share a console selection as the X11 PRIMARY selection (SPEC-0002
+/// CONSOLE_SELECTION_SETS_PRIMARY_ON_X11), so other programs' middle click
+/// pastes it. Only on X11: FLTK 1.5.23 hands nothing but the clipboard to a
+/// Wayland compositor (`fl_wayland_clipboard_dnd.cxx:676-686`), and macOS and
+/// Windows have no PRIMARY. Text with NUL never reaches the toolkit, whose
+/// copy would cut it there.
+pub(crate) fn share_primary(text: &str) {
+    #[cfg(target_os = "linux")]
+    if !wayland::active() && !text.contains('\0') {
+        fltk::app::copy2(text);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = text;
+}
+
 /// FLTK bundled with fltk-sys 1.5.23 sends keyboard_enter_serial in
 /// fl_wayland_clipboard_dnd.cxx::copy. A different client can have replaced
 /// the selection since focus arrived. In that case wlroots ignores the old
@@ -182,30 +197,23 @@ pub fn clipboard_text() -> Result<Option<String>, PasteError> {
     if let Some(result) = x11::selection_text(x11::Selection::Clipboard, READ_DEADLINE) {
         return result;
     }
-    toolkit_selection_text(1)
+    toolkit_selection_text()
 }
 
-/// Read PRIMARY for one middle-click paste (SPEC-0002 §6.5 `source: primary`),
-/// by the same reader, deadline and outcomes as `clipboard_text`. Where FLTK
-/// is not on X11 (Wayland) its paste is asked for the primary selection,
-/// never CLIPBOARD. macOS and Windows have no PRIMARY: nothing is read.
-///
-/// RED stub (SPEC-0002 §6.5 signatures, increment 75): `workspace` is the
-/// Workspace selection's text; it is not read yet, so the behaviour is
-/// unchanged until increment 75's GREEN.
-#[cfg(target_os = "linux")]
+/// Read the selection a middle click pastes (SPEC-0002 §6.5
+/// `middle_click_read`). `workspace` is the Workspace selection's text. On X11
+/// PRIMARY is read by the same reader, deadline and outcomes as
+/// `clipboard_text`, unless the Workspace owns PRIMARY: then, and on Wayland,
+/// macOS and Windows, the Workspace selection is the answer, at once. FLTK's
+/// paste is never asked for the primary selection: on Wayland it drops the
+/// request (`fl_wayland_clipboard_dnd.cxx:618`), and its own buffer would
+/// still hold a selection whose pane has closed.
 pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteError> {
-    let _ = workspace;
+    #[cfg(target_os = "linux")]
     if let Some(result) = x11::selection_text(x11::Selection::Primary, READ_DEADLINE) {
         return result;
     }
-    toolkit_selection_text(0)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteError> {
-    let _ = workspace;
-    Ok(None)
+    Ok(workspace.map(str::to_owned))
 }
 
 /// Settle a toolkit read once FLTK's paste has returned (SPEC-0002 §6.5
@@ -226,19 +234,13 @@ pub(crate) fn toolkit_outcome(
     }
 }
 
-/// FLTK's paste of `source` (0 the primary selection, 1 the clipboard).
+/// FLTK's paste of the clipboard.
 #[cfg(not(target_os = "macos"))]
-fn toolkit_selection_text(source: i32) -> Result<Option<String>, PasteError> {
+fn toolkit_selection_text() -> Result<Option<String>, PasteError> {
     use std::time::Instant;
 
     toolkit::DELIVERED.with(|slot| slot.borrow_mut().take());
-    toolkit::RECEIVER.with(|receiver| {
-        if source == 0 {
-            fltk::app::paste_text2(receiver)
-        } else {
-            fltk::app::paste_text(receiver)
-        }
-    });
+    toolkit::RECEIVER.with(|receiver| fltk::app::paste_text(receiver));
     #[cfg(target_os = "linux")]
     let waits = !wayland::active();
     #[cfg(not(target_os = "linux"))]

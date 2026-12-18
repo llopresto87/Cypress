@@ -195,6 +195,7 @@ const KEYBOARD_BACKPRESSURE_NOTICE: &str =
     "Terminal input was not sent. Press Ctrl+C to resume keyboard input.";
 const OUTPUT_CHUNKS_PER_RECEIVE: usize = 16;
 const CLIPBOARD_EMPTY_NOTICE: &str = "The clipboard has no text to paste";
+const SELECTION_EMPTY_NOTICE: &str = "No selected text to paste";
 const PASTE_RETRY_NOTICE: &str =
     "Paste was not queued. Retry the paste or press Ctrl+C before submitting the line.";
 
@@ -220,6 +221,10 @@ struct ClipboardPaste<T> {
     pending: RefCell<VecDeque<(ClipboardInput<T>, u64)>>,
     draining: Cell<bool>,
     reading: Cell<Option<T>>,
+    /// The Workspace selection (SPEC-0002 §6.5 `workspace_selection`): the
+    /// console and text of the user's newest pointer selection, what a middle
+    /// click pastes. Only a selection's end fills it, never a program.
+    selection: RefCell<Option<(T, String)>>,
 }
 
 #[derive(Default)]
@@ -278,6 +283,7 @@ impl<T> Default for ClipboardPaste<T> {
             pending: RefCell::new(VecDeque::new()),
             draining: Cell::new(false),
             reading: Cell::new(None),
+            selection: RefCell::new(None),
         }
     }
 }
@@ -330,6 +336,42 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
             ClipboardInput::Copy(target, terminal_selection::copy_text(&session.term))
         };
         pending.push_back((input, 0));
+    }
+
+    /// A local selection in `console` ended with `selection`: its text is now
+    /// the Workspace selection, and on X11 PRIMARY as well. A release that
+    /// selects nothing keeps both; a selection that cannot be copied empties
+    /// the slot and leaves PRIMARY alone (SPEC-0002 §7.4
+    /// WORKSPACE_SELECTION_REFUSED).
+    fn select(
+        &self,
+        console: T,
+        selection: Result<Option<String>, terminal_selection::CopyError>,
+    ) {
+        match selection {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                terminal_paste::share_primary(&text);
+                self.selection.replace(Some((console, text)));
+            }
+            Err(_) => {
+                self.selection.replace(None);
+            }
+        }
+    }
+
+    /// The pane of `console` is gone: forget text selected in it.
+    fn forget_selection(&self, console: T) {
+        let mut selection = self.selection.borrow_mut();
+        if selection.as_ref().is_some_and(|(id, _)| *id == console) {
+            *selection = None;
+        }
+    }
+
+    /// What a middle click pastes (SPEC-0002 §6.5 `middle_click_read`).
+    fn primary_text(&self) -> Result<Option<String>, terminal_paste::PasteError> {
+        let selection = self.selection.borrow();
+        terminal_paste::primary_text(selection.as_ref().map(|(_, text)| text.as_str()))
     }
 
     fn cancel(&self, target: T) {
@@ -3768,6 +3810,16 @@ impl Session {
         snapshot: Result<Option<String>, terminal_paste::PasteError>,
         rejection_epoch: u64,
     ) -> bool {
+        self.paste_read(snapshot, rejection_epoch, CLIPBOARD_EMPTY_NOTICE)
+    }
+
+    /// Paste what a read returned; `empty` names the source that had nothing.
+    fn paste_read(
+        &mut self,
+        snapshot: Result<Option<String>, terminal_paste::PasteError>,
+        rejection_epoch: u64,
+        empty: &str,
+    ) -> bool {
         if self.keyboard_backpressured {
             return false;
         }
@@ -3784,7 +3836,7 @@ impl Session {
                 Err(error) => Some(error),
             },
             // Nothing was pasted: say so, or the key press looks dead.
-            Ok(_) => Some(CLIPBOARD_EMPTY_NOTICE.into()),
+            Ok(_) => Some(empty.into()),
             Err(error) => Some(error.to_string()),
         };
         false

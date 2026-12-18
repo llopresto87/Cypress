@@ -2458,6 +2458,7 @@ fn new_pane(
         };
         let hover_before = (pointer.link_hover(), pointer.link_pointed());
         let links = focus.pane_links(id, read_only_reader);
+        let selection_ends = pointer.ends_local_gesture(input);
         let action = pointer.route(
             &mut session.term,
             viewport,
@@ -2478,6 +2479,13 @@ fn new_pane(
             },
         );
         let opened = action.opens_reference();
+        if selection_ends {
+            // The end of the user's own selection is what a middle click
+            // pastes next (SPEC-0002 §6.5 `workspace_selection`).
+            focus
+                .paste
+                .select(id, crate::terminal_selection::copy_text(&session.term));
+        }
         // A plain click on a reference under mouse tracking also goes to the
         // program: send its release, then open as a plain `Open` would.
         let action = match action {
@@ -3317,6 +3325,17 @@ fn saved_console(pane: Option<&Pane>, registry: &registration::Registry) -> regi
             .or(pane.saved_project),
         _ => pane.saved_project,
     })
+}
+
+/// Remove a console's pane, by any path: the Workspace selection forgets text
+/// selected in it (SPEC-0002 CLOSING_THE_PANE_FORGETS_ITS_SELECTION_FOR_MIDDLE_CLICK).
+fn remove_pane(
+    focus: &Focus,
+    panes: &mut HashMap<ConsoleId, Pane>,
+    id: ConsoleId,
+) -> Option<Pane> {
+    focus.paste.forget_selection(id);
+    panes.remove(&id)
 }
 
 fn clear_console_input(focus: &Focus, panes: &mut HashMap<ConsoleId, Pane>) {
@@ -8427,7 +8446,7 @@ pub(crate) fn run(
                     match attempt {
                         Ok(session) => {
                             focus.paste.discard_session(id);
-                            let previous = panes.remove(&id).expect("terminal pane");
+                            let previous = remove_pane(&focus, &mut panes, id).expect("terminal pane");
                             let title = previous.title.clone();
                             let custom = previous.custom_title();
                             let start_dir = previous.start_dir.clone().or_else(|| remembered.clone());
@@ -8518,7 +8537,7 @@ pub(crate) fn run(
                             );
                         }
                         if let Some(closed) = layout.close(id) {
-                            let Some(pane) = panes.remove(&id) else {
+                            let Some(pane) = remove_pane(&focus, &mut panes, id) else {
                                 continue;
                             };
                             if let Some(session) = pane.remove_frame() {
@@ -9144,7 +9163,9 @@ pub(crate) fn run(
                                 &mut preference_request,
                             );
                         }
-                        if let Some(session) = panes.remove(&id).and_then(Pane::remove_frame) {
+                        if let Some(session) =
+                            remove_pane(&focus, &mut panes, id).and_then(Pane::remove_frame)
+                        {
                             let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
                             closing.extend(session.borrow_mut().begin_shutdown(deadline));
                         }
@@ -9385,7 +9406,8 @@ pub(crate) fn run(
                                 let (title, custom) = if let LaunchTarget::Existing(_) = pending.target {
                                     focus.paste.discard_session(id);
                                     let previous =
-                                        panes.remove(&id).expect("verified previous console");
+                                        remove_pane(&focus, &mut panes, id)
+                                            .expect("verified previous console");
                                     let title = previous.title.clone();
                                     let custom = previous.custom_title();
                                     previous.remove_frame();
@@ -10734,7 +10756,7 @@ pub(crate) fn run(
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
                             match dropped {
                                 Some(text) => Ok(Some(text)),
-                                None if primary => crate::terminal_paste::primary_text(None),
+                                None if primary => focus.paste.primary_text(),
                                 None => crate::terminal_paste::clipboard_text(),
                             }
                         }) {
@@ -10772,7 +10794,12 @@ pub(crate) fn run(
                                     app::awake();
                                 }
                                 (snapshot, _) => {
-                                    accepted = terminal.paste_clipboard(snapshot, rejection_epoch);
+                                    let empty = if primary {
+                                        crate::SELECTION_EMPTY_NOTICE
+                                    } else {
+                                        crate::CLIPBOARD_EMPTY_NOTICE
+                                    };
+                                    accepted = terminal.paste_read(snapshot, rejection_epoch, empty);
                                 }
                             }
                         } else {

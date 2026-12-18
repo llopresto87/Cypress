@@ -107,6 +107,14 @@ impl Pointer {
                 || !mouse_mode(term).intersects(TermMode::MOUSE_MODE))
     }
 
+    /// `input` is the left release that ends a local gesture: a selection's
+    /// end (SPEC-0002 §6.7 `selection_end`), read before `route` takes it.
+    pub(crate) fn ends_local_gesture(&self, input: Input) -> bool {
+        input.event == Event::Released
+            && input.button == Some(Button::Left)
+            && matches!(self.gesture, Some(Gesture::Local))
+    }
+
     pub fn cancel(&mut self) {
         self.gesture = None;
         self.press_at = None;

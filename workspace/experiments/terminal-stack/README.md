@@ -215,7 +215,12 @@ layout (Ctrl+Shift+! is workspace 1).
 In the terminal, Shift+Page Up and Shift+Page Down page through history; paste is
 Shift+Insert (Command+V on macOS) and copy is Ctrl+Shift+C (Command+C), so plain
 Ctrl+V and Ctrl+C reach the program. Dragging selects text, and Shift+drag selects
-locally while a program has mouse tracking on. Escape closes the open panel, find
+locally while a program has mouse tracking on. Selecting text in a console makes
+it what a middle click pastes into any console whose program has no mouse tracking
+on. On X11 the selection is also the desktop's PRIMARY, so other programs paste it,
+and a newer selection made in another program wins. On Wayland and macOS a middle
+click pastes only the Workspace's own selection. Closing the console the text came
+from forgets it. Escape closes the open panel, find
 bar, menu or card and does not close the window; the window manager's close button
 does.
 
