@@ -357,6 +357,51 @@ class Paste(unittest.TestCase):
                 self.assertEqual(other.read_bytes(), b"")
                 self.assertEqual((session.marker("W1"), session.marker("W2")), (None, None))
 
+    def test_a_click_in_the_asking_pane_keeps_the_question(self):
+        # PASTE_QUESTION_IS_WITHDRAWN_ONLY_BY_A_PANE_CHANGE_OR_END (R73.1, §7.4
+        # PASTE_QUESTION_WITHDRAWN_BY_ITS_OWN_PANE): a click in the asking pane's
+        # own grid is no pane change, so the question stays as it was drawn and
+        # keeps the keyboard on Cancel; Enter then closes it and the probe
+        # receives no byte, neither the text nor the Enter. The warning on.
+        with Session(workspace=WARNING_ON) as session:
+            session.open_console()
+            log = session.start_probe("clicked")
+            own_selection(session, TEXT)
+            quiet = settled(session, SLOT)
+            session.key("shift+Insert")
+            time.sleep(0.5)
+            self.asks(session, quiet, "Shift+Insert")
+            question = settled(session, SLOT)
+            session.click(*ONE)
+            time.sleep(0.5)
+            self.assertEqual(settled(session, SLOT), question,
+                             "a click in the asking pane withdrew or changed the question")
+            session.key("Return")                   # on Cancel
+            time.sleep(0.8)
+            self.assertEqual(log.read_bytes(), b"", "Enter after a click in the asking pane reached the program")
+            self.assertEqual(settled(session, SLOT), quiet, "Enter on Cancel left the question up")
+
+    def test_paste_anyway_sends_the_captured_text_after_the_clipboard_changes(self):
+        # PASTE_ANYWAY_SENDS_EXACTLY_THE_CAPTURED_TEXT, security's class-2 path
+        # (the re-check of GREEN 51): the clipboard changes while the question
+        # shows, so a Paste anyway that read the clipboard again would send the
+        # new text. The captured text, and only it, arrives. The warning on.
+        with Session(workspace=WARNING_ON) as session:
+            session.open_console()
+            log = session.start_probe("asked")
+            own_selection(session, TEXT)
+            quiet = settled(session, SLOT)
+            before = log.read_bytes()
+            session.key("shift+Insert")
+            time.sleep(0.5)
+            self.asks(session, quiet, "Shift+Insert")
+            own_selection(session, "SWAPPED1\nSWAPPED2\n")
+            time.sleep(0.3)
+            session.key("Tab")                      # to Paste anyway
+            session.key("space")
+            got = grows(log, before)
+            self.assertEqual(got, b"S1\rS2\r", f"Paste anyway wrote {got[:60]!r}, not the captured text")
+
     def test_paste_question_keeps_the_keyboard_across_a_window_deactivation(self):
         # INLINE_QUESTION_KEEPS_THE_KEYBOARD_ACROSS_A_WINDOW_DEACTIVATION, the
         # paste question: asked over a probe with the keyboard on Cancel, another

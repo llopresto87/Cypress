@@ -103,3 +103,52 @@ fn every_other_preference_writer_keeps_the_paste_warning_and_the_top_bar_height(
     assert!(dropped.is_empty(), "a preference write lost a saved choice:\n{}", dropped.join("\n"));
     Ok(())
 }
+
+/// The paste half of the row above on its own, so the top bar's height (a
+/// RED of increment 74) cannot hide a writer that drops the warning, and with
+/// the two forget writers that row leaves out (security's re-check of GREEN
+/// 51, class 2). Each writer runs on a freshly seeded file after its own
+/// precondition; a forget writer that removes nothing never writes, so it
+/// counts as failed rather than as keeping the key.
+#[test]
+fn every_other_preference_writer_keeps_the_paste_warning() -> io::Result<()> {
+    let (scratch, directory, store) = store("paste-writers")?;
+    let folder = scratch.working_directory(false)?.join("orchard-demo");
+    let gone = scratch.working_directory(false)?.join("orchard-gone");
+    fs::create_dir(&folder)?;
+    fs::create_dir(&gone)?;
+    let mut registry = Registry::default();
+    let (kept, _) = registry.register(&folder, |_, _| Ok(()))?;
+    let (lost, _) = registry.register(&gone, |_, _| Ok(()))?;
+    let (kept, lost) = (registry.get(kept).unwrap(), registry.get(lost).unwrap());
+    let ready = || -> io::Result<()> { Ok(()) };
+    let removed_one = |removed: usize| if removed == 1 { Ok(()) } else {
+        Err(io::Error::other(format!("removed {removed} projects, not the one it was given")))
+    };
+    let writers: [(&str, &dyn Fn() -> io::Result<()>, &dyn Fn() -> io::Result<()>); 8] = [
+        ("save_window", &ready, &|| store.save_window((1000, 700), None)),
+        ("save_project", &ready, &|| store.save_project(kept)),
+        ("save_launcher", &ready, &|| store.save_launcher(LauncherRecord::new(folder.clone()))),
+        ("save_bookmark", &ready, &|| store.save_bookmark(BookmarkEdit::Upsert(
+            bookmark_prefs::BookmarkRecord::new(folder.join("notes.md"), 1_700_000_000)))),
+        ("save_shortcuts", &ready, &|| store.save_shortcuts(vec![("console.split-right".into(), "Ctrl+Alt+R".into())])),
+        ("save_appearance (another edit)", &ready, &|| store.save_appearance(AppearanceEdit::Theme(Theme::Light))),
+        ("forget_unavailable", &|| { store.save_project(lost)?; fs::remove_dir(&gone) },
+            &|| removed_one(store.forget_unavailable()?)),
+        ("forget_project", &|| store.save_project(kept),
+            &|| store.forget_project(store.prepare_forget(kept.path.clone(), kept.persistent_identity()?)?, None)
+                .map(drop)),
+    ];
+    let mut dropped = Vec::new();
+    for (writer, prepare, write) in writers {
+        prepare()?;
+        seed(&directory, "confirm_multiline_paste", json!(true))?;
+        if let Err(error) = write() {
+            dropped.push(format!("{writer} did not write: {error}"));
+        } else if raw(&directory)?["appearance"]["confirm_multiline_paste"] != json!(true) {
+            dropped.push(format!("{writer} dropped confirm_multiline_paste"));
+        }
+    }
+    assert!(dropped.is_empty(), "a preference write lost the paste warning:\n{}", dropped.join("\n"));
+    Ok(())
+}
