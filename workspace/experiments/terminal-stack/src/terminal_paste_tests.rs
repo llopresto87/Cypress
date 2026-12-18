@@ -116,9 +116,11 @@ while True:
     d.flush()
 "#;
 
+/// `xsel -b`, bounded: while the app owns CLIPBOARD its toolkit thread answers
+/// only during a job, so an unbounded read would wait for good.
 fn read_back() -> String {
-    Command::new("xsel")
-        .args(["--clipboard", "--output"])
+    Command::new("timeout")
+        .args(["2", "xsel", "--clipboard", "--output"])
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         .unwrap_or_default()
@@ -213,6 +215,24 @@ fn a_copy_made_by_the_app_itself_reads_back_as_that_copy() {
     assert_eq!(same_batch, Ok(Some("copied and read at once".to_owned())),
                "a read in the same batch as the app's own copy missed it");
     assert!(took < READ_DEADLINE / 3, "a read in the same batch as the app's own copy took {took:?}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn copy_refuses_text_with_nul_before_the_toolkit() {
+    // COPY_REFUSES_NUL_AT_THE_TOOLKIT_BOUNDARY (A6). While the guard is
+    // missing, `A\0B` makes FLTK read one byte past its C string inside this
+    // process (AC-6 itself); the bytes stay on the private display.
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for text in ["A\0B", "\0", "AB\0"] {
+        let _owner = Owner::new("BEFORE");
+        let copied = on_toolkit(move || copy(text));
+        on_toolkit(|| ());      // FLTK's requests reach the server, as in the app's next turn
+        let now = read_back();
+        assert!(!copied && now == "BEFORE",
+                "copy({text:?}) returned {copied} and the clipboard reads {now:?}, not BEFORE");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

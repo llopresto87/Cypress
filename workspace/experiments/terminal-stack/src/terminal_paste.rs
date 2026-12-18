@@ -3,9 +3,24 @@
 use std::fmt;
 
 /// Keep the toolkit as owner of the clipboard, including for native inputs.
-pub(crate) fn copy(text: &str) {
+/// True when `text` was handed to the toolkit; false when it was refused and
+/// the clipboard is unchanged (SPEC-0002 COPY_REFUSES_NUL_AT_THE_TOOLKIT_BOUNDARY).
+///
+/// RED stub (increment 63): it refuses nothing yet and returns true after
+/// today's call; increment 64's GREEN refuses NUL before the toolkit.
+pub(crate) fn copy(text: &str) -> bool {
     prepare_copy();
     fltk::app::copy(text);
+    true
+}
+
+/// The copy epoch a user copy moves (SPEC-0002 §6.6 `copy_epoch`), which
+/// cancels a deferred program copy.
+///
+/// RED stub (increment 63): it never moves until increment 64.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn copy_epoch() -> u64 {
+    0
 }
 
 /// Share a console selection as the X11 PRIMARY selection (SPEC-0002

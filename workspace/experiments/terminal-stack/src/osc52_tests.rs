@@ -1,0 +1,214 @@
+//! A program's OSC 52 copy, from the engine to the session (SPEC-0002 §6.6,
+//! trust path; increments 63 and 66).
+//!
+//! The fed-`Session` rows open a real PTY session whose program prints
+//! nothing (`sleep`) and replace its output channel with one the test feeds,
+//! so every byte the engine parses is the test's: they need PTY access and
+//! run as `-- --ignored osc52_tests`. The query row drives the real engine
+//! and the session's `EventSink` with no PTY and runs in the ordinary
+//! `cargo test`. All text is synthetic.
+
+use super::*;
+use alacritty_terminal::term::{ClipboardType, Osc52};
+use std::sync::mpsc::{sync_channel, SyncSender};
+
+/// Standard padded base64 (RFC 4648), the only form the engine decodes.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// `ESC ] 52 ; <selector> ; <payload>` and its terminator.
+fn osc52(selector: &str, payload: &str, end: &str) -> Vec<u8> {
+    format!("\x1b]52;{selector};{payload}{end}").into_bytes()
+}
+
+const BEL: &str = "\x07";
+const ST: &str = "\x1b\\";
+const CAN: &str = "\x18";
+const SUB: &str = "\x1a";
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+
+fn synchronized(bytes: &[u8]) -> Vec<u8> {
+    [SYNC_BEGIN, bytes, SYNC_END].concat()
+}
+
+/// A real session, on screen, whose output the test writes.
+struct Fed {
+    session: Session,
+    output: SyncSender<Vec<u8>>,
+}
+
+impl Fed {
+    fn new() -> Self {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "exec sleep 60"]);
+        let mut session = Session::open_command(command).unwrap();
+        let (output, receiver) = sync_channel(4);
+        session.output = Some(receiver);
+        session.show_output(true);
+        Self { session, output }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.output.send(bytes.to_vec()).unwrap();
+        self.session.receive();
+        assert!(self.session.failure.is_none(), "the session failed: {:?}", self.session.failure);
+    }
+
+    fn taken(&mut self) -> Option<String> {
+        self.session.take_clipboard_store().map(|store| store.text)
+    }
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_programs_osc52_copy_is_taken_from_its_session() {
+    let text = "OSC52_X";
+    let payload = base64(text.as_bytes());
+    let split = |at: usize, sep: &str| format!("{}{sep}{}", &payload[..at], &payload[at..]);
+    let limit = "a".repeat(49_149);
+    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("ended by BEL", osc52("c", &payload, BEL), text),
+        ("ended by ST", osc52("c", &payload, ST), text),
+        ("ended by CAN", osc52("c", &payload, CAN), text),
+        ("ended by SUB", osc52("c", &payload, SUB), text),
+        ("inside synchronized output", synchronized(&osc52("c", &payload, BEL)), text),
+        ("LF inside the base64", osc52("c", &split(4, "\n"), BEL), text),
+        ("CR inside the base64", osc52("c", &split(4, "\r"), BEL), text),
+        ("CRLF inside the base64", osc52("c", &split(4, "\r\n"), BEL), text),
+        ("selector ''", osc52("", &payload, BEL), text),
+        ("selector cp", osc52("cp", &payload, BEL), text),
+        ("selector cc", osc52("cc", &payload, BEL), text),
+        ("49 149 decoded bytes, the OSC limit's edge", osc52("c", &base64(limit.as_bytes()), BEL), &limit),
+    ];
+    let mut fed = Fed::new();
+    for (name, bytes, expected) in &cases {
+        fed.feed(bytes);
+        assert!(fed.taken().as_deref() == Some(*expected), "a copy {name} was not taken");
+        assert_eq!(fed.taken(), None, "a copy {name} was taken twice");
+    }
+
+    let both = [osc52("c", &base64(b"OLDER"), BEL), osc52("c", &base64(b"NEWER"), BEL)].concat();
+    fed.feed(&both);
+    assert_eq!(fed.taken().as_deref(), Some("NEWER"), "two copies in one chunk did not give the newer");
+
+    // The store goes with its session: a pane recreated before the drain
+    // has a new session, which holds nothing.
+    fed.feed(&osc52("c", &payload, BEL));
+    let mut recreated = Fed::new();
+    assert_eq!(recreated.taken(), None, "a new session took another session's copy");
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_selection_empty_or_malformed_osc52_is_never_taken() {
+    // Passes at RED for the vacuous reason that nothing is taken at all; its
+    // positive control is a_programs_osc52_copy_is_taken_from_its_session,
+    // the same fed session and engine, which is red until the engine and the
+    // sink keep a copy.
+    let payload = base64(b"OSC52_X");
+    let inside = |sep: &str| format!("{}{sep}{}", &payload[..4], &payload[4..]);
+    let mut cases: Vec<(String, Vec<u8>)> = Vec::new();
+    for selector in ["p", "s", "pc", "C", "0", "q", "x"] {
+        cases.push((format!("selector {selector}"), osc52(selector, &payload, BEL)));
+    }
+    cases.extend([
+        ("selector c with an extra parameter".into(), osc52("c", &format!("extra;{payload}"), BEL)),
+        ("an empty payload (a clear)".into(), osc52("c", "", BEL)),
+        ("invalid base64".into(), osc52("c", "!!!!", BEL)),
+        ("unpadded base64".into(), osc52("c", payload.trim_end_matches('='), BEL)),
+        ("base64 holding a space".into(), osc52("c", &inside(" "), BEL)),
+        ("base64 holding U+2028".into(), osc52("c", &inside("\u{2028}"), BEL)),
+        ("base64 holding U+2029".into(), osc52("c", &inside("\u{2029}"), BEL)),
+        ("base64 holding NEL".into(), osc52("c", &inside("\u{85}"), BEL)),
+        ("invalid UTF-8".into(), osc52("c", &base64(b"\xff\xfeA"), BEL)),
+        ("the 8-bit 0x9d introducer".into(), [&b"\x9d52;c;"[..], payload.as_bytes(), b"\x07"].concat()),
+        ("the shape printed without its ESC".into(), format!("]52;c;{payload}\x07").into_bytes()),
+    ]);
+    for (name, bytes) in query_forms() {
+        cases.push((format!("the query {name}"), bytes));
+    }
+    let mut fed = Fed::new();
+    for (name, bytes) in &cases {
+        fed.feed(bytes);
+        assert_eq!(fed.taken(), None, "{name} left a copy to take");
+    }
+}
+
+/// Every OSC 52 query form of SPEC-0002 §10's query row (classes 2, 4, 5, 6).
+fn query_forms() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("c;? ended by BEL", osc52("c", "?", BEL)),
+        ("p;? ended by BEL", osc52("p", "?", BEL)),
+        ("'';? ended by ST", osc52("", "?", ST)),
+        ("c;?;extra", osc52("c", "?;extra", BEL)),
+        ("c; ?", osc52("c", " ?", BEL)),
+        ("c;??", osc52("c", "??", BEL)),
+        ("c;? ended by CAN", osc52("c", "?", CAN)),
+        ("c;? inside synchronized output", synchronized(&osc52("c", "?", BEL))),
+        ("a literal ? in ordinary text", b"is it? ]52;c;?\r\n".to_vec()),
+    ]
+}
+
+/// A listener that records whether the engine raised a clipboard load.
+#[derive(Clone, Default)]
+struct Loads(Arc<Mutex<usize>>);
+impl EventListener for Loads {
+    fn send_event(&self, event: TerminalEvent) {
+        if matches!(event, TerminalEvent::ClipboardLoad(..)) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+}
+
+#[test]
+fn a_clipboard_query_is_never_answered() {
+    // Passes today: the sink queues only replies. Its positive control below
+    // shows the query reaches the sink as a load under CopyPaste, so a sink
+    // that kept a load would fail here.
+    for setting in [Osc52::OnlyCopy, Osc52::CopyPaste] {
+        for (name, bytes) in query_forms() {
+            let config = Config { osc52: setting, ..Config::default() };
+            let sink = EventSink::default();
+            let mut term = Term::new(config, &TermSize::new(40, 4), sink.clone());
+            let mut parser = session_processor();
+            parser.advance_guarded(&mut term, &bytes, allow_terminal_character).unwrap();
+            let replies = sink.0.lock().unwrap();
+            assert!(
+                replies.events.is_empty() && !replies.overflow,
+                "the query {name} under {setting:?} queued a reply"
+            );
+        }
+    }
+
+    // Positive control (security's probe control): under CopyPaste the
+    // engine hands the listener a load for the plain query.
+    let config = Config { osc52: Osc52::CopyPaste, ..Config::default() };
+    let loads = Loads::default();
+    let mut term = Term::new(config, &TermSize::new(40, 4), loads.clone());
+    let mut parser: Processor = Processor::new();
+    parser.advance(&mut term, &osc52("c", "?", BEL));
+    assert_eq!(*loads.0.lock().unwrap(), 1, "the engine under CopyPaste raised no load");
+
+    // Class 1: a load sent by the engine's own name or by the crate's alias
+    // is one type, and the sink answers neither.
+    let sink = EventSink::default();
+    let answer: Arc<dyn Fn(&str) -> String + Sync + Send> = Arc::new(|text| format!("\x1b]52;c;{text}\x07"));
+    sink.send_event(alacritty_terminal::event::Event::ClipboardLoad(ClipboardType::Clipboard, answer.clone()));
+    sink.send_event(TerminalEvent::ClipboardLoad(ClipboardType::Selection, answer));
+    let replies = sink.0.lock().unwrap();
+    assert!(replies.events.is_empty() && !replies.overflow, "the sink queued a clipboard load");
+}

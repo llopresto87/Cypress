@@ -32,6 +32,11 @@ mod markdown_tables;
 mod pane_layout;
 mod process_cwd;
 mod process_probe;
+mod program_copy;
+#[cfg(test)]
+mod program_copy_tests;
+#[cfg(test)]
+mod osc52_tests;
 #[cfg(feature = "plant-link-check")]
 mod project_paths;
 #[cfg(all(test, feature = "plant-link-check"))]
@@ -3325,6 +3330,25 @@ impl Session {
 
     fn take_terminal_bell(&self) -> bool {
         self.replies.take_bell()
+    }
+
+    /// The newest OSC 52 copy this session's program wrote since the last
+    /// take, once (SPEC-0002 §6.6 `drain`).
+    ///
+    /// RED stub (increment 63): the sink keeps no copy yet, so nothing is
+    /// ever taken; increment 64's GREEN keeps it in its own slot.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn take_clipboard_store(&mut self) -> Option<program_copy::Store> {
+        None
+    }
+
+    /// Whether the parser discarded an over-limit OSC 52 since the last take,
+    /// once (SPEC-0002 §6.6 A5, the "too large" notice).
+    ///
+    /// RED stub (increment 63): no discard is reported until increment 64.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn take_discarded_osc52(&mut self) -> bool {
+        false
     }
 
     fn receive(&mut self) -> bool {
