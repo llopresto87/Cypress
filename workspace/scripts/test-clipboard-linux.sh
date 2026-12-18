@@ -12,6 +12,10 @@ mkdir -m 700 home config runtime labrc
 # Bash turns bracketed paste on at every prompt; the multiline tail tests the
 # paste question, which asks in ordinary mode, so the shell is pinned to it.
 printf 'set enable-bracketed-paste off\n' > inputrc
+# The question exists only while the multiline-paste warning is on (off in a
+# fresh profile, SPEC-0002 §6.5 W), so the profile is saved with it on.
+(umask 077 && printf '{"version": 2, "projects": [], "appearance": {"confirm_multiline_paste": true}}\n' \
+    > config/workspace.json)
 mode=${2:-x11}
 case "$mode" in
     x11) set -- ;;

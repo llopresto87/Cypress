@@ -152,24 +152,31 @@ class Window(unittest.TestCase):
 
     def test_window_opens_with_its_top_bar_on_screen_at_2x(self):
         """WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN (UIB-006): Xft.dpi 192, a
-        saved 1438x873 window, five launches."""
+        saved 1438x873 window, five launches at each top bar height; the bound
+        reads the height in effect (58 logical px at Full, 29 at Half)."""
         with Session() as session:
             subprocess.run(["xrdb", "-merge"], input=TWO_X.encode(), env=session.env,
                            check=True, timeout=10)
             height = driver.GEOMETRY[1]
             off = []
-            for launch in range(1, 6):
-                fixtures.workspace_json(session.dirs["config"], window=SAVED_WINDOW)
-                session.relaunch()
-                info = session._x(["xwininfo", "-id", session.window]).stdout.decode()
-                top = int(next(line.split(":")[1] for line in info.splitlines()
-                               if "Absolute upper-left Y" in line))
-                title = int(session._x(["xprop", "-id", session.window, "_NET_FRAME_EXTENTS"])
-                            .stdout.decode().split("=")[1].split(",")[2])
-                if top - title < 0 or top + TOP_BAR_AT_2X > height:
-                    off.append(f"launch {launch}: client top y={top}, title bar {title} px")
+            for bar, appearance, top_bar in (("Full", {}, TOP_BAR_AT_2X),
+                                             ("Half", {"top_bar_height": "half"}, TOP_BAR_AT_2X // 2)):
+                for launch in range(1, 6):
+                    # Closed first: the closing app saves its own profile, so the
+                    # saved window and height are written after it exits.
+                    session.key("alt+F4")
+                    wait_for(lambda: session.app.poll() is not None, timeout=10, what="the app to exit")
+                    fixtures.workspace_json(session.dirs["config"], window=SAVED_WINDOW,
+                                            **({"appearance": appearance} if appearance else {}))
+                    session._start_app()
+                    info = session._x(["xwininfo", "-id", session.window]).stdout.decode()
+                    top = int(next(line.split(":")[1] for line in info.splitlines()
+                                   if "Absolute upper-left Y" in line))
+                    title = int(session._x(["xprop", "-id", session.window, "_NET_FRAME_EXTENTS"])
+                                .stdout.decode().split("=")[1].split(",")[2])
+                    if top - title < 0 or top + top_bar > height:
+                        off.append(f"{bar}, launch {launch}: client top y={top}, title bar {title} px")
             self.assertEqual(off, [], "the title bar or the top bar is off the 900 px screen")
-
 
 if __name__ == "__main__":
     unittest.main()

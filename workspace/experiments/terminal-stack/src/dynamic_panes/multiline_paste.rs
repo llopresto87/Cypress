@@ -53,10 +53,8 @@ fn paste_context_matches(
 pub(super) struct SendContext {
     /// The program has bracketed paste on.
     pub(super) bracketed: bool,
-    /// ICANON of the PTY's line discipline; `None` when it cannot be read.
-    pub(super) canonical: Option<bool>,
-    /// The text is the newest program copy the Workspace wrote.
-    pub(super) program_copy: bool,
+    /// The multiline-paste warning (Settings › Behaviour) is on.
+    pub(super) warning: bool,
 }
 
 pub(super) fn confirmation_breaks(
@@ -64,7 +62,8 @@ pub(super) fn confirmation_breaks(
     send: SendContext,
     snapshot: &Result<Option<String>, crate::terminal_paste::PasteError>,
 ) -> usize {
-    // Today every registered multiline paste asks, whatever the send context.
+    // Today every registered multiline paste asks, whatever the send context
+    // (the RED stub: rules W and P1 of SPEC-0002 §6.5 are increment 51's).
     let _ = send;
     if !registered {
         return 0;

@@ -1,5 +1,5 @@
-//! The multiline paste decision of SPEC-0002 §6.5 (P1, P2, security A1),
-//! read with the terminal's state at send time.
+//! The multiline paste decision of SPEC-0002 §6.5 (W, P1, P2), read with
+//! the terminal's state at send time.
 
 use super::*;
 use crate::terminal_paste::PasteError;
@@ -9,21 +9,21 @@ fn snapshot(text: &str) -> Result<Option<String>, PasteError> {
 }
 
 #[test]
-fn multiline_paste_skips_the_question_only_for_a_raw_bracketed_reader() {
+fn the_paste_question_is_asked_only_with_the_warning_on_for_an_ordinary_multiline_paste() {
     let mut wrong = Vec::new();
-    for registered in [true, false] {
-        for bracketed in [true, false] {
-            for canonical in [Some(false), Some(true), None] {
+    for warning in [false, true] {
+        for registered in [true, false] {
+            for bracketed in [true, false] {
                 for (lines, text) in [("one line", "one"), ("two lines", "one\ntwo")] {
-                    let send = SendContext { bracketed, canonical, program_copy: false };
-                    let asks = registered
-                        && lines == "two lines"
-                        && !(bracketed && canonical == Some(false));
+                    let send = SendContext { bracketed, warning };
+                    // W: off never asks. P1: on and bracketed sends at once.
+                    // P2: on, ordinary, a registered workspace, a line break asks.
+                    let asks = warning && registered && !bracketed && lines == "two lines";
                     let expected = if asks { 1 } else { 0 };
                     let got = confirmation_breaks(registered, send, &snapshot(text));
                     if got != expected {
                         wrong.push(format!(
-                            "registered {registered}, bracketed {bracketed}, ICANON {canonical:?}, \
+                            "warning {warning}, registered {registered}, bracketed {bracketed}, \
                              {lines}: {got} line breaks asked, expected {expected}"
                         ));
                     }
@@ -57,13 +57,8 @@ fn multiline_requires_confirmation_even_with_a_queued_bracketed_disable() {
 
     // The send path drains pending output before it reads the mode.
     assert!(session.receive());
-    let send = SendContext {
-        bracketed: session.bracketed_paste(),
-        // The `sleep` child's real ICANON is on and would ask for that reason
-        // alone; given off, only the drained bracketed bit decides.
-        canonical: Some(false),
-        program_copy: false,
-    };
+    // With the warning on, only the drained bracketed bit decides.
+    let send = SendContext { bracketed: session.bracketed_paste(), warning: true };
     assert!(!send.bracketed);
     assert_eq!(confirmation_breaks(true, send, &snapshot("one\ntwo")), 1);
 }

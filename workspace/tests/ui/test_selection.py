@@ -12,8 +12,8 @@ import time
 import unittest
 
 from driver import Session, wait_for
-from test_keyboard import own_selection, settled
-from test_paste import SLOT, grows
+from test_keyboard import own_selection
+from test_paste import grows
 
 GRID_ORIGIN = (298, 119)        # the top-left corner of the first cell
 CELL = (8.97, 17)
@@ -49,32 +49,20 @@ class Selection(unittest.TestCase):
     longMessage = False     # a frame is megabytes: a failure prints its message only
 
     def test_middle_click_pastes_primary(self):
-        # MIDDLE_CLICK_PASTES_PRIMARY, and BRACKETED_PASTE_INTO_A_LINE_READER_ASKS_FIRST
-        # for this gesture.
+        # MIDDLE_CLICK_PASTES_PRIMARY: a probe without tracking receives by a
+        # middle click on PRIMARY what Shift+Insert gives for the same text.
         with Session() as session:
             session.open_console()
             log = session.start_probe("primary")
-            with self.subTest(reader="probe without tracking"):
-                own_selection(session, "primary-text")
-                before = log.read_bytes()
-                session.key("shift+Insert")
-                by_insert = grows(log, before)
-                own_selection(session, "primary-text", which="primary")
-                own_selection(session, "not-this", which="clipboard")
-                before = log.read_bytes()
-                click(session, cell(10, 10), button=2)
-                self.assertEqual(grows(log, before), by_insert, "middle-click did not paste PRIMARY")
-        with Session(shell_mode="line_reader") as session:
-            session.open_console()
-            session.type_line("printf '\\033[?2004h'")
-            time.sleep(0.4)
-            with self.subTest(reader="line reader with bracketed paste printed on"):
-                own_selection(session, "touch ~/M1\ntouch ~/M2\n", which="primary")
-                quiet = settled(session, SLOT)
-                click(session, cell(10, 10), button=2)
-                time.sleep(0.5)
-                self.assertNotEqual(settled(session, SLOT), quiet, "middle-click showed no paste question")
-                self.assertEqual((session.marker("M1"), session.marker("M2")), (None, None))
+            own_selection(session, "primary-text")
+            before = log.read_bytes()
+            session.key("shift+Insert")
+            by_insert = grows(log, before)
+            own_selection(session, "primary-text", which="primary")
+            own_selection(session, "not-this", which="clipboard")
+            before = log.read_bytes()
+            click(session, cell(10, 10), button=2)
+            self.assertEqual(grows(log, before), by_insert, "middle-click did not paste PRIMARY")
 
     def test_drag_past_the_top_edge_scrolls_and_extends_the_selection(self):
         with Session() as session:

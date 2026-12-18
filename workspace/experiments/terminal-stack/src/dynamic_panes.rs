@@ -10552,8 +10552,9 @@ pub(crate) fn run(
                             let mut terminal = session.borrow_mut();
                             let send = multiline_paste::SendContext {
                                 bracketed: terminal.bracketed_paste(),
-                                canonical: None,
-                                program_copy: false,
+                                // The warning switch is increment 51's; until
+                                // it lands every registered paste is asked.
+                                warning: true,
                             };
                             let breaks = multiline_paste::confirmation_breaks(
                                 registered_mode,

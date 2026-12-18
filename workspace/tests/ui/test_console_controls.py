@@ -130,8 +130,10 @@ class ConsoleControls(unittest.TestCase):
         # of navigation keys, a turn apart, returns to Keep, so the press
         # keeps; and Shift+Tab from Keep rings Clear history as Tab does (the
         # strip region equals its frame after Tab). One start per case: a
-        # failing case leaves the strip up or the history gone. That Tab, Return
-        # still clears is test_confirmed_clear_drops_history_and_keeps_the_screen.
+        # failing case leaves the strip up or the history gone. Up and Down
+        # move nowhere on the one-row strip (R72.1), so Up or Down then Return
+        # keeps. That Tab, Return still clears is
+        # test_confirmed_clear_drops_history_and_keeps_the_screen.
         def asked(session: Session, control: str) -> tuple[int, bytes, bytes]:
             console = session.open_console()
             session.type_line("clear; seq 1 120")
@@ -161,7 +163,9 @@ class ConsoleControls(unittest.TestCase):
                              "Shift+Tab from Keep did not ring Clear history")
         for control, keys, last in (("Clear", ["Tab", "Tab"], "Return"),
                                     ("Clear", ["shift+Tab", "shift+Tab"], "Return"),
-                                    ("Stop", ["Right", "Right"], "space")):
+                                    ("Stop", ["Right", "Right"], "space"),
+                                    ("Clear", ["Up"], "Return"),
+                                    ("Clear", ["Down"], "Return")):
             with self.subTest(case=f"{control}: {', '.join(keys)}, {last}"), Session() as session:
                 console, quiet, scrolled = asked(session, control)
                 press(session, keys)

@@ -315,6 +315,16 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     /// Power saving mode (the Settings switch). Absent means off; anything but
     /// a boolean in the file is ignored.
     pub(in crate::dynamic_panes) power_saving: Option<bool>,
+    /// The multiline-paste warning (Settings › Behaviour), saved as
+    /// `appearance.confirm_multiline_paste` (SPEC-0002
+    /// PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART). RED stub: never read or
+    /// written until increment 51.
+    pub(in crate::dynamic_panes) confirm_multiline_paste: bool,
+    /// The top bar at half height (Settings › Interface), saved as
+    /// `appearance.top_bar_height` (SPEC-0002
+    /// TOP_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART). RED stub: never read
+    /// or written until increment 74.
+    pub(in crate::dynamic_panes) top_bar_half: bool,
 }
 
 /// The saved terminal palette. The mode is optional so a file written before it
@@ -379,6 +389,10 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     ResumeSessions(bool),
     /// Replaces the saved power saving mode switch.
     PowerSaving(bool),
+    /// Replaces the saved multiline-paste warning switch.
+    ConfirmMultilinePaste(bool),
+    /// Replaces the saved top bar height: `true` for Half.
+    TopBarHalf(bool),
 }
 
 impl Preferences {
@@ -511,6 +525,8 @@ impl Preferences {
             terminal: decode_terminal(&value["appearance"]["terminal"]),
             resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
             power_saving: value["appearance"]["power_saving"].as_bool(),
+            confirm_multiline_paste: false,
+            top_bar_half: false,
         };
         Ok(SavedWorkspace {
             projects,
@@ -617,6 +633,8 @@ impl Preferences {
                 saved.appearance.resume_sessions = (!enabled).then_some(false);
             }
             AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
+            // RED stubs (SPEC-0002 §6.10): the GREENs of increments 51 and 74.
+            AppearanceEdit::ConfirmMultilinePaste(_) | AppearanceEdit::TopBarHalf(_) => {}
         }
         self.write(&saved)
     }
@@ -1175,6 +1193,10 @@ impl<'a> DirectoryLock<'a> {
 }
 
 #[cfg(test)]
+#[path = "preferences_tests.rs"]
+mod persisted_settings_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::Registry;
     use super::*;
@@ -1243,6 +1265,8 @@ mod tests {
                 terminal: TerminalPrefs::default(),
                 resume_sessions: None,
                 power_saving: None,
+                confirm_multiline_paste: false,
+                top_bar_half: false,
             },
         );
         Ok(())
