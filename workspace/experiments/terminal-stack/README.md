@@ -303,7 +303,8 @@ workspace run. Detached jobs may still outlive their terminal.
 
 The terminal handles basic text, common control keys, application cursor and keypad modes, and terminal
 mouse reports. On the primary screen, **Shift+Page Up** and **Shift+Page Down**
-page through local history. Shift-wheel scrolls primary-screen history even
+page through local history; in a full-screen program (the alternate screen)
+they reach the program. Shift-wheel scrolls primary-screen history even
 when a program requests mouse reports. Typing returns the viewport to the
 live screen. An accepted paste follows the live screen before later local
 navigation, selection, and copy actions are applied. Full-screen

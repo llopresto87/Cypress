@@ -2818,7 +2818,18 @@ fn new_pane(
                 // (its command does not apply, its handler's precondition does
                 // not hold): it is swallowed, never sent to the program
                 // (SPEC-0002 §6.4, UNAVAILABLE_REGISTERED_CHORD_REACHES_NO_PROGRAM).
-                if session.user_stop_requested || shortcuts::registered(key, state) {
+                // The history keys are the exception: in the alternate screen,
+                // where `scrollback_key` declines them, Shift+Page Up and
+                // Shift+Page Down are the program's (§6.4
+                // `history_keys_in_the_alternate_screen`).
+                let modifiers =
+                    Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
+                let programs_history_key = matches!(key, Key::PageUp | Key::PageDown)
+                    && state & modifiers == Shortcut::Shift
+                    && session.term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+                if session.user_stop_requested
+                    || (shortcuts::registered(key, state) && !programs_history_key)
+                {
                     return true;
                 }
                 if let Some(bytes) =
