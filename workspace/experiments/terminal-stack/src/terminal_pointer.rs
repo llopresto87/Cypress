@@ -1473,6 +1473,92 @@ mod tests {
         ));
     }
 
+    /// Row 0 holds the printed path " src/lib.rs ", the one reference
+    /// `route_paths` accepts; rows 1 to 23 read ROW0001 to ROW0023, plain text.
+    /// `tracking` turns on button-event mouse tracking (SGR).
+    fn screen_of_rows(tracking: bool) -> (Term<VoidListener>, Pointer) {
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), VoidListener);
+        let rows: Vec<String> = (1..24).map(|row| format!("ROW{row:04}")).collect();
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, format!(" src/lib.rs \r\n{}", rows.join("\r\n")).as_bytes());
+        if tracking {
+            parser.advance(&mut term, b"\x1b[?1002h\x1b[?1006h");
+        }
+        (term, Pointer::default())
+    }
+
+    /// A Shift-held left press at `from`, one drag to `to`, the release there,
+    /// through `route_paths`; the actions the three events returned.
+    fn shift_drag(
+        pointer: &mut Pointer,
+        term: &mut Term<VoidListener>,
+        from: (i32, i32),
+        to: (i32, i32),
+    ) -> Vec<Action> {
+        [(Event::Push, from), (Event::Drag, to), (Event::Released, to)]
+            .into_iter()
+            .map(|(event, (x, y))| {
+                route_paths(pointer, term, with_modifiers(pointer_event(event, x, y), true))
+            })
+            .collect()
+    }
+
+    /// The left and the right half of a cell (cells are 9 x 17 from (100, 200)).
+    fn cell_left(column: i32, row: i32) -> (i32, i32) {
+        (100 + column * 9 + 1, 200 + row * 17 + 8)
+    }
+
+    fn cell_right(column: i32, row: i32) -> (i32, i32) {
+        (100 + column * 9 + 8, 200 + row * 17 + 8)
+    }
+
+    #[test]
+    fn a_shift_drag_over_a_selection_under_tracking_starts_a_new_selection() {
+        // SPEC-0002 SHIFT_DRAG_STARTS_A_NEW_SELECTION: a Shift press that
+        // leaves the click slop is a drag, so it selects anew; under tracking
+        // it is the only local selection gesture. Measured: ROW0003-4 selected,
+        // then a Shift+drag over ROW0020-21 copied ROW0003 to ROW0021.
+        for tracking in [true, false] {
+            let (mut term, mut pointer) = screen_of_rows(tracking);
+            shift_drag(&mut pointer, &mut term, cell_left(0, 3), cell_right(6, 4));
+            assert_eq!(
+                terminal_selection::copy_text(&term),
+                Ok(Some("ROW0003\nROW0004".into())),
+                "tracking {tracking}: the first selection"
+            );
+            let actions = shift_drag(&mut pointer, &mut term, cell_left(0, 20), cell_right(6, 21));
+            assert_eq!(
+                terminal_selection::copy_text(&term),
+                Ok(Some("ROW0020\nROW0021".into())),
+                "tracking {tracking}: the Shift+drag must replace the selection, not extend it"
+            );
+            assert!(
+                !actions.iter().any(|action| matches!(action, Action::Report(_) | Action::Release(_))),
+                "tracking {tracking}: the program was told of a local gesture: {actions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shift_click_on_a_reference_over_a_selection_opens_it_and_keeps_the_selection() {
+        // SPEC-0002 SHIFT_CLICK_EXTENDS_THE_SELECTION (AC-23): a Shift click on
+        // a reference opens it alone and the selection stays as it was.
+        for tracking in [true, false] {
+            let (mut term, mut pointer) = screen_of_rows(tracking);
+            shift_drag(&mut pointer, &mut term, cell_left(0, 3), cell_right(6, 4));
+            let selected = terminal_selection::copy_text(&term);
+            assert_eq!(selected, Ok(Some("ROW0003\nROW0004".into())));
+            let on_path = |event| with_modifiers(pointer_event(event, 118, 202), true);
+            route_paths(&mut pointer, &mut term, on_path(Event::Push));
+            assert_eq!(
+                route_paths(&mut pointer, &mut term, on_path(Event::Released)),
+                Action::Open("src/lib.rs".into()),
+                "tracking {tracking}"
+            );
+            assert_eq!(terminal_selection::copy_text(&term), selected, "tracking {tracking}");
+        }
+    }
+
     #[test]
     fn dragging_to_select_clears_the_hover_and_never_opens() {
         let (mut term, mut pointer) = screen_with_reference();
