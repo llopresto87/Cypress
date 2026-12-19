@@ -62,10 +62,25 @@ impl Fed {
         Self { session, output }
     }
 
+    /// One read of the program's output; the session's failure after it. A
+    /// session that stopped has dropped its output channel and reads no more.
+    fn read(&mut self, bytes: &[u8]) -> Option<String> {
+        if self.output.send(bytes.to_vec()).is_ok() {
+            self.session.receive();
+        } else {
+            assert!(self.session.failure.is_some(), "the session dropped its output with no failure");
+        }
+        self.session.failure.clone()
+    }
+
     fn feed(&mut self, bytes: &[u8]) {
-        self.output.send(bytes.to_vec()).unwrap();
-        self.session.receive();
-        assert!(self.session.failure.is_none(), "the session failed: {:?}", self.session.failure);
+        let failure = self.read(bytes);
+        assert!(failure.is_none(), "the session failed: {failure:?}");
+    }
+
+    /// Every cell on screen, with its character, colours and flags.
+    fn screen(&self) -> Vec<alacritty_terminal::term::cell::Cell> {
+        self.session.term.grid().display_iter().map(|indexed| indexed.cell.clone()).collect()
     }
 
     fn taken(&mut self) -> Option<String> {
@@ -146,6 +161,71 @@ fn a_selection_empty_or_malformed_osc52_is_never_taken() {
         fed.feed(bytes);
         assert_eq!(fed.taken(), None, "{name} left a copy to take");
     }
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn an_over_limit_osc52_is_skipped_and_the_session_goes_on() {
+    use alacritty_terminal::vte::ansi::{Color, NamedColor};
+
+    // `52`, `c` and the base64 of 49 150 bytes are 65 539 raw OSC bytes, past
+    // the session's 65 536; 49 149 bytes (65 535 raw) are within it.
+    let over = base64("a".repeat(49_150).as_bytes());
+    let within = base64("a".repeat(49_149).as_bytes());
+    // Output after the OSC; its ESC is the bare ESC that ends the last form.
+    const AFTER: &str = "\x1b[31mZ\x1b[mAFTER\r\n";
+
+    // Class 6, run first so a RED failure below shows they hold: the skip is
+    // only for a first parameter equal to `52`, and these keep the stop.
+    for (name, bytes) in [
+        ("052", format!("\x1b]052;c;{over}{BEL}{AFTER}")),
+        ("521", format!("\x1b]521;c;{over}{BEL}{AFTER}")),
+        ("52 never closed by ;", format!("\x1b]52{over}{BEL}{AFTER}")),
+    ] {
+        let failure = Fed::new().read(bytes.as_bytes());
+        assert!(
+            failure.as_deref().is_some_and(|failure| failure.contains("OSC payload exceeded")),
+            "an over-limit OSC {name} did not keep the permanent stop: {failure:?}"
+        );
+    }
+
+    // Class 5: every byte that ends an OSC, plain, inside synchronized output,
+    // and with the limit crossed in one read and the end in the next. The
+    // oracle is a second session given an in-limit copy and the same bytes.
+    let mut lost = Vec::new();
+    for (end_name, end) in [("BEL", BEL), ("ST", ST), ("CAN", CAN), ("SUB", SUB), ("a bare ESC", "")] {
+        for framing in ["", " inside synchronized output", " split across two reads"] {
+            let program = |payload: &str| {
+                let bytes = [osc52("c", payload, end), AFTER.as_bytes().to_vec()].concat();
+                if framing == " inside synchronized output" { synchronized(&bytes) } else { bytes }
+            };
+            let mut expected = Fed::new();
+            expected.feed(&program(&within));
+            let expected = expected.screen();
+            assert!(
+                expected.iter().any(|cell| cell.c == 'Z' && cell.fg == Color::Named(NamedColor::Red)),
+                "the in-limit copy ended by {end_name}{framing} drew no red Z"
+            );
+
+            let mut fed = Fed::new();
+            let bytes = program(&over);
+            let failure = if framing == " split across two reads" {
+                let end_at = bytes.len() - AFTER.len() - end.len();
+                fed.read(&bytes[..end_at]);
+                fed.read(&bytes[end_at..])
+            } else {
+                fed.read(&bytes)
+            };
+            match failure {
+                Some(failure) => lost.push(format!("ended by {end_name}{framing}: {failure}")),
+                None if fed.screen() != expected => {
+                    lost.push(format!("ended by {end_name}{framing}: the screen differs from an in-limit copy"))
+                }
+                None => {}
+            }
+        }
+    }
+    assert!(lost.is_empty(), "an over-limit OSC 52 lost the session or its output:\n{}", lost.join("\n"));
 }
 
 /// Every OSC 52 query form of SPEC-0002 §10's query row (classes 2, 4, 5, 6).
