@@ -42,6 +42,11 @@ pub struct Pointer {
     /// The press was a Shift+click on a reference over an existing selection:
     /// the release opens it and the selection stays as it was.
     armed_over_selection: bool,
+    /// The press was a Shift press over an existing selection, at this cell. It
+    /// extends the selection only as a click; the first motion past
+    /// `CLICK_SLOP` makes it a drag, which starts a new selection here
+    /// (SPEC-0002 §6.7 `shift_drag`).
+    shift_press: Option<CellPosition>,
     /// A local drag is held past the top or bottom edge of the grid, at this
     /// pointer position: the pane's repeating tick scrolls the view toward
     /// that edge and extends the selection (SPEC-0002 §6.7 `autoscroll`).
@@ -132,6 +137,7 @@ impl Pointer {
     pub fn cancel(&mut self) {
         self.gesture = None;
         self.press_at = None;
+        self.shift_press = None;
         self.autoscroll = None;
         self.link.cancel();
         self.hover = None;
@@ -388,8 +394,10 @@ impl Pointer {
                 // Shift+click with a selection extends it from its original
                 // anchor (SPEC-0002 §6.7 `shift_click`), unless the cell is a
                 // reference: that click keeps opening it, as the guide says,
-                // and leaves the selection as it was.
+                // and leaves the selection as it was. A Shift press that
+                // becomes a drag starts a new selection instead (`Event::Drag`).
                 let extend = had_selection && input.single_click && shift_only;
+                self.shift_press = extend.then_some(position);
                 let candidate = if extend
                     || (!had_selection && ((!reporting && plain_click) || explicit_click))
                 {
@@ -439,8 +447,15 @@ impl Pointer {
                     return Action::None;
                 }
                 match self.gesture.as_mut() {
-                    Some(Gesture::Local) if self.armed_over_selection => {}
                     Some(Gesture::Local) => {
+                        // A Shift press over a selection that leaves the slop
+                        // was a drag, not the click that extends: the selection
+                        // starts again at the pressed cell, and a reference
+                        // under it no longer opens.
+                        if let Some(pressed) = self.shift_press.take() {
+                            terminal_selection::begin(term, pressed);
+                            self.armed_over_selection = false;
+                        }
                         if let Some(position) = viewport.clamped_position(term, input.x, input.y) {
                             terminal_selection::update(term, position);
                             // Past the top or bottom edge of a primary screen
@@ -491,6 +506,7 @@ impl Pointer {
                     _ => self.gesture.take(),
                 };
                 self.press_at = None;
+                self.shift_press = None;
                 self.autoscroll = None;
                 // Whether this release opens is decided by the press (armed with
                 // the reference and the kind of click), the slop and the grid

@@ -1921,17 +1921,29 @@ fn grid_rect(frame: &Frame) -> crate::grid_damage::GridRect {
     )
 }
 
-/// The pane's terminal content changed: repaint the rows that differ, or the
-/// whole pane when that cannot be told (`grid_damage`).
+/// The console pane takes the pointer: its console is the one the Workspace
+/// routes input to, nothing modal stands over it, and its frame holds the
+/// keyboard focus and is shown and active. Every pointer event and every
+/// autoscroll tick pass this one gate; when it fails the pane's gesture ends
+/// (`finish_pointer`).
+fn pane_takes_pointer(focus: &Focus, id: ConsoleId, frame: &Frame) -> bool {
+    focus.accepts_pointer_replay(id) && frame.has_focus() && frame.visible_r() && frame.active_r()
+}
+
 /// How often a drag held past a pane's edge scrolls one more line.
 const AUTOSCROLL_INTERVAL: f64 = 0.05;
 
 /// The repeating tick of a selection drag held past the grid's top or bottom
 /// edge (SPEC-0002 §6.7 `autoscroll`). It stops itself once the pointer says
 /// the drag is no longer there (release, focus loss, a drag back inside) and
-/// when the pane, its session or its pointer is gone.
+/// when the pane, its session or its pointer is gone. Each tick first applies
+/// the pointer gate (`pane_takes_pointer`): a pane that stopped taking the
+/// pointer with no release reaching it (a card deactivating the host) ends the
+/// gesture there, and the selection stays as last extended.
 fn start_autoscroll(
     frame: Frame,
+    id: ConsoleId,
+    focus: std::rc::Weak<Focus>,
     session: std::rc::Weak<RefCell<Session>>,
     pointer: std::rc::Weak<RefCell<crate::terminal_pointer::Pointer>>,
     running: Rc<Cell<bool>>,
@@ -1947,6 +1959,15 @@ fn start_autoscroll(
                     // Busy with an event this instant: try again next tick.
                     return true;
                 };
+                let Some(focus) = focus.upgrade() else {
+                    return false;
+                };
+                if !pane_takes_pointer(&focus, id, &frame) {
+                    if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
+                        frame.redraw();
+                    }
+                    return false;
+                }
                 let viewport = console_viewport(&frame, session.geometry.actual.text);
                 if !pointer.autoscroll(&mut session.term, viewport) {
                     return false;
@@ -1962,6 +1983,8 @@ fn start_autoscroll(
     });
 }
 
+/// The pane's terminal content changed: repaint the rows that differ, or the
+/// whole pane when that cannot be told (`grid_damage`).
 fn request_grid_repaint(frame: &mut Frame, session: &mut Session, attention: terminal_attention::Attention) {
     let status = crate::grid_damage::status_key(&attention.header_status(&session.status_label()));
     let text = session.geometry.actual.text;
@@ -2488,11 +2511,7 @@ fn new_pane(
             crate::terminal_links::update_hand_cursor(frame, false);
             return;
         }
-        if !focus.accepts_pointer_replay(id)
-            || !frame.has_focus()
-            || !frame.visible_r()
-            || !frame.active_r()
-        {
+        if !pane_takes_pointer(&focus, id, frame) {
             if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
                 frame.redraw();
             }
@@ -2597,6 +2616,8 @@ fn new_pane(
                 if !autoscrolling.replace(true) {
                     start_autoscroll(
                         frame.clone(),
+                        id,
+                        pointer_focus.clone(),
                         pointer_session.clone(),
                         Rc::downgrade(&pointer_state),
                         autoscrolling.clone(),

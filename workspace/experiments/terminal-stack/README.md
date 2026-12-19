@@ -215,7 +215,8 @@ layout (Ctrl+Shift+! is workspace 1).
 In the terminal, Shift+Page Up and Shift+Page Down page through history; paste is
 Shift+Insert (Command+V on macOS) and copy is Ctrl+Shift+C (Command+C), so plain
 Ctrl+V and Ctrl+C reach the program. Dragging selects text, and Shift+drag selects
-locally while a program has mouse tracking on. Selecting text in a console makes
+locally while a program has mouse tracking on, also when text is already
+selected. Shift+click extends the selection to the clicked cell. Selecting text in a console makes
 it what a middle click pastes into any console whose program has no mouse tracking
 on. On X11 the selection is also the desktop's PRIMARY, so other programs paste it,
 and a newer selection made in another program wins. On Wayland and macOS a middle
@@ -329,7 +330,9 @@ can arrive later. The observer leaves the child waitable until it acquires the
 same lock used by close signals. It reaps the child and clears the stored PID
 under that lock, preventing a close signal from targeting a reused PID.
 
-Drag to select text, or double-click to select a word. Right-click in the
+Drag to select text, double-click to select a word, or triple-click to select a
+line. Shift+click extends the selection to the clicked cell, and holding a drag
+past the top or bottom edge scrolls the history and keeps selecting. Right-click in the
 grid for Copy and Paste, or use the Menu key. On macOS Control-click also
 opens the menu. Hold Shift while right-clicking to override a terminal
 program's mouse tracking. Single-line editors have their own Cut, Copy,
