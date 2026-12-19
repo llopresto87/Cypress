@@ -2929,7 +2929,9 @@ fn new_pane(
 }
 
 /// An operating-system error in words a reader of the sidebar can act on: no
-/// error number, and the common causes named.
+/// error number, and the common causes named. A plant error already in words
+/// (such as `plant::MISSING_SEED_MARKER`) reads as itself, lowercased to follow
+/// the colon.
 fn plain_records_error(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
     if lower.contains("no such file") || lower.contains("not found") {
@@ -9798,14 +9800,24 @@ pub(crate) fn run(
                         (id, String::new(), Some(plant))
                     }
 
-                    Update::Ready(id, Err(error)) => (
-                        id,
-                        format!(
-                            "CYPRESS records unavailable for this folder: {}. Choose Refresh to retry.",
-                            plain_records_error(&error.to_string())
-                        ),
-                        None,
-                    ),
+                    Update::Ready(id, Err(error)) => {
+                        let error = error.to_string();
+                        // The missing seed marker reads as declared, with no
+                        // retry (SPEC-0002 §4 Declared values).
+                        let retry = if error == crate::plant::MISSING_SEED_MARKER {
+                            ""
+                        } else {
+                            " Choose Refresh to retry."
+                        };
+                        (
+                            id,
+                            format!(
+                                "CYPRESS records unavailable for this folder: {}.{retry}",
+                                plain_records_error(&error)
+                            ),
+                            None,
+                        )
+                    }
                 };
                 let project = ProjectId::Registered(id);
                 if let Some(inspector) = &mut inspector {
