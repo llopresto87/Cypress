@@ -474,6 +474,11 @@ pub(super) struct Reader {
     refreshing: bool,
     #[cfg(feature = "plant-link-check")]
     refresh_allowed: bool,
+    /// A sidebar Refresh froze the open document while the records reload: read
+    /// it again once they are back, so a document no byte of which changed
+    /// returns to current (SPEC-0002 UNCHANGED_REFRESH_KEEPS_THE_DOCUMENT_CURRENT).
+    #[cfg(feature = "plant-link-check")]
+    reread_with_records: bool,
     #[cfg(feature = "plant-link-check")]
     search_offset: Option<u64>,
     #[cfg(feature = "plant-link-check")]
@@ -1309,6 +1314,8 @@ impl Reader {
             #[cfg(feature = "plant-link-check")]
             refresh_allowed: true,
             #[cfg(feature = "plant-link-check")]
+            reread_with_records: false,
+            #[cfg(feature = "plant-link-check")]
             search_offset: None,
             #[cfg(feature = "plant-link-check")]
             text_revision,
@@ -1598,6 +1605,19 @@ impl Reader {
                 }
             }
         }
+        if allowed && std::mem::take(&mut self.reread_with_records) && self.stale {
+            self.refresh_snapshot();
+        }
+    }
+
+    /// The project's records are being reloaded on the user's Refresh: the
+    /// open document shows as a previous snapshot until they are back, then is
+    /// read again (`set_refresh_allowed`).
+    #[cfg(feature = "plant-link-check")]
+    pub(super) fn refresh_with_records(&mut self) {
+        self.set_refresh_allowed(false);
+        self.mark_stale("Project metadata is being refreshed. The previous document snapshot is still displayed.");
+        self.reread_with_records = self.stale;
     }
 
     #[cfg(feature = "plant-link-check")]

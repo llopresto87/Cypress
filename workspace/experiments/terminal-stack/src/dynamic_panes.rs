@@ -7685,8 +7685,7 @@ pub(crate) fn run(
                                     {
                                         metadata.invalidate(id);
                                         if let Some(reader) = &mut reader {
-                                            reader.set_refresh_allowed(false);
-                                            reader.mark_stale("Project metadata is being refreshed. The previous document snapshot is still displayed.");
+                                            reader.refresh_with_records();
                                         }
                                         #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
                                         if let Some(watch) = &mut project_watch {
