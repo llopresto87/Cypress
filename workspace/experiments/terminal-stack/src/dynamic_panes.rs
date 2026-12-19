@@ -90,6 +90,9 @@ const MIN_WIDTH: i32 = 180;
 const MIN_HEIGHT: i32 = 138;
 const WINDOW_MIN_WIDTH: i32 = 730;
 const WINDOW_MIN_HEIGHT: i32 = 400;
+/// The largest side border or title bar, in logical px, a window frame is
+/// taken to have; a larger one is a frame not yet resized to the window.
+const FRAME_DECORATION_LIMIT: i32 = 64;
 /// Roomy enough for the sidebar, a few consoles and the document inspector.
 /// `fit_window` clamps it to the screen, and the saved size wins once there is one.
 const DEFAULT_WINDOW_SIZE: (i32, i32) = (1440, 900);
@@ -2086,19 +2089,50 @@ fn work_area_is_plausible(x: i32, y: i32, w: i32, h: i32) -> bool {
     w > 0 && h > 0 && w <= LIMIT && h <= LIMIT && x.abs() <= LIMIT && y.abs() <= LIMIT
 }
 
+/// The minimum size the window asks the window manager for: the workspace's
+/// usable minimum, never more than the screen's work area. At a system scale
+/// the minimum grows with it (730 logical px is 1460 at 2x), and a hint wider
+/// than the screen let the window manager place the window below it
+/// (SPEC-0002 WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN, §7.6
+/// WINDOW_HINT_WIDER_THAN_THE_SCREEN). The content keeps its own minimum
+/// (`fit_window_content`), so only right or bottom content passes the edge.
+fn window_size_hint_minimum((x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32) {
+    if work_area_is_plausible(x, y, w, h) {
+        (WINDOW_MIN_WIDTH.min(w), WINDOW_MIN_HEIGHT.min(h))
+    } else {
+        (WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
+    }
+}
+
 fn fit_window(window: &mut Window, requested: (i32, i32)) -> (i32, i32) {
     let (x, y, w, h) = app::screen_work_area(window.screen_num());
     if !work_area_is_plausible(x, y, w, h) {
         window.set_size(requested.0, requested.1);
         return requested;
     }
+    let side_border = (window.decorated_w() - window.w()).max(0) / 2;
+    let title_bar = (window.decorated_h() - window.h()).max(0);
+    // A frame the window manager has not yet resized to the window reports the
+    // old size as its decoration: at 2x a 401 px "title bar" placed the window
+    // below the screen (SPEC-0002 WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN). Such
+    // a measurement fits the size only and leaves the position where it is.
+    let measured = side_border <= FRAME_DECORATION_LIMIT && title_bar <= FRAME_DECORATION_LIMIT;
     let fitted = fit_window_content(
         (window.x(), window.y()),
         requested,
         Bounds { x, y, w, h },
-        (window.decorated_w() - window.w()).max(0) / 2,
-        (window.decorated_h() - window.h()).max(0),
+        if measured { side_border } else { 0 },
+        if measured { title_bar } else { 0 },
     );
+    let fitted = if measured {
+        fitted
+    } else {
+        Bounds {
+            x: window.x(),
+            y: window.y(),
+            ..fitted
+        }
+    };
     if Bounds::of(window) != fitted {
         fitted.apply(window);
     }
@@ -5023,7 +5057,9 @@ pub(crate) fn run(
             app::awake();
         }
     });
-    window.size_range(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT, 0, 0);
+    let (minimum_width, minimum_height) =
+        window_size_hint_minimum(app::screen_work_area(window.screen_num()));
+    window.size_range(minimum_width, minimum_height, 0, 0);
     let shortcut_focus = focus.clone();
     let shortcut_widgets = [
         &arrange.previous,
