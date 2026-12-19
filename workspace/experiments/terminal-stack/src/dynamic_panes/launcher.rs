@@ -440,6 +440,15 @@ pub(super) fn unavailable_message(path: &Path) -> String {
     )
 }
 
+/// What the Projects banner says when Relocate is asked for a project whose
+/// folder is still there: nothing changed (SPEC-0002 §4.6, the owner's answer
+/// "Refuse with a notice"). It names the project, never the chosen folder.
+pub(super) fn relocate_refused_message(name: &str) -> String {
+    format!(
+        "{name} is still in its folder, so Relocate changed nothing. Relocate finds a project whose folder is missing or was replaced."
+    )
+}
+
 /// The wording when a requested split does not fit.
 pub(super) fn infeasible_split(placement: Placement) -> String {
     match placement {

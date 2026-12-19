@@ -113,6 +113,12 @@ impl Project {
         (self.identity.device, self.identity.inode)
     }
 
+    /// The registered folder is still at its path and is the same folder: not
+    /// moved away, deleted or replaced since it was registered.
+    pub(in crate::dynamic_panes) fn still_in_place(&self) -> bool {
+        open_directory(&self.path).is_ok_and(|(_, identity)| identity == self.identity)
+    }
+
     pub(in crate::dynamic_panes) fn persistent_identity(&self) -> io::Result<SavedIdentity> {
         self.saved_identity
             .ok_or_else(|| invalid("This filesystem cannot establish a durable project identity"))

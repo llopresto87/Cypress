@@ -6432,22 +6432,44 @@ pub(crate) fn run(
                                 panel.set_banner(launcher::Banner::Error(message.into()))
                             }
                             folder_picker::Outcome::Chosen(text) => {
-                                if let Some(form) = &mut registration {
-                                    form.set_feedback(&match &relocating {
-                                        Some(key) => format!(
-                                            "Relocate {}: registering the chosen folder…",
-                                            launcher::folder_name(key)
-                                        ),
-                                        None => "Registering the chosen folder…".to_owned(),
-                                    });
+                                // Relocate finds a project whose folder is missing or
+                                // was replaced. One whose row is available and whose
+                                // folder is, as the chooser returns, still in place
+                                // keeps its records as they are, whatever was chosen
+                                // (SPEC-0002 §4.6): the banner says so, nothing else runs.
+                                let present = relocating.as_ref().and_then(|key| {
+                                    launcher_rows(&registry, &launcher_records, &panes, &launcher_missing)
+                                        .into_iter()
+                                        .find(|row| {
+                                            &row.key == key
+                                                && row.available
+                                                && row.project
+                                                    .and_then(|id| registry.get(id))
+                                                    .is_some_and(|project| project.still_in_place())
+                                        })
+                                });
+                                if let Some(row) = present {
+                                    panel.set_banner(launcher::Banner::Error(
+                                        launcher::relocate_refused_message(&row.name),
+                                    ));
+                                } else {
+                                    if let Some(form) = &mut registration {
+                                        form.set_feedback(&match &relocating {
+                                            Some(key) => format!(
+                                                "Relocate {}: registering the chosen folder…",
+                                                launcher::folder_name(key)
+                                            ),
+                                            None => "Registering the chosen folder…".to_owned(),
+                                        });
+                                    }
+                                    if relocating.is_none() {
+                                        direct_open = Some(panel.placement());
+                                    }
+                                    launcher_relocating = relocating;
+                                    picked_text = Some(text);
+                                    close = true;
+                                    form = true;
                                 }
-                                if relocating.is_none() {
-                                    direct_open = Some(panel.placement());
-                                }
-                                launcher_relocating = relocating;
-                                picked_text = Some(text);
-                                close = true;
-                                form = true;
                             }
                         }
                     }
