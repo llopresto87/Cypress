@@ -228,6 +228,76 @@ fn an_over_limit_osc52_is_skipped_and_the_session_goes_on() {
     assert!(lost.is_empty(), "an over-limit OSC 52 lost the session or its output:\n{}", lost.join("\n"));
 }
 
+/// A listener that records the text of every clipboard store the engine raises.
+#[derive(Clone, Default)]
+struct Stores(Arc<Mutex<Vec<String>>>);
+impl EventListener for Stores {
+    fn send_event(&self, event: TerminalEvent) {
+        if let TerminalEvent::ClipboardStore(_, text) = event {
+            self.0.lock().unwrap().push(text);
+        }
+    }
+}
+
+#[test]
+fn an_over_limit_osc52_stores_nothing_and_its_skip_ends_at_its_terminator() {
+    // The session's parser under an engine that stores (OnlyCopy), so a skip
+    // that dispatched its truncated prefix would copy it. Selector `cc` makes
+    // that prefix (`52cc` and 65 532 base64 bytes, the 65 536 kept) decode.
+    let over = base64("a".repeat(49_150).as_bytes());
+    let next = base64(b"NEXT");
+    const AFTER: &str = "\x1b[31mZ\x1b[mAFTER\r\n";
+    // The split framings cross the limit in one parser call and end the copy
+    // in the next; the expiring one replays its first read through the
+    // synchronized-output deadline, as `expire_synchronized_output` does.
+    const SPLIT: &str = " split across two reads";
+    const EXPIRED: &str = " in synchronized output that expires before its end";
+    let mut wrong = Vec::new();
+    for (end_name, end) in [("BEL", BEL), ("ST", ST), ("CAN", CAN), ("SUB", SUB), ("a bare ESC", "")] {
+        for framing in ["", " inside synchronized output", SPLIT, EXPIRED] {
+            let case = format!("ended by {end_name}{framing}");
+            let mut bytes = [osc52("cc", &over, end), AFTER.as_bytes().to_vec()].concat();
+            match framing {
+                " inside synchronized output" => bytes = synchronized(&bytes),
+                EXPIRED => bytes = [SYNC_BEGIN, &bytes].concat(),
+                _ => {}
+            }
+            let end_at = bytes.len() - AFTER.len() - end.len();
+            let reads = if framing == SPLIT || framing == EXPIRED {
+                vec![&bytes[..end_at], &bytes[end_at..]]
+            } else {
+                vec![&bytes[..]]
+            };
+
+            let stores = Stores::default();
+            let config = Config { osc52: Osc52::OnlyCopy, ..Config::default() };
+            let mut term = Term::new(config, &TermSize::new(40, 4), stores.clone());
+            let mut parser = session_processor();
+            for (index, read) in reads.iter().enumerate() {
+                let mut result = parser.advance_guarded(&mut term, read, |_, _| true);
+                if framing == EXPIRED && index == 0 {
+                    result = result.and(parser.stop_sync_guarded(&mut term, |_, _| true));
+                }
+                if let Err(error) = result {
+                    wrong.push(format!("{case}: the parser stopped: {error:?}"));
+                }
+            }
+            if !std::mem::take(&mut *stores.0.lock().unwrap()).is_empty() {
+                wrong.push(format!("{case}: the skipped copy raised a store"));
+            }
+            if !parser.take_discarded_osc52() || parser.take_discarded_osc52() {
+                wrong.push(format!("{case}: the discard was not reported exactly once"));
+            }
+            // The skip ended at the terminator: the next in-limit copy stores.
+            let _ = parser.advance_guarded(&mut term, &osc52("c", &next, BEL), |_, _| true);
+            if *stores.0.lock().unwrap() != ["NEXT"] {
+                wrong.push(format!("{case}: the next in-limit copy was not stored"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "an over-limit OSC 52 was not skipped cleanly:\n{}", wrong.join("\n"));
+}
+
 /// Every OSC 52 query form of SPEC-0002 §10's query row (classes 2, 4, 5, 6).
 fn query_forms() -> Vec<(&'static str, Vec<u8>)> {
     vec![
