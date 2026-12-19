@@ -31,8 +31,8 @@ SIDEBAR_REFRESH = (253, 207)            # a records page: Refresh
 FIRST_TERMINAL_LINE = (330, 128)        # the first line of a console's screen
 NEW_WORKSPACE = (675, 29)               # top bar with one workspace: +
 # The top bar with two workspaces: the shown chip is wide, the other narrow.
-CHIP_1 = (562, 29)
-CHIP_2_NARROW = (674, 29)
+CHIP_1 = (435, 29)
+CHIP_2_NARROW = (547, 29)
 SEARCH_BUTTON = (802, 29)               # the search field, narrowed to a button
 CLOSE_WORKSPACE = (415, 151)            # on the Close workspace card window
 

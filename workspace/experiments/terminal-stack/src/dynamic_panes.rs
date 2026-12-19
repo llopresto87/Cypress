@@ -286,9 +286,13 @@ fn search_shortcut(key: Key, state: Shortcut) -> bool {
 
 /// The project the frame shows (SPEC-0002 §6.9 `frame_context`): the selected
 /// console's own; with a plain terminal or nothing selected, the project last
-/// carried (`carried`, kept here). A workspace with no console shown (new,
-/// emptied, or every console minimized) gives the sidebar, the reader and the
-/// status bar no project: the carried context is kept, unused, for the return.
+/// carried (`carried`, kept here). The carried project outlives the console it
+/// came from, so closing that console or its workspace leaves the bars where a
+/// plain switch away would (CLOSING_A_WORKSPACE_KEEPS_THE_SIDEBAR_A_SWITCH_KEEPS);
+/// only forgetting the project drops it. A workspace with no console shown
+/// (new, emptied, or every console minimized) gives the sidebar, the reader and
+/// the status bar no project: the carried context is kept, unused, for the
+/// return.
 fn frame_context(
     focus: &Focus,
     panes: &HashMap<ConsoleId, Pane>,
@@ -307,10 +311,8 @@ fn frame_context(
         // rather than a stale project.
         *carried = None;
     }
-    own.or_else(|| {
-        carried.filter(|carried| selected_without_project && panes.contains_key(&carried.console))
-    })
-    .filter(|_| workspace_shows_console)
+    own.or_else(|| carried.filter(|_| selected_without_project))
+        .filter(|_| workspace_shows_console)
 }
 
 /// Where a pane's built-in chords send their requests: the reader, the
@@ -5216,8 +5218,9 @@ pub(crate) fn run(
     // terminal, consumed by the New terminal handling that follows it.
     let mut next_terminal_placement: Option<launcher::Placement> = None;
     // The last project the bars showed. Selecting a plain terminal (or nothing)
-    // keeps the sidebar and the inspector on it, so the layout does not jump;
-    // selecting a console of another project replaces it.
+    // keeps the sidebar and the inspector on it, so the layout does not jump,
+    // even after its console closes; selecting a console of another project
+    // replaces it, and forgetting the project drops it.
     let mut sticky_context: Option<reader::Context> = None;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
@@ -5773,6 +5776,11 @@ pub(crate) fn run(
                                 // Only the recorded registration is removed. Existing
                                 // consoles are checked before queueing this edit.
                                 registry.remove(project);
+                                if sticky_context
+                                    .is_some_and(|carried| carried.project == ProjectId::Registered(project))
+                                {
+                                    sticky_context = None;
+                                }
                                 #[cfg(feature = "plant-link-check")]
                                 {
                                     metadata.invalidate(project);
