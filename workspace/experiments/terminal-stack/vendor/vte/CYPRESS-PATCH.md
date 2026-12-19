@@ -16,6 +16,17 @@ synchronized replay. Either rejection is permanent and stops callbacks
 before later terminal data can change the grid or produce responses.
 Ordinary callers can continue using the existing APIs without opting in.
 
+One OSC is exempt from the permanent stop. When the configured payload limit
+is reached in an OSC whose first parameter, closed by its `;`, is exactly
+`52`, the parser keeps no further byte of it, dispatches nothing of it, and
+ends it where any OSC ends: at BEL, CAN, SUB or any ESC, including ST. The
+output after it is parsed as after an in-limit OSC. The skip uses a flag of
+its own that never stops the advance loops, and it holds across reads and
+in synchronized replay. `052`, `521`, a `52` with no closed first parameter
+and every other OSC keep the permanent stop, as does an OSC 52 that fills a
+`no_std` parser's fixed buffer. `Parser::take_discarded_osc52` and
+`Processor::take_discarded_osc52` report each skipped OSC 52 once.
+
 The guarded processor also offers an optional hook directly after dispatching
 each indexed or dynamic color query, including queries inside synchronized
 output. Alacritty 0.25.1 emits its `ColorRequest` synchronously at that point.
