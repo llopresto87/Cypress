@@ -212,17 +212,8 @@ pub(super) fn handle_input(input: &mut Input, event: Event, allow_paste: bool) -
     if chosen_by_user(event) && input.active_r() && input.visible_r() {
         NOTED.replace(Some(input.clone()));
     }
-    #[cfg(target_os = "linux")]
-    if event == Event::KeyDown && input.has_focus() {
-        use fltk::enums::{Key, Shortcut};
-        let key = app::event_key();
-        let state = app::event_state();
-        if (state.contains(Shortcut::Ctrl)
-            && [Key::from_char('c'), Key::from_char('x'), Key::Insert].contains(&key))
-            || (state.contains(Shortcut::Shift) && key == Key::Delete)
-        {
-            crate::terminal_paste::prepare_copy();
-        }
+    if input.has_focus() && crate::terminal_paste::is_field_copy_key(event) {
+        crate::terminal_paste::prepare_copy();
     }
     if matches!(event, Event::Unfocus | Event::Hide | Event::Deactivate) {
         let owner = input.as_widget_ptr() as usize;

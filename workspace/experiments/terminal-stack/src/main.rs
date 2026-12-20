@@ -4684,6 +4684,16 @@ fn reader_link_at(
     demo.link_at(reader_text_position(display, text, x, y)?)
 }
 
+/// Whether a plain press at `position` falls outside the reader's selection.
+/// The reader's handler runs before FLTK's (its right press moves the copy
+/// epoch before FLTK's menu copies), so FLTK has not yet cleared a selection
+/// the press is outside of; a press inside one starts FLTK's drag and keeps it.
+#[cfg(feature = "plant-link-check")]
+fn press_outside_selection(text: &TextBuffer, position: usize) -> bool {
+    text.selection_position()
+        .is_none_or(|(start, end)| !(start as usize..end as usize).contains(&position))
+}
+
 #[cfg(feature = "plant-link-check")]
 fn reader_text_position(display: &TextDisplay, text: &TextBuffer, x: i32, y: i32) -> Option<usize> {
     use fltk::text::PositionType::Character;
@@ -4745,6 +4755,9 @@ fn install_reader_link_handler(
 ) {
     let text = reader.text.clone();
     let mut press = None;
+    // Runs before FLTK's handler, so the right press moves the copy epoch
+    // before FLTK's menu copies.
+    reader.display.super_handle_first(false);
     reader.display.handle(move |display, event| {
         terminal_paste::prepare_display_copy(event);
         let x = app::event_x();
@@ -4762,10 +4775,11 @@ fn install_reader_link_handler(
                     app::redraw();
                 }
                 press = None;
-                if plain_left() && !text.selected() {
-                    if let Some(hit) = reader_link_at(display, &text, &demo.borrow(), x, y) {
-                        press = Some((x, y, hit));
-                    }
+                if plain_left() {
+                    press = reader_text_position(display, &text, x, y)
+                        .filter(|&position| press_outside_selection(&text, position))
+                        .and_then(|position| demo.borrow().link_at(position))
+                        .map(|hit| (x, y, hit));
                 }
             }
             Event::Released => {
@@ -5884,6 +5898,9 @@ fn fixed_terminal_fixture(
     set_reader_text(&mut reader, "SPECIFICATION · FIXTURE\n\nSelecting a console changes\nthe active plant context.\n\nSource and evidence are simulated.");
     if !real_link_mode {
         let reader_paste = clipboard_paste.clone();
+        // Runs before FLTK's handler, so the right press moves the copy
+        // epoch before FLTK's menu copies.
+        reader.display.super_handle_first(false);
         reader.display.handle(move |_, event| {
             terminal_paste::prepare_display_copy(event);
             if matches!(event, Event::Push | Event::Focus) {

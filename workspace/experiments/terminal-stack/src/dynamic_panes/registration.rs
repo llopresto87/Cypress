@@ -549,7 +549,19 @@ impl Form {
         escape(&mut add, send, &focus);
         escape(&mut browse, send, &focus);
         escape(&mut projects, send, &focus);
-        escape(&mut cwd, send, &focus);
+        // FLTK's own Copy (its keys and its right-button menu) writes
+        // CLIPBOARD: this handler runs first and moves the copy epoch.
+        let cwd_focus = focus.clone();
+        cwd.super_handle_first(false);
+        cwd.handle(move |output, event| {
+            if (output.has_focus() && crate::terminal_paste::is_field_copy_key(event))
+                || (event == Event::Push && app::event_mouse_button() == app::MouseButton::Right)
+            {
+                crate::terminal_paste::prepare_copy();
+            }
+            theme::outlined::hover(output, event);
+            handle_form_event(event, send, &cwd_focus)
+        });
         let executable_focus = focus.clone();
         super::text_edit_menu::install(&mut executable, move |input, event| {
             theme::outlined::hover(input, event);

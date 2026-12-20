@@ -1119,8 +1119,10 @@ impl Reader {
         let link_text = surface.text.clone();
         #[cfg(feature = "plant-link-check")]
         let mut link_press = None;
+        // This handler runs before FLTK's: FLTK opens its right-button menu
+        // and copies inside the press, so the copy epoch must move first.
+        surface.display.super_handle_first(false);
         surface.display.handle(move |_display, event| {
-            // FLTK's own Copy below writes CLIPBOARD: move the copy epoch first.
             crate::terminal_paste::prepare_display_copy(event);
             #[cfg(feature = "plant-link-check")]
             {
@@ -1133,10 +1135,11 @@ impl Reader {
                 match event {
                     NativeEvent::Push => {
                         link_press = None;
-                        if plain_left && !link_text.selected() {
+                        if plain_left {
                             link_press = crate::reader_text_position(
                                 _display, &link_text, position.0, position.1,
                             )
+                            .filter(|&byte| crate::press_outside_selection(&link_text, byte))
                             .map(|byte| (position, byte, link_revision.get()));
                         }
                     }

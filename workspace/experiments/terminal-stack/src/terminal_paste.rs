@@ -41,6 +41,20 @@ pub(crate) fn prepare_display_copy(event: fltk::enums::Event) {
     }
 }
 
+/// The copy keys FLTK's own text fields serve themselves (`Fl_Input_`): Ctrl,
+/// or Command on macOS, with C, X or Insert, and Shift+Delete. A field's
+/// handler, run before FLTK's, moves the copy epoch on them
+/// (SPEC-0002 USER_COPY_OUTSIDE_THE_COPY_EPOCH).
+pub(crate) fn is_field_copy_key(event: fltk::enums::Event) -> bool {
+    use fltk::{app, enums::{Event, Key, Shortcut}};
+    let key = app::event_key();
+    let state = app::event_state();
+    event == Event::KeyDown
+        && ((state.intersects(Shortcut::Ctrl | Shortcut::Command)
+            && [Key::from_char('c'), Key::from_char('x'), Key::Insert].contains(&key))
+            || (state.contains(Shortcut::Shift) && key == Key::Delete))
+}
+
 /// Share a console selection as the X11 PRIMARY selection (SPEC-0002
 /// CONSOLE_SELECTION_SETS_PRIMARY_ON_X11), so other programs' middle click
 /// pastes it. Only on X11: FLTK 1.5.23 hands nothing but the clipboard to a
