@@ -1,10 +1,11 @@
 //! A program's OSC 52 copy, from the engine to the session (SPEC-0002 §6.6,
-//! trust path; increments 63 and 66).
+//! trust path; increments 63, 66 and 79).
 //!
 //! The fed-`Session` rows open a real PTY session whose program prints
 //! nothing (`sleep`) and replace its output channel with one the test feeds,
 //! so every byte the engine parses is the test's: they need PTY access and
-//! run as `-- --ignored osc52_tests`. The query row drives the real engine
+//! run as `-- --ignored osc52_tests`. The `seen` rows (§6.6 `seen`) drive the
+//! session's turns as `run()` makes them: `show_output`, then a receive. The query row drives the real engine
 //! and the session's `EventSink` with no PTY and runs in the ordinary
 //! `cargo test`. All text is synthetic.
 
@@ -45,7 +46,8 @@ fn synchronized(bytes: &[u8]) -> Vec<u8> {
     [SYNC_BEGIN, bytes, SYNC_END].concat()
 }
 
-/// A real session, on screen, whose output the test writes.
+/// A real session, on screen, whose output the test writes. Its queue holds
+/// more chunks than one receive takes, so a row can fill it past the bound.
 struct Fed {
     session: Session,
     output: SyncSender<Vec<u8>>,
@@ -56,7 +58,7 @@ impl Fed {
         let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", "exec sleep 60"]);
         let mut session = Session::open_command(command).unwrap();
-        let (output, receiver) = sync_channel(4);
+        let (output, receiver) = sync_channel(OUTPUT_CHUNKS_PER_RECEIVE * 4);
         session.output = Some(receiver);
         session.show_output(true);
         Self { session, output }
@@ -85,6 +87,29 @@ impl Fed {
 
     fn taken(&mut self) -> Option<String> {
         self.session.take_clipboard_store().map(|store| store.text)
+    }
+
+    /// Bytes the program wrote, queued for a later receive.
+    fn queue(&self, bytes: &[u8]) {
+        self.output.send(bytes.to_vec()).unwrap();
+    }
+
+    /// One UI turn for this pane as `run()` makes it: `show_output`, then the
+    /// receive the turn allows (a reveal always receives), at `now`.
+    fn turn_at(&mut self, shown: bool, receive: bool, now: Instant) {
+        let revealed = self.session.show_output(shown);
+        if receive || revealed {
+            self.session.receive_at(now);
+        }
+    }
+
+    fn turn(&mut self, shown: bool, receive: bool) {
+        self.turn_at(shown, receive, Instant::now());
+    }
+
+    /// The store the engine dispatched, as (text, seen).
+    fn store(&mut self) -> Option<(String, bool)> {
+        self.session.take_clipboard_store().map(|store| (store.text, store.seen))
     }
 }
 
@@ -361,4 +386,159 @@ fn a_clipboard_query_is_never_answered() {
     sink.send_event(TerminalEvent::ClipboardLoad(ClipboardType::Selection, answer));
     let replies = sink.0.lock().unwrap();
     assert!(replies.events.is_empty() && !replies.overflow, "the sink queued a clipboard load");
+}
+
+/// How a buffer held by synchronized output is replayed in a turn on screen
+/// after the reveal (§6.6 `seen`, `synchronized_output`): its 150 ms timeout,
+/// its end, or its overflow.
+fn replays() -> Vec<(&'static str, Box<dyn Fn(&mut Fed)>)> {
+    vec![
+        ("its timeout", Box::new(|fed: &mut Fed| {
+            fed.turn_at(true, true, Instant::now() + Duration::from_millis(200))
+        })),
+        ("its end", Box::new(|fed: &mut Fed| {
+            fed.queue(SYNC_END);
+            fed.turn(true, true);
+        })),
+        ("its overflow", Box::new(|fed: &mut Fed| {
+            fed.queue(&vec![b'\r'; 0x20_0000]);
+            fed.turn(true, true);
+        })),
+    ]
+}
+
+/// A copy held by synchronized output is replayed after the reveal, and each
+/// way it was fed and replayed, its store must carry `seen == false`.
+fn held_copy_cases(fed_while: &str, feed: impl Fn(&mut Fed)) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (replay, run) in replays() {
+        let mut fed = Fed::new();
+        feed(&mut fed);
+        if fed.store().is_some() {
+            wrong.push(format!("{fed_while}, replayed by {replay}: synchronized output did not hold the copy"));
+            continue;
+        }
+        fed.turn(true, true); // the reveal has found the queue empty: this turn is seen
+        run(&mut fed);
+        match fed.store() {
+            Some((text, false)) if text == "HIDDEN" => {}
+            store => wrong.push(format!("{fed_while}, replayed by {replay}: the store is {store:?}")),
+        }
+    }
+    wrong
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_held_by_synchronized_output_while_hidden_is_unseen_when_replayed() {
+    // security.spec0002-g64 probe (a), F-64.1, §8 "seen, synchronized output":
+    // the copy after `ESC [ ? 2026 h`, received while the pane is hidden, is
+    // replayed in a receive after the reveal. Red at 1834316: the sink stamps
+    // `seen` at dispatch, so each replay marks it seen.
+    let wrong = held_copy_cases("received while hidden", |fed| {
+        fed.turn(false, false);
+        fed.queue(&[SYNC_BEGIN, &osc52("c", &base64(b"HIDDEN"), BEL)].concat());
+        fed.turn(false, true);
+        fed.turn(true, false); // the reveal receive finds the queue empty
+    });
+    assert!(wrong.is_empty(), "a copy written while hidden was marked seen on its replay:\n{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_held_by_synchronized_output_in_the_reveal_receive_is_unseen_when_replayed() {
+    // security.spec0002-g64 probe (a'), F-64.1: queued while hidden (the
+    // HIDDEN_OUTPUT_WAKE hold), first received in the reveal receive, which
+    // the held buffer keeps, and replayed in a later receive on screen. Red at
+    // 1834316 for the same reason as the row above.
+    let wrong = held_copy_cases("first received in the reveal receive", |fed| {
+        fed.turn(false, false);
+        fed.queue(&[SYNC_BEGIN, &osc52("c", &base64(b"HIDDEN"), BEL)].concat());
+        fed.turn(true, false); // the reveal receive takes it into the buffer
+    });
+    assert!(wrong.is_empty(), "a copy written while hidden was marked seen on its replay:\n{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_queued_while_hidden_past_the_reveal_receives_bound_is_unseen() {
+    // security.spec0002-g64 probe (b), F-64.1: more chunks were queued while
+    // hidden than one receive takes (OUTPUT_CHUNKS_PER_RECEIVE), so the copy
+    // is parsed in the turn after the reveal. The reveal lasts until a receive
+    // finds the queue empty, and that receive is still the reveal's. Red at
+    // 1834316: the reveal ended with its first receive.
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    for _ in 0..OUTPUT_CHUNKS_PER_RECEIVE {
+        fed.queue(b"filler\r\n");
+    }
+    fed.queue(&osc52("c", &base64(b"HIDDEN"), BEL));
+    fed.turn(true, false); // the reveal receive: the bound's 16 chunks
+    assert_eq!(fed.store(), None, "the bound did not hold the copy back");
+    fed.turn(true, true);
+    assert_eq!(
+        fed.store(),
+        Some(("HIDDEN".into(), false)),
+        "a copy queued while hidden past the reveal receive's bound was marked seen"
+    );
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_received_while_hidden_or_in_the_reveal_receive_is_unseen() {
+    // Guard, security.spec0002-g64's positive control: the two paths GREEN 64
+    // marks unseen stay unseen, and the rows above can observe `seen == false`.
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    fed.queue(&osc52("c", &base64(b"HIDDEN"), BEL));
+    fed.turn(false, true);
+    assert_eq!(fed.store(), Some(("HIDDEN".into(), false)), "a copy received while hidden was marked seen");
+    fed.turn(false, false);
+    fed.queue(&osc52("c", &base64(b"REVEAL"), BEL));
+    fed.turn(true, false);
+    assert_eq!(fed.store(), Some(("REVEAL".into(), false)), "a copy in the reveal receive was marked seen");
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_received_after_the_reveal_found_the_queue_empty_is_seen() {
+    // Guard, §8 "the reveal ends at an empty queue" (PROGRAM_COPY_REACHES_THE_CLIPBOARD):
+    // once a receive of the reveal has found the queue empty, and a held
+    // buffer has been replayed, the next copy is seen. A reveal or a buffer
+    // mark that never ended would refuse every later copy of a shown pane and
+    // still pass the rows above.
+    let copy = osc52("c", &base64(b"SHOWN"), BEL);
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, fed: &mut Fed| {
+        fed.queue(&copy);
+        fed.turn(true, true);
+        if fed.store() != Some(("SHOWN".into(), true)) {
+            wrong.push(name.to_owned());
+        }
+    };
+
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    fed.turn(true, false); // the reveal receive finds the queue empty
+    check("after a reveal whose receive found the queue empty", &mut fed);
+
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    for _ in 0..=OUTPUT_CHUNKS_PER_RECEIVE {
+        fed.queue(b"filler\r\n");
+    }
+    fed.turn(true, false); // 16 chunks
+    fed.turn(true, true); // the 17th, then the queue is empty: the reveal's last receive
+    check("after a reveal past the receive bound", &mut fed);
+
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    fed.queue(&[SYNC_BEGIN, &osc52("c", &base64(b"HIDDEN"), BEL)].concat());
+    fed.turn(false, true);
+    fed.turn(true, false);
+    fed.turn_at(true, true, Instant::now() + Duration::from_millis(200)); // the buffer replayed
+    fed.store();
+    check("after a held buffer was replayed", &mut fed);
+
+    assert!(wrong.is_empty(), "a copy from a pane shown and past its reveal was not seen: {wrong:?}");
 }

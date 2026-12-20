@@ -28,6 +28,7 @@ import unittest
 from driver import POINTS, Session, wait_for
 from test_keyboard import menu_item, own_selection, project_console, open_reference, settled, \
     FIRST_ROW_OF_ONE, ONE
+from test_relocate import relocate_session, relocate_to
 
 PANE_NOTICE = (560, 80, 700, 22)        # one console in the 1440x900 window: its header's notice
 LEFT_NOTICE = (380, 80, 300, 22)        # two consoles: the left header's notice
@@ -43,6 +44,8 @@ COPY_PATH = (1381, 96)                  # the document inspector's copy-path but
 OPEN_DOCUMENT = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"     # the path it copies
 BESIDE_THE_READER = (630, 500)          # the console's grid beside the open document
 QUERY = (99, 341)                       # the Search project query
+CWD = (1015, 173)                       # the Launch console card's working-directory Output, open over
+                                        # one console (measured on the release build of 1834316)
 LIMIT = 49_149                          # decoded bytes the OSC limit admits (Declared values)
 DUE = 0.25                              # the program-copy bound (Declared values)
 RECEIVED = 0.03                         # a probe write to its offer at the drain, with margin: measured
@@ -560,6 +563,32 @@ class ProgramCopy(unittest.TestCase):
                 attempt(session, armed, 6, query_uu,
                         lambda: quick(session, "mousemove", *session.at(*QUERY), "click", 3), "uu",
                         choose=lambda: menu_item(session, QUERY, 1))
+            # F-64.2: Ctrl+C reaches the field's handler by the `C` arm of
+            # `is_field_copy_key`, which Ctrl+X does not drive.
+            with self.subTest(path="Ctrl+C in the Search project query"):
+                attempt(session, armed, 7, query_uu,
+                        lambda: quick(session, "key", "--clearmodifiers", "ctrl+c"), "uu")
+
+        # F-64.2: the Launch console card's working-directory Output, its keys
+        # and its menu. The card opens over the console, which stays selected
+        # and on screen, so the console's deferred copy is still in use; the
+        # card is reached by Relocate… on a project whose folder went missing.
+        with relocate_session() as session:
+            session.open_console()
+            armed = start_emitter(session, "card")
+            moved = session.plants[0].with_name("orchard-moved")
+            session.plants[0].rename(moved)
+            session.click(*POINTS["projects"])
+            time.sleep(1)
+            relocate_to(session, moved)
+            select_cwd = lambda: (session.click(*CWD), session.key("ctrl+a"))
+            with self.subTest(path="Ctrl+C on the Launch console card's working directory"):
+                attempt(session, armed, 8, select_cwd,
+                        lambda: quick(session, "key", "--clearmodifiers", "ctrl+c"), str(moved))
+            with self.subTest(path="the Launch console card's working directory menu Copy"):
+                attempt(session, armed, 9, select_cwd,
+                        lambda: quick(session, "mousemove", *session.at(*CWD), "click", 3), str(moved),
+                        choose=lambda: menu_item(session, CWD, 1))
 
 
 LEFT_OF_NARROW = (300, 400)     # two consoles in the 990x700 window: the left grid

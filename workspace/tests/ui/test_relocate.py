@@ -35,6 +35,17 @@ def records(session: Session) -> tuple[dict, dict]:
     return projects, launcher
 
 
+def relocate_session() -> Session:
+    """A session whose launcher already holds orchard-demo's record, as a
+    project used before (so its Projects row offers Relocate…)."""
+    session = Session(projects=("orchard-demo",))
+    orchard = str(session.plants[0])
+    saved = json.loads((session.dirs["config"] / "workspace.json").read_text())
+    saved["launcher"] = [{"path": orchard, **RECORD}]
+    (session.dirs["config"] / "workspace.json").write_text(json.dumps(saved))
+    return session
+
+
 def relocate_to(session: Session, folder: Path) -> None:
     """Projects, the first row's "...", Relocate…, and `folder` named in the
     chooser's location entry."""
@@ -67,14 +78,6 @@ class Relocate(unittest.TestCase):
 
     longMessage = False     # a frame is megabytes: a failure prints its message only
 
-    def session(self) -> Session:
-        session = Session(projects=("orchard-demo",))
-        orchard = str(session.plants[0])
-        saved = json.loads((session.dirs["config"] / "workspace.json").read_text())
-        saved["launcher"] = [{"path": orchard, **RECORD}]
-        (session.dirs["config"] / "workspace.json").write_text(json.dumps(saved))
-        return session
-
     def test_relocate_keeps_the_present_project_and_its_record(self):
         # RELOCATE_KEEPS_A_PRESENT_PROJECT_LISTED, RELOCATE_NEVER_MOVES_HISTORY_TO_ANOTHER_FOLDER
         # and RELOCATE_OF_A_PRESENT_PROJECT_SAYS_IT_CHANGED_NOTHING: orchard-demo
@@ -82,7 +85,7 @@ class Relocate(unittest.TestCase):
         # records stay as they were, no Launch console card opens and the
         # panel stays open with its refusal banner.
         for chosen in ("an unrelated folder", "the project's own folder"):
-            with self.subTest(chosen=chosen), self.session() as session:
+            with self.subTest(chosen=chosen), relocate_session() as session:
                 orchard = session.plants[0]
                 folder = orchard
                 if chosen == "an unrelated folder":
@@ -106,7 +109,7 @@ class Relocate(unittest.TestCase):
         # while the app runs, so its row is unavailable; Relocate… to its new
         # place hides the old record and gives the new one its name, harness,
         # pin and date.
-        with self.session() as session:
+        with relocate_session() as session:
             orchard = session.plants[0]
             moved = orchard.with_name("orchard-moved")
             orchard.rename(moved)

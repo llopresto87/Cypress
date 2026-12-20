@@ -66,6 +66,8 @@ REGIONS = {
 }
 TERM_GRACE = 3.0
 DISPLAY_READY = 10.0    # seconds Xvfb has to report its display on -displayfd
+OPENBOX_READY = 20.0    # seconds for each of Openbox's two readiness signals: a setup bound,
+                        # not a scenario's timing guard (SPEC-0002 §5 Reliability, R76.9)
 
 
 class RefusedEnvironment(SystemExit):
@@ -316,10 +318,10 @@ class Session:
         self.processes.start(["openbox", "--sm-disable"], self.env, self.dirs["logs"] / "openbox.log")
         # Openbox publishes the EWMH desktop count once it manages the screen.
         wait_for(lambda: self._x(["xdotool", "get_num_desktops"], check=False)
-                 .returncode == 0, what="openbox")
+                 .returncode == 0, timeout=OPENBOX_READY, what="openbox")
         area = wait_for(lambda: self._x(["xprop", "-root", "-notype", "_NET_WORKAREA"],
                                         check=False).stdout.decode().partition("=")[2],
-                        what="openbox's work area").split(",")[:4]
+                        timeout=OPENBOX_READY, what="openbox's work area").split(",")[:4]
         if [int(n) for n in area] != [0, 0, *GEOMETRY[:2]]:
             raise RuntimeError(
                 f"the private display's work area is {','.join(n.strip() for n in area)}, "
