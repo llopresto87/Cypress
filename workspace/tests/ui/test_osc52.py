@@ -40,9 +40,14 @@ NARROW = (990, 700)                     # the document inspector covers the work
 NEW_WORKSPACE = (675, 29)               # the top bar's "+" with one workspace: makes and shows workspace 2
 READER_WORD = (1189, 471)               # the open document's "VALVE_OPENS_AT_DAWN" (one console beside it)
 COPY_PATH = (1381, 96)                  # the document inspector's copy-path button
+OPEN_DOCUMENT = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"     # the path it copies
 BESIDE_THE_READER = (630, 500)          # the console's grid beside the open document
 QUERY = (99, 341)                       # the Search project query
 LIMIT = 49_149                          # decoded bytes the OSC limit admits (Declared values)
+DUE = 0.25                              # the program-copy bound (Declared values)
+RECEIVED = 0.03                         # a probe write to its offer at the drain, with margin: measured
+                                        # 2 to 6 ms from a write to `xsel -b` reading it (15 copies, release
+                                        # build of 2652b31, idle private display)
 
 
 class ScenarioError(RuntimeError):
@@ -97,16 +102,6 @@ def lands(session: Session, text: str, timeout: float = 3.0) -> bool:
         return False
 
 
-def first_read(session: Session, text: str, timeout: float = 3.0) -> float:
-    """The monotonic time `xsel -b` first reads `text`."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if session.selection() == text:
-            return time.monotonic()
-        time.sleep(0.005)
-    raise AssertionError(f"{text!r} never reached the clipboard: the program copy was not taken")
-
-
 def never_reads(session: Session, text: str, seconds: float = 0.6) -> str:
     """Poll `xsel -b` for `seconds`; returns its last read, failing on `text`."""
     deadline = time.monotonic() + seconds
@@ -119,10 +114,27 @@ def never_reads(session: Session, text: str, seconds: float = 0.6) -> str:
     return last
 
 
-def within(started: float, limit: float, what: str) -> None:
-    took = time.monotonic() - started
-    if took > limit:
-        raise ScenarioError(f"{what} took {took * 1000:.0f} ms, over the {limit * 1000:.0f} ms guard")
+def deferred_pair(armed: str, n: int, delay: float = 0.3) -> tuple[float, float]:
+    """The probe writes A<n> after `delay` s and B<n> 50 ms later, which the
+    250 ms bound defers; returns the two writes' monotonic times."""
+    reset_times(armed)
+    arm(armed, (delay, osc52(f"A{n}")), (delay + 0.05, osc52(f"B{n}")))
+    a, b = written(armed, 2, timeout=delay + 4)[:2]
+    return a, b
+
+
+def after_received(a: float, b: float, act, what: str) -> None:
+    """R64.1's order: `act` starts once B is received and deferred (its write
+    plus RECEIVED) and has ended before B can fall due (A's write + 250 ms;
+    the window opens at A's offer, later still). A menu path's `act` is the
+    press that opens its popup: no copy is decided while a popup is open."""
+    time.sleep(max(0.0, b + RECEIVED - time.monotonic()))
+    started = time.monotonic()
+    act()
+    ended = time.monotonic()
+    if started < b + RECEIVED or ended > a + DUE:
+        raise ScenarioError(f"{what} ran {(started - b) * 1000:.0f} to {(ended - b) * 1000:.0f} ms after B's "
+                            f"write, outside {RECEIVED * 1000:.0f} to {(a + DUE - b) * 1000:.0f} ms")
 
 
 def quick(session: Session, *args) -> None:
@@ -282,17 +294,27 @@ class ProgramCopy(unittest.TestCase):
             not_in_use = settled(session, NARROW_NOTICE)
             self.assertNotEqual(not_in_use, quiet, "the pane refused while inactive named nothing")
 
-        with self.subTest(path="the reveal: written under the inspector, shown within 250 ms"), \
+        # The reveal (§7.5 PROGRAM_COPY_WRITTEN_WHILE_HIDDEN_PASSES_ON_REVEAL,
+        # R64.1): the hidden pane's line wakes the loop at once, so its copy
+        # 50 ms later is held back by the hidden-output throttle; the reader
+        # closes after the copy's write and before the held wake-up (the
+        # line's write + 250 ms), so the copy is received in the turn that
+        # shows the pane. Only `seen` refuses it: the pane is on screen by the
+        # drain. A copy written alone would be received while hidden, and
+        # refused by `visible_r()` as well.
+        with self.subTest(path="the reveal: held back under the inspector, shown before its wake-up"), \
                 Session() as session:
             narrow(session)
             session.open_console()
             armed = start_emitter(session, "reveal")
             own_selection(session, "BEFORE")
             toggle_inspector(session)
-            arm(armed, (0.3, osc52("WRITTEN UNSEEN")))
-            write = written(armed, 1)[0]
+            arm(armed, (0.3, b"a line while hidden\r\n"), (0.35, osc52("WRITTEN UNSEEN")))
+            line, copy = written(armed, 2)[:2]
+            started = time.monotonic()
             toggle_inspector(session, settle=0)
-            within(write, 0.25, "collapsing the inspector after the probe's write")
+            if started < copy or time.monotonic() > line + DUE:
+                raise ScenarioError("the reader did not close between the copy's write and the held wake-up")
             time.sleep(0.8)
             self.assertEqual(session.selection(), "BEFORE", "a copy written unseen landed on its reveal")
             self.assertEqual(settled(session, NARROW_NOTICE), not_in_use,
@@ -392,10 +414,15 @@ class ProgramCopy(unittest.TestCase):
                                      f"the {name} refusal replaced the program-copy notice")
 
     def test_a_deferred_program_copy_is_refused_when_its_console_left_use(self):
-        # DEFERRED_PROGRAM_COPY_IS_DECIDED_AGAIN_WHEN_WRITTEN (A12): C (right,
-        # selected) writes A<n> and 50 ms later B<n>, which the bound defers to
-        # 250 ms after A<n>. Once `xsel -b` reads A<n>, C leaves use at once
-        # (within 150 ms, else ScenarioError); B<n> never lands.
+        # DEFERRED_PROGRAM_COPY_IS_DECIDED_AGAIN_WHEN_WRITTEN (A12), in R64.1's
+        # order: C (right, selected) writes A<n> and 50 ms later B<n>, which
+        # the bound defers; C leaves use only once B<n> is received, and
+        # before it falls due (`after_received`, else ScenarioError), so the
+        # due write's second decision is the one that refuses it: B<n> never
+        # lands. A way out taken before B<n> is received refuses it when it is
+        # offered instead, and proves nothing about the due write. The reader
+        # way out is the only evidence for the `visible_r()` term on its own:
+        # the due write reads `in_use` without `seen`.
         # First F2's notice half (§7.5 PROGRAM_COPY_RECORD_OR_NOTICE_SET_BEFORE_THE_WRITE,
         # with PROGRAM_COPY_SHOWS_A_PANE_NOTICE): D's copy opens the window,
         # C (no notice yet) copies inside it and leaves use before it is due.
@@ -409,14 +436,15 @@ class ProgramCopy(unittest.TestCase):
             quiet_c = settled(session, LEFT_NOTICE)
             session.key("ctrl+shift+Right")
             own_selection(session, "BEFORE")
+            reset_times(d)
             arm(d, (0, osc52("a\nb\n")))
-            seen = first_read(session, "a\nb\n")
+            opened = written(d, 1)[0]
+            self.assertTrue(lands(session, "a\nb\n"), "D's copy never landed")
             quick(session, "key", "--clearmodifiers", "ctrl+shift+Left")    # C selected: no action in C
             arm(c, (0, osc52("harmless\nevil\n")))
-            written(c, 1)
-            time.sleep(0.03)                            # the drain offers C's copy
-            quick(session, "key", "--clearmodifiers", "ctrl+shift+Right")   # C leaves use before it is due
-            within(seen, 0.2, "C's copy and its way out inside D's window")
+            after_received(opened, written(c, 1)[0],                        # C leaves use before it is due
+                           lambda: quick(session, "key", "--clearmodifiers", "ctrl+shift+Right"),
+                           "C's way out inside D's window")
             self.assertEqual(never_reads(session, "harmless\nevil\n"), "a\nb\n",
                              "the clipboard does not keep D's copy")
             session.key("ctrl+shift+Left")
@@ -452,31 +480,30 @@ class ProgramCopy(unittest.TestCase):
             )
             for n, (name, leave, back) in enumerate(ways_out):
                 with self.subTest(way_out=name):
-                    reset_times(c)
-                    arm(c, (0, osc52(f"A{n}")), (0.05, osc52(f"B{n}")))
-                    seen = first_read(session, f"A{n}")
-                    leave()
-                    within(seen, 0.15, f"taking C out of use by {name}")
-                    self.assertEqual(never_reads(session, f"B{n}"), f"A{n}",
-                                     f"the clipboard moved off A{n} after {name}")
-                    back()
-                    time.sleep(0.5)
+                    a, b = deferred_pair(c, n)
+                    try:
+                        after_received(a, b, leave, f"taking C out of use by {name}")
+                        self.assertEqual(never_reads(session, f"B{n}"), f"A{n}",
+                                         f"the clipboard moved off A{n} after {name}")
+                    finally:                            # C back in use for the next way out
+                        back()
+                        time.sleep(0.5)
 
     def test_a_user_copy_cancels_a_deferred_program_copy(self):
         # USER_COPY_CANCELS_A_DEFERRED_PROGRAM_COPY (A12), one path to the
-        # copy epoch per subtest: the probe writes A<n> 1 s after arming (its
-        # set-up comes first) and B<n> 50 ms later; once `xsel -b` reads
-        # A<n> the user copies at once (within 150 ms, else ScenarioError);
-        # after B<n>'s due time the clipboard holds the user's text, never
-        # B<n>. The reader body's two paths are red until GREEN 64 routes
-        # them through prepare_copy (§7.5 READER_COPY_DOES_NOT_MOVE_THE_COPY_EPOCH).
-        def attempt(session, armed, n, set_up, copy, expected):
-            reset_times(armed)
+        # copy epoch per subtest, in R64.1's order: the copy's set-up comes
+        # first, then the probe writes A<n> and 50 ms later B<n>, which the
+        # bound defers; the user's first act starts only once B<n> is
+        # received and has ended before it can fall due (`after_received`,
+        # else ScenarioError). A menu path's act is the press that opens its
+        # popup, and the choice follows: no copy is decided while a popup is
+        # open. After B<n>'s due time the clipboard holds the user's text,
+        # never B<n>.
+        def attempt(session, armed, n, set_up, copy, expected, choose=lambda: None):
             set_up()
-            arm(armed, (1.0, osc52(f"A{n}")), (1.05, osc52(f"B{n}")))
-            seen = first_read(session, f"A{n}", timeout=4)
-            copy()
-            within(seen, 0.15, "the user's copy")
+            a, b = deferred_pair(armed, n)
+            after_received(a, b, copy, "the user's copy")
+            choose()
             last = never_reads(session, f"B{n}")
             self.assertEqual(last, expected, f"the clipboard holds {last!r}, not the user's {expected!r}")
 
@@ -491,27 +518,33 @@ class ProgramCopy(unittest.TestCase):
                         lambda: quick(session, "key", "--clearmodifiers", "ctrl+shift+c"), "fixture$")
             with self.subTest(path="the terminal menu's Copy"):
                 attempt(session, armed, 1, select,
-                        lambda: (quick(session, "mousemove", *session.at(*ONE), "click", 3),
-                                 menu_item(session, ONE, 0)), "fixture$")
+                        lambda: quick(session, "mousemove", *session.at(*ONE), "click", 3), "fixture$",
+                        choose=lambda: menu_item(session, ONE, 0))
 
         with Session(projects=("orchard-demo",)) as session:
             project_console(session)
             open_reference(session, FIRST_ROW_OF_ONE)
+            session.click(*COPY_PATH)
+            if not lands(session, OPEN_DOCUMENT):
+                raise ScenarioError("the document reader is not open where the scenario reads it")
             session.click(*BESIDE_THE_READER)           # the keyboard back in the console
             armed = start_emitter(session, "reader")
             reader_word = lambda: (session.xdotool("mousemove", *session.at(*READER_WORD), "click",
                                                    "--repeat", "2", "--delay", "80", "1", settle=0.3))
             with self.subTest(path="the document inspector's path copy"):
                 attempt(session, armed, 2, lambda: None,
-                        lambda: quick(session, "mousemove", *session.at(*COPY_PATH), "click", 1),
-                        "docs/graph/specs/SPEC-0001-orchard-irrigation.md")
+                        lambda: quick(session, "mousemove", *session.at(*COPY_PATH), "click", 1), OPEN_DOCUMENT)
             with self.subTest(path="Ctrl+C in the document reader's body"):
                 attempt(session, armed, 3, reader_word,
                         lambda: quick(session, "key", "--clearmodifiers", "ctrl+c"), "VALVE_OPENS_AT_DAWN")
+            # Red at 2652b31: `reader.rs`'s `surface.display` handler runs
+            # after FLTK's own (super_handle_first), which pops the menu and
+            # copies inside the press, so `prepare_display_copy` then reads the
+            # choice's event, not the right press, and the epoch stays.
             with self.subTest(path="the document reader body's menu Copy"):
                 attempt(session, armed, 4, reader_word,
-                        lambda: (quick(session, "mousemove", *session.at(*READER_WORD), "click", 3),
-                                 quick(session, "key", "Down", "Return")), "VALVE_OPENS_AT_DAWN")
+                        lambda: quick(session, "mousemove", *session.at(*READER_WORD), "click", 3),
+                        "VALVE_OPENS_AT_DAWN", choose=lambda: quick(session, "key", "Down", "Return"))
             session.click(*POINTS["search"])
             time.sleep(0.6)
 
@@ -525,8 +558,8 @@ class ProgramCopy(unittest.TestCase):
                         lambda: quick(session, "key", "--clearmodifiers", "ctrl+x"), "uu")
             with self.subTest(path="the Search project query's menu Copy"):
                 attempt(session, armed, 6, query_uu,
-                        lambda: (quick(session, "mousemove", *session.at(*QUERY), "click", 3),
-                                 menu_item(session, QUERY, 1)), "uu")
+                        lambda: quick(session, "mousemove", *session.at(*QUERY), "click", 3), "uu",
+                        choose=lambda: menu_item(session, QUERY, 1))
 
 
 LEFT_OF_NARROW = (300, 400)     # two consoles in the 990x700 window: the left grid
