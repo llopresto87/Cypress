@@ -123,8 +123,13 @@ mod wayland {
     }
 
     pub(super) fn prepare_copy() {
-        // SAFETY: only called from an explicit copy/cut on the FLTK thread.
-        // No event dispatch or retained pointers. Check backend, seat identity
+        // SAFETY: called on the FLTK thread from every app CLIPBOARD writer
+        // (`prepare_copy`): an explicit copy or cut, and also a right-button
+        // press in the reader body, a copy key with nothing selected and the
+        // opening of the folder chooser. Where nothing is then copied the only
+        // effect is that the stored keyboard-enter serial is raised to the
+        // seat's latest input serial, which is benign: it is only read to
+        // publish a selection. No event dispatch or retained pointers. Check backend, seat identity
         // and keyboard focus before accessing the pinned driver field. In
         // this version it is only read to publish a clipboard selection.
         unsafe {

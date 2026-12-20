@@ -11198,8 +11198,9 @@ pub(crate) fn run(
                     ));
                 // Every turn can service chrome and input. Only one ready
                 // terminal gets the existing bounded PTY receive allowance.
-                // A pane back on screen takes what its reader queued while it
-                // was hidden (see `HIDDEN_OUTPUT_WAKE`) before it is painted.
+                // A pane back on screen receives what its reader queued while
+                // it was hidden before it is painted, one bounded receive a
+                // turn (see `HIDDEN_OUTPUT_WAKE`).
                 let revealed = session.show_output(visible);
                 let turn = output_console == Some(id) || (every_turn && ready.contains(&id));
                 let output_changed = (turn || revealed) && session.receive();

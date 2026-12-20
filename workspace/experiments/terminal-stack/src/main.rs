@@ -1333,9 +1333,10 @@ struct Replies {
     /// The newest program copy (SPEC-0002 §6.6), in its own newest-wins slot
     /// outside `events`, so a flood never closes the pane's input (A7).
     clipboard_store: Option<program_copy::Store>,
-    /// Whether a store received now is `seen`: the pane's output is shown and
-    /// this is not the receive that showed it again (§6.6 `seen`).
-    on_screen: bool,
+    /// Whether a store dispatched now is `seen`. The session decides it
+    /// (`Session::dispatch_seen`) before each parse of its output and clears it
+    /// after, so a dispatch outside a receive is unseen (§6.6 `seen`).
+    dispatch_seen: bool,
 }
 #[derive(Clone, Default)]
 struct EventSink(Arc<Mutex<Replies>>);
@@ -1352,7 +1353,7 @@ impl EventListener for EventSink {
         if let TerminalEvent::ClipboardStore(ClipboardType::Clipboard, text) = &event {
             if !text.is_empty() {
                 let mut replies = self.0.lock().unwrap();
-                let seen = replies.on_screen;
+                let seen = replies.dispatch_seen;
                 replies.clipboard_store = Some(program_copy::Store { text: text.clone(), seen });
             }
             return;
@@ -1380,8 +1381,8 @@ impl EventSink {
         std::mem::take(&mut self.0.lock().unwrap().bell)
     }
 
-    fn set_on_screen(&self, on_screen: bool) {
-        self.0.lock().unwrap().on_screen = on_screen;
+    fn set_dispatch_seen(&self, seen: bool) {
+        self.0.lock().unwrap().dispatch_seen = seen;
     }
 
     fn resolve_color_query(
@@ -1892,6 +1893,13 @@ struct Session {
     /// The pane is not on screen: the reader holds further wake-ups (see
     /// `HIDDEN_OUTPUT_WAKE`).
     output_hidden: Arc<AtomicBool>,
+    /// The pane came back on screen and has not yet had a receive, made while
+    /// shown, that found its output queue empty: what it receives until then
+    /// was written while the user could not see it (§6.6 `seen`, `reveal`).
+    revealing: AtomicBool,
+    /// Bytes held by synchronized output were fed by a receive that was not
+    /// `seen`; cleared once the buffer is empty (§6.6 `synchronized_output`).
+    synchronized_output_unseen: bool,
     reader_eof: Arc<AtomicBool>,
     pending_input: VecDeque<Vec<u8>>,
     input_notice: Option<String>,
@@ -1968,7 +1976,8 @@ fn reader_is_ready(
 /// dock's activity mark are not delayed; a stream is parsed in batches of
 /// what arrived in this time, instead of one pass of the loop per read, and
 /// none of it is painted. A full queue always wakes the UI, and a pane that
-/// comes back on screen takes everything that is queued before it is painted.
+/// comes back on screen receives at once before it is painted, one bounded
+/// receive (`OUTPUT_CHUNKS_PER_RECEIVE`) a turn until its queue reads empty.
 #[cfg(unix)]
 const HIDDEN_OUTPUT_WAKE: Duration = Duration::from_millis(250);
 
@@ -3281,6 +3290,8 @@ impl Session {
             output_backpressured,
             output_ready,
             output_hidden,
+            revealing: AtomicBool::new(false),
+            synchronized_output_unseen: false,
             reader_eof,
             pending_input: VecDeque::new(),
             input_notice: None,
@@ -3404,21 +3415,33 @@ impl Session {
         if changed || received_output {
             self.terminal_revision = self.terminal_revision.wrapping_add(1);
         }
-        // The receive that revealed the pane is over: later copies are seen
-        // while it stays shown.
-        self.replies.set_on_screen(!self.output_hidden.load(Ordering::Acquire));
         changed || focus_overflow
     }
 
     /// Tell the reader whether the pane is on screen. True when it has just
-    /// come back: the caller takes the queued output before painting it, so
-    /// it shows the current state at once.
-    /// A program copy received in the receive that follows a reveal was
-    /// written while the user could not see the pane, and is not `seen`.
+    /// come back: the caller receives before painting, so it shows the
+    /// current state at once. A reveal lasts until a receive made while shown finds the queue empty
+    /// (§6.6 `reveal`); see `receive_terminal_updates`.
     fn show_output(&self, shown: bool) -> bool {
         let revealed = self.output_hidden.swap(!shown, Ordering::AcqRel) && shown;
-        self.replies.set_on_screen(shown && !revealed);
+        if revealed {
+            self.revealing.store(true, Ordering::Release);
+        }
         revealed
+    }
+
+    /// Whether a store dispatched by the parse about to run is `seen` (§6.6
+    /// `store`): the receive is seen, and no bytes held by synchronized output,
+    /// which this parse may replay, carry an unseen receive's mark.
+    fn dispatch_seen(&self, receive_seen: bool) -> bool {
+        receive_seen && !self.synchronized_output_unseen
+    }
+
+    /// After a parse: the held buffer keeps the unseen mark of an unseen
+    /// receive that fed it, and loses every mark once it is empty.
+    fn mark_synchronized_output(&mut self, receive_seen: bool) {
+        self.synchronized_output_unseen = self.has_synchronized_output()
+            && (self.synchronized_output_unseen || !receive_seen);
     }
 
     fn output_turn_ready(&self, now: Instant) -> bool {
@@ -3442,19 +3465,26 @@ impl Session {
         if self.output_limit_failed {
             return false;
         }
-        let replies = &self.replies;
+        // A receive is seen when the pane is shown and not in its reveal.
+        let receive_seen =
+            !self.output_hidden.load(Ordering::Acquire) && !self.revealing.load(Ordering::Acquire);
+        let replies = self.replies.clone();
         let palette = &terminal_palette::current();
         let mut after_color_query = |term: &Term<EventSink>| {
             replies.resolve_color_query(term, palette);
         };
-        let mut changed = match expire_synchronized_output(
+        self.replies.set_dispatch_seen(self.dispatch_seen(receive_seen));
+        let expired = expire_synchronized_output(
             &mut self.parser,
             &mut self.term,
             now,
             &mut after_color_query,
-        ) {
+        );
+        self.mark_synchronized_output(receive_seen);
+        let mut changed = match expired {
             Ok(changed) => changed,
             Err(error) => {
+                self.replies.set_dispatch_seen(false);
                 self.fail_output_limit(error);
                 return true;
             }
@@ -3469,6 +3499,7 @@ impl Session {
                     let buffered_before = self
                         .has_synchronized_output()
                         .then(|| self.parser.sync_bytes_count());
+                    self.replies.set_dispatch_seen(self.dispatch_seen(receive_seen));
                     let parse_started = bench::parse_begin();
                     let advanced = self.parser.advance_guarded_with_color_queries(
                         &mut self.term,
@@ -3477,7 +3508,9 @@ impl Session {
                         &mut after_color_query,
                     );
                     bench::parse_end(parse_started, &bytes);
+                    self.mark_synchronized_output(receive_seen);
                     if let Err(error) = advanced {
+                        self.replies.set_dispatch_seen(false);
                         self.fail_output_limit(error);
                         return true;
                     }
@@ -3494,9 +3527,20 @@ impl Session {
                     disconnected = true;
                     break;
                 }
-                _ => break,
+                Some(Err(TryRecvError::Empty)) => {
+                    // A receive made while shown found the queue empty: the
+                    // reveal ends here, and the next receive is seen. The
+                    // reader may still hold bytes written before the reveal;
+                    // they count as seen (§6.6 `residual`).
+                    if !self.output_hidden.load(Ordering::Acquire) {
+                        self.revealing.store(false, Ordering::Release);
+                    }
+                    break;
+                }
+                None => break,
             }
         }
+        self.replies.set_dispatch_seen(false);
         // A producer can finish after filling the queue. Ensure another pass
         // observes the disconnect when this pass used its entire allowance.
         if processed == OUTPUT_CHUNKS_PER_RECEIVE {
