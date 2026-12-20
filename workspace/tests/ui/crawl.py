@@ -4,8 +4,12 @@ driver of §6.11.
 
     workspace/tests/ui/crawl.py --binary /abs/cypress-workspace --shard G04
         [--part K/N] [--size 1440x900|730x400] [--max-clicks N]
-        [--max-seconds S] [--seed N] [--plant all|two-panels|menu|stray-window]
+        [--max-seconds S] [--seed N] [--plant all|exclusion|two-panels|...]
         [--tree-walk]
+
+A 20 px shard runs as slices (`SLICES`, SPEC-0002 §5 Cost): G04, G06 and G12
+as four, G13 as eight, each within the 3600 s budget; the command line refuses
+one of them without a `--part K/N` naming that many slices.
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -32,7 +36,13 @@ What one shard does (inventory §8.2, bounded):
 - (b) grid sweep: every point of the shard's pitch over the window (20 px with
   `L` only in G04, G06, G12 and G13; 60 px with L, R, M, double and wheel
   elsewhere), in a seeded permutation, so a budget cut or a `--part` leaves a
-  uniform sample, not the top rows.
+  uniform sample, not the top rows. Wherever an `L` goes (grid and token
+  clicks), its Shift, Ctrl and Alt twins go too (§6.11 `crawl_modifiers`):
+  the modifier is pressed before the button and released after it, in one
+  `xdotool` process (the server releases a key whose XTEST client exits), and
+  after each modified click the keyboard state is read (XQueryKeymap); a
+  modifier still down stops the shard, incomplete and non-zero (§7.7
+  CRAWL_MODIFIER_LEFT_HELD), and so does a keyboard state it cannot read.
 - (c) the pixel finders: before each `L` click the pointer hovers and the
   region under it is compared with the parked frame (hover diff), and the
   press is captured before the release (press diff); points that react are
@@ -53,7 +63,14 @@ What one shard does (inventory §8.2, bounded):
   block wherever a reflow moved it) and `workspace.json` (after the click or
   the Escapes, since the app saves after the event) and, every tenth click, I2
   (a one-character sentinel lands in exactly one place: a probe log or a
-  repainted field).
+  repainted field). I9, for a Shift click in a console grid only: no byte
+  reached any console's probe between the Shift's press and its release. A
+  point is in a grid when it is a printed token's cell or, below the top bar,
+  shows in the state's parked frame the consoles' background colour learned
+  at setup; elsewhere I9 is undecided with that reason. A Ctrl or Alt click's
+  effects (bytes to a program, a new window, a panel, the inspector's state)
+  are listed as informational under `modifier`, never a pass or a finding
+  (the guide is silent on them, inventory U-031).
 - I6's loss (R37.1) is an ended session or a sentinel line gone from a pane
   that still shows. A session the click adds, ending none, is counted per
   click as informational, never a violation and never a pass. A changed
@@ -68,6 +85,18 @@ What one shard does (inventory §8.2, bounded):
   state by its steps; anything else is drift, recorded with its keys, and
   resets the app from the config dir saved before setup (stop by recorded
   PIDs, restore, start, set up again).
+- not applicable (R72.2): `EXCLUDED` declares per shard the invariants whose
+  Given the state itself excludes (I2 and I9 in G01, G02 and G03: no console
+  shown).
+  The state's reading must agree at each entry (no calibration block shows),
+  or the shard stops (§7.7 CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE); such an
+  invariant is reported not applicable with its reason beside its undecided
+  count and does not fail a complete run for judging no click. `--plant
+  exclusion` applies G01's declaration to the shard asked: the planted
+  disagreement, which must stop a shard that shows a console.
+- I3 tells one panel from two by two non-overlapping title strips learned at
+  setup; with fewer, every I3 click is undecided with that reason, never a
+  pass.
 - accounting: per state variant (G12's four panels each on their own) and per
   invariant, every click is judged (passed or violated), undecided,
   informational or not judged, and the four add up to the clicks. Undecided is
@@ -89,16 +118,20 @@ What one shard does (inventory §8.2, bounded):
   every plant is reported by its own invariant (`PLANTS`): I1 a stopped app,
   I2 the keyboard off the app, I3 two panels, I4 a context menu (one window
   more than the state's, which a checker allowing one extra window misses)
-  and the Close console card, I6 an ended session. The app shows one panel at
+  and the Close console card, I6 an ended session, I9 a planted reading (a
+  Shift click on a printed token, with one byte appended to the first
+  console's probe log between the Shift's press and release). The app shows one panel at
   a time (a second chord replaces the first), so the I3 plant is a planted
   reading, said so in the report: Bookmarks' title strip is shown over the
   open Projects panel by an override-redirect image window the driver started
   (ImageMagick `display`, the package of the `import` the crawl reads pixels
-  with). I5, I7 and I8 have no plant (owner question §7.8 Q13).
+  with). I5, I7 and I8 have no plant (the owner's answer to §7.8 Q13).
 - cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
   (the process-per-call X tools), a reset 10 to 85 s by the number of
-  consoles. A 20 px shard is therefore about an hour; `--part K/N` splits it
-  into disjoint seeded slices that run at once on separate private displays.
+  consoles. With the modifier twins a 20 px shard is about four times its
+  plain clicks; `--part K/N` splits it into disjoint seeded slices (`SLICES`)
+  that run at once on separate private displays. Each report prints its
+  counts per invariant and per modifier.
 
 What is not here, and fails closed rather than passing:
 
@@ -158,6 +191,20 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
+SLICES = {"G04": 4, "G06": 4, "G12": 4, "G13": 8}   # §5 Cost: each slice within 3600 s
+# The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
+MODIFIERS = ("shift", "ctrl", "alt")
+HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
+# The keycodes down on the session's display, by XQueryKeymap (the X tools
+# have no query of the core keyboard's state), printed as a JSON list.
+KEYMAP = ("import ctypes, ctypes.util, json\n"
+          "x = ctypes.CDLL(ctypes.util.find_library('X11'))\n"
+          "x.XOpenDisplay.restype = ctypes.c_void_p\n"
+          "d = x.XOpenDisplay(None)\n"
+          "assert d, 'no display'\n"
+          "keys = (ctypes.c_char * 32)()\n"
+          "x.XQueryKeymap(ctypes.c_void_p(d), keys)\n"
+          "print(json.dumps([i * 8 + b for i, c in enumerate(keys.raw) for b in range(8) if c >> b & 1]))\n")
 SIZES = {"1440x900": None, "730x400": (730, 400)}
 WINDOW = (1, 22, 1438, 873)         # the app's client (x, y, w, h) on the 1440x900 display, in Openbox's frame
 
@@ -183,8 +230,8 @@ TITLE = (16, 12, 112, 32)           # a panel's title strip, from its body's top
 
 PANELS = {"Projects": "ctrl+shift+p", "Bookmarks": "ctrl+shift+b", "Settings": "ctrl+shift+s"}
 COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at 20 px (G04, G06, "
-            "G12, G13). Never sent: triple, Shift/Ctrl/Alt clicks, drag, side buttons, hover-only "
-            "targets, file drop. States: G01 G02 G03 G04 G05 G04S G06 G08 G12 G13 G21 G30 only "
+            "G12, G13); at every point an L is sent, Shift+L, Ctrl+L and Alt+L too. Never sent: "
+            "triple, drag, side buttons, hover-only targets, file drop. States: G01 G02 G03 G04 G05 G04S G06 G08 G12 G13 G21 G30 only "
             "(not G14 to G20, G23 to G29, the drill, the launch card; not macOS, Windows or the "
             "accessibility mode); the tree walk is absent. \"Every possible click\" is not claimed.")
 
@@ -201,7 +248,19 @@ PLANTS = {
                    "Escapes skipped: one window more than the state's"),
     "stray-window": ("I4", "the Close console card opened, its Escapes skipped"),
     "lost-session": ("I6", "the first console's process stopped by its recorded PID"),
+    "shift-byte": ("I9", "PLANTED READING: a Shift click on the first printed token, one byte "
+                         "appended to the first console's probe log between the Shift's press "
+                         "and release"),
 }
+# Not in `all`: G01's declaration applied to the shard asked, which must stop a
+# shard that shows a console (§7.7 CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE).
+EXCLUSION_PLANT = "exclusion"
+# R72.2: per shard, the invariants whose Given the state itself excludes, with
+# the reason; the state's reading must agree at every entry.
+# Each reason here is "no console shows", the reading `entered` checks.
+NO_CONSOLE = {"I2": "no console shows in the state: the keyboard's home is a card's button",
+              "I9": "no console shows in the state: no click lies in a console's grid"}
+EXCLUDED: dict[str, dict[str, str]] = {"G01": NO_CONSOLE, "G02": NO_CONSOLE, "G03": NO_CONSOLE}
 TOKENS = ("SPEC-0001", "ADR-0001", "src/irrigation.py", "src/irrigation.py:1")
 WRAPPED = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"
 
@@ -358,9 +417,11 @@ class Click:
     button: str
     kind: str = "grid"                  # grid | token | planted
     plant: str | None = None            # a key of PLANTS, for a planted click
+    modifier: str | None = None         # one of MODIFIERS, held around an L click
 
     def label(self) -> str:
-        what = f"planted {self.plant}" if self.plant else f"{self.kind} {self.button}"
+        button = f"{self.modifier}+{self.button}" if self.modifier else self.button
+        what = f"planted {self.plant}" if self.plant else f"{self.kind} {button}"
         return f"#{self.index} {self.variant} {what} at ({self.x}, {self.y})"
 
 
@@ -384,11 +445,13 @@ class Learned:
     panels: dict[str, tuple[tuple[int, int, int, int], bytes]] = field(default_factory=dict)
     tokens: list[tuple[str, list[tuple[int, int]]]] = field(default_factory=list)
     token_boxes: list[tuple[int, int, int, int]] = field(default_factory=list)
+    grid_rgb: bytes | None = None       # the consoles' background colour (I9's "in a grid")
+    i3_readable: str | None = None      # None when two non-overlapping title strips were learned
     notes: list[str] = field(default_factory=list)
 
 
 class Crawl:
-    INVARIANTS = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8")
+    INVARIANTS = ("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9")
     VERDICTS = ("judged", "violated", "undecided", "informational")    # judged = passed + violated
 
     def __init__(self, request: dict, out: Path):
@@ -399,10 +462,19 @@ class Crawl:
         self.started = time.monotonic()
         self.deadline = self.started + request["max_seconds"]
         self.rng = random.Random(request["seed"])
-        # Per variant: its clicks and, per verdict, the count per invariant.
-        self.counts = {v.name: {"clicks": 0, **{verdict: dict.fromkeys(self.INVARIANTS, 0)
-                                                for verdict in self.VERDICTS}}
-                       for v in self.variants}
+        # Per variant and per modifier ("none" for an unmodified click): its
+        # clicks and, per verdict, the count per invariant.
+        def tally() -> dict:
+            return {"clicks": 0, **{verdict: dict.fromkeys(self.INVARIANTS, 0)
+                                    for verdict in self.VERDICTS}}
+        self.counts = {v.name: tally() for v in self.variants}
+        self.by_modifier = {m: tally() for m in ("none", *MODIFIERS)}
+        self.effects = dict.fromkeys(MODIFIERS, 0)  # Ctrl and Alt clicks with an effect listed
+        # Declared not applicable (R72.2), or G01's declaration as the planted disagreement.
+        self.excluded = EXCLUDED["G01"] if EXCLUSION_PLANT in request["plants"] else \
+            EXCLUDED.get(self.shard, {})
+        self.agreed = False                     # every state entry agreed with self.excluded
+        self.modifier_keys: set[int] | None = None
         self.findings: list[dict] = []
         self.reported: list[dict] = []          # undecided and informational clicks, with detail
         self.hover: list[tuple[int, int]] = []
@@ -442,10 +514,19 @@ class Crawl:
         n = 0
         for i, (x, y) in enumerate(points):
             variant = self.variants[i % len(self.variants)].name
-            for button in buttons:
+            for click in self.twins(variant, x, y, buttons):
                 n += 1
-                per_variant[variant].append(Click(n, variant, x, y, button))
+                click.index = n
+                per_variant[variant].append(click)
         return per_variant
+
+    @staticmethod
+    def twins(variant: str, x: int, y: int, buttons: tuple[str, ...], kind: str = "grid") -> list[Click]:
+        """The clicks at one point: each button, and after an L its Shift,
+        Ctrl and Alt twins (§6.11 crawl_modifiers); indexes are the caller's."""
+        return [Click(0, variant, x, y, button, kind, modifier=modifier)
+                for button in buttons
+                for modifier in ((None, *MODIFIERS) if button == "L" else (None,))]
 
     # -- the run
 
@@ -467,8 +548,10 @@ class Crawl:
             if variant is self.variants[0]:
                 width, height = self.size or WINDOW[2:]
                 at = {"menu": (width // 2, height // 2)}    # the right click's point
-                clicks = [Click(0, variant.name, *at.get(plant, (0, 0)), "-", "planted", plant)
-                          for plant in self.request["plants"]] + clicks
+                clicks = [Click(0, variant.name, *at.get(plant, (0, 0)),
+                                "L" if plant == "shift-byte" else "-", "planted", plant,
+                                "shift" if plant == "shift-byte" else None)
+                          for plant in self.request["plants"] if plant in PLANTS] + clicks
             self.crawl_variant(variant, clicks)
         return self.report()
 
@@ -487,9 +570,11 @@ class Crawl:
             if self.request["part"][0] == 1 and variant.consoles[:1] == ("project",):
                 for token, cells in learned.tokens:
                     for x, y in cells:
-                        self.planned += 1
-                        clicks.append(Click(self.planned, variant.name, x, y, "L", "token"))
-            state = self.reading()
+                        for click in self.twins(variant.name, x, y, ("L",), "token"):
+                            self.planned += 1
+                            click.index = self.planned
+                            clicks.append(click)
+            state = self.entered()
             for click in clicks:
                 if self.clicks >= self.request["max_clicks"]:
                     self.stopped_by = f"click budget {self.request['max_clicks']}"
@@ -505,12 +590,26 @@ class Crawl:
                     # The Escapes closed the state's own surface: enter it again.
                     self.reentries += 1
                     self.enter(variant)
-                    if not self.drifted(self.reading(), state):
+                    if not self.drifted(self.entered(), state):
                         continue
                 self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
                     state["config"], after["config"]) if "config_sha256" in drift else []})
                 self.reset(variant)
-                state = self.reading()
+                state = self.entered()
+
+    def entered(self) -> dict:
+        """The reading at a state entry, checked against the shard's declared
+        exclusions (R72.2): their "no console shows" must hold, or the shard
+        stops before a click is judged on it."""
+        state = self.reading()
+        self.agreed = not (self.excluded and blocks(state["frame"], self.geometry[2], BLOCK_RGB))
+        if not self.agreed:
+            raise AssertionError(
+                f"{self.shard}: {sorted(self.excluded)} are declared not applicable "
+                f"({'; '.join(self.excluded.values())}), but a console's calibration block "
+                "shows in the state's reading (CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE); "
+                "stopping")
+        return state
 
     # -- setup
 
@@ -608,6 +707,13 @@ class Crawl:
             console.sentinel = (x, y - h, int(w / BLOCK_CELLS * 6), h)
         if learned is None or not self.consoles:
             return
+        if wide:
+            # Two cells right of the first block, on its row: the consoles' background.
+            x, y, w, h = wide[0]
+            learned.grid_rgb = crop(frame, width, (x + w + 2 * w // BLOCK_CELLS, y + h // 2, 1, 1))
+        else:
+            learned.notes.append("no calibration block shows: the console background is not "
+                                 "learned, so I9 judges token clicks only")
         for x, y, w, h in wide:
             mark = next((m for m in marks if abs(m[1] - (y + 6 * h)) <= 2), None)
             if mark is not None:
@@ -682,6 +788,7 @@ class Crawl:
                 continue
             learned.panels[panel] = (strip, signature)
         names = list(learned.panels)
+        apart = 0
         for i, a in enumerate(names):
             for b in names[i + 1:]:
                 (ax, ay, aw, ah), _ = learned.panels[a]
@@ -689,6 +796,13 @@ class Crawl:
                 if ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah:
                     learned.notes.append(f"the title strips of {a} and {b} overlap: I3 cannot "
                                          "see the two open together")
+                else:
+                    apart += 1
+        if not apart:
+            # S1 (R72.2): one signature, or overlapping ones, cannot tell one panel from two.
+            learned.i3_readable = (f"fewer than two non-overlapping panel signatures learned at "
+                                   f"setup ({names}): one panel cannot be told from two")
+            learned.notes.append(f"I3 undecided on every click: {learned.i3_readable}")
 
     # -- probes
 
@@ -841,10 +955,13 @@ class Crawl:
 
     # -- one click
 
-    def press(self, click: Click, frame: bytes) -> None:
+    def press(self, click: Click, frame: bytes, inside=None) -> None:
         """The click itself; an L click is split into hover, press and
         release, with a frame of the region under the pointer after the
-        hover and after the press (inventory §8.2 (c))."""
+        hover and after the press (inventory §8.2 (c)). A modified L holds
+        its modifier from before the press to after the release, then the
+        keyboard state must show every modifier up (`modifiers_up`);
+        `inside` runs while the modifier is held (the I9 plant's byte)."""
         s = self.session
         x, y = self.root(click.x, click.y)
         if click.button != "L":
@@ -854,6 +971,34 @@ class Crawl:
         width = self.geometry[2]
         box = (min(max(0, click.x - half), width - HOVER_BOX),
                min(max(0, click.y - half), self.geometry[3] - HOVER_BOX), HOVER_BOX, HOVER_BOX)
+        if click.modifier:
+            # The plain L at this point maps hover and press; the twin only
+            # clicks. One xdotool process holds the modifier around the
+            # button: the server releases a key whose XTEST client exits, so
+            # a keydown sent by its own call would end before the press.
+            driver.refuse_wayland(s.env)
+            hold = "0.3" if inside else "0.03"
+            held = subprocess.Popen(["xdotool", "mousemove", str(x), str(y), "sleep", "0.05",
+                                     "keydown", click.modifier, "sleep", "0.02",
+                                     "mousedown", "1", "sleep", hold, "mouseup", "1",
+                                     "keyup", click.modifier],
+                                    env=s.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                if inside:
+                    time.sleep(0.2)
+                    inside()
+                _, err = held.communicate(timeout=10)
+            finally:
+                if held.poll() is None:
+                    held.kill()
+                    held.wait()
+            if held.returncode:
+                raise AssertionError(f"{click.label()}: xdotool exited {held.returncode} inside "
+                                     f"the modified click ({err.decode(errors='replace')[-200:]}); "
+                                     "stopping (CRAWL_MODIFIER_LEFT_HELD)")
+            time.sleep(SETTLE)
+            self.modifiers_up(click)
+            return
         s.xdotool("mousemove", x, y, settle=0.08)
         hovered = self.capture(box)
         s.xdotool("mousedown", "1", settle=0.05)
@@ -864,6 +1009,34 @@ class Crawl:
         elif pressed != hovered:
             self.press_only.append((click.x, click.y))
 
+    def modifiers_up(self, click: Click) -> None:
+        """§7.7 CRAWL_MODIFIER_LEFT_HELD: after a modified click no Shift,
+        Control or Alt key is down on the display, or the shard stops; a
+        keyboard state that cannot be read stops it too (never a pass)."""
+        s = self.session
+        if self.modifier_keys is None:
+            rows = s._x(["xmodmap", "-pm"]).stdout.decode()
+            self.modifier_keys = {int(code, 16) for line in rows.splitlines()
+                                  if line.split()[:1] and line.split()[0] in HELD_MODIFIERS
+                                  for code in line.replace(",", " ").replace("(", " ")
+                                  .replace(")", " ").split() if code.startswith("0x")}
+            if not self.modifier_keys:
+                raise AssertionError(f"xmodmap -pm names no Shift, Control or Alt key: {rows!r}; "
+                                     "the modifier state cannot be read (CRAWL_MODIFIER_LEFT_HELD)")
+        state = s._x([sys.executable, "-I", "-c", KEYMAP], check=False)
+        try:
+            down = set(json.loads(state.stdout))
+        except ValueError:
+            raise AssertionError(f"after {click.label()} the keyboard state could not be read "
+                                 f"(exit {state.returncode}: "
+                                 f"{state.stderr.decode(errors='replace')[-200:]}); stopping "
+                                 "(CRAWL_MODIFIER_LEFT_HELD)") from None
+        held = sorted(down & self.modifier_keys)
+        if held:
+            raise AssertionError(f"after {click.label()} the modifier keycodes {held} are still "
+                                 "down; every later click would be modified "
+                                 "(CRAWL_MODIFIER_LEFT_HELD); stopping")
+
     def one_click(self, variant: Variant, click: Click, state: dict) -> dict:
         """Click, probe, two Escapes, probe; returns the reading after the
         Escapes. `state` is the reading of the state set up; `self.rest` the
@@ -871,12 +1044,15 @@ class Crawl:
         what the Escapes may legitimately return to."""
         s, rest = self.session, self.rest
         self.clicks += 1
-        self.counts[variant.name]["clicks"] += 1
+        for counts in self.tallies(click):
+            counts["clicks"] += 1
         destructive = variant.card and self.inside_card(click)
+        before = self.logs()
         if click.plant:
-            self.plant(click)
+            self.plant(click, state["frame"])
         else:
             self.press(click, state["frame"])
+        bytes_in = [len(a) - len(b) for b, a in zip(before, self.logs())]
         # After the click: I1, I3, I8, I6 (sessions), I7.
         try:
             verdict = self.hang()
@@ -888,7 +1064,9 @@ class Crawl:
         if s.app.poll() is not None:
             return {**state, "session_pids": set(), "windows": []}
         now = self.reading()
-        self.check("I3", click, f"{len(now['panels'])} panels open: {now['panels']}"
+        self.modified(click, state, now, bytes_in)
+        self.check("I3", click, Undecided(self.learned.i3_readable) if self.learned.i3_readable
+                   else f"{len(now['panels'])} panels open: {now['panels']}"
                    if len(now["panels"]) > 1 else None)
         if self.overlay:                # the two-panels plant has been read: take it away
             s.xdotool("windowunmap", "--sync", self.overlay, settle=0.1)
@@ -939,12 +1117,48 @@ class Crawl:
                 self.check("I2", click, self.sentinel_key())
         return after
 
-    def plant(self, click: Click) -> None:
+    def modified(self, click: Click, state: dict, now: dict, bytes_in: list[int]) -> None:
+        """I9 for a Shift click: no byte reached a console's program while it
+        was held, judged in a console grid only. A Ctrl or Alt click's
+        effects are listed as informational, never judged (U-031)."""
+        if click.modifier == "shift":
+            if not self.in_grid(click, state):
+                self.check("I9", click, Undecided("the point is not known to lie in a console's "
+                                                  "grid"))
+            else:
+                reached = [(c.pid, n) for c, n in zip(self.consoles, bytes_in) if n]
+                self.check("I9", click, f"the Shift click sent bytes to console(s) (pid, bytes) "
+                                        f"{reached}" if reached else None)
+        elif click.modifier:
+            effects = [f"{n} byte(s) to console {c.pid}" for c, n in zip(self.consoles, bytes_in) if n]
+            if len(now["windows"]) != len(state["windows"]):
+                effects.append(f"app windows {len(state['windows'])} -> {len(now['windows'])}")
+            if now["panels"] != state["panels"]:
+                effects.append(f"panels {state['panels']} -> {now['panels']}")
+            if now["inspector"] != state["inspector"]:
+                effects.append(f"inspector {state['inspector']} -> {now['inspector']}")
+            if effects:
+                self.effects[click.modifier] += 1
+                self.reported.append({"invariant": "modifier", "verdict": "informational",
+                                      "click": click.label(), "state": self.shard,
+                                      "variant": click.variant, "detail": "; ".join(effects)})
+
+    def in_grid(self, click: Click, state: dict) -> bool:
+        """A printed token's cell, or a point below the top bar showing the
+        consoles' learned background colour in the state's parked frame."""
+        if click.kind == "token" or click.plant == "shift-byte" or self.on_token(click):
+            return True
+        rgb = self.learned.grid_rgb
+        return (rgb is not None and click.y >= TOP_BAR
+                and crop(state["frame"], self.geometry[2], (click.x, click.y, 1, 1)) == rgb)
+
+    def plant(self, click: Click, frame: bytes) -> None:
         """A planted click of the gate (PLANTS): what its invariant must
         report, its Escapes skipped. `hang` stops the app, which `one_click`
         continues after I1; `no-widget` acts at I2's typed sentinel, in
         `one_click`; `lost-session` stops the first console by its recorded
-        PID; `stray-window` opens the Close console card; `menu` right-clicks
+        PID; `shift-byte` Shift-clicks the first printed token and appends
+        one byte to the first console's probe log while the Shift is held; `stray-window` opens the Close console card; `menu` right-clicks
         the window's centre (G04's console: its context menu, one window more
         than the state's); `two-panels` opens Projects and shows Bookmarks'
         title strip at its place in an override-redirect image window, since
@@ -964,6 +1178,17 @@ class Crawl:
             s.key("ctrl+shift+w")
         elif click.plant == "menu":
             s.xdotool("mousemove", *self.root(click.x, click.y), "click", "3", settle=0.1)
+        elif click.plant == "shift-byte":
+            if not self.learned.tokens or not self.consoles:
+                raise AssertionError("the shift-byte plant needs a located token grid; setup "
+                                     f"noted {self.learned.notes}")
+            click.x, click.y = self.learned.tokens[0][1][1]
+            log = self.consoles[0].log
+
+            def byte() -> None:
+                with log.open("ab") as f:
+                    f.write(b"x")
+            self.press(click, frame, inside=byte)
         else:
             if not {"Projects", "Bookmarks"} <= set(self.learned.panels):
                 raise AssertionError("the two-panels plant needs the Projects and Bookmarks "
@@ -1136,11 +1361,12 @@ class Crawl:
         if isinstance(verdict, Undecided):
             self.unjudged(invariant, "undecided", click, verdict.reason)
             return
-        counts = self.counts[click.variant]
-        counts["judged"][invariant] += 1
+        for counts in self.tallies(click):
+            counts["judged"][invariant] += 1
         if verdict is None:
             return
-        counts["violated"][invariant] += 1
+        for counts in self.tallies(click):
+            counts["violated"][invariant] += 1
         finding = {"invariant": invariant, "click": click.label(), "detail": verdict,
                    "state": self.shard, "variant": click.variant, "plant": click.plant,
                    "consoles": [c.pid for c in self.consoles]}
@@ -1161,9 +1387,14 @@ class Crawl:
         a pass) or `informational` (an effect the contract does not count as
         a loss), counted per invariant and listed with its click, state and
         reason, every one (the register classifies them one by one)."""
-        self.counts[click.variant][verdict][invariant] += 1
+        for counts in self.tallies(click):
+            counts[verdict][invariant] += 1
         self.reported.append({"invariant": invariant, "verdict": verdict, "click": click.label(),
                               "state": self.shard, "variant": click.variant, "detail": detail})
+
+    def tallies(self, click: Click) -> tuple[dict, dict]:
+        """The click's variant row and its modifier row."""
+        return self.counts[click.variant], self.by_modifier[click.modifier or "none"]
 
     def reset(self, variant: Variant) -> None:
         """Drift: stop the app and its consoles by their recorded PIDs, put
@@ -1205,8 +1436,9 @@ class Crawl:
         totals = table(list(self.counts.values()))
         plants = {name: {"invariant": PLANTS[name][0], "how": PLANTS[name][1], "reported": any(
             f["plant"] == name and f["invariant"] == PLANTS[name][0] for f in self.findings)}
-            for name in self.request["plants"]}
+            for name in self.request["plants"] if name in PLANTS}
         complete = self.stopped_by is None and not self.errors
+        na = self.excluded if self.agreed else {}   # never on a reading that disagreed (§7.7)
         return {
             "shard": self.shard, "variants": [v.name for v in self.variants],
             "size": self.request["size"], "part": "%d/%d" % tuple(self.request["part"]),
@@ -1217,7 +1449,11 @@ class Crawl:
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
             "counts": {name: table([c]) for name, c in self.counts.items()}, "totals": totals,
-            "judged_on_no_click": [i for i in self.INVARIANTS if not totals["judged"][i]],
+            "by_modifier": {m: table([c]) for m, c in self.by_modifier.items()},
+            "modifier_effects": self.effects,
+            "not_applicable": na,
+            "judged_on_no_click": [i for i in self.INVARIANTS
+                                   if not totals["judged"][i] and i not in na],
             "findings": self.findings,
             "reported": self.reported, "drifts": self.drifts, "hover_points": self.hover,
             "press_only_points": self.press_only,
@@ -1225,6 +1461,8 @@ class Crawl:
             "plants": plants,
             "absent": [
                 "(a) tree walk: needs the geometry dumper (increment 38, PROPOSED, owner-gated)",
+                "I9: a console grid is known by a printed token or the consoles' background "
+                "colour at the point; a grid point showing other pixels is undecided",
                 "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
                 "destructive targets masked by window, not by the confirm buttons' rectangles",
                 "cursor-shape hover changes and slow tooltips: not observable by pixels",
@@ -1253,13 +1491,20 @@ def write_report(out: Path, report: dict) -> None:
     tables = [("all variants", report["totals"])]
     if len(report["counts"]) > 1:
         tables = [*report["counts"].items(), *tables]
+    tables += [(f"modifier {m}", t) for m, t in report["by_modifier"].items()]
     for title, t in tables:
         lines += [f"{title}: {t['clicks']} clicks",
                   "invariant  judged  violated  undecided  informational  not-judged"]
         for name in Crawl.INVARIANTS:
+            na = "  NOT APPLICABLE" if name in report["not_applicable"] else ""
             lines.append(f"{name:9}  {t['judged'][name]:6}  {t['violated'][name]:8}  "
                          f"{t['undecided'][name]:9}  {t['informational'][name]:13}  "
-                         f"{t['not_judged'][name]:10}")
+                         f"{t['not_judged'][name]:10}{na}")
+    for name, reason in report["not_applicable"].items():
+        lines.append(f"not applicable: {name} in {report['shard']}: {reason} "
+                     f"({report['totals']['undecided'][name]} undecided clicks listed)")
+    lines.append("Ctrl and Alt clicks with an effect, listed as informational under `modifier`: "
+                 + ", ".join(f"{m} {n}" for m, n in report["modifier_effects"].items() if m != "shift"))
     if report["judged_on_no_click"]:
         lines.append(f"JUDGED ON NO CLICK: {', '.join(report['judged_on_no_click'])} "
                      "(a complete run fails on it)")
@@ -1341,12 +1586,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--binary", required=True)
     parser.add_argument("--shard", required=True, choices=sorted(SHARDS))
     parser.add_argument("--size", default="1440x900", choices=sorted(SIZES))
-    parser.add_argument("--part", default="1/1")
+    parser.add_argument("--part", default=None)
     parser.add_argument("--max-clicks", type=int, default=5000)
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--plant", choices=("all", *PLANTS), default=None,
-                        help="the planted gate: `all` runs every plant, in order")
+    parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, *PLANTS), default=None,
+                        help="the planted gate: `all` runs every plant, in order; "
+                             f"`{EXCLUSION_PLANT}` the planted exclusion disagreement")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
@@ -1355,9 +1601,15 @@ def main(argv: list[str]) -> int:
               "increment 38, which is proposed and waits on the owner; nothing was run",
               file=sys.stderr)
         return 2
-    part, _, parts = args.part.partition("/")
+    slices = SLICES.get(args.shard) if args.size == "1440x900" and not args.plant else None
+    if slices and args.part is None:
+        parser.error(f"{args.shard} runs as {slices} slices (SPEC-0002 §5 Cost): give "
+                     f"--part K/{slices}")
+    part, _, parts = (args.part or "1/1").partition("/")
     if not (part.isdigit() and parts.isdigit() and 1 <= int(part) <= int(parts)):
         parser.error("--part takes K/N with 1 <= K <= N")
+    if slices and int(parts) != slices:
+        parser.error(f"{args.shard} runs as {slices} slices (SPEC-0002 §5 Cost), not {parts}")
     if not os.path.isabs(args.binary):
         parser.error("--binary takes an absolute path")
     seed = args.seed if args.seed is not None else secrets.randbelow(2 ** 31)
