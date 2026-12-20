@@ -6437,22 +6437,25 @@ pub(crate) fn run(
                             }
                             folder_picker::Outcome::Chosen(text) => {
                                 // Relocate finds a project whose folder is missing or
-                                // was replaced. One whose row is available and whose
-                                // folder is, as the chooser returns, still in place
-                                // keeps its records as they are, whatever was chosen
-                                // (SPEC-0002 §4.6): the banner says so, nothing else runs.
+                                // was replaced. One whose folder is, as the chooser
+                                // returns, still in place keeps its records as they
+                                // are, whatever was chosen, even when a failed launch
+                                // left its row marked unavailable (SPEC-0002 §4.6):
+                                // the banner says so, the stale mark is cleared, and
+                                // nothing else runs.
                                 let present = relocating.as_ref().and_then(|key| {
                                     launcher_rows(&registry, &launcher_records, &panes, &launcher_missing)
                                         .into_iter()
                                         .find(|row| {
                                             &row.key == key
-                                                && row.available
                                                 && row.project
                                                     .and_then(|id| registry.get(id))
                                                     .is_some_and(|project| project.still_in_place())
                                         })
                                 });
                                 if let Some(row) = present {
+                                    launcher_missing.remove(&row.key);
+                                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
                                     panel.set_banner(launcher::Banner::Error(
                                         launcher::relocate_refused_message(&row.name),
                                     ));
