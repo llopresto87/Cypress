@@ -477,6 +477,8 @@ pub(super) struct Reader {
     /// A sidebar Refresh froze the open document while the records reload: read
     /// it again once they are back, so a document no byte of which changed
     /// returns to current (SPEC-0002 UNCHANGED_REFRESH_KEEPS_THE_DOCUMENT_CURRENT).
+    /// Closing the document or opening another clears it with `stale`, so it
+    /// never re-reads a later document without the user's Refresh.
     #[cfg(feature = "plant-link-check")]
     reread_with_records: bool,
     #[cfg(feature = "plant-link-check")]
@@ -3420,6 +3422,7 @@ impl Reader {
                     if self.refresh_allowed =>
                 {
                     self.stale = false;
+                    self.reread_with_records = false;
                     self.refreshing = false;
                 }
                 _ => return FocusChange::Keep,
@@ -3882,6 +3885,7 @@ impl Reader {
             self.active_read = None;
             self.search_offset = None;
             self.stale = false;
+            self.reread_with_records = false;
             self.refreshing = false;
             self.choosing.set(false);
             demo.clear();
