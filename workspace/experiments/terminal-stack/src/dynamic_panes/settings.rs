@@ -2904,6 +2904,43 @@ impl Settings {
         self.overlay.is_open()
     }
 
+    /// The panel's close button, page tabs and rows in window logical px, from
+    /// `rows()` and `row_rect`, for the geometry dump (SPEC-0002 §6.11); none
+    /// while the panel is closed. A row scrolled out of the body is listed as
+    /// not visible.
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        use super::geometry_dump::Placed;
+        if !self.is_open() {
+            return (self.canvas.clone(), Vec::new());
+        }
+        let (ox, oy, w, h) = (self.canvas.x(), self.canvas.y(), self.canvas.w(), self.canvas.h());
+        let at = |r: R| [ox + r.x, oy + r.y, r.w, r.h];
+        let state = self.shared.state.borrow();
+        let mut controls = vec![Placed {
+            id: "settings::Hit::Close".into(),
+            rect: at(close_rect(w)),
+            visible: true,
+            active: true,
+        }];
+        controls.extend(shortcuts_page::tab_rects(w).into_iter().map(|(page, rect)| Placed {
+            id: format!("settings::Hit::Page({page:?})"),
+            rect: at(rect),
+            visible: true,
+            active: true,
+        }));
+        controls.extend(state.rows().into_iter().map(|row| {
+            let rect = row_rect(row, w, state.scroll);
+            Placed {
+                id: format!("settings::Item::{:?}", row.item),
+                rect: at(rect),
+                visible: visible(rect, h),
+                active: true,
+            }
+        }));
+        (self.canvas.clone(), controls)
+    }
+
     fn bounds(window: (i32, i32), top: i32) -> (Bounds, Bounds) {
         // Right aligned under the top bar, where the gear and theme buttons are.
         let anchor_x = window.0 - PANEL_W - MARGIN;

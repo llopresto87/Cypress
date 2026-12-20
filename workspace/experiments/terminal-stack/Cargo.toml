@@ -37,6 +37,9 @@ objc2-foundation = { version = "=0.2.2", features = ["NSData", "NSThread"] }
 [features]
 default = ["plant-link-check"]
 plant-link-check = ["dep:pulldown-cmark", "dep:png", "dep:flate2", "dep:serde"]
+# Test only: the geometry dump the UI crawl's tree walk reads (SPEC-0002 §6.11).
+# Never in `default`, and no release path builds it.
+geometry-dump = []
 
 [patch.crates-io]
 vte = { path = "vendor/vte" }

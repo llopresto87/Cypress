@@ -73,10 +73,11 @@ What one shard does (inventory §8.2, bounded):
   (the guide is silent on them, inventory U-031).
 - I6's loss (R37.1) is an ended session or a sentinel line gone from a pane
   that still shows. A session the click adds, ending none, is counted per
-  click as informational, never a violation and never a pass. A changed
-  `workspace.json` key is undecided with its key path and old and new value,
-  since without the dumper the crawl cannot tell the keys the clicked control
-  saves; so is a sentinel line hidden with its pane while every session runs
+  click as informational, never a violation and never a pass. In a grid
+  sweep a changed `workspace.json` key is undecided with its key path and old
+  and new value, since without the dumper the crawl cannot tell the keys the
+  clicked control saves (a tree walk judges it, below); so is a sentinel line
+  hidden with its pane while every session runs
   (no more lines missing than panes whose calibration block shows nowhere: a
   minimize, a new empty workspace).
 - states and drift: each state is its consoles at rest (`rest`) plus its own
@@ -133,19 +134,33 @@ What one shard does (inventory §8.2, bounded):
   that run at once on separate private displays. Each report prints its
   counts per invariant and per modifier.
 
+- (a) the tree walk, `--tree-walk`, replaces the grid on a binary built with
+  `--features geometry-dump` into its own target directory (never a release
+  path): the session's 0700 scratch gets a dump directory, named to the app by
+  `CYPRESS_WORKSPACE_GEOMETRY_DUMP`, and once a state is set up the crawl
+  asks the app's geometry dumper (SPEC-0002 §6.11 `geometry_dumper`) for its
+  controls: the top bar's items, the sidebar's targets, the Settings and
+  Projects rows from their modules' own layout functions, and every other
+  FLTK widget by its path (the inspector's under `inspector`, a console pane
+  as `console:N`). It clicks 9 points (corners, edge middles, centre) of one
+  representative and one seeded random member of each control class, with the
+  shard's buttons and the modifier twins; `--part K/N` slices those points.
+  I6 judges a changed key against `SAVED_KEYS` of the named control, and I8
+  knows the inspector's controls by name, not by its column. At the shard's
+  first setup the dump is also read with Settings open, which must list its
+  rows (kept as `dump-settings-open.json` beside `dump-state-0.json`).
+  A binary without the dumper, a dump not answered within 2 s or one
+  answering another request stops the shard at setup, incomplete and
+  non-zero (§7.7 CRAWL_TREE_WALK_WITHOUT_THE_DUMP), never a grid sweep under
+  the tree walk's name.
+
 What is not here, and fails closed rather than passing:
 
-- (a) the tree walk. It would click 9 points of every rectangle the app's own
-  layout functions report (`top_bar::current_layout(..).rect(item)`,
-  `sidebar::layout`, `pane_header::layout`, the launcher, bookmarks, Settings
-  and status-bar geometry), so edges and corners of every target are tried and
-  each hover or press reaction is matched to a catalog row (CLK-*). It needs
-  the geometry dumper of increment 38, which is PROPOSED and waits on the
-  owner's decision; `--tree-walk` refuses with exit 2. Without it the hover and
-  press maps are reported as found points for review, never as "no missing
-  target", and the destructive targets of §6.11 are masked by window (every
-  click inside the confirmation card in G13 is treated as destructive), not
-  by the confirm buttons' rectangles.
+- The hover and press maps are reported as found points for review, never
+  matched to catalog rows (CLK-*) or read as "no missing target", and the
+  destructive targets of §6.11 are masked by window (every click inside the
+  confirmation card in G13 is treated as destructive), not by the confirm
+  buttons' rectangles.
 - Hover diff sees pixels only: a cursor-shape change (no XFixes from the
   stdlib) and a tooltip slower than the hover settle are not seen.
 - I3 knows the three panels it learned by their title strips: a panel opened
@@ -233,7 +248,9 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "G12, G13); at every point an L is sent, Shift+L, Ctrl+L and Alt+L too. Never sent: "
             "triple, drag, side buttons, hover-only targets, file drop. States: G01 G02 G03 G04 G05 G04S G06 G08 G12 G13 G21 G30 only "
             "(not G14 to G20, G23 to G29, the drill, the launch card; not macOS, Windows or the "
-            "accessibility mode); the tree walk is absent. \"Every possible click\" is not claimed.")
+            "accessibility mode). The tree walk (--tree-walk, a --features geometry-dump build) "
+            "clicks 9 points of one representative and one seeded member of each dumped control "
+            "class instead of the grid. \"Every possible click\" is not claimed.")
 
 # The planted gate (§6.11 crawl_plants): plant -> (the invariant that must report it, what it does).
 PLANTS = {
@@ -261,6 +278,34 @@ EXCLUSION_PLANT = "exclusion"
 NO_CONSOLE = {"I2": "no console shows in the state: the keyboard's home is a card's button",
               "I9": "no console shows in the state: no click lies in a console's grid"}
 EXCLUDED: dict[str, dict[str, str]] = {"G01": NO_CONSOLE, "G02": NO_CONSOLE, "G03": NO_CONSOLE}
+# The tree walk (inventory §8.2 (a); SPEC-0002 §6.11 geometry_dumper).
+DUMP_VARIABLE = "CYPRESS_WORKSPACE_GEOMETRY_DUMP"
+DUMP_LIMIT = 2.0                    # seconds the app has to answer a dump request
+# Widgets whose controls the dump lists by their module: the widget itself is
+# no target, its controls are.
+DUMP_HOSTS = {"top_bar", "sidebar", "settings", "launcher"}
+# §6.11 saved_keys: the `workspace.json` keys a named control may save, as
+# `config_diff` path prefixes, from the guide's keys list (terminal-stack
+# README, "Files and settings"). A control class is its id without arguments;
+# a key here ending in "/", ":" or "::" names every class under it. A named
+# control with no entry leaves a changed key undecided with that reason. The
+# table is the crawl's, never the app's.
+SAVED_KEYS: dict[str, tuple[str, ...]] = {
+    "top_bar::Item::RightInspector": (".appearance.reader",),
+    "top_bar::Item::LeftSidebar": (".appearance.sidebar",),
+    "top_bar::Item::Battery": (".appearance.power_saving",),
+    "top_bar::Item::Theme": (".appearance.theme",),
+    "top_bar::Item::Workspace": (".layout",),
+    "top_bar::Item::Space": (".layout",),
+    "top_bar::Item::AddSpace": (".layout",),
+    "top_bar::Item::CloseSpace": (".layout",),
+    "sidebar::Hit::Toggle": (".appearance.sidebar",),
+    "sidebar::Hit::Grip": (".appearance.sidebar",),
+    "launcher::Hit::Pin": (".projects",),
+    "inspector/": (".appearance.reader",),     # the inspector's collapse and width
+    "console:": (".layout", ".appearance.reader"),  # the selection; a reference opens the reader
+    "settings::": (".appearance",),
+}
 TOKENS = ("SPEC-0001", "ADR-0001", "src/irrigation.py", "src/irrigation.py:1")
 WRAPPED = "docs/graph/specs/SPEC-0001-orchard-irrigation.md"
 
@@ -401,6 +446,39 @@ def config_diff(old: str, new: str, depth: int = 3) -> list[str]:
         return ["(not JSON)"]
 
 
+def control_class(control_id: str) -> str:
+    """A dumped control's class: its id without arguments, path indexes as #."""
+    head = control_id.split("(", 1)[0]
+    return "/".join("#" if part.isdigit() else part for part in head.split("/"))
+
+
+def saved_keys(control_id: str) -> tuple[str, ...] | None:
+    """The key prefixes a named control may save (`SAVED_KEYS`), or None."""
+    name = control_class(control_id)
+    if name in SAVED_KEYS:
+        return SAVED_KEYS[name]
+    found = [k for k in SAVED_KEYS if k.endswith(("/", ":")) and (name + "/").startswith(k)]
+    return SAVED_KEYS[max(found, key=len)] if found else None
+
+
+def saves(prefixes: tuple[str, ...], change: str) -> bool:
+    """A `config_diff` line under one of the key prefixes."""
+    return any(change == p or change.startswith((p + ".", p + " ", p + "["))
+               for p in prefixes)
+
+
+class DumpSession(Session):
+    """The driver's session with the dump directory a tree walk reads: 0700
+    in the session's scratch, named to the app by DUMP_VARIABLE (the app
+    takes it out of its environment, so no console inherits it)."""
+
+    def _start_app(self) -> None:
+        self.dump_dir = self.root / "geometry-dump"
+        self.dump_dir.mkdir(mode=0o700, exist_ok=True)
+        self.env[DUMP_VARIABLE] = str(self.dump_dir)
+        super()._start_app()
+
+
 def crop(frame: bytes, width: int, box: tuple[int, int, int, int]) -> bytes:
     x, y, w, h = box
     return b"".join(frame[((y + r) * width + x) * 3:((y + r) * width + x + w) * 3] for r in range(h))
@@ -418,11 +496,13 @@ class Click:
     kind: str = "grid"                  # grid | token | planted
     plant: str | None = None            # a key of PLANTS, for a planted click
     modifier: str | None = None         # one of MODIFIERS, held around an L click
+    target: str | None = None           # tree walk: the dumped control the click names
 
     def label(self) -> str:
         button = f"{self.modifier}+{self.button}" if self.modifier else self.button
         what = f"planted {self.plant}" if self.plant else f"{self.kind} {button}"
-        return f"#{self.index} {self.variant} {what} at ({self.x}, {self.y})"
+        on = f" on {self.target}" if self.target else ""
+        return f"#{self.index} {self.variant} {what} at ({self.x}, {self.y}){on}"
 
 
 @dataclass(frozen=True)
@@ -493,6 +573,9 @@ class Crawl:
         self.consoles: list[Console] = []
         self.expose_window: str | None = None
         self.overlay: str | None = None         # the two-panels plant's window, while mapped
+        self.tree_walk = bool(request.get("tree_walk"))
+        self.dump: dict | None = None           # the state's geometry dump (tree walk)
+        self.dumps = 0                          # requests sent this session
 
     # -- the plan
 
@@ -500,7 +583,10 @@ class Crawl:
         """The shard's clicks per variant: the grid at its pitch and buttons,
         permuted by the seed, then this part's slice, round-robin over the
         variants; the token clicks of the console's printed grid are added
-        when the setup has located them."""
+        when the setup has located them. A tree walk plans each variant from
+        its state's geometry dump instead (`tree_plan`), once set up."""
+        if self.tree_walk:
+            return {v.name: [] for v in self.variants}
         width, height = self.size or WINDOW[2:]
         fine = self.shard in FINE_STATES and self.size is None
         pitch = 20 if fine else 60
@@ -521,10 +607,11 @@ class Crawl:
         return per_variant
 
     @staticmethod
-    def twins(variant: str, x: int, y: int, buttons: tuple[str, ...], kind: str = "grid") -> list[Click]:
+    def twins(variant: str, x: int, y: int, buttons: tuple[str, ...], kind: str = "grid",
+              target: str | None = None) -> list[Click]:
         """The clicks at one point: each button, and after an L its Shift,
         Ctrl and Alt twins (§6.11 crawl_modifiers); indexes are the caller's."""
-        return [Click(0, variant, x, y, button, kind, modifier=modifier)
+        return [Click(0, variant, x, y, button, kind, modifier=modifier, target=target)
                 for button in buttons
                 for modifier in ((None, *MODIFIERS) if button == "L" else (None,))]
 
@@ -555,8 +642,99 @@ class Crawl:
             self.crawl_variant(variant, clicks)
         return self.report()
 
+    def tree_plan(self, variant: str) -> list[Click]:
+        """Inventory §8.2 (a): 9 points (corners, edge middles, centre) of
+        each target rectangle the dump lists, with the shard's buttons and the
+        modifier twins, for one representative per control class plus one
+        seeded random member; then this part's slice. A target is a visible
+        control with no children, clipped to the window; a module's widget is
+        none, its controls are."""
+        width, height = self.size or WINDOW[2:]
+        classes: dict[str, list[tuple[str, tuple[int, int, int, int]]]] = {}
+        for control in self.dump["controls"]:
+            x, y, w, h = control["rect"]
+            x0, y0 = max(x, 0), max(y, 0)
+            x1, y1 = min(x + w, width), min(y + h, height)
+            if (not control["visible"] or control["kind"] == "fltk-group"
+                    or control["id"] in DUMP_HOSTS or x1 - x0 < 3 or y1 - y0 < 3):
+                continue
+            classes.setdefault(control_class(control["id"]), []).append(
+                (control["id"], (x0, y0, x1 - x0, y1 - y0)))
+        chosen = []
+        for name in sorted(classes):
+            members = sorted(classes[name])
+            chosen.append(members[0])
+            if len(members) > 1:
+                chosen.append(self.rng.choice(members[1:]))
+        points = [(target, px, py) for target, (x, y, w, h) in chosen
+                  for py in (y, y + h // 2, y + h - 1) for px in (x, x + w // 2, x + w - 1)]
+        part, parts = self.request["part"]
+        buttons = ("L",) if self.shard in FINE_STATES and self.size is None else ALL_BUTTONS
+        self.learned.notes.append(f"tree walk of {variant}: {len(chosen)} targets of "
+                                  f"{len(classes)} classes, {len(points)} points before the "
+                                  f"part's slice")
+        return [click for target, x, y in points[part - 1::parts]
+                for click in self.twins(variant, x, y, buttons, "tree", target)]
+
+    def geometry_dump(self, name: str) -> dict:
+        """One answer of the app's geometry dumper, kept in the run directory
+        as `dump-<name>.json`. No request FIFO, no answer within DUMP_LIMIT
+        or an answer to another request stops the shard (§7.7
+        CRAWL_TREE_WALK_WITHOUT_THE_DUMP): never a grid sweep under the tree
+        walk's name."""
+        directory = self.session.dump_dir
+        self.dumps += 1
+        n = self.dumps
+        try:
+            fifo = os.open(directory / "request", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as missing:
+            raise AssertionError(
+                f"tree walk: no geometry dump: the app made no request FIFO in {directory} "
+                f"({missing.strerror}); the binary was built without --features geometry-dump "
+                "or refused the directory (CRAWL_TREE_WALK_WITHOUT_THE_DUMP); stopping") from None
+        try:
+            os.write(fifo, f"{n}\n".encode())
+        finally:
+            os.close(fifo)
+        answer = directory / f"geometry-{n}.json"
+        deadline = time.monotonic() + DUMP_LIMIT
+        while not answer.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not answer.exists():
+            raise AssertionError(f"tree walk: the geometry dump did not answer request {n} within "
+                                 f"{DUMP_LIMIT} s (CRAWL_TREE_WALK_WITHOUT_THE_DUMP); stopping")
+        dump = json.loads(answer.read_text())
+        if dump.get("request") != n:
+            raise AssertionError(f"tree walk: the geometry dump answered request "
+                                 f"{dump.get('request')} to request {n} "
+                                 "(CRAWL_TREE_WALK_WITHOUT_THE_DUMP); stopping")
+        (self.out / f"dump-{name}.json").write_text(json.dumps(dump, indent=1) + "\n")
+        return dump
+
+    def control_at(self, x: int, y: int) -> str | None:
+        """The smallest visible dumped control holding a window point."""
+        hits = [(c["rect"][2] * c["rect"][3], c["id"]) for c in self.dump["controls"]
+                if c["visible"] and c["kind"] != "fltk-group" and c["id"] not in DUMP_HOSTS
+                and c["rect"][0] <= x < c["rect"][0] + c["rect"][2]
+                and c["rect"][1] <= y < c["rect"][1] + c["rect"][3]]
+        return min(hits)[1] if hits else None
+
+    def settings_dump(self) -> None:
+        """The tree walk's check of the Settings accessor: with Settings open
+        the dump lists its rows; closed again, none."""
+        s = self.session
+        s.key(PANELS["Settings"])
+        time.sleep(0.6)
+        rows = [c["id"] for c in self.geometry_dump("settings-open")["controls"]
+                if c["id"].startswith("settings::Item::")]
+        s.xdotool("key", "--clearmodifiers", "Escape", settle=0.4)
+        if not rows:
+            raise AssertionError("tree walk: with Settings open the geometry dump lists no "
+                                 "Settings row; stopping")
+        self.learned.notes.append(f"Settings open: the dump lists {len(rows)} rows")
+
     def crawl_variant(self, variant: Variant, clicks: list[Click]) -> None:
-        self.session = Session(projects=variant.projects)
+        self.session = (DumpSession if self.tree_walk else Session)(projects=variant.projects)
         with self.session:
             self.saved = self.session.root / "config-saved"
             shutil.copytree(self.session.dirs["config"], self.saved)
@@ -566,11 +744,22 @@ class Crawl:
             self.set_up(variant, learned, first=True)
             self.setup_seconds += time.monotonic() - setup
             self.session.screenshot(self.out / f"setup-{self.variants.index(variant)}.png")
+            if self.tree_walk:
+                self.dump = self.geometry_dump(f"state-{self.variants.index(variant)}")
+                if variant is self.variants[0]:
+                    self.settings_dump()
+                    self.dump = self.geometry_dump(f"state-{self.variants.index(variant)}")
+                tree = self.tree_plan(variant.name)
+                for n, click in enumerate(tree, self.planned + 1):
+                    click.index = n
+                self.planned += len(tree)
+                clicks += tree
             # The token clicks join part 1 only, so the parts of a shard stay disjoint.
             if self.request["part"][0] == 1 and variant.consoles[:1] == ("project",):
                 for token, cells in learned.tokens:
                     for x, y in cells:
-                        for click in self.twins(variant.name, x, y, ("L",), "token"):
+                        target = self.control_at(x, y) if self.tree_walk else None
+                        for click in self.twins(variant.name, x, y, ("L",), "token", target):
                             self.planned += 1
                             click.index = self.planned
                             clicks.append(click)
@@ -811,10 +1000,18 @@ class Crawl:
         capture and click of the state is relative to it. A client other than
         `WINDOW` (at `--size`) stops the run: the grid and the layout points
         would put clicks on the Openbox frame, whose root menu starts programs
-        outside the driver's ledger."""
-        self.geometry = self.session.origin()
+        outside the driver's ledger. Openbox sometimes maps an app restarted by
+        a reset maximized (seen under load): the window is taken out of the
+        maximized state and read again, for up to 15 s, before it stops."""
         expected = (*WINDOW[:2], *(self.size or WINDOW[2:]))
+        deadline = time.monotonic() + 15
+        self.geometry = self.session.origin()
+        while self.geometry != expected and time.monotonic() < deadline:
+            self.session.xdotool("windowstate", "--remove", "MAXIMIZED_VERT", "--remove",
+                                 "MAXIMIZED_HORZ", self.session.window, settle=0.5)
+            self.geometry = self.session.origin()
         if self.geometry != expected:
+            self.session.screenshot(self.out / f"locate-{self.resets}.png")
             raise AssertionError(f"the app's client is at {self.geometry}, not {expected} "
                                  "(x, y, width, height): the crawl's points would miss it; "
                                  "stopping")
@@ -1225,10 +1422,13 @@ class Crawl:
                    destructive: bool) -> None:
         """I6 (R37.1): a loss is a session of the state that ended or a
         sentinel line lost. A session the click adds is reported per click as
-        informational; a changed `workspace.json` key, a sentinel line hidden
-        with its pane and a reading the inspector state leaves unjudged are
-        reported as undecided, since without the dumper the clicked control,
-        and so the keys it saves, is unknown. Session PIDs are read right after
+        informational; a sentinel line hidden with its pane and a reading the
+        inspector state leaves unjudged are reported as undecided. A changed
+        `workspace.json` key is undecided in a grid sweep, where the clicked
+        control, and so the keys it saves, is unknown; in a tree walk it is
+        judged against `saved_keys` of the control the dump names: a key it
+        saves passes, any other is a finding, and a control with no entry
+        leaves it undecided with that reason. Session PIDs are read right after
         the click, the sentinel lines after the Escapes, and the config at
         either (the app saves after the event, so a click's write may land
         only after the Escapes)."""
@@ -1248,14 +1448,21 @@ class Crawl:
                                "its calibration block shows nowhere and every session runs"],
                     "unjudged": ["the inspector state matches neither baseline: the sentinel "
                                  "lines are not judged"]}.get(sentinel, [])
-        if keys:
-            details.append("workspace.json changed at " + ", ".join(keys))
+        allowed = saved_keys(click.target) if keys and click.target else None
+        stray = [k for k in keys if not saves(allowed, k)] if allowed is not None else []
+        if stray:
+            details.append(f"workspace.json changed at {', '.join(stray)}, which "
+                           f"{click.target} does not save (saved_keys)")
+        elif keys and allowed is None:
+            details.append("workspace.json changed at " + ", ".join(keys) + (
+                f" (the named control {click.target} has no saved_keys entry)"
+                if click.target else ""))
         detail = "; ".join(details)
         if destructive:
             # Masked by window: a confirm button may end a session by design.
             self.check("I6", click, Undecided("destructive target (inside the confirmation card)"
                                               + (": " + detail if detail else "")))
-        elif ended or (sentinel == "lost" and not added):
+        elif ended or (sentinel == "lost" and not added) or stray:
             self.check("I6", click, detail)
         elif added:
             self.unjudged("I6", "informational", click,
@@ -1293,17 +1500,23 @@ class Crawl:
         cannot be read (no two faces learned, or a scrim, the card's, reads
         "neither"; the state's own reading falls back to the rest's) and for
         an inspector control by design: a printed reference (it opens the
-        inspector), the toggle itself, or, with the inspector open, anything
-        in its column. Without the dumper's rectangles the column is the
-        bound, so I8 in G21 judges only clicks outside it."""
+        inspector), the toggle itself, or, with the inspector open, one of
+        its controls. A tree walk knows those by the dump's names (the top
+        bar's RightInspector, the controls under `inspector`); a grid sweep
+        has no dumper, so the column is the bound and I8 in G21 judges only
+        clicks outside it."""
         if not self.learned.inspector:
             return Undecided("the inspector toggle's face is not readable in this state "
                              "(see the setup notes)")
         x, y, w, h = self.box(INSPECTOR_TOGGLE)
         cx, cy, cw, ch = self.box(INSPECTOR_COLUMN)
+        named = click.target or ""
         control = ("a printed reference" if click.kind == "token" or self.on_token(click) else
-                   "the inspector's toggle" if x <= click.x < x + w and y <= click.y < y + h else
-                   "the open inspector's column" if state["inspector"] == "toggled"
+                   "the inspector's toggle" if named == "top_bar::Item::RightInspector" or (
+                       not self.tree_walk and x <= click.x < x + w and y <= click.y < y + h) else
+                   f"the inspector's {named}" if named.startswith("inspector") else
+                   "the open inspector's column" if not self.tree_walk
+                   and state["inspector"] == "toggled"
                    and cx <= click.x < cx + cw and cy <= click.y < cy + ch else None)
         if control:
             return Undecided(f"a click on {control}, an inspector control by design")
@@ -1443,6 +1656,7 @@ class Crawl:
             "shard": self.shard, "variants": [v.name for v in self.variants],
             "size": self.request["size"], "part": "%d/%d" % tuple(self.request["part"]),
             "seed": self.request["seed"], "binary": self.request["binary"],
+            "mode": "tree walk" if self.tree_walk else "grid sweep",
             "clicks": self.clicks, "planned": self.planned, "complete": complete,
             "interrupted": self.interrupted,
             "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
@@ -1460,7 +1674,9 @@ class Crawl:
             "learned": getattr(self, "learned", Learned()).notes,
             "plants": plants,
             "absent": [
-                "(a) tree walk: needs the geometry dumper (increment 38, PROPOSED, owner-gated)",
+                *(["(b) grid sweep: a tree walk clicks the dumped rectangles instead"]
+                  if self.tree_walk else
+                  ["(a) tree walk: run with --tree-walk on a --features geometry-dump build"]),
                 "I9: a console grid is known by a printed token or the consoles' background "
                 "colour at the point; a grid point showing other pixels is undecided",
                 "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
@@ -1480,7 +1696,7 @@ def write_report(out: Path, report: dict) -> None:
     (out / "report.json").write_text(json.dumps(report, indent=2, default=list) + "\n")
     status = ("complete" if report["complete"] else report["interrupted"] or
               "INCOMPLETE: " + str(report["stopped_by"] or report["errors"]))
-    lines = [f"crawl {report['shard']} ({', '.join(report['variants'])}) size {report['size']} "
+    lines = [f"crawl {report['shard']} {report['mode']} ({', '.join(report['variants'])}) size {report['size']} "
              f"part {report['part']} seed {report['seed']}",
              f"binary {report['binary']}",
              f"clicks {report['clicks']} of {report['planned']} planned; {status}; "
@@ -1596,12 +1812,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
-    if args.tree_walk:
-        print("crawl: the tree walk (inventory §8.2 (a)) needs the geometry dumper of "
-              "increment 38, which is proposed and waits on the owner; nothing was run",
-              file=sys.stderr)
-        return 2
-    slices = SLICES.get(args.shard) if args.size == "1440x900" and not args.plant else None
+    slices = (SLICES.get(args.shard) if args.size == "1440x900" and not args.plant
+              and not args.tree_walk else None)
     if slices and args.part is None:
         parser.error(f"{args.shard} runs as {slices} slices (SPEC-0002 §5 Cost): give "
                      f"--part K/{slices}")
@@ -1621,7 +1833,7 @@ def main(argv: list[str]) -> int:
     request = {"run": run, "shard": args.shard, "size": args.size,
                "part": [int(part), int(parts)], "max_clicks": args.max_clicks,
                "max_seconds": args.max_seconds, "seed": seed, "plants": plants,
-               "binary": args.binary}
+               "binary": args.binary, "tree_walk": args.tree_walk}
     (out / "request.json").write_text(json.dumps(request, indent=2) + "\n")
     print(f"crawl: run {run}, seed {seed}, output {out}", file=sys.stderr)
     child = subprocess.Popen([str(SCRIPT), args.binary, f"crawl.run_{run}"])

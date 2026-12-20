@@ -1835,6 +1835,56 @@ impl Launcher {
         self.overlay.is_open()
     }
 
+    /// The launcher's targets in window logical px, from its own `frame` and
+    /// `row_frame` (the rectangles `hit` tests), for the geometry dump
+    /// (SPEC-0002 §6.11); none while it is closed. A row is named by its key;
+    /// one scrolled out of the list is listed as not visible.
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        use super::geometry_dump::Placed;
+        if !self.is_open() {
+            return (self.canvas.clone(), Vec::new());
+        }
+        let (ox, oy, w, h) = (self.canvas.x(), self.canvas.y(), self.canvas.w(), self.canvas.h());
+        let placed = |id: String, r: R, visible: bool| Placed {
+            id,
+            rect: [ox + r.x, oy + r.y, r.w, r.h],
+            visible,
+            active: true,
+        };
+        let state = self.shared.state.borrow();
+        let frame = state.frame(w, h);
+        let mut controls = vec![placed("launcher::Hit::Close".into(), frame.close, true)];
+        controls.extend(Placement::ALL.into_iter().zip(frame.segments).map(|(placement, rect)| {
+            placed(format!("launcher::Hit::Placement({placement:?})"), rect, true)
+        }));
+        controls.push(placed("launcher::Hit::Footer".into(), frame.footer, true));
+        let list = frame.list;
+        let mut top = list.y - state.scroll;
+        for item in items(&state.rows, &state.shown()) {
+            let shown = top + item.height() > list.y && top < list.y + list.h;
+            if let Item::Row(index) = item {
+                let key = state.rows[index].key.display();
+                let parts = row_frame(w, top);
+                controls.push(placed(
+                    format!("launcher::Hit::Row({key})"),
+                    R { x: list.x, y: top, w: list.w, h: item.height() },
+                    shown,
+                ));
+                for (part, rect) in [
+                    ("Harness", parts.harness),
+                    ("Open", parts.open),
+                    ("Pin", parts.pin),
+                    ("More", parts.more),
+                ] {
+                    controls.push(placed(format!("launcher::Hit::{part}({key})"), rect, shown));
+                }
+            }
+            top += item.height();
+        }
+        (self.canvas.clone(), controls)
+    }
+
     /// The placement segment currently selected in the footer.
     pub(super) fn placement(&self) -> Placement {
         self.shared.state.borrow().placement

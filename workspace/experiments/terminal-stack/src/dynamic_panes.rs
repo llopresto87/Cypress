@@ -17,6 +17,8 @@ mod pane_menu;
 mod pane_rename;
 mod drill;
 mod folder_picker;
+#[cfg(feature = "geometry-dump")]
+mod geometry_dump;
 mod sidebar;
 mod status_bar;
 mod top_bar;
@@ -4250,6 +4252,9 @@ pub(crate) fn run(
     enable_accessibility: bool,
     allow_trials: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Taken before any console starts, so no program inherits the variable.
+    #[cfg(feature = "geometry-dump")]
+    let geometry_dump = geometry_dump::Dumper::from_env();
     let enabled = |variable| allow_trials && std::env::var(variable).as_deref() == Ok("1");
     if enabled("CYPRESS_DYNAMIC_TERMINAL_STYLE_FIXTURE") {
         crate::render::offscreen_font_style_fixture()?;
@@ -11701,6 +11706,31 @@ pub(crate) fn run(
                     registration.as_ref(),
                     terminal_review.as_ref(),
                 )
+            });
+        }
+        // The test-only geometry dump answers after the turn's layout pass.
+        #[cfg(feature = "geometry-dump")]
+        if let Some(dumper) = &geometry_dump {
+            dumper.answer(|| geometry_dump::Sources {
+                window: &window,
+                modules: [
+                    Some(("top_bar", top_bar.dump_controls())),
+                    sidebar.as_ref().map(|sidebar| ("sidebar", sidebar.dump_controls())),
+                    settings_panel.as_ref().map(|panel| ("settings", panel.dump_controls())),
+                    launcher.as_ref().map(|panel| ("launcher", panel.dump_controls())),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(name, (host, controls))| (name, host, controls))
+                .collect(),
+                named: inspector
+                    .as_ref()
+                    .map(|inspector| ("inspector".to_string(), inspector.panel.as_base_widget()))
+                    .into_iter()
+                    .chain(panes.iter().map(|(id, pane)| {
+                        (format!("console:{}", id.serial()), pane.frame.as_base_widget())
+                    }))
+                    .collect(),
             });
         }
         {

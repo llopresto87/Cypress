@@ -825,6 +825,25 @@ impl TopBar {
         self.widget.redraw();
     }
 
+    /// The bar's items in window logical px, laid out by `current_layout` at
+    /// the height in effect, for the geometry dump (SPEC-0002 §6.11).
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        let (state, switcher) = (self.state.borrow(), self.switcher.borrow());
+        let (x, y) = (self.widget.x(), self.widget.y());
+        let controls = current_layout(self.widget.w(), &state, &switcher)
+            .items
+            .into_iter()
+            .map(|(item, rect)| super::geometry_dump::Placed {
+                id: format!("top_bar::Item::{item:?}"),
+                rect: [x + rect.x, y + rect.y, rect.w, rect.h],
+                visible: true,
+                active: enabled(item, &state, &switcher),
+            })
+            .collect();
+        (self.widget.clone(), controls)
+    }
+
     pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
         let before = self.state.borrow().clone();
         update(&mut self.state.borrow_mut());

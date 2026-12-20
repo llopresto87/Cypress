@@ -870,6 +870,33 @@ impl Sidebar {
         self.widget.redraw();
         took
     }
+
+    /// The sidebar's targets in window logical px, from `current_layout` and
+    /// `rect_of`, for the geometry dump (SPEC-0002 §6.11). A row scrolled out
+    /// of the list's viewport is listed as not visible.
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        let state = self.state.borrow();
+        let layout = current_layout(&self.widget, &state);
+        let (x, y) = (self.widget.x(), self.widget.y());
+        let viewport = layout.viewport;
+        let controls = [Hit::Toggle, Hit::Search, Hit::Settings, Hit::Grip]
+            .into_iter()
+            .chain(layout.rows.iter().map(|(destination, _)| Hit::Destination(*destination)))
+            .filter_map(|hit| {
+                let rect = layout.rect_of(hit)?;
+                let shown = !matches!(hit, Hit::Destination(_))
+                    || (rect.y + rect.h > viewport.y && rect.y < viewport.y + viewport.h);
+                Some(super::geometry_dump::Placed {
+                    id: format!("sidebar::Hit::{hit:?}"),
+                    rect: [x + rect.x, y + rect.y, rect.w, rect.h],
+                    visible: shown,
+                    active: enabled(hit, &state),
+                })
+            })
+            .collect();
+        (self.widget.clone(), controls)
+    }
 }
 
 fn current_layout(widget: &Widget, state: &State) -> Layout {
