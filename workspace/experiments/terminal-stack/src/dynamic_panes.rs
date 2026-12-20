@@ -555,6 +555,7 @@ fn settings_values(
     resume_sessions: bool,
     power_saving: bool,
     paste_warning: bool,
+    top_bar_half: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -566,6 +567,7 @@ fn settings_values(
         resume_sessions,
         power_saving,
         paste_warning,
+        top_bar_half,
     }
 }
 
@@ -4516,7 +4518,7 @@ pub(crate) fn run(
     // Terminal references are its overflow menu, Split and Zoom are in each pane
     // header, and Hide sidebar is the bar's left-sidebar toggle.
     let mut top_bar = top_bar::TopBar::new(inspector_enabled);
-    outer.fixed(&top_bar.widget, top_bar::TOP_BAR_HEIGHT);
+    outer.fixed(&top_bar.widget, top_bar::height());
 
     let mut arrange = Arrange::new(&focus, send);
     outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
@@ -4778,7 +4780,7 @@ pub(crate) fn run(
                 top_bar::Item::More => {
                     send.send(Action::TopBarMenu(
                         app::event_x(),
-                        top_bar::TOP_BAR_HEIGHT - 6,
+                        top_bar::BarHeight::current().menu_top(),
                     ));
                 }
                 top_bar::Item::Settings => {
@@ -4846,7 +4848,7 @@ pub(crate) fn run(
                     if focus.observe_window() && focus.launch.get().is_none() {
                         send.send(Action::Workspace(WorkspaceAction::Menu(
                             app::event_x(),
-                            top_bar::TOP_BAR_HEIGHT - 6,
+                            top_bar::BarHeight::current().menu_top(),
                         )));
                     }
                 }
@@ -5351,6 +5353,9 @@ pub(crate) fn run(
     // unless the saved preference or the switch turns it on. The send path
     // reads it for each paste; nothing else sets it.
     let mut paste_warning = false;
+    // The top bar's height (Settings › Interface): Full until the saved choice
+    // loads. `top_bar::BarHeight::current()` is what every layout reads.
+    let mut top_bar_half = false;
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -5519,6 +5524,8 @@ pub(crate) fn run(
                         bookmark_records = saved_bookmarks;
                         resume_sessions = appearance.resume_sessions != Some(false);
                         paste_warning = appearance.confirm_multiline_paste;
+                        top_bar_half = appearance.top_bar_half;
+                        top_bar.apply_height(top_bar_half, &mut outer);
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -6077,7 +6084,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                         rows,
                     );
@@ -6116,7 +6123,7 @@ pub(crate) fn run(
                     }
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         settings_values(
                             text_size,
                             scrollback_limit,
@@ -6125,7 +6132,8 @@ pub(crate) fn run(
                             resume_sessions,
                             power_saving,
                             paste_warning,
-                        ),
+                            top_bar_half,
+                    ),
                     );
                     claim_focused_overlay(&focus, &window, &root);
                     continue;
@@ -6161,7 +6169,8 @@ pub(crate) fn run(
                             resume_sessions,
                             power_saving,
                             paste_warning,
-                        ));
+                            top_bar_half,
+                    ));
                     }
                     continue;
                 }
@@ -6188,7 +6197,8 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                            ));
+                                top_bar_half,
+                        ));
                             continue;
                         }
                         Event::ResumeSessions(enabled) => {
@@ -6214,7 +6224,8 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                            ));
+                                top_bar_half,
+                        ));
                             continue;
                         }
                         Event::PowerSaving(enabled) => {
@@ -6248,6 +6259,37 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
+                                top_bar_half,
+                        ));
+                            continue;
+                        }
+                        Event::TopBarHalf(half) => {
+                            // Applied at once: the bar, the work area under it
+                            // (each console gets one resize) and this panel move
+                            // in the same frame; saved like the other choices.
+                            top_bar_half = half;
+                            top_bar.apply_height(half, &mut outer);
+                            panel.relayout((window.w(), window.h()), top_bar::height());
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                if let Err(error) = preferences.submit(
+                                    registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::TopBarHalf(half),
+                                    ),
+                                ) {
+                                    eprintln!("Could not queue the top bar height setting: {error}");
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
+                                power_saving,
+                                paste_warning,
+                                top_bar_half,
                             ));
                             continue;
                         }
@@ -6522,7 +6564,7 @@ pub(crate) fn run(
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                         rows,
                     );
@@ -9826,7 +9868,7 @@ pub(crate) fn run(
                     );
                     form.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                     if pending_launch.is_some() {
@@ -10748,15 +10790,16 @@ pub(crate) fn run(
                         resume_sessions,
                         power_saving,
                         paste_warning,
-                    ));
-                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
+                        top_bar_half,
+                ));
+                    panel.relayout((window.w(), window.h()), top_bar::height());
                 }
             }
             if let Some(form) = &mut registration {
                 if form.is_open() {
                     form.relayout(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                 }
@@ -10765,7 +10808,7 @@ pub(crate) fn run(
                 panel.sync_theme();
                 if panel.is_open() {
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
-                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT, anchor);
+                    panel.relayout((window.w(), window.h()), top_bar::height(), anchor);
                 }
             }
             if let Some(panel) = &mut launcher {
@@ -10777,7 +10820,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.relayout(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                     );
                 }

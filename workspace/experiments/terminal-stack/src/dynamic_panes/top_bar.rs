@@ -17,17 +17,117 @@ use crate::icons::{self, Icon};
 use crate::theme::tokens::tokens;
 use fltk::{enums::Color, widget::Widget};
 
-/// Height of the bar at 1x logical pixels. The mockups use 58 at 1920 wide.
+/// Height of the Full bar at 1x logical pixels. The mockups use 58 at 1920 wide.
 pub(super) const TOP_BAR_HEIGHT: i32 = 58;
+
+/// The bar's height, chosen in Settings › Interface and saved as
+/// `appearance.top_bar_height` (SPEC-0002 §4.6). A density setting, never
+/// interface scaling: Half changes only vertical sizes; every width, gap,
+/// breakpoint, text and icon size stays as at Full, so the same window width
+/// shows the same controls at the same x (design leaf
+/// `workspace-top-bar-half-height.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum BarHeight {
+    #[default]
+    Full,
+    Half,
+}
+
+/// The vertical sizes of one height: the bar, its controls and the fixed
+/// offsets drawn inside it. Controls are centred with `(bar - h) / 2`.
+struct Sizes {
+    bar: i32,
+    /// Icon buttons (always [`BUTTON`] wide).
+    button: i32,
+    tab: i32,
+    search: i32,
+    /// Workspace chips, `+`, `×` and the folded switcher.
+    chip: i32,
+    /// The dividers run from this far below the top to this far above the bottom.
+    divider_inset: i32,
+    /// The tree mark's glyph, drawn centred in its [`MARK_WIDTH`] slot.
+    mark: i32,
+    /// The workspace name editor's vertical inset inside the shown chip.
+    editor_inset: i32,
+}
+
+impl BarHeight {
+    fn sizes(self) -> Sizes {
+        match self {
+            BarHeight::Full => Sizes {
+                bar: TOP_BAR_HEIGHT,
+                button: BUTTON,
+                tab: 36,
+                search: 32,
+                chip: CHIP,
+                divider_inset: 16,
+                mark: MARK_WIDTH,
+                editor_inset: 3,
+            },
+            // 28 usable rows over the 1 px border line: 26 for buttons, tabs
+            // and search (1 above), 24 for chips (2 above, where the activity
+            // dot is drawn), the mark at 20 so its strokes clear both edges.
+            BarHeight::Half => Sizes {
+                bar: 29,
+                button: 26,
+                tab: 26,
+                search: 26,
+                chip: 24,
+                divider_inset: 6,
+                mark: 20,
+                editor_inset: 2,
+            },
+        }
+    }
+
+    /// The bar's height in logical px.
+    pub(super) fn px(self) -> i32 {
+        self.sizes().bar
+    }
+
+    /// How far the workspace name editor sits inside the shown chip, top and
+    /// bottom: 22 px tall at Full, 20 at Half (room for descenders).
+    pub(super) fn editor_inset(self) -> i32 {
+        self.sizes().editor_inset
+    }
+
+    /// Where a menu opened from the bar (More, the folded switcher) puts its
+    /// top: 6 px below a Full button's bottom, or the Half bar's bottom line,
+    /// so it never covers the buttons.
+    pub(super) fn menu_top(self) -> i32 {
+        match self {
+            BarHeight::Full => TOP_BAR_HEIGHT - 6,
+            BarHeight::Half => self.px() - 1,
+        }
+    }
+
+    /// The height in effect. The run loop owns the choice and sets it here;
+    /// every layout that sits under the bar reads it.
+    pub(super) fn current() -> Self {
+        CURRENT.with(Cell::get)
+    }
+
+    pub(super) fn set_current(self) {
+        CURRENT.with(|current| current.set(self));
+    }
+}
+
+thread_local! {
+    static CURRENT: Cell<BarHeight> = const { Cell::new(BarHeight::Full) };
+}
+
+/// The bar's height in effect, in logical px.
+pub(super) fn height() -> i32 {
+    BarHeight::current().px()
+}
 
 const PAD: i32 = 12;
 const GAP: i32 = 6;
 const BUTTON: i32 = 34;
-const TAB_HEIGHT: i32 = 36;
 const ICON: i32 = 18;
 const SEARCH_MAX: i32 = 433;
-const SEARCH_HEIGHT: i32 = 32;
-/// Below this width the search hint text is hidden.
+/// Below this width the search hint text is hidden (it is never drawn at Half,
+/// where it would be the bar's only text below WCAG AA).
 const HINT_BREAKPOINT: i32 = 1100;
 /// Below this width the search field collapses to an icon.
 const SEARCH_ICON_BREAKPOINT: i32 = 900;
@@ -221,7 +321,7 @@ pub(super) struct Switcher {
     pub(super) renaming: Option<usize>,
 }
 
-/// A number chip and the "+" chip, square.
+/// A number chip and the "+" chip: square at Full, 24 tall at Half.
 const CHIP: i32 = 28;
 const CHIP_GAP: i32 = 4;
 /// The shown workspace's name is cut to this width in its chip.
@@ -340,7 +440,7 @@ pub(super) struct Measure<'a> {
 // The bar without workspaces, as the tests lay it out.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
-    layout_with(width, counter, None, measure)
+    layout_with(width, BarHeight::Full, counter, None, measure)
 }
 
 /// [`layout`] with the workspace switcher after the tabs. The switcher takes
@@ -350,20 +450,23 @@ pub(super) fn layout(width: i32, counter: &str, measure: &Measure) -> Layout {
 /// menu, which lists the workspaces at every width.
 pub(super) fn layout_with(
     width: i32,
+    bar: BarHeight,
     counter: &str,
     switcher: Option<&Switcher>,
     measure: &Measure,
 ) -> Layout {
-    let height = TOP_BAR_HEIGHT;
+    let size = bar.sizes();
+    let height = size.bar;
     let mut out = Layout::default();
     let compact = width < COMPACT_BREAKPOINT;
     let mut x = PAD;
     // Logo mark, then the wordmark when there is room for it.
+    // The glyph is centred in a slot [`MARK_WIDTH`] wide at either height.
     out.mark = Some(Rect {
-        x,
-        y: (height - MARK_WIDTH) / 2,
-        w: MARK_WIDTH,
-        h: MARK_WIDTH,
+        x: x + (MARK_WIDTH - size.mark) / 2,
+        y: (height - size.mark) / 2,
+        w: size.mark,
+        h: size.mark,
     });
     x += MARK_WIDTH + 10;
     if !compact {
@@ -379,7 +482,7 @@ pub(super) fn layout_with(
     out.divider_left = Some(x);
     x += 1 + 12;
     // Tabs.
-    let tab_y = (height - TAB_HEIGHT) / 2;
+    let tab_y = (height - size.tab) / 2;
     let workspace_w = (measure.text)("Workspace", 15, true) + 28;
     out.items.push((
         Item::Workspace,
@@ -387,7 +490,7 @@ pub(super) fn layout_with(
             x,
             y: tab_y,
             w: workspace_w,
-            h: TAB_HEIGHT,
+            h: size.tab,
         },
     ));
     x += workspace_w + GAP;
@@ -398,7 +501,7 @@ pub(super) fn layout_with(
             x,
             y: tab_y,
             w: projects_w,
-            h: TAB_HEIGHT,
+            h: size.tab,
         },
     ));
     x += projects_w;
@@ -448,9 +551,9 @@ pub(super) fn layout_with(
             item,
             Rect {
                 x: right,
-                y: (height - BUTTON) / 2,
+                y: (height - size.button) / 2,
                 w: BUTTON,
-                h: BUTTON,
+                h: size.button,
             },
         ));
         right -= GAP;
@@ -494,7 +597,7 @@ pub(super) fn layout_with(
                 x: left_end + GAP,
                 y: tab_y,
                 w: bookmarks_w,
-                h: TAB_HEIGHT,
+                h: size.tab,
             },
         ));
         left_end += GAP + bookmarks_w;
@@ -503,7 +606,7 @@ pub(super) fn layout_with(
         let start = left_end + SWITCHER_LEAD;
         // The Bookmarks pill may have taken room: the grown chip is sized again.
         let chips = switcher_chips(switcher, measure, limit - start);
-        let chip_y = (height - CHIP) / 2;
+        let chip_y = (height - size.chip) / 2;
         if start + chips_width(&chips) <= limit {
             let mut x = start;
             let mut last = None;
@@ -511,7 +614,7 @@ pub(super) fn layout_with(
                 if let Some(before) = last {
                     x += chip_gap(before, item);
                 }
-                out.items.push((item, Rect { x, y: chip_y, w, h: CHIP }));
+                out.items.push((item, Rect { x, y: chip_y, w, h: size.chip }));
                 x += w;
                 last = Some(item);
             }
@@ -519,7 +622,7 @@ pub(super) fn layout_with(
         } else if start + CHIP_FOLDED <= limit {
             out.items.push((
                 Item::SpaceMenu,
-                Rect { x: start, y: chip_y, w: CHIP_FOLDED, h: CHIP },
+                Rect { x: start, y: chip_y, w: CHIP_FOLDED, h: size.chip },
             ));
             left_end = start + CHIP_FOLDED;
         }
@@ -542,12 +645,13 @@ pub(super) fn layout_with(
             Item::Search,
             Rect {
                 x: sx,
-                y: (height - SEARCH_HEIGHT) / 2,
+                y: (height - size.search) / 2,
                 w: search_w,
-                h: SEARCH_HEIGHT,
+                h: size.search,
             },
         ));
-        out.search_hint = !collapsed && width >= HINT_BREAKPOINT && search_w >= 300;
+        out.search_hint =
+            bar == BarHeight::Full && !collapsed && width >= HINT_BREAKPOINT && search_w >= 300;
     }
     out
 }
@@ -707,6 +811,20 @@ impl TopBar {
             })
     }
 
+    /// Puts `half` (else Full) in effect: the bar takes its new height and the
+    /// column under it is laid out again in the same frame, so the work area
+    /// gains or gives back the rows. Nothing happens while it is already so.
+    pub(super) fn apply_height(&mut self, half: bool, column: &mut Flex) {
+        let height = if half { BarHeight::Half } else { BarHeight::Full };
+        if BarHeight::current() == height {
+            return;
+        }
+        height.set_current();
+        column.fixed(&self.widget, height.px());
+        column.layout();
+        self.widget.redraw();
+    }
+
     pub(super) fn set(&mut self, update: impl FnOnce(&mut State)) {
         let before = self.state.borrow().clone();
         update(&mut self.state.borrow_mut());
@@ -720,6 +838,7 @@ fn current_layout(width: i32, state: &State, switcher: &Switcher) -> Layout {
     let counter = counter_text(state.plants, state.consoles);
     layout_with(
         width,
+        BarHeight::current(),
         &counter,
         // A window without workspaces (a fixture) shows no switcher.
         (!switcher.spaces.is_empty()).then_some(switcher),
@@ -840,6 +959,7 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
     let t = tokens();
     let (x0, y0, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
     let layout = current_layout(w, state, switcher);
+    let divider_inset = BarHeight::current().sizes().divider_inset;
     draw::push_clip(x0, y0, w, h);
     draw::set_draw_color(colour(t.header));
     draw::draw_rectf(x0, y0, w, h);
@@ -850,8 +970,8 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
     if let Some(mark) = layout.mark {
         draw::set_draw_color(colour(t.link));
         draw::set_line_style(draw::LineStyle::Solid, 2);
-        let px = |dx: i32| x0 + mark.x + dx * mark.w / 28;
-        let py = |dy: i32| y0 + mark.y + dy * mark.h / 28;
+        let px = |dx: i32| x0 + mark.x + dx * mark.w / MARK_WIDTH;
+        let py = |dy: i32| y0 + mark.y + dy * mark.h / MARK_WIDTH;
         // M0 25 L13 0 L26 25 / M5 18 H21 / M13 0 V30 (the reference's path,
         // translated to the mark's own box).
         draw::draw_line(px(1), py(25), px(14), py(0));
@@ -875,7 +995,7 @@ fn paint(widget: &Widget, state: &State, switcher: &Switcher) {
         .flatten()
     {
         draw::set_draw_color(colour(t.border));
-        draw::draw_line(x0 + divider, y0 + 16, x0 + divider, y0 + h - 16);
+        draw::draw_line(x0 + divider, y0 + divider_inset, x0 + divider, y0 + h - divider_inset);
     }
 
     for (item, rect) in &layout.items {
@@ -1921,7 +2041,7 @@ mod tests {
     }
 
     fn lay_with(width: i32, switcher: &Switcher) -> Layout {
-        layout_with(width, &counter_text(12, 24), Some(switcher), &Measure { text: &fixed })
+        layout_with(width, BarHeight::Full, &counter_text(12, 24), Some(switcher), &Measure { text: &fixed })
     }
 
     #[test]

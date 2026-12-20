@@ -257,6 +257,8 @@ pub(super) enum Event {
     PowerSaving(bool),
     /// Ask (true) or not (false) before an ordinary-mode multiline paste.
     PasteWarning(bool),
+    /// The top bar at Half (true) or Full (false) height.
+    TopBarHalf(bool),
     /// Change, reset or clear a keyboard shortcut (already checked against the
     /// rules here; `run()` applies it, asks before a reset of all, and saves).
     Shortcut(super::shortcuts::Edit),
@@ -279,6 +281,8 @@ pub(super) struct Values {
     pub(super) power_saving: bool,
     /// The multiline-paste warning is on (SPEC-0002 §6.5); off by default.
     pub(super) paste_warning: bool,
+    /// The top bar is at Half height (SPEC-0002 §4.6); Full by default.
+    pub(super) top_bar_half: bool,
 }
 
 impl Default for Values {
@@ -293,6 +297,7 @@ impl Default for Values {
             resume_sessions: true,
             power_saving: false,
             paste_warning: false,
+            top_bar_half: false,
         }
     }
 }
@@ -344,6 +349,8 @@ enum Item {
     ResumeSessions,
     PowerSaving,
     PasteWarning,
+    /// The top bar's Full / Half switch, the Interface section's last row.
+    TopBarHeight,
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
@@ -389,7 +396,7 @@ impl Item {
             Item::TextSize | Item::Scrollback | Item::HideInspector | Item::ResumeSessions => {
                 CONTROL_H
             }
-            Item::PowerSaving | Item::PasteWarning => CONTROL_H + POWER_NOTE_H,
+            Item::PowerSaving | Item::PasteWarning | Item::TopBarHeight => CONTROL_H + POWER_NOTE_H,
             Item::Gap => GAP_H,
             Item::ShortcutGroup(_) => shortcuts_page::GROUP_H,
             Item::Shortcut(_) => shortcuts_page::SHORTCUT_H,
@@ -436,6 +443,8 @@ enum Hit {
     PowerSaving(bool),
     /// The On (true) or Off (false) segment of the paste warning toggle.
     PasteWarning(bool),
+    /// The Half (true) or Full (false) segment of the top bar height switch.
+    TopBarHalf(bool),
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row: start recording its new chord.
@@ -469,6 +478,7 @@ enum Stop {
     ResumeSessions,
     PowerSaving,
     PasteWarning,
+    TopBarHeight,
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row (Enter records), its Reset and its Clear.
@@ -502,6 +512,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::ResumeSessions => out.push(Stop::ResumeSessions),
             Item::PowerSaving => out.push(Stop::PowerSaving),
             Item::PasteWarning => out.push(Stop::PasteWarning),
+            Item::TopBarHeight => out.push(Stop::TopBarHeight),
             Item::Shortcut(_) | Item::ShortcutResetAll => shortcuts_page::push_stops(row.item, &mut out),
             Item::About(_) => about_page::push_stops(row.item, &mut out),
             Item::Section(_) | Item::Message(_) | Item::Gap | Item::ShortcutGroup(_) => {}
@@ -548,7 +559,9 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
             let (off, on) = toggle_geometry(rect);
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
-        (Item::PowerSaving, Stop::PowerSaving) | (Item::PasteWarning, Stop::PasteWarning) => {
+        (Item::PowerSaving, Stop::PowerSaving)
+        | (Item::PasteWarning, Stop::PasteWarning)
+        | (Item::TopBarHeight, Stop::TopBarHeight) => {
             let (off, on) = toggle_geometry(control_part(rect));
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
@@ -621,6 +634,8 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
         items.push(Item::Message(Scope::Interface));
     }
     items.push(Item::ResetRow(ResetKind::Interface));
+    // Not a colour, so after the run the reset closes; the resets leave it.
+    items.push(Item::TopBarHeight);
     items.push(Item::Gap);
     items.push(Item::Section(Section::Terminal));
     for mode in PaletteMode::ALL {
@@ -914,8 +929,12 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     None
                 }
             }
-            Item::PowerSaving | Item::PasteWarning => {
-                let hit = if row.item == Item::PasteWarning { Hit::PasteWarning } else { Hit::PowerSaving };
+            Item::PowerSaving | Item::PasteWarning | Item::TopBarHeight => {
+                let hit = match row.item {
+                    Item::PasteWarning => Hit::PasteWarning,
+                    Item::TopBarHeight => Hit::TopBarHalf,
+                    _ => Hit::PowerSaving,
+                };
                 let (off, on) = toggle_geometry(control_part(rect));
                 if on.contains(x, y) {
                     Some(hit(true))
@@ -1503,6 +1522,7 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             "Lowers the redraw rate under heavy output to use less CPU, for example on a Raspberry Pi",
             state.values.power_saving,
             Hit::PowerSaving,
+            ON_OFF,
         ),
         Item::PasteWarning => paint_noted_toggle(
             rect,
@@ -1513,6 +1533,18 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             "Off by default. When on, a paste that can run lines as commands waits for Paste anyway.",
             state.values.paste_warning,
             Hit::PasteWarning,
+            ON_OFF,
+        ),
+        Item::TopBarHeight => paint_noted_toggle(
+            rect,
+            ox,
+            oy,
+            state,
+            "Top bar height",
+            "Half height leaves more rows for the consoles. Every control stays in the bar.",
+            state.values.top_bar_half,
+            Hit::TopBarHalf,
+            ("Full", "Half"),
         ),
         Item::ShortcutGroup(_) | Item::Shortcut(_) | Item::ShortcutResetAll => {
             shortcuts_page::paint_row(item, rect, ox, oy, state)
@@ -2058,8 +2090,12 @@ fn paint_toggle(
     }
 }
 
-/// An Off/On switch like the hide-inspector one, with a one-line note under
-/// it: Power saving mode and the paste warning.
+/// The segment labels of an Off/On switch.
+const ON_OFF: (&str, &str) = ("Off", "On");
+
+/// A two-segment switch like the hide-inspector one, with a one-line note under
+/// it: Power saving mode, the paste warning and the top bar height. `labels`
+/// names the left (false) and right (true) segments.
 #[allow(clippy::too_many_arguments)]
 fn paint_noted_toggle(
     rect: R,
@@ -2070,6 +2106,7 @@ fn paint_noted_toggle(
     note: &str,
     value: bool,
     hit: fn(bool) -> Hit,
+    (off_label, on_label): (&str, &str),
 ) {
     let t = tokens();
     let top = control_part(rect);
@@ -2107,7 +2144,7 @@ fn paint_noted_toggle(
     );
     draw::set_draw_color(colour(t.border));
     draw::draw_line(ox + on.x, oy + whole.y + 6, ox + on.x, oy + whole.y + whole.h - 6);
-    for (segment, label, segment_value) in [(off, "Off", false), (on, "On", true)] {
+    for (segment, label, segment_value) in [(off, off_label, false), (on, on_label, true)] {
         paint_segment(
             segment,
             ox,
@@ -2360,6 +2397,11 @@ impl Shared {
                     self.emit(Event::PasteWarning(value));
                 }
             }
+            Hit::TopBarHalf(value) => {
+                if self.state.borrow().values.top_bar_half != value {
+                    self.emit(Event::TopBarHalf(value));
+                }
+            }
             Hit::Page(page) => self.show_page(canvas, page),
             Hit::ShortcutRow(index) => self.start_recording(index),
             Hit::ShortcutReset(index) => {
@@ -2497,6 +2539,10 @@ impl Shared {
                 let now = self.state.borrow().values.paste_warning;
                 Hit::PasteWarning(!now)
             }
+            Stop::TopBarHeight => {
+                let now = self.state.borrow().values.top_bar_half;
+                Hit::TopBarHalf(!now)
+            }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
             other => match shortcuts_page::stop_hit(other).or_else(|| about_page::stop_hit(other)) {
@@ -2547,6 +2593,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         ),
         Hit::PowerSaving(_) => Some(c"Lower the redraw rate under heavy output to use less CPU"),
         Hit::PasteWarning(_) => Some(c"Whether a paste whose line breaks would act as Enter waits for Paste anyway"),
+        Hit::TopBarHalf(_) => Some(c"Full or half height for the bar at the top of the window"),
         _ => shortcuts_page::tooltip(hit).or_else(|| about_page::tooltip(hit)),
     }
 }
@@ -2749,6 +2796,9 @@ pub(super) struct Settings {
     canvas: Widget,
     editor: Input,
     window: Cell<(i32, i32)>,
+    /// The top the panel was placed under: the top bar's height in effect,
+    /// which the Top bar height switch changes while the panel is open.
+    top: Cell<i32>,
     /// The tokens the widgets were last styled with.
     styled: Cell<theme_tokens::Tokens>,
 }
@@ -2821,6 +2871,7 @@ impl Settings {
             canvas,
             editor,
             window: Cell::new((0, 0)),
+            top: Cell::new(0),
             styled: Cell::new(tokens()),
         };
         settings.restyle();
@@ -2899,6 +2950,7 @@ impl Settings {
         self.shared.stop_recording();
         self.editor.hide();
         self.window.set(window);
+        self.top.set(top);
         let (area, panel) = Self::bounds(window, top);
         self.overlay.show(area, panel);
         self.layout_children(panel);
@@ -2907,12 +2959,13 @@ impl Settings {
         self.canvas.redraw();
     }
 
-    /// Follow a window resize while open.
+    /// Follow a window resize, or a new top bar height, while open.
     pub(super) fn relayout(&mut self, window: (i32, i32), top: i32) {
-        if !self.is_open() || self.window.get() == window {
+        if !self.is_open() || (self.window.get() == window && self.top.get() == top) {
             return;
         }
         self.window.set(window);
+        self.top.set(top);
         let (area, panel) = Self::bounds(window, top);
         self.overlay.place(area, panel);
         self.layout_children(panel);

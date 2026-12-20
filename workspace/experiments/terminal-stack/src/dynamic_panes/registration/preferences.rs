@@ -322,8 +322,8 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     pub(in crate::dynamic_panes) confirm_multiline_paste: bool,
     /// The top bar at half height (Settings › Interface), saved as
     /// `appearance.top_bar_height` (SPEC-0002
-    /// TOP_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART). RED stub: never read
-    /// or written until increment 74.
+    /// TOP_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART). Full is the default:
+    /// only `"half"` reads as Half, and the key is written only while Half.
     pub(in crate::dynamic_panes) top_bar_half: bool,
 }
 
@@ -526,7 +526,7 @@ impl Preferences {
             resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
             power_saving: value["appearance"]["power_saving"].as_bool(),
             confirm_multiline_paste: value["appearance"]["confirm_multiline_paste"].as_bool() == Some(true),
-            top_bar_half: false,
+            top_bar_half: value["appearance"]["top_bar_height"].as_str() == Some("half"),
         };
         Ok(SavedWorkspace {
             projects,
@@ -635,7 +635,7 @@ impl Preferences {
             AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
             AppearanceEdit::ConfirmMultilinePaste(on) => saved.appearance.confirm_multiline_paste = on,
             // RED stub (SPEC-0002 §6.10): the GREEN of increment 74.
-            AppearanceEdit::TopBarHalf(_) => {}
+            AppearanceEdit::TopBarHalf(half) => saved.appearance.top_bar_half = half,
         }
         self.write(&saved)
     }
@@ -831,6 +831,9 @@ impl Preferences {
         }
         if saved.appearance.confirm_multiline_paste {
             document["appearance"]["confirm_multiline_paste"] = json!(true);
+        }
+        if saved.appearance.top_bar_half {
+            document["appearance"]["top_bar_height"] = json!("half");
         }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);

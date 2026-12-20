@@ -48,7 +48,8 @@ pub(super) struct NameEditor {
 fn editor_rect(rect: (i32, i32, i32, i32), number_width: i32) -> (i32, i32, i32, i32) {
     let lead = 10 + number_width + 8 - 2;
     let width = (rect.2 - lead - 4).max(40);
-    (rect.0 + lead, rect.1 + 3, width, (rect.3 - 6).max(16))
+    let inset = top_bar::BarHeight::current().editor_inset();
+    (rect.0 + lead, rect.1 + inset, width, (rect.3 - 2 * inset).max(16))
 }
 
 impl NameEditor {
@@ -225,7 +226,7 @@ mod tests {
                 can_add: true,
                 renaming,
             };
-            top_bar::layout_with(1600, "3 plants", Some(&switcher), &measure)
+            top_bar::layout_with(1600, top_bar::BarHeight::Full, "3 plants", Some(&switcher), &measure)
         };
         let (still, editing) = (lay(None), lay(Some(0)));
         let (before, after) = (
@@ -261,7 +262,7 @@ mod tests {
                 can_add: true,
                 renaming: Some(0),
             };
-            let l = top_bar::layout_with(width, "3 plants", Some(&switcher), &measure);
+            let l = top_bar::layout_with(width, top_bar::BarHeight::Full, "3 plants", Some(&switcher), &measure);
             let (Some(chip), Some(search)) =
                 (l.rect(top_bar::Item::Space(0)), l.rect(top_bar::Item::Search))
             else {
