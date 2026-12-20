@@ -278,7 +278,10 @@ class Session:
 
     def _start_display(self) -> None:
         """Xvfb on a display number nobody holds, with a cookie only this
-        session's clients get; then Openbox on it."""
+        session's clients get; then Openbox on it, whose work area must be
+        the whole GEOMETRY: every point in POINTS assumes the window FLTK
+        fits to it, so a smaller one stops the run here, named, instead of
+        failing every scenario somewhere else."""
         auth = self.root / "xauthority"
         cookie = secrets.token_hex(16)
         last = None
@@ -291,7 +294,7 @@ class Session:
                            env={"PATH": os.environ["PATH"], "HOME": str(self.home)},
                            check=True, timeout=5)
             read, write = os.pipe()
-            argv = ["Xvfb", display, "-screen", "0", "x".join(map(str, GEOMETRY)),
+            argv = ["Xvfb", display, *screen_args(),
                     "-nolisten", "tcp", "-auth", str(auth), "-displayfd", str(write)]
             self.processes.start(argv, {"PATH": os.environ["PATH"]},
                                  self.dirs["logs"] / "xvfb.log", pass_fds=(write,))
@@ -314,6 +317,14 @@ class Session:
         # Openbox publishes the EWMH desktop count once it manages the screen.
         wait_for(lambda: self._x(["xdotool", "get_num_desktops"], check=False)
                  .returncode == 0, what="openbox")
+        area = wait_for(lambda: self._x(["xprop", "-root", "-notype", "_NET_WORKAREA"],
+                                        check=False).stdout.decode().partition("=")[2],
+                        what="openbox's work area").split(",")[:4]
+        if [int(n) for n in area] != [0, 0, *GEOMETRY[:2]]:
+            raise RuntimeError(
+                f"the private display's work area is {','.join(n.strip() for n in area)}, "
+                f"not 0,0,{GEOMETRY[0]},{GEOMETRY[1]}: Xvfb ({' '.join(screen_args())}) did "
+                "not size its RandR output to the screen")
 
     def _start_app(self) -> None:
         network = unshare_works()
@@ -512,6 +523,23 @@ def scratch() -> Path:
 
 def binary() -> str:
     return os.environ["CYPRESS_UI_BINARY"]
+
+
+_SCREEN: list[list[str]] = []
+
+
+def screen_args() -> list[str]:
+    """Xvfb's screen options, probed once. Xvfb 26 sizes its RandR output
+    1280x1024 whatever `-screen` says unless `-crtcs` sizes the CRTC, and
+    Openbox publishes that output as the work area FLTK fits a window to;
+    an Xvfb without the option has one output the size of the screen."""
+    if not _SCREEN:
+        size = "x".join(map(str, GEOMETRY[:2]))
+        usage = subprocess.run(["Xvfb", "-help"], env={"PATH": os.environ["PATH"]},
+                               capture_output=True, text=True, timeout=5)
+        crtcs = ["-crtcs", f"1@{size}"] if "-crtcs" in usage.stdout + usage.stderr else []
+        _SCREEN.append(["-screen", "0", "x".join(map(str, GEOMETRY)), *crtcs])
+    return _SCREEN[0]
 
 
 _UNSHARE: list[bool] = []
