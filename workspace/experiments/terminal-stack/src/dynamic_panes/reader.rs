@@ -1120,6 +1120,8 @@ impl Reader {
         #[cfg(feature = "plant-link-check")]
         let mut link_press = None;
         surface.display.handle(move |_display, event| {
+            // FLTK's own Copy below writes CLIPBOARD: move the copy epoch first.
+            crate::terminal_paste::prepare_display_copy(event);
             #[cfg(feature = "plant-link-check")]
             {
                 let position = (app::event_x(), app::event_y());

@@ -25,7 +25,10 @@ its own that never stops the advance loops, and it holds across reads and
 in synchronized replay. `052`, `521`, a `52` with no closed first parameter
 and every other OSC keep the permanent stop, as does an OSC 52 that fills a
 `no_std` parser's fixed buffer. `Parser::take_discarded_osc52` and
-`Processor::take_discarded_osc52` report each skipped OSC 52 once.
+`Processor::take_discarded_osc52` report each skipped OSC 52 once, on the
+normal and the synchronized-replay paths alike, since both advance the one
+parser. The workspace reads that report once per turn and names the copy
+"too large" on its pane; the skip itself does not depend on the read.
 
 The guarded processor also offers an optional hook directly after dispatching
 each indexed or dynamic color query, including queries inside synchronized

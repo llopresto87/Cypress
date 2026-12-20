@@ -4,23 +4,41 @@ use std::fmt;
 
 /// Keep the toolkit as owner of the clipboard, including for native inputs.
 /// True when `text` was handed to the toolkit; false when it was refused and
-/// the clipboard is unchanged (SPEC-0002 COPY_REFUSES_NUL_AT_THE_TOOLKIT_BOUNDARY).
-///
-/// RED stub (increment 63): it refuses nothing yet and returns true after
-/// today's call; increment 64's GREEN refuses NUL before the toolkit.
+/// the clipboard is unchanged (SPEC-0002 COPY_REFUSES_NUL_AT_THE_TOOLKIT_BOUNDARY):
+/// `fltk::app::copy` cuts its C string at a NUL but passes the full length,
+/// and FLTK would copy the bytes past it.
 pub(crate) fn copy(text: &str) -> bool {
+    if text.contains('\0') {
+        return false;
+    }
     prepare_copy();
     fltk::app::copy(text);
     true
 }
 
+/// Moved by every CLIPBOARD write of the app (`prepare_copy`); a deferred
+/// program copy held at another epoch is cancelled (SPEC-0002 §6.6 `copy_epoch`).
+static COPY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The copy epoch a user copy moves (SPEC-0002 §6.6 `copy_epoch`), which
 /// cancels a deferred program copy.
-///
-/// RED stub (increment 63): it never moves until increment 64.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn copy_epoch() -> u64 {
-    0
+    COPY_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// A text display's own Copy, which FLTK's `Fl_Text_Display` serves itself
+/// (Ctrl+C, Cmd+C on macOS, and the right-button menu's Copy): move the copy
+/// epoch before FLTK writes CLIPBOARD (SPEC-0002 USER_COPY_CANCELS_A_DEFERRED_PROGRAM_COPY).
+/// Call it from the display's handler, which runs before FLTK's.
+pub(crate) fn prepare_display_copy(event: fltk::enums::Event) {
+    use fltk::{app, enums::{Event, Key, Shortcut}};
+    let copy_key = event == Event::KeyDown
+        && app::event_state().intersects(Shortcut::Ctrl | Shortcut::Command)
+        && app::event_key() == Key::from_char('c');
+    let menu = event == Event::Push && app::event_mouse_button() == app::MouseButton::Right;
+    if copy_key || menu {
+        prepare_copy();
+    }
 }
 
 /// Share a console selection as the X11 PRIMARY selection (SPEC-0002
@@ -45,7 +63,11 @@ pub(crate) fn share_primary(text: &str) {
 ///
 /// Use the seat's latest actual input serial for the offer, on the UI thread
 /// only. No clipboard helper, extra connection, polling or background owner.
+///
+/// Every CLIPBOARD writer of the app calls this first, so it also moves the
+/// copy epoch (SPEC-0002 §6.6 `copy_epoch`).
 pub(crate) fn prepare_copy() {
+    COPY_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     #[cfg(target_os = "linux")]
     wayland::prepare_copy();
 }

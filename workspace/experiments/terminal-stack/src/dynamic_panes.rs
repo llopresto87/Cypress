@@ -5429,6 +5429,10 @@ pub(crate) fn run(
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
     let mut redraw_due = None;
+    // Program copies (SPEC-0002 §6.6): one 250 ms window for the app, and the
+    // deadline its one-shot timeout was last armed for.
+    let mut program_copies = crate::program_copy::RateWindow::<ConsoleId>::default();
+    let mut program_copy_armed: Option<Instant> = None;
     // A pass woken after a wait for the window's frame takes the output of
     // every pane that has some (see `wait_ui`).
     let mut frame_pass: bool;
@@ -11274,6 +11278,72 @@ pub(crate) fn run(
                     }
                 }
             }
+        }
+        // The program-copy drain (SPEC-0002 §6.6 `drain`), once per turn after
+        // the receive pass, so after the turn's layout: a copy reaches
+        // CLIPBOARD only from the console in use, as text the paste would
+        // take, at most once per 250 ms, and through `terminal_paste::copy`.
+        {
+            let foreground = focus.observe_window();
+            let selected = focus.selected.get();
+            // §6.6 `in_use`, with no term for which panel hid the host.
+            let in_use = |id: ConsoleId, pane: &Pane| {
+                foreground && selected == Some(id) && pane.frame.visible_r()
+            };
+            let now = Instant::now();
+            let mut noted: Vec<(ConsoleId, Result<(), crate::program_copy::Refusal>)> = Vec::new();
+            let write = |id: ConsoleId, text: String, noted: &mut Vec<_>| {
+                // The notice only after a successful write (F2).
+                if crate::terminal_paste::copy(&text) {
+                    noted.push((id, Ok(())));
+                }
+            };
+            if let Some((id, text)) =
+                program_copies.due(now, crate::terminal_paste::copy_epoch())
+            {
+                let in_use = panes.get(&id).is_some_and(|pane| in_use(id, pane));
+                match crate::program_copy::decide(&text, in_use) {
+                    Ok(()) => write(id, text, &mut noted),
+                    Err(refusal) => noted.push((id, Err(refusal))),
+                }
+            }
+            for (&id, pane) in &panes {
+                let Some(session) = &pane.session else {
+                    continue;
+                };
+                let mut session = session.borrow_mut();
+                if session.take_discarded_osc52() {
+                    noted.push((id, Err(crate::program_copy::Refusal::TooLarge)));
+                }
+                let Some(store) = session.take_clipboard_store() else {
+                    continue;
+                };
+                drop(session);
+                match crate::program_copy::decide(&store.text, store.seen && in_use(id, pane)) {
+                    Ok(()) => {
+                        let epoch = crate::terminal_paste::copy_epoch();
+                        if let Some((id, text)) = program_copies.offer(now, id, store.text, epoch) {
+                            write(id, text, &mut noted);
+                        }
+                    }
+                    Err(refusal) => noted.push((id, Err(refusal))),
+                }
+            }
+            for (id, outcome) in noted {
+                if let Some(pane) = panes.get_mut(&id) {
+                    if let Some(session) = &pane.session {
+                        session.borrow_mut().note_program_copy(outcome);
+                    }
+                    pane.frame.redraw();
+                }
+            }
+            let deadline = program_copies.deadline();
+            if deadline.is_some() && deadline != program_copy_armed {
+                // A12: no input may follow, so the window wakes the loop itself.
+                let wait = deadline.map_or(0.0, |due| due.saturating_duration_since(now).as_secs_f64());
+                app::add_timeout3(wait, |_| app::awake());
+            }
+            program_copy_armed = deadline;
         }
         if let Some(review) = &mut terminal_review {
             if let Some(pane) = review.console().and_then(|id| panes.get(&id)) {

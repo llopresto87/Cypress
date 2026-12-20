@@ -80,7 +80,7 @@ mod winsys;
 use alacritty_terminal::{
     event::{Event as TerminalEvent, EventListener, WindowSize},
     grid::Scroll,
-    term::{cell::Flags, test::TermSize, Config, Term},
+    term::{cell::Flags, test::TermSize, ClipboardType, Config, Term},
     vte::ansi::{OutputLimitExceeded, Processor},
 };
 use fltk::{
@@ -1330,6 +1330,12 @@ struct Replies {
     events: VecDeque<TerminalEvent>,
     overflow: bool,
     bell: bool,
+    /// The newest program copy (SPEC-0002 §6.6), in its own newest-wins slot
+    /// outside `events`, so a flood never closes the pane's input (A7).
+    clipboard_store: Option<program_copy::Store>,
+    /// Whether a store received now is `seen`: the pane's output is shown and
+    /// this is not the receive that showed it again (§6.6 `seen`).
+    on_screen: bool,
 }
 #[derive(Clone, Default)]
 struct EventSink(Arc<Mutex<Replies>>);
@@ -1338,6 +1344,17 @@ impl EventListener for EventSink {
         if matches!(event, TerminalEvent::Bell) {
             // Bells are a coalesced pane signal, never terminal reply bytes.
             self.0.lock().unwrap().bell = true;
+            return;
+        }
+        // Only a non-empty CLIPBOARD copy is kept; a Selection store, a clear
+        // and every ClipboardLoad (a query) are dropped below whatever the
+        // engine's OSC 52 setting (A9).
+        if let TerminalEvent::ClipboardStore(ClipboardType::Clipboard, text) = &event {
+            if !text.is_empty() {
+                let mut replies = self.0.lock().unwrap();
+                let seen = replies.on_screen;
+                replies.clipboard_store = Some(program_copy::Store { text: text.clone(), seen });
+            }
             return;
         }
         if !matches!(
@@ -1361,6 +1378,10 @@ impl EventListener for EventSink {
 impl EventSink {
     fn take_bell(&self) -> bool {
         std::mem::take(&mut self.0.lock().unwrap().bell)
+    }
+
+    fn set_on_screen(&self, on_screen: bool) {
+        self.0.lock().unwrap().on_screen = on_screen;
     }
 
     fn resolve_color_query(
@@ -3223,7 +3244,8 @@ impl Session {
         drop(pty.slave);
         let config = Config {
             scrolling_history: dynamic_panes::scrollback::Limit::DEFAULT.lines(),
-            osc52: alacritty_terminal::term::Osc52::Disabled,
+            // Copy only: a query is never answered (SPEC-0002 §6.6, A9).
+            osc52: alacritty_terminal::term::Osc52::OnlyCopy,
             ..Config::default()
         };
         let replies = EventSink::default();
@@ -3334,21 +3356,28 @@ impl Session {
 
     /// The newest OSC 52 copy this session's program wrote since the last
     /// take, once (SPEC-0002 §6.6 `drain`).
-    ///
-    /// RED stub (increment 63): the sink keeps no copy yet, so nothing is
-    /// ever taken; increment 64's GREEN keeps it in its own slot.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn take_clipboard_store(&mut self) -> Option<program_copy::Store> {
-        None
+        self.replies.0.lock().unwrap().clipboard_store.take()
     }
 
     /// Whether the parser discarded an over-limit OSC 52 since the last take,
     /// once (SPEC-0002 §6.6 A5, the "too large" notice).
-    ///
-    /// RED stub (increment 63): no discard is reported until increment 64.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn take_discarded_osc52(&mut self) -> bool {
-        false
+        self.parser.take_discarded_osc52()
+    }
+
+    /// Put a program copy's outcome in the pane's one notice slot (SPEC-0002
+    /// §6.6 `notice_slot`): an accepted copy always, a refusal only when the
+    /// slot does not hold the copy notice, which only a later copy or a
+    /// notice of the user's own action in this pane replaces (A8, A11).
+    fn note_program_copy(&mut self, outcome: Result<(), program_copy::Refusal>) {
+        match outcome {
+            Ok(()) => self.input_notice = Some(program_copy::COPIED_NOTICE.into()),
+            Err(refusal) if self.input_notice.as_deref() != Some(program_copy::COPIED_NOTICE) => {
+                self.input_notice = Some(refusal.notice().into());
+            }
+            Err(_) => {}
+        }
     }
 
     fn receive(&mut self) -> bool {
@@ -3375,14 +3404,21 @@ impl Session {
         if changed || received_output {
             self.terminal_revision = self.terminal_revision.wrapping_add(1);
         }
+        // The receive that revealed the pane is over: later copies are seen
+        // while it stays shown.
+        self.replies.set_on_screen(!self.output_hidden.load(Ordering::Acquire));
         changed || focus_overflow
     }
 
     /// Tell the reader whether the pane is on screen. True when it has just
     /// come back: the caller takes the queued output before painting it, so
     /// it shows the current state at once.
+    /// A program copy received in the receive that follows a reveal was
+    /// written while the user could not see the pane, and is not `seen`.
     fn show_output(&self, shown: bool) -> bool {
-        self.output_hidden.swap(!shown, Ordering::AcqRel) && shown
+        let revealed = self.output_hidden.swap(!shown, Ordering::AcqRel) && shown;
+        self.replies.set_on_screen(shown && !revealed);
+        revealed
     }
 
     fn output_turn_ready(&self, now: Instant) -> bool {
@@ -4710,6 +4746,7 @@ fn install_reader_link_handler(
     let text = reader.text.clone();
     let mut press = None;
     reader.display.handle(move |display, event| {
+        terminal_paste::prepare_display_copy(event);
         let x = app::event_x();
         let y = app::event_y();
         let modifiers = Shortcut::Shift | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta;
@@ -5848,6 +5885,7 @@ fn fixed_terminal_fixture(
     if !real_link_mode {
         let reader_paste = clipboard_paste.clone();
         reader.display.handle(move |_, event| {
+            terminal_paste::prepare_display_copy(event);
             if matches!(event, Event::Push | Event::Focus) {
                 reader_paste.cancel_pastes();
             }
