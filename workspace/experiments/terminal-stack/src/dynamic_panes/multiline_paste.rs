@@ -85,14 +85,14 @@ pub(super) const WITHDRAWN_NOTICE: &str = "Paste not sent: you left this pane be
 /// The pane notice when Paste anyway finds the console's input held, paused
 /// or backpressured (SPEC-0002 §6.5 `held_input`). Like the withdrawn notice
 /// it never says "press Ctrl+C".
-#[allow(dead_code)]
 pub(super) const PASTE_INPUT_HELD_NOTICE: &str =
     "Paste not sent: this console is not taking input. Try the paste again.";
 
 /// The pane notice when Paste anyway sends nothing (SPEC-0002 §6.5
 /// `paste_anyway_not_sent`), first match wins: an ended session says nothing;
 /// a question no longer current says it was withdrawn; paused or
-/// backpressured input asks for a retry; otherwise the paste is sent.
+/// backpressured input says the console is not taking input; otherwise the
+/// paste is sent.
 pub(super) fn paste_anyway_notice(
     current: bool,
     input_held: bool,
@@ -103,7 +103,7 @@ pub(super) fn paste_anyway_notice(
     } else if !current {
         Some(WITHDRAWN_NOTICE)
     } else if input_held {
-        Some(crate::PASTE_RETRY_NOTICE)
+        Some(PASTE_INPUT_HELD_NOTICE)
     } else {
         None
     }
