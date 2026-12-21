@@ -35,8 +35,8 @@ pub(super) const FOOTER_AREA: i32 = 92;
 /// A banner of one line. A banner wraps rather than cut its message: each
 /// further line adds `BANNER_LINE_H`.
 pub(super) const BANNER_H: i32 = 34;
-const BANNER_LINE_H: i32 = 16;
-const BANNER_SIZE: i32 = 12;
+pub(super) const BANNER_LINE_H: i32 = 16;
+pub(super) const BANNER_SIZE: i32 = 12;
 /// What an empty list (its message) takes, and the shortest panel.
 pub(super) const EMPTY_LIST_H: i32 = 96;
 pub(super) const MIN_PANEL_H: i32 = 340;
@@ -495,15 +495,18 @@ pub(super) struct Frame_ {
 }
 
 /// Panel-local geometry for a panel of `w` by `h` with a one-line banner, or
-/// none (the Bookmarks panel's).
-pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
+/// none. Both panels size their banner by its wrapped lines
+/// (`frame_with_banner`); only `the_banner_shrinks_the_list_not_the_footer`
+/// still reads the one-line form.
+#[cfg(test)]
+fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
     frame_with_banner(w, h, if banner { BANNER_H } else { 0 })
 }
 
 /// Panel-local geometry for a panel of `w` by `h` whose banner is `banner_h`
 /// tall (0 for none). The banner takes its height from the list, never from
 /// the footer.
-fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
+pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
     let mut x = 116;
     let segments = Placement::ALL.map(|placement| {
         let rect = R {
@@ -560,12 +563,12 @@ fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
 
 /// The width a banner's text has in a panel `w` wide: the banner less its
 /// icon and padding.
-fn banner_room(w: i32) -> i32 {
+pub(super) fn banner_room(w: i32) -> i32 {
     w - 2 * PAD - 40
 }
 
 /// The height of a banner showing `lines` lines; 0 for none.
-fn banner_height(lines: usize) -> i32 {
+pub(super) fn banner_height(lines: usize) -> i32 {
     match lines {
         0 => 0,
         n => BANNER_H + (n as i32 - 1) * BANNER_LINE_H,
@@ -576,7 +579,7 @@ fn banner_height(lines: usize) -> i32 {
 /// broken at word boundaries, and inside a word only where the word alone is
 /// wider than the room (a project name has no length bound). Never shortened,
 /// never an ellipsis.
-fn banner_lines(message: &str, room: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
+pub(super) fn banner_lines(message: &str, room: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in message.split('\n') {
         let mut current = String::new();
