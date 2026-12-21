@@ -95,6 +95,17 @@ What one shard does (inventory §8.2, bounded):
   count and does not fail a complete run for judging no click. `--plant
   exclusion` applies G01's declaration to the shard asked: the planted
   disagreement, which must stop a shard that shows a console.
+- I9 in a tree-walk part (R78.4): with `--tree-walk --part K/N`, N > 1, I9 is
+  not applicable in this part when the plan, before any click, says so: the
+  part's slice of `tree_plan`'s points (and its token clicks) holds no Shift
+  click on a `console:N` target while the shard's whole plan holds some; the
+  report gives the reason and the shard's planned count. A part whose slice
+  holds one keeps the zero-judged rule, and so does a part with a Shift click
+  on a point no dumped control holds (an unreadable reading: the decision
+  stays undecided and a complete part judging none fails). A shard whose plan
+  holds none while a console's calibration block shows at rest is a finding
+  (SPEC-0002 §6.11 `crawl_verdicts`). A not-applicable I9 claimed while the
+  slice holds a console Shift click fails the run whatever claimed it.
 - I3 tells one panel from two by two non-overlapping title strips learned at
   setup; with fewer, every I3 click is undecided with that reason, never a
   pass.
@@ -250,7 +261,9 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "(not G14 to G20, G23 to G29, the drill, the launch card; not macOS, Windows or the "
             "accessibility mode). The tree walk (--tree-walk, a --features geometry-dump build) "
             "clicks 9 points of one representative and one seeded member of each dumped control "
-            "class instead of the grid. \"Every possible click\" is not claimed.")
+            "class instead of the grid; in a tree-walk part whose slice holds no Shift click on a "
+            "console:N target, I9 is not applicable in that part and the other parts judge it. "
+            "\"Every possible click\" is not claimed.")
 
 # The planted gate (§6.11 crawl_plants): plant -> (the invariant that must report it, what it does).
 PLANTS = {
@@ -353,6 +366,11 @@ SHARDS: dict[str, tuple[Variant, ...]] = {
 
 
 # ------------------------------------------------------------------ pixels
+
+def console_shift(click: Click) -> bool:
+    """A Shift click on a console pane's dumped target (I9's tree-walk plan)."""
+    return click.modifier == "shift" and (click.target or "").startswith("console:")
+
 
 def blocks(frame: bytes, width: int, colour: tuple[int, int, int]) -> list[tuple[int, int, int, int]]:
     """Bounding boxes (x, y, w, h) of the solid runs of `colour`, grouped by
@@ -576,6 +594,11 @@ class Crawl:
         self.tree_walk = bool(request.get("tree_walk"))
         self.dump: dict | None = None           # the state's geometry dump (tree walk)
         self.dumps = 0                          # requests sent this session
+        # I9's plan-side decision in a tree-walk part (R78.4): Shift clicks on
+        # a console:N target in the shard's whole plan and in this part's
+        # slice, Shift clicks on no known target, and whether a console showed.
+        self.console_shifts = {"shard": 0, "part": 0, "unknown": 0}
+        self.console_shown = False
 
     # -- the plan
 
@@ -640,7 +663,26 @@ class Crawl:
                                 "shift" if plant == "shift-byte" else None)
                           for plant in self.request["plants"] if plant in PLANTS] + clicks
             self.crawl_variant(variant, clicks)
+        if self.tree_walk and self.console_shown and not self.console_shifts["shard"]:
+            self.findings.append({
+                "invariant": "I9", "click": "the shard's plan", "state": self.shard,
+                "variant": None, "plant": None, "consoles": [c.pid for c in self.consoles],
+                "detail": "a console shows at rest but the shard's tree plan holds no Shift "
+                          "click on a console:N target (SPEC-0002 §6.11 crawl_verdicts)"})
         return self.report()
+
+    def i9_in_part(self) -> dict[str, str]:
+        """I9 not applicable in this tree-walk part, decided from the plan
+        before any click (R78.4): the part's slice holds no Shift click on a
+        console:N target, none on an unknown target, and the shard's plan
+        holds some."""
+        n = self.console_shifts
+        if (self.tree_walk and self.request["part"][1] > 1 and n["shard"]
+                and not n["part"] and not n["unknown"]):
+            return {"I9": f"not applicable in this part: its slice of the tree plan holds no "
+                          f"Shift click on a console:N target; the shard's plan holds "
+                          f"{n['shard']}, in the other parts"}
+        return {}
 
     def tree_plan(self, variant: str) -> list[Click]:
         """Inventory §8.2 (a): 9 points (corners, edge middles, centre) of
@@ -673,8 +715,10 @@ class Crawl:
         self.learned.notes.append(f"tree walk of {variant}: {len(chosen)} targets of "
                                   f"{len(classes)} classes, {len(points)} points before the "
                                   f"part's slice")
-        return [click for target, x, y in points[part - 1::parts]
-                for click in self.twins(variant, x, y, buttons, "tree", target)]
+        whole = [[click for click in self.twins(variant, x, y, buttons, "tree", target)]
+                 for target, x, y in points]
+        self.console_shifts["shard"] += sum(map(console_shift, (c for p in whole for c in p)))
+        return [click for point in whole[part - 1::parts] for click in point]
 
     def geometry_dump(self, name: str) -> dict:
         """One answer of the app's geometry dumper, kept in the run directory
@@ -763,7 +807,12 @@ class Crawl:
                             self.planned += 1
                             click.index = self.planned
                             clicks.append(click)
+            if self.tree_walk:
+                self.console_shifts["part"] += sum(map(console_shift, clicks))
+                self.console_shifts["unknown"] += sum(c.modifier == "shift" and c.target is None
+                                                      for c in clicks)
             state = self.entered()
+            self.console_shown |= bool(blocks(state["frame"], self.geometry[2], BLOCK_RGB))
             for click in clicks:
                 if self.clicks >= self.request["max_clicks"]:
                     self.stopped_by = f"click budget {self.request['max_clicks']}"
@@ -1650,8 +1699,12 @@ class Crawl:
         plants = {name: {"invariant": PLANTS[name][0], "how": PLANTS[name][1], "reported": any(
             f["plant"] == name and f["invariant"] == PLANTS[name][0] for f in self.findings)}
             for name in self.request["plants"] if name in PLANTS}
-        complete = self.stopped_by is None and not self.errors
         na = self.excluded if self.agreed else {}   # never on a reading that disagreed (§7.7)
+        na = {**na, **self.i9_in_part()}
+        claimed_wrongly = ["I9: claimed not applicable while this part's slice holds "
+                           f"{self.console_shifts['part']} Shift click(s) on a console:N target"]\
+            if "I9" in na and self.console_shifts["part"] else []
+        complete = self.stopped_by is None and not self.errors and not claimed_wrongly
         return {
             "shard": self.shard, "variants": [v.name for v in self.variants],
             "size": self.request["size"], "part": "%d/%d" % tuple(self.request["part"]),
@@ -1688,7 +1741,8 @@ class Crawl:
                 "window) are not recognised; only a new app window or a learned panel is",
             ],
             "coverage": COVERAGE,
-            "errors": self.errors,
+            "console_shift_clicks": self.console_shifts,
+            "errors": self.errors + claimed_wrongly,
         }
 
 
@@ -1778,8 +1832,9 @@ class CrawlCase(unittest.TestCase):
                                          f"{out / 'report.txt'}")
             return
         problems = []
-        if sum(report["totals"]["violated"].values()):
-            problems.append(f"invariant violations {report['totals']['violated']}")
+        if sum(report["totals"]["violated"].values()) or report["findings"]:
+            problems.append(f"invariant violations {report['totals']['violated']}; "
+                            f"{len(report['findings'])} findings")
         if not report["complete"]:
             problems.append(f"the shard is incomplete: {report['stopped_by']}")
         elif report["judged_on_no_click"]:
