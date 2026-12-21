@@ -5,7 +5,9 @@
 //! a panel group inside it. It gives every anchored panel the same behaviour:
 //!
 //! * a click outside the panel dismisses it and goes no further, so it can never
-//!   reach a terminal underneath;
+//!   reach a terminal underneath; the one exception is a press `run()` admits
+//!   (the sidebar's Search project row), which goes on to its own control,
+//!   whose request closes the panel;
 //! * Escape dismisses it;
 //! * it remembers which widget had the keyboard and hands it back on close, so a
 //!   terminal that was typing before the panel opened is typing again after;
@@ -46,6 +48,26 @@ pub(super) fn place_panel(
     let h = want.1.min((window.1 - top - margin).max(1));
     let x = anchor_x.min(window.0 - margin - w).max(margin);
     Bounds { x, y: top, w, h }
+}
+
+thread_local! {
+    /// Window points whose press passes an open panel to the control beneath.
+    static ADMITTED: RefCell<Option<Box<dyn Fn(i32, i32) -> bool>>> = RefCell::new(None);
+}
+
+/// Let a press at a point `admits` accepts pass every panel to the widget
+/// beneath instead of dismissing the panel.
+pub(super) fn admit_presses(admits: impl Fn(i32, i32) -> bool + 'static) {
+    ADMITTED.with(|admitted| *admitted.borrow_mut() = Some(Box::new(admits)));
+}
+
+fn admitted(x: i32, y: i32) -> bool {
+    ADMITTED.with(|admitted| {
+        admitted
+            .borrow()
+            .as_ref()
+            .is_some_and(|admits| admits(x, y))
+    })
 }
 
 pub(super) struct Overlay {
@@ -111,8 +133,12 @@ impl Overlay {
             let bounds = panel_bounds.clone();
             let dismiss = dismiss.clone();
             move |_, event| match event {
-                // An outside press is consumed here and dismisses the panel.
+                // An outside press is consumed here and dismisses the panel,
+                // unless it is admitted to the control beneath.
                 Event::Push if !bounds.get().contains(app::event_x(), app::event_y()) => {
+                    if admitted(app::event_x(), app::event_y()) {
+                        return false;
+                    }
                     dismiss();
                     true
                 }

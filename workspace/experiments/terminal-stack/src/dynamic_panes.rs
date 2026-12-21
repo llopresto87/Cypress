@@ -500,6 +500,10 @@ enum Action {
         reader::Event,
     ),
     Inspector(Option<FocusStamp>, Option<u64>, inspector::Event),
+    /// Ctrl+Shift+K in a panel's field, which holds no stamp: the loop stamps
+    /// it as the console's chord would and sends the same Search project
+    /// request (SPEC-0002 SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+    SearchProject,
     Appearance(AppearanceAction, u64),
     TerminalFind(FocusStamp, terminal_find::Command, Option<String>),
     Capture,
@@ -5015,11 +5019,30 @@ pub(crate) fn run(
             }
             let event = match click {
                 drill::Click::Back => inspector::Event::Close,
+                // Its Search project row asks for Search project as the
+                // sidebar's own row and the top bar's field do.
+                drill::Click::Section(inspector::Section::Search) => {
+                    inspector::Event::Open(inspector::Section::Search)
+                }
                 drill::Click::Section(section) => inspector::Event::Select(section),
                 drill::Click::Resume(serial) => inspector::Event::ResumeReader(serial),
             };
             pointer_nav.set(true);
             send.send(Action::Inspector(stamp, None, event));
+        });
+    }
+    {
+        // The Search project rows (the sidebar's and its page's) reach their
+        // request through an open panel, whose arm then closes the panel
+        // (SPEC-0002 SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+        let rail = sidebar.as_ref().map(|s| (s.widget.clone(), s.state.clone()));
+        let page = drill.as_ref().map(|d| (d.widget.clone(), d.state.clone()));
+        overlay::admit_presses(move |x, y| {
+            rail.as_ref()
+                .is_some_and(|(widget, state)| sidebar::search_at(widget, &state.borrow(), x, y))
+                || page
+                    .as_ref()
+                    .is_some_and(|(widget, state)| drill::search_at(widget, &state.borrow(), x, y))
         });
     }
     window.end();
@@ -7730,6 +7753,20 @@ pub(crate) fn run(
                     }
                     continue;
                 }
+                Action::SearchProject => {
+                    // With no project shown there is nothing to search: the
+                    // panel keeps the keyboard (§7.8 Q7).
+                    if focus.shows_project.get() {
+                        if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                            send.send(Action::Inspector(
+                                Some(stamp),
+                                None,
+                                inspector::Event::Open(inspector::Section::Search),
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 Action::Inspector(stamp, ax_revision, event) => {
                     let by_pointer = pointer_nav.replace(false);
                     if let Some(inspector) = &mut inspector {
@@ -7776,8 +7813,33 @@ pub(crate) fn run(
                                     }
                                 }
                                 inspector::Event::Open(section) => {
+                                    // A section opened over a panel replaces it, as
+                                    // one panel replaces another, and takes the
+                                    // keyboard the panel held even when the pointer
+                                    // asked; with no console shown nothing opens and
+                                    // the panel stays (SPEC-0002
+                                    // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                                    let mut replaced = false;
+                                    if layout.visible().root().is_some() {
+                                        if let Some(panel) = launcher.as_mut().filter(|l| l.is_open()) {
+                                            panel.close();
+                                            replaced = true;
+                                        }
+                                        if let Some(panel) =
+                                            bookmarks_panel.as_mut().filter(|b| b.is_open())
+                                        {
+                                            panel.close();
+                                            replaced = true;
+                                        }
+                                        if let Some(panel) =
+                                            settings_panel.as_mut().filter(|s| s.is_open())
+                                        {
+                                            panel.close();
+                                            replaced = true;
+                                        }
+                                    }
                                     inspector.open_section(width, section);
-                                    if !by_pointer {
+                                    if !by_pointer || replaced {
                                         focus_inspector = Some(stamp);
                                     }
                                     restore_console_focus = None;
@@ -8707,6 +8769,7 @@ pub(crate) fn run(
                 | Action::RegisterPicked(_)
                 | Action::OpenSettings
                 | Action::Settings(_)
+                | Action::SearchProject
                 | Action::PowerSaving(_) => {}
                 Action::CloseConsole(id) => {
                     let was_minimized = layout.is_minimized(id);

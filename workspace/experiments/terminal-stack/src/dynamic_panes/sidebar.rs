@@ -899,6 +899,13 @@ impl Sidebar {
     }
 }
 
+/// Whether the window point (`x`, `y`) is on the enabled Search project row.
+pub(super) fn search_at(widget: &Widget, state: &State, x: i32, y: i32) -> bool {
+    widget.visible_r()
+        && current_layout(widget, state).hit(x - widget.x(), y - widget.y()) == Some(Hit::Search)
+        && enabled(Hit::Search, state)
+}
+
 fn current_layout(widget: &Widget, state: &State) -> Layout {
     layout(widget.w(), widget.h(), state.collapsed, state.scroll)
 }

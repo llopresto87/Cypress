@@ -207,6 +207,14 @@ impl Drill {
     }
 }
 
+/// Whether the window point (`x`, `y`) is on the shown page's Search project row.
+pub(super) fn search_at(widget: &Widget, state: &State, x: i32, y: i32) -> bool {
+    widget.visible_r()
+        && layout_with(widget.w(), state.destination, state.resume.is_some())
+            .hit(x - widget.x(), y - widget.y())
+            == Some(Hit::Section(Section::Search))
+}
+
 fn handle_event(
     widget: &mut Widget,
     state: &Rc<RefCell<State>>,

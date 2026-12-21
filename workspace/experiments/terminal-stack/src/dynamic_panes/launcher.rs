@@ -1490,9 +1490,13 @@ fn paint_row(
 
 /// Resolve before list navigation so a remapped Home or Page key works in
 /// the search field too. The active panel dismisses itself. Opening a sibling
-/// leaves the switch and its focus checks to the main loop.
+/// leaves the switch and its focus checks to the main loop, and so does the
+/// search chord, which asks for Search project as the top bar's field does.
 pub(super) fn panel_shortcut(current: PaneCommand, key: Key, state: Shortcut) -> Option<Action> {
     use PaneCommand::{Bookmarks, Projects, Settings};
+    if super::search_shortcut(key, state) {
+        return Some(Action::SearchProject);
+    }
     let command = shortcuts::resolve(key, state, shortcuts::Context::default())?;
     match command {
         Projects if current == Projects => Some(Action::Launcher(Event::Dismiss)),
