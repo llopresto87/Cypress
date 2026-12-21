@@ -56,6 +56,12 @@ requested. Allocation failure takes the existing overflow path, replaying
 buffered data before parsing subsequent bytes directly. Capacity remains
 available for later synchronized updates in the same terminal.
 
+`Parser::in_osc_string` and its `Processor` forwarder report whether the
+parser is inside an OSC string. They read state only: no field, state or
+feed path changes. The workspace uses them to keep an unseen mark on a string
+left open across reads, at the cost of one comparison per parse. On a VTE
+update, check which states enter and leave `OscString`.
+
 On a VTE update, check the normal, repeated-character, and synchronized
 dispatch paths. On an Alacritty or Unicode width update, also check
 `allow_terminal_character` against the upstream zero-width target selection.

@@ -1900,6 +1900,10 @@ struct Session {
     /// Bytes held by synchronized output were fed by a receive that was not
     /// `seen`; cleared once the buffer is empty (§6.6 `synchronized_output`).
     synchronized_output_unseen: bool,
+    /// The parser is inside an OSC string that a parse dispatching as not
+    /// `seen` left open; cleared after the first parse that ends outside any
+    /// OSC string (§6.6 `osc_unseen`).
+    osc_string_unseen: bool,
     reader_eof: Arc<AtomicBool>,
     pending_input: VecDeque<Vec<u8>>,
     input_notice: Option<String>,
@@ -3292,6 +3296,7 @@ impl Session {
             output_hidden,
             revealing: AtomicBool::new(false),
             synchronized_output_unseen: false,
+            osc_string_unseen: false,
             reader_eof,
             pending_input: VecDeque::new(),
             input_notice: None,
@@ -3431,10 +3436,11 @@ impl Session {
     }
 
     /// Whether a store dispatched by the parse about to run is `seen` (§6.6
-    /// `store`): the receive is seen, and no bytes held by synchronized output,
-    /// which this parse may replay, carry an unseen receive's mark.
+    /// `store`): the receive is seen, no bytes held by synchronized output,
+    /// which this parse may replay, carry an unseen receive's mark, and the
+    /// parse does not continue an OSC string an unseen parse left open.
     fn dispatch_seen(&self, receive_seen: bool) -> bool {
-        receive_seen && !self.synchronized_output_unseen
+        receive_seen && !self.synchronized_output_unseen && !self.osc_string_unseen
     }
 
     /// After a parse: the held buffer keeps the unseen mark of an unseen
@@ -3442,6 +3448,13 @@ impl Session {
     fn mark_synchronized_output(&mut self, receive_seen: bool) {
         self.synchronized_output_unseen = self.has_synchronized_output()
             && (self.synchronized_output_unseen || !receive_seen);
+    }
+
+    /// After a parse that dispatched under `dispatched_seen`: an OSC string
+    /// still open carries that parse's mark into the next one; a parse that
+    /// ends outside any OSC string drops it (§6.6 `osc_unseen`).
+    fn mark_osc_string(&mut self, dispatched_seen: bool) {
+        self.osc_string_unseen = self.parser.in_osc_string() && !dispatched_seen;
     }
 
     fn output_turn_ready(&self, now: Instant) -> bool {
@@ -3473,7 +3486,8 @@ impl Session {
         let mut after_color_query = |term: &Term<EventSink>| {
             replies.resolve_color_query(term, palette);
         };
-        self.replies.set_dispatch_seen(self.dispatch_seen(receive_seen));
+        let dispatched_seen = self.dispatch_seen(receive_seen);
+        self.replies.set_dispatch_seen(dispatched_seen);
         let expired = expire_synchronized_output(
             &mut self.parser,
             &mut self.term,
@@ -3481,6 +3495,7 @@ impl Session {
             &mut after_color_query,
         );
         self.mark_synchronized_output(receive_seen);
+        self.mark_osc_string(dispatched_seen);
         let mut changed = match expired {
             Ok(changed) => changed,
             Err(error) => {
@@ -3499,7 +3514,8 @@ impl Session {
                     let buffered_before = self
                         .has_synchronized_output()
                         .then(|| self.parser.sync_bytes_count());
-                    self.replies.set_dispatch_seen(self.dispatch_seen(receive_seen));
+                    let dispatched_seen = self.dispatch_seen(receive_seen);
+                    self.replies.set_dispatch_seen(dispatched_seen);
                     let parse_started = bench::parse_begin();
                     let advanced = self.parser.advance_guarded_with_color_queries(
                         &mut self.term,
@@ -3509,6 +3525,7 @@ impl Session {
                     );
                     bench::parse_end(parse_started, &bytes);
                     self.mark_synchronized_output(receive_seen);
+                    self.mark_osc_string(dispatched_seen);
                     if let Err(error) = advanced {
                         self.replies.set_dispatch_seen(false);
                         self.fail_output_limit(error);

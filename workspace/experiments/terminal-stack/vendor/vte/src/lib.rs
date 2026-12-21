@@ -132,6 +132,12 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         core::mem::take(&mut self.osc52_discarded)
     }
 
+    /// Whether the parser is inside an OSC string, so the next bytes continue
+    /// it. Reads state only.
+    pub fn in_osc_string(&self) -> bool {
+        self.state == State::OscString
+    }
+
     /// Whether the OSC being parsed has the first parameter `52`, closed by
     /// its `;`, byte for byte.
     #[inline]
