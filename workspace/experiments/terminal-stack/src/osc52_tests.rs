@@ -625,6 +625,41 @@ fn a_copy_begun_while_hidden_is_unseen_when_a_later_receive_ends_it() {
 
 #[test]
 #[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_sync_buffer_that_overflows_into_an_open_string_keeps_it_unseen_across_chunks() {
+    // Guard, security.spec0002-g81 finding 1, probe T18 (§6.6 `osc_unseen`,
+    // §8 "an OSC string left open while hidden"): synchronized output held
+    // while hidden, ending in an OSC 52 prefix, overflows on the first seen
+    // chunk; its replay leaves the string open, and the buffer's mark clears
+    // with the buffer. BEL arrives as the next chunk of the same receive, so
+    // only the mark set after each chunk's parse refuses it. One clock for
+    // every turn keeps the buffer's 150 ms timeout from replaying it first.
+    let now = Instant::now();
+    let mut fed = Fed::new();
+    fed.turn_at(true, true, now);
+    fed.turn_at(false, false, now);
+    let prefix = osc52("c", &base64(b"HIDDEN"), "");
+    let (head, tail) = prefix.split_at(prefix.len() - 4);
+    // Two bytes short of the vendored vte's 2 MiB buffer: the tail's first
+    // byte overflows it.
+    let held = 0x20_0000 - 2;
+    fed.queue(SYNC_BEGIN);
+    fed.queue(&[vec![b'\r'; held - head.len()], head.to_vec()].concat());
+    fed.turn_at(false, true, now);
+    fed.turn_at(true, false, now); // the reveal receive finds the queue empty
+    assert_eq!(fed.session.parser.sync_bytes_count(), held, "synchronized output did not hold the prefix");
+    fed.queue(tail);
+    fed.queue(BEL.as_bytes());
+    fed.turn_at(true, true, now);
+    assert_eq!(fed.session.parser.sync_bytes_count(), 0, "the buffer did not overflow");
+    assert_eq!(
+        fed.store(),
+        Some(("HIDDEN".into(), false)),
+        "a string opened while hidden, replayed by an overflow and ended in the next chunk was marked seen"
+    );
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
 fn an_osc_string_opened_in_a_seen_parse_is_seen_and_the_mark_ends_with_its_string() {
     // Guard, the other side of R80.1 (PROGRAM_COPY_REACHES_THE_CLIPBOARD, §8
     // "a copy split across seen receives"): a mark set whenever the parser is
