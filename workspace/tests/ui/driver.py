@@ -13,7 +13,10 @@ environment and removes the scratch on every exit path. Here:
   XDG_* and CYPRESS_WORKSPACE_CONFIG_DIR under the scratch directory. Its
   oracles, in the register's order: marker files, probe byte logs, `xsel`,
   `workspace.json`, `xwininfo`, pixels at points derived from the window
-  origin read at run time.
+  origin read at run time. What the app asks the system to open starts no
+  host program: the session's `bin`, first on the app's PATH, holds an
+  `xdg-open` that records the request in `logs/opened.log` and starts
+  nothing, and the app is not started when its PATH resolves another one.
 - `KeyboardOracle` decides "the keyboard reached console C": the typed command
   writes a per-scenario nonce to a marker named by the writing shell's PID
   (`~/<marker>.$$`, every console sharing one HOME) and that marker must hold
@@ -332,7 +335,14 @@ class Session:
         network = unshare_works()
         shell = fixtures.fixture_shell(self.dirs["bin"], self.shell_mode, network)
         fixtures.probe_command(self.dirs["bin"], sys.executable, HERE / "probe.py")
+        opener = fixtures.opener_stub(self.dirs["bin"], self.dirs["logs"] / "opened.log")
         env = {**self.env, "SHELL": str(shell), "FLTK_BACKEND": "x11"}
+        found = shutil.which("xdg-open", path=env["PATH"])
+        if found != str(opener):
+            raise RuntimeError(
+                f"refusing to start the app: its PATH resolves xdg-open to "
+                f"{found}, not the driver's stub {opener}; a click could start a host "
+                "program (APP_STARTS_A_PROGRAM_OUTSIDE_THE_LEDGER)")
         self.app = self.processes.start([binary()], env, self.dirs["logs"] / "app.log")
         try:
             self.window = wait_for(self._find_window, timeout=15, what="the app window")

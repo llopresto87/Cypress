@@ -2,7 +2,7 @@
 
 Everything here writes under the driver's private scratch directory and uses
 invented names only (the owner's working agreement: never a name from a real
-project). Three kinds of fixture:
+project). Four kinds of fixture:
 
 - `plant`: an orchard-demo style plant (`.cypress/seed.json`, the four
   `docs/graph` folders, one source file);
@@ -11,7 +11,9 @@ project). Three kinds of fixture:
   the release build ignores `CYPRESS_WORKSPACE_TEST_PICK_FOLDER`;
 - `fixture_shell` and `probe_command`: the consoles' `SHELL`, which is
   `bash --norc` (no network where `unshare -n` works), and the `probe`
-  wrapper a console `exec`s to become a byte-logging pane.
+  wrapper a console `exec`s to become a byte-logging pane;
+- `opener_stub`: the `xdg-open` the app finds, which records what it was asked
+  to open and starts nothing.
 
 Python 3 stdlib only.
 """
@@ -109,3 +111,12 @@ def probe_command(bin_dir: Path, python: str, probe: Path) -> Path:
     `exec probe <log>` instead of two absolute paths."""
     return _script(bin_dir / "probe",
                    f'exec {shlex.quote(python)} -I {shlex.quote(str(probe))} "$@"\n')
+
+
+def opener_stub(bin_dir: Path, log: Path) -> Path:
+    """The session's `xdg-open` (§6.11 `openers`): it appends its arguments,
+    shell-quoted, to `log` as one line (bash's %q keeps a newline inside an
+    argument on it) and starts nothing."""
+    record = f'line=$(printf " %q" "$@"); printf "%s\\n" "${{line# }}" >> {shlex.quote(str(log))}'
+    return _script(bin_dir / "xdg-open",
+                   f'exec /bin/bash -c {shlex.quote(record)} xdg-open "$@"\n')

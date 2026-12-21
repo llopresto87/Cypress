@@ -43,6 +43,16 @@ before the first setup reads it, to show the repair. The setup also stops the
 run when a console's PID is not among the sessions the crawl reads from
 `/proc` (the driver's private helpers it relies on have changed).
 
+No click starts a host program (R84.3, §6.11 `openers`): the driver's own
+`xdg-open` answers both ways the app asks the system to open something and
+starts nothing; what each click asked it is listed as informational `opener`
+and counted. As a second line every reading lists the managed windows
+(`_NET_CLIENT_LIST`); one whose `_NET_WM_PID` is not the app's, or that has
+none, stops the shard at that reading, incomplete and non-zero, with its title,
+its PID and a screenshot (§7.7 APP_STARTS_A_PROGRAM_OUTSIDE_THE_LEDGER). The
+opt-in plant `foreign-program` shows a managed `xmessage` of the driver's own
+over the state, to show the stop fires.
+
 What one shard does (inventory §8.2, bounded):
 
 - (b) grid sweep: every point of the shard's pitch over the window (20 px with
@@ -224,7 +234,9 @@ What is not here, and fails closed rather than passing:
   stdlib) and a tooltip slower than the hover settle are not seen.
 - I3 knows the three panels it learned by their title strips: a panel opened
   under another panel's title is not seen, and no other in-window surface is a
-  panel to it. I7 recognises a surface only as a new app window or a learned
+  panel to it. A foreign program is known by a managed window: one that shows
+  none is not seen, and the reading after its click is the first to see one
+  that does. I7 recognises a surface only as a new app window or a learned
   panel: an in-window surface (a popover, an inline menu or card drawn inside
   the main window) is not recognised, and no key is typed on it.
 - Coverage (§6.11 `crawl_coverage`, printed in every report as `COVERAGE`):
@@ -240,6 +252,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import signal
@@ -346,6 +359,9 @@ PLACED_AT = (0, 5, 1440)            # the plant's place: x, y and width on the r
 # Nor: I9's "not applicable in this part" claimed whatever the
 # plan holds, which the report's guard must refuse (§6.11 crawl_plants).
 PART_EXEMPTION_PLANT = "part-exemption"
+# Nor: a managed window of the driver's own over the state, which must stop the
+# shard (§7.7 APP_STARTS_A_PROGRAM_OUTSIDE_THE_LEDGER).
+FOREIGN_PLANT = "foreign-program"
 # R72.2: per shard, the invariants whose Given the state itself excludes, with
 # the reason; the state's reading must agree at every entry.
 # Each reason here is "no console shows", the reading `entered` checks.
@@ -705,6 +721,8 @@ class Crawl:
         self.drifts: list[dict] = []
         self.placement_repairs: list[dict] = []     # R82.3: each with its reading
         self.last_click = "none: the variant's first setup"     # the click before a reset
+        self.opener_requests = 0                # what the driver's `xdg-open` was asked, in all
+        self.opener_read = 0                    # lines of this session's opened.log accounted for
         self.setup_seconds = 0.0
         self.shots = 0
         self.planned = 0
@@ -925,6 +943,7 @@ class Crawl:
         self.variant = variant
         self.session = (DumpSession if self.tree_walk else Session)(
             projects=variant.projects, workspace=variant.workspace)
+        self.opener_read = 0
         with self.session:
             self.saved = self.session.root / "config-saved"
             shutil.copytree(self.session.dirs["config"], self.saved)
@@ -966,10 +985,13 @@ class Crawl:
                     self.stopped_by = f"wall-clock budget {self.request['max_seconds']} s"
                     return
                 after, opened = self.one_click(variant, click, state)
+                self.opener(click)
                 state = self.back_to(variant, click, after, state)
                 if opened:
                     # I7 on a replay from the state's own reading (R82.1 step 3).
-                    state = self.back_to(variant, click, self.replay(click, state, opened), state)
+                    after = self.replay(click, state, opened)
+                    self.opener(click, "on the replay: ")
+                    state = self.back_to(variant, click, after, state)
 
     def back_to(self, variant: Variant, click: Click, after: dict, state: dict) -> dict:
         """The drift path after a click or its replay: a reading equal to the
@@ -1002,6 +1024,8 @@ class Crawl:
                 self.session.key("Escape")      # the plant: the card answered before the reading
                 time.sleep(0.6)
             self.read_card()
+        if FOREIGN_PLANT in self.request["plants"]:
+            self.show_foreign_program()
         state = self.reading()
         found = blocks(state["frame"], self.geometry[2], BLOCK_RGB)
         self.agreed = not (self.excluded and found)
@@ -1324,6 +1348,47 @@ class Crawl:
                                str(self.session.app.pid)], check=False).stdout
         return out.decode().split()
 
+    def managed_clients(self) -> list[str]:
+        """The windows Openbox manages, as the decimal ids xdotool prints."""
+        out = self.session._x(["xprop", "-root", "_NET_CLIENT_LIST"]).stdout.decode()
+        if "window id #" not in out:
+            raise AssertionError(f"the managed windows cannot be read ({out.strip()!r}): a foreign "
+                                 "program would not be seen "
+                                 "(APP_STARTS_A_PROGRAM_OUTSIDE_THE_LEDGER); stopping")
+        return [str(int(wid, 16)) for wid in re.findall(r"0x[0-9a-f]+", out)]
+
+    def refuse_foreign_program(self, own: list[str]) -> None:
+        """Stop the shard when a managed window is not the app's: neither one
+        of `own` (its visible windows, found by its PID) nor one whose
+        `_NET_WM_PID` is the app's. A window gone since the list was read
+        shows no more, so it covers nothing."""
+        s = self.session
+        for window in self.managed_clients():
+            if window in own:
+                continue
+            got = s._x(["xprop", "-notype", "-id", window, "_NET_WM_PID", "WM_NAME", "WM_CLASS"],
+                       check=False)
+            if got.returncode:
+                continue
+            pid, *names = got.stdout.decode(errors="replace").splitlines()
+            if pid == f"_NET_WM_PID = {s.app.pid}":
+                continue
+            shot = self.out / f"foreign-{self.clicks}.png"
+            s.screenshot(shot)
+            raise AssertionError(
+                f"after {self.clicks} clicks a window that is not the app's (PID {s.app.pid}) is "
+                f"managed on the display: {pid}; {'; '.join(names)}; screenshot {shot} "
+                "(APP_STARTS_A_PROGRAM_OUTSIDE_THE_LEDGER); stopping")
+
+    def show_foreign_program(self) -> None:
+        """The `foreign-program` plant: a managed `xmessage`, on the ledger."""
+        s = self.session
+        before = self.managed_clients()
+        s.processes.start(["xmessage", "-title", "crawl plant foreign-program", "planted"],
+                          s.env, s.dirs["logs"] / "foreign.log")
+        wait_for(lambda: set(self.managed_clients()) - set(before), timeout=10,
+                 what="the planted foreign window")
+
     def session_pids(self) -> set[int]:
         """The app's children that lead a session on a terminal: its consoles."""
         app = self.session.app.pid
@@ -1347,8 +1412,12 @@ class Crawl:
         """One look at the state, the pointer parked: SPEC-0002 §6.11
         `crawl_fingerprint` (pane count, session PIDs, the app's window count,
         each pane's sentinel line, the config hash) plus the I3 and I8
-        readings, the crops taken from one capture of the window."""
+        readings, the crops taken from one capture of the window. A managed
+        window of another program stops the shard here
+        (`refuse_foreign_program`)."""
         self.park()
+        windows = self.app_windows()
+        self.refuse_foreign_program(windows)
         frame, width = self.window_frame()
         pids = self.session_pids()
         learned = self.learned
@@ -1358,7 +1427,7 @@ class Crawl:
             inspector = next((name for name, sig in learned.inspector.items() if face == sig),
                              "neither")
         return {"pane_count": len(pids), "session_pids": pids,
-                "windows": self.app_windows(),
+                "windows": windows,
                 "sentinel_lines": [crop(frame, width, c.sentinel) if c.sentinel else None
                                    for c in self.consoles],
                 "config_sha256": hashlib.sha256(self.config().encode()).hexdigest(),
@@ -1651,6 +1720,21 @@ class Crawl:
                 self.reported.append({"invariant": "modifier", "verdict": "informational",
                                       "click": click.label(), "state": self.shard,
                                       "variant": click.variant, "detail": "; ".join(effects)})
+
+    def opener(self, click: Click, when: str = "") -> None:
+        """What the driver's `xdg-open` was asked since the last look, one
+        line a request, listed as informational under `opener`. The app waits
+        for no opener, so the look comes after the click's last reading."""
+        log = self.session.dirs["logs"] / "opened.log"
+        lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+        asked = lines[self.opener_read:]
+        self.opener_read = len(lines)
+        self.opener_requests += len(asked)
+        for request in asked:
+            self.reported.append({"invariant": "opener", "verdict": "informational",
+                                  "click": click.label(), "state": self.shard,
+                                  "variant": click.variant,
+                                  "detail": f"{when}xdg-open {request} (recorded, nothing started)"})
 
     def in_grid(self, click: Click, state: dict) -> bool:
         """A printed token's cell, a point the tree walk's plan marked in a
@@ -1986,6 +2070,7 @@ class Crawl:
             "counts": {name: table([c]) for name, c in self.counts.items()}, "totals": totals,
             "by_modifier": {m: table([c]) for m, c in self.by_modifier.items()},
             "modifier_effects": self.effects,
+            "opener_requests": self.opener_requests,
             "not_applicable": na,
             "token_placement": self.placements,
             "judged_on_no_click": [i for i in self.INVARIANTS
@@ -2009,6 +2094,9 @@ class Crawl:
                 "another's title is not seen",
                 "I7: in-window surfaces (a popover, an inline menu or card drawn in the main "
                 "window) are not recognised; only a new app window or a learned panel is",
+                "what the system's opener would show: the driver's xdg-open records the request "
+                "and starts nothing",
+                "a program started some other way that shows no managed window",
             ],
             "coverage": COVERAGE,
             "console_shift_clicks": self.console_shifts,
@@ -2047,6 +2135,8 @@ def write_report(out: Path, report: dict) -> None:
                      f"({report['totals']['undecided'][name]} undecided clicks listed)")
     lines.append("Ctrl and Alt clicks with an effect, listed as informational under `modifier`: "
                  + ", ".join(f"{m} {n}" for m, n in report["modifier_effects"].items() if m != "shift"))
+    lines.append("requests to the system's opener, recorded by the driver's xdg-open and listed as "
+                 f"informational under `opener`: {report['opener_requests']}")
     if report["judged_on_no_click"]:
         lines.append(f"JUDGED ON NO CLICK: {', '.join(report['judged_on_no_click'])} "
                      "(a complete run fails on it)")
@@ -2105,7 +2195,8 @@ class CrawlCase(unittest.TestCase):
             raise
         write_report(out, report)
         # A plant of PLANTS passes when its invariant reports it; the opt-in
-        # plants (`exclusion`, `part-exemption`, `card-gone`) must fail the shard as below.
+        # plants (`exclusion`, `part-exemption`, `card-gone`, `foreign-program`) must fail
+        # the shard as below.
         if report["plants"]:
             missed = [name for name, plant in report["plants"].items() if not plant["reported"]]
             self.assertEqual(missed, [], f"plants not reported by their invariant; see "
@@ -2142,14 +2233,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, PART_EXEMPTION_PLANT,
-                                            CARD_GONE_PLANT, PLACEMENT_PLANT, *PLANTS),
+                                            CARD_GONE_PLANT, PLACEMENT_PLANT, FOREIGN_PLANT,
+                                            *PLANTS),
                         default=None,
                         help="the planted gate: `all` runs every plant, in order; "
                              f"`{EXCLUSION_PLANT}` the planted exclusion disagreement; "
                              f"`{PART_EXEMPTION_PLANT}` I9 claimed not applicable in the part; "
                              f"`{CARD_GONE_PLANT}` the card answered before a card state's "
                              f"entry reading; `{PLACEMENT_PLANT}` the window placed elsewhere "
-                             "before the first setup")
+                             f"before the first setup; `{FOREIGN_PLANT}` another program's "
+                             "window over the state")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
