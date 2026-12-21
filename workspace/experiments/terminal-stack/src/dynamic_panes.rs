@@ -7754,21 +7754,28 @@ pub(crate) fn run(
                     continue;
                 }
                 Action::SearchProject => {
-                    // With no project shown there is nothing to search: the
-                    // panel keeps the keyboard (§7.8 Q7).
-                    if focus.shows_project.get() {
-                        if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
-                            send.send(Action::Inspector(
-                                Some(stamp),
-                                None,
-                                inspector::Event::Open(inspector::Section::Search),
-                            ));
-                        }
+                    // The chord asks as the search field does; the request
+                    // below does nothing with no project shown (§7.8 Q7).
+                    if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                        send.send(Action::Inspector(
+                            Some(stamp),
+                            None,
+                            inspector::Event::Open(inspector::Section::Search),
+                        ));
                     }
                     continue;
                 }
                 Action::Inspector(stamp, ax_revision, event) => {
                     let by_pointer = pointer_nav.replace(false);
+                    // Search with nothing to search (no project shown) does
+                    // nothing, from every sender: an open panel keeps the
+                    // keyboard and no sidebar page opens (SPEC-0002
+                    // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                    if matches!(event, inspector::Event::Open(inspector::Section::Search))
+                        && !focus.shows_project.get()
+                    {
+                        continue;
+                    }
                     if let Some(inspector) = &mut inspector {
                         let current = focus.reader_context(&panes);
                         // The project the frame shows, so Search project opened
@@ -7816,10 +7823,8 @@ pub(crate) fn run(
                                     // A section opened over a panel replaces it, as
                                     // one panel replaces another, and takes the
                                     // keyboard the panel held even when the pointer
-                                    // asked. With no console shown the panel stays,
-                                    // and `open_section` opens nothing: its project
-                                    // guard sees no project, as `frame_context`
-                                    // gives none without a console (SPEC-0002
+                                    // asked. With no console shown the panel stays
+                                    // and nothing opens (SPEC-0002
                                     // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
                                     let mut replaced = false;
                                     if layout.visible().root().is_some() {
