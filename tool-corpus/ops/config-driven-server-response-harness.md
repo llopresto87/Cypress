@@ -94,6 +94,11 @@ fragment turns the harness back into the static-analysis reasoning it exists
 to replace, and it silently stops exercising whatever floor or validation the
 real generator enforces.
 
+**Synthesise the credentials file the configuration references** (a password
+file, a key the server must open to start). Its content is not under
+measurement, and a synthetic one lets an older revision render whose real
+file has left the tree.
+
 ### 2. Validate with the binary's own syntax-check mode
 
 Before starting anything, run the server's own configuration check against the
@@ -112,7 +117,11 @@ being up.
 
 Send each route × header-matrix combination and record what comes back —
 verbatim. The assertion is over the **emitted bytes**, not over the config text.
-In diff mode, repeat against the second revision and compare.
+In diff mode (before/after across two revisions), render each revision's tree
+from version control with `git show <rev>:<path>`, never from the working
+copy, measure both, and print a **changed-cells block**: only the route ×
+header cells whose emitted value differs. A comparison someone rebuilds by hand
+each time it is needed is the recurrence that earns this mode.
 
 ### Why a dead backend is not a weaker test — the key argument
 
@@ -171,6 +180,11 @@ honest.
 - **A conditional rule read as covered is the one real false assurance here.**
   Enumerate them; do not let a green summary imply coverage the run does not
   have.
+- **Say which server block was measured.** A configuration with a TLS block
+  and a cleartext redirect block renders both, but a matrix sent only to the
+  TLS port never probes the redirect block, whose emitted headers can differ.
+  Name the measured blocks in the output, or add the cleartext port to the
+  matrix.
 - **A dead port and a filtered port are not the same thing.** Nothing listening
   gives a prompt connection refusal and the server's own error path; a silently
   dropped connection gives a timeout path, which may be a different configuration
@@ -234,3 +248,6 @@ server is torn down even when a request fails.
   shipped-generator-only rule for generated fragments (§3 step 1), and the
   version-skew printing, graceful-shutdown, and neutralization self-test
   pitfalls (§5), by docs-librarian.
+- 2026-11-20: added the synthetic credentials file (§3 step 1), the
+  revision-rendered before/after mode with its changed-cells block (§3 step 4)
+  and the measured-block pitfall (§5), from a harvest.

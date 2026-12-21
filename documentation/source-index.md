@@ -523,6 +523,6 @@ from segments.
 
 - [skills-and-templates-reference.md](skills-and-templates-reference.md#summary-table--seed-tools-placed-beside-the-contract-files):
   the placed seed tools, `source_paths.py` and `plant_walk.py` among them.
-- [skills-and-templates-reference.md, A.12 source-index](skills-and-templates-reference.md#a12-source-index):
+- [skills-and-templates-reference.md, A.13 source-index](skills-and-templates-reference.md#a13-source-index):
   the seed skill that tells a session when to ask the tool.
 - [What's new in 8.0, 8.1 and 8.2](whats-new-8.md).

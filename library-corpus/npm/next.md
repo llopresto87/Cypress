@@ -26,9 +26,11 @@ every API:
 
 `next` declares `react` and `react-dom` as required peer dependencies, and the
 upgrade guides install all three together (with `@types/react` and
-`@types/react-dom` in a TypeScript project). They are React's own packages,
-used by every React project, so they are cited here, not owned: the lockstep
-rule below binds them only where `next` is present. `@next/codemod` runs
+`@types/react-dom` in a TypeScript project). `react` and `react-dom` are
+released together and installed at the same version (observed in practice).
+They are React's own packages, used by every React project, so they are cited
+here, not owned: the lockstep rule below binds them only where `next` is
+present. `@next/codemod` runs
 through `npx` for upgrades and is never installed.
 
 The own-package list (each needed beside `next`):
@@ -196,6 +198,23 @@ the source at https://github.com/vercel/next.js.
 - **Pages Router global files do not cover `app/`.** Styles in
   `pages/_app` do not apply to `app/` routes, and styles in the root layout
   do not apply to `pages/`.
+- **The startup hook is a separate bundle.** Observed in practice (version not
+  recorded): a module imported by both `instrumentation.ts` and request code
+  exists twice, so `instanceof` fails across the two (a typed 404 or 422
+  surfaces as an opaque 500). Brand errors with `Symbol.for(...)`, and keep
+  process singletons on `globalThis` under a `Symbol.for` key. A test with one
+  module graph hides it.
+- **`generateMetadata` and the page read separately.** Only `fetch` is memoized
+  between them: wrap a shared ORM read in React `cache()`, keyed by a
+  primitive, and cache the denial too.
+- **`next dev` edits `AGENTS.md`.** From 16.3 it writes a marker-delimited
+  agent-rules block into `AGENTS.md`, creating the file if needed; through 16.4
+  only when it detects an AI coding agent (16.3 may write into `CLAUDE.md`
+  instead), from 16.5 on every run. It writes through a symlink, so a linked
+  instruction file is rewritten (read from the source): compare the hand-written
+  and generated parts separately and check that the link still resolves. Opt
+  out with `agentRules: false` in `next.config`; from 16.5 also set
+  `experimental.agentUpgrade: false`, whose separate block is on by default.
 
 ## Testing
 - Unit and component tests run in Vitest or Jest with React Testing Library.
@@ -347,3 +366,4 @@ first release. Upstream does not recommend serving production from `canary`.
 - https://nextjs.org/docs/app/guides/environment-variables
 - https://nextjs.org/support-policy: LTS phases
 - https://github.com/vercel/next.js: source and releases
+- https://github.com/vercel/next.js/blob/v16.5.3/packages/next/src/server/lib/generate-agent-files.ts

@@ -32,10 +32,10 @@ All 17 protocols are tier 2 nodes with `origin: seed`, `kind: protocol`.
 | specify-joint-pass | `protocol.specify-joint-pass` | `specify.joint-pass`, `specify.design-latitude`, `specify.implementation-readiness`, `specify.build-sheet` | — | specify, grill | 2022 |
 | grill | `protocol.grill` | `rule.grill`, `grill.flow`, `grill.revise`, `grill.increment-shape`, `grill.press`, `grill.plan-approval`, `grill.legal-checkpoint`, `grill.audit` | — | specify, specify-joint-pass, test-first, agent.devils-advocate | 4396 |
 | test-first | `protocol.test-first` | `rule.test-first`, `test-first.cycle`, `test-first.characterize-first`, `test-first.known-bug`, `test-first.security-path` | — | verify, specify, skill.test-first, skill.holistic-editing | 5607 |
-| verify | `protocol.verify` | `rule.verify`, `verify.gate-states`, `verify.gate-classes`, `verify.risk-depth`, `verify.null-result`, `verify.composition`, `verify.silent-substitutes`, `verify.test-first` | — | test-first, recover, canonize, deliver, skill.validate-knowledge, verify-new-gates, verify-disagreement | 5706 |
+| verify | `protocol.verify` | `rule.verify`, `verify.gate-states`, `verify.gate-classes`, `verify.risk-depth`, `verify.null-result`, `verify.composition`, `verify.silent-substitutes`, `verify.test-first` | — | test-first, recover, canonize, deliver, skill.validate-knowledge, verify-new-gates, verify-disagreement | 5926 |
 | verify-new-gates | `protocol.verify-new-gates` | `verify.status-evidence`, `verify.tool-faults` | — | verify, verify-disagreement | 920 |
 | verify-disagreement | `protocol.verify-disagreement` | `verify.characterize`, `verify.measure-integrity` | — | verify, verify-new-gates | 1800 |
-| recover | `protocol.recover` | `recover.failure-classes`, `recover.three-attempt-boundary` | — | deliver, grill | 1948 |
+| recover | `protocol.recover` | `recover.failure-classes`, `recover.three-attempt-boundary` | — | deliver, grill | 2163 |
 | canonize | `protocol.canonize` | `rule.canonize`, `canonize.depth`, `canonize.close-out-flow`, `canonize.status-review`, `canonize.deviation-capture`, `canonize.why-record`, `canonize.session-record`, `canonize.harvest-candidates` | `skill.toolcraft` | agent.tool-smith, deliver, harvest, skill.adr-writer | 4429 |
 | deliver | `protocol.deliver` | `rule.deliver`, `deliver.forms`, `deliver.attribution-assertion`, `deliver.numbered-decisions` | — | canonize, recover | 2795 |
 | ingest-library | `protocol.ingest-library` | `ingest-library.flow`, `ingest-library.refresh`, `ingest-library.corpus-first` | — | harvest, skill.library-wiki, skill.research-and-ingest | 2428 |
@@ -292,7 +292,8 @@ either, the spec and the plan come from one joint pass
 ### Revising an existing spec
 
 Decide clarification vs change. Clarifications edit in place with a §12
-row; changes copy to a new identifier, mark the old `superseded` with a
+row, which says what the earlier text claimed and why it missed; changes
+copy to a new identifier, mark the old `superseded` with a
 link forward, and update everything that depended on it. A behavior
 change always arrives as a new spec, so the catalog records what changed,
 when and why.
@@ -317,7 +318,8 @@ half a spec and examples are the bridge from contract to test. A spec
 written after the code carries status `back-written`. The spec turns
 `active` with the first evidence its contracts declare, not at sign-off:
 an `active` spec with no evidence would be a red gate for the whole
-test-first phase.
+test-first phase. A whole existing system specified from its code goes
+through `skill.spec-author`.
 
 ## specify-joint-pass
 
@@ -464,7 +466,9 @@ the joint pass replaces this table (`specify.joint-pass`).
 
 Notes the table cannot hold: §2–§4 come before §1 (conversation
 products, captured before discovery colors them). §1 is read, not
-recalled — every line cites a path or reads `none — <reason>`. §5 is
+recalled — every line cites a path or reads `none — <reason>`. The same
+read tests the request's premise against the repository: a false premise
+becomes the plan's headline, and the plan shrinks to the real work. §5 is
 **derived, not judged**: its required set is every
 `docs/graph/libraries/` page a §9 `Depends on:` row names, plus what a
 §6 decision rests on; an empty §5 says `no external dependency —
@@ -482,7 +486,9 @@ is one action.
 §15 entry first (increment, contracts, files, gates and outcomes,
 `spawn_id`s in order); cross out completed §9 rows; a changed decision
 is a new dated §6 row with the old one struck; new risks to §11,
-resolved questions moved in place; §14 renamed. A revision that adds a
+resolved questions moved in place; §14 renamed. A struck decision keeps a
+pointer to the row that replaced it, and after skipped revisions §9 and
+§15 are reconciled against the commit log. A revision that adds a
 dependency, moves a boundary, or breaks an assumption re-enters the
 creation phase that owns it (phase 3 for a dependency — the scout is
 spawned in revision exactly as in creation), then presses and exits. A
@@ -961,6 +967,11 @@ content, or argument instead.
    cost as metrics.
 8. Update grill.md §15 with the date and verification outcome.
 
+A started reply, an opt-out flag or an interface that is up proves only
+that something was accepted; prove the effect where it arrives. A gate also
+reports how many units it scanned against how many exist, so a file outside
+its read set does not pass unseen.
+
 A gate that is genuinely flaky is fixed, or documented as such in the
 runbook, and stays enabled. A test that passes on a dev machine proves that
 machine; the automated run's environment is verified on its own. A confirmed
@@ -1138,6 +1149,13 @@ that reduces *exposure* to the defect buys a better rate while fixing
 nothing. Corollary: sequence any exposure-reducing change **after** the
 diagnostic evidence is captured, never before.
 
+A worker whose backend rejects what is already in its context is replaced,
+not retried, with that input removed from the brief. A turn that ends with
+no output gets one order to deliver, then a fresh dispatch. Before a proof
+run, clear the residue of the old mode. When specialist spawns are refused
+and the session does the work itself, it records a deviation, never a passed
+review.
+
 ### The three-attempt boundary (`recover.three-attempt-boundary`)
 
 Across all strategies combined, a unit of work gets **three attempts**.
@@ -1281,7 +1299,13 @@ possibly belonging in the seed is placed in its plant home first, then
 gets one row in `docs/graph/plans/harvest-candidates.md`, created from
 `_harvest-candidates.template.md` when absent. A row is struck with a dated
 note, never rewritten, and decides nothing: harvest stays the owner's to
-start.
+start. Identical lint errors across a whole node class, unchanged by the
+increment, point at seed tooling and get a row too.
+
+A librarian pass the owner asks for while work still runs places only what is
+settled, edits no file a live worker is editing, and does not replace the
+close-out spawn at task end. When a compaction comes first,
+`skill.baton-pass` says what the session saves into its record.
 
 Kept out of every candidate list: ephemeral scratch, secrets/credentials,
 production or personal data, speculation (write "not recorded"),
@@ -1363,7 +1387,7 @@ T0/T1 self-record line is present).
 - **owns:** `rule.deliver`, `deliver.forms`,
   `deliver.attribution-assertion`, `deliver.numbered-decisions`
 - **requires:** —
-- **peers:** `protocol.canonize`, `protocol.recover`
+- **peers:** `protocol.canonize`, `protocol.recover`, `skill.explain-simply`
 - **load_when:** "session is ending, wrap up, hand off"; "delivery summary,
   cold pickup"; "what did we change, session report"; "attribution,
   produced_by, routing evidence, spawn log"; "decisions for the owner, options to
@@ -1569,7 +1593,8 @@ The page exists with its §0 pin table filled (an exact version), `Last
 reviewed` dated, §10 citing sources, §1–§3 populated; sources on disk
 with their index rows; a smoke test by `tester` recorded in its
 handback; grill.md §5 names the page; `libraries/index.md` has the row
-(written in the close-out) and `graph-lint.py` exits 0.
+(written in the close-out), an expertise or subsystem node names the page in
+`libraries:` so `--plan` loads it, and `graph-lint.py` exits 0.
 
 ### Scope
 
@@ -1692,7 +1717,9 @@ only orchestrates: scouts investigate and authors write.
    scout writes one ledger per boundary to the plant's gitignored
    seed-organ scratch, `.cypress/growth/<slug>.ledger.md`, outside
    `docs/graph/`, because a ledger is growth-time feedstock rather than
-   plant knowledge.
+   plant knowledge. A graph page cites no gitignored path. On a refresh the
+   scouts read source only, and the author compares their ledgers with the
+   existing graph.
 2. Reconcile the per-boundary ledgers into a coherent evidence set in
    the orchestration plane, cross-referencing the persisted ledgers.
    Resolve contradictions with another bounded scout; do not guess.
@@ -2238,6 +2265,9 @@ Harvest produces two records that do **not** carry the same content:
    plant" line. It records *that* a harvest happened and *what*
    generalized lesson landed, never *whose* plant it came from.
 
+A plant changelog written before the delivery block carries no metrics, so
+harvest records "no quantitative signal" and reads nothing into the silence.
+
 A harvest reads the plant's `docs/graph/` content as donor evidence and
 carries back only the generalized lesson, never the content itself.
 
@@ -2491,7 +2521,9 @@ what does the new form buy it, and what is the conversion.
 
 **Phase 3: Reconcile the machinery (authoring-class authors).** For each ledger
 row, act on its class: nothing on CURRENT; adopt on FAST-FORWARD and
-SEED-NEW, and on HARVESTED, whose plant lines a harvest already carried
+SEED-NEW; nothing to merge on ABSENT (the base had the file, the seed changed
+it and the plant lacks it, so the apply install places it and a deletion the
+steward keeps is re-applied); adopt on HARVESTED, whose plant lines a harvest already carried
 into the seed, so it raises no candidate; retain and raise a harvest candidate on KEEP-PLANT; author
 one holistic re-integration on MERGE. Every merged file arrives whole,
 as one integrated file. **The roster delta is
@@ -2588,7 +2620,13 @@ through their parent startup hooks. See the [placement guide](../INSTALL.md#an-i
 <dir>` rehearses the mechanical half on a copy outside the plant (the
 ledger, the install with its log, the engines, the audits and the
 lints) and prints the gate table's result column, with each judgment
-row `not run`. It writes nothing in the plant and ratifies nothing. Then
+row `not run`. It writes nothing in the plant and ratifies nothing. A link
+that resolves back into the plant stops it, and a repeatable
+`--exclude <rel>` leaves named scratch out of the copy, listing it; a path the
+graft reads or the install writes is refused. A reviewed plant rule that every
+composed brief must carry is appended as list items at the end of the
+COMPANION block, and `graft-ready.py --reviewed-companion <file>` accepts
+exactly that list. Then
 prove the plant is left more capable and no less itself:
 - Rootstock intact: the plant's source and authored facts are
   byte-for-byte unchanged outside machinery and the deliberately
@@ -2599,8 +2637,8 @@ prove the plant is left more capable and no less itself:
   is a divergence the blind FF overwrote; re-integrate or ratify. An
   un-reintegrated, un-ratified customization BLOCKS.
 - Unfilled scaffolds (`tools/graft-audit.py <plant> <seed> --unfilled`):
-  every docs leaf still byte-identical to its `templates/docs/**` template is
-  reported; `--rename` (default) turns it into `<name>.unfilled.md`, a marker
+  every docs leaf still byte-identical to its `templates/docs/**` template, at
+  the current or any released seed version, is reported; `--rename` (default) turns it into `<name>.unfilled.md`, a marker
   the installer honours so the blank leaf is never re-created; `--prune`
   deletes, only on the steward's say-so (after prune the template reappears on
   the next install). `verification.md` is exempt only when it carries an
@@ -2609,6 +2647,11 @@ prove the plant is left more capable and no less itself:
   `docs/graph/models.md`, is the one exception: the audit reports it as a
   `DISCLOSED` line and passes, and every agent inherits its caller's model
   until the map is filled.
+- Kept deltas (`graft.gate.kept-deltas`): every file the graft record lists as
+  merged or kept still carries its plant delta, checked last with
+  `tools/graft-audit.py <plant> <seed> --record <plant>/docs/graph/changelog.md`.
+  Adding `--before <copy taken at checkpoint>` prints `TRUNCATED` and fails
+  if the append-only record lost earlier entries.
 - Lifecycle status: the plant's `status:` frontmatter (ADRs, specs,
   deviations, risks) is plant-owned and never touched by the fast-forward; a
   plant that carries lifecycle status as body prose runs `tools/status-migrate.py --root docs/graph`

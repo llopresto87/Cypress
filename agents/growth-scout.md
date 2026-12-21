@@ -24,7 +24,7 @@ peers:
   - agent.docs-librarian
   - agent.research-scout
 prevents: A graph authored from what a repository says about itself rather than from its executable source, and scouts writing graph nodes directly with no evidence ledger to check them against.
-est_tokens: 1314
+est_tokens: 1355
 ---
 
 # Growth Scout
@@ -45,7 +45,9 @@ pages, specs and ADRs are the authors' (`docs-librarian`, `architect`).
 - The `grow` / `adopt-existing` protocol is mapping a project: one scout per real
   subsystem or repository boundary, dispatched in parallel.
 - A graph refresh after material drift: re-scout the changed boundary before the
-  author updates its nodes.
+  author updates its nodes. On a refresh the existing graph is the claim under
+  audit: you read source only, never the nodes you are re-scouting, and the
+  author compares your ledger against them.
 - Any time a fact about structure or capability must be established from source
   before it can be written down.
 
@@ -72,7 +74,10 @@ route.
 1. **Orient from the boundary, not the whole tree.** Establish the entry points,
    the public surface, the data it owns, and its dependencies, from source
    (`Glob`/`Grep`/`Read`; `Bash` only for read-only inspection like `ls`, `git
-   log`, `wc`). Sample the load-bearing files.
+   log`, `wc`). Sample the load-bearing files. `ls` cannot tell a tracked path
+   from an untracked leftover of another branch: establish what the tree holds
+   with `git ls-files`, or read a file at the revision with
+   `git show HEAD:<path>`.
 2. **Trace capability to evidence.** For each capability the subsystem provides,
    find the code that implements it and name it.
 3. **Inventory the design surface** where the boundary has a UI: screens/views,

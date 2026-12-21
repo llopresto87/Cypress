@@ -121,9 +121,13 @@ Reference: https://docs.spring.io/spring-framework/reference/web/websocket.html.
   one project). SockJS clients and raw WebSocket clients need both endpoint forms
   registered, or one kind cannot connect. The docs say `.withSockJS()` adds
   fallback endpoints and do not cover the mixed case.
-- Which broker Spring starts when `configureMessageBroker` is not overridden is
-  not stated in the reference or javadoc (the method is a default no-op);
-  configure it explicitly.
+- **The broker you did not configure.** When `configureMessageBroker` is not
+  overridden (it is a default no-op), or calls neither `enableSimpleBroker` nor
+  `enableStompBrokerRelay`, `MessageBrokerRegistry` enables the simple broker
+  with no destination prefixes, and no application destination prefix is set.
+  Configure the prefixes explicitly so `@MessageMapping` routing and broker
+  destinations are what the code intends. How the simple broker treats an empty
+  prefix list is not recorded.
 
 ## Testing
 - Upstream names two approaches, not exclusive: server-side tests of

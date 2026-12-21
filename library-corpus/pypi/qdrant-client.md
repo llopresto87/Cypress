@@ -90,6 +90,10 @@ server concern and lives in `../container/qdrant.md`.
   non-empty wherever authentication is expected.
 - The key travels in a request header, so over plain HTTP it crosses the network
   in clear. Use TLS whenever the channel leaves a trusted private network.
+- **1.19 stopped exposing `IDF_EMBEDDING_MODELS` from `qdrant_fastembed`.**
+  `llama-index-vector-stores-qdrant` before 0.10.3 imports it from there and
+  declares no upper bound, so a fresh resolve fails at import: take the wrapper
+  at 0.10.3 or later, or hold `qdrant-client<1.19`.
 
 ## Testing
 - Local mode (`QdrantClient(":memory:")`) runs the real API in process; use it
@@ -135,3 +139,5 @@ server concern and lives in `../container/qdrant.md`.
 - Docs: https://qdrant.tech/documentation/
 - Security (API keys, TLS): https://qdrant.tech/documentation/security/
 - Repo: https://github.com/qdrant/qdrant-client
+- https://github.com/run-llama/llama_index/blob/main/CHANGELOG.md (the Qdrant vector store,
+  0.10.3)

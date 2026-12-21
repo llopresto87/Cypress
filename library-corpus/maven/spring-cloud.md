@@ -52,7 +52,17 @@ support within about three months after that Boot line ends.
   (`optional:configserver:http://host:8888`) or in `spring.cloud.config.uri`;
   the import wins. Config Data resolves twice, first with the `default`
   profile and then with the active ones, so served config can activate
-  profiles.
+  profiles. **Environment variables beat served values under
+  `spring.config.import`.** Observed in practice: with the server imported
+  through `configserver:`, a container environment variable overrode the same
+  property served by the config server. That matches Boot's order, where OS
+  environment variables rank above config data and an imported config-server
+  source is config data. The Spring Cloud rule that remote properties "by
+  default cannot be overridden locally" unless the server grants
+  `spring.cloud.config.allowOverride=true` (with `overrideNone` /
+  `overrideSystemProperties`) is written for property sources added by the
+  legacy bootstrap context; check which mode a service uses before assuming
+  either.
 - **Fail fast and retry.** `spring.cloud.config.fail-fast=true` (or leaving out
   `optional:`) halts startup on a connection failure. Retry needs fail-fast
   plus `spring-retry` and the AOP starter on the class path; the default is six
@@ -144,11 +154,23 @@ support within about three months after that Boot line ends.
   JGit needs RSA private keys in PEM format (beginning
   `-----BEGIN RSA PRIVATE KEY-----`, made with `ssh-keygen -m PEM -t rsa`) and
   known_hosts entries in `ssh-rsa` form; a key in the OpenSSH format does not
-  load. Observed in practice: an ed25519 key already on the host was refused,
-  and the server could not clone. Check the key against the running release
-  before rotating a credential the server needs at startup. Moving to a release
-  on JGit's Apache MINA transport is a separate decision, and upstream does not
-  state that it lifts the limit.
+  load. The transport changed between `spring-cloud-config-server` 3.1.3, which
+  depends on `org.eclipse.jgit.ssh.jsch`, and 3.1.4, which depends on
+  `org.eclipse.jgit.ssh.apache` (Apache MINA sshd). On the JSch line, adding
+  MINA sshd to the class path changes nothing, because the server builds its
+  JSch session factory itself (observed in practice, from the 3.1.3 source).
+  `com.jcraft:jsch` 0.1.55 is the last release under those coordinates, and its
+  changelog never mentions ed25519 or the OpenSSH private-key container: there
+  the key must be RSA in PEM (`ssh-keygen -m PEM -t rsa`, made as a converted
+  copy, never by rewriting the original) and `known_hosts` must hold `ssh-rsa`
+  or `ecdsa` entries (`ssh-keyscan -t rsa,ecdsa <git-host>`; ecdsa host keys are
+  supported from 0.1.52). Symptoms observed in practice: an ed25519 setup fails
+  with `reject HostKey: <host>`, and the server could not clone; a revoked
+  hosted-git app password fails with `git-upload-pack not permitted`. Moving
+  from a dead password to a working SSH key changes what makes a server with no
+  `native` fallback fail, not whether it fails. Check the key against the
+  running release before rotating a credential the server needs at startup.
+  Whether the MINA transport accepts ed25519 keys is not recorded.
 - **Ribbon, Hystrix and Zuul are gone** from 2020.0; LoadBalancer is the
   client-side balancer. Ribbon keys left in config bind to nothing (observed in
   practice).
@@ -222,6 +244,30 @@ support within about three months after that Boot line ends.
   only with `fail-fast=true`), it fails later on a cascade of missing
   properties and a missing datasource (observed in practice), so read the
   first missing key as a symptom of the import.
+- **Served configuration that binds only at start takes effect at the next
+  restart, not at deploy.** Without a refresh mechanism,
+  `@ConfigurationProperties` and `@Value` are bound when the context starts.
+  Spring Cloud's `EnvironmentChangeEvent` re-binds `@ConfigurationProperties`
+  beans, except those using constructor binding ("Objects using constructor
+  binding including Java Records … cannot be refreshed"), and `@RefreshScope`
+  re-creates scoped beans on `/actuator/refresh`. With neither, a change on a
+  config server or in a mounted file lands at the next restart, which may be an
+  unattended one (a host reboot, a crash loop) that pairs the new keys with old
+  binaries. Observed in practice: treat a served-config edit as pending until
+  every consumer has restarted, and gate the restart as well as the edit.
+- **The Config Server's own health indicator** asks the `EnvironmentRepository`
+  for an application named `app`, the `default` profile and the repository's
+  default label; `spring.cloud.config.server.health.enabled=false` turns it
+  off. With it off, `/actuator/health` reports UP while the backing repository
+  is unreachable, so an orchestrator health gate on the server (a compose
+  `depends_on: condition: service_healthy`, a readiness probe) proves only that
+  the JVM is up, and starts clients that then fail their import. Observed in
+  practice: a server turned its check off with
+  `management.health.config.enabled=false`, the switch of the client-side
+  indicator (under Testing); upstream documents only
+  `spring.cloud.config.server.health.enabled` for the server's repository
+  check, so confirm which one the running release honours before relying on
+  either.
 - LoadBalancer: lazy per-service contexts, cached instance lists, an optional
   health-check supplier (recommended when a service has few instances and no
   registry-backed supplier), and zone preference from discovery metadata such
@@ -274,4 +320,6 @@ support within about three months after that Boot line ends.
 - https://docs.spring.io/spring-cloud-config/reference/
 - https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html
 - https://docs.spring.io/spring-cloud-commons/reference/
+- https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html (refresh, `EnvironmentChangeEvent`, override rules)
+- https://docs.spring.io/spring-cloud-config/reference/server/health-indicator.html
 - https://github.com/spring-cloud/spring-cloud-release/wiki

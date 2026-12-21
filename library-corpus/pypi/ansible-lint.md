@@ -85,7 +85,11 @@ ansible-lint -t <tags> / -x <tags>   # only / all-but these rules or tags
   packaging rules for published content (`no-changed-when`, `meta-*`,
   `galaxy`); `production` adds `fqcn` and the rules for certified content. A
   rule in the chosen profile applies even if it is tagged opt-in or
-  experimental.
+  experimental. Without `--profile`, the summary line ends "Last profile that
+  met the validation criteria was '<profile>'"; with `--profile X` it says
+  whether X passed or which lower profile did. Because profiles are
+  cumulative, that name is an ordered progress measure while working a
+  codebase up the ladder from `min` to `production`.
 - **Inline suppression**: `# noqa: <rule_id>` at the end of a line in a task
   (several ids space-separated); a line-based rule needs it on that exact
   line. The `skip_ansible_lint` tag skips the task-based rules of a task, not
@@ -139,9 +143,19 @@ ansible-lint -t <tags> / -x <tags>   # only / all-but these rules or tags
   through `vars` should carry the included role's prefix; other task-level
   `vars` are task-scoped and exempt. A shared, cross-role variable contract
   conflicts with the rule by design, so either skip the sub-rule with a
-  written reason or rename. A rename driven by this rule must sweep templates
-  as well as YAML (`library-corpus/pypi/ansible-core.md`, the template
-  pitfall).
+  written reason or rename. Observed in practice, a rename driven by the
+  rule's messages fails predictably when done mechanically: (a) prepending the
+  prefix to a name that already contains the role's name produces a stutter
+  (`<role>_<role>...`), and a word-boundary replace also rewrites the role's
+  own name in a play's `roles:` list, so the role is "not found"; (b) the same
+  variable flagged under two roles needs two prefixes, and a global old-to-new
+  map that keeps the first mapping renames it once, so the other role stays
+  flagged or breaks; (c) a rename limited to `*.yml` and `*.yaml` leaves
+  templates, scripts and docs on the old names
+  (`library-corpus/pypi/ansible-core.md`, the template pitfall). Rename per
+  role, strip an existing role-like prefix instead of prepending another,
+  exclude role, file and task names, sweep `.j2` and every other consumer, and
+  print the mapping and the diff before writing.
 - **A custom yamllint file can switch off `--fix`.** ansible-lint requires
   some yamllint settings so its reformatter and the YAML loaders agree
   (`comments.min-spaces-from-content: 1`, `comments-indentation: false`,

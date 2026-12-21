@@ -471,17 +471,27 @@ bak_path() {
     die "cannot find a free backup name for $dest after 100 attempts"
 }
 
+# kept_class <dest>: print the --keep-diverged class (KEEP-PLANT or MERGE) of
+# a destination this run leaves as the plant's, and succeed; fail otherwise.
+kept_class() {
+    [[ -n "$KEPT_PATHS" ]] || return 1
+    local line rel="${1#"$PROJECT_DIR"/}"
+    while IFS= read -r line; do
+        if [[ "${line#* }" == "$rel" ]]; then
+            printf '%s' "${line%% *}"
+            return 0
+        fi
+    done <<<"$KEPT_PATHS"
+    return 1
+}
+
 place_file() {
     local src="$1" dest="$2"
     [[ -e "$src" ]] || die "missing source: $src"
-    if [[ -n "$KEPT_PATHS" ]]; then
-        local line rel="${dest#"$PROJECT_DIR"/}"
-        while IFS= read -r line; do
-            if [[ "${line#* }" == "$rel" ]]; then
-                log "  kept the plant's $rel (${line%% *}, --keep-diverged)"
-                return 0
-            fi
-        done <<<"$KEPT_PATHS"
+    local kept
+    if kept="$(kept_class "$dest")"; then
+        log "  kept the plant's ${dest#"$PROJECT_DIR"/} ($kept, --keep-diverged)"
+        return 0
     fi
     # ${dest%/*} is dirname without a subshell: this runs once per placed file
     if [[ "$dest" == */* ]]; then ensure_dir "${dest%/*}"; else ensure_dir .; fi
@@ -993,66 +1003,80 @@ place_kernel() {
         realfile="$dest"
     fi
 
-    # 1) Fast-forward the canonical real file to the current seed kernel.
-    # The PLACEMENT is place_file's job — it already owns the identical-check
-    # per link mode, the timestamped backup, and link-object replacement. Doing
-    # it here by hand is what left the kernel a COPY under --symlink (so a seed
-    # kernel change never reached the plant, though the flag promised it would)
-    # while every sibling file was correctly linked.
-    # What is NOT place_file's job is what the kernel MEANS: it is the one
-    # artifact loaded on EVERY session, so a plant that recorded a deliberate
-    # deviation has it only here, and the fast-forward discards it. The
-    # overwrite still happens — a stale kernel is the worse failure, and the
-    # seed owns the kernel — but it is announced in the kernel's own terms,
-    # with the backup named as the recovery path.
-    # `deviated` asks one question: is the plant about to lose a kernel body it
-    # does not have anywhere else? A plain file that differs is the obvious
-    # case. A kernel file symlinked at some OTHER file is the same loss wearing
-    # a different shape — and it used to slip through, because the test required
-    # `! -L`. The two links this installer makes on purpose (to the seed kernel,
-    # or to the sibling) are not deviations and are excluded by name.
-    local deviated=0
-    if [[ -f "$realfile" && ! -L "$realfile" ]]; then
-        cmp -s "$seed_kernel" "$realfile" || deviated=1
-    elif [[ -L "$realfile" ]]; then
-        local _points; _points="$(readlink "$realfile")"
-        if [[ "$_points" != "$seed_kernel" && "$_points" != "$(basename "$sibling")" ]]; then
-            cmp -s "$seed_kernel" "$realfile" 2>/dev/null || deviated=1
+    # A kernel --keep-diverged keeps is the plant's: place_file leaves it with
+    # no backup, so there is no overwrite to announce and the body is not the
+    # seed's. Saying either would be false, and the backup lookup below would
+    # find no .bak-* and stop the run under `set -e`.
+    if kept_class "$realfile" >/dev/null; then
+        log "kernel: kept the plant's kernel $(basename "$realfile") (--keep-diverged)"
+    else
+        # 1) Fast-forward the canonical real file to the current seed kernel.
+        # The PLACEMENT is place_file's job — it already owns the identical-check
+        # per link mode, the timestamped backup, and link-object replacement. Doing
+        # it here by hand is what left the kernel a COPY under --symlink (so a seed
+        # kernel change never reached the plant, though the flag promised it would)
+        # while every sibling file was correctly linked.
+        # What is NOT place_file's job is what the kernel MEANS: it is the one
+        # artifact loaded on EVERY session, so a plant that recorded a deliberate
+        # deviation has it only here, and the fast-forward discards it. The
+        # overwrite still happens — a stale kernel is the worse failure, and the
+        # seed owns the kernel — but it is announced in the kernel's own terms,
+        # with the backup named as the recovery path.
+        # `deviated` asks one question: is the plant about to lose a kernel body it
+        # does not have anywhere else? A plain file that differs is the obvious
+        # case. A kernel file symlinked at some OTHER file is the same loss wearing
+        # a different shape — and it used to slip through, because the test required
+        # `! -L`. The two links this installer makes on purpose (to the seed kernel,
+        # or to the sibling) are not deviations and are excluded by name.
+        local deviated=0
+        if [[ -f "$realfile" && ! -L "$realfile" ]]; then
+            cmp -s "$seed_kernel" "$realfile" || deviated=1
+        elif [[ -L "$realfile" ]]; then
+            local _points; _points="$(readlink "$realfile")"
+            if [[ "$_points" != "$seed_kernel" && "$_points" != "$(basename "$sibling")" ]]; then
+                cmp -s "$seed_kernel" "$realfile" 2>/dev/null || deviated=1
+            fi
         fi
+        # A body that differs only by being an EARLIER seed kernel, or compose
+        # mode's body (a plant leaving compose mode), carries nothing the plant
+        # wrote: it is fast-forwarded with its backup, and not filed.
+        local earlier=0
+        if [[ $deviated -eq 1 ]] && seed_kernel_body "$realfile"; then
+            deviated=0; earlier=1
+        fi
+        place_file "$seed_kernel" "$realfile"
+        # This announcement deliberately IGNORES --force, and it is the one place
+        # that should. --force silences backup CHATTER ("backed up existing X"),
+        # which is noise a steward re-installing on purpose already expects. This is
+        # not that: it says a deviation the plant deliberately recorded on the one
+        # file loaded by every session is GONE from the new body. A flag meaning
+        # "yes, overwrite, stop asking" must not also mean "and don't mention what
+        # you destroyed" — the louder the re-install, the more this line is needed.
+        # Pinned by tests/test-install-placement.sh M4, which asserts the notice
+        # survives --force and names the deviation.
+        if [[ $deviated -eq 1 ]]; then
+            local _bak; _bak="$(ls -1dt "$realfile".bak-* 2>/dev/null | head -1 || true)"
+            warn "kernel: $(basename "$realfile") differed from the seed kernel and was OVERWRITTEN"
+            warn "  previous body: $_bak"
+            warn "  any recorded deviation on the kernel body is NOT in the new body."
+            record_instruction_migration "$realfile" "$_bak"
+        elif [[ $earlier -eq 1 ]]; then
+            log "kernel: $(basename "$realfile") held a body the seed wrote (an earlier seed kernel, or compose mode's); fast-forwarded, previous body in $(ls -1dt "$realfile".bak-* 2>/dev/null | head -1 || true)"
+        fi
+        log "kernel: $(basename "$realfile") is current with the seed kernel"
     fi
-    # A body that differs only by being an EARLIER seed kernel, or compose
-    # mode's body (a plant leaving compose mode), carries nothing the plant
-    # wrote: it is fast-forwarded with its backup, and not filed.
-    local earlier=0
-    if [[ $deviated -eq 1 ]] && seed_kernel_body "$realfile"; then
-        deviated=0; earlier=1
-    fi
-    place_file "$seed_kernel" "$realfile"
-    # This announcement deliberately IGNORES --force, and it is the one place
-    # that should. --force silences backup CHATTER ("backed up existing X"),
-    # which is noise a steward re-installing on purpose already expects. This is
-    # not that: it says a deviation the plant deliberately recorded on the one
-    # file loaded by every session is GONE from the new body. A flag meaning
-    # "yes, overwrite, stop asking" must not also mean "and don't mention what
-    # you destroyed" — the louder the re-install, the more this line is needed.
-    # Pinned by tests/test-install-placement.sh M4, which asserts the notice
-    # survives --force and names the deviation.
-    if [[ $deviated -eq 1 ]]; then
-        local _bak; _bak="$(ls -1dt "$realfile".bak-* 2>/dev/null | head -1)"
-        warn "kernel: $(basename "$realfile") differed from the seed kernel and was OVERWRITTEN"
-        warn "  previous body: $_bak"
-        warn "  any recorded deviation on the kernel body is NOT in the new body."
-        record_instruction_migration "$realfile" "$_bak"
-    elif [[ $earlier -eq 1 ]]; then
-        log "kernel: $(basename "$realfile") held a body the seed wrote (an earlier seed kernel, or compose mode's); fast-forwarded, previous body in $(ls -1dt "$realfile".bak-* 2>/dev/null | head -1)"
-    fi
-    log "kernel: $(basename "$realfile") is current with the seed kernel"
 
     # 2) Point the OTHER kernel file at the real file via a project-local symlink.
     local other
     if [[ "$realfile" == "$dest" ]]; then other="$sibling"; else other="$dest"; fi
     if [[ -L "$other" && "$(readlink "$other")" == "$(basename "$realfile")" ]]; then
         log "kernel: $(basename "$other") -> $(basename "$realfile") (shared kernel — interchangeable Claude Code / Prime Agent)"
+        return
+    fi
+    # A plant may carry both files as real, diverged bodies; --keep-diverged
+    # keeps the second one too (SPEC-0001 KEPT_KERNEL_PAIR_STAYS_TWO_FILES).
+    if [[ ! -L "$other" ]] && kept_class "$other" >/dev/null; then
+        log "kernel: kept the plant's kernel $(basename "$other") (--keep-diverged)"
         return
     fi
     # --force suppresses the PROMPT, never the backup — the same contract

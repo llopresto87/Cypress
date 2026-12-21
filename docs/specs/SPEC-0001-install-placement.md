@@ -1647,6 +1647,24 @@ its own record, and that slug stays as written in §12's history.
 - **And:** a file the plant deleted is placed again (no edit to keep), and
   a run whose ledger cannot be built stops before its first write
 
+### Contract: KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED
+- **Given:** a plant whose real kernel file carries a line the seed kernel
+  lacks, so graft-ledger classes it KEEP-PLANT or MERGE
+- **When:** `install.sh <host> --keep-diverged` runs on it
+- **Then:** the run exits 0 and the kernel file is the plant's bytes, with a
+  `kernel: kept the plant's kernel <name> (--keep-diverged)` line
+- **And:** the run prints neither the kernel's `OVERWRITTEN` notice nor
+  `is current with the seed kernel`, because no backup was made and the body
+  is not the seed's
+
+### Contract: KEPT_KERNEL_PAIR_STAYS_TWO_FILES
+- **Given:** a plant whose `AGENTS.md` and `CLAUDE.md` are both real files,
+  each carrying a line the seed kernel lacks
+- **When:** `install.sh <host> --keep-diverged` runs on it
+- **Then:** the run exits 0, both files keep the plant's bytes, neither becomes
+  a symlink, and each has its `kernel: kept the plant's kernel <name>
+  (--keep-diverged)` line
+
 ### Contract: GRAFT_RUN_RECREATED_LEAVES_OUT_SEED_NEW
 - **Given:** a plant whose base seed lacks a graph node the seed now ships,
   so the plant never carried it and graft-ledger classes it SEED-NEW
@@ -2714,6 +2732,8 @@ $ head -1 /p/docs/graph/libraries/rxjs.md
 | CHECK_FLAGS_RETIRED_GRAPH_NODE | M13 case_retired_flag, graph-node arm (8.1.2, graft finding F1): the every-host install copy also carries an `origin: seed` `docs/graph/protocols/<name>.md` the seed does not ship and an `origin: project` protocol of another name: `claude-code --check` exits 0, names the seed one `RETIRED` and not the project one, and leaves the tree byte-identical; `graft-audit.py` names it `RETIRED` with its clean-copy exit code; the node is still on disk | tests/test-install-placement.sh | integration | green |
 | GRAFT_RUN_TIES_LINT_ERRORS_TO_RETIRED_NODES | X469 case_run_ties_lint_errors_to_retired_nodes, a GR case of `tools/graft-run.py` (8.1.2, graft finding F1): a synthetic plant carrying an `origin: seed` `docs/graph/protocols/<name>.md` the seed does not ship, whose `owns:` repeats a fact-key of a seed skill node: the `graft.gate.routes` row is BLOCK, names the path among the `RETIRED` entries and carries `RETIRED_LINT_CLAUSE` with the node's id and a count of 1; arm: the same node with that fact-key dropped from its `owns:` carries no clause; the node is on disk after the run | tests/test-graft-tools.sh | integration (synthetic plant) | green |
 | GRAFT_RUN_NAMES_PLAN_DEFECTS_THE_UPGRADE_RAISES | X493 case_run_names_plan_defects_the_upgrade_raises: a plant whose engine lacks the press check and whose plan has an unpressed `expensive` row: the plans row is BLOCK with one raised defect naming the row and counts the plan's other defects; control: the seed's own engine before the graft, the row is PASS | tests/test-graft-tools.sh | integration | green |
+| KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED | K9 case_k9_keep_diverged_kernel: on a seed copy tagged at its version, a plant installed from it appends a line to its real kernel file and the seed copy advances its kernel; `--keep-diverged` exits 0, the kernel file is byte-identical, and neither `OVERWRITTEN` nor `is current with the seed kernel` is printed; seen red first (exit 1 under `set -e`, the backup lookup matching nothing) | tests/test-install-kernel-modes.sh | integration (seed copy) | green |
+| KEPT_KERNEL_PAIR_STAYS_TWO_FILES | K10 case_k10_keep_diverged_kernel_pair: on a seed copy tagged at its version, a plant whose two kernel files are real and each carry a plant line; the seed copy advances its kernel; `--keep-diverged` exits 0, both files are byte-identical and unlinked, and the run names both as kept; seen red first (the second was moved to a `.bak` and replaced by a symlink) | tests/test-install-kernel-modes.sh | integration (seed copy) | green |
 | INSTALL_KEEPS_DIVERGED_MACHINERY | X500 case_run_keeps_diverged_machinery: on the X499 seed copy, the plant edits two method nodes the seed left alone (one in the implementer's `always_loads:`) and two the seed also changed (one already carrying the seed's line): after the rehearsal all four are the plant's bytes, the composed implementer carries the kept line, and the kept-deltas row BLOCKs naming only the unmerged `tiers.md`; seen red first (the install replaced them) | tests/test-graft-tools.sh | integration (seed copy) | green |
 | GRAFT_RUN_RECREATED_LEAVES_OUT_SEED_NEW | X499 case_run_recreated_excludes_seed_new: a copy of this seed tagged as the base, a plant installed from it, then a method node added to the seed copy: the ledger rows it SEED-NEW and the recreated-nodes row is PASS without naming it; seen red first (BLOCK, the node named re-created) | tests/test-graft-tools.sh | integration (seed copy) | green |
 | HOOKS_RUN_ON_THE_FLOOR_INTERPRETER | E16 case_interpreter_floor (a), (c), (d): on a PATH whose `python3` fails the floor probe and that holds `python<floor>`, claude-code and prime-agent install, every `.claude/settings.json` hook command and both extensions' `PYTHON` name `python<floor>`, a NEXT STEP names the bare `python3`, and `--check` runs the four hooks; with one command edited to name `python3.99`, `--check` exits non-zero naming it; the Copilot `route.json` and `status.json` name it; on a `python3` at the floor `.claude/settings.json` is the seed's bytes | tests/test-full-install.sh | integration | green |
@@ -3471,6 +3491,10 @@ only version surface it has, and it moves with each entry here.
   legal checkpoint says. Added EVERY_ROSTER_AGENT_IS_LAUNCHABLE (X920) and
   UNLAUNCHABLE_ROSTER_AGENT_FAILS_THE_ROSTER_GATE (X921), each seen red first:
   no agent's `subagent` rules named `legal`, so opencode could not launch it.
+- 2026-11-20 — a harvest correction. Added KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED
+  (K9), seen red first: `install.sh --keep-diverged` over a plant whose kernel
+  it kept exited 1 under `set -e`, looking up a backup the kept kernel never
+  got, and would otherwise have called the kept body overwritten and current.
 - 2026-11-30 — the owner confirmed on 2026-11-30 the seed suite's
   evidence-first shrink, which maps a seed test with no §10 row to the
   contract that already states what it asserts, each read against the
@@ -3577,3 +3601,6 @@ only version surface it has, and it moves with each entry here.
 - 2026-12-17. Verify the shared durability guard and keep legacy guard
   behavior separate. A compose prefix requires the literal blank line.
   Existing sign-offs predate this change.
+- 2026-12-21 — a harvest correction. Added KEPT_KERNEL_PAIR_STAYS_TWO_FILES
+  (K10), seen red first: over a plant with two real, diverged kernel files,
+  `install.sh --keep-diverged` kept one and replaced the other with a symlink.

@@ -155,8 +155,8 @@ When behavior changes:
 2. Decide: is this a *clarification* (the spec was unclear, the new
    text says the same thing better) or a *change* (the behavior
    itself is different)?
-3. Clarifications: edit in place; add a row to the spec's §12
-   Changelog with the clarification.
+3. Clarifications: edit in place; the spec's §12 Changelog row says
+   what the earlier text claimed and why it missed.
 4. Changes: copy the spec to a new identifier, mark the old spec
    `superseded` with a link to the new one, write the new spec from
    the change. Update everything that depended on the old.
@@ -194,8 +194,8 @@ modes (§7) and three real examples (§8), because a happy path alone is half
 a spec and examples are the bridge from contract to test.
 
 A record written after the work it governs says so. A spec written after the
-code carries status `back-written`, so the team knows. A plan-of-record entry
-written after its work says so in its first line, lists the steps the work
-skipped (no spec, no RED first), and names what stood in for the missing
-input (the commit, the issue). Neither is dated to look prior: the next
-reader believes the order a date implies.
+code carries status `back-written`, so the team knows (a whole existing
+system: `spec-author`). A plan-of-record entry written after its work says so
+in its first line, lists the steps the work skipped (no spec, no RED first),
+and names what stood in for the missing input (the commit, the issue). Neither
+is dated to look prior: the next reader believes the order a date implies.

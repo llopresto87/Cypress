@@ -69,10 +69,10 @@ _AGENTS = ("00-orchestrator", "01-architect", "02-implementer", "03-reviewer", "
            "10-research-scout", "11-pentest", "12-devils-advocate", "13-ui-ux-designer",
            "14-legal", "growth-orchestrator", "growth-scout", "multi-agent-architect",
            "seed-installer", "tool-smith")
-_SKILLS = ("adopt-existing", "adr-writer", "brainstorm-internal", "brainstorm-socratic",
-           "context-router", "holistic-editing", "humanizer", "knowledge-graph", "library-wiki",
-           "research-and-ingest", "source-index", "spec-author", "suite-design", "test-first",
-           "toolcraft", "validate-knowledge")
+_SKILLS = ("adopt-existing", "adr-writer", "baton-pass", "brainstorm-internal",
+           "brainstorm-socratic", "context-router", "explain-simply", "holistic-editing",
+           "humanizer", "knowledge-graph", "library-wiki", "research-and-ingest", "source-index",
+           "spec-author", "suite-design", "test-first", "toolcraft", "validate-knowledge")
 _COMMANDS = ("brainstorm", "canonize", "deliver", "from-scratch", "grill", "ingest-library",
              "initialize", "recover", "specify", "test-first", "verify")
 _SKILL_HOMES = (".claude/skills", ".codex/skills", ".agents/skills", ".opencode/skills", ".prime/agent/skills")

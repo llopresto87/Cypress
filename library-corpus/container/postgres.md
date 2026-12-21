@@ -102,6 +102,50 @@ authentication method, and a target database.
   only the one that failed, and refuse an oversized value instead of
   truncating it. A down-migration back to `varchar(n)` stops being clean once
   one longer row exists.
+- **Bound a migration's lock wait.** Many `ALTER TABLE` forms take `ACCESS
+  EXCLUSIVE`, which "conflicts with locks of all modes" (a plain `SELECT`
+  included), and a lock request waits "indefinitely" behind a writer's open
+  transaction. Observed in practice (the docs do not state the queue order):
+  while it waits, later readers and writers queue behind it, so one slow
+  transaction stalls the table. Run migration DDL with `SET LOCAL lock_timeout
+  = '<a few seconds>'` inside the migration transaction ("Abort any statement
+  that waits longer than the specified amount of time while attempting to
+  acquire a lock", per acquisition attempt), never in `postgresql.conf`, where
+  it "would affect all sessions". The statement fails (observed SQLSTATE
+  `55P03`), the migration transaction rolls back whole, and a startup migrator
+  that exits non-zero never serves a half-migrated schema; retry later. A
+  `lock_timeout` at or above a nonzero `statement_timeout` is pointless.
+- **Retention by partition.** Dropping or detaching a partition is "far faster
+  than a bulk operation" and avoids the `VACUUM` cost of a bulk `DELETE`.
+  `DROP TABLE` on a partition takes `ACCESS EXCLUSIVE` on the parent, `DETACH
+  PARTITION ... CONCURRENTLY` only `SHARE UPDATE EXCLUSIVE`; detach first to
+  archive with `COPY` or `pg_dump`, then drop. A table whose triggers forbid
+  deleting rows (an append-only ledger) can still be pruned this way; rows that
+  must stay individually deletable (erasure) belong in a separate table that
+  is not pruned by partition. Do not run a purge at process start, or every
+  restart deletes data.
+- **An expression index serves only the same expression.** An index on
+  `lower(btrim(col))` is used by `WHERE lower(btrim(col)) = ...`; the docs: a
+  query on `lower(col1)` "can use an index if one has been defined on the
+  result of the `lower(col1)` function". Write the filter character for
+  character as the index expression (observed in practice: a filter on
+  `lower(col)` was not served by a b-tree on the raw column). A `UNIQUE`
+  expression index enforces constraints "not definable as simple unique
+  constraints", case-insensitive uniqueness among them.
+- **`MAX(n)+1` numbering needs a unique index and a bounded retry.** Two
+  concurrent transactions read the same `MAX`; the unique index turns the
+  collision into a unique violation (observed SQLSTATE `23505`), which the
+  writer catches and retries a bounded number of times with a fresh `MAX`.
+  `COUNT(*)+1` is both racy and wrong once rows are deleted. Use a sequence
+  where gaps are acceptable. (observed in practice)
+- **Log a hash handle, not the value.** Where a destroyed row's identity must
+  stay recoverable from logs (to re-drive a failed publish, say), log a
+  truncated hash
+  (`left(encode(sha256(convert_to(lower(btrim(x)), 'UTF8')), 'hex'), 16)`),
+  never the value; the database recomputes the same expression to select the
+  surviving rows in another table. `sha256(bytea)` returns `bytea`, and
+  `encode(..., 'hex')` gives lower-case hex. The handle is a selector, not an
+  archive.
 - **Probe readiness over TCP or with a real query.** `pg_isready` proves only
   that connections are accepted.
 
@@ -144,18 +188,42 @@ authentication method, and a target database.
   trigger.
 - **Init scripts do not re-run.** A role, grant or extension added to an init
   script after the volume exists never reaches that environment. Carry later
-  changes as migrations.
+  changes as migrations. Where a setting has to live in the init script anyway
+  (a role setting or grant the application's own migrations cannot apply),
+  apply it by hand to every existing volume before the first start of the
+  release that expects it (bootstrap superuser, only the database service up),
+  check it (`\drds` in `psql` for role settings), and name the statements in
+  that release's notes as init-script settings for an existing database.
+  Otherwise the application, or its first migration, runs without them
+  (observed in practice: a startup self-check refused to start).
 - **Moving an existing service off a superuser is a migration, not an edit to a
   connection string.** Ownership of the objects it created has to move to the
   new role first, or the service loses access to its own tables.
 - **A schema dump generated from another component's migrations drifts
   silently.** Nothing fails when it falls behind, so the consuming suite stays
   green against a schema that no longer exists.
-- **Server errors can carry the parameter values that caused them** when a
-  client asks for error detail, and from there they reach exception messages
-  and logs. The switch is client-side; the .NET driver's is on
-  [`nuget/Npgsql.md`](../nuget/Npgsql.md). Keep it out of deployed
-  configuration.
+- **Server errors can carry the parameter values that caused them** (a
+  duplicate key's values in the `DETAIL` line, say), and from there they reach
+  exception messages and two logs: the client's and the server's. Close both.
+  - *Client half.* Whether a driver copies the detail into its exception
+    message is a client switch. The .NET driver's is on
+    [`nuget/Npgsql.md`](../nuget/Npgsql.md); keep it out of deployed
+    configuration. The JDBC driver's `logServerErrorDetail` defaults to `true`
+    ("server error details are propagated"), so the `DETAIL` enters
+    `SQLException.getMessage()`: set `logServerErrorDetail=false` in every
+    deployed URL. Observed in practice: with it off only the message text loses
+    the detail, and the structured `ServerErrorMessage` (constraint name,
+    fields) stays available to code. A connection pool can carry the detail into
+    the log without the application logging anything: HikariCP's "Connection
+    ... marked as broken because of SQLSTATE(...)" WARN passes the
+    `SQLException` whole as its last argument.
+  - *Server half.* At the default `log_error_verbosity` the server logs the
+    `DETAIL` line itself; `terse` "excludes the logging of `DETAIL`, `HINT`,
+    `QUERY`, and `CONTEXT`". Only superusers or roles with the `SET` privilege
+    can change it, so set it per application role: `ALTER ROLE <app_role> SET
+    log_error_verbosity = terse;` applies "whenever the role subsequently
+    starts a new session", and `ALTER ROLE ... RESET log_error_verbosity` undoes
+    it.
 - **Migrations applied automatically at application start have no review gate
   between merge and execution.** A destructive migration runs on the first boot
   after deploy.
@@ -203,6 +271,56 @@ authentication method, and a target database.
 - **`text = uuid` has no operator.** Joining a `text` column (one that can also
   hold a non-UUID word) to a `uuid` column fails; cast the `uuid` side
   (`t.id::text = s.ref`).
+- **`NOT NULL` accepts the empty string.** A not-null constraint excludes only
+  the null value, so an ORM's "required" mapped to `NOT NULL` lets `''`
+  through. Add `CHECK (col <> '')` (or `btrim(col) <> ''`) where a value must be
+  present.
+- **Unique constraints treat NULLs as distinct.** "By default, null values in a
+  unique column are not considered equal, allowing multiple nulls", and "a
+  multicolumn unique index will only reject cases where all indexed columns are
+  equal". A composite unique `(parent_id, name)` does not stop two root rows
+  (`parent_id` NULL) with the same name: add a partial unique index `ON t
+  (name) WHERE parent_id IS NULL`, or declare the constraint `NULLS NOT
+  DISTINCT` (from the 15 line).
+- **`ON DELETE NO ACTION` is the default, and a purge meets it.** "The default
+  `ON DELETE` action is `ON DELETE NO ACTION`" (SQLSTATE `23503` on violation);
+  `RESTRICT` is the same check but not deferrable. ORMs emit it for optional
+  relations unless told otherwise. A retention or erasure sweep that commits per
+  category fails that category on its first enforced run, and if failures are
+  only counted it stays failed on every run. Check every foreign key into a
+  table before scheduling a purge on it; deleting the dangling dependants first
+  is often better than adding `CASCADE` to a table nothing else writes.
+- **A row with no matching partition is refused**: "Inserting data into the
+  parent table that does not map to one of the existing partitions will cause
+  an error." With range partitions by time, create the next period's partition
+  ahead of its first write (at startup and on a schedule), or every write fails
+  at the period boundary. A `DEFAULT` partition catches such rows instead, but
+  attaching a later partition then scans it under `ACCESS EXCLUSIVE`.
+- **A hash or signature over a value stored as `jsonb` will not verify.**
+  `json` "stores an exact copy of the input text"; `jsonb` "does not preserve
+  white space, does not preserve the order of object keys, and does not keep
+  duplicate object keys", and prints numbers through `numeric` (`1.230e-5`
+  reads back as `0.00001230`). Text read back from `jsonb` is not the text that
+  was hashed, so a verifier reports tampering on every row with a JSON field.
+  Store hashed or signed content as `text` (or `json`, or `bytea`).
+- **A dump and restore is not catalog-faithful.** Observed in practice: a
+  `CHECK` with nested `AND`s came back flattened, so anything that fingerprints
+  the catalog refused the restored database. `ALTER ROLE ... SET` is
+  cluster-wide and is not in `pg_dump -d <db>`. Before a migrating upgrade take
+  a physical copy as well (`pg_basebackup -Ft -X fetch -c fast`) and rehearse
+  the rollback on an unpacked copy of it. From 18, `pg_verifybackup -F t -n
+  <dir>` checks a tar-format base backup in place (on 18 the WAL of a tar backup
+  is not parsed).
+- **A `CHECK` passes on NULL.** Write two-valued clauses
+  (`coalesce(..., false)`). For a one-dimensional array of bounded size:
+  `cardinality(a) BETWEEN 1 AND n AND a = a[1:n] AND a[1] IS NOT NULL`.
+- **Two limits a migration runs into.** A value added by
+  `ALTER TYPE ... ADD VALUE` inside a transaction "cannot be used until after
+  the transaction has been committed", so a predicate in the same migration
+  states the complement (`status <> 'published'`) and does not name the new
+  value. Separately, an expression index, in a migration or not, accepts only
+  the text search functions that name a configuration:
+  `to_tsvector('simple'::regconfig, col)`, never the one-argument form.
 
 ## Testing
 - Run test containers on the same major **and variant** as deployment.
@@ -236,7 +354,22 @@ authentication method, and a target database.
 - `POSTGRES_HOST_AUTH_METHOD=trust` opens every host connection without a
   password; upstream warns against it.
 - The bootstrap user is a superuser.
-- No TLS is configured by the image.
+- No TLS is configured by the image, and the JDBC driver's default `sslmode`
+  is `prefer`, which falls back to cleartext: set `sslmode=verify-full` where
+  TLS is required.
+- **Schema usage.** From the 15 line the default configuration supports the
+  secure schema usage pattern; a database upgraded from 14 or earlier still
+  grants `CREATE` on `public` to everyone, so run `REVOKE CREATE ON SCHEMA
+  public FROM PUBLIC`. No secure pattern exists if an untrusted user owns the
+  database or holds `ADMIN OPTION` on a relevant role.
+- **`SECURITY DEFINER` functions.** Set the function's `search_path` to
+  trusted schemas, then `pg_temp` last (the temporary schema is "searched
+  first by default"). `EXECUTE` is granted to `PUBLIC` on every new function:
+  revoke it and grant selectively inside the transaction that creates the
+  function.
+- The server logs a failing statement's `DETAIL` (row values) at the default
+  `log_error_verbosity`; the client and server switches are under General
+  pitfalls ("Server errors can carry the parameter values").
 
 ## Operational behaviour
 - First start initializes and runs the init scripts; later starts go straight
@@ -263,13 +396,30 @@ authentication method, and a target database.
   binds a `String[]` directly, and `java.sql.Array.getArray()` reads either
   back. The cast form is observed in practice through a JDBC template layer;
   the driver docs do not show it.
+- **pgJDBC logging is java.util.logging only.** The URL properties
+  `loggerLevel` and `loggerFile` are "no longer used by the driver and will be
+  ignored. All logging configuration is handled by java.util.logging." Set the
+  level of the JUL logger `org.postgresql` in the logging configuration
+  (bridged to SLF4J under Spring Boot) and keep it above `FINEST`: at `FINEST`
+  the driver logs server messages (observed in practice).
+- **pgJDBC URL parameters: the value is percent-decoded, the key is not, and
+  the split on `&` happens before decoding.** `?a=x%26b%3Dy` yields one
+  property `a` with the value `x&b=y`; no property `b` is set and its default
+  applies. A check that decodes the whole URL before reading it sees a property
+  the driver never receives. The driver requires reserved characters (`&`, `=`,
+  `?` among them) to be percent-encoded "in any part of the connection URL".
+  Its `sslmode` default is under Security defaults, and `logServerErrorDetail`
+  under General pitfalls.
 - Test containers: [`maven/testcontainers.md`](../maven/testcontainers.md),
   [`nuget/Testcontainers.PostgreSql.md`](../nuget/Testcontainers.PostgreSql.md).
 
 ## Major lines
 - **14 line**: the default host auth method became `scram-sha-256`; older
   lines used `md5`.
-- **15 line**: Alpine images gained ICU locale support.
+- **15 line**: Alpine images gained ICU locale support; the default
+  configuration stops granting `CREATE` on `public` to everyone (an upgraded
+  database keeps the old grant, see Security defaults); unique constraints and
+  indexes accept `NULLS NOT DISTINCT`.
 - **18 line**: version-specific `PGDATA` under a `/var/lib/postgresql`
   volume; 17 and older use `/var/lib/postgresql/data`.
 
@@ -284,8 +434,23 @@ authentication method, and a target database.
 - https://www.postgresql.org/docs/18/explicit-locking.html#ADVISORY-LOCKS; https://www.postgresql.org/docs/18/functions-datetime.html (`now()`, `clock_timestamp()`)
 - https://www.postgresql.org/docs/current/sql-alterdatabase.html (`REFRESH
   COLLATION VERSION`); https://wiki.postgresql.org/wiki/Locale_data_changes
+- https://www.postgresql.org/docs/current/ddl-constraints.html (`NOT NULL`,
+  `ON DELETE`); https://www.postgresql.org/docs/current/indexes-unique.html;
+  https://www.postgresql.org/docs/current/indexes-expressional.html
+- https://www.postgresql.org/docs/current/ddl-partitioning.html;
+  https://www.postgresql.org/docs/current/datatype-json.html;
+  https://www.postgresql.org/docs/current/functions-binarystring.html
+- https://www.postgresql.org/docs/current/runtime-config-client.html
+  (`lock_timeout`); https://www.postgresql.org/docs/current/runtime-config-logging.html
+  (`log_error_verbosity`); https://www.postgresql.org/docs/current/sql-alterrole.html
+- https://www.postgresql.org/docs/current/ddl-schemas.html (secure schema
+  usage); https://www.postgresql.org/docs/current/sql-createfunction.html
+  (`SECURITY DEFINER`)
 - https://hub.docker.com/_/postgres
 - https://github.com/docker-library/docs/tree/master/postgres
 - https://github.com/docker-library/postgres
 - https://jdbc.postgresql.org/documentation/server-prepare/ (pgJDBC, section
-  "Arrays")
+  "Arrays"); https://jdbc.postgresql.org/documentation/use/ (`sslmode`,
+  `logServerErrorDetail`, logging, URL encoding)
+- https://www.postgresql.org/docs/release/18.0/ (tar-format backup
+  verification)

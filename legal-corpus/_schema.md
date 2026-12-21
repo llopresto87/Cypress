@@ -110,7 +110,11 @@ it fails silently. It takes three recurring shapes:
    a superseded rule reads exactly like a correct one.
 4. **The same discipline applies to national consolidations.** National gazette
    and consolidation portals usually print an explicit in-force-from header —
-   record it.
+   record it. To name the act behind that marker on Normattiva, request the
+   article permalink with a cookie jar, then, with the same jar, the
+   `vediAggiornamentiAllArticolo` address the page carries. Without the session
+   it returned an error: HTTP 404 as recorded on 2026-08-05, and on 2026-12-21
+   HTTP 200 with a page titled "Normattiva - Errore".
 5. **A threshold, ceiling or headcount is a quotation too.** Confirm which
    *category* a figure defines before reusing it, not merely that the figure
    appears in the document.
@@ -130,6 +134,13 @@ primary fetch** (HTTP 403, JS-rendered page, paywall). That blockage is itself a
 durable fact — the next pass should not rediscover it. It is also a fact that
 goes stale in the *helpful* direction: a publisher recorded as unreachable may
 be reachable on a fresh attempt, so a "blocked" note is re-probed, not inherited.
+
+Observed in practice: EUR-Lex can answer a non-browser client with HTTP 202 and
+a zero-byte body, which is a refusal and not a missing document; the Publications
+Office serves the same acts by CELEX number at
+`http://publications.europa.eu/resource/celex/<number>`. Some gazette pages are
+script shells with no text; Normattiva's per-article in-force URN
+(`…~art<N>!vig=`) returns the article itself.
 
 > **A retrieval lesson worth as much as any entry.** A summarizing fetch tool
 > can truncate a large official document before reaching the articles and then

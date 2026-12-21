@@ -103,10 +103,17 @@ https://docs.spring.io/spring-cloud-circuitbreaker/reference/.
 - **No AspectJ, no protection.** The Boot module creates its
   `CircuitBreakerAspect` only when `org.aspectj.lang.ProceedingJoinPoint` is on
   the class path, and otherwise logs at DEBUG that aspects are inactive.
-  Annotated methods then run unprotected with no error. Observed in practice:
-  the weaver often arrives only transitively through another starter, so two
-  services with identical resilience code differ in protection; gate AspectJ's
-  presence in the dependency tree.
+  Annotated methods then run unprotected with no error. The usual transitive
+  carrier of the weaver is the JPA starter: on Boot 2.7
+  `spring-boot-starter-data-jpa` depends on `spring-boot-starter-aop`, on Boot 3
+  it depends on `spring-aspects`, and on Boot 4 its `spring-boot-data-jpa`
+  module does; `spring-aspects` brings `org.aspectj:aspectjweaver` at compile
+  scope. A service without JPA (file-backed, or calling only other services)
+  therefore has no weaver, and its `@CircuitBreaker` advice silently does
+  nothing beside JPA services whose identical annotations work. Observed in
+  practice on Boot 4: the fix was an explicit `org.aspectj:aspectjweaver`
+  dependency (version from the Boot BOM) in the services without JPA, with a
+  dependency-tree check that the weaver is present on every service.
 - **Boot 4:** an explicit `spring-boot-starter-aop` no longer resolves from the
   Boot BOM; it is `spring-boot-starter-aspectj` now.
 - **The hidden 1 s cut.** Spring Cloud CircuitBreaker applies a time limiter to
@@ -156,6 +163,14 @@ https://docs.spring.io/spring-cloud-circuitbreaker/reference/.
 - Resilience4j adds no authentication of its own; its actuator endpoints follow
   Boot's exposure rules. Security-context propagation across the Spring Cloud
   executor is opt-in (above). The library has no other security surface.
+- **A value-returning fallback on an authorization path.** A fallback that
+  returns a business value (a `false` from a permission check, an empty result)
+  makes an outage indistinguishable from a real answer, and on an authorization
+  path it fails open or closed by whichever value was chosen. Choose that value
+  deliberately, keep the cause (log it, or rethrow a typed exception), and do
+  not let a fallback answer a question it cannot know. Observed in practice.
+  Unpicking such a fallback safely is on
+  [`spring-cloud-openfeign`](./spring-cloud-openfeign.md).
 
 ## Operational behaviour
 - Without automatic transition, OPEN becomes HALF_OPEN only when a call
@@ -171,6 +186,11 @@ https://docs.spring.io/spring-cloud-circuitbreaker/reference/.
 - Spring Retry is a different library; Boot 4 no longer manages its version.
 
 ## Major lines
+Observed in practice: the `@CircuitBreaker` annotation and the `resilience4j.*`
+property layout were unchanged between a Boot 2 train and a Boot 4 train; one
+configuration block served services on both. Settings left at their defaults
+still move with the library version the train brings.
+
 ### Resilience4j 1
 - Java 8 with Vavr; Boot 2 through `resilience4j-spring-boot2`, with actuator
   and `spring-boot-starter-aop` expected at runtime.
@@ -180,7 +200,9 @@ https://docs.spring.io/spring-cloud-circuitbreaker/reference/.
   `-spring-boot4` from the newest 2.x releases; same runtime expectations.
   Under Boot 4 the AOP starter is `spring-boot-starter-aspectj`, and Spring
   Cloud CircuitBreaker's Boot 4 line still builds on
-  `resilience4j-spring-boot3`.
+  `resilience4j-spring-boot3`. Spring Cloud CircuitBreaker skipped a major: its
+  releases go from 3.3.x to 5.0.0, which aligns it with train 2025.1 (Boot 4);
+  there is no 4.x.
 
 ### Resilience4j 3
 - Described on the main branch (Java 21, virtual-thread schedulers) but not

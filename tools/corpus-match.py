@@ -68,7 +68,7 @@ import tomllib
 PRUNE = {"node_modules", ".git", ".hg", ".svn", "target", "build", "dist",
          "vendor", "venv", "env", "__pycache__", "bin", "obj",
          ".dart_tool", ".gradle", ".idea", ".cypress", ".next", ".nuxt",
-         "coverage", ".tox", ".mypy_cache", ".pytest_cache", ".tmp",
+         "coverage", ".tox", ".mypy_cache", ".pytest_cache", ".tmp", "tmp",
          ".claude", ".opencode", ".codex", ".agents", ".prime"}
 PRUNE_GLOBS = (".venv*", ".graft-backup-*", ".graft-snapshot-*", "*.bak-*")
 DOCKERFILE = re.compile(r"^((Docker|Container)file([.-][^/]*)?|[^/]+\.[Dd]ockerfile)$")

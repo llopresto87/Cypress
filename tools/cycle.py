@@ -1370,6 +1370,18 @@ class Cycle:
         nontest = bool(re.search(r"\bnon-test\b", re.sub(r"`[^`]*`", "", gate), re.I))
         return cmds, nontest
 
+    def unrunnable(self, command: str) -> str:
+        """The first word of a `Gate:` span when the shell that would run it
+        cannot find it: a backticked identifier in the line's prose. A span whose
+        first word only the shell can expand, or that sets PATH, is not judged."""
+        m = re.match(r"""\s*((?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"$`]*)\s+)*)([^\s;|&<>]*)""", command)
+        assigns, word = m.groups()
+        if not word or "PATH=" in assigns or word[0] in "({!$\"'~\\" or "$" in word or "=" in word:
+            return ""
+        found = subprocess.run(["/bin/sh", "-c", 'command -v -- "$1"', "sh", word], cwd=str(self.top),
+                               capture_output=True, check=False).returncode == 0
+        return "" if found else word
+
     def gate_inputs(self, n: str, command: str) -> list[str]:
         """--tree excludes plans. Bind this row's authored sheet explicitly,
         even when optional. Decline other literal plan inputs. Callers must
@@ -1397,6 +1409,11 @@ class Cycle:
         passed (a non-test gate says `non-test` in its `Gate:` line)."""
         o = dict(timeout=1800, rerun=False, by="session", fresh_for=900, not_by=[]) | (opts or {})
         cmds, nontest = self.gate_commands(n)
+        for cmd in cmds:   # all of them, before the first one runs
+            word = self.unrunnable(cmd)
+            if word:
+                raise Refusal(f"increment {n}: `{word}` in `Gate:` is no command, file or shell builtin; "
+                              "backticks in `Gate:` are commands, so name anything else without them")
         required_proof = "" if nontest else BEHAVIORAL_PROOF
         log_dir.mkdir(parents=True, exist_ok=True)
         ledger = self.unit_dir / "evidence.jsonl"
@@ -2142,6 +2159,7 @@ def gate_read(text: str) -> dict:
     reported. Recognized: pytest, unittest, JUnit/Maven/Gradle, Jest/Vitest, go test.
     Anything else is `recognized: False`, never guessed."""
     found, executed, bad, recognized = [], 0, 0, False
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)   # colour codes split the words matched below
     m = re.findall(r"(\d+) (passed|failed|skipped|errors?|deselected|xfailed|xpassed)", text)
     if re.search(r"=+ .*(passed|failed|error|no tests ran|skipped|deselected).* =+", text) or re.search(r"no tests ran|collected 0 items", text):
         recognized = True
@@ -2163,6 +2181,13 @@ def gate_read(text: str) -> dict:
         recognized = True
         found.append(js.group(1))
         n = {k: int(v) for v, k in re.findall(r"(\d+) (passed|failed)", js.group(1))}
+        executed += n.get("passed", 0) + n.get("failed", 0)
+        bad += n.get("failed", 0)
+    vt = re.findall(r"^\s*Tests\s+(\d+ (?:passed|failed|skipped|todo)\b.*\(\d+\))\s*$", text, re.M)
+    if vt:
+        recognized = True
+        found.append(vt[-1])
+        n = {k: int(v) for v, k in re.findall(r"(\d+) (passed|failed)", vt[-1])}
         executed += n.get("passed", 0) + n.get("failed", 0)
         bad += n.get("failed", 0)
     ut = re.findall(r"^Ran (\d+) tests?", text, re.M)

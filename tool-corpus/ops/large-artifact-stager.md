@@ -142,6 +142,14 @@ input the moment the manifest is editable. A deletion path gets the same
 treatment as a write path, and more carefully: staging jobs clean up, and cleanup
 is where a root-escaping path does the most damage.
 
+### A folder someone placed by hand
+
+Adopt it only after full verification against the publisher's listing at a
+pinned commit; the listing is hostile input, and no link is followed. Keep one
+writer per folder, enforced by the daemon (the writer's container name is
+derived from a hash of the folder's real path), and serve only a folder that
+carries a completion marker.
+
 ## 4. Portable vs blueprint
 
 - **Blueprint (the whole page):** the build definition, the transport, the
@@ -217,3 +225,5 @@ is a safe no-op.
   refusal (§2, §5), by docs-librarian.
 - 2026-09-26 — `status`/`verify` are read-only only without `--online`; the
   three pitfalls §2 already stated were folded into §2 as their one home.
+- 2026-12-21: adopting a hand-placed folder, one writer per folder, completion
+  marker (§3); observed with partial live evidence. By harvest.

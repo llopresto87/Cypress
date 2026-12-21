@@ -16,7 +16,7 @@ load_when:
   - "the framework line reached end of life"
   - "upgrade the language runtime across a major generation"
 prevents: A major-generation jump lands as one combined diff with no baseline, a codemod silently drops a critical token, consumers of a shared contract break unseen, and tests are edited until they pass.
-est_tokens: 2175
+est_tokens: 2322
 ---
 
 # Suggested skill: framework-version-migration
@@ -60,6 +60,15 @@ preserve a behavior nobody has observed. The role that runs that pass is
    the same restrictive license that is the reason to leave the current
    version, and then the right first step is a license review, not the
    rewrite.
+   **Write each tier's code-change budget before executing it.** List the
+   source changes the tier is expected to need. For a tier that is
+   configuration and build only, the expected number of hand-written edits is
+   zero; generated sources (mapper implementations, query classes) are
+   regenerated, never hand-edited. Execute against that list, and record every
+   hand edit the tier needed anyway in an execution log appended to the plan.
+   The log leaves the plan's tables as written and resolves its "verify" marks
+   there. The unanticipated items recur on the next unit, so the next plan
+   starts from them.
 1. **Characterize first (RED spine).** Capture a baseline behavior oracle on
    the *pre-migration* code before touching anything — `verify-disagreement`'s
    behavior-preservation gate. No baseline ⇒ the preservation claim is

@@ -427,6 +427,8 @@ file the `TEST_GLOBS` read carries its slug in code.
 - **When:** the lint runs
 - **Then:** it exits 1 naming `§9 maps to SHAPE_GHOST, which is not a`
   contract of the spec
+- **And:** a hyphenated label after `maps to` (`AC-P23`) is not read as a
+  contract slug (case 12c)
 - **Check:** covered — tests/test-spec-lint.sh::SHAPE_GHOST (case 11)
 
 ### Contract: SPEC_LINT_IMPLEMENTED_SPEC_HAS_NO_OPEN_ROW
@@ -460,6 +462,9 @@ file the `TEST_GLOBS` read carries its slug in code.
 - **Given:** no `docs/graph/specs/`
 - **When:** the lint runs
 - **Then:** it exits 0
+- **And:** `--root DIR` without `--specs` reads `DIR/docs/graph/specs`, and the
+  SKIP line names the directory it looked for. A named `--root` or `--specs`
+  that is not a directory exits 1 (case 12b)
 - **Check:** covered — tests/test-spec-lint.sh::run_rc (case 13)
 
 ### Contract: SPEC_LINT_SLICE_PRINTS_ONE_BLOCK
@@ -668,9 +673,12 @@ the `_schema.md` rule each contract holds.
   standing` with `departs_from`, `reason`, `scope`, `ends_when` and
   `recorded_in`
 - **When:** the lint runs [13]
-- **Then:** the first exits 1 naming `deviation status must be 'standing'`;
-  the second exits 0
+- **Then:** the first exits 1 naming `deviation status must be 'standing' or
+  'closed'`; the second exits 0
+- **And:** the second node at `status: closed` exits 0 with a
+  `status_evidence`, which names what fired its `ends_when`, and 1 without one
 - **Check:** covered — tests/test_graph_lint.py::test_deviation_kind_requires_standing_and_keys
+  (with test_deviation_closed_with_evidence_passes, test_deviation_closed_without_evidence_fails)
 
 ### Contract: GRAPH_LINT_PLANT_BLOCK_IS_COMPLETE
 - **Given:** an `index.md` with no `plant:` block, on an adopted plant and on
@@ -682,8 +690,12 @@ the `_schema.md` rule each contract holds.
   (`<bcp47>  # x`) exits 1 naming `plant block not yet declared for
   comment_language`, and an `environment_class` outside the vocabulary exits 1
   naming `environment_class 'sorta-prod' not in`
+- **And:** a plant with a `.cypress/coverage.json` whose `index.md` reads
+  `grown: false` is still linted as grown, and exits 0 with a warning naming
+  the stale flag; with `grown: true` there is no such warning
 - **Check:** covered — tests/test_graph_lint.py::test_plant_block_missing_warns_on_adopted_fails_on_grown
-  (with test_plant_commented_placeholder_is_not_declared, test_plant_environment_class_is_controlled)
+  (with test_plant_commented_placeholder_is_not_declared, test_plant_environment_class_is_controlled,
+  test_coverage_record_with_grown_false_warns, test_coverage_record_with_grown_true_does_not_warn)
 
 ### Contract: GRAPH_LINT_COMPOSES_RESOLVES_BETWEEN_EXPERTISE_NODES
 - **Given:** an expertise family (a parent composing two children that each
@@ -1070,3 +1082,10 @@ case that needs an installed plant shares the module's single install
   It omits that slug from every file and keeps the other requested slices,
   including their shared evidence. One declaration per file still prints
   every match.
+- 2026-12-21. A harvest correction. GRAPH_LINT_DEVIATION_IS_STANDING_WITH_ITS_KEYS
+  now lets a deviation whose `ends_when` has fired be retired as `closed` with
+  its evidence, and GRAPH_LINT_PLANT_BLOCK_IS_COMPLETE warns on a `grown: false`
+  left beside a coverage record.
+- 2026-12-21. A harvest correction. SPEC_LINT_NO_SPECS_DIRECTORY_IS_A_SKIP moves
+  the specs directory with `--root` and refuses a root that is not there;
+  SPEC_LINT_CRITERION_MAPS_TO_A_DECLARED_CONTRACT skips a hyphenated label.

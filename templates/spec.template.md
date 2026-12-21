@@ -1,9 +1,9 @@
 ---
-status: draft               # draft | active | implemented | back-written | open | deferred | hotfix | rejected | superseded | closed
+status: draft               # draft | active | implemented | back-written | superseded
 status_date: YYYY-MM-DD
 owner: <agent or person>
 # superseded_by: SPEC-NNNN  # required when superseded
-# status_evidence: <path#anchor | commit | gate-run>   # required when closed
+# status_evidence: <path#anchor | commit | gate-run>   # the evidence the status rests on
 ---
 
 <!--
@@ -63,7 +63,12 @@ acceptance criteria in §9 for the measurable definition of "done".
 `tester`, who may challenge a kind: `spec-author.contract-kind`.)
 
 One Given/When/Then per contract. Contracts are single-outcome,
-observable from outside, and named with stable slugs §10 cites.
+observable from outside, and named with stable slugs §10 cites. Where two
+contracts can pull against each other, say which outranks. Anchor a
+clause on a stable symbol, never a line number, and let the symbol that
+derives a set own its membership: a count written into a clause is a
+second home. A clause about another layer cites the measurement that
+grounds it or carries an assumption flag.
 
 Each contract carries one `Check` line, its kind, and the kind says what
 evidence proves it (`test-first.proportionate-checks`; the default is no
@@ -177,13 +182,20 @@ reconciled before sign-off, `specify.implementation-readiness`.)
 
 For each failure that matters: trigger, the boundary that enforces it,
 response shape, side effects, recovery path. A consequential invariant is
-traced through the paths that actually reach it.
+traced through the paths that actually reach it. Rank each failure as visible
+or silent: the silent one is the dangerous one. An idempotent action may
+carry a row "specified to be impossible", saying why the repeat cannot
+fail. A contract withdrawn later is recorded in place with its reason,
+never a deleted row.
 
 ### Failure: <UPPER_SNAKE_SLUG>
 - **Trigger:** <what causes this failure>
 - **Response:** <HTTP code / error code / observable outcome>
+- **Evidence:** <measured | inferred>
+- **Visibility:** <visible | silent>
 - **Side effects:** <what is written, logged, queued>
 - **Recovery:** <what the user/system can do next>
+- **Disposition:** <optional, one of: defect (response before → after) | accepted residual by owner decision (date), with its reachability | gap recorded, not fixed (path) | dormant (no caller) | structural exposure, unconfirmed | not remediated by this change>
 
 ## 8. Examples
 
@@ -283,7 +295,7 @@ flagged assumption in grill.md §12. Sign-off keeps the status `draft`;
 
 - YYYY-MM-DD — created in `draft`.
 - YYYY-MM-DD — signed off by product, architect, tester (§0); still `draft`.
-- YYYY-MM-DD — clarified §4 contract SUBMIT_… per …
+- YYYY-MM-DD — clarified §4 contract SUBMIT_…: the earlier text claimed …; it missed because …
 - YYYY-MM-DD — promoted to `active` with the RED tests of increment N.
 - YYYY-MM-DD — marked `implemented` after increment M in grill.md.
 - YYYY-MM-DD — superseded by SPEC-NNNN-….

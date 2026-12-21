@@ -109,6 +109,17 @@ The hypervisor side (`pct set --features`, raw `lxc.*` lines) is on
   as a use of root, not as a workaround.
 - **A published daemon socket / a socket bind-mounted into a container** is
   remote root on the host, the single highest-impact container-host mistake.
+  A process holding the socket can start a privileged container that mounts
+  the host root and act as host root. From there it reads every other
+  project's files and volumes on that host, and can poison shared volumes and
+  the build cache so the compromise persists into every later image built
+  there. When a socket mount is accepted anyway (a build host whose tooling
+  starts sibling containers), the mitigations that still count are about where
+  it runs: a single-purpose build host (a dedicated VM or container host), no
+  secrets or production data on it, no release image built there, images
+  pulled by digest, `--rm` with a timeout. Observed in practice in a recorded
+  risk acceptance: `no-new-privileges`, `--cap-drop ALL` and resource limits on
+  the socket-holding container do not reduce what the socket grants.
 - **Firewall vs Docker's iptables rules.** Docker writes its own iptables/nft
   rules for published ports and can **bypass a naive ufw allow-list**: a port
   published with `-p` can be reachable even when ufw "denies" it. Bind to
@@ -141,6 +152,14 @@ The hypervisor side (`pct set --features`, raw `lxc.*` lines) is on
   so container root ≠ host root; drop capabilities and set `no-new-privileges`
   on containers that don't need more; keep the socket `root:docker` and
   membership in the `docker` group tightly held (it is equivalent to root).
+- **The two answers are not equivalent against a socket holder.**
+  `userns-remap` limits what a compromised container holds, not what a socket
+  client can request: containers start remapped by default, but `--userns=host`
+  on `docker container create`, `run` or `exec` disables remapping for that
+  container, and `--privileged` works only together with `--userns=host`. A
+  socket client can therefore still request an unremapped, privileged container
+  with the host's `/` mounted. Only rootless Docker changes what the socket is
+  worth: the daemon then runs as its own unprivileged user instead of root.
 
 ## Operational behaviour
 - **User-namespace remapping is not a free switch on a live host.** Enabling

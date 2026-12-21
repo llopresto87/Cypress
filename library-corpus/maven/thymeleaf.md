@@ -177,6 +177,11 @@ Neighbour engine on this corpus: [`freemarker.md`](./freemarker.md).
   on (Boot's default), part of the page can already be written when an
   expression fails later in the template; set it to false to buffer the whole
   render.
+- **A null link parameter is still sent.** `@{/x(p=${v})}` with a null `v`
+  renders `?p=`, so the server sees an empty string, not an absent parameter; a
+  null item in a list renders the bare name; a null path variable renders
+  empty; a null or blank parameter name fails the template. To leave a
+  parameter out, choose between two link expressions (3.1.7 source).
 
 ## Testing
 - `MockMvc` renders Thymeleaf views to the response body (unlike JSP, which
@@ -267,3 +272,5 @@ Neighbour engine on this corpus: [`freemarker.md`](./freemarker.md).
 - Spring Security CSRF in HTML forms: https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html
 - MockMvc and view rendering: https://docs.spring.io/spring-framework/reference/testing/mockmvc/vs-end-to-end-integration-tests.html
 - Source: https://github.com/thymeleaf/thymeleaf
+- https://github.com/thymeleaf/thymeleaf (tag `thymeleaf-3.1.7.RELEASE`,
+  `LinkExpression` and `StandardLinkBuilder`)

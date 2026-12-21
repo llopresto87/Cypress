@@ -649,7 +649,12 @@ threads through the phases that follow:
   the graph homes and projections exist, the old tool-dir copies are redundant.
   Graft lists every such file by name and deletes only what the steward
   confirms **explicitly, by name** (rootstock condition 2). Until then they
-  stay in place, inert. List Python bytecode found inside a machinery subtree
+  stay in place, and a copy is not inert while a caller still names it (a
+  runbook gate table, a hook's candidate path list): before listing the
+  copies, grep their callers and repoint each in the same change. A stale
+  linter copy a gate table still named has exited 0 reporting less than half
+  the graph, and a stale hook copy with a reversed candidate-path tuple has
+  resolved the stale engine first and routed to old nodes. List Python bytecode found inside a machinery subtree
   (a `__pycache__` or `.pyc` file an older installer carried in) the same way:
   it has no seed source, so it is residue for the steward's deletion, never an
   artifact to reconcile.
@@ -890,9 +895,12 @@ FAST-FORWARD and SEED-NEW, and on HARVESTED, whose plant lines a harvest
 already carried into the seed, so it raises no candidate. A file where the
 plant removed a line the seed still carries is MERGE, whatever the plant added.
 Retain and raise a harvest candidate on KEEP-PLANT; author one holistic
-re-integration on MERGE. Every merged file arrives whole, integrated as if it
-had always read that way. Each reconciliation records its provenance: base
-state, decision, and what the plant kept.
+re-integration on MERGE. ABSENT is a file the base had, the seed changed and
+the plant lacks, deleted or never delivered: there is nothing to merge, the
+apply install places it, and a deletion the steward keeps is re-applied after
+it. Every merged file arrives whole, integrated as if it had always read that
+way. Each reconciliation records its provenance: base state, decision, and what
+the plant kept.
 
 **The roster delta may not be spawnable in this session.** Reconciling the
 agent nodes rewrites the harness projection mid-session, and when a host sees
@@ -1365,9 +1373,12 @@ graft's own spawns from it.
 mechanical half on a copy outside the plant: the ledger, the install with its
 log, the engines, the audits and the lints. It prints this table's result
 column, a judgment row as `not run` with its judge. It writes nothing in the
-plant and ratifies nothing. The graft that brings the worth check to a plant
-with no baseline runs `worth-check.py --write-baseline` once, there and in the
-apply, and records `baseline holds N tests`; graft removes no test.
+plant and ratifies nothing. A link resolving back into the plant stops it; a
+repeatable `--exclude <rel>` leaves named scratch, a worktree for one, out of
+the copy and lists it, and refuses a path the graft reads or the install
+writes. The graft that brings the worth check to a plant with no baseline runs
+`worth-check.py --write-baseline` once, there and in the apply, and records
+`baseline holds N tests`; graft removes no test.
 
 The apply install prints the source-index build report last, and
 growth-audit repeats it after its verdicts. It is advice and never a row of
@@ -1409,6 +1420,15 @@ the implementation brief, cycle, source inventory and helpers, workflow
 instructions and brief templates. A kept edit to those files needs a reviewed
 resolution before claiming full adoption. Keep project facts in the graph
 and local role behavior in its validated adaptation.
+
+One kept edit has a form of its own. A reviewed plant rule that every brief
+`brief.py` composes must carry is appended as exact list items at the end of the
+COMPANION block of `templates/prompts/graph-session-bootstrap.md`, the rest byte
+for byte. Keep an independent copy of that list, pass it to `graft-ready.py
+--reviewed-companion FILE` at adoption and each final check, and record the file
+and the evidence that a generated brief carries the rule. Without the flag the
+canonical text is required, so the rehearsal's `graft.gate.workflow` row names
+the template and the applied-plant check settles it.
 
 In Phase 8 hand off to a **new plant session**. Retire old worker contexts.
 Re-derive the next step from the active plan with `cycle.py --next`, preserving
@@ -1455,7 +1475,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.status-register` | a migrated plant's lifecycle status is queryable and agrees with its index rows | `python3 docs/graph/status-register.py --root docs/graph` | BLOCK, or N-A where no status migration was ratified | soft |
 | `graft.gate.plans` | the upgraded engines raise no new defect over the plans the plant already has, so the next work session starts on a green plan | `python3 docs/graph/grill-lint.py` and `python3 docs/graph/spec-lint.py` on the plant before the graft and again after it; `tools/graft-run.py` runs both on the stage copy and names each defect present only after the upgrade (a new rule over an existing §6 row, for example an unpressed `expensive` decision); defects the plans already had are counted, not gated | BLOCK: put each raised defect to the owner as a numbered decision (Phase 8) with its remedy, for a press verdict the pass or `waived by owner <date>`, and record the answer in the plan before the next work session; a work session that meets the defect at its gate is doing a graft's unfinished work | soft |
 | `graft.gate.prose` | the prose this graft authored into the plant meets the plant's own prose floor | `python3 docs/graph/prose-lint.py --file <node>` for each node Phases 4–6 wrote or re-wove (`--against <rev>` where the plant's Git state names one) | BLOCK the item: re-author; never lower the linter | soft |
-| `graft.gate.adopted-instructions` | every project instruction file the kernel replaced has a ledger row and an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Exempt only byte-identical copies of the current or ledger-base seed kernel, optionally preceded by the exact compose import and blank line. No backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
+| `graft.gate.adopted-instructions` | every project instruction file the kernel replaced has a ledger row and an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Exempt only byte-identical copies of a seed kernel, current, base or any earlier one, optionally preceded by the exact compose import and blank line. No backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
 | `graft.gate.recreated-nodes` | a node the installer re-created is re-applied or ratified, so no deliberate deletion is silently reverted | `.cypress/recreated-nodes.txt`, this run's whole list (the next run rewrites it, so read it before any remedy re-runs the installer), less each node the ledger classes SEED-NEW: new in the seed, it was never the plant's to delete | report each path; a deliberate deletion the steward confirms is re-applied, else ratified in the plant's record | detective |
 | `graft.gate.roster-delta` | the specialists this graft added or renamed are handed to the plant's next session | diff the plant's `docs/graph/agents/` against the base seed's roster; cite `delegation.harness-registration` | report: this session cannot verify them spawnable, and saying it did would be the claim the fact exists to prevent | detective |
 | `graft.gate.stamp` | the plant records the seed it now carries, with dated provenance | read `version` from `<plant>/.cypress/seed.json` and compare with the seed's `manifest.json`; `growth-audit.py` reports `STALE` when stamp and coverage record disagree | BLOCK: a stamp that disagrees with the coverage record means the upgrade was audited against a seed the plant does not carry | soft |
@@ -1463,7 +1483,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.projection-drift` | every tool-dir projection still matches the node it is a projection of | read-only, and in two halves, because the projections are of two kinds. Where the stamp's `agent_projections` entry says `"verbatim": true`, the projection begins with its node: for `claude-code`, `install.sh claude-code --check --project-dir <plant>` compares each agent with its charter, or with a fresh composition where the charter names `always_loads:`; for another such adapter the projection is a placed copy, so `diff <plant>/docs/graph/agents/<n>.md <plant>/<adapter path>` is the whole check. Where it says `false` (`github-copilot`, whose views are transformed), `install.sh github-copilot --check` regenerates to a temp dir and diffs, writing nothing to the plant | BLOCK: regenerate by re-running the installer for the affected adapter (for a composed Claude Code agent, `install.sh claude-code --recompose-agents`), never hand-patch the copy. That re-run is an apply: it writes, it creates a new backup date, and a tree regenerated that way matches by construction, so it is a remedy and never the detector | soft |
 | `graft.gate.pure-graph` | the Phase 6 rebalance ledger closed | none: **the graft reviewer (authoring class), the same judge as `graft.gate.minimum-sufficient`**, reads the ledger row by row against the pure-graph spec: no seed-class machinery or superfluous always-loaded instruction outside a node, no fact with two homes, no unlisted obsolete residue. Judge: the graft reviewer (authoring class) | BLOCK: or surface the residual drift with a remediation and a reason | judgment |
 | `graft.gate.cross-author` | a parallel absorption reconciled across author boundaries | none: **`docs-librarian` judges**, in one final spawn seeing the whole graph at once, followed by a structural audit, pass/fail per node. Judge: `docs-librarian`, in one final whole-graph spawn | BLOCK: see *When a gate blocks*; N-A where no phase used parallel authors | judgment |
-| `graft.gate.kept-deltas` | every file the graft record lists as merged or kept still carries its plant delta at the end of the graft, after every remedy that re-ran the installer | `tools/graft-run.py` checks the ledger half on the stage: each KEEP-PLANT or MERGE file the plant carried is still the plant's after the install, naming the `.bak` of one that was replaced, and each MERGE carries every line the seed added since the base, else it is not merged yet. Then `tools/graft-audit.py <plant> <seed> --record <plant>/docs/graph/changelog.md`, run last, once the record's entry is written. The entry it reads is the newest by date among the headings that name a graft, in any case and at any position (the form in *Output format*, and the forms earlier grafts wrote, `## <date> — graft: …` among them). From that entry it reads the `Merged` and `Kept as the plant's` files and prints `LOST` for a file byte-equal to its seed source and `MISSING` for one the plant no longer carries. An entry whose lists yield no file fails, as a record with no entry does, because nothing re-checked is not a pass; a graft that truly merged and kept nothing writes `- none` under those headings, and the audit then passes saying there is nothing to re-check | BLOCK: re-apply the delta from the newest backup or checkpoint commit that holds it, then re-run the row; never edit the record to match the loss | soft |
+| `graft.gate.kept-deltas` | every file the graft record lists as merged or kept still carries its plant delta at the end of the graft, after every remedy that re-ran the installer | `tools/graft-run.py` checks the ledger half on the stage: each KEEP-PLANT or MERGE file the plant carried is still the plant's after the install, naming the `.bak` of one that was replaced, and each MERGE carries every line the seed added since the base, else it is not merged yet. Then `tools/graft-audit.py <plant> <seed> --record <plant>/docs/graph/changelog.md`, run last, once the record's entry is written. The entry it reads is the newest by date among the headings that name a graft, in any case and at any position (the form in *Output format*, and the forms earlier grafts wrote, `## <date> — graft: …` among them). From that entry it reads the `Merged` and `Kept as the plant's` files and prints `LOST` for a file byte-equal to its seed source and `MISSING` for one the plant no longer carries. The changelog itself is append-only, and one installer pass has replaced it whole with its one new entry, so the run adds `--before <the changelog's copy taken at checkpoint>`, which prints `TRUNCATED` and fails unless that copy is a byte prefix of the file. An entry whose lists yield no file fails, as a record with no entry does, because nothing re-checked is not a pass; a graft that truly merged and kept nothing writes `- none` under those headings, and the audit then passes saying there is nothing to re-check | BLOCK: re-apply the delta from the newest backup or checkpoint commit that holds it, then re-run the row; never edit the record to match the loss | soft |
 
 Every row names its command, or the judgment and who owns it (`rule.verify`): a
 row whose Command cell reads `none` names its judge.
@@ -1770,6 +1790,10 @@ makes the baseline:
   no committed `index.md` to diff against, and the unwind of those paths is
   backups alone ((b) 1 and 5). The steward decides whether the paths are
   tracked from the baseline on; the graft never un-ignores a path on its own.
+  An ignored graph does not follow branch switches, so its facts about the
+  tree go stale silently; `ls` cannot tell a tracked path from another
+  branch's leftover, so read with `git ls-files` or `git show HEAD:<path>`.
+  A collaborator's clone has no graph and no roster: one node says so, once.
 
 In every shape, git runs against the plant's own repository only. A nested
 repository inside the plant is read-only to the graft: its files are read,

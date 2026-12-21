@@ -465,7 +465,13 @@ not a reject (§Phase 2). Candidate donor surfaces, each mined that way:
   prints every entry, an `incomplete` one included. A plant grown before the
   reader existed has no copy and an older `deliver.md`: run the seed's
   `tools/session-metrics.py --all --json --root <plant>/docs/graph --deliver
-  <seed>/protocols/deliver.md`, so the labels come from the seed's template;
+  <seed>/protocols/deliver.md`, so the labels come from the seed's template.
+  A reader that prints `[]` with the stderr line "0 entries … dated
+  heading(s) in no form the query reads" met a changelog that predates the
+  delivery block: record "no quantitative signal: pre-reader changelog",
+  evidence of nothing (never "no routing, tier or retry pattern"); patterns
+  resume only from entries written after the plant carried deliver's
+  `--entry` check;
 - a **capability the seed ships that stays inert**: a surface (a suggested
   skill, a runbook template, a corpus withdrawal) present as machinery on many
   plants yet grown on none. Inertness across plants is a design signal, not a

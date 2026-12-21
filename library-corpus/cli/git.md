@@ -120,6 +120,14 @@ GIT_SSH_COMMAND='ssh -i <key> ...'          # ssh command for fetch/push; shell-
 - **Push only what was built.** A scripted push should name the ref explicitly
   and add `--no-follow-tags --recurse-submodules=no`, so configuration cannot
   make it push tags or submodules it never meant to.
+- **Prove a new ignore rule against the index too.** After changing
+  `.gitignore`, `git ls-files -ci --exclude-standard` lists the tracked files
+  the rules now match (`-i` needs an explicit `-c` or `-o`; with `-c` it prints
+  only index entries that match an exclude pattern). The list must be empty
+  unless a `git rm --cached` is also intended, because a rule never untracks a
+  file (see the `check-ignore` pitfall). A bare `.env` pattern matches only
+  files named `.env`: add `.env.*` for the variants, with `!.env.example` and
+  `!.env.*.example` when templates are meant to stay tracked.
 - **Global options go before the subcommand.** `git --no-replace-objects
   --literal-pathspecs <command> ...`: replace refs cannot substitute objects,
   and a path is taken literally rather than as a pattern.
@@ -171,6 +179,21 @@ GIT_SSH_COMMAND='ssh -i <key> ...'          # ssh command for fetch/push; shell-
   turns true the moment any ref was ever fetched shallow, including one that
   shares nothing with the branch in question. It cannot tell whether a given
   branch's history is complete; use the per-ref ancestry check above.
+- **A bundle of a shallow clone exits 0 and verifies, and is unusable.** In a
+  `--depth` clone, `git bundle create <file> --all` (or `HEAD`) exits 0 and
+  `git bundle verify` exits 0, even reporting a complete history, yet the
+  bundle holds the boundary commit without its parents. A consumer that clones
+  it fails with "Could not read <parent>", "Failed to traverse parents" or
+  "remote did not send all necessary objects" (exit 128), or, where the clone
+  checks out, `git log` and `git fsck` report the missing parent. A range such
+  as `HEAD~1..HEAD` is refused in the shallow clone. The bundle manual never
+  mentions shallow repositories: `verify` checks the format and that the
+  prerequisites exist in the *current* repository, not that the bundle is
+  self-contained. A tool that bundles a clone refuses a shallow source first
+  (`git rev-parse --is-shallow-repository`, the whole-repository question,
+  is the right one here) or runs `git fetch --unshallow`, then proves the
+  bundle by cloning it into a scratch directory and running `git log` and
+  `git fsck` there.
 - **A newer commit date is not newer code.** A commit's author and committer
   dates are whatever the tool that made it stamped (the clock, or
   `GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`, `--date`); they say when the commit
@@ -187,6 +210,16 @@ GIT_SSH_COMMAND='ssh -i <key> ...'          # ssh command for fetch/push; shell-
   `--date=format-local:...`; `format-local` renders in the local zone, which is
   then UTC. Or read `%ct` (or `--date=raw`), epoch seconds that are always
   UTC, and format them yourself.
+- **Setting the work tree explicitly also pins where pathspecs resolve.**
+  `GIT_DIR` (or `--git-dir`) turns off repository discovery and tells git the
+  current directory is the top of the work tree unless `GIT_WORK_TREE` (or
+  `--work-tree`) says otherwise; relative values of either resolve against the
+  current directory, and a pathspec stays relative to the current directory.
+  So `GIT_WORK_TREE=<root> git add -A .` run from a subdirectory stages only
+  that subdirectory, silently (observed in practice; run from the root, or with
+  no pathspec, it stages the whole tree). Whenever a call sets the work tree,
+  pin its working directory too, with `git -C <root>` or the calling process's
+  working-directory argument, and give both variables absolute paths.
 - **`safe.directory` is honored only from protected configuration** (system,
   global or command scope), never from a repository's own local config, so a
   hostile repository cannot vouch for itself. A `-c safe.directory=<path>` on
@@ -214,6 +247,38 @@ GIT_SSH_COMMAND='ssh -i <key> ...'          # ssh command for fetch/push; shell-
   run one positive control. In zsh, write `${ref}:path`, not `$ref:path`: a
   colon after a parameter name starts a modifier (`:t`, `:h`, `:u`), and a
   mangled ref was observed even inside double quotes.
+- **`git check-ignore` answers "not ignored" for two kinds of path a rule
+  does cover.** Its exit codes are 0 when at least one path is ignored, 1 when
+  none is and 128 on a fatal error, so exit 1 alone is no proof a path will be
+  committed. (a) Tracked paths: the manual says tracked files are not shown at
+  all, since they are not subject to exclude rules, so a file already in the
+  index exits 1 even when a pattern matches it; `--no-index` asks whether the
+  rules match. (b) Directory-only patterns (`/name/`): queried without a
+  trailing slash, git can tell `name` is a directory only from the work tree,
+  so it exits 0 when the directory exists (a nested repository included) and 1
+  when it is absent from that work tree or is a symlink, while `name/` exits 0
+  in every case (observed in practice; the manual is silent on trailing
+  slashes). Probe a directory with the trailing slash and `-v`, which prints
+  the matching `source:line:pattern`, and corroborate with
+  `git status --porcelain`, the ground truth for "would this be added".
+- **Scripts that list files inherit the caller's settings.**
+  `GIT_LITERAL_PATHSPECS=1` turns magic pathspecs into literal names that match
+  nothing, with exit 0: a false "clean". Without `-z`, `ls-files`, `status`,
+  `diff --name-only` and `grep -l` C-quote unusual names (`core.quotePath`);
+  observed in practice, a secret scan reported clean while skipping a key file
+  with an accented name. A check that must fail closed sets
+  `GIT_LITERAL_PATHSPECS=0`, anchors with `:(top,glob)` (exclusions
+  `:(top,glob,exclude)`), reads with `-z`, and errors when the index cannot be
+  listed. `.gitignore` does not stop `git add -f`.
+- **A commit can carry a guessed identity and start work behind it.** With none
+  configured, git may build one from the OS user and host, which puts a real
+  name into the object (`user.useConfigOnly=true` refuses instead). `commit`
+  may also start auto maintenance that runs on after it returns; pass
+  `-c maintenance.auto=false -c gc.auto=0` where the repository's bytes must
+  stay still.
+- **Two results that read as more than they are.** `fsck --unreachable` exits 0
+  even when it prints objects, so test its output. `archive --format=zip` bytes
+  depend on `TZ`, so fix it before comparing or checksumming archives.
 - **Plumbing output is stable; porcelain output is not.** Parse `--porcelain`,
   `-z` or plumbing output in scripts. Human-facing output changes between
   releases and with the user's configuration (color, pager, locale).

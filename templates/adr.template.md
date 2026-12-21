@@ -47,6 +47,8 @@ What changes as a result of this decision. Include:
   decision no check pins is one a future session re-argues instead of
   checking.
 - Effect on the wiki (new libraries to wikify, idioms to record).
+- What this does NOT close: the nearby risks, findings or questions a
+  reader could wrongly credit this decision with settling.
 
 ## Alternatives considered
 

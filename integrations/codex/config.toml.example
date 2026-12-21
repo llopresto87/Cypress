@@ -65,3 +65,11 @@ enabled = true
 [[skills.config]]
 path = "/abs/path/to/project/.agents/skills/validate-knowledge/SKILL.md"
 enabled = true
+
+[[skills.config]]
+path = "/abs/path/to/project/.agents/skills/baton-pass/SKILL.md"
+enabled = true
+
+[[skills.config]]
+path = "/abs/path/to/project/.agents/skills/explain-simply/SKILL.md"
+enabled = true

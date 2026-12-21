@@ -19,7 +19,7 @@ load_when:
   - "checksum byte order disagrees between sources"
   - "first live call to the device"
 prevents: A guessed frame layout or checksum is sent straight to a live device, a write runs before any read was cross-checked on a second channel, and a codec tested only against its own fixtures fails on the real wire.
-est_tokens: 3344
+est_tokens: 3897
 ---
 
 # Suggested skill: characterize-undocumented-device-protocol
@@ -87,6 +87,15 @@ Two rules specific to protocols:
 - **A source can corroborate part of the protocol.** An advisory for an older
   model may share the command codes and differ in framing. Record exactly
   what each source supports, field by field.
+- **The target's own web client is a source.** When the device serves a web
+  interface, its client bundle names the endpoints, parameters and value
+  sets the vendor actually calls. Anchor each fact by the symbol it was read
+  from, and flag dead code the interface never reaches. Record the naming
+  convention the endpoints follow and every exception to it.
+- **The interface's options are not the server's rules.** A choice the UI
+  hides or greys out may be accepted by the server, and a privilege gate is
+  mapped by a sweep, not read from the UI. Every probe that logs in counts
+  against the device's failed-login counters.
 
 Write the result into `<PROTOCOL_DOC>` before writing code: the frame layout
 (start byte, address, command, length, payload, checksum), each field's width
@@ -180,9 +189,29 @@ The write fails loudly when it does not succeed:
 - A refusal path never observed live stays an open acceptance item in the
   spec. It is not a silent pass.
 
+The first write of each settings family is a write-back of the value the
+device already holds, so it proves the write path without changing the
+device. Record in the contract what discovery wrote, and that those writes
+were write-backs.
+
 A one-shot action (a relay pulse, a door release) has no state to read back
 and converge. The spec says so, and the run reports a change on each
-acknowledged send.
+acknowledged send. Operating one safely, observed in practice:
+
+- A single-target guard runs before any packet is sent: exactly one host is
+  in the run, and only when the apply switch is true.
+- The apply flag is given per run, never stored in a file.
+- Ask which target; never guess it, and never try candidates in turn. Retry
+  at most once, after the operator confirms.
+- A request to "check" or "test" the action is a dry run, and the dry-run
+  output is what proves the target's identity before the live send.
+- A protocol with no identity in its frames leaves no audit trail of who
+  sent the action: the run's own log is the only record.
+
+Work on automation that drives real hardware keeps a safety envelope: never
+run the physical action while developing; live runs are read-only; a write
+goes only back to the value held; never print a secret; report counts, not
+records.
 
 ## 6. Record the security posture as a finding
 
@@ -224,6 +253,14 @@ write, and re-measure every limit the plant encoded.
   client side (a malformed frame, a local file the client tried to read) says
   nothing about the device. Confirm a request reached the device before
   recording what the device refused.
+- **Sweeping the login account's own privilege field locks it out.** Mapping
+  a privilege gate by changing the privilege of the account you are logged in
+  with can remove the access the sweep needs. Sweep a second, disposable
+  account.
+- **Two inventory hosts that answer as one device are one device.** When two
+  addresses return the same serial number, the same user set and the same
+  session store, dedupe by that identity before any write, or one device is
+  changed twice.
 - **The device's address in a response can differ from the request.** Some
   protocols accept a wildcard address in a request and echo the real one in
   the response. Parse the response's address; do not assert it equals what

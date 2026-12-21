@@ -70,6 +70,11 @@ tools/spec-convert.py runs only when the steward starts it.
 
 Usage:
   graft-run.py <plant-root> <seed-root> --stage <dir> [--tools <a,b,...>]
+               [--exclude <rel>]...
+--exclude names a plant path (worktree scratch, say) that step 1 leaves out of
+the copy and its link scan; the report lists it. Nothing else is left out. It
+refuses a path the graft reads or the install writes (the graph, the stamp, the
+kernel files, the harness directories, .claude/worktrees excepted).
 The stage must not exist yet, or be an empty directory. The plant must carry a
 stamp (.cypress/seed.json). Its `tools` names the adapters to re-install, and
 --tools, when given, names them instead. A stamp older than the `tools` key
@@ -125,21 +130,28 @@ MAINTENANCE_WAIT = 30        # seconds copy_tree waits for that maintenance's lo
 
 def parse_args(argv):
     pos, opts = [], {"stage": None, "tools": None}
+    exclude = []
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in ("--help", "-h"):
             print(__doc__)
             sys.exit(0)
-        if a in ("--stage", "--tools"):
+        if a in ("--stage", "--tools", "--exclude"):
             if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
                 print(f"  !! {a} needs a value")
                 sys.exit(2)
-            opts[a[2:]], i = argv[i + 1], i + 2
+            if a == "--exclude":
+                exclude.append(argv[i + 1])
+            else:
+                opts[a[2:]] = argv[i + 1]
+            i += 2
             continue
         if a.startswith("--stage=") or a.startswith("--tools="):
             key, _, val = a[2:].partition("=")
             opts[key] = val
+        elif a.startswith("--exclude="):
+            exclude.append(a.partition("=")[2])
         elif a.startswith("-"):
             print(f"  !! unknown option {a}")
             sys.exit(2)
@@ -148,7 +160,7 @@ def parse_args(argv):
         i += 1
     stage = opts["stage"]
     if len(pos) != 2 or not stage:
-        print("  !! want <plant-root> <seed-root> --stage <dir> [--tools <a,b,...>]")
+        print("  !! want <plant-root> <seed-root> --stage <dir> [--tools <a,b,...>] [--exclude <rel>]...")
         sys.exit(2)
     tools = None
     if opts["tools"] is not None:
@@ -158,7 +170,7 @@ def parse_args(argv):
             print(f"  !! --tools wants adapter names from {', '.join(ADAPTER_PROJECTIONS)}; "
                   f"got {opts['tools']!r}")
             sys.exit(2)
-    return Path(pos[0]), Path(pos[1]), Path(stage), tools
+    return Path(pos[0]), Path(pos[1]), Path(stage), tools, exclude
 
 
 # The projection each adapter leaves in a plant: the directory install.sh
@@ -228,6 +240,61 @@ def refuse_stage(plant: str, seed: str, stage: str):
     return None
 
 
+# What a graft reads or the install writes, from the plant root. Leaving any of
+# it out of the copy would rehearse another plant.
+READ_BY_A_GRAFT = (GRAPH_HOME, STAMP_REL, *KERNEL_BACKUPS, ".claude", ".codex", ".opencode",
+                   ".github", ".prime", ".agents", "opencode.json")
+WORKTREES = ".claude/worktrees"   # scratch under a harness directory
+
+
+def resolve_route(path: Path):
+    """(every link the filesystem follows to reach `path`, where it arrives)."""
+    links, todo, here = [], list(path.parts[1:]), Path(path.anchor)
+    while todo:
+        part = todo.pop(0)
+        step = here.parent if part == ".." else here / part
+        if step.is_symlink() and len(links) < 40:
+            links.append(step)
+            target = Path(os.readlink(step))
+            if target.is_absolute():
+                here, todo = Path(target.anchor), list(target.parts[1:]) + todo
+            else:
+                todo = list(target.parts) + todo
+        else:
+            here = step
+    return links, here
+
+
+def refuse_exclude(plant: Path, rel: str):
+    """The reason this --exclude is refused, or None. Paths are compared as the
+    filesystem resolves them, links under a protected directory included."""
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or not p.parts:
+        return f"--exclude {rel}: want a path inside the plant, relative to its root"
+    # spelled as the directory entries are: the copy matches names exactly
+    at = plant
+    for part in p.parts:
+        if not at.is_dir() or part not in os.listdir(at):
+            return f"--exclude {rel}: the plant has no such path"
+        at = at / part
+    plant = Path(os.path.realpath(plant))
+    out = Path(os.path.realpath((plant / p).parent)) / p.name    # the entry the copy omits
+    scratch = within(str(out), str(plant / WORKTREES))
+    seen, todo = set(), [(plant / k, k) for k in READ_BY_A_GRAFT]
+    while todo:
+        path, kept = todo.pop()
+        links, end = resolve_route(path)
+        holds = [str(x) for x in links + [end]]
+        if (any(within(h, str(out)) for h in holds)
+                or (within(str(out), str(end)) and not (scratch and kept == ".claude"))):
+            return f"--exclude {rel}: it would leave {kept}, or part of it, out of the rehearsal"
+        if str(end) not in seen and end.is_dir():
+            seen.add(str(end))
+            todo += [(c, kept) for c in end.iterdir()
+                     if (c.is_symlink() or c.is_dir()) and c != plant / WORKTREES]
+    return None
+
+
 def read_stamp(root: Path) -> dict:
     try:
         data = json.loads((root / STAMP_REL).read_text())
@@ -251,7 +318,7 @@ def gate_rows(seed: Path):
     return rows
 
 
-def copy_tree(src: Path, dst: Path):
+def copy_tree(src: Path, dst: Path, exclude=()):
     """The plant, byte for byte: links stay links, and anything that is not a
     regular file (a socket, a fifo) is skipped, because opening one blocks.
 
@@ -265,10 +332,13 @@ def copy_tree(src: Path, dst: Path):
     def copy(s, d):
         if stat.S_ISREG(os.lstat(s).st_mode):
             shutil.copy2(s, d)
+    def ignore(d, names):
+        base = Path(d).relative_to(src)
+        return [n for n in names if (base / n).as_posix() in exclude]
     git_dir = os.path.join(str(src), ".git") + os.sep
     for attempt in range(1, COPY_ATTEMPTS + 1):
         try:
-            shutil.copytree(src, dst, symlinks=True, copy_function=copy)
+            shutil.copytree(src, dst, symlinks=True, copy_function=copy, ignore=ignore)
             return
         except shutil.Error as e:
             errors = e.args[0] if e.args and isinstance(e.args[0], list) else []
@@ -440,7 +510,7 @@ def line_of(text: str, pattern: str) -> str:
 
 
 def main() -> int:
-    plant_arg, seed_arg, stage_arg, tools_arg = parse_args(sys.argv[1:])
+    plant_arg, seed_arg, stage_arg, tools_arg, exclude_arg = parse_args(sys.argv[1:])
     plant, seed = Path(os.path.realpath(plant_arg)), Path(os.path.realpath(seed_arg))
     stage = Path(os.path.realpath(stage_arg))
     if not plant.is_dir():
@@ -453,7 +523,9 @@ def main() -> int:
     if plant == seed:
         print(f"  !! the plant and the seed are the same directory ({plant}); refusing")
         return 2
-    why = refuse_stage(str(plant), str(seed), str(stage))
+    exclude = {Path(x).as_posix() for x in exclude_arg}
+    why = refuse_stage(str(plant), str(seed), str(stage)) or next(
+        filter(None, (refuse_exclude(plant, x) for x in exclude_arg)), None)
     if why:
         print(f"  !! refused: {why}")
         return 2
@@ -483,10 +555,12 @@ def main() -> int:
     stage.mkdir(parents=True, exist_ok=True)
     run = Run(seed, stage, copy)
     run.logs.mkdir()
-    copy_tree(plant, copy)
+    copy_tree(plant, copy, exclude)
     print(f"graft-run: plant {plant}")
     print(f"graft-run: seed {seed}")
     print(f"graft-run: stage copy {copy} (logs in {run.logs})")
+    if exclude:
+        print(f"graft-run: excluded from the stage copy (--exclude): {', '.join(sorted(exclude))}")
     escaping = links_into(copy, str(plant))
     if escaping:
         print(f"  !! {len(escaping)} symlink(s) in the plant resolve into the plant itself, so a "
@@ -1023,6 +1097,23 @@ def check_prose(run, ev):
                    "Phases 4-6 write")
 
 
+def seed_kernels(run) -> dict:
+    """{bytes: its name} of every seed kernel the installer counts as the
+    seed's own (install.sh earlier_seed_kernel): the current one and, when the
+    seed root is a Git work tree, each revision of core/AGENTS.md."""
+    kernels = {}
+    def git(*args):
+        return subprocess.run(["git", "-C", run.seed, *args], capture_output=True, env=run.env)
+    top = git("rev-parse", "--show-toplevel")
+    if top.returncode == 0 and os.path.samefile(top.stdout.decode().strip(), run.seed):
+        for rev in git("log", "--format=%H", "--", "core/AGENTS.md").stdout.decode().split():
+            old = git("show", f"{rev}:core/AGENTS.md")
+            if old.returncode == 0:
+                kernels[old.stdout] = f"seed revision {rev[:12]}"
+    kernels[(run.seed / "core/AGENTS.md").read_bytes()] = "the current seed kernel"
+    return kernels
+
+
 def check_adopted(run, ev):
     date = ev["date"]
     baks = sorted(p for p in ev["new"] if p.split(".bak-")[0] in KERNEL_BACKUPS) if date else []
@@ -1033,23 +1124,20 @@ def check_adopted(run, ev):
     unmatched = [b for b in baks if b not in text]
     # install.sh deliberately omits an unchanged seed kernel from the
     # instruction ledger. Prove that independently from the backed-up bytes.
-    forwarded = []
+    forwarded, named = [], []
     if unmatched:
-        kernels = {(run.seed / "core/AGENTS.md").read_bytes()}
-        if ev.get("base_rev"):
-            old = subprocess.run(["git", "-C", run.seed, "show", f"{ev['base_rev']}:core/AGENTS.md"],
-                                 capture_output=True, env=run.env)
-            if old.returncode == 0:
-                kernels.add(old.stdout)
+        kernels = seed_kernels(run)
         for b in unmatched:
             path = run.copy / b
             if path.is_file() and not path.is_symlink():
-                body = path.read_bytes()
-                if body.removeprefix(b"@AGENTS.md\n\n") in kernels:
+                body = path.read_bytes().removeprefix(b"@AGENTS.md\n\n")
+                if body in kernels:
                     forwarded.append(b)
+                    named.append(f"{b} = {kernels[body]}")
         unmatched = [b for b in unmatched if b not in forwarded]
     open_rows = len(re.findall(r"^- \[ \] ", text, re.M))
-    why = (f"{len(baks)} kernel backup(s), {len(forwarded)} verified seed copies, "
+    why = (f"{len(baks)} kernel backup(s), {len(forwarded)} verified seed copies"
+           + (f" ({'; '.join(named)})" if named else "") + ", "
            f"{len(unmatched)} with no ledger row"
            + (f" ({', '.join(unmatched)})" if unmatched else "")
            + f"; {open_rows} unstruck row(s) for docs-librarian")

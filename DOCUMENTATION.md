@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 12.0.0
+- Version documented: 12.1.0
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -1015,7 +1015,7 @@ designer works beside the architect in step 2.
 
 ## 8. Skills, templates, and briefs
 
-### 8.1 The 16 skills
+### 8.1 The 18 skills
 
 Skills are composable procedures, one node each in `skills/`:
 
@@ -1029,6 +1029,11 @@ Skills are composable procedures, one node each in `skills/`:
 - Bootstrap/adoption: `adopt-existing` (greenfield entry is `protocol.from-scratch`)
 - Code questions: `source-index` (how to use `docs/graph/source-index.py`
   and act on its build report)
+- Sessions and decisions: `baton-pass` (before a compaction or pause, write
+  what only the conversation holds into the session record; `/baton-pass`
+  or the words "baton pass"), `explain-simply` (opened only by the owner, `/explain-simply` or
+  "eli5 this decision": a pending decision explained under eight fixed
+  headings)
 
 ### 8.2 The artifact templates
 
@@ -1118,7 +1123,8 @@ and then stops. Its standalone entry is `GRAFT_PROMPT.md`. Its mechanical
 steps run from the seed, and none of these tools is placed into a plant:
 `tools/graft-ledger.py` prints the base and each machinery file's three-way
 class, `tools/graft-run.py` rehearses the install, engines, audits and lints on
-a copy outside the plant and prints the gate table, `tools/graft-graph-engine.py`
+a copy outside the plant and prints the gate table (`--exclude <rel>` leaves
+named scratch out of the copy), `tools/graft-graph-engine.py`
 reconciles the engines, `tools/graft-shapes.py` checks project records and
 can apply a reviewed lifecycle migration with external backups,
 `tools/graft-ready.py` checks the applied workflow, record compatibility
@@ -1604,7 +1610,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 907 lines (`protocols/graft.md`) and the median is 167 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 931 lines (`protocols/graft.md`) and the median is 169 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>

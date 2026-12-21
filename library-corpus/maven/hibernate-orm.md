@@ -102,19 +102,49 @@ https://docs.hibernate.org.
   renamed field becomes a new column beside the old one (which still holds the
   data), a smaller `@Size` leaves existing rows alone, and a removed entity
   leaves its table. When several deployables map the same tables and each runs
-  `update`, the schema is whatever the last one to boot produced. With
+  `update`, the schema is whatever the last one to boot produced. It also
+  makes an image rollback asymmetric (observed in practice): reverting the
+  image does not revert the schema. After a field rename ran forward, the new
+  column holds every row written since, and the rolled-back code reads the old
+  column and sees none of them, a silent divergence that looks like a
+  successful restore; a narrowed size never reached existing rows, so there is
+  nothing to undo; and where several services share the database, boot order
+  decides the schema, so a per-service rollback is not isolated. Treat every
+  entity edit as a migration event outside a generic image rollback. With
   Hibernate Validator on the class path, Bean Validation constraints (`@Size`,
-  `@NotNull`) also shape the generated DDL (column length, nullability), so two
-  copies of one entity that differ only in validation annotations generate
-  different schemas. Compare the copies' annotations to check they agree, and
-  treat adding a missing constraint to a table that holds rows as a migration.
-- **Cascading persist onto a reference the client chose.** With
-  `cascade = ALL` (or `PERSIST`) on an association, a parent built from a
-  request that carries an existing child's id makes `persist` meet a detached
-  instance and fail with "detached entity passed to persist". Resolve the
-  reference by id first (`getReference` or a lookup), answer a missing id with
-  a client error, and keep cascades off associations that point at shared
-  reference data.
+  `@NotNull`) also shape the generated DDL (column length, nullability). The
+  translation is on by default; `hibernate.validator.apply_to_ddl=false` turns
+  it off and `org.hibernate.validator.group.ddl` limits it to the listed
+  groups. So two copies of one entity that differ only in validation
+  annotations generate different schemas: observed in practice, on an empty
+  database the first service to boot decides each column, and a copy without
+  `@Size(max=N)` creates `varchar(255)`, the default length, which is the
+  evidence that the constraint never reached the schema. Compare the copies'
+  annotations to check they agree, and treat adding a missing constraint to a
+  table that holds rows as a migration.
+- **Cascading onto a reference the client chose.** Jakarta Persistence applies
+  persist to every association annotated `cascade = PERSIST` (or `ALL`), and
+  allows the `EntityExistsException` for a detached instance to surface at
+  `persist` or only at flush or commit; Hibernate reports it as "detached
+  entity passed to persist". So a parent built from a request that carries an
+  existing child's id fails on create. Resolving the child by id is not enough
+  when a DTO-to-entity mapper builds the parent: the mapper makes a new child
+  instance that carries the id, the parent (id null, so a Spring Data `save`
+  treats it as new and calls `persist`) still cascades onto it. The update
+  path of the same shape fails silently: with cascade `MERGE` (or `ALL`) the
+  client-built child is "merged recursively", so its fields overwrite the
+  shared child row. Fix it once, where the persist or merge happens, for every
+  caller: persist the parent with its cascaded associations set to null, then
+  set the managed child read from the database and save again (a merge); on
+  update, replace the child with the database row before the merge. The rule
+  for the reference itself: a null child stays null, a child with no id is a
+  client error (the server never creates a shared child through a cascade),
+  and an unknown id is not-found. Keep cascades off associations that point
+  at shared reference data. On the 5 line (the merge listener source; later
+  lines not checked) merging an uninitialized proxy copies nothing: the
+  listener logs "Ignoring uninitialized proxy" and returns the entity loaded
+  by id without cascading or copying values, so a `getReference` child is
+  safe against overwrite but carries no state into a merge.
 - **Schema-qualified tables.** `@Table(schema = "...")` has no effect on MySQL,
   where a schema is the database, but is real on H2 and PostgreSQL, and
   Hibernate will not create the schema. A mapping that works in production can
@@ -209,4 +239,5 @@ https://docs.hibernate.org.
 - https://hibernate.org/orm/
 - https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html
 - https://docs.hibernate.org/orm/7.0/migration-guide/migration-guide.html
+- https://docs.hibernate.org/validator/5.0/reference/en-US/html/validator-integration.html (Bean Validation to DDL)
 - https://mvnrepository.com/artifact/org.hibernate.orm/hibernate-core

@@ -133,6 +133,9 @@ except yaml.YAMLError as exc:            # base class for parse/scan errors
   token can read as a number or a time, an unquoted version-like string can read
   as a float, and tabs are not valid indentation. Quote anything whose type
   matters.
+- **A repeated mapping key is silent**: `safe_load` keeps the last one, which
+  can empty a deny list. And the float grammar is narrower than it looks:
+  `1.0e+300` loads as a float, while `1.0e300` and `1e+300` load as strings.
 - **The install line can be the only thing holding a host together and be covered
   by nothing.** Provisioning scripts frequently have no automated test, so
   deleting the line that installs this library survives an entire test suite.

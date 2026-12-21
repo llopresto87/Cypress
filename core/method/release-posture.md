@@ -29,8 +29,9 @@ load_when:
   - "same scan on several paths, parity, missing report read as zero, expired suppression"
   - "which increment lands first, the irreversible step and the landing order"
   - "ship the release order across services, canary the lowest-risk one then fan out"
+  - "publish scan evidence to a client, scrub host paths, raw scanner output in a permanent history"
 prevents: Promoting a rebuilt artifact instead of the attested one, with an unrehearsed rollback and the irreversible steps taken first.
-est_tokens: 3048
+est_tokens: 3627
 ---
 
 # Release posture
@@ -107,13 +108,17 @@ and why, and keep the old anchors until the gate passes. Refuse a
 generic rollback across an irreversible migration; where deployments
 auto-apply migrations, record that reverting the artifact does not
 revert the schema; removing a migration's reverse path is a recorded
-decision in the rollback runbook. A release checklist covers both sides
-of every contract change, migration and rollback compatibility, the
-absence of secrets or real data in fixtures
-(`method.stewardship-posture`), and what the release deliberately does
-not include. A missing or unrehearsed path is recorded `absent` with a
-date (`protocol.verify` gate states), never implied. Under
-`ephemeral-test` a deferred rehearsal is tolerable; under
+decision in the rollback runbook. After a column widening the app-only
+rollback comes first, because code expecting the narrow column has no
+failure mode reading a wider one; the schema rollback runs only after a
+read-only gate query returns zero rows longer than the old limit, with
+writers quiesced, and shortening stored values is an owner decision. A
+release checklist covers both sides of every contract change, migration
+and rollback compatibility, the absence of secrets or real data in
+fixtures (`method.stewardship-posture`), and what the release
+deliberately does not include. A missing or unrehearsed path is recorded
+`absent` with a date (`protocol.verify` gate states), never implied.
+Under `ephemeral-test` a deferred rehearsal is tolerable; under
 `real-production` it is `hotfix`-class debt with an owner.
 
 ## 3. Pin the whole resolved graph through one governing source
@@ -129,7 +134,9 @@ toolchain pin does not reach the container base image: pin that
 separately, and check that compile target and runtime base agree. A
 range is a compatibility policy, never proof of the installed version;
 bounded ranges without a committed lock are a recorded reproducibility
-gap.
+gap. A version pin held in a CI variable store is an unreviewed pin: one
+edit changes what the next run pulls, with no diff; inventory it beside
+the file pins.
 
 Every hand-pin outside the governing source is an exception justified
 and recorded on the dependency's library page (`protocol.ingest-library`),
@@ -169,7 +176,32 @@ resolved target sets and per-target outcomes, because equal finding
 counts can hide different targets. A missing report renders as
 unavailable, never as zero, and only a run that covered the full
 declared scope is release evidence; a narrower path says it is narrower
-in every artifact it writes.
+in every artifact it writes. The parity verifier validates both sides
+and fails closed: a malformed index read as empty passes by vacuity, and
+duplicates collapse in a set. A one-sided run writes no report shaped
+like a pass, and a cross-revision pair is refused unless declared. Equal
+tool versions prove nothing; the digest is the identity. A measuring
+tool's non-zero exit is data, not step failure; an unreached domain
+reads `not_measured`, never omitted, and `unavailable` stays apart from
+`not_declared`.
+
+What scan evidence enters a permanent, never-deleted history is chosen
+by that history's purpose (readable summaries), never by reusing a
+neighbouring list such as what an archive may attach; raw output, which
+keeps file, line, commit and fingerprint, goes in an expiring run
+artifact. A guard that checks a secret set built from scanner findings
+checks that each stored secret is a value: a stored value that appears
+immediately before `=` or `:` in another finding is the keyword the
+capture group caught, and the guard refuses the whole set by name, never
+repairing it with a length floor or an entropy test. On a self-hosted
+runner whose OS user, hostname and runner name are one word, every
+absolute path a tool writes is a host identifier: scrub at the
+client-facing publish stage, not at measurement, longest first,
+case-insensitively, in text files only, with ASCII placeholders (angle
+brackets vanish in rendered Markdown); rewrite archive members in place
+keeping name, order, date and attributes; and refuse to scrub an
+identifier short enough to occur inside ordinary words unless a minimum
+length or a word boundary bounds it.
 
 Each upgrade or deliberate non-upgrade is decided on whether the
 advisory is actually reachable in this codebase and whether the newer
@@ -206,14 +238,18 @@ adopted one by one where the blast radius is named
 Where two or more steps interact, their order is load-bearing and stated
 as a binding constraint, justified by what the wrong order would hide.
 Reversible, low-blast-radius increments land first and prove the rule;
-the irreversible step is named as such and lands only with all reversible
-evidence already green. Order the steps so a loud failure stays loud: a
-change that removes a failure's reproduction lands only after its
-evidence is captured (a cache that would drive the failure count to zero
-without fixing the defect waits for the trace); a validation, threshold,
-or metric is gated behind the fix that makes a corrupt input real; when
-a file governed by an exclusion rule moves, the rule changes first and
-the file second.
+the irreversible step is named as such and lands only with all
+reversible evidence already green. Order the steps so a loud failure
+stays loud: a change that removes a failure's reproduction lands only
+after its evidence is captured (a cache that would drive the failure
+count to zero without fixing the defect waits for the trace); a
+validation, threshold, or metric is gated behind the fix that makes a
+corrupt input real; when a file governed by an exclusion rule moves, the
+rule changes first and the file second. A shared module is born as a
+pure move and gains behaviour in a later change, or a red pin could come
+from either and nothing tells which. Register a trigger only once its
+run can pass, or red becomes the normal colour and a real red is lost in
+it.
 
 The same ordering binds the tool that produces the change. A tool that
 generates or recovers a change only stages it: it writes its candidate
@@ -228,20 +264,22 @@ per-operation flag); this paragraph adds only the release-side steps.
 ## 6. Roll out one lowest-risk target at a time, in a recorded order
 
 Deploy and migrate one component or consumer at a time in an explicit,
-recorded dependency order: the lowest-value target first to shake out the
-mechanism, the highest blast radius last, health criteria at each step
-(running, healthy, restart count zero), the rollback point captured
+recorded dependency order: the lowest-value target first to shake out
+the mechanism, the highest blast radius last, health criteria at each
+step (running, healthy, restart count zero), the rollback point captured
 beforehand, a per-target reversal path. Fleet-wide risky operations run
 serialized; propagating a change beyond the primary write is a separate
-decision with its own explicit flag. Preserve the ability to build,
-deploy, and migrate one component at a time: a restructure that makes
-the unit of change all-or-nothing is the largest one-way door a program
-can open. Where a component resolves its dependency once at startup,
-deployment order is load-bearing: write the rule down the first time it
-bites, then fix it in configuration so order stops mattering. A change
-to the single component all traffic passes through needs explicit human
-authorization, a written step order, and the gate that would catch a
-regression at each step.
+decision with its own explicit flag. Two changes reach production in
+separate merges, each with a watched run, because one merge cannot be
+bisected. Preserve the ability to build, deploy, and migrate one
+component at a time: a restructure that makes the unit of change
+all-or-nothing is the largest one-way door a program can open. Where a
+component resolves its dependency once at startup, deployment order is
+load-bearing: write the rule down the first time it bites, then fix it
+in configuration so order stops mattering. A change to the single
+component all traffic passes through needs explicit human authorization,
+a written step order, and the gate that would catch a regression at each
+step.
 
 **Lockstep versus incremental** is decided by whether the running system
 can hold a mixed state and whether there are live users to protect, not

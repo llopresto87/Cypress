@@ -69,8 +69,14 @@ subdirectories when the catalog grows. Currently populated:
   configuration and secret contract across source and deploy manifests),
   `legacy-runtime-reconstructor` (a runtime world that is gone, rebuilt
   from evidence).
+- Owners of a product surface's rules, each narrowing `implementer`:
+  `media-ingest-engineer` (untrusted media upload to delivered variant),
+  `identity-and-session-engineer` (accounts, credentials and sessions),
+  `moderation-and-audit-engineer` (reports, moderation acts and their audit
+  trail).
 - Evidence and reporting: `claim-verifier` (re-tests recorded claims),
-  `report-editor` (re-cuts a finished report for another reader).
+  `report-editor` (re-cuts a finished report for another reader),
+  `release-baseline-measurer` (the measured baseline record of a release).
 
 ## The withdraw contract (consumed by `grow`, `graft` and commission)
 

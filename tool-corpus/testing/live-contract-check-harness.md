@@ -195,6 +195,7 @@ token runs as its own command, outside any `curl` command.
 
 ```bash
 #!/usr/bin/env bash
+# usage-begin
 # contract-checks.sh: live black-box checks of a deployed service, grouped by
 # contract, each group run in RED mode (the defect must still show) or GREEN
 # mode (the contract must hold). Needs bash, curl >= 7.55 (-H @file) and
@@ -214,6 +215,7 @@ token runs as its own command, outside any `curl` command.
 # Exit: 0 = no FAIL, no RED-UNEXPECTED-GREEN, no HARNESS-ERROR;
 #       1 = otherwise; 2 = usage or preflight abort before any check,
 #       or the harness itself broke mid-run (no RESULT line).
+# usage-end
 set -euo pipefail
 umask 077
 
@@ -298,7 +300,7 @@ run_ITEMS() {
 RED=$'\e[31m'; GRN=$'\e[32m'; YEL=$'\e[33m'; NC=$'\e[0m'
 [ -t 1 ] || { RED=""; GRN=""; YEL=""; NC=""; }
 die2() { echo "${RED}ABORT${NC} $1" >&2; exit 2; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '/^# usage-begin$/,/^# usage-end$/p' "$0" | sed -e '/^# usage-/d' -e 's/^# \{0,1\}//'; }
 
 phase() { local v="PH_$1"; printf '%s' "${!v:-}"; }
 set_phase() {                                 # set_phase red|green "G1,G2" | ALL
@@ -751,6 +753,10 @@ the second passes. A real pre-7.55 curl was not run in this pass.
   account (`tool-corpus/ops/disposable-test-identity-provisioner.md`).
 - **`-k` hides a broken certificate.** It is opt-in (`CURL_INSECURE=1`) and
   only for an edge whose self-signed certificate you put there yourself.
+- **A line-numbered help printer truncates silently.** `sed -n '2,20p' "$0"`
+  stops printing `--help` at a fixed line, so a header that grows loses its
+  last lines with no error. The skeleton prints everything between the
+  `# usage-begin` and `# usage-end` marker lines instead.
 - **Empty arrays and `set -u` on bash 3.2.** `"${arr[@]}"` on an empty array
   is an unbound-variable error before bash 4.4 (3.2 is the macOS system
   bash). The skeleton expands `CURL_K` as `${CURL_K[@]+"${CURL_K[@]}"}` for
@@ -826,3 +832,6 @@ each fail.
   `2`; the lint joins continuation lines, catches `-sv`, `-sd` and
   `--data-ascii`, and exits `2` on a usage error; the self-test passes on
   bash 3.2; by tool-smith.
+- 2026-11-20: `--help` prints the header between two marker lines instead of
+  a fixed line range, which had truncated a grown header in practice (§5);
+  harvest.

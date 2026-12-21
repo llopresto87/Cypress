@@ -39,7 +39,7 @@ load_when:
   - "chronic red gate, always red for an unrelated cause"
   - "tests whose subject is outside the shipped perimeter, excluded or skipped"
 prevents: Gates that run and assert nothing, so green means the command exited zero rather than that the behavior holds.
-est_tokens: 5706
+est_tokens: 5926
 command: true
 ---
 
@@ -166,7 +166,17 @@ operation it checks: a probe with less access than the copy, the
 migration, or the scan it verifies silently skips what it cannot read,
 and the shortfall reads as a defect in the subject. Read absence ONLY
 from complete output: a search piped through a line cap is a sample, and
-a sample that missed the item proves nothing about it. So a gate returns its
+a sample that missed the item proves nothing about it. A recursive search
+from a root holding gitignored nested repositories returns zero with no
+error when the search tool honours ignore files (stock `grep -r` does not):
+name the nested paths or pipe a lister into the searcher
+(`find <paths> -name <f> | xargs grep -l`), and make the control a hit
+inside a nested repository. Some probe shapes fake absence on their own: a
+deleted symbol (pair the probe with `git log -S`), a structural-keyword
+probe (`grep 'class Foo'` cannot find a deleted Foo; search the bare name),
+an alternation holding a literal `\n` (it cannot match within one line),
+and a phrase split by a line wrap or by markup. Ask what state each
+sub-claim is in, never whether the whole is "done". So a gate returns its
 failing ids and a one-line summary and leaves the full log on disk, and a
 filter over its output keeps the command's exit status (the shell's
 `pipefail`, or the status captured before filtering) and hides no failure.
@@ -185,7 +195,9 @@ guarding condition, and a claim correct about *a* condition but wrong
 about *the* one that gates the risk reads exactly like a correct one, so
 it ends the scrutiny that would have found the gap. Where a gate or an
 audit has such a claim as its subject, verifying it means re-deriving that
-condition against the source, never re-reading the conclusion; a
+condition against the source, never re-reading the conclusion (a pass
+that re-reads the trail which produced the thing is not an independent
+witness: `method.decision-economy`); a
 security-relevant coverage claim earns that independent re-derivation
 whenever the stakes rise (a release gate, an audit), not inheritance. This
 leaves a fact the graph states settled (`rule.knowledge`): there the fact
@@ -194,12 +206,25 @@ test.
 
 A checker you own goes further: it counts what it examined and **fails
 when that count is zero inside its perimeter**: a glob that matched
-nothing, a suite that collected no tests. An empty subject set genuinely
+nothing, a suite that collected no tests. A nonzero count is not coverage
+either: the gate reports how many units it scanned against how many exist,
+and it enumerates by content, never by path convention, because an outlier
+at an unconventional path is skipped with no error. Compare the gate's
+read-set with the shipped set: a file outside a generator's declared set
+is not stale, not checked and not visible. An empty subject set genuinely
 outside the repository is an honest skip; inside it, an environment
 failure. The empty-input pass is the false green that hides every other
 one. It also reports every violation in its perimeter in one pass: a
 checker that halts at the first makes each fix cost another run, and
 its count of one says nothing about how many remain.
+
+A repaired checker of your own is shown red again on the input that defeated the old one. A
+baseline is pinned to the built artifact (binary and its libraries, never the
+launcher), or the gate compares a build with itself. A step that errored prints
+FAILED, never a zero, and each line of a sweep has its own planted control. The
+summary line is computed from the findings, and a check is cited from its own
+output line, never from the step list the gate is believed to run. One manifest
+drives both what is copied and what is hashed, re-enumerated after the run.
 
 An exit code says a process ended, not that a property held, and an input
 handed to a tool is not yet an input it applied:
@@ -210,6 +235,10 @@ handed to a tool is not yet an input it applied:
   version the project pins, one that fails if the tool ignores or rejects
   the input, is that evidence (the inert item announcing itself,
   `method.restrictive-policy` §8).
+- **Acknowledged is not done.** A started reply, an opt-out or offload flag, or
+  an interface that is up proves acceptance. Prove the effect where it arrives
+  (a traffic counter, an observer shown to see known traffic, the receiver of an
+  exclusion), and hold a fix past the time the failure took to appear.
 - **One exit code, two meanings.** Before filing a non-zero exit as
   findings from a tool whose exit code means both "fatal error" and
   "findings", show which of the two it was; a wrapper that makes the two
@@ -252,6 +281,18 @@ declaration form, filter comments out, or parse the file; for history,
 read a name-only listing rather than output that also prints commit
 messages. When a worker's count differs from yours, recheck your own
 pattern first.
+
+Sets and totals carry the same trap. Find a set by the property that
+defines membership (a `.git` probe for repositories), never by a name glob;
+when a total comes back right, check the parts. The readers of a renamed
+file fall into resolution classes (through the constant, through literal
+paths, through a pipeline parameter no code grep sees), and classifying
+them is a separate axis from covering them. A sweep for a retracted claim
+yields a list to inspect, not a verdict. Two sources that agree prove
+nothing about hosted-platform state: read that state itself as a third
+layer. A live gate whose pipeline never executes the changed template
+proves nothing about it. A wrong statement two agents repeat from one
+source is corrected where it was first written (`method.decision-economy`).
 
 Order protects the reading the same way the control does. The criterion
 that decides a change is written before the measurement runs; a result
@@ -476,6 +517,18 @@ rule; this section is about what a recorded assertion can have proved.
    entry that names it chronically red since a date, for a named reason,
    with an owner; that entry is what keeps the colour's meaning for
    everything else in the run.
+
+   A gate red because of a deviation the owner accepted is not chronic
+   red: its cause is the very property it guards. It is a named state
+   with three exits, and the choice is recorded. (1) Keep it red on
+   purpose: visible, but a new failure in that gate hides behind it, so
+   downstream stages run separately and the record says so. (2)
+   Allowlist it: green, but it hides the exposure and widens the rule for
+   every target, so only with a cited `deviation.*` node, whose
+   `ends_when` is its expiry.
+   (3) Remove the cause (for example, rebind the service to loopback and
+   reach it through a tunnel). An unmade choice leaves the gate red for
+   good.
 
    A gate that *does* execute and *does* assert can still lie by not
    discriminating what it claims. A recorded verdict uses only the words

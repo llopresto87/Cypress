@@ -37,19 +37,23 @@ arrays. PyPI package name `scipy`.
   `scipy.interpolate`, `scipy.linalg`, `scipy.stats`, `scipy.sparse` cover the
   rest of the numerical toolkit.
 - Explicit submodule imports (`from scipy import signal`) are the portable,
-  idiomatic form. Recent lines load submodules lazily on first attribute access,
-  so `import scipy; scipy.signal...` also works there; older lines may raise
-  `AttributeError`.
+  idiomatic form. Lazy access to subpackages arrived in 1.9.0: from 1.9.0 on,
+  `import scipy` then `scipy.signal...` works, and the release notes describe
+  it as mainly for interactive use and do not recommend it in code. Before
+  1.9.0, access a subpackage only after importing it explicitly; bare
+  attribute access may raise `AttributeError`.
 
 ## Idioms & best practices
 - Import the specific submodule you need rather than relying on attribute access
-  off bare `scipy`, which depends on the line's lazy loading.
+  off bare `scipy`, which works only from 1.9.0 and is meant for interactive
+  use.
 - Keep data in NumPy arrays and feed them directly to SciPy routines; avoid
   Python-level loops around per-element SciPy calls.
 - For smoothing a noisy series where peak height/position matters, prefer
   `savgol_filter` over a plain moving average.
-- Where your line has it, pass `scalar_first=True` to `from_quat` / `as_quat`
-  instead of reordering quaternion components by hand.
+- From 1.14.0, pass `scalar_first=True` to `from_quat` / `as_quat` (the
+  default is `False`, scalar-last) instead of reordering quaternion components
+  by hand.
 
 ## General pitfalls
 - **Quaternion ordering is a load-bearing cross-library convention.**
@@ -100,9 +104,9 @@ arrays. PyPI package name `scipy`.
 
 ### 1.x line
 - Every release this page covers is on the 1.x line, and features arrive
-  within it: lazy submodule loading and the
-  `scalar_first` argument on `Rotation` exist only on recent 1.x releases, so
-  check your pin before relying on either.
+  within it: lazy subpackage access from 1.9.0, and the `scalar_first`
+  argument on `Rotation.from_quat` / `as_quat` from 1.14.0. Check your pin
+  before relying on either.
 - The supported Python and NumPy windows move forward over the line (the
   toolchain roadmap lists them).
 

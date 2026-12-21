@@ -20,7 +20,7 @@ load_when:
   - "unknown agent type, specialist not registered, no such subagent"
   - "the roster was just installed, can I spawn it yet"
 prevents: Uncapped spawn chains, dispatches to unregistered specialist types, completed workers re-tasked as correspondents, and untraceable spawns.
-est_tokens: 2004
+est_tokens: 2060
 ---
 
 ## Delegation is bounded
@@ -83,7 +83,9 @@ top level of the plant's `docs/graph/agents/` and `docs/graph/skills/`
 (a skill as the flattened `docs/graph/skills/<name>.md`, projected to
 `<adapter>/skills/<name>/SKILL.md`) and skip `_`-prefixed files,
 `index.md` and `README.md`. Place each node at that level: a node one
-directory down is on disk and unspawnable.
+directory down is on disk and unspawnable. The host registers a specialist
+under its frontmatter `name` (the role), not its file name: a numbered file
+`NN-legal.md` spawns as `legal`.
 
 **Preflight once per protocol, before the first dispatch.** Attempt one
 throwaway dispatch of the type with a trivial task, or read the host's

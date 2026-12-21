@@ -69,7 +69,8 @@ chained-pipeline-run \
   never the content of what the run produced.
 - **Exit codes:** a closed vocabulary. 0 both runs (or the one run in
   `--first-only`) succeeded; 1 a run did not succeed; 2 a hard refusal fired
-  (§3) or a usage error (missing required flag, malformed parameters); adding
+  (§3) or a usage error (missing required flag, malformed parameters); 3 the
+  tool could not run or could not read the outcome; 130 cancelled; adding
   an outcome means adding a code, not overloading one.
 - **Preconditions:** network reach to the platform; a credential with
   permission to queue and read both named pipelines.
@@ -244,3 +245,5 @@ status, and a named reason on failure.
 - 2026-09-26 — created by
   docs-librarian.
 - 2026-09-26 — corrected after review: the true worst-case wait formula, printed at start; when not to use it; the `tail` pitfall; the real terminal-state regression test.
+- 2026-12-21: the exit vocabulary names 3 (could not run or read) and 130
+  (cancelled). By harvest.

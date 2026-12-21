@@ -163,7 +163,22 @@ commercial product that needs a licence key (Major lines).
   Without `UseEntityFrameworkOutbox` on the receive endpoints there is no
   consumer outbox and no inbox duplicate detection. Two services can therefore
   register the same package with different guarantees; check which side of
-  the commit a publish happens on before reasoning about delivery.
+  the commit a publish happens on before reasoning about delivery. Mapping
+  and migrating the inbox/outbox entities without either call yields tables
+  nothing writes to, a configuration that looks transactional and is not
+  (observed in practice): state each service's actual posture next to its
+  registration.
+- **With the bus outbox on, a publish no save follows is never sent.** The
+  bus outbox is container-wide: with `UseBusOutbox()`, messages published or
+  sent from a container scope go through the outbox by default, and for
+  Entity Framework the commit is `DbContext.SaveChangesAsync`, where a commit
+  with no pending changes is a no-op. Every publish site in that scope must
+  therefore be followed by `SaveChangesAsync` on the same context. Observed in
+  practice: enabling the bus outbox would have silently dropped every publish
+  not followed by a save (no exception, no log), including one from a
+  domain-event handler dispatched after the base `SaveChangesAsync` returned.
+  Before enabling it, list every publish site against the save that flushes
+  it.
 - **Outbox tables live in the application's database.** They are mapped into
   the `DbContext` and created by its migrations, so a schema or permission
   change to that database also affects message delivery. When several

@@ -2778,6 +2778,304 @@ collect_case RA-G1 case_graft_preserves_role_adaptations "GRAFT_PRESERVES_ROLE_A
 collect_case RA-G3 case_audit_source_loss_is_found_at_its_owner "GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER: a lost line in a graph source backup is CUSTOMIZED with no adaptation, with the same line in an adaptation and with an unrelated one; a derived file's own unchanged generated section is clean and every other change to it is found"
 collect_case RA-G4 case_run_names_each_adaptation_defect_and_clears_on_repair "GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR: an orphaned target, a collision, an incoming edge, an unsupported format and a malformed binding each block graft.gate.routes by class and node, report that a stopped installer placed nothing, and leave the plant byte-identical; the owner's repair clears the row in a second rehearsal that keeps the plant's edits and delivers the rule once per host"
 collect_case RA-G2 case_role_adaptation_downgrade_is_coordinated "ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED: an older engine routes a left-behind bound node; deleting it, moving only its reusable fact to its owner, or restoring machinery, graph and projections together leaves the obligation in no live input, host prompt or Prime brief, and no route names the node under either engine; stripping both fields alone leaves it routing (negative control)"
+
+# GA-K6: the plant changelog is append-only. A graft appends its entry; an
+# installer pass that replaced the whole file with that one entry lost every
+# earlier one. Given the pre-graft copy, --record checks that its bytes are a
+# prefix of the record and names a record that lost them TRUNCATED.
+case_audit_record_truncated_changelog() {
+  local p="$RW/kplant" pre="$RW/k5-pre.md" rc
+  k_fixture
+  cat > "$pre" <<'MD'
+# Changelog
+
+## 2026-01-02 — growth
+
+- grew the plant's first nodes
+MD
+  { cat "$pre"; cat <<'MD'
+
+# Graft — synthetic — seed 1.1.0 → 1.2.0 — 2026-03-04
+
+## Merged (holistic re-integration; steward-ratified)
+- `protocols/old.md` — kept: the plant's section — gained: the seed's step
+MD
+  } > "$p/docs/graph/changelog.md"
+  python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" --before "$pre" >"$RW/k5.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "a changelog with one entry appended exited $rc, want 0: $(flat "$RW/k5.out")"; return 1; }
+  ! grep -q "TRUNCATED" "$RW/k5.out" || { echo "an appended changelog was named TRUNCATED: $(flat "$RW/k5.out")"; return 1; }
+  cat > "$p/docs/graph/changelog.md" <<'MD'
+# Graft — synthetic — seed 1.1.0 → 1.2.0 — 2026-03-04
+
+## Merged (holistic re-integration; steward-ratified)
+- `protocols/old.md` — kept: the plant's section — gained: the seed's step
+MD
+  python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" --before "$pre" >"$RW/k5b.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "a changelog replaced by its newest entry alone exited $rc, want 1: $(flat "$RW/k5b.out")"; return 1; }
+  grep -q "TRUNCATED" "$RW/k5b.out" || { echo "the replaced changelog is not named TRUNCATED: $(flat "$RW/k5b.out")"; return 1; }
+}
+
+# GT30: a runbook placed from an earlier template revision and never filled
+# differs from today's template, yet it is still a scaffold. --unfilled reads
+# it against every committed revision of its template; a filled leaf passes.
+case_unfilled_matches_an_earlier_template_revision() {
+  local s="$RW/u30seed" p="$RW/u30plant" rc
+  rm -rf "$s" "$p"; mkdir -p "$s/templates/docs/runbooks" "$p/docs/graph/runbooks"
+  printf '# Rollback\n\n<steps to roll back>\n' > "$s/templates/docs/runbooks/rollback.md"
+  printf '# Release\n\n<steps to release>\n' > "$s/templates/docs/runbooks/release.md"
+  sgit -C "$s" init -q && sgit -C "$s" add -A && sgit -C "$s" commit -q -m r1 \
+    || { echo "fixture: the synthetic seed repository could not be committed"; return 1; }
+  cp "$s/templates/docs/runbooks/rollback.md" "$p/docs/graph/runbooks/rollback.md"
+  printf '# Release\n\nTag the build, push the tag, watch the pipeline.\n' > "$p/docs/graph/runbooks/release.md"
+  printf '# Rollback\n\n<steps to roll back>\n\n<who decides>\n' > "$s/templates/docs/runbooks/rollback.md"
+  sgit -C "$s" commit -q -am r2 || { echo "fixture: second seed commit failed"; return 1; }
+  python3 "$AUDIT" "$p" "$s" --unfilled >"$RW/u30.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "a leaf equal to an earlier template revision exited $rc, want 1: $(flat "$RW/u30.out")"; return 1; }
+  grep -q "UNFILLED docs/graph/runbooks/rollback.md" "$RW/u30.out" \
+    || { echo "the leaf equal to an earlier template revision is not named UNFILLED: $(flat "$RW/u30.out")"; return 1; }
+  ! grep -q "UNFILLED docs/graph/runbooks/release.md" "$RW/u30.out" \
+    || { echo "a filled leaf was named UNFILLED: $(flat "$RW/u30.out")"; return 1; }
+}
+
+collect_case GA-K6 case_audit_record_truncated_changelog "--record --before: an appended changelog passes; one whose earlier entries were replaced is TRUNCATED"
+collect_case GT30 case_unfilled_matches_an_earlier_template_revision "--unfilled: a leaf equal to an earlier committed template revision is UNFILLED; a filled leaf is not"
+
+# ---- harvest 2026-12-21: graft-tool corrections ------------------------------
+# GA-T1: --tokens reads only the lines a generated view's generator does not
+# carry: a plant whose node id is an ordinary word (`root`) had every stale view
+# flagged by the seed's own prose.
+case_audit_tokens_skip_lines_the_generator_carries() {
+  local s="$RW/t1seed" p="$RW/t1plant" rc
+  rm -rf "$s" "$p"; mkdir -p "$s/agents" "$p/docs/graph" "$p/.claude/output-styles"
+  printf 'the root node owns routing\nnew seed prose\n' > "$s/agents/00-orchestrator.md"
+  printf 'the root node owns routing\nolder seed prose\n' > "$p/.claude/output-styles/orchestrator.md.bak-20260101-000000"
+  python3 "$AUDIT" "$p" "$s" --date=20260101 --tokens=root >"$RW/t1.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] && grep -q "'GENERATED': 1" "$RW/t1.out" \
+    || { echo "a view whose only token is in its generator exited $rc: $(flat "$RW/t1.out")"; return 1; }
+  printf 'deploy root on host seven\n' >> "$p/.claude/output-styles/orchestrator.md.bak-20260101-000000"
+  python3 "$AUDIT" "$p" "$s" --date=20260101 --tokens=root >"$RW/t1b.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q "'CUSTOMIZED': 1" "$RW/t1b.out" \
+    || { echo "a plant line in a view is not flagged (exit $rc): $(flat "$RW/t1b.out")"; return 1; }
+}
+
+# GA-O1: a seed template carries `origin: project` for the node it scaffolds; a
+# backup equal to a revision of it is not an overwrite of plant knowledge. A
+# plant's own file there, or its edit of a seed template, still is.
+case_audit_seed_template_backup_is_not_knowledge() {
+  local s="$RW/o1seed" p="$RW/o1plant" rc t=templates/nodes/_expertise.template.md bak
+  rm -rf "$s" "$p"; mkdir -p "$s/templates/nodes" "$p/docs/graph/templates/nodes"
+  bak="$p/docs/graph/$t.bak-20260101-000000"
+  printf -- '---\norigin: project\n---\nold template body\n' > "$s/$t"
+  sgit -C "$s" init -q && sgit -C "$s" add -A && sgit -C "$s" commit -q -m r1 || return 1
+  cp "$s/$t" "$bak"
+  printf -- '---\norigin: project\n---\nnew template body\n' > "$s/$t"
+  sgit -C "$s" commit -q -am r2 || return 1
+  cp "$s/$t" "$p/docs/graph/$t"
+  python3 "$AUDIT" "$p" "$s" --date=20260101 >"$RW/o1.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] && ! grep -q "knowledge overwrite" "$RW/o1.out" \
+    || { echo "a backup of an earlier seed template exited $rc: $(flat "$RW/o1.out")"; return 1; }
+  printf 'Always page Dana before a failover.\n' >> "$bak"
+  python3 "$AUDIT" "$p" "$s" --date=20260101 --tokens=acme >"$RW/o1b.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q "knowledge overwrite" "$RW/o1b.out" \
+    || { echo "a plant's line added to a seed template reads as clean (exit $rc): $(flat "$RW/o1b.out")"; return 1; }
+  printf -- '---\norigin: project\n---\n# Our operator template\nNever run migrations on Friday.\n' > "$bak"
+  python3 "$AUDIT" "$p" "$s" --date=20260101 --tokens=acme >"$RW/o1c.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q "knowledge overwrite" "$RW/o1c.out" \
+    || { echo "a plant's own template file reads as clean (exit $rc): $(flat "$RW/o1c.out")"; return 1; }
+}
+
+# GA-K7: a bullet of prose under Kept names no file; its first word is not a path.
+case_audit_record_prose_bullet_is_not_a_path() {
+  local p="$RW/kplant" rc
+  k_fixture
+  cat > "$p/docs/graph/changelog.md" <<'MD'
+# Graft — synthetic — seed 1.1.0 → 1.2.0 — 2026-03-04
+
+## Kept as the plant's
+- `protocols/old.md` — the plant's rule stands
+- Four candidates for the next round
+MD
+  python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" >"$RW/k7.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "a prose bullet beside a kept file exited $rc: $(flat "$RW/k7.out")"; return 1; }
+  grep -q "PROSE .*Four candidates" "$RW/k7.out" && ! grep -q "MISSING" "$RW/k7.out" \
+    || { echo "the prose bullet is not reported as prose: $(flat "$RW/k7.out")"; return 1; }
+  sed -i.bak '/protocols\/old/d' "$p/docs/graph/changelog.md"
+  python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" >"$RW/k7b.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "an entry of prose bullets alone exited $rc, want 1: $(flat "$RW/k7b.out")"; return 1; }
+}
+
+# GL-g: a file the base had, the plant lacks and the seed changed has nothing to
+# merge: it is ABSENT.
+case_ledger_classes_a_lacked_file_absent() {
+  local s="$RW/gabseed" p="$RW/gabplant" got
+  gl_need || return 1
+  rm -rf "$s" "$p"; mkdir -p "$s/protocols" "$p/docs/graph/protocols" "$p/.cypress"
+  printf 'g1\n' > "$s/protocols/gone.md"; printf 'c1\n' > "$s/protocols/c.md"
+  printf '{"version": "1.0.0"}\n' > "$s/manifest.json"
+  sgit -C "$s" init -q && sgit -C "$s" add -A && sgit -C "$s" commit -q -m r1 && sgit -C "$s" tag v1.0.0 \
+    || { echo "fixture: the synthetic seed repository could not be committed"; return 1; }
+  printf 'g2\n' > "$s/protocols/gone.md"; sgit -C "$s" commit -q -am r2 || return 1
+  printf '{"seed": "cypress", "version": "1.0.0", "tools": "claude-code"}\n' > "$p/.cypress/seed.json"
+  printf 'c1\n' > "$p/docs/graph/protocols/c.md"
+  python3 "$LEDGER" "$p" "$s" >"$RW/gab.out" 2>&1 || { echo "ledger failed: $(flat "$RW/gab.out")"; return 1; }
+  grep -Eq '^  ABSENT +docs/graph/protocols/gone\.md  <- protocols/gone\.md$' "$RW/gab.out" \
+    || { echo "a file the plant lacks and the seed changed is not ABSENT: $(flat "$RW/gab.out")"; return 1; }
+}
+
+# GL-k: graft-run accepts a backup equal to any earlier seed kernel, as the
+# installer does when it files no ledger row for one.
+case_run_accepts_any_earlier_seed_kernel() {
+  local s="$RW/ekseed" p="$RW/ekplant" rev
+  rm -rf "$s" "$p"; mkdir -p "$s/core" "$p"
+  sgit -C "$s" init -q || return 1
+  for rev in one two three; do
+    printf 'kernel %s\n' "$rev" > "$s/core/AGENTS.md"
+    sgit -C "$s" add -A && sgit -C "$s" commit -q -m "$rev" || return 1
+  done
+  printf '@AGENTS.md\n\nkernel one\n' > "$p/CLAUDE.md.bak-20260101-000000"
+  printf 'the plant own rules\n' > "$p/AGENTS.md.bak-20260101-000000"
+  python3 - "$RUN" "$s" "$p" >"$RW/ek.out" 2>&1 <<'PY' || { cat "$RW/ek.out"; return 1; }
+import importlib.util, os, sys, types
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("graft_run", sys.argv[1])
+run_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(run_mod)
+run = types.SimpleNamespace(seed=Path(sys.argv[2]), copy=Path(sys.argv[3]), env=dict(os.environ))
+new = {"CLAUDE.md.bak-20260101-000000": "20260101-000000"}
+verdict, why = run_mod.check_adopted(run, {"date": "20260101", "new": new, "base_rev": ""})
+if verdict != "PASS":
+    sys.exit(f"a backup equal to an earlier seed kernel is {verdict}: {why}")
+if "seed revision" not in why:
+    sys.exit(f"the matching revision is not named: {why}")
+new["AGENTS.md.bak-20260101-000000"] = "20260101-000000"
+verdict, why = run_mod.check_adopted(run, {"date": "20260101", "new": new, "base_rev": ""})
+if verdict != "BLOCK" or "AGENTS.md.bak" not in why:
+    sys.exit(f"a plant's own instructions with no row are {verdict}: {why}")
+PY
+}
+
+# GR-x: a plant that carries scratch with a link back into itself is rehearsed
+# with --exclude, which is named in the report; nothing else is left out.
+case_run_excludes_named_scratch() {
+  local p="$GR/exclplant" st="$GR/excl-stage" rc copy
+  gr_need || return 1; gr_fixture || return 1
+  rm -rf "$p" "$st" "$st-0" "$st-2"; cp -R "$GR_PLANT" "$p"
+  mkdir -p "$p/scratch/wt"; ln -s "$p" "$p/scratch/wt/back"
+  python3 "$RUN" "$p" "$ROOT" --stage "$st-0" >"$GR/x0.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q "resolve into the plant" "$GR/x0.out" \
+    || { echo "fixture: the inward link did not stop the run (exit $rc): $(flat "$GR/x0.out")"; return 1; }
+  python3 "$RUN" "$p" "$ROOT" --stage "$st" --exclude docs/graph >"$GR/x1.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 2 ] && [ ! -e "$st" ] || { echo "--exclude docs/graph exited $rc, want 2 and no stage: $(flat "$GR/x1.out")"; return 1; }
+  python3 "$RUN" "$p" "$ROOT" --stage "$st-2" --exclude scratch/wt >"$GR/x2.out" 2>&1 && rc=0 || rc=$?
+  grep -q "^install: install.sh claude-code" "$GR/x2.out" \
+    || { echo "the run did not get past the copy (exit $rc): $(head -12 "$GR/x2.out" | tr '\n' ' ')"; return 1; }
+  grep -q "excluded from the stage copy.*scratch/wt" "$GR/x2.out" \
+    || { echo "the report does not list the excluded path: $(head -12 "$GR/x2.out" | tr '\n' ' ')"; return 1; }
+  copy="$st-2/exclplant"
+  [ -d "$copy/scratch" ] && [ ! -e "$copy/scratch/wt" ] && [ -L "$p/scratch/wt/back" ] \
+    || { echo "the excluded path is in the copy, or its parent or the plant's own link is gone"; return 1; }
+}
+
+# GA-K8: `- none` does not excuse a bullet the audit read no file from.
+case_audit_record_none_beside_prose_fails() {
+  local p="$RW/kplant" rc bullet
+  k_fixture
+  for bullet in 'The kernel CLAUDE.md, kept as ours' 'Four candidates for the next round'; do
+    printf '# Graft — seed 1.1.0 → 1.2.0 — 2026-03-04\n\n## Merged\n- none\n\n## Kept as the plant'"'"'s\n- %s\n' \
+      "$bullet" > "$p/docs/graph/changelog.md"
+    python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" >"$RW/k8.out" 2>&1 && rc=0 || rc=$?
+    [ "$rc" -eq 1 ] || { echo "'- none' beside '$bullet' exited $rc, want 1: $(flat "$RW/k8.out")"; return 1; }
+  done
+}
+
+# GA-K9: a bullet that names a file, or may name one, is never read as prose: a
+# lost file is re-checked or the bullet is reported.
+case_audit_record_named_file_is_not_prose() {
+  local p="$RW/kplant" rc bullet
+  k_fixture
+  for bullet in 'Makefile' 'Makefile: the plant targets' 'Kept - `runbooks/deploy.md`' \
+      'The deploy runbook runbooks/deploy.md' '.gitignore' 'Our CLAUDE.md rules' \
+      'The Dockerfile stays ours' 'Our rules in `deploy`, unchanged' 'The plant settings.template file'; do
+    printf '# Graft — seed 1.1.0 → 1.2.0 — 2026-03-04\n\n## Kept as the plant'"'"'s\n- `protocols/old.md`\n- %s\n' \
+      "$bullet" > "$p/docs/graph/changelog.md"
+    python3 "$AUDIT" "$p" "$RW/kseed" --record "$p/docs/graph/changelog.md" >"$RW/k9.out" 2>&1 && rc=0 || rc=$?
+    [ "$rc" -eq 1 ] || { echo "the bullet '$bullet' exited $rc, want 1: $(flat "$RW/k9.out")"; return 1; }
+  done
+}
+
+# GR-y: --exclude never names what the install writes or the graft reads: a
+# fresh kernel in the copy would pass graft.gate.kernel over an extended one.
+# The paths are compared as the filesystem resolves them.
+case_run_exclude_refuses_what_the_graft_reads() {
+  local p="$GR/exclg" rc x
+  gr_need || return 1
+  rm -rf "$p"; mkdir -p "$p/knowledge" "$p/docs" "$p/.cypress" "$p/.claude/worktrees/w" "$p/.claude/agents" \
+    "$p/.github" "$p/shared/runbooks" "$p/hop" "$p/vendor/skill" "$p/.claude/skills" "$p/scratch"
+  printf '{}\n' > "$p/.cypress/seed.json"; printf 'k\n' > "$p/CLAUDE.md"; printf 'k\n' > "$p/AGENTS.md"
+  printf 'n\n' > "$p/knowledge/n.md"
+  ln -s ../hop/graph "$p/docs/graph"; ln -s ../knowledge "$p/hop/graph"
+  ln -s ../shared/runbooks "$p/knowledge/runbooks"
+  ln -s ../../vendor/skill "$p/.claude/skills/x"
+  python3 - "$RUN" "$p" >"$GR/y.out" 2>&1 <<'PY' || { cat "$GR/y.out"; return 1; }
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("graft_run", sys.argv[1])
+run_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(run_mod)
+plant = Path(sys.argv[2]).resolve()
+bad = ["CLAUDE.md", "AGENTS.md", ".claude", ".claude/agents", ".github", "knowledge", "hop",
+       "hop/graph", "shared", "shared/runbooks", "vendor", "Scratch"]
+passed = [x for x in bad if run_mod.refuse_exclude(plant, x) is None]
+refused = [x for x in ["scratch", ".claude/worktrees", ".claude/worktrees/w"]
+           if run_mod.refuse_exclude(plant, x) is not None]
+if passed or refused:
+    sys.exit(f"accepted but must be refused: {passed}; refused but must be accepted: {refused}")
+PY
+  python3 "$RUN" "$p" "$ROOT" --stage "$GR/y-stage" --tools=claude-code --exclude CLAUDE.md --exclude AGENTS.md \
+    >"$GR/y2.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -eq 2 ] && [ ! -e "$GR/y-stage" ] \
+    || { echo "--exclude of the kernel exited $rc, want 2 and no stage: $(head -5 "$GR/y2.out" | tr '\n' ' ')"; return 1; }
+}
+
+# RC-a: a reviewed plant rule appended to the COMPANION block of the brief
+# template passes graft-ready only when its independent list says so.
+case_graft_ready_reads_a_reviewed_companion() {
+  local p="$TMP/rc-plant" ready="$ROOT/tools/graft-ready.py" t list="$TMP/rc-list.md" boot
+  rm -rf "$p"; mkdir -p "$p"
+  bash "$ROOT/install.sh" claude-code --project-dir "$p" >"$TMP/rc-install.log" 2>&1 \
+    || { tail -20 "$TMP/rc-install.log"; return 1; }
+  t=templates/prompts/graph-session-bootstrap.md; boot="$p/docs/graph/$t"
+  printf -- '- Reviewed rule: name the staging host before a write,\n  and quote the owner.\n' > "$list"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" || return 1
+  expect_rc 1 'graph-session-bootstrap.md' -- python3 "$ready" "$p" "$ROOT" --reviewed-companion "$list" || return 1
+  python3 - "$boot" "$list" <<'PY' || return 1
+import sys
+path, add = sys.argv[1], open(sys.argv[2]).read()
+s = open(path).read()
+end = s.index("\n```\n", s.index("```\nCOMPANION:")) + 1
+open(path, "w").write(s[:end] + add + s[end:])
+PY
+  expect_rc 1 'graph-session-bootstrap.md' -- python3 "$ready" "$p" "$ROOT" || return 1
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" --reviewed-companion "$list" || return 1
+  printf -- '- Another rule.\n' > "$TMP/rc-other.md"
+  expect_rc 1 'graph-session-bootstrap.md' -- python3 "$ready" "$p" "$ROOT" --reviewed-companion "$TMP/rc-other.md" || return 1
+  printf -- '- A rule.\n```\n' > "$TMP/rc-bad.md"
+  expect_rc 1 'list items' -- python3 "$ready" "$p" "$ROOT" --reviewed-companion "$TMP/rc-bad.md" || return 1
+  printf 'an edit outside the block\n' >> "$boot"
+  expect_rc 1 'graph-session-bootstrap.md' -- python3 "$ready" "$p" "$ROOT" --reviewed-companion "$list" || return 1
+}
+
+collect_case GA-T1 case_audit_tokens_skip_lines_the_generator_carries "--tokens: a generated view is read only on lines its generator does not carry"
+collect_case GA-O1 case_audit_seed_template_backup_is_not_knowledge "a backup of a placed seed template is not a knowledge overwrite"
+collect_case GA-K7 case_audit_record_prose_bullet_is_not_a_path "--record: a prose bullet is reported as prose, and prose alone still fails"
+collect_case GA-K8 case_audit_record_none_beside_prose_fails "--record: '- none' beside a bullet with no readable file fails"
+collect_case GA-K9 case_audit_record_named_file_is_not_prose "--record: a bullet that may name a file is re-checked or reported, never read as prose"
+collect_case GR-y case_run_exclude_refuses_what_the_graft_reads "graft-run --exclude refuses the kernel, the harness directories and every path the graph resolves through"
+collect_case GL-g case_ledger_classes_a_lacked_file_absent "the ledger classes a file the plant lacks and the seed changed ABSENT"
+collect_case GL-k case_run_accepts_any_earlier_seed_kernel "graft.gate.adopted-instructions accepts any earlier seed kernel and names its revision"
+collect_case GR-x case_run_excludes_named_scratch "graft-run --exclude leaves the named path out of the stage copy and lists it"
+collect_case RC-a case_graft_ready_reads_a_reviewed_companion "graft-ready --reviewed-companion: the canonical template with exactly that list appended to COMPANION"
+
 [ "$CASE_FAILED" -eq 0 ] \
   || { echo "test-graft-tools: FAIL — failing cases (above)" >&2; exit 1; }
 

@@ -5,7 +5,8 @@
 > no package to install. The REST API is versioned by an `api-version` query
 > parameter on every request, and this page is pinned by **retrieval date**
 > instead: the surface below was confirmed against the upstream reference (the
-> 7.1 pages) on **2026-10-05**, and the audit-log surface on **2026-10-14**.
+> 7.1 pages) on **2026-10-05**, the audit-log surface on **2026-10-14**, and
+> the PAT and variable-group details on **2026-11-20**.
 > The items marked observed in practice were seen in live read-only calls,
 > not stated by the docs. Which `api-version` a project sends is
 > the project's pin, recorded by `ingest-library` in its own wiki page.
@@ -36,11 +37,17 @@ contract. Those three are where direct callers go wrong.
   `7.2-preview.1`. Several versions of the same operation are served side by
   side, and field shapes differ between them.
 - **Credentials.** Outside a pipeline: a personal access token (PAT) in HTTP
-  Basic with an empty user name (`curl -u ":$TOKEN"`), or an Entra access token
-  as `Authorization: Bearer` (how to get one, and its one-hour life:
-  [azure-cli](azure-cli.md), Core API section). Upstream prefers
-  Entra tokens to PATs. Inside a pipeline job: the job token as
-  `Authorization: Bearer $SYSTEM_ACCESSTOKEN`.
+  Basic, where the user name may be empty: base64-encode the string `:` + PAT
+  and send `Authorization: Basic <that>`. `curl -u ":$TOKEN"` builds the same
+  header; a client that builds it by hand keeps the leading colon. Upstream
+  says never to embed a PAT in a Git remote URL, `.git/config`, source,
+  pipeline YAML or logs. The alternative is an Entra access token as
+  `Authorization: Bearer` (how to get one, and its one-hour life:
+  [azure-cli](azure-cli.md), Core API section); upstream prefers Entra tokens
+  to PATs. Inside a pipeline job: the job token as
+  `Authorization: Bearer $SYSTEM_ACCESSTOKEN`, and a `persistCredentials`
+  checkout writes it into git config as `bearer`
+  ([azure-pipelines-yaml](azure-pipelines-yaml.md), Security defaults).
 - The job token reaches a script only when the step maps it explicitly:
   `env: SYSTEM_ACCESSTOKEN: $(System.AccessToken)`. In a classic pipeline the
   equivalent is the "Allow scripts to access the OAuth token" option.
@@ -85,6 +92,16 @@ GET  https://auditservice.dev.azure.com/{organization}/_apis/audit/actions  # ev
 ```
 - List responses share one envelope, `{count, value}`. `count` is the length of
   `value` in this response (one page), not a total.
+- **Variable-group list parameters.** `GET .../_apis/distributedtask/variablegroups`
+  takes `groupName` (a trailing `*` wildcard in upstream's example),
+  `actionFilter` (`none`, `manage` or `use`: only the groups the caller may act
+  on that way), `$top`, `continuationToken` (an **integer**, unlike the opaque
+  string token on refs) and `queryOrder` (`idAscending` or `idDescending`,
+  default `IdDescending`). Each `VariableGroup` carries `variables`, a map of
+  `VariableValue` (`value`, `isSecret`, "encrypted at rest", and
+  `isReadOnly`), plus `isShared`, `type`, `providerData` (vault-linked groups)
+  and `variableGroupProjectReferences`. OAuth read scope:
+  `vso.variablegroups_read`.
 - **Refs `filter` is a prefix match.** Upstream says the filter returns refs
   that "start with" it, so `filter=heads/x` also returns `heads/x-y`.
   `filterContains` is the separate substring parameter. `$top` cannot exceed
@@ -168,9 +185,9 @@ GET  https://auditservice.dev.azure.com/{organization}/_apis/audit/actions  # ev
 - **Walk a failed run's logs**: read the timeline, pick the failed record's log
   id, fetch that log, and slice it with `startLine`/`endLine` when it is large.
 - **List variable groups unfiltered, then look up what seems missing.** A
-  server-side name filter lets the server decide what the audit examines. Read
-  the whole scope, compare locally, and do a targeted lookup for each name that
-  appears absent.
+  server-side `groupName` or `actionFilter` lets the server decide what the
+  audit examines, so send neither. Read the whole scope, compare locally, and
+  do a targeted lookup for each name that appears absent.
 
 ## General pitfalls
 - **A variable group keeps no value history.** The group resource carries
@@ -194,11 +211,13 @@ GET  https://auditservice.dev.azure.com/{organization}/_apis/audit/actions  # ev
   job token takes exactly this path.
 - **A refs `filter` is not a lookup.** Read as an exact match, a prefix filter
   silently returns a sibling branch whose name starts the same way.
-- **Variable-group responses carry non-secret values in plaintext.** Observed
-  in practice, reading groups through the variable-group REST list: a secret
-  variable's value comes back as `null`, but every non-secret value is in the
-  response body. A tool meant to report names only must split the response at
-  the boundary and never print or log the raw body.
+- **Variable-group responses carry non-secret values in plaintext.** A secret
+  variable comes back with `value: null` and `isSecret: true`, and every
+  non-secret value is in the response body in clear; upstream's own sample
+  response for the list shows both side by side
+  (`"key2": { "value": null, "isSecret": true }`). A tool meant to report
+  names only must split the response at the boundary and never print or log
+  the raw body.
 - **A group that exists is not a group the pipeline may use.** Existence and
   authorization are separate grants. Observed in practice: a populated group
   that no pipeline linked delivered its keys empty, not as an error, because
@@ -218,6 +237,9 @@ GET  https://auditservice.dev.azure.com/{organization}/_apis/audit/actions  # ev
   update that matters.
 - **Throttling starts before `429`** (see Operational behaviour). A client that
   reads only the status code will not notice it is being slowed.
+- **A work item comment posted with `?format=markdown` loses angle-bracketed
+  text**, even inside code spans (observed in practice). Read the comment back
+  and compare.
 
 ## Testing
 - Upstream offers no sandbox organization or mock server. The preview
@@ -239,6 +261,14 @@ GET  https://auditservice.dev.azure.com/{organization}/_apis/audit/actions  # ev
   pipeline's job authorization scope (`library-corpus/platform/azure-pipelines-yaml`,
   governance section).
 - A token belongs in a header, never in a URL, a log or a command argument.
+- **PAT format, and where a PAT does not work.** An Azure DevOps PAT is 84
+  characters (52 of them random) with a fixed `AZDO` signature at positions
+  76-80, so validators and secret scanners accept that length and can key on
+  the signature. PATs work with most REST areas but not the Organizations,
+  Profiles and PAT Lifecycle Management APIs, which need a Microsoft Entra
+  token. PAT lifecycle events (create, update, expire, revoke, public
+  discovery) reach the audit log as `Token.Pat*` actions, but token *use* is
+  not logged, so the audit log cannot show whether a PAT is still active.
 - Follow no redirects with a credential attached (General pitfalls).
 - **Auditing is off by default** and exists only for organizations backed by
   Microsoft Entra ID (not on Azure DevOps Server). Reading the log needs the

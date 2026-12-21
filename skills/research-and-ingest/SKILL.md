@@ -1,6 +1,6 @@
 ---
 name: research-and-ingest
-description: Find authoritative sources on the web (or via documentation MCP servers like Context7/DeepWiki), download or snapshot them when allowed, normalize them into clean Markdown, and stage them for the library-wiki. Use whenever a new library/spec/API/standard is being added, a wiki page is stale, an ADR needs current evidence, or a behavior best practice needs verification. Always prefer official upstream sources and version-pinned content over training data.
+description: Find authoritative sources on the web (or documentation MCP servers like Context7/DeepWiki), download or snapshot them when allowed, normalize them into clean Markdown, and stage them for the library-wiki. Use whenever a new library/spec/API/standard is being added, a wiki page is stale, an ADR needs current evidence, or a behavior best practice needs verification. Always prefer official upstream sources and version-pinned content over training data.
 id: skill.research-and-ingest
 tier: 2
 kind: skill
@@ -22,7 +22,7 @@ load_when:
 artifacts:
   - templates/library-page.template.md
 prevents: Sources cited from memory rather than retrieved — plausible URLs, plausible quotes, and no snapshot to check either against.
-est_tokens: 1540
+est_tokens: 1630
 ---
 
 # research-and-ingest
@@ -59,6 +59,13 @@ When two sources disagree, prefer in this order:
 7. Anything else, marked clearly with reliability `community` or
    `mirror`.
 
+A first-party statement by the project owner is its own class,
+`user-stated`: authoritative on its subject and corroborable by nothing
+else, never `official`, which implies a published artifact someone can
+re-check. A third-party copy of an official text is `official text,
+third-party copy`. A verified claim belongs to its index row, never to
+the whole collection.
+
 Verify a forum answer older than a year against current docs before
 citing it for a fast-moving library, and test any forum answer before it
 enters the wiki.
@@ -92,8 +99,12 @@ for fast, version-aware retrieval.
 
 When the license permits, write the raw content to
 `docs/graph/sources/raw/<slug>-<retrieved-date>.<ext>`. Acceptable
-extensions: `.md`, `.html`, `.pdf`, `.txt`, `.json`. Keep the raw file
-whole, to preserve provenance. When the license does not permit a
+extensions: `.md`, `.html`, `.xhtml`, `.xml`, `.pdf`, `.txt`, `.json`. Keep the raw file
+whole, to preserve provenance. A cited snapshot is immutable: a re-fetch takes a
+new name (`-2`, `-3`), checked free before writing. Keep bytes with `curl` or the
+like, take no date or figure from a fetch tool's summary (check it against the
+raw primary file, and that a name is the same thing), and treat a search snippet
+as a lead: an empty search does not make a capability unavailable. When the license does not permit a
 snapshot, link to the source and store no copy; when the host retrieved
 through an MCP summary and holds no page to keep, there is none to
 store. Either way, say so in the `raw:` line of the normalized metadata
@@ -118,7 +129,7 @@ source-version-coverage: <e.g. "1.4 - 1.6">
 retrieved: YYYY-MM-DD
 license: <SPDX or "see source">
 raw: raw/<slug>-<retrieved-date>.<ext> | withheld — <why: the license, a host without fetch, an MCP summary with no page behind it>
-reliability: official | community-trusted | community | mirror
+reliability: official | official text, third-party copy | community-trusted | community | mirror | user-stated
 ---
 ```
 

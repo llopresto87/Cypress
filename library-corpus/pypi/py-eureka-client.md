@@ -53,6 +53,12 @@ application id (`lb://<app-id>`); the Eureka model itself is on
   prefer_https=False, method="GET", headers=None, data=None, timeout=5)`, and
   `do_service_async`. HA strategies: `HA_STRATEGY_RANDOM` (default),
   `HA_STRATEGY_STICK`, `HA_STRATEGY_OTHER`.
+- `walk_nodes(app_name, service_path, walker=...)` (and `walk_nodes_async`,
+  plus `EurekaClient.walk_nodes`) hands each candidate node's URL to a
+  caller-supplied walker function, which makes the request itself; raising an
+  HTTP error from the walker moves on to the next node. Use it when
+  `do_service`'s built-in request does not fit (another HTTP library, custom
+  TLS).
 - Errors: an `on_error(err_type, exception)` callback fires with
   `ERROR_REGISTER`, `ERROR_DISCOVER` or `ERROR_STATUS_UPDATE`, only after every
   configured server URL has failed.
@@ -93,8 +99,6 @@ application id (`lb://<app-id>`); the Eureka model itself is on
 - The heartbeat runs on a daemon `Timer` thread (`HeartbeatThread`) that
   creates its own event loop, beside whatever loop the application runs.
   Upstream says nothing about its interaction with an async server.
-- `walk_nodes`, which some notes cite, is not in the current README or client
-  module; do not rely on it.
 
 ## Testing
 - Upstream documents no test harness. Observed in practice: keep
@@ -137,6 +141,8 @@ All releases are 0.x, so a minor line is the breaking boundary.
 - `EurekaClient` and `HttpClient` methods are async; `init_async`,
   `do_service_async` and `stop_async` arrive. The transport is stdlib
   `urllib`, and the only runtime dependencies are `ifaddr` and `dnspython`.
+- Declares `Requires-Python >=3.7`; the README's supported-version line says
+  Python 3.7+.
 
 ### 0.13 line
 - `httpx` becomes a runtime dependency. Parts of the README still describe the

@@ -40,7 +40,7 @@ plant_knowledge:
   - best-practices/
   - specs/
 prevents: Increments merged on their author's confidence, with nothing reading the diff against the plan, the wiki idioms or the project's conventions.
-est_tokens: 2482
+est_tokens: 2522
 ---
 
 # Reviewer
@@ -74,7 +74,10 @@ in a bounded `reliability` pass (Task, depth 1).
 
 One spawn reviews one diff for one increment. The brief carries the
 diff itself (or the exact file list plus the increment entry) and the
-"Review inputs" below; work from those. If the brief bundles several
+"Review inputs" below; work from those. An increment landed as several
+commits is one diff: read it across the commit boundaries, because two
+commits each correct alone can together break a path (a bootstrap, an
+init order) that no single-commit read sees. If the brief bundles several
 increments, or arrives without its diff, review the one you can and
 hand back naming the rest.
 
@@ -135,6 +138,8 @@ the sheet's subset of it.
 **Architecture & responsibilities** (design posture:
 `docs/graph/method/design-posture.md`)
 - Architect's design boundaries respected?
+- For a shared-core change, does it work for any consumer, or only one that
+  declares it in its own data? A green gate on consumer values does not answer that.
 - Domain modules free of transport/storage/vendor imports; side effects
   at named adapters?
 - Each changed unit still one coherent responsibility, not a second

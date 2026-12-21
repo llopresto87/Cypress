@@ -138,6 +138,11 @@ Failure: SUBMIT_FORM_SCHEMA_INVALID
 - Recovery: client may resubmit with corrections
 ```
 
+Each response says `Evidence: measured | inferred`, and the template's
+optional `Disposition` line keeps a known defect, an accepted residual or a
+dormant path from reading as a promise: an unmarked inference is where a
+wrong assumption about another layer goes free.
+
 Security adds adversarial cases here: prompt injection, tool hijacking,
 data exfiltration when AI is involved. Label a contract that guards a trust
 surface `security`, and name every path to a gated action's effect, so its
@@ -183,6 +188,19 @@ until then it is unsigned and nobody plans against it:
 - **security ✓** if the spec touches auth, secrets, payments, uploads,
   external integrations, or AI behaviors that act on data.
 
+A sign-off may be conditional. Each numbered condition states the exact
+text or behaviour required and where it is encoded (a decision row, a
+check, a section); the spec counts as signed once every condition is
+marked met, and its §12 changelog records the re-sign.
+
+When the owner is unsure the change is wanted, rejection is a supported
+outcome with a recorded-risk path, and the review packet says so first.
+When an owner answer contradicts the spec's design rationale, the spec
+goes back for a form that satisfies both, with a §7 failure mode for the
+hazard; if no such form exists, the spec says so and names the
+compensating gate. Before planning, re-derive severity with who is hurt,
+when, and why.
+
 Sign-off goes in §0 (Metadata), and the signed spec stays `draft`.
 Sign-off says the contract is authoritative; `active` says it is under
 verification. The signed spec moves to `active` in the change that lands
@@ -214,6 +232,15 @@ criteria that map to real slugs, sign-offs present on anything past
 `draft`) and, for live specs, each contract's evidence by its kind. A draft is shape-checked
 and not counted for coverage, so a spec in authoring never reports
 uncovered.
+
+## Specifying an existing system
+
+A campaign that rebuilds a whole system's contracts from its code (a
+rebuild, a takeover, a port) follows the corpus page
+`specify-from-existing-code`, placed in the plant when that work is taken
+on. Where it is not placed, hold two rules: code on disk is the only
+source, and a legacy defect is never written as a requirement. It is
+classed FIX, PRESERVE or DECIDE, and the owner decides.
 
 ## Spec drift management
 

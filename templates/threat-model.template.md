@@ -35,7 +35,21 @@ weights, secrets) and intangible (user trust, regulatory standing).
   attackers.
 
 For each actor, name the capabilities they bring and the goals they
-have.
+have. Before the first review round, name the actor the round must
+defeat (an outsider, a server operator, …): "clean" means nothing that
+actor can use, and "fix these and stop" is not offered before the actor
+is named.
+
+For a tool that ingests quoted or model-authored text, split the actors.
+Outside: whoever wrote text that reaches the input, untrusted; findings
+against this actor are blocking. Inside: the invoker, who already holds
+every permission the tool has; inside-only findings are hygiene, fixed
+in the same increment if cheap, otherwise recorded as a deviation. Keep
+an explicit "not findings" list (the actor is inside, or no boundary is
+crossed), for example an output path anywhere the invoker can write, a
+symlinked input, or relative links resolved only in the reader's
+browser. Contracts the review finds owed go to the architect as
+"contracts owed"; the security reviewer does not write them.
 
 ## 3. Trust boundaries
 Where data crosses an authority change. Examples:
@@ -92,7 +106,10 @@ unrepresentable (`method.security-controls`).
 
 ## 10. Residual risk
 What we cannot fully control and why we accept it (or what the
-escalation path is if it materializes).
+escalation path is if it materializes). An in-process control cannot
+stop an actor who can change the code: record each committer workaround
+as a named limit with a review step at each dependency change, not as a
+reason for another review round.
 
 ## 11. Verification plan
 - Evidence for each abuse case: a control at the enforcement point, or

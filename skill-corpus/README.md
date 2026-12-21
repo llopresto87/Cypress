@@ -79,21 +79,30 @@ Currently populated:
     (seed-authored by the owner's decision of 2026-11-30: the one-time
     conversion of a plant grown before 8.7.0, proposed by the graft's
     evidence-first migration).
-  - Sessions and continuity: `pre-compaction-session-save`.
+  - Sessions and continuity: none here; the save before a compaction is the
+    core skill `skill.baton-pass`, installed in every plant.
+  - Performance: `judge-a-speedup-by-ab` (accept or refuse a speed-up by
+    measurement).
   - Migration and legacy recovery: `framework-version-migration`,
-    `vendor-dependency-from-dead-registry`.
+    `vendor-dependency-from-dead-registry`, `specify-from-existing-code`
+    (rebuilding a whole system's contracts from its code).
   - Delivery and hosts: `deploy-fleet-on-remote-docker-host`,
     `harden-docker-host`, `same-origin-web-edge`, `drive-hosted-cicd-cli`,
     `live-patch-stopgap`, `release`, `operator-compressed-fix-path`,
     `triage-unresolved-required-variable`, `dead-hostname-audit`,
-    `third-party-handover`.
+    `third-party-handover`, `deploy-disposable-target-stack` (a throwaway
+    live instance for a smoke run, a pentest or a demo).
   - Declarative infrastructure and devices: `add-infrastructure-object-safely`,
     `provision-records-from-unstructured-input`,
-    `characterize-undocumented-device-protocol`,
-    `genericize-config-to-examples`.
+    `characterize-undocumented-device-protocol`, `recover-a-headless-device`,
+    `genericize-config-to-examples`, `agent-operable-operations-repo` (the
+    agent-facing layer of a repository that operates live systems).
   - Security: `fleet-security-review`, `adversarial-pentest-passes`,
     `vulnerability-reduction-by-version-bumps`,
-    `residual-finding-exploitability-judgment`.
+    `residual-finding-exploitability-judgment`,
+    `close-a-cross-owner-exposure`.
+  - Personal data and audit: `erase-a-subject-across-stores`,
+    `tamper-evident-audit-register`.
   - Review reports: `change-review-report` (the self-contained report a
     reviewer accepts or rejects a substantial change from without reading the
     diff, discarded on acceptance unless the plant must keep review evidence).
@@ -109,9 +118,10 @@ Currently populated:
   - `npm`: `angular-major-upgrade`.
   - `nuget`: `dotnet-integration-test-harness`.
   - `pub`: `local-android-demo-build`.
-  - `pypi`: `converge-records-over-http-api`.
+  - `pypi`: `converge-records-over-http-api`, `ansible-change-apply-loop`.
   - `platform`: `drive-azure-pipelines-cli`.
-  - `galaxy`: `managed-edge-read-only-triage`, `shared-line-qos-design`.
+  - `galaxy`: `managed-edge-read-only-triage`, `shared-line-qos-design`,
+    `network-device-change-operating-protocol`.
 
 ## Node frontmatter
 
@@ -153,6 +163,13 @@ est_tokens: <measured: the file's bytes over four>
   would start a gated change from a passing phrase, says so in its
   `description`, holds its own name in every `load_when:` phrase, and adds
   `disable-model-invocation: true`, the manual-only flag Claude Code reads.
+  The flag stops only the harness's own selection: a graph router can still
+  load the node, and in the main session that load counts as an opening only
+  when the operator asked. A worker that loads such a page never applies it;
+  it returns the decision or request in its handback, and the session acts
+  when the operator asks.
+- A worked example in a page is titled as an illustration of shape: its facts
+  are not evidence after the date they were read.
 
 The page carries no `origin:`; the installer writes `origin: corpus@<seed
 version>` when it places the page, generic or keyed.

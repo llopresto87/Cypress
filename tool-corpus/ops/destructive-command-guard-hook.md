@@ -621,6 +621,19 @@ the first and asks on the second.
   are unwrapped, but a command built inside another interpreter
   (`python -c "os.system('git reset --hard')"`) is a quoted argument and
   passes. Do not try to parse every interpreter. Keep that case for review.
+- **A permission list is a seatbelt, not a wall.** The host's permission
+  rules match the command text the agent writes, so a reworded command slips
+  past a pattern written for the usual spelling (`git -C . push` past a rule
+  for `git push`). The written rule is what binds the agent; a guard hook that
+  reads the parsed command, like this one, is the stronger layer. Where a
+  repository keeps a deny set in the host's settings anyway (a deploy
+  repository is the usual case), list the spelling variants: `docker compose
+  down -v` and `--volumes` in each spelling; `docker compose ... config`,
+  which prints resolved secrets; `docker exec * env` and `printenv`;
+  `bash -x`; reads and edits of env files other than `*.example`, of `*.pem`,
+  `*.key` and `~/.ssh/**`; `git push`; recursive `rm`; `docker system prune`;
+  `docker volume rm` and `prune`. Shell-pattern denies do not cover the same
+  act spelled in PowerShell.
 - **Keep the deny list short.** Every deny is a hard stop that the agent must
   hand to a person. Deny only what cannot be undone locally. Everything that
   can be undone, or only needs a name, belongs in ask.
@@ -681,3 +694,6 @@ writes the JSON and returns 0, no decision returns 0.
   request is opened or merged and before a release is created. The second
   host's facts now cite its reference; the unconfirmed allow-rule remedy is
   gone.
+- 2026-11-20: added the pitfall that a permission list matches written
+  text, with the spelling variants a deploy repository's deny set lists (§5),
+  from a harvest.

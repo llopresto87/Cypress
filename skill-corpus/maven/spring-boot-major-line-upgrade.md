@@ -19,7 +19,7 @@ load_when:
 stack:
   - library-corpus/maven/spring-boot
 prevents: A Spring Boot service crosses a major line green on build and unit tests while a silent break (a lost security rule, a renamed property, a dropped namespace) ships with it.
-est_tokens: 6499
+est_tokens: 7557
 ---
 
 # Suggested skill: spring-boot-major-line-upgrade
@@ -82,6 +82,15 @@ planned around them, not around the compile:
    DDL statement, or a dialect lookup that worked on the old ORM major does
    something else on the new one.
 
+Tag each class before planning the gates. A class is LOUD when the context
+fails to start (a removed dialect class, an off-path bean) and SILENT when the
+service starts healthy (a renamed datastore key falls back to localhost, a
+raised limit drops back to the default, a gateway binds zero routes). A
+context-assembly gate catches a LOUD class. A SILENT class is caught only by a
+gate that asserts the resolved value: the resolved host, the effective limit,
+the bound route count. The startup check that catches every LOUD class passes
+every SILENT one, so the gate set follows the tags.
+
 ## The procedure
 
 ### Step 0 — Choose the target line and the ceiling
@@ -131,6 +140,13 @@ Replaces "bump the application first and see what breaks".
 
 The Spring specifics of the generic page's characterize-first step.
 
+- **Establish the starting line from the estate's version record, not from a
+  sibling.** Read which line each unit is on from the one page that records it
+  (the estate's version registry, or the library page's pins section), never
+  from a neighbouring unit's build file: in a mixed estate that neighbour can
+  sit on another generation. Before the first edit, read the migration record
+  of the nearest unit already ported and the reference implementations the
+  estate names, and edit nothing during that read.
 - **The by-name suite record** (generic page, step 1) is built in the same
   JDK with the same dependency cache, never from the working copy.
 - **Every gate in Step 6 is run green on the pre-migration commit** before it
@@ -139,7 +155,9 @@ The Spring specifics of the generic page's characterize-first step.
 - **The external witnesses** (generic page, step 1) for a Boot service are
   trace export at the collector, the metrics scrape, broker bindings and
   discovery registration. An in-memory collector keeps nothing across
-  restarts, so the time stamp is what makes a reading usable.
+  restarts, so the time stamp is what makes a reading usable, and the
+  unit's migration record is the reading's durable home: copy each reading
+  there at the moment it is taken.
 - **Freeze the wire**: serialization fixtures per payload family, covering
   responses and the bodies one service sends another, plus the
   unknown-field, absent-field and null-field outcomes.
@@ -249,6 +267,17 @@ Replaces "change the parent version and rebuild".
   URI-builder factories, metrics tag providers replaced by an
   observation-convention bean.
 - **Delete unused imports** rather than rewriting them.
+- **Audit the bug class behind a field-default regression, not the one
+  instance.** When a builder or an all-args creator turns out to skip a field
+  initializer, search every request and command DTO that declares a
+  field-level default on a creator path, classify each as a live client body,
+  an internal message or a server-built entity, fix the live ones, and list the
+  inert ones as follow-ups. Observed in practice on a 3 → 4 hop.
+- **An ORM-introduced schema change is accepted, not absorbed.** When the DDL
+  diff shows a unique constraint the new ORM line introduced, accept it only
+  after tracing every write path (native SQL included), checking that no
+  existing rows duplicate it, recording it on the intended-delta list and
+  confirming it is reversible.
 
 ### Step 5 — Configuration surface
 
@@ -287,6 +316,12 @@ Replaces "it started, so the config is fine".
   irreversible step and comes last, after a guard shows that no unit still on
   the old line reads it; the test that pinned the old key is retired in that
   same commit.
+- **Served configuration that binds only at process start takes effect at the
+  next restart, not at deploy time.** A dual-served rename or a deleted old key
+  can therefore fire at an unattended restart or reboot that pairs the new
+  configuration with old binaries across the whole estate. Record such an edit
+  as pending until restart, and gate the restart. Observed in practice as an
+  estate-wide incident.
 
 ### Step 6 — The gate set
 
@@ -328,12 +363,21 @@ additions.
   release: a rollback tag taken after the build can name the broken image.
 - **Read the bundled library list inside the running artifact.** A failed
   image build can leave the old image running behind a deploy log that reports
-  success.
+  success. One read-only command, safe to run during an incident, gives the
+  list:
+  `docker exec <container> sh -c 'unzip -l <path-to-app.jar> | grep -oE "spring-boot-[0-9.]+\.jar|<shared-module>-[0-9.]+\.jar|<capability-starter>-[0-9.]+\.jar" | sort -u'`.
+  The same list answers whether a capability fix is live on this unit, because
+  the capability's starter jar is present only where it was deployed. Record
+  the reading with its time: a deploy log records intent, not outcome.
 - **Run the estate's post-deploy gate**, extending its per-unit expectations
   in the same change; otherwise it fails the deploy it was meant to confirm.
 - **Take the external capability reading again**, with its time, and compare
   it with the Step 2 reading; with no before-reading, compare against a unit
-  still on the old line.
+  still on the old line. Copy the after-reading into the migration record too.
+  A collector without persistent storage loses its service registry on every
+  restart, so a unit absent from it can mean the collector restarted, not
+  that the capability was lost: check the collector's restart count across
+  the window before reading an absence as a regression. Observed in practice.
 - **In a mixed estate, sweep unauthenticated access across both lines in one
   run**, so the estate is asserted as a whole.
 
@@ -405,7 +449,16 @@ destination's own metadata and migration guide are the list.
   breaking way for unrelated reasons. It offers `PagedModel` as the stable
   shape, and `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` to
   translate every returned page into it. The frozen-fixture golden (Step 6) is what catches
-  the change either way.
+  the change either way. Record the levers that failed and why, so the next
+  hop does not retry them: a serializer registered as a component for the old
+  JSON line binds to the old line's mapper, not the active HTTP mapper, and
+  has no effect; a serializer module for the new line did not override Spring
+  Data's rendering; the direct page-serialization mode keeps the envelope and
+  still renders the sort as an array on that line. Before relying on the
+  converter preference, read the configuration metadata inside the running
+  artifact's converter jar to confirm the property is a first-class key there,
+  and confirm the fat jar carries both JSON lines: read the effective mapper
+  from the running artifact, not from the documentation.
 
 ### General, any line
 
@@ -415,6 +468,10 @@ destination's own metadata and migration guide are the list.
   compiler invocation fixed it. Upstream's documented setup is the explicit
   processor path, which newer JDKs require anyway, so try that first
   (`library-corpus/maven/lombok.md`).
+- An early hard compile error aborts the build before a later
+  annotation-processing phase runs, so a module "appears immune" to a
+  processor crash until its earlier errors are cleared. Count a module as
+  clear of the crash only once it compiles past that phase.
 
 ## What it does not cover
 

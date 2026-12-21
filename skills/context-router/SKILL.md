@@ -1,6 +1,6 @@
 ---
 name: context-router
-description: 'Resolve the minimum set of knowledge-graph nodes needed for a task before reading any source file. Use at the start of every non-trivial task once a project has a knowledge graph — when changing a subsystem, tracing a bug, planning work, answering a question about how something works, or onboarding. This is the mechanism that keeps a large or multi-repo codebase inside a context window: it decides what to load, what to deliberately skip, and forces the agent to declare both before working. Pairs with the knowledge-graph skill, which builds and lints the graph this one traverses.'
+description: 'Resolve the minimum set of knowledge-graph nodes needed for a task before reading any source file. Use at the start of every non-trivial task once a project has a knowledge graph — when changing a subsystem, tracing a bug, planning work, answering a question about how something works, or onboarding. This is the mechanism that keeps a large or multi-repo codebase inside a context window: it decides what to load, what to deliberately skip, and forces the agent to declare both before working.'
 id: skill.context-router
 tier: 2
 kind: skill
@@ -265,7 +265,9 @@ re-ranks every node, not only the one edited: titles and triggers are
 both scored text, and a sharper trigger on one node can push a peer out
 of a capped result that an earlier fix depended on. Re-run every routing
 probe fixed during the session after its last trigger or title edit, not
-after each one.
+after each one. A title word that collides with everyday project vocabulary
+scores as a name token and pulls method nodes above subject nodes: that is
+a routing defect to fix, not a matter of wording taste.
 
 **`--plan` is a keyword heuristic, not an oracle.** It ranks nodes by
 weighted term overlap; it does not reason about a request path or a

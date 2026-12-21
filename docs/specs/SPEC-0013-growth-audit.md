@@ -492,6 +492,9 @@ it is the case comment inside that function.
   collection the agent does not declare, `does not declare it reads it`; on
   every declared collection of a COVERED row, `no declaration is left for the
   coverage to be about`
+- **And:** a collection that holds only its own authored `index.md` or
+  `README.md` can be recorded `absent`: that page states the absence and is not
+  counted as a filled leaf against it (`scn_absent_index`)
 - **Check:** covered — tests/test-growth-audit.sh::scn_x68
 
 ### Contract: GROWTH_ABSENCE_THAT_FOUND_A_FILLED_LEAF_IS_CONTRADICTED
@@ -842,3 +845,6 @@ bases.
 - 2026-12-13 — Added GROWTH_HANDOFF_REQUIRES_READINESS and AC-11. The
   installed protocol requires readiness after canonize and advises a new
   plant session. The audit keeps its existing verdicts and record format.
+- 2026-12-21. A harvest correction. GROWTH_AGENT_COLLECTIONS_ARE_ANSWERED_SEVERALLY
+  no longer reads a collection's own index as content that contradicts an
+  `absent` entry.

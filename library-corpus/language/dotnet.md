@@ -45,8 +45,16 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   `ManagePackageVersionsCentrally=true` holds one `<PackageVersion>` per
   package; projects then reference packages without a version.
   `VersionOverride` on a single `<PackageReference>` wins over the central
-  version. `CentralPackageTransitivePinningEnabled=true` also pins transitive
-  dependencies, and a pin lower than a dependency asks for fails restore.
+  version. A `<PackageVersion>` for a package that is only transitive does
+  nothing unless `CentralPackageTransitivePinningEnabled=true`, which pins
+  transitive dependencies too: a pin lower than a dependency asks for then
+  fails restore (NU1109), and a packed library gains the pinned packages as
+  dependencies. Without transitive pinning, override a transitive version by
+  adding a direct `<PackageReference />` in each project that pulls it in.
+  With several package sources CPM warns NU1507; map them with package source
+  mapping or use one source. Audit can read nuget.org's vulnerability-only
+  index (`https://data.nuget.org/v3/index.json`) through `<auditSources>`
+  without making nuget.org a package source.
 - **.NET tools** come as global tools (per user, in `~/.dotnet/tools`), as
   tool-path tools (installed into a directory you name), or as local tools,
   declared in a `.config/dotnet-tools.json` manifest and restored with the
@@ -73,7 +81,12 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   `WebApplication.CreateBuilder` for ASP.NET Core) wires configuration, logging,
   dependency injection and hosted services into one object that owns startup
   and graceful shutdown. Inject `IHostApplicationLifetime` to hook started,
-  stopping and stopped.
+  stopping and stopped. Hosted services start one after another, in
+  registration order: "no further services are started until `StartAsync`
+  runs to completion". `HostOptions.ServicesStartConcurrently = true` changes
+  that, and stop runs in reverse order (`ServicesStopConcurrently`).
+  `IHostApplicationLifetime.ApplicationStarted` fires only after every hosted
+  service has started.
 - **Configuration and options.** `services.Configure<T>(section)` (or
   `AddOptions<T>().Bind(section)`) binds a configuration section onto an
   instance of `T`. `IOptions<T>` is a singleton read once; `IOptionsSnapshot<T>`
@@ -108,6 +121,20 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   test pass. Changing `net<major>.0` in every project and rebuilding is not a
   pin bump. An approaching end-of-support date is a dated obligation to
   schedule that work, and no test goes red for it.
+- **Validate the value you persist.** Whenever a validator judges string A and
+  the writer stores `Normalize(A)`, the validator guards a value that never
+  reaches the column. Give the field one owner type exposing both the
+  predicate and the normalization (`IsSatisfiedBy` / `Normalize`) and delete
+  the inline copies. Observed in practice; the URI pitfalls below are a case
+  of it.
+- Return no exception text to callers. A problem-details response whose
+  description interpolates a caught `ex.Message` leaks what the fault carried
+  (storage endpoints, bucket names, credentials from connection errors, raw
+  identity-provider responses) to any caller who can provoke it. Return a
+  generic `detail` plus a server-generated correlation id
+  (`Activity.Current?.Id`, falling back to `HttpContext.TraceIdentifier`),
+  keep the description in the log, and route every endpoint through one
+  mapper. Observed in practice; the ProblemDetails docs do not prescribe it.
 - Record which runtime patch is deployed, somewhere queryable. Roll-forward
   and floating image tags mean nobody can read it off the repository.
 - ASP.NET Core's performance best-practices page, the rules that bite most
@@ -186,6 +213,10 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   string when the variable is unset, and the service starts at the default
   level with no warning. To enforce a level, fail the deploy on an unset
   variable or write the value literally.
+- **From .NET 10 a handled exception is silent.** When
+  `IExceptionHandler.TryHandleAsync` returns true the middleware no longer logs
+  it, emits its EventSource event or sets `error.type`: log it in the handler,
+  or set `SuppressDiagnosticsCallback`.
 - **Forwarded headers: the traps in `ForwardedHeadersMiddleware`.**
   - By default only loopback addresses are trusted as proxies, only one proxy
     hop is processed (`ForwardLimit` 1, read right to left), and no header is
@@ -193,7 +224,8 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
     addresses and `KnownNetworks` matches CIDR ranges; on a dual-mode socket an
     IPv4 peer appears in IPv6-mapped form (`::ffff:<ipv4>`), so a plain IPv4
     entry may never match. Behind a container network, add the proxy's address
-    or subnet explicitly.
+    or subnet explicitly. On the 10 line `KnownNetworks` is obsolete
+    (`ASPDEPR005`); use `KnownIPNetworks` with `System.Net.IPNetwork`.
   - The widely copied advice to clear `KnownNetworks` and `KnownProxies` in a
     container comes from the documentation for long-unsupported versions.
     Clearing both lists disables the trust check, so any client that can reach
@@ -234,6 +266,42 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   start the property empty and require the configuration section, or bind into
   a fresh instance and replace the property, and test the effective value by
   binding the shipped configuration, not a hand-built options object.
+- **A worker that depends on another hosted service's startup work is correct
+  only while it is registered after it.** Hosted services start in
+  registration order (Core API). Observed in practice: a background worker
+  registered before the service whose blocking `StartAsync` ran the
+  migrations ran against the old schema on every upgraded install
+  (`42703: column ... does not exist`) and never on a fresh one. Have such
+  workers wait on `ApplicationStarted`, and try upgrades, not only fresh
+  installs.
+- **`Uri.TryCreate` and `string.Trim()` disagree on whitespace.** The `Uri`
+  parser skips leading and trims trailing linear whitespace only (space, tab,
+  CR, LF; `UriHelper.IsLWS`); `string.Trim()` strips every Unicode whitespace
+  character. A value led by any other whitespace (U+000B, U+000C, U+0085,
+  U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000)
+  fails an "is this an absolute URI?" check, while `Trim()` of it yields a
+  bare absolute URI, so a validator that judges the raw string and a handler
+  that persists the trimmed one let an absolute URI into a field meant to stay
+  relative. Measured in practice by enumerating every BMP whitespace
+  character: the gap is leading-only. An "is not an absolute URI" predicate
+  (`!string.IsNullOrWhiteSpace(v) && !Uri.TryCreate(v, UriKind.Absolute, out _)`)
+  is not an allowlist either: it admits `../x/y`, so check the key shape
+  explicitly when the value becomes a storage key or a path.
+- **Strings that look relative can parse as absolute URIs.** From .NET 5,
+  `//host/path` is a UNC path on every platform (`file://host/path`). On Unix
+  `/absolute/path` is an implicit file path, and `Uri` resolves the ambiguity
+  as absolute (`file:///absolute/path`); on Windows a single leading `/` is not
+  an implicit file path. `UriKind.Absolute` accepts both forms, so the result
+  is OS-dependent: check on the deployment OS.
+- **With CPM and transitive pinning off, a central version can be recorded
+  and not resolved.** Observed in practice: the lock file recorded the
+  central version in its requested range while resolving a lower one (Install, setup
+  and configuration, CPM). Upstream's order of remedies: update the top-level
+  package, then the closest one, then pin the transitive one;
+  `dotnet nuget why` shows the path. Check the target version's platform
+  support before pinning: `System.Drawing.Common` is Windows-only from .NET 6
+  and throws `PlatformNotSupportedException` elsewhere, and the opt-out switch
+  was removed in .NET 7.
 - **Message text is not where a byte search looks in a compiled assembly.** In
   the .NET metadata format, string literals live in the `#US` (user strings)
   heap as UTF-16LE, while type and member names live in the `#Strings` heap,
@@ -267,10 +335,39 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   scheme.
 - **Tools run with full trust.** A global tool is a NuGet package that runs as
   the user and lands on `PATH`; install tools only from authors you trust.
-- **Dependency audit.** Restore audits packages against known advisories; from
-  the 10 line, projects targeting it audit transitive packages too
-  (`NuGetAuditMode` defaults to `all`), which can fail a build that treats
-  warnings as errors.
+- **Dependency audit.** Restore audits packages against known advisories and
+  raises NU1901 to NU1904 (low, moderate, high, critical; NU1900 is a source
+  error, NU1905 an audit source without data). `NuGetAuditLevel` defaults to
+  `low`. From the 10 line, projects targeting it audit transitive packages too
+  (`NuGetAuditMode` defaults to `all`, otherwise `direct`), which can fail a
+  build that treats warnings as errors. Promote the codes explicitly
+  (`<WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>`)
+  rather than relying on `TreatWarningsAsErrors`, which projects switch off,
+  and put the promotion in `Directory.Build.targets`, not `.props`: `.props`
+  is imported before the project body, so a project with its own
+  `<WarningsAsErrors />` (an empty element is enough) discards the inherited
+  value, while `.targets` is imported after the project and its packages.
+  Observed in practice. Check per project with
+  `dotnet msbuild <proj> -getProperty:WarningsAsErrors`. To prove audit ran
+  everywhere, compare `RestoreProjectsAuditedCount` with
+  `RestoreProjectCount` in a `Directory.Solution.targets` target (MSBuild
+  17.13 / SDK 9.0.200; not with static-graph restore).
+- **Data Protection key ring.** ASP.NET Core picks a key store from the
+  environment; where none applies, as in a typical Linux container, "keys
+  aren't persisted outside of the current process": they are lost on
+  shutdown, and the runtime logs a warning at startup. In a container persist
+  keys to a volume or an external provider; an explicit repository disables
+  automatic at-rest encryption, which must then be configured. Keys live 90
+  days by default, retired keys stay usable while present, and deleting a key
+  makes its data permanently unreadable. Name what the app protects with it
+  (cookies, antiforgery, temp-data, tokens) before deciding.
+- **CORS.** `AllowAnyOrigin()` with `AllowCredentials()` is refused, but
+  `SetIsOriginAllowed(predicate)` with `AllowCredentials()` is accepted, and
+  upstream calls `SetIsOriginAllowed(_ => true)` with credentials "also an
+  insecure configuration": any false positive in the predicate is a
+  credentialed cross-origin read. Prefer an explicit `WithOrigins(...)` list,
+  with no trailing slash (an origin ending in `/` never matches). CORS relaxes
+  the same-origin policy; it is not a protection.
 - **Redact in the pipeline.** Use the redaction library above, not
   hand-masking at call sites, and keep the HMAC redactor's key secret and
   distinct per deployment.
@@ -295,9 +392,15 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   and budget with the live data size, trading a little peak throughput for a
   much smaller working set. Turn it off with
   `DOTNET_GCDynamicAdaptationMode=0` if throughput drops.
+- **Backups.** Back up the Data Protection key ring with the database (Security
+  defaults). Observed in practice: a backup without it looks complete until it
+  is restored, and data protected with a lost key stays unreadable.
 - **Container sizing.** The size-optimized images (Alpine, distroless,
   chiseled) omit ICU and tzdata and need
-  `<InvariantGlobalization>true</InvariantGlobalization>`.
+  `<InvariantGlobalization>true</InvariantGlobalization>`. The .NET 10
+  chiseled runtime images also install no `libgssapi`, so expect Kerberos or
+  integrated authentication to need another base (inferred from the image's
+  package list).
 
 ## Interop
 - **Containers.** The official SDK images set `DOTNET_SDK_VERSION` in their
@@ -327,6 +430,9 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
 
 ### 10.x line
 - LTS. Ships C# 14.
+- The built-in OpenAPI generator emits 3.1 by default (set `OpenApiVersion` for
+  3.0), on OpenAPI.NET 2, which breaks document, operation and schema
+  transformers.
 - `dotnet test` can run on Microsoft.Testing.Platform; `dotnet tool exec` and
   the `dnx` script run a tool once without installing it; the CLI accepts
   noun-first commands such as `dotnet package add`.
@@ -365,4 +471,20 @@ open source under the MIT licence, developed in the `dotnet/runtime`,
   forwarded headers behind proxies and load balancers
 - https://learn.microsoft.com/en-us/dotnet/core/compatibility/breaking-changes:
   breaking changes per major line
+- https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages: NuGet
+  audit, its codes and audit sources
+- https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory:
+  `Directory.Build.props` and `.targets` import order
+- https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host and
+  https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services:
+  host startup order and hosted services
+- https://learn.microsoft.com/dotnet/fundamentals/runtime-libraries/system-uri:
+  `Uri` parsing and implicit file paths
+- https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/default-settings:
+  Data Protection key storage defaults
+- https://learn.microsoft.com/en-us/aspnet/core/security/cors: CORS policies
 - https://github.com/dotnet/core: .NET source and release-notes repository
+- https://learn.microsoft.com/en-us/dotnet/core/compatibility/aspnet-core/10/exception-handler-diagnostics-suppressed
+- https://learn.microsoft.com/en-us/dotnet/core/compatibility/aspnet-core/10/ipnetwork-knownnetworks-obsolete
+- https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-10.0
+- https://github.com/dotnet/dotnet-docker/blob/main/src/runtime-deps/10.0/noble-chiseled/amd64/Dockerfile

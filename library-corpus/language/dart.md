@@ -102,9 +102,15 @@ support line.
   pre-releases of the maximum unless the maximum is itself a pre-release.
   Replace the floor with a stable `^x.y.0`. That advice is observed practice
   on projects that carried such a floor; the docs do not give it.
-- Raising the `sdk:` floor can reformat every file. From language version 3.7,
-  `dart format` applies the "tall" style, and the style follows the package's
-  language version.
+- Raising the `sdk:` floor can reformat every file. `dart format` picks its
+  style from the code's language version: from dart_style 3.0 (shipped with
+  Dart 3.7), code at language version 3.7 or later gets the "tall" style and
+  3.6 or lower the old one. The language version comes from the package's
+  minimum SDK constraint (through the package config) or
+  `--language-version=`, and a `// @dart=` comment in a file overrides both.
+  Raising the floor across 3.7 therefore reformats the code base on the next
+  `dart format`: land the floor bump and the reformat as one change, apart
+  from behaviour changes.
 - A wide SDK range (`^3.0.0`) is a compatibility declaration, not a support
   claim. Upstream supports only the latest stable whatever range a package
   admits, so a wide range is not a defect by itself (derived from the support
@@ -171,9 +177,11 @@ lines that change what a package may write:
 - 3.2: private final field promotion.
 - 3.3: extension types.
 - 3.6: digit separators.
-- 3.7: wildcard `_` variables, and the tall `dart format` style, which follows
-  the language version.
-- 3.8: null-aware elements in collection literals.
+- 3.7: wildcard `_` variables, the tall `dart format` style, which follows
+  the language version (General pitfalls), and configurable formatter
+  options.
+- 3.8: null-aware elements in collection literals, and the formatter's
+  `trailing_commas` option.
 - 3.9: the root package's `flutter:` upper bound is enforced (flutter page).
 - 3.10: dot shorthands.
 - 3.12: private named parameters.
@@ -195,6 +203,7 @@ than this page.
 - https://dart.dev/effective-dart
 - https://dart.dev/tools/analysis
 - https://dart.dev/tools/dart-format
+- https://github.com/dart-lang/dart_style/blob/main/CHANGELOG.md
 - https://dart.dev/tools/dart-test
 - https://dart.dev/interop/js-interop/package-web
 - https://dart.dev/security

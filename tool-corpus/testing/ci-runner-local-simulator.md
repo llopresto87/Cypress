@@ -38,6 +38,27 @@ ci-local.sh [--project <id>] -- <command to run as the runner would>
 - **Preconditions:** access to the live infrastructure/CI API for the portable
   values; the machine-local file for host-only values.
 
+In **pipeline mode** (§3) the tool runs a whole hosted pipeline definition
+instead of one command:
+
+```sh
+ci-local.sh pipeline <definition> [--compile-only] [--preflight] [--fetch] \
+  [--options <tool-only options file>]
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | the run succeeded, or a compile-only run or a preflight was clean |
+| 1 | the pipeline failed (a job timeout included) |
+| 2 | refused before any step ran (the definition or the options are invalid) |
+| 3 | tool or connection error: the controller lost the host (ssh exit 255, or no end frame), the host-side runner crashed (its own non-255 exit, no end frame), the host key is not pinned, the workspace is busy |
+| 130 | cancelled by the operator |
+
+The host runner that loses its controller records the run as cancelled and a
+crashed host runner as an error, because they are different faults with
+different remedies. A failure to fetch the run record keeps the run's own
+status and prints the record path.
+
 ## 3. Approach / algorithm
 
 **Two-tier environment reconstruction**, the core durable idea:
@@ -65,6 +86,63 @@ enumerate every candidate by name**; it must **never silently guess** one.
 Silently picking a candidate reconstructs the wrong environment and produces
 confidently-wrong local results, which is worse than not running.
 
+### Pipeline mode
+
+A pipeline interpreter compiles the hosted pipeline definition (templates,
+parameters, conditions) the way the CI service would, then runs every step on
+a remote host, or builds locally and ships the images. The definition's schema
+is the CI platform's (for example `library-corpus/platform/azure-pipelines-yaml.md`).
+
+- **Three ways to run less than everything:** compile-only prints the expanded
+  plan; preflight only reads, and states every known difference from the real
+  service before anything runs; a tool-only options file holds what differs
+  from the pipeline's defaults, so the definition itself stays the one the
+  service runs.
+- **One option builder for every ssh call:** a pinned host key, no agent, X11
+  or port forwarding, batch mode, identities-only. An interactive exception is
+  named where it is made.
+- **Secrets travel over the control channel's stdin** into a tmpfs runtime
+  directory on the host, never as shipped files.
+- **Platform identities default to `https://<tool>.invalid/`** (the collection
+  URI, the server URL a step reads), and preflight names each step that
+  references one, so a step that would call the real service is visible
+  before it runs.
+- **Each step in its own session:** `setsid`, stdin from `/dev/null`,
+  `GIT_TERMINAL_PROMPT=0`, so no step can wait on a prompt.
+- **Job-scoped cleanup:** background processes a step leaves live until the
+  job ends, as on the real service; then every step's process group is
+  killed. Record output still held open after the step's script is gone.
+  Containers the engine started belong to no process group and are found
+  through the engine.
+- **Clones are read-only unless `--fetch`,** and every git call passes
+  `--no-optional-locks`, so a simulated run never changes the checkout it
+  reads.
+- **Every ending writes a run record:** the engine objects present after the
+  run against those present before, and every absolute path a non-secret
+  value names. The last output line is `record: <path>`.
+- **Masking:** each non-empty line of a multi-line secret is masked, and so are
+  its base64, percent-encoded and JSON-escaped forms. A secret a step sets
+  joins the mask set before anything reads the line that set it. Masking keeps
+  state across read-buffer boundaries and decodes UTF-8 incrementally, so a
+  secret split across two reads is still masked. A log fetched without a run
+  ending is cut to its structural fields.
+- **Credentials in remote URLs:** a persisted token is written only for an
+  https origin whose host equals the supplied collection URI's host. An
+  http(s) URL loses its whole userinfo; an ssh URL keeps its user. Every
+  derived form joins the mask set.
+- **State that outlives the run stays outside the workspace.** A run counter
+  inside a disposable workspace restarts, so image tags collide and overwrite
+  the rollback images.
+- **Expand macros in artifact names,** as the service does: a literal
+  `name.$(System.JobAttempt)` makes consumers report every step as not
+  reached.
+- **A pipeline resource alias binds the newest succeeded local run** unless
+  `pipelineRuns.<alias>` pins one.
+- **Follow the platform's current behaviour,** even where it is inefficient.
+  Improving on it is a separate change.
+- **Keep the tool's working copies outside every tree a gate scans,** or a
+  repository gate reads the simulator's clones as the project's files.
+
 ## 4. Portable vs blueprint
 
 - **Blueprint (the whole page):** there is no stack-neutral implementation to
@@ -72,7 +150,10 @@ confidently-wrong local results, which is worse than not running.
   its own secret store, and its own manifest format.
 - **Durable across every implementation:** (a) the two-tier split: live-queried
   project values vs a local host-only file; (b) declarative manifest config with
-  no baked-in target literals; (c) fail-loud-and-enumerate on ambiguity.
+  no baked-in target literals; (c) fail-loud-and-enumerate on ambiguity; (d) in
+  pipeline mode, the exit table, the single ssh option builder, secrets over
+  stdin, session-per-step and job-scoped cleanup, the run record, and masking
+  of every derived form of a secret.
 
 ## 5. Pitfalls and sharp edges
 
@@ -86,6 +167,18 @@ confidently-wrong local results, which is worse than not running.
   the live query exists to prevent.
 - **Simulation is not the pipeline.** A local run approximates the runner; it
   does not replace a real CI run for the gate of record.
+- **Push containment by URL rewrite is escapable.** A `url.<mirror>.insteadOf`
+  rule handed in through `GIT_CONFIG_GLOBAL` is gone for any step that sets
+  `GIT_CONFIG_GLOBAL=/dev/null` (by reading, not by an executed push): run a
+  simulation with no write-capable token and skip push, PR and publish steps.
+- **`{{.State.Health.Status}}` errors on a container without a healthcheck:**
+  read it guarded (`tool-corpus/ops/container-deploy-pipeline.md` §3).
+- **A git call that sets a work-tree variable must also pin its cwd.** With
+  the work tree set and the cwd elsewhere, only the subtree under the cwd was
+  staged (observed in practice on a live run).
+- **A runner that tightens its umask for secrets restores the inherited umask
+  for child steps.** Otherwise every file a step writes comes out 0600, and a
+  second container user cannot read it (observed in practice).
 
 ## 6. Tests that cover it
 
@@ -110,3 +203,9 @@ manifest-only change.
 ## 8. Changelog
 
 - 2026-07-16: created by docs-librarian.
+- 2026-11-20: pipeline mode (§2, §3): compile-only and preflight, the
+  0/1/2/3/130 exit table, one ssh option builder, secrets over stdin,
+  session-per-step and job-scoped cleanup, the run record, masking of derived
+  secret forms, and two live-run pitfalls (§5). By harvest.
+- 2026-12-21: pipeline-mode fidelity (run counter, artifact-name macros, resource
+  pinning) and containment pitfalls. By harvest.

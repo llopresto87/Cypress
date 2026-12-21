@@ -33,6 +33,25 @@ than the older standalone `docker-compose` binary.
   directory), not necessarily where you run the command. A stale shell export
   therefore silently masks the file. `.env` feeds interpolation only: a value reaches a container only
   through `${VAR}` in `environment:` or through `env_file:`.
+- **Overlay pin (`COMPOSE_FILE`).** `COMPOSE_FILE`, in the shell or the
+  project `.env`, "is equivalent to passing the -f flag", so every bare
+  `docker compose` command loads the overlay set it names.
+  - List every file of the stack. A pin naming only some makes each bare
+    command, and any alias a guide teaches, recreate services from those files
+    alone, silently, as a weaker but healthy stack (observed in practice:
+    authentication, security headers and rate limits all disappeared with no
+    error).
+  - An explicit `-f` replaces the pin entirely: "If flags are explicitly set on
+    the command line, the associated environment variable is ignored".
+  - Set `COMPOSE_PATH_SEPARATOR` explicitly beside the pin. The default is `:`
+    on macOS and Linux and `;` on Windows, and a pin written for one is read on
+    the other as one long file name, with an error that never mentions the
+    separator.
+  - Keep the base file first: "all paths in the files are relative to the
+    first configuration file", which is also the default project directory and
+    so the default project name.
+  - Keep the pinned files siblings, or use paths that do not climb (`../`), so
+    the pin does not depend on the working directory.
 - **Container environment precedence**, highest first: `docker compose run
   -e`; an `environment:` or `env_file:` entry whose value is interpolated;
   a literal value in `environment:`; `env_file:`; the image's `ENV`. A literal
@@ -85,6 +104,18 @@ than the older standalone `docker-compose` binary.
   daemon over SSH, so `docker compose` can build/run a stack on another machine
   while driven locally. Because v2 is a Docker CLI plugin, the root flags work
   too: `docker -H …` and `docker --context <ctx> compose …`.
+- **Build platform**: `build.platforms` must contain the service's
+  `platform`. Compose errors when `build.platforms` is non-empty and does not
+  list it, when it lists an unsupported platform, or when it lists several and
+  the image store cannot hold multi-platform images; with `platforms` omitted,
+  the service's platform is the build target. Compose "inherits common Docker
+  CLI environment variables" without naming `DOCKER_DEFAULT_PLATFORM`.
+  Observed in practice, `docker compose build` and `up --build` read it (from
+  the shell or the project `.env`) and built that platform for a service with
+  no `platform:` key ([`docker.md`](docker.md), "Target platform"), and failed
+  with "build.platforms does not support value set by DOCKER_DEFAULT_PLATFORM"
+  when a service's `build.platforms` excluded it. Its precedence against a
+  service `platform:` is undocumented: set one or the other.
 
 ## Merge semantics of multiple -f files
 - Mappings merge per key and the later file wins; `environment` and `labels`
@@ -141,8 +172,14 @@ than the older standalone `docker-compose` binary.
   `required: false` only warns when the dependency is missing. Shutdown runs in
   reverse order.
 - Healthcheck fields: `test` (`CMD` exec form or `CMD-SHELL`), `interval`,
-  `timeout`, `retries`, `start_period`; `$$VAR` works only in the shell form;
-  `test: ["NONE"]` or `disable: true` turns off an image's check.
+  `timeout`, `retries`, `start_period`, `start_interval`; `$$VAR` works only in
+  the shell form; `test: ["NONE"]` or `disable: true` turns off an image's
+  check. Probe failures inside `start_period` do not count toward `retries`.
+  `start_interval` is the probe interval during `start_period`, so a
+  slow-starting service is probed often while it starts without being probed
+  often forever; it was introduced in Docker Compose 2.20.2, and the
+  engine-side `--start-interval` needs Docker Engine 25.0 or later (default
+  5s).
 - Under `service_healthy`, a check that never passes hangs startup (`up --wait`
   waits to its timeout), and one that passes too early is a race. Write the
   healthcheck before the `depends_on`, and run it by hand in the container.
@@ -209,6 +246,14 @@ than the older standalone `docker-compose` binary.
   `cap_drop: [ALL]`) under an `x-` key, then a minimal `cap_add` per service.
 - Set `deploy.resources.limits`; without them nothing caps a container's CPU
   or memory, whatever a runtime's heap flags say.
+- **`memswap_limit` is memory plus swap**, and needs a memory limit beside it.
+  Equal to the memory limit: no swap. Unset with a memory limit set: swap up to
+  the memory limit again (twice the limit in total) when the host has swap.
+  `0` is ignored and treated as unset; `-1` is unlimited swap. A service holding
+  secrets in memory that must not reach disk sets it equal to its memory limit.
+  Observed in practice: `config` renders a `memswap_limit` written with a unit
+  suffix as a byte string (`1g` as `"1073741824"`) and drops a `0` entirely, so
+  assert on the rendered byte value.
 - Avoid `container_name:`: it pins one name, so the service cannot scale and
   two projects on one host collide.
 
@@ -226,15 +271,49 @@ than the older standalone `docker-compose` binary.
   Only the `?` forms (or a check outside Compose) turn a missing value into a
   failure. Watch too for any tool upstream that pre-blanks unresolved values
   before Compose sees them; each such layer is another place a missing value
-  goes quiet.
+  goes quiet. Two daemon-free probes show whether a file fails loud:
+  `REQUIRED_VAR= docker compose config` and `docker compose --env-file
+  /dev/null config` both exit 0 while the file uses a plain `${VAR}`. Convert
+  every required secret to `${VAR:?VAR is required}`; the same probes must then
+  exit non-zero with that message, and a full environment must still render
+  with exit 0 and nothing on stderr. Leave `$$VAR` (a runtime shell variable
+  inside the container, in a healthcheck say) untouched, and do not convert
+  non-secret values that have sane defaults.
 - **`docker compose restart` may not pick up a changed env file.** It restarts
   the existing container with the configuration it was created with. Recreate
   the affected services (`up -d` on them, or `--force-recreate`) instead, and
   remember that recreation re-runs the entrypoint and everything it does.
+- **Editing a shared YAML anchor recreates every service that merges it.** `up`
+  recreates any service whose resolved configuration changed, and a value
+  added to an anchor merged with `<<: *x` changes the resolved configuration of
+  every service that merges it: one edit recreates all of them on the next
+  `up` (entrypoints re-run, connections drop). Plan the window, or keep a value
+  only some services need out of the shared anchor. (observed in practice)
+- **Duplicate mapping keys stop the whole stack.** Compose v2 rejects a YAML
+  mapping that names one key twice (two `environment:` entries for one
+  variable after overlapping edits): `docker compose config`, and so `up`,
+  fails with `yaml: unmarshal errors: ... mapping key "X" already defined at
+  line N`, and every overlay layered on that file fails with it, so one
+  duplicated line can ship a package that cannot start. A YAML lint that runs
+  without Docker catches this only if its loader rejects duplicate keys; check
+  yours.
 - **`$VAR` in a `command:` / healthcheck string is expanded by Compose (the host
   side) at parse time**, not by the container's shell, unless you escape it
   (`$$VAR`) or defer it by invoking a shell inside the container. An unescaped
   variable either resolves to a host value or empties out.
+- **A string `command:` or `entrypoint:` is not run by a shell.** Compose
+  splits it into words itself: outside single quotes a backslash is removed and
+  the next character kept; everything from an unquoted `;`, `&`, `|`, `<` or
+  `>` is dropped with no error (`2>&1` goes too); `$(` or a bare `)` changes
+  how quotes are read, and an unquoted `(` is rejected. Use the list form, or
+  `["sh", "-c", "..."]` where a shell is needed (source read: Compose 2.17 and
+  2.18, go-shellwords 1.0.12).
+- **The `.env` grammar is not the shell's.** `KEY: v` and `export KEY=v` are
+  accepted, and a bare `KEY` takes the host's value. Text after a closing quote
+  is parsed as the next statement. A quoted value ending in a backslash
+  (`'C:\dir\'`) escapes its own closing quote and runs on into later lines, or
+  fails as unterminated. A checker that reads the file line by line sees other
+  values than Compose does (source read for Compose 2.17 and 2.18, not run).
 - **A named-volume mount path must match the directory the process actually
   writes to**, or data silently never persists: the process writes to the
   container layer while the volume sits mounted elsewhere, and everything looks
@@ -366,3 +445,10 @@ than the older standalone `docker-compose` binary.
 - Startup order: https://docs.docker.com/compose/how-tos/startup-order/
 - Secrets: https://docs.docker.com/compose/how-tos/use-secrets/
 - History (v1, v2, v5): https://docs.docker.com/compose/intro/history/
+- CLI environment variables (`COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`): https://docs.docker.com/compose/how-tos/environment-variables/envvars/
+- Interpolation: https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/
+- Service attributes (`healthcheck`, `memswap_limit`): https://docs.docker.com/reference/compose-file/services/
+- Build (`platforms`): https://docs.docker.com/reference/compose-file/build/
+- String commands: https://github.com/compose-spec/compose-go/blob/v2.18.0/types/command.go
+  and https://github.com/mattn/go-shellwords/blob/v1.0.12/shellwords.go
+- `.env` parser: https://github.com/compose-spec/compose-go/blob/v2.18.0/dotenv/parser.go

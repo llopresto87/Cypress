@@ -89,6 +89,12 @@ still manages the original `com.querydsl` artifacts through the
   and is off by default from JDK 23. The build still succeeds but generates no
   query types. Declare the processor in `annotationProcessorPaths` or set
   `<proc>full</proc>`.
+- **Missing codegen reads like missing code.** When the processor did not run
+  (after `mvn clean`, in an IDE build that skips it, or with generated sources
+  not committed), the compile fails with "cannot find symbol Q<Entity>" errors
+  that look like a source defect rather than a skipped build step. Run the
+  processor, or a full Maven build, before suspecting the source (observed in
+  practice).
 - **javax artifacts on a Jakarta stack.** The unclassified 5-line processor
   looks for `javax.persistence.Entity`, so `jakarta.persistence` entities get
   no Q-classes.
@@ -106,10 +112,15 @@ still manages the original `com.querydsl` artifacts through the
   into predicates (`eq`, `contains` or `in` by default), so a change there
   changes all of them at once (observed in practice).
 - **Version overrides.** `${querydsl.version}` used by a plugin is defined only
-  while the Boot parent stays in place. Observed in practice: overriding it on
-  the command line (`-Dquerydsl.version=...`) broke the import of the matching
-  Querydsl BOM. Upstream documents only pom-property and
-  `dependencyManagement` overrides.
+  while the Boot parent stays in place. A 4.x override cannot work under a BOM
+  that imports `querydsl-bom`: Boot's 2.7 dependency management manages
+  Querydsl at 5.0.0 and imports `com.querydsl:querydsl-bom` at
+  `${querydsl.version}`, and `querydsl-bom` is published only from 5.0.0
+  (5.0.0.M1, 5.0.0, 5.1.0 on Central). Forcing the property to a 4.x value
+  (`-Dquerydsl.version=...`, or a pom property) makes Maven look for a BOM that
+  was never published, and the import fails. Stay on the BOM's line, or pin
+  the 4.x artifacts in `dependencyManagement` ahead of the Boot import and
+  drop the property override.
 - **BOM-governed versions move silently.** An unrelated Boot bump can shift the
   Querydsl version; observed in practice, the metamodel then needs
   regenerating.

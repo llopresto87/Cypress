@@ -110,7 +110,9 @@ existing codebase), `skill.adr-writer` (recording a decision),
 (user-facing) and `skill.brainstorm-internal` (no user in the loop),
 `skill.holistic-editing`, `skill.library-wiki`,
 `skill.research-and-ingest`, `skill.validate-knowledge`,
-`skill.test-first`, `skill.source-index` (questions about the code).
+`skill.test-first`, `skill.source-index` (questions about the code),
+`skill.baton-pass` (saving the session before a compaction), `skill.explain-simply`
+(the full explanation of a decision, on the owner's request).
 A corpus skill the owner placed with `install.sh --expertise` needs no
 row here: its `origin: corpus@<version>` line is its entry point, and it
 routes by its own `load_when:`. Drop that line to make the page the

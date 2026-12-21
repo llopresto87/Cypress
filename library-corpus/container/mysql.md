@@ -128,6 +128,9 @@ mysqladmin -h 127.0.0.1 -u <user> -p<pw> ping               # liveness, not auth
 - **ORM dialect mismatch.** Observed in practice: a dialect written for an
   older major on a newer server ran with silent differences; prefer the ORM's
   auto-detection.
+- **Comparing converted literals against a column of another collation raises
+  error 1267** (illegal mix of collations). For an exact comparison use
+  `CAST(col AS BINARY)` against a hex literal (observed in practice).
 - **Patch-pinned tags never move.** A tag pinned to a full patch version gets
   no fixes; several servers on one host then lag together unnoticed. Series
   tags (`8.4`, `8`) move within the series.

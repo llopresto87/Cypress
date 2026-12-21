@@ -41,6 +41,14 @@ curl -H @file URL                  # read headers from a file, one per line
 curl -H @- URL                     # read headers from stdin
 curl -u ':TOKEN' URL               # basic auth; an empty user name suits token schemes
 curl --oauth2-bearer TOKEN URL     # Authorization: Bearer, as curl's own credential
+curl -d @file URL | -d @- URL      # --data: request body from a file or stdin (CR, LF and NUL stripped)
+curl --data-binary @file URL       # request body sent byte-exact
+curl --data-raw 'text' URL         # like --data, but a leading @ is literal
+curl -F name=value URL             # multipart form field (repeatable)
+curl -F name=@file URL             # multipart file upload
+curl -F 'name=<file' URL           # text field whose value is read from the file
+curl -F 'file=@f.txt;type=text/plain' URL  # set the part's Content-Type
+curl -c jar -b jar URL             # --cookie-jar writes cookies, --cookie reads them
 curl -L URL                        # --location: follow redirects
 curl --location-trusted URL        # follow redirects AND resend credentials to another host
 curl -v | --trace FILE | --trace-ascii FILE   # show the exchange, headers included
@@ -53,6 +61,10 @@ curl --retry N URL                 # retry transient failures with backoff
 - In `-v` output, `>` marks a header curl sent, `<` a header it received, `}`
   and `{` data sent and received, and `*` curl's own informational lines. Grep
   for `^> ` to see exactly which headers left the machine.
+- `-b arg` (`--cookie`) reads an argument without `=` as a file name and one
+  with `=` as literal cookie data. `-c file` writes every cookie curl holds, in
+  Netscape cookie-file format, when the operation ends, and creates the file
+  even when no cookie is known.
 - `-f` exits with code 22 and writes no body on a status of 400 or more.
   `-m` and `--connect-timeout` expiring exit with 28.
 
@@ -73,7 +85,10 @@ curl --retry N URL                 # retry transient failures with backoff
   script exits, including when `curl -f` fails under `set -e`.
   Feeding the header on stdin (`-H @-`) avoids the file altogether when the
   script's stdin is free. Generate the file from a script rather than by hand
-  (see the header-file pitfall below).
+  (see the header-file pitfall below). The same rule covers the request body
+  and form fields: a JSON login body goes in with `-d @file` or `-d @-`
+  (`--data-binary` when the bytes must arrive unchanged), and a token field of
+  a multipart form as `-F 'csrf=<tokenfile'`, never `-F csrf=<value>`.
 - **Never add `--location-trusted` for convenience.** It is the documented
   opt-in that makes curl resend `Authorization` and `Cookie` headers to a
   different host on redirect. Upstream's own examples pair it with explicit user
@@ -116,6 +131,14 @@ curl --retry N URL                 # retry transient failures with backoff
   option's own `@file` reader documents skipping blank and `#` lines; the
   `--header` reader says nothing either way. Do not assume a `#` comment is
   ignored in a header file a person might edit.
+- **A cookie jar is a credential on disk.** A session cookie that `-c` saves
+  is as good as the login that produced it. When the jar cannot be created or
+  written, curl neither fails nor clearly reports it, so a session that
+  "logged in" may have saved nothing. Create the jar in a directory only the
+  current user can read, read it back with `-b file` (a literal `-b
+  'name=value'` puts the session on argv), and remove it with the same `trap`
+  as the header file. Observed in practice: a server-side logout call does not
+  delete the local jar.
 - **curl follows no redirects by default, but a wrapper may.** Plain curl stops
   at a 3xx unless `-L` is given. Scripts often add `-L` everywhere out of habit;
   when a credential rides the request, ask whether following the redirect is
@@ -144,7 +167,9 @@ Never run the verbose form with a real credential.
 - **`--proto` and `--proto-redir`** limit the protocols a call, or a redirect,
   may use, for example `--proto '=https'`.
 - **A secret on the command line is public to the host.** Use `-H @file`,
-  `-H @-`, `-K file` or a `.netrc` (`--netrc-file`) instead.
+  `-H @-`, `-K file` or a `.netrc` (`--netrc-file`) instead; for a body,
+  `-d @file` or `-d @-`; for a form field, `-F 'name=<file'`; for a cookie,
+  `-b file`.
 
 ## Operational behaviour
 - A curl process does one transfer (or a list of them) and exits; it keeps no
@@ -160,6 +185,13 @@ Never run the verbose form with a real credential.
 - **Shell:** quote every URL and header. `&` and `?` mean something to the
   shell, and curl itself expands `{}` and `[]` in a URL as globs unless `-g`
   (`--globoff`) is given.
+- **A tool that shells out to curl does not lend curl its TLS settings.** When
+  a config-management or CI tool runs curl as a command, the tool's own
+  certificate-verification option governs only its native HTTP client; curl
+  obeys its own flags alone, so a `-k` in the command bypasses verification
+  whatever the tool's setting (observed in practice). Give curl `--cacert` for
+  a device or private CA, and pass the command as an argument vector with
+  secrets on stdin, never as one shell string.
 - **Container images:** a health check or build step that calls curl must
   install it or use another client (see Install, setup and configuration).
 

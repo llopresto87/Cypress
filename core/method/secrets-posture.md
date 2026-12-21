@@ -26,7 +26,7 @@ load_when:
   - "is the leaked secret still live, verify a rotation at the consumer, when to suppress a scanner finding"
   - "a throwaway or smoke run disables host key checking or reads a key file from the repository"
 prevents: Secrets that arrive by several channels and leave by all of them — values in logs and errors, and compromise treated as a scare rather than a rotation.
-est_tokens: 2409
+est_tokens: 2494
 ---
 
 # Secrets posture
@@ -75,16 +75,18 @@ restricted paths, suppressed from task logs — rather than judged field
 by field. A running process's environment is listed by variable name
 only, or redacted by matching credential keywords anywhere in the whole
 name: a pattern written as `KEYWORD=` passes `PREFIX_KEYWORD_SUFFIX=`
-through with its value. `plant.environment_class`
-(`docs/graph/index.md`) decides what "disposable" means here: a
-generated throwaway credential is correct under `ephemeral-test` and a
-defect under `real-production`; the rule is the same, the class supplies
-the verdict.
+through with its value. A credential also sits inside composed values (a
+connection string), which a sweep or channel move keyed on the bare name
+misses. `plant.environment_class` (`docs/graph/index.md`) decides what
+"disposable" means here: a generated throwaway credential is correct
+under `ephemeral-test` and a defect under `real-production`; the rule is
+the same, the class supplies the verdict.
 
 ## 2. Record a secret by name and location only
 
-Any artifact — log, gate output, diagnostic, ADR, graph node, handback —
-records a credential's key name and where it lives, never its value, not
+Any artifact — log, gate output, diagnostic, ADR, graph node, handback,
+a scratch or ignored working file whose contents get read into
+transcripts — records a credential's key name and where it lives, never its value, not
 even partially masked: a mask still leaks shape, length, and prefix into
 a permanent searchable record. The key names and locations are the
 useful artifact — the credential *interface* a rebuild must supply; the
@@ -130,16 +132,18 @@ constraint on future generation, met by fresh values before the rebuilt
 system listens (§4). Triage asks whether the leaked value is still live
 as well as whether it is real, and settles liveness by comparing digests
 of the leaked and the deployed value, which reveals neither. A rotation
-is verified at the consumer: changing the stored value does not re-key
-state the consumer imported once at bootstrap, and an idempotent re-run
-of the provisioning step is not a rotation. A scanner finding on the
-credential is suppressed only after the rotation, or after an owner
-ruling that the value was never real; suppressing it first hides a
-possibly live credential to unblock a release. Code carrying a
-credential is deleted from source, not disabled or profile-gated. A
-plant that knowingly carries a committed credential for a bounded time
-records that as a `deviation` node whose `ends_when` is the rotation,
-never as an accepted state.
+is verified both ways at the consumer, the new value works and the old
+one now fails: changing the stored value does not re-key state the
+consumer imported once at bootstrap, and an idempotent re-run of the
+provisioning step is not a rotation. Rotating a symmetric signing key
+invalidates every issued token and session; the plan states the forced
+re-login. A scanner finding on the credential is suppressed only after
+the rotation, or after an owner ruling that the value was never real;
+suppressing it first hides a possibly live credential to unblock a
+release. Code carrying a credential is deleted from source, not disabled
+or profile-gated. A plant that knowingly carries a committed credential
+for a bounded time records that as a `deviation` node whose `ends_when`
+is the rotation, never as an accepted state.
 
 ## 4. Bound exposure by lifetime, freshness, and non-reuse
 
@@ -175,10 +179,9 @@ Absent a secret manager, reusing an existing trust root beats minting
 another secret (each new one adds rotation surface without adding
 security), but record where a single-issuer trust root concentrates
 total compromise, at the place the key lives, not only where it is
-validated. A one-time code's
-strength is the product of its entropy, validity window, and attempt
-limit; a small code space is acceptable only with a short window and
-enforced throttling. Account-security operations require fresh
+validated. A one-time code's strength is the product of its entropy,
+validity window, and attempt limit; a small code space is acceptable
+only with a short window and enforced throttling. Account-security operations require fresh
 re-authentication, invalidate other sessions, and rate-limit the re-auth
 path itself. Under `ephemeral-test` a long-lived static credential is a
 convenience; under `real-production` it is a finding.

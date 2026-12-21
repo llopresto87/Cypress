@@ -93,10 +93,12 @@ What differs from the neutral interface, and why:
 - **`--preview`** calls the compile-only preview for A and B before anything
   is queued. B is previewed without the binding, because A's run does not
   exist yet.
-- **Exit codes:** 0 every run waited for succeeded; 1 a run did not succeed,
-  or the platform could not be read (an authentication failure, a lost queue
-  response, an exhausted read retry, a wait past its bound); 2 a refusal or a
-  usage error, always before any network call.
+- **Exit codes:** 0 every run waited for succeeded; 1 a run completed and did
+  not succeed; 2 a refusal or a usage error, decided before anything is queued;
+  3 the tool could not run or could not read the outcome (no credential, an
+  authentication failure, a lost queue response, an exhausted read retry, a
+  wait past its bound, an unexpected error); 130 cancelled (`^C` or TERM),
+  which cancels no run already queued.
 
 ## 3. Approach / algorithm
 
@@ -183,7 +185,8 @@ artifacts. Status-only summary.
       [--token-env NAME] [--auth basic|bearer] [--dry-run]
   chained-run-ado.py --self-test
 
-Exit 0 every run succeeded; 1 a run did not succeed; 2 refusal or usage error.
+Exit 0 every run succeeded; 1 a run did not succeed; 2 refusal or usage error;
+3 could not run or could not read the outcome; 130 cancelled.
 The credential is read from the environment variable --token-env, in process
 only: never on argv, never in a URL, never printed. Stdlib only.
 """
@@ -195,6 +198,7 @@ import io
 import json
 import os
 import re
+import signal
 import sys
 import time
 import urllib.error
@@ -212,7 +216,7 @@ class Refused(SystemExit):
 
 
 class Failed(SystemExit):
-    """A loud stop that is not a refusal (exit 1 semantics are set by main)."""
+    """The tool could not run or could not read the outcome (main exits 3)."""
 
 
 # --------------------------------------------------------------------- refusals
@@ -450,6 +454,8 @@ def main(argv=None, client=None, out=sys.stdout):
             raise Refused("a ref for B is required unless --first-only (--b-self-ref or "
                           "--self-ref): without one B runs its default branch's YAML")
         params_a, params_b = json.loads(a.params_json), json.loads(a.b_params_json)
+        if not (isinstance(params_a, dict) and isinstance(params_b, dict)):
+            raise Refused("--params-json and --b-params-json each take a JSON object")
         b_ref = a.b_self_ref or a.self_ref
         refuse_production(patterns, a.org_url, a.project, a.self_ref, b_ref,
                           params_a, params_b, a.bind_alias)
@@ -478,8 +484,8 @@ def main(argv=None, client=None, out=sys.stdout):
         if client is None:
             token = os.environ.get(a.token_env)
             if not token:
-                print(f"refused: {a.token_env} is not set in the environment", file=sys.stderr)
-                return 2
+                print(f"cannot run: {a.token_env} is not set in the environment", file=sys.stderr)
+                return 3
             client = AdoClient(a.org_url, a.project, token, a.auth, retries=a.net_retries,
                                retry_sleep=a.net_retry_sleep, timeout=a.request_timeout, out=out,
                                api_version=a.api_version)
@@ -524,7 +530,13 @@ def main(argv=None, client=None, out=sys.stdout):
         return 0 if bb.get("result") == "succeeded" else 1
     except Failed as f:
         print(f.code, file=sys.stderr)
-        return 1
+        return 3
+    except KeyboardInterrupt:
+        print("cancelled: a queued run keeps running on the platform", file=sys.stderr)
+        return 130
+    except Exception as e:      # an uncaught traceback would exit 1 and read as a failed run
+        print(f"could not run: {type(e).__name__}: {e}", file=sys.stderr)
+        return 3
 
 
 # -------------------------------------------------------------------- self-test
@@ -668,17 +680,17 @@ def self_test():
     assert rc == 0 and "retry OSError (attempt 1/2" in out and "attempt 2/2" in out, out
     fake = FakeTransport(fail_queue=True)
     rc, _, err = go(base, fake)
-    assert rc == 1 and "may or may not exist" in err
+    assert rc == 3 and "may or may not exist" in err
     assert sum(1 for c in fake.calls if c[0] == "POST") == 1
     # a redirect or an HTML body is an authentication failure, never an empty result:
     # a bad Bearer token is redirected, a bad Basic PAT gets 401 with an empty body
     rc, _, err = go(base + ["--first-only"], FakeTransport(html=True))
-    assert rc == 1 and "authentication failure" in err, err
+    assert rc == 3 and "authentication failure" in err, err
     rc, _, err = go(base + ["--first-only"], FakeTransport(empty401=True))
-    assert rc == 1 and "HTTP 401" in err and "authentication failure" in err, err
+    assert rc == 3 and "HTTP 401" in err and "authentication failure" in err, err
     # an artifact that is not a zip is a loud failure, not a traceback
     rc, _, err = go(base, FakeTransport(not_zip=True))
-    assert rc == 1 and "not a zip" in err, err
+    assert rc == 3 and "not a zip" in err, err
     # the api-version pin is a parameter, sent on every API call
     seen = []
     c = AdoClient("u", "p", "t", api_version="7.2", out=io.StringIO(), transport=lambda m, u, b, bi: (
@@ -698,6 +710,7 @@ def self_test():
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)   # TERM cancels like ^C
     sys.exit(main())
 ```
 
@@ -736,11 +749,11 @@ exit 0
 $ AZURE_DEVOPS_EXT_PAT=wrong-token python3 chained-run-ado.py $ARGS --first-only
 worst-case wait per run: 120s (max_polls x (poll + (retries+1) x timeout + retries x retry_sleep))
 queue 11: HTTP 401, no content type: not JSON; read as an authentication failure
-exit 1
+exit 3
 $ AZURE_DEVOPS_EXT_PAT=wrong-token python3 chained-run-ado.py $ARGS --first-only --auth bearer
 worst-case wait per run: 120s (max_polls x (poll + (retries+1) x timeout + retries x retry_sleep))
 queue 11: HTTP 302, text/html: not JSON; read as an authentication failure
-exit 1
+exit 3
 $ AZURE_DEVOPS_EXT_PAT=synthetic-token python3 chained-run-ado.py $ARGS --attach-run-id 202
 worst-case wait per run: 120s (max_polls x (poll + (retries+1) x timeout + retries x retry_sleep))
 refused: run 202 belongs to pipeline 12, not to build (11): B is never bound to a run outside the allow-list
@@ -790,7 +803,7 @@ POST /example-org/example/_apis/pipelines/12/runs {"pipelines": {"upstream": {"r
 - **The binding field is observed, not documented** (§3). Prove it once per
   project, and again when the platform's REST version pin moves.
 - **A parameter the YAML does not declare is rejected at queue time**, with a
-  `400` and a message. The tool reports it and exits 1; nothing was queued.
+  `400` and a message. The tool reports it and exits 3; nothing was queued.
   Use `--preview` to see the same error without a queue attempt.
 - **The self ref selects the YAML that runs.** The `refName` decides which
   version of the pipeline definition is compiled, as well as which code is
@@ -822,8 +835,8 @@ a dry run too; A's short commit is printed when A completes; two transient
 read errors are retried with
 the attempt and the budget named; a lost queue response is not retried and
 says the run may or may not exist; a `302` with an HTML body (the Bearer
-case) and a `401` with an empty body (the Basic case) each exit 1 as an
-authentication failure; an artifact that is not a zip exits 1 with a
+case) and a `401` with an empty body (the Basic case) each exit 3 as an
+authentication failure; an artifact that is not a zip exits 3 with a
 message; `--api-version` reaches every API call; the platform's terminal
 shape completes on the first poll.
 
@@ -858,3 +871,6 @@ shape completes on the first poll.
   `api-version` is a parameter; the Basic `401` case is tested, and the
   `302` case is labelled as the Bearer case; the token scope is named; A's
   commit is printed; an artifact that is not a zip fails with a message.
+- 2026-12-21: exit grammar. "Could not run or could not read" is 3, not 1; an
+  unexpected error is 3, not a traceback; a cancel is 130. The self-test cases
+  that pinned the old codes were updated. By harvest.

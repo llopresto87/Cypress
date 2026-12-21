@@ -21,6 +21,14 @@ password-reset and notification flows all become observable and assertable.
   (`ServerOptions__Urls=http://*:80`), SMTP on 25, IMAP on 143, POP3 on 110;
   messages and settings in the `/smtp4dev` volume. Upstream's run example
   maps `-p 5000:80 -p 2525:25 -p 110:110`.
+- **Healthcheck: the image defines none, but ships `curl`.** The upstream
+  Linux Dockerfile builds on the ASP.NET runtime image, runs `apt install -y
+  curl`, exposes 80, 25, 143 and 110, declares the volume `/smtp4dev`, and
+  defines no `HEALTHCHECK`. A compose healthcheck can probe the web listener
+  from inside the container (for example `curl -fsS
+  http://localhost:80/api/Messages`, adjusted for any `ServerOptions__Urls` or
+  `BasePath` you set), and a service with no published ports can be gated with
+  `service_healthy` like any other.
 - **SMTP defaults.** `Port` 25, `AllowRemoteConnections` true (all
   interfaces), `AuthenticationRequired` false, `SmtpAllowAnyCredentials`
   true, `TlsMode` `None`: no authentication and no TLS until configured.
@@ -111,7 +119,12 @@ password-reset and notification flows all become observable and assertable.
 - **It is a catcher, not a relay.** Nothing reaches a real recipient, which is
   the point, but it also means deliverability, spam classification, and relay
   authentication are entirely untested by it.
-
+- **A host-side listener on port 25 is not proof the catcher is published.**
+  Observed in practice: with no `ports:` on the catcher, `ss` still showed a
+  loopback port-25 listener, which was the host's own mail transfer agent.
+  Check the container's port bindings (`docker inspect` showing
+  `NetworkSettings.Ports` null, or `docker compose port`) before concluding the
+  catcher is exposed.
 - **The inbox is shared test state.** It empties on recreate unless the volume
   persists, and parallel tests see each other's mail: filter by your own
   recipient and time window.
@@ -133,6 +146,8 @@ password-reset and notification flows all become observable and assertable.
 
 ## Operational behaviour
 - Messages accumulate up to `NumberOfMessagesToKeep`, then the oldest go.
+- Readiness has to come from a healthcheck you write (Install); the image
+  declares none.
 - `LockSettings` stops UI changes, which keeps the running configuration
   equal to the environment it was started with.
 
@@ -147,6 +162,7 @@ between major lines are recorded here.
 ## Upstream docs
 - https://github.com/rnwood/smtp4dev
 - https://hub.docker.com/r/rnwood/smtp4dev
+- `Dockerfile.linux` in the upstream repository (the image build: base, `curl`, ports, volume)
 - https://github.com/rnwood/smtp4dev/blob/master/docs/API.md
 - https://github.com/rnwood/smtp4dev/blob/master/docs/TLS-SSL-for-SMTP.md
 - https://github.com/rnwood/smtp4dev/blob/master/docs/Docker-Security.md

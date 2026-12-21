@@ -87,6 +87,14 @@ server-side app or service account that can).
   provider is packaged as a jar, placed in the server's providers directory, and
   selected with `--spi-<spi>-provider=<id>`.
 - **Themes.** Login, email, and account templates are overridable per realm.
+  On a login-theme error page, recognise the error by message key, not by
+  rendered text: compare `message.summary` against `msg("<key>")` for the
+  specific keys (`expiredActionToken*`, `invalidToken`, `invalidUser`,
+  `sessionLimitExceeded`), which resolve in whichever locale was chosen.
+  Observed in practice: when the account behind an action token is gone or
+  disabled the server answers 400 with its `invalidUserMessage`, and a template
+  that searched the rendered text for "expired" in hard-coded languages showed a
+  password error on a page with no password field.
 - **Context path.** The current distribution serves from `/`, not the old
   `/auth`. `http-relative-path` restores a prefix, and then the prefix is part
   of every URL, the issuer included, so proxies and validators must use it
@@ -96,6 +104,24 @@ server-side app or service account that can).
   so clients can share them. A realm's **default** client scopes apply to every
   token automatically; **optional** ones apply only when the request's `scope`
   parameter asks for them.
+- **Full Scope Allowed.** By default "the effective roles of scopes are every
+  declared role in the realm". With the client's Full Scope Allowed switch off,
+  the access token "contains only the role mappings that are explicitly
+  specified for the client's scope", so a realm role added later and not added
+  to the client's scope mapping is removed from every token that client issues,
+  and even users who hold it get 403. Combined with import skipping an existing
+  realm, the new role then exists only on fresh installs: reconcile the role
+  and its scope mapping through the admin API on existing installs, and probe
+  them separately (a missing role and an out-of-scope role are two failures
+  with one symptom). Upstream marks the switch deprecated, to be removed in a
+  future release.
+- **Where roles arrive in the token.** Realm roles are under
+  `realm_access.roles`, client roles under `resource_access.<client>.roles`, and
+  a token may carry either without the other. A resource server that flattens
+  roles only when `resource_access[<api>]` is present gets no role claims from a
+  token that carries realm roles only, and every role policy answers 403.
+  Flatten each source independently. (observed in practice; the claim layout
+  was not re-fetched)
 
 ## Idioms & best practices
 - **Build a derived image when you need providers or themes**, rather than
@@ -136,7 +162,13 @@ server-side app or service account that can).
   wire a readiness check to the readiness health endpoint, and set a limit on
   queued HTTP requests explicitly; left unset, the queue is unbounded, so
   overload shows up as latency growing without limit instead of fast rejection. If a single instance is the declared shape, say so
-  where the deployment is described, so the gap reads as a decision.
+  where the deployment is described, so the gap reads as a decision. More than
+  one replica needs a working cache cluster first: observed in practice, on a
+  platform where replicas did not form a cluster, an autoscale to two replicas
+  left the authorization code and browser session on the replica that served
+  the form while the token exchange landed on the other, so logins failed
+  intermittently. Run one replica unless clustering is configured and
+  verified.
 - **Never update a realm with a whole-document PUT.** Submitting a full realm
   representation replaces it wholesale and silently drops whatever the submitted
   document omits: password policy, brute-force settings, token lifespans. Use
@@ -163,8 +195,16 @@ server-side app or service account that can).
   administer the realm, then the rest. Verify the rotation in the realm itself,
   not in the environment or the seed file.
 - **Run boot-time `kcadm` migrations defensively**: start the server in the
-  background, wait for readiness, re-authenticate before each step (master
-  tokens are short-lived), and stop the server if a step fails.
+  background, wait for readiness, re-authenticate before each step, and stop
+  the server if a step fails. Observed in practice on a stock install: the
+  master realm's access-token lifespan was 60 s (`exp - iat = 60`, refused about
+  65 s later), so automation that fetches one admin token at start fails later
+  calls with 401. Brute-force detection on the master realm also applies to
+  automation accounts, so an automation's failed logins can lock it out with a
+  misleading signal. An action-token link (set password, verify email) first
+  opens the server's own "click here to proceed" page, which keeps mail-scanner
+  prefetches from consuming the one-time token; a script following the link
+  must click through.
 - **Back up the database before every upgrade.** A version bump migrates the
   schema one way; reverting the image tag is not a rollback. Observed in
   practice: the community edition patches only the current minor, so a
@@ -180,6 +220,33 @@ server-side app or service account that can).
 - **Enable brute-force protection and keep action-token lifespans short.**
   Invitation, verify-email, and reset-credential tokens are bearer credentials
   for an account.
+- **Close `admin-cli` in application realms.** Every realm gets an `admin-cli`
+  client ("configured automatically for every new realm"). Observed in
+  practice: in an application realm it arrives public with the direct-access
+  (password) grant on, so the realm has a token endpoint that takes a username
+  and password with no client secret and no PKCE, and with full scope its
+  tokens carry every role. In an application realm that does not need it, set
+  `directAccessGrantsEnabled: false` and `fullScopeAllowed: false` on it. Leave
+  the master realm's `admin-cli` alone: `kcadm` and admin tooling take their
+  token from it. Probe both after deploy: the application realm's password
+  grant without `client_secret` must be refused (`unauthorized_client`), and
+  master's must still issue a token, or a probe aimed at the wrong realm
+  passes. A realm-JSON fix does not reach an existing realm (import skips it):
+  apply it through the admin API and assert the live client state.
+- **Keep realm administration out of application roles, and audit a real
+  token.** Observed in practice: a user holding an application realm role made
+  composite over `realm-management` got, through a public browser client with
+  full scope, an access token whose `aud` included `realm-management`,
+  `broker` and `account`, and whose `resource_access.realm-management.roles`
+  held `realm-admin`, `manage-users`, `manage-realm`, `manage-clients` and
+  `impersonation`: a browser-held token able to administer the identity
+  provider. Never make an application role composite over `realm-management`;
+  give management roles only to a confidential service account (client
+  credentials). Then turn Full Scope Allowed off on browser clients together
+  with explicit scope mappings for the application roles (off alone strips the
+  application roles too, see Core API). Verify by decoding a token from a real
+  Authorization Code + PKCE login and reading `aud`, `realm_access` and
+  `resource_access`.
 
 ## General pitfalls
 - **A project that gates boot on mail-configuration validation, or on start-up
@@ -203,6 +270,14 @@ server-side app or service account that can).
   valid at a downstream service just because both live in the same realm; the
   audience has to be arranged through a client scope or audience mapper, or the
   resource server rejects a token that otherwise looks perfect.
+- **From 26.8.2 the Admin REST API checks the audience.** A token must carry
+  the audience and the built-in client scope `kc-admin-api`. `admin-cli` and
+  `security-admin-console` get the scope on upgrade; your own clients, a browser
+  application's included, and service accounts do not, and receive 401. Assign
+  it as a default or optional scope (an optional one must be requested).
+  `--spi-admin--audience-check-enabled=false` turns the check off, which
+  upstream strongly discourages. During a rolling upgrade, tokens issued by old
+  nodes fail on new ones.
 - **A public client has no secret.** Embedding a confidential client's secret in
   a browser bundle does not make the client confidential; it publishes the
   secret.
@@ -243,6 +318,52 @@ server-side app or service account that can).
   applied to the login paths, or hiding the server's own CSP, breaks
   inline-script themes; exclude the identity paths from the edge policy.
 - **The temporary bootstrap admin stays** until someone removes it.
+- **`temporary: true` on an imported user's credential did not force a
+  password change** (observed in practice, fresh import). Upstream describes the
+  admin console's Temporary switch ("the user must change the password at the
+  first login"); a realm-JSON credential with `temporary: true` produced no
+  required action, and the account signed in without changing it. Adding
+  `"requiredActions": ["UPDATE_PASSWORD"]` to the imported user restores the
+  control: the admin API reports the action, and a password-grant login is
+  refused with `invalid_grant` / "Account is not fully set up" until the change
+  is made. Verify a "must change at first login" promise against the admin API,
+  not the realm file.
+- **Realm-import field lengths are database column widths, and an overflow
+  stops the server.** The role `DESCRIPTION` column is declared `VARCHAR(255)`
+  in the server's JPA changelog (later widening not checked); observed in
+  practice, a longer description in an imported realm failed the import with
+  `value too long for type character varying(255)` (PostgreSQL), and the server
+  did not start at all (no partial import). A JSON validity check does not
+  catch it. Keep role and client descriptions short (rationale goes in your
+  own docs), and check imported strings against the schema before boot, or boot
+  the server on the realm file in CI.
+- **A volume mounted on `/opt/keycloak/data` hides the image's `data/import`
+  directory.** A Docker named volume is first populated from the image, but a
+  bind mount or a platform file share starts empty, so `start --import-realm`
+  then finds nothing to import and is a silent no-op. Keep identity state in the
+  database and do not mount over the data directory, or mount the import
+  directory separately. (observed in practice)
+- **A parameter sent twice on the authorize request is rejected.** OAuth 2.0
+  says a request parameter "MUST NOT be included more than once"
+  (`invalid_request`), and the server enforces it: observed in practice, a
+  client library that added `ui_locales` itself while the application also
+  passed it as an extra provider parameter made sign-in fail before the login
+  form with `invalid_request` "duplicated parameter". Pass each parameter
+  through one path only.
+- **RP-initiated logout needs `id_token_hint` or `client_id`.** Observed in
+  practice: a logout request carrying `post_logout_redirect_uri` without
+  `id_token_hint` or `client_id` is rejected ("Missing parameters:
+  id_token_hint"), and the post-logout URI must be registered on the client. A
+  browser OIDC library whose silent renewal had dropped the ID token sent its
+  own end-session request without the hint and was rejected; a hand-built
+  end-session URL using `id_token_hint` when held and `client_id` otherwise
+  worked. The version where this began is not recorded here.
+- **Trust stores and themes on a running image** (observed in practice, 26.8).
+  Its UBI micro base cannot run `update-ca-trust`: remove a root with
+  `keytool -delete` on `/etc/pki/ca-trust/extracted/java/cacerts`, and verify in
+  a `--network none` container. A theme written by an entrypoint on every boot
+  overrides the realm's setting, and the realm JSON does not restore it:
+  `--import-realm` seeds only a missing realm.
 - **`OTEL_*` variables do not govern it.** Observed in practice: a global
   `OTEL_SDK_DISABLED` did not silence its tracing, which retried an absent
   collector indefinitely; use the server's own tracing options.
@@ -265,6 +386,8 @@ server-side app or service account that can).
 - Forwarded headers are ignored unless the proxy-headers option is set.
 - Health and metrics live on the management port, off the public listener.
 - Brute-force detection is a realm setting to enable deliberately.
+- Every realm gets a public `admin-cli` client, and scopes are full by default
+  (Full Scope Allowed): see Idioms, "Close `admin-cli` in application realms".
 - The bootstrap admin is temporary by design.
 
 ## Operational behaviour
@@ -311,7 +434,11 @@ server-side app or service account that can).
 - Server administration (rotating keys, client secret rotation):
   https://www.keycloak.org/docs/latest/server_admin/
 - Release notes: https://www.keycloak.org/docs/latest/release_notes/index.html
+- Admin CLI (`admin-cli` client): https://www.keycloak.org/securing-apps/client-registration-cli
+- OAuth 2.0 request parameters: https://www.rfc-editor.org/rfc/rfc6749 (request parameters; the authorization error response)
 - Admin REST API reference: https://www.keycloak.org/docs-api/latest/rest-api/index.html
   (the email actions and their checks are in the source,
   `services/src/main/java/org/keycloak/services/resources/admin/UserResource.java`;
   redirect matching in `protocol/oidc/utils/RedirectUtils.java`)
+- Upgrading guide ("Migrating to 26.8.2"):
+  https://www.keycloak.org/docs/latest/upgrading/index.html

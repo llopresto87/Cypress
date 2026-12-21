@@ -36,7 +36,8 @@ https://docs.spring.io/spring-data/jpa/reference/.
   physical naming strategy, so camel case and dots become underscores and
   table names are lower case (`TelephoneNumber` maps to `telephone_number`).
   Override with `spring.jpa.hibernate.naming.physical-strategy` /
-  `implicit-strategy` or a strategy bean.
+  `implicit-strategy` or a strategy bean. Before Boot 2.6 the default was
+  Boot's own class with the same mapping (see Major lines, 2.x).
 - `spring.jpa.properties.*` passes native Hibernate/JPA properties through with
   the prefix stripped; `spring.jpa.database-platform` sets the dialect
   explicitly (otherwise the provider detects it).
@@ -191,6 +192,11 @@ https://docs.spring.io/spring-data/jpa/reference/.
 - `javax.persistence` packages. `getById` and then `getReferenceById` arrived
   within the 2.x line and `getOne`/`getById` were deprecated in its favour. The
   reference names the read-only flush mode `NEVER`.
+- Before Boot 2.6 the physical naming strategy Boot set was its own
+  `SpringPhysicalNamingStrategy` (the same camel case to snake case mapping).
+  Boot 2.6 deprecated it in favour of Hibernate 5.5's
+  `CamelCaseToUnderscoresNamingStrategy`, so a `physical-strategy` property or
+  bean naming the Spring class is a deprecated setting from 2.6 on.
 
 ### 3.x (Spring Data 2022.0 train, Boot 3)
 - Java 17 baseline, Spring Framework 6, Jakarta EE (`jakarta.*` instead of
@@ -213,5 +219,6 @@ https://docs.spring.io/spring-data/jpa/reference/.
 - https://spring.io/projects/spring-data-jpa
 - https://docs.spring.io/spring-data/jpa/reference/
 - https://docs.spring.io/spring-boot/reference/data/sql.html
+- https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-2.6-Release-Notes
 - https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html
 - https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html

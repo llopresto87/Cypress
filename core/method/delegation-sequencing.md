@@ -18,18 +18,17 @@ load_when:
   - "one writer per file set, parallel lanes, concurrent writers, who writes the shared file"
   - "RED wave ahead of GREEN wave, is this increment ready, held increment, expected-red at the tip"
 prevents: Dependent units dispatched together and merged by hand, ready units held back by invented caps, a whole batch paused for one increment's problem, or two lanes racing on one file.
-est_tokens: 2506
+est_tokens: 2685
 ---
 
 ## Spawns are sequenced by dependency
 
-When work spans specialists, decide by **independence**: units that
-touch disjoint files/contracts and consume none of each other's outputs
-may be spawned in parallel, each with its own complete brief and all of
-them named in the plan. Units where one's output feeds the next are
-sequenced, because spawning them together means merging them by hand.
-Genuine parallelism is wall-clock you keep; false parallelism is a merge
-conflict you scheduled.
+When work spans specialists, decide by **independence**: units that touch
+disjoint files/contracts and consume none of each other's outputs may be spawned
+in parallel, each with its own complete brief and all of them named in the plan.
+Units where one's output feeds the next are sequenced, because spawning them
+together means merging them by hand. Genuine parallelism is wall-clock you keep;
+false parallelism is a merge conflict you scheduled.
 
 **Dispatch every ready unit at once.** Unless the plan's §6 records an
 owner-set spawn limit, dispatch all ready units together, in one message;
@@ -80,7 +79,11 @@ A shared artifact, such as a spec or the plan-of-record, has one writer at a
 time. A worker whose lane does not hold the shared artifact lists the rows it
 would change (the row, its new status, the test that justifies it) in its
 handback, and the lane holder applies them. A lane is done when its handback
-returns, not when its files stop changing.
+returns, not when its files stop changing. Before fan-out, land the shared core
+every writer consumes (schema and migrations, port interfaces, shared types, the
+error-code registry, the config module) and put it in each writer's read set:
+writers without it each invent codes and statuses locally, and the drift is
+invisible to any single read. A leaf worker never edits a registry.
 
 **Decide the order before dispatch, because a worker stopped partway leaves
 its lane half-written.** Settle the dispatch order in the plan. A finding that
@@ -139,14 +142,13 @@ any other writer would break them. Two REDs that must write one test file go
 to one tester spawn, or the second waits for the first's GREEN to commit.
 
 **Readiness.** A RED goes to its writer (a tester, or one implementer on the
-merged path) as soon as every increment it depends on is satisfied, its
-files are disjoint from every live lane, and it is not held.
-It does not wait for an unrelated batch's GREEN, tip or ruling pass. An
-increment is clean when its RED was observed for the right reason and hashed,
-and it is not held. Only clean increments enter a GREEN wave: the work that
-turns a RED green is dispatched there when its RED is satisfied for it, every
-other dependency is satisfied, its files are disjoint from every live lane,
-and neither it nor its RED is held.
+merged path) as soon as every increment it depends on is satisfied, its files
+are disjoint from every live lane, and it is not held. It does not wait for an
+unrelated batch's GREEN, tip or ruling pass. An increment is clean when its RED
+was observed for the right reason and hashed, and it is not held. Only clean
+increments enter a GREEN wave: the work that turns a RED green is dispatched
+there when its RED is satisfied for it, every other dependency is satisfied, its
+files are disjoint from every live lane, and neither it nor its RED is held.
 
 **The increment pauses; the rest of the batch runs on.** An increment is
 held while any of these is true:

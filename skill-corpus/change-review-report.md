@@ -17,7 +17,7 @@ load_when:
   - "reviewer must accept or reject this change"
   - "review report with a verification the reviewer can run"
 prevents: A substantial change is accepted by a reviewer who never read the diff, from a summary with unsourced claims and no step that must fail, and the report then lingers as a second home for the decision record's facts.
-est_tokens: 3198
+est_tokens: 3673
 ---
 
 # Suggested skill: change-review-report
@@ -102,7 +102,10 @@ never omitted.
    decision record's four load-bearing sections, at report length. The
    sections that survive review graduate into `<DECISION_RECORD_HOME>` later,
    so writing them in that shape now is what makes the migration mechanical
-   rather than a rewrite.
+   rather than a rewrite. Every rejected option is recorded with its reason,
+   including the options the receiving party excluded (with the reason it
+   gave): a rejected option that is silently dropped is proposed again by the
+   next agent.
 2. **The harm removed, stated in terms of who is affected.** Not the class
    name of the weakness and not its severity label: who could do what to whom
    before this change, and who no longer can ("anyone who guesses a
@@ -174,6 +177,21 @@ Two cases the properties leave open:
   environment, name the variable that carries it, not the value.
 - **Prose.** `core/method/prose-posture.md` owns how reader-directed prose is
   written; follow it, this page does not restate it.
+- **Readability in another language.** When `<TARGET_LANGUAGE>` is not the
+  language the tooling was written in, the whole report is in it, headings
+  and field labels included: mixed-language scaffolding reads as two
+  documents. One idea per sentence, about 20 words, never over 30. A short
+  gloss table renders the security terms in plain words, and the report names
+  the person harmed rather than the weakness's acronym. Before handing it
+  over, count five things by hand: substituted accent characters (a plain
+  vowel and an apostrophe standing for an accented letter), sentences over the
+  ceiling, headings or labels in another language, environment literals, and
+  unglossed terms. A prose linter does not do this count: its phrase
+  detectors are English and cannot fire on another language, while the
+  mandated structure (bold field labels, labelled dashes) trips its rate
+  checks, so neither a clean run nor a red one says much here. Observed in
+  practice on the first batches of reports written in a language other than
+  English.
 
 ### 6. Record the verdict in the report
 
@@ -190,6 +208,13 @@ verdict has graded its own change.
 - **On rejection or correction**, the change changes and the report is
   regenerated from the corrected work. A report is never patched to match a
   verdict it did not earn.
+- **A delivered report a person has edited is not regenerated over.** Before
+  regenerating, compare its hash with the last generated output. When it
+  differs, this overrides the regeneration above: pin that version by its hash
+  and carry the corrected facts into it as replacements whose match count you
+  check (the verdict rule still holds). Removing a section also removes
+  every fact that lived only there, so move those first. Observed in practice:
+  a regeneration overwrote a person's rework and dropped facts with it.
 - **On acceptance**, the durable facts (the decision, the rejected
   alternative, the consequences) migrate into `<DECISION_RECORD_HOME>`
   through `protocols/canonize.md`'s close-out. Then, by default, **the report
@@ -218,6 +243,9 @@ verdict has graded its own change.
 - Naming a host, path, or value true only in the authoring environment.
 - Writing the report in a later session, from the diff.
 - Leaving a term unglossed because it is obvious to the author.
+- In a report in another language: substituted accent characters,
+  mixed-language headings and labels, sentences over the ceiling.
+- A rejected option dropped without its reason.
 
 ## Reference files
 

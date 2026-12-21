@@ -58,7 +58,7 @@ in `docs/graph/source-index.json` that match no file. Guide:
 **A seed skill for the tool.** `skill.source-index` routes the four code
 questions to the tool and says how to act on the report. The kernel's
 "Where to look next" names it in one line. Reference:
-[skills-and-templates-reference.md, A.12](skills-and-templates-reference.md#a12-source-index).
+[skills-and-templates-reference.md, A.13](skills-and-templates-reference.md#a13-source-index).
 
 **The router reads questions about files.** A file path or a code name
 inside a trigger phrase no longer breaks it, and stands in for the

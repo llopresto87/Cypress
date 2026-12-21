@@ -26,17 +26,25 @@ Per-**secret-class** subcommands, because generated and supplied secrets have
 different safe input paths:
 
 ```sh
-rotate.sh generate <KEY> [--bytes N]   # CSPRNG value made locally, written in place
-rotate.sh set      <KEY>               # externally-supplied value read from STDIN ONLY
-rotate.sh --check                      # report which keys still hold placeholder defaults
+rotate.sh [--env-file <path>] generate <KEY>  # CSPRNG value made locally, written in place
+rotate.sh [--env-file <path>] set      <KEY>  # externally-supplied value read from STDIN ONLY
+rotate.sh [--env-file <path>] all             # every generated key, then every supplied key
+rotate.sh [--env-file <path>] --check         # report which keys still hold placeholder defaults
 ```
 
 - **Inputs:** the target key name; for `set`, the secret value **on stdin only**
-  (never argv, never an env var, never echoed). The `.env` file path from config.
+  (never argv, never an env var, never echoed). The `.env` file path from
+  `--env-file <path>` or `--env-file=<path>`, else from config.
 - **Outputs:** the rewritten file (same path, in place); for `--check`, a report
   **by key NAME only**, never the value, and a non-zero exit if any placeholder
   remains.
+- **Exit codes:** 0 done (or `--check` clean); 1 `--check` found a placeholder;
+  2 usage error or a refused request (tracked file, missing file, empty value,
+  a key on `INIT_ONCE_KEYS` for `generate`); 3 could not run (`git` absent, so
+  tracked-ness cannot be proven; xtrace on).
 - **Preconditions:** the file exists and is **not tracked by git**; write access.
+  A missing file is refused ("bootstrap first"), never created: a rotation that
+  creates the file has guessed every other key in it.
 
 ## 3. Approach / algorithm
 
@@ -44,14 +52,30 @@ rotate.sh --check                      # report which keys still hold placeholde
   (`openssl rand -base64 N` / `-hex`), never from `$RANDOM` or a timestamp.
 - **Supplied class (`set`):** read the value from **stdin only** (`read -rs` /
   `cat`). Keeping it off argv keeps it out of the process table and shell
-  history; not echoing keeps it out of scrollback.
-- **Atomic in-place rewrite:** write the new file to a **temp file** created with
-  a `trap` cleanup, rewrite the single `KEY=value` line while copying **every
-  other line byte-for-byte** (preserve comments, blanks, ordering), then `mv` the
+  history; not echoing keeps it out of scrollback. An empty read is refused
+  ("no <KEY> provided on stdin (nothing written)"), never written as an empty
+  secret.
+- **`all`:** generated keys first, then the supplied keys in a fixed,
+  documented stdin order (one value per line), so a caller can pipe them. A
+  class with no key configured is skipped; the explicit per-class subcommand
+  with no key still fails.
+- **Argument rails:** `--env-file` with no value, or a value starting with
+  `--`, dies "requires a path value" instead of falling through to the default
+  path; an unknown `--flag` dies; a bare positional after the key is ignored
+  and never taken as a secret value.
+- **Atomic in-place rewrite:** write the new file to a **temp file** in the same
+  directory, rewrite the single `KEY=value` line while copying **every other
+  line byte-for-byte** (preserve comments, blanks, ordering), then `mv` the
   temp over the original. A crash mid-write never leaves a half-written secret
-  file.
-- **Permission floor:** after writing, ensure the file mode is **≥ restrictive**,
-  with a floor at `600` (owner-only). Never widen it.
+  file. The temp file and its cleanup `trap` live in a **subshell**: a global
+  `trap … EXIT` / `trap - EXIT` clobbers the caller's EXIT trap when the code is
+  sourced as a library, and a RETURN trap fires on the caller's return and
+  trips `set -u`.
+- **Permission floor, never widened:** the new file takes the existing mode
+  intersected with `600` (`$(( 8#$mode & 8#600 ))`), read with
+  `stat -c '%a'` (GNU) and else `stat -f '%Lp'` (BSD/macOS). A bare `chmod 600`
+  widens a `400` file. Any side file that will hold a secret is created
+  `( umask 077; : > "$file" )` before the value is written.
 - **Refuse tracked files:** ask git from **the file's own directory**
   (`git -C <dir of file> ls-files --error-unmatch -- <name>`), never from the
   caller's working directory, which may sit in another repository or in none.
@@ -81,7 +105,10 @@ set -euo pipefail
 # WARNING: never run this under xtrace (set -x): it echoes secret values.
 case "$-" in *x*) echo "refusing: set -x leaks secrets" >&2; exit 3;; esac
 
-ENV_FILE="${ENV_FILE:?set path to the .env-style file}"
+die() { echo "$1" >&2; exit "${2:-2}"; }
+ENV_FILE="${ENV_FILE:-}"
+# Space-separated key lists for `all`; the stdin order of SUPPLY_KEYS is the documented one.
+GENERATE_KEYS="${GENERATE_KEYS:-}" SUPPLY_KEYS="${SUPPLY_KEYS:-}"
 # Keys a datastore reads only when it initializes an empty data directory,
 # e.g. INIT_ONCE_KEYS="DB_PASSWORD DB_ROOT_PASSWORD" (space-separated).
 INIT_ONCE_KEYS="${INIT_ONCE_KEYS:-}"
@@ -106,7 +133,7 @@ refuse_if_tracked() {                  # asked from the file's own directory
   local dir name
   dir="$(cd "$(dirname "$ENV_FILE")" && pwd)"; name="$(basename "$ENV_FILE")"
   if ! command -v git >/dev/null 2>&1; then
-    echo "refusing: git is not available, so $ENV_FILE cannot be proven untracked" >&2; exit 2
+    echo "refusing: git is not available, so $ENV_FILE cannot be proven untracked" >&2; exit 3
   fi
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0  # in no work tree
   if git -C "$dir" ls-files --error-unmatch -- "$name" >/dev/null 2>&1; then
@@ -114,29 +141,64 @@ refuse_if_tracked() {                  # asked from the file's own directory
   fi
 }
 
-rewrite_key() {                        # atomic, order-preserving, in place
-  local key="$1" val="$2" tmp
-  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"; trap 'rm -f "$tmp"' EXIT
-  local found=
+rewrite_key() (                        # subshell: the trap never touches the caller's
+  key="$1" val="$2"
+  mode="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%Lp' "$ENV_FILE")"
+  safe="$(printf '%o' $(( 8#$mode & 8#600 )))"   # intersect: never widen a 400 file
+  tmp="$(umask 077; mktemp "${ENV_FILE}.XXXXXX")"; trap 'rm -f "$tmp"' EXIT
+  found=
   while IFS= read -r line || [ -n "$line" ]; do
     if [[ "$line" == "$key="* ]]; then printf '%s=%s\n' "$key" "$val" >> "$tmp"; found=1
     else printf '%s\n' "$line" >> "$tmp"; fi
   done < "$ENV_FILE"
   [ -n "$found" ] || printf '%s=%s\n' "$key" "$val" >> "$tmp"
-  chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"; trap - EXIT
+  chmod "$safe" "$tmp"; mv "$tmp" "$ENV_FILE"
+)
+
+generate_key() {
+  refuse_generate_if_init_once "$1"
+  local val                             # errexit ignores a failed $( ) in an argument
+  val="$(openssl rand -base64 "${BYTES:-32}" | tr -d '\n')" && [ -n "$val" ] ||
+    die "openssl failed (nothing written)" 3
+  rewrite_key "$1" "$val"
 }
 
+set_key() {                            # one value from stdin, never empty
+  local val; IFS= read -rs val || true; echo >&2
+  [ -n "$val" ] || die "no $1 provided on stdin (nothing written)"
+  rewrite_key "$1" "$val"; warn_if_init_once "$1"
+}
+
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --env-file) [ "$#" -ge 2 ] && [[ "$2" != --* ]] || die "--env-file requires a path value"
+                ENV_FILE="$2"; shift 2;;
+    --env-file=*) ENV_FILE="${1#--env-file=}"; [ -n "$ENV_FILE" ] || die "--env-file requires a path value"; shift;;
+    --check) args+=("$1"); shift;;
+    --*) die "unknown option: $1";;
+    *) args+=("$1"); shift;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"       # positionals past the key are ignored, never a value
+[ -n "$ENV_FILE" ] || die "set ENV_FILE or pass --env-file <path>"
+[ -f "$ENV_FILE" ] || die "$ENV_FILE does not exist: bootstrap first (it is never created here)"
+
 case "${1:-}" in
-  generate) refuse_if_tracked; refuse_generate_if_init_once "$2"
-            rewrite_key "$2" "$(openssl rand -base64 "${BYTES:-32}")";;
-  set)      refuse_if_tracked; IFS= read -rs val; echo; rewrite_key "$2" "$val"
-            warn_if_init_once "$2";;
-  --check)  bad=0
-            while IFS='=' read -r k v; do
+  generate) [ -n "${2:-}" ] || die "usage: rotate.sh generate <KEY>"
+            refuse_if_tracked; generate_key "$2";;
+  set)      [ -n "${2:-}" ] || die "usage: rotate.sh set <KEY>"
+            refuse_if_tracked; set_key "$2";;
+  all)      refuse_if_tracked
+            for k in $GENERATE_KEYS; do generate_key "$k"; done   # generated first
+            for k in $SUPPLY_KEYS; do set_key "$k"; done;;        # then stdin, in order
+  --check)  [ -r "$ENV_FILE" ] || die "cannot read $ENV_FILE" 3
+            bad=0
+            while IFS='=' read -r k v || [ -n "$k" ]; do
               case "$k" in ''|'#'*) continue;; esac   # blank and comment lines
               case "$v" in changeme|REPLACE_ME|""|CHANGE_ME) echo "placeholder: $k"; bad=1;; esac
             done < "$ENV_FILE"; [ "$bad" -eq 0 ];;
-  *) echo "usage: rotate.sh {generate <KEY>|set <KEY>|--check}" >&2; exit 1;;
+  *) die "usage: rotate.sh [--env-file <path>] {generate <KEY>|set <KEY>|all|--check}";;
 esac
 ```
 
@@ -148,7 +210,14 @@ esac
 - **Value on argv leaks it** into the process table and shell history, which is
   why `set` reads stdin only (`core/method/secrets-posture.md` §1).
 - **Non-atomic rewrite risks a truncated secret file** if the process dies
-  mid-write; the temp+trap+`mv` pattern is not optional.
+  mid-write; the temp+trap+`mv` pattern is not optional, and it runs in a
+  subshell so a sourcing caller keeps its own EXIT trap.
+- **`chmod 600` on the temp file widens a stricter file.** The skeleton once
+  did exactly that to a `400` file, against its own "never widen". Intersect
+  the existing mode with `600` instead (§3).
+- **A missing flag value falls through to the default path.** `--env-file`
+  followed by nothing, or by another flag, would rotate the default file
+  without a word; refuse it (§3).
 - **Rotating a git-tracked file commits the secret**: refuse rather than
   proceed.
 - **A tracked-ness check run from the wrong directory answers the wrong
@@ -223,3 +292,8 @@ names; an interrupted rewrite leaves the original intact.
   directory instead of the caller's, and states its failure direction:
   outside every work tree it proceeds, without `git` it refuses (§3, §4
   skeleton, §5, §6). By harvest.
+- 2026-11-20: the rewrite intersects the existing mode with `600` instead of
+  widening a `400` file, and keeps its temp file and trap in a subshell; argument
+  rails for `--env-file`, refusal of an empty stdin value and of a missing file,
+  the `all` subcommand, `umask 077` for secret side files, and one exit table
+  (usage and refusals 2, `git` absent 3). By harvest.

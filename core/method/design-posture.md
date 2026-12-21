@@ -34,7 +34,7 @@ load_when:
   - "adopt a system that already holds records, which records convergence may write"
   - "remove an item from an upsert declaration, retire it or delete it on the target"
 prevents: Separation chosen by habit — layers with no responsibility, dependencies pointing whichever way was convenient, and abstractions with one implementation.
-est_tokens: 2744
+est_tokens: 2887
 ---
 
 # Design posture
@@ -100,7 +100,14 @@ interface, an adapter. This is the side-effect-boundary principle
 (`method.engineering-posture` §12) seen from the design side: the named
 side-effect boundary *is* the inverted dependency. Dependency injection is
 not dependency inversion. A stable, local, explicit direct dependency needs
-no ceremony.
+no ceremony. Where order is semantic (the last definition wins), an inversion
+preserves the order, not just the set; otherwise a value change hides as a
+shape change.
+
+A derived identity key has one normaliser with one home. Copies across
+producers or repositories are a declared contract, because a single byte of
+difference becomes a permanent, silent foreign-key failure. Tables another
+codebase reads directly are an interface: declare them.
 
 ## 5. Honor contracts at type boundaries
 
@@ -177,6 +184,11 @@ value, take the core out of that path rather than teaching it the
 value, and enforce the absence with a gate. This is §7's test applied
 at the infrastructure edge: the variation is real, it recurs, and here
 the abstraction removes coupling instead of relocating it.
+
+Extension or plugin declarations run through a closed, non-evaluating
+vocabulary: no expression language, template, regex, path query, class name or
+script. Routing and credential-binding tables are core data, checked at startup
+and at attach, never declared by the plugin.
 
 ## 10. Enforce invariants where they are structural
 

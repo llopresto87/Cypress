@@ -66,8 +66,13 @@ Two application classes split the surface:
   - `executorService`: the executor that runs the asynchronous requests; the
     caller owns its lifecycle.
   - `setTokenCacheAccessAspect(...)`: plugs in cache persistence (Core API).
-  - `azureRegion`, `autoDetectRegion` (default false): send token requests to
-    a regional endpoint instead of the global one.
+  - `azureRegion`, `autoDetectRegion` (both off by default): send token
+    requests to a regional endpoint instead of the global one. With
+    `autoDetectRegion(true)` MSAL queries the cloud instance metadata
+    service at its link-local address
+    (`http://<imds-host>/metadata/instance/compute?api-version=…`, header
+    `Metadata: true`, about a 2 s timeout) and then uses
+    `<region>.login.microsoft.com`; plan egress for both.
 - **Credentials** come from `ClientCredentialFactory`:
   `createFromSecret(String)`, `createFromCertificate(PrivateKey,
   X509Certificate)`, `create(InputStream pkcs12, String password)`, and client
@@ -116,7 +121,14 @@ Two application classes split the surface:
   the response headers); `MsalClientException` is local to the library or
   device; `MsalInteractionRequiredException` (user flows) means the user must
   sign in interactively, with a `reason` saying why. Distinguish them by type
-  and `errorCode()`.
+  and `errorCode()`. Observed in practice (library sources read): on a token
+  error `MsalServiceException.errorCode()` is the response's `error` (for
+  example `invalid_client`) and `getMessage()` is its `error_description`,
+  which begins "AADSTS<n>: …"; the response's `error_codes` array is not
+  exposed, so parse the number from the message when a caller must branch on
+  it. A response missing `error` or `error_description` becomes error code
+  `unknown` with the body in the message, so do not log the message raw where
+  a body could carry sensitive data.
 
 ## Idioms & best practices
 - **One application object per credential, kept for the life of the process.**
@@ -185,6 +197,13 @@ Two application classes split the surface:
   builder.
 - **An application object per call** silently defeats the cache (Idioms) and
   multiplies load on the token service.
+- **`createFromCertificate` validates almost nothing.** The `ClientCertificate`
+  constructor checks only that the private key is non-null ("PrivateKey is null
+  or empty"); it checks neither the RSA key size nor that the key belongs to
+  the certificate, and a mismatch surfaces only as a token-service rejection.
+  Check both before building the credential. The certificate thumbprint MSAL
+  computes for the SHA-256 header uses standard Base64 (`Base64.getEncoder()`),
+  not base64url.
 
 ## Testing
 - Upstream ships no test harness or fake authority. A unit test that needs a
@@ -210,12 +229,23 @@ Two application classes split the surface:
 - A certificate assertion is a short-lived JWT: upstream advises `exp` at most
   5-10 minutes after `nbf`, a unique `jti`, `aud` set to the tenant's v2.0
   token endpoint, and `iss` and `sub` set to the client id. MSAL builds it for a
-  certificate credential.
+  certificate credential. Observed in practice (library sources read): its
+  header has `alg` RS256, `typ` JWT, the `x5c` chain (sent by default) and
+  `x5t#S256` (a SHA-1 `x5t` only for ADFS or when no SHA-256 is available); its
+  payload has `aud` = the token endpoint, `iss` = `sub` = the client id, `jti`,
+  `nbf`, and `exp` = now + 600 s.
 - A persisted token cache holds live access tokens: store it with the same care
   as the credential.
 - Disabling `validateAuthority` or `instanceDiscovery` widens which authorities
   the application accepts; keep them on outside tests and non-Entra
-  authorities.
+  authorities. Observed in practice (library sources read): the token request
+  goes to the host the instance metadata names as preferred network, so a live
+  discovery response can reroute it. `validateAuthority(false)` does not stop
+  the discovery request, `instanceDiscovery(false)` does (MSAL then uses its
+  built-in entry), and `aadInstanceDiscoveryResponse(json)` supplies the
+  metadata without a request. An egress filter that admits only the authority
+  host is enough only with discovery off or with a response that keeps the
+  same host.
 - Application permissions are tenant-wide; grant the least-privileged
   permission each call needs.
 
@@ -229,6 +259,16 @@ Two application classes split the surface:
   steady caller hits the token service about once per token lifetime.
 - The in-memory cache is lost on restart; the first call after start always
   goes to the network.
+- **Instance discovery is cached per JVM, and its failures mostly fall back.**
+  The discovery metadata cache is a static map (`AadInstanceDiscoveryProvider`),
+  so after the first `acquireToken` for a host, a second application object in
+  the same process sends no discovery request. When discovery fails with a
+  service error other than `invalid_instance`, or with a network error, MSAL
+  logs a warning and caches its built-in fallback entry, so the token request
+  still proceeds and later calls do not retry discovery; an `invalid_instance`
+  400 is rethrown and fails the call. The trusted hosts include
+  `login.microsoftonline.com`, `login.windows.net`, `login.microsoft.com`,
+  `sts.windows.net` and the sovereign-cloud hosts.
 - For on-behalf-of with a persisted cache, upstream advises one cache per
   incoming access token (keyed by its hash) and an eviction policy, since each
   new incoming token creates a new cache entry.

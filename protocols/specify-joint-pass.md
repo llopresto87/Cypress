@@ -67,12 +67,18 @@ recorded as a row of the plan's §6 (Decisions Made) whose first cell
 begins `Design latitude:`, with the session's reason or the owner's
 quote as evidence, and the date.
 
-Judgment checks the recorded value, not a tool, at three points: the
+Judgment checks the recorded value at three points: the
 press (`grill.press`), each ruling pass (`delegation.question-file` in
 `docs/graph/method/delegation-cycle-economy.md`), and every brief, which
 quotes the row. Anything outside the latitude goes to the batch's
 question file instead of into the build; under `simple` the ruling refuses
-it, and ONLY the owner can widen the scope.
+it, and ONLY the owner can widen the scope. Judgment alone has let a
+recorded latitude slip, so a count is a cheap tripwire beside it, never in
+its place: per open spec, count contract headings and increments against
+whatever per-latitude limits the plant records; with none recorded, report
+the counts. A spec with no `Design
+latitude:` row is reported, not passed; an overrun goes to the question
+file as a warning, not a fault.
 
 ## The joint pass (`specify.joint-pass`)
 

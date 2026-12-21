@@ -9,7 +9,7 @@ under `docs/graph/`. The files documented here are the shippable source.
 
 The reference has three parts:
 
-- Part A: the 16 skills in `skills/*/SKILL.md`.
+- Part A: the 18 skills in `skills/*/SKILL.md`.
 - Part B: the artifact templates in `templates/*.template.md`, the
   knowledge-graph contract in `templates/knowledge-graph/`, and the seed
   tools placed beside it.
@@ -31,7 +31,7 @@ inside a file.
 
 ## Part A — Skills
 
-Source: `skills/<name>/SKILL.md` (16 files).
+Source: `skills/<name>/SKILL.md` (18 files).
 
 Each skill node also declares `prevents:` — the failure its own absence produces. It is not mirrored here; `python3 tools/roster-justification.py` prints it beside the responsibility and the overlaps, reading each column out of the node that owns it ([ADR-0008](../docs/decisions/adr-0008-roster-justification-lives-in-the-node.md)).
 
@@ -48,20 +48,22 @@ skill frontmatter carries:
 - `artifacts`: template files the skill fills or points at.
 - `est_tokens`: the honest body-size estimate the router sums.
 
-## Summary table — all 16 skills
+## Summary table — all 18 skills
 
 | Skill | id | owns | requires | peers | est_tokens |
 |---|---|---|---|---|---|
 | adopt-existing | `skill.adopt-existing` | `adopt-existing.method`, `adopt-existing.refresh`, `adopt-existing.validation` | `protocol.grow` | `protocol.initialize`, `skill.knowledge-graph`, `protocol.from-scratch` | 1780 |
 | adr-writer | `skill.adr-writer` | `adr-writer.method`, `adr-writer.reversibility`, `adr-writer.numbering` | (none) | `protocol.grill`, `agent.architect` | 2760 |
+| baton-pass | `skill.baton-pass` | `baton-pass.what-to-save`, `baton-pass.procedure` | `method.stewardship-posture` | `protocol.canonize`, `protocol.deliver`, `protocol.grill`, `skill.toolcraft` | 2900 |
 | brainstorm-internal | `skill.brainstorm-internal` | `brainstorm-internal.method` | (none) | `protocol.brainstorm`, `skill.brainstorm-socratic`, `skill.adr-writer`, `protocol.grill` | 1110 |
 | brainstorm-socratic | `skill.brainstorm-socratic` | `brainstorm-socratic.method` | (none) | `protocol.brainstorm`, `skill.brainstorm-internal`, `skill.humanizer`, `skill.spec-author` | 1100 |
 | context-router | `skill.context-router` | `rule.knowledge`, `context-router.method`, `context-router.declaration`, `context-router.residency`, `context-router.menu`, `context-router.graph-over-harness` | `skill.knowledge-graph` | `skill.validate-knowledge` | 4048 |
+| explain-simply | `skill.explain-simply` | `explain-simply.invocation`, `explain-simply.pending`, `explain-simply.structure`, `explain-simply.rules` | (none) | `protocol.deliver`, `method.decision-economy`, `skill.humanizer` | 2170 |
 | holistic-editing | `skill.holistic-editing` | `holistic-editing.method`, `holistic-editing.forbidden-moves`, `holistic-editing.class-sweep` | (none) | `skill.context-router`, `protocol.test-first` | 2720 |
 | humanizer | `skill.humanizer` | `humanizer.method`, `humanizer.document-contract`, `humanizer.progressive-execution`, `humanizer.fact-preservation`, `humanizer.modes`, `humanizer.scope`, `humanizer.compose` | `method.prose-posture` | `skill.holistic-editing`, `skill.adr-writer`, `skill.spec-author`, `agent.docs-librarian`, `protocol.deliver` | 9622 |
 | knowledge-graph | `skill.knowledge-graph` | `knowledge-graph.method`, `knowledge-graph.node-contract`, `knowledge-graph.linter`, `knowledge-graph.branch-shape` | (none) | `skill.context-router`, `skill.library-wiki`, `skill.validate-knowledge` | 2925 |
 | library-wiki | `skill.library-wiki` | `library-wiki.method`, `library-wiki.version-pinning` | (none) | `skill.research-and-ingest`, `protocol.ingest-library` | 1310 |
-| research-and-ingest | `skill.research-and-ingest` | `research-and-ingest.method`, `research-and-ingest.source-ranking` | (none) | `skill.library-wiki`, `agent.research-scout` | 1540 |
+| research-and-ingest | `skill.research-and-ingest` | `research-and-ingest.method`, `research-and-ingest.source-ranking` | (none) | `skill.library-wiki`, `agent.research-scout` | 1630 |
 | source-index | `skill.source-index` | `source-index.usage`, `source-index.limit`, `source-index.report` | (none) | `protocol.verify`, `protocol.canonize`, `protocol.grow`, `protocol.graft`, `skill.adopt-existing` | 1900 |
 | spec-author | `skill.spec-author` | `spec-author.method`, `spec-author.contract-kind`, `spec-author.sign-off` | `protocol.specify` | `skill.test-first`, `protocol.grill` | 1640 |
 | suite-design | `skill.suite-design` | `suite-design.set`, `suite-design.shrink` | `skill.test-first` | `protocol.test-first`, `protocol.specify`, `skill.spec-author` | 1000 |
@@ -81,6 +83,7 @@ Roles at a glance:
 | Planning and specs | brainstorm-socratic, spec-author |
 | Writing and testing code | holistic-editing, test-first, suite-design |
 | Prose people read | humanizer |
+| Sessions and decisions | baton-pass (before a compaction or pause), explain-simply (opened only by the owner) |
 | Recording decisions | adr-writer |
 | Questions about the code | source-index |
 
@@ -209,14 +212,56 @@ non-obvious technical choice: "why did we pick this?"
   template, fill Context first, then Decision, Consequences, Alternatives,
   Reversibility; cross-link spec/grill/wiki/sources; add a row to the index
   and to grill.md §6. A superseded ADR gets a frontmatter flip and nothing
-  else in it. The body is graph text: compact, no `humanizer` pass.
+  else in it. The body is graph text: compact, no `humanizer` pass. A
+  decision recorded after the fact marks each reason as stated by the owner or
+  reconstructed from evidence, and a field nobody witnessed reads
+  `not recorded`.
 
 **When to use.** Any time a non-obvious technical choice needs its rationale
 recorded on disk.
 
 ---
 
-## A.3 brainstorm-internal
+## A.3 baton-pass
+Source: `skills/baton-pass/SKILL.md`
+
+**id:** `skill.baton-pass` · **owns:** `baton-pass.what-to-save`,
+`baton-pass.procedure` · **requires:** `method.stewardship-posture` ·
+**peers:** `protocol.canonize`, `protocol.deliver`, `protocol.grill`,
+`skill.toolcraft`
+
+**load_when:** baton pass, pass the baton, get ready before compaction ·
+context limit approaching, save everything from this session to the graph
+before compaction · before a compaction, what must be written down so
+nothing from the conversation is lost · the owner decided it in chat and no
+file records it yet.
+
+**What it does.** Before a compaction or any pause, the session writes
+what only the conversation holds into its own artifacts: the owner's chat
+rules and decisions verbatim and dated, corrected assumptions, environment
+facts, and a pointer-only resume block in the newest session record's
+"Paused state", plus one `grill.md` §15 entry per plan decision. The owner
+opens it with `/baton-pass` where the host has commands, or the words
+"baton pass" anywhere; text after the call is recorded as the owner's words
+and obeyed for that pass. It is not canonize (the end-of-task librarian
+close-out) and not a handoff (a brief to the next worker); it writes no
+node, wiki page or catalog entry.
+
+**The procedure.** Gather read-only (git status, log, worktrees, running
+work, the newest record and every owner message since its last block);
+sort the uncommitted paths into this session's, a running spawn's, and
+leftovers; diff against the record and write nothing when nothing changed
+(the idempotency rule); write the block (at most 60 lines and 900 words,
+every item a pointer); verify; commit by explicit path; report; stop.
+Scratch that a later step cites goes to a durable home first.
+
+**When to use.** The context nears its limit, a compaction is coming, or
+the owner asks to save the session into the graph. Host compaction hooks
+can remind a session to run it; none can make the model run it.
+
+---
+
+## A.4 brainstorm-internal
 Source: `skills/brainstorm-internal/SKILL.md`
 
 **id:** `skill.brainstorm-internal` · **owns:**
@@ -247,7 +292,7 @@ what replace the user as the thing that pushes back.
 
 ---
 
-## A.4 brainstorm-socratic
+## A.5 brainstorm-socratic
 Source: `skills/brainstorm-socratic/SKILL.md`
 
 **id:** `skill.brainstorm-socratic` · **owns:**
@@ -287,7 +332,7 @@ framework, or committing to architecture. Applied inside
 
 ---
 
-## A.5 context-router
+## A.6 context-router
 Source: `skills/context-router/SKILL.md`
 
 **id:** `skill.context-router` · **owns:** `rule.knowledge`,
@@ -371,7 +416,48 @@ a graph.
 
 ---
 
-## A.6 holistic-editing
+## A.7 explain-simply
+Source: `skills/explain-simply/SKILL.md`
+
+**id:** `skill.explain-simply` · **owns:** `explain-simply.invocation`,
+`explain-simply.pending`, `explain-simply.structure`,
+`explain-simply.rules` · **requires:** (none) · **peers:**
+`protocol.deliver`, `method.decision-economy`, `skill.humanizer`
+
+**load_when:** each phrase carries the skill's own name or its trigger
+word: the owner typed /explain-simply, eli5 this · eli5: explain this
+decision, explain it properly · eli5: I don't understand what I'm
+deciding · eli5: what changes if I say yes.
+
+**What it does.** Explains a decision the owner must take in a fixed
+structure of eight headings (the decision, what this is, where it lives and
+what it touches, how it works today, if yes / if no, cost and risk of each,
+recommendation, reply with), one self-contained block per decision, written
+for a reader who never saw the thread. With no argument it explains every
+pending decision, found in exactly three places: unanswered choices
+(including those relayed from worker handbacks), material assumptions the
+session took in the owner's place, and after a compaction the newest
+"Paused state" block of the newest session record.
+
+**Who opens it.** Only the owner: by `/explain-simply` or the trigger
+word ("eli5 this decision"), optionally naming the decision, or by asking in their own words for a decision to be explained.
+An agent never opens it on its own initiative, and a worker never applies
+it. Its frontmatter carries `disable-model-invocation: true`, which stops
+the harness from selecting it; the graph router can still load it, and
+that load counts as an opening only when the owner asked.
+`protocol.deliver` keeps the first explanation and the numbering
+(`deliver.numbered-decisions`).
+
+**The rules.** The facts that carry the decision are read in the same turn
+from their one authoritative source; `not verified` names the source that
+would settle a fact and never covers one a single read would settle; when
+the core cannot be verified the block says so and gives no recommendation.
+Concrete before analogy, no table unless options share axes, and length
+follows completeness, never a word target.
+
+---
+
+## A.8 holistic-editing
 Source: `skills/holistic-editing/SKILL.md`
 
 **id:** `skill.holistic-editing` · **owns:** `holistic-editing.method`,
@@ -429,6 +515,11 @@ imports?; do names/comments/docs still tell the truth?). Deliver: Read (2–4
 sentences), Integration plan, Full revised code, Changelog (surfacing
 anything removed or restructured beyond the literal request).
 
+**Stale wording.** After a decision, search for the wording it replaced. A
+present-tense instruction that has gone stale is fixed in place, record
+sections keep their history, and a sentence outside the write set is handed
+back with its path.
+
 **Trivial changes.** Genuinely trivial changes (typo, comment, lint,
 single config value). A rename is the sharp exception: the moment an
 identifier crosses a serialization, wire, or process boundary it is an
@@ -439,7 +530,7 @@ implementer, reviewer, and every specialist touch existing files.
 
 ---
 
-## A.7 humanizer
+## A.9 humanizer
 Source: `skills/humanizer/SKILL.md`
 
 **id:** `skill.humanizer` · **owns:** `humanizer.method`,
@@ -560,7 +651,7 @@ folder carry their own MIT notices in
 
 ---
 
-## A.8 knowledge-graph
+## A.10 knowledge-graph
 Source: `skills/knowledge-graph/SKILL.md`
 
 **id:** `skill.knowledge-graph` · **owns:** `knowledge-graph.method`,
@@ -608,6 +699,8 @@ node's list, project-wide.
    (`knowledge-graph.branch-shape`). In the seed itself, `tests/seed-lint.py`
    holds method, protocol and skill files to 170 lines through
    `LEAF_BODY_CEILING`, with the shrink-only `OVERSIZED_LEAVES` ledger.
+   A node that describes another repository pins `as_of: <repo>@<sha>`, the
+   commit its claims were checked against.
 5. **Compound**: add facts, sharp edges, and triggers as the project earns
    them, each trigger in forms of three characters or more. When a recorded
    fact is later found false, strike the original through and add a dated
@@ -640,7 +733,7 @@ too large, or when a task should have matched a node's triggers and didn't.
 
 ---
 
-## A.9 library-wiki
+## A.11 library-wiki
 Source: `skills/library-wiki/SKILL.md`
 
 **id:** `skill.library-wiki` · **owns:** `library-wiki.method`,
@@ -697,7 +790,7 @@ the close-out of the pass that drafted it.
 
 ---
 
-## A.10 research-and-ingest
+## A.12 research-and-ingest
 Source: `skills/research-and-ingest/SKILL.md`
 
 **id:** `skill.research-and-ingest` · **owns:** `research-and-ingest.method`,
@@ -718,12 +811,16 @@ snapshots in `docs/graph/sources/raw/`, normalized summaries in
 version; 2) official upstream source code; 3) official blog/migration guides;
 4) security advisories (CVE, CISA, OWASP); 5) well-maintained community
 resources with current dates; 6) recent credible blog posts; 7) anything else,
-marked `community`/`mirror`.
+marked `community`/`mirror`. A statement by the project owner is its own
+class, `user-stated`, and a third-party copy of an official text is labelled
+as one. No date or figure is taken from a fetch tool's summary, and a search
+snippet is only a lead.
 
 **Workflow per source.** Identify (authority, version coverage, date, license,
 slug) → Fetch (host web-fetch or MCP server; paywalled or login-walled content
 only with the user's explicit OK) → Snapshot when licensed (the raw file kept
-whole; otherwise the `raw:` line says why none is stored) → Normalize (clean
+whole and never overwritten once cited, so a re-fetch takes a new name;
+otherwise the `raw:` line says why none is stored) → Normalize (clean
 Markdown with a metadata block) → Register (index row) → Draft, then hand
 back to `docs-librarian`.
 
@@ -747,7 +844,7 @@ gathering current evidence for an ADR or spec.
 
 ---
 
-## A.11 source-index
+## A.13 source-index
 Source: `skills/source-index/SKILL.md`
 
 **id:** `skill.source-index` · **owns:** `source-index.usage`,
@@ -797,7 +894,7 @@ Guide: [source-index.md](source-index.md).
 
 ---
 
-## A.12 spec-author
+## A.14 spec-author
 Source: `skills/spec-author/SKILL.md`
 
 **id:** `skill.spec-author` · **owns:** `spec-author.method`,
@@ -836,6 +933,11 @@ behaviors). Sign-off goes in §0. Once active, §4 slugs are enforced by
 report uncovered until `test-first` lands the evidence each contract declares,
 its first RED for a `test` contract (that failing gate is the spec working).
 
+**An existing system.** Specifying a whole system from its code follows the
+optional corpus page `specify-from-existing-code`. Where it is not placed, two
+rules hold: the code on disk is the only source, and a legacy defect is never
+written as a requirement (the owner decides FIX, PRESERVE or DECIDE).
+
 **Spec drift management.** When code and spec disagree, decide deliberately
 (code right → edit spec + changelog + re-sign-off; spec right → file a bug,
 reproduce it, fix the code, with its protection chosen by `test-first.known-bug`;
@@ -854,7 +956,7 @@ satisfy.
 
 ---
 
-## A.13 suite-design
+## A.15 suite-design
 Source: `skills/suite-design/SKILL.md`
 
 **id:** `skill.suite-design` · **owns:** `suite-design.set`,
@@ -902,7 +1004,7 @@ grown enough to warrant a consolidation pass.
 
 ---
 
-## A.14 test-first
+## A.16 test-first
 Source: `skills/test-first/SKILL.md`
 
 **id:** `skill.test-first` · **owns:** `test-first.shaping`,
@@ -983,7 +1085,7 @@ suite are `skill.suite-design`.
 
 ---
 
-## A.15 toolcraft
+## A.17 toolcraft
 Source: `skills/toolcraft/SKILL.md`
 
 **id:** `skill.toolcraft` · **owns:** `rule.toolcraft`,
@@ -1011,13 +1113,18 @@ is noticed. `protocol.canonize` **catalogs** it, once, inside the one close-out
 spawn. The rule, the builder and the catalog sit apart because they happen at
 different times and are done by different actors.
 
+**Exit grammar of a gate.** A durable tool that gates exits 0 when clean, 1
+on a finding, 2 when the declaration or command line is invalid, 3 when it
+could not run or could not answer, and 130 when the operator cancels it. Exit
+3 is never turned into SKIPPED or "0 findings".
+
 The discipline for a command that may outlive its session is
 `method.bounded-execution` (a peer of this node): it binds every session that
 runs anything, not only one producing a tool.
 
 ---
 
-## A.16 validate-knowledge
+## A.18 validate-knowledge
 Source: `skills/validate-knowledge/SKILL.md`
 
 **id:** `skill.validate-knowledge` · **owns:** `validate-knowledge.method`,
@@ -1047,6 +1154,10 @@ fail. Plant a violation in a scratch copy (duplicate fact-key, broken edge,
 misplaced version pin) and confirm the linter fails with the right message.
 Prove drift detection with `--check` mode. Wire the passing linter into the
 verification gates.
+
+**Duplicate homes.** Two nodes can state the same rows under different
+`owns` keys, which the linter cannot see; textual overlap between a node and
+its leaf finds them.
 
 **Scope and cost.** Match effort to the base; prefer a few sharp adversarial
 questions over many easy ones. Run read-only: the test agents' output is
@@ -1608,11 +1719,15 @@ python3 docs/graph/spec-lint.py --warn                              # report but
 python3 docs/graph/spec-lint.py --slice [--refs] [--lines] SLUG...  # print one contract's slice, never a check
 ```
 
+`--root <dir>` moves the specs directory with it, and a `--root` that is not a
+directory exits 1.
+
 **Configuration.** `TEST_GLOBS` (the project's test file patterns) and
 `LIVE_STATUSES` = `{"active", "implemented", "back-written"}`.
 
 **Shape — every spec on disk, whatever its status.** Contract slugs are
-unique; a §9 criterion that "maps to" a slug maps to a declared one; a
+unique; a §9 criterion that "maps to" a slug maps to a declared one (a
+hyphenated label such as `AC-P23` is not read as a slug); a
 *signed* spec (product, architect, tester ticked in §0) or a live one has a
 §10 test-mapping row per contract (`pending` is a value); a live spec
 carries its sign-offs, except a back-written one, which had no promotion to

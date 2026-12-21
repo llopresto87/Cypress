@@ -74,9 +74,9 @@ resolved-dependency-gate.py --self-test
 - **Outputs:** per consumer, the node count and one `ok` or `FAIL` line per
   rule naming what resolved; then `GATE: PASS` or `GATE: FAIL`.
 - **Exit codes:** 0 every rule holds for every consumer; 1 a rule failed;
-  2 usage error, an unreadable capture, a capture that records a failed build,
-  or a capture with no resolved node. A capture problem is never reported as a
-  rule result.
+  2 usage error; 3 an unreadable capture, a capture that records a failed
+  build, or a capture with no resolved node. A capture problem is never
+  reported as a rule result.
 - **Preconditions:** the captures exist. Producing them needs the ecosystem's
   resolver and its repositories (§3.1); checking them needs nothing.
 
@@ -151,9 +151,9 @@ Record the resolver version next to the captures when the result is evidence.
    npm JSON is walked through every nested `dependencies` object, skipping
    entries marked `missing`. pip names are normalized (case folded, runs of
    `-`, `_` and `.` made one `-`).
-2. **Refuse a capture that proves nothing.** A capture that records
-   `BUILD FAILURE` or unresolved dependencies, or that yields no node, exits 2
-   and names the consumer. An empty tree is never green by omission.
+2. **Refuse a capture that proves nothing.** A capture that cannot be read,
+   records `BUILD FAILURE` or unresolved dependencies, or yields no node,
+   exits 3 (the resolution could not answer) and names the consumer. An empty tree is never green by omission.
 3. **Apply each rule to each consumer.** require: at least one matching node.
    forbid: no matching node (with `@GLOB`, no matching node at a matching
    version). floor: every matching node at or above the floor, and a floor on
@@ -183,7 +183,8 @@ Usage:
 COORD is group:artifact for Maven (fnmatch globs allowed), the package name for
 npm and pip. FILE is a captured resolver output (see the page for the capture
 commands). Exit 0: every rule holds for every consumer. Exit 1: a rule failed.
-Exit 2: usage error, an unreadable or failed capture, or a tree with no node.
+Exit 2: usage error. Exit 3: an unreadable or failed capture, or a tree with
+no node (the resolution could not answer).
 """
 import argparse
 import fnmatch
@@ -325,11 +326,11 @@ def run(a, out=sys.stdout):
                 nodes = PARSERS[a.format](fh.read())
         except (OSError, ValueError, CaptureError) as exc:
             print(f"error: [{name}] {path}: {exc}", file=sys.stderr)
-            return 2
+            return 3
         if not nodes:
             print(f"error: [{name}] {path}: no resolved node; refusing to report a pass",
                   file=sys.stderr)
-            return 2
+            return 3
         total += check(name, nodes, a.format, a.require, a.forbid, a.floor, out)
     print(f"GATE: {'FAIL' if total else 'PASS'} ({total} failed rule check(s))", file=out)
     return 1 if total else 0
@@ -377,10 +378,10 @@ def self_test():
                    ("codec-core 3.2.0.1000" not in text.split("[b]")[1], "an omitted node is not resolved")]
         rc, text = go("--format", "maven-text", "--tree", f"a={good}", "--floor", "org.absent:x=1.0")
         checks.append((rc == 1 and "absent" in text, "a floor on an absent artifact fails"))
-        checks.append((go("--format", "maven-text", "--tree", f"a={failed}", *rules)[0] == 2,
-                       "a failed build capture exits 2"))
-        checks.append((go("--format", "maven-text", "--tree", f"a={empty}", *rules)[0] == 2,
-                       "a capture with no node exits 2"))
+        checks.append((go("--format", "maven-text", "--tree", f"a={failed}", *rules)[0] == 3,
+                       "a failed build capture exits 3"))
+        checks.append((go("--format", "maven-text", "--tree", f"a={empty}", *rules)[0] == 3,
+                       "a capture with no node exits 3"))
         rc, text = go("--format", "npm-json", "--tree", f"web={npm}", "--floor", "parser=1.5.0",
                       "--forbid", "gone")
         checks.append((rc == 1 and "parser 1.4.0" in text and "forbid gone: absent" in text,
@@ -518,7 +519,7 @@ captures (example coordinates only). It checks: a patched tree passes; a
 classifier node parses; one regressed consumer fails the gate and the banned
 version is named; an omitted (parenthesized) node is not treated as resolved;
 a floor on an absent artifact fails; a failed-build capture and a capture with
-no node exit 2; npm nested nodes are read and a missing entry is ignored; an
+no node exit 3; npm nested nodes are read and a missing entry is ignored; an
 npm scoped name is matched as a name, with and without a version glob; pip
 names are normalized and a release candidate sorts below its release; the
 numeric version order holds; `final` and `ga` equal the release.
@@ -600,3 +601,6 @@ test-only library resolved into a runtime scope.
 - 2026-10-14: §3.4, the version matrix checked against every manifest that
   states a version, with its override register, the library-equals-image-tag
   check and test scope read from resolution. By harvest.
+- 2026-11-20: exit codes aligned with the durable-gate grammar: a capture
+  that cannot answer (unreadable, a failed build, no node) exits 3, usage
+  stays 2 (the self-test and §6 follow).

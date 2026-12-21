@@ -327,11 +327,80 @@ case_k8_hub_not_composable() {
     return 0
 }
 
+# --- K9 ----------------------------------------------------------------
+# A graft's apply with --keep-diverged leaves the plant's diverged kernel as
+# the plant's. place_file keeps it and makes no backup, so the kernel's own
+# overwrite notice has nothing to name and nothing happened to announce: the
+# run exits 0, the kernel is byte-identical, and neither OVERWRITTEN nor
+# "is current with the seed kernel" is printed (SPEC-0001
+# KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED).
+case_k9_keep_diverged_kernel() {
+    local s="$WORK/k9-seed" t="$WORK/k9-plant" v out rc real
+    kgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=fixture \
+        -c user.email=fixture@example.invalid -c init.defaultBranch=main \
+        -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+    mkdir -p "$s" "$t"; seed_tree "$s"
+    v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$s/manifest.json")"
+    kgit -C "$s" init -q && kgit -C "$s" add -A && kgit -C "$s" commit -q -m base && kgit -C "$s" tag "v$v" \
+        || { echo "fixture: the seed copy could not be committed"; return 1; }
+    "$s/install.sh" claude-code --project-dir "$t" >/dev/null 2>&1 \
+        || { echo "fixture: the first install failed"; return 1; }
+    if [[ -L "$t/AGENTS.md" ]]; then real="$t/CLAUDE.md"; else real="$t/AGENTS.md"; fi
+    printf 'A plant kernel rule.\n' >> "$real"
+    cp "$real" "$WORK/k9-kernel.before"
+    printf 'A seed kernel line.\n' >> "$s/core/AGENTS.md"
+    kgit -C "$s" commit -q -am advance || { echo "fixture: the seed advance could not be committed"; return 1; }
+    out="$("$s/install.sh" claude-code --project-dir "$t" --keep-diverged 2>&1)" && rc=0 || rc=$?
+    [[ $rc -eq 0 ]] || { echo "--keep-diverged over a diverged kernel exited $rc: $(tail -4 <<<"$out")"; return 1; }
+    cmp -s "$WORK/k9-kernel.before" "$real" || { echo "the kept kernel was changed"; return 1; }
+    grep -q 'OVERWRITTEN' <<<"$out" && { echo "a kept kernel was announced OVERWRITTEN: $out"; return 1; }
+    grep -q 'is current with the seed kernel' <<<"$out" \
+        && { echo "a kept, diverged kernel was announced current: $out"; return 1; }
+    return 0
+}
+
+# --- K10 ---------------------------------------------------------------
+# A plant can carry both kernel files as real, diverged bodies. --keep-diverged
+# keeps every diverged file, so neither is moved to a .bak nor replaced by the
+# project-local symlink (SPEC-0001 KEPT_KERNEL_PAIR_STAYS_TWO_FILES).
+case_k10_keep_diverged_kernel_pair() {
+    local s="$WORK/k10-seed" t="$WORK/k10-plant" v out rc f
+    kgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=fixture \
+        -c user.email=fixture@example.invalid -c init.defaultBranch=main \
+        -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+    mkdir -p "$s" "$t"; seed_tree "$s"
+    v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$s/manifest.json")"
+    kgit -C "$s" init -q && kgit -C "$s" add -A && kgit -C "$s" commit -q -m base && kgit -C "$s" tag "v$v" \
+        || { echo "fixture: the seed copy could not be committed"; return 1; }
+    "$s/install.sh" claude-code --project-dir "$t" >/dev/null 2>&1 \
+        || { echo "fixture: the first install failed"; return 1; }
+    for f in AGENTS.md CLAUDE.md; do
+        rm -f "$t/$f"; cp "$s/core/AGENTS.md" "$t/$f"
+        printf 'A plant rule only %s carries.\n' "$f" >> "$t/$f"
+        cp "$t/$f" "$WORK/k10-$f.before"
+    done
+    printf 'A seed kernel line.\n' >> "$s/core/AGENTS.md"
+    kgit -C "$s" commit -q -am advance || { echo "fixture: the seed advance could not be committed"; return 1; }
+    out="$("$s/install.sh" claude-code --project-dir "$t" --keep-diverged 2>&1)" && rc=0 || rc=$?
+    [[ $rc -eq 0 ]] || { echo "--keep-diverged over two diverged kernels exited $rc: $(tail -4 <<<"$out")"; return 1; }
+    for f in AGENTS.md CLAUDE.md; do
+        [[ ! -L "$t/$f" ]] || { echo "the kept $f was replaced by a symlink"; return 1; }
+        cmp -s "$WORK/k10-$f.before" "$t/$f" || { echo "the kept $f was changed"; return 1; }
+        grep -q "kept the plant's kernel $f (--keep-diverged)" <<<"$out" \
+            || { echo "the run did not say it kept $f"; return 1; }
+    done
+    return 0
+}
+
 CASE_FAILED=0
 collect_case "K8 HUB_KEPT_CANONICAL_IN_COMPOSE_MODE" case_k8_compose_keeps_the_hub \
     "the hub stays byte-identical, CLAUDE.md imports it then carries the kernel, the mode survives silence and replace undoes it"
 collect_case "K8 HUB_NOT_COMPOSABLE" case_k8_hub_not_composable \
     "an absent hub, a linked hub, a hub that is the seed kernel and a hub kept in CLAUDE.md are refused before the first write"
+collect_case "K9 KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED" case_k9_keep_diverged_kernel \
+    "--keep-diverged over a diverged kernel exits 0, leaves it byte-identical and announces neither an overwrite nor currency"
+collect_case "K10 KEPT_KERNEL_PAIR_STAYS_TWO_FILES" case_k10_keep_diverged_kernel_pair \
+    "--keep-diverged over two real diverged kernels leaves both byte-identical and says so"
 [[ $CASE_FAILED -eq 0 ]] || fail "K8: one or more cases above failed"
 
 echo "install-kernel-modes: OK — copy isolates, symlink is live, order is commutative, placement is byte-identical, compose keeps the hub"

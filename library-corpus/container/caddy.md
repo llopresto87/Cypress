@@ -219,6 +219,17 @@ internal network.
 - **`caddy validate` beside a running instance** can fail on modules that hold
   exclusive resources (the `acme_server` database, for one); validate before
   starting, or let `caddy reload` provision the new config in-process.
+- **HTTPS on a bare IP behind bridge networking can fail the handshake.**
+  Clients send no SNI for an IP literal (RFC 6066 does not permit one), and
+  observed in practice with an internal or self-signed CA, Caddy then chose by
+  the connection's local address, which bridge NAT had replaced, ending in TLS
+  alert 80. The global option `default_sni` names the certificate to use when a
+  client sends none; the fix observed was `network_mode: host` on the edge (no
+  Compose DNS then, so publish backends on loopback). The certificate needs an
+  IP SAN, and `down -v` drops the local CA root, which clients must then trust
+  again.
+- **`handle_path` strips the matched prefix and adds nothing** in its place: a
+  backend that expects another prefix needs an explicit `rewrite`.
 
 ## Testing
 - Gate a config change with `caddy validate --config Caddyfile` (it provisions

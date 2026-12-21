@@ -183,6 +183,22 @@ unquoted, so a version string like `22.10` comes back as the number `22.1`,
 and an empty list renders as a list holding an empty list. A serializer
 quotes and nests correctly by construction.
 
+### Folding live edits back
+
+Edits made by hand on a running host come back the same way, one file at a
+time:
+
+- Pull **named** files read-only into a dated evidence directory that mirrors
+  the live paths, with a secret stoplist.
+- Diff each against **every** copy in the declared tree, not the one expected
+  to be authoritative.
+- Decide per file and record each refusal with its reason: a mechanical sync
+  reintroduces regressions.
+- Land a change only in the layer that survives assembly, and assert the
+  load-bearing part in the image check.
+- A capture list keyed on known application names misses every new custom
+  file; assert that schedule lines exist for the jobs shipped.
+
 ### Promotion
 
 1. Read the manifest first: every `failed` step and every refused file is a
@@ -279,3 +295,4 @@ host-scoped layout; the run reports zero changes on the host.
   `full-scan` search are stated; the sensitive-name pattern says what it
   matches and why it holds `key`, not `ssh`; promotion names the owner
   decision and links the adoption skill.
+- 2026-12-21: folding live edits back into the declared tree (§3). By harvest.

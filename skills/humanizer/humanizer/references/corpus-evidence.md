@@ -17,7 +17,8 @@ private response, O08 connects a reply to a decision and O09 shows why
 explicit directions can help. These are examples. Never import facts,
 period assumptions or vocabulary into a current piece.
 
-From the skill directory, run python3 -B scripts/passage.py en to list
+The training file is in the seed checkout only, never in a plant, so the two
+commands below work only there. From the skill directory, run python3 -B scripts/passage.py en to list
 the nine topics. Add a topic for a verified example. For targeted retrieval
 use python3 -B scripts/prose_tools.py select --language en --count 1.
 The training file is assets/training-excerpts.jsonl. Consult

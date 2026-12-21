@@ -117,6 +117,20 @@ rxStomp.publish({ destination: '/app/command', body: 'hello' });
   `stompErrors$`, `webSocketErrors$`, `serverHeaders$`, and `connected()` for
   a synchronous check. Every stompjs callback except `beforeConnect` is
   exposed as an observable.
+- `connected$` emits `RxStompState.OPEN` on every connection, reconnections
+  included, and emits at once to a subscriber that arrives while already
+  connected; `connected()` is its synchronous form
+  (`connectionState$.value === RxStompState.OPEN`). Waiting on
+  `connected$.pipe(take(1))` before a first send is therefore safe whether or
+  not the connection is already up.
+- `publish()` does not need the connection: while disconnected it queues the
+  frame locally and sends it on reconnection. That is the default (an unset
+  `retryIfDisconnected` counts as `true`); with `retryIfDisconnected: false`
+  it throws when it cannot send at once. Gating `publish` on `connected()`
+  therefore prevents a queued message, not a lost one: use the gate (or
+  `retryIfDisconnected: false`) for messages that are stale after a
+  reconnect, such as commands, and keep the default for messages that must
+  arrive eventually.
 - `asyncReceipt` waits for a broker `RECEIPT` frame.
 
 ## Idioms & best practices
@@ -165,6 +179,12 @@ rxStomp.publish({ destination: '/app/command', body: 'hello' });
   proxy or gateway route that forwards only the bare endpoint breaks the
   handshake. The whole sub-tree must be forwarded, with the `Upgrade` headers
   for the websocket transport.
+- SockJS fallback transports (XHR streaming, long polling) hold an HTTP
+  request open. Observed in practice: a reverse proxy whose read/send timeout
+  is shorter than the server's heartbeat or poll interval cuts them while
+  WebSocket-capable clients keep working, so the failure is client-dependent
+  and intermittent. Give the SockJS location read/send timeouts well above
+  the heartbeat.
 - SockJS may not support heartbeats with every broker (FAQ).
 - Observed in practice: a broker URL built from a base that already holds the
   scheme, with a hard-coded `ws://` prefix added, yields a double scheme. Keep
@@ -204,9 +224,10 @@ origin.
   them.
 
 ## Operational behaviour
-- Startup: `activate()` connects asynchronously. Nothing can be published
-  until the connection is open; gate the first publish on `connected$` (RxJS
-  client) or do it in `onConnect`.
+- Startup: `activate()` connects asynchronously. Nothing is sent until the
+  connection is open; gate the first publish on `connected$` (RxJS client) or
+  do it in `onConnect`. The RxJS client queues an ungated publish instead of
+  dropping it (see `publish()` under Core API).
 - Reconnect: automatic, every `reconnectDelay` (linear) or with exponential
   back-off. `onConnect` fires again each time.
 - Failure: a broker `ERROR` frame arrives on `onStompError` and the broker

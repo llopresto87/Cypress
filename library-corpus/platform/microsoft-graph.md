@@ -194,6 +194,26 @@ throttling and the models itself.
 - **Paging varies by API:** default and maximum page sizes differ, an oversized
   `$top` may be ignored, clamped or rejected, and some collections
   (`directoryRole`) do not page at all.
+- **An explicit `$top` can switch paging off.** Observed in practice on
+  `GET /v1.0/security/incidents`: with `$top=N`, with or without
+  `$expand=alerts`, the answer held exactly N records and no
+  `@odata.nextLink`, so a client that follows next links truncates silently;
+  without `$top` the full set came back. The documentation lists `$top` and
+  does not say this. Send no page-size parameter on a paged read unless the
+  endpoint is shown to keep paging under it, and check the stored count against
+  an unpaged one: a count equal to the `$top` value is the tell.
+- **Group members can be partial with a 200.** A member type the application
+  may not read comes back with only `@odata.type` and `id`, and v1.0
+  `/groups/{id}/members` does not list service principals (a documented known
+  issue: use beta; `/groups/{id}?$expand=members` also lists them but typically
+  stops at 20 members with no `@odata.nextLink`, per the Graph list-members
+  reference and query-parameters guide).
+- **v1.0 lacks some dates one expects.** `windowsProtectionState` gives a
+  signature version and `signatureUpdateOverdue`, no signature date; a role
+  assignment has no end date (read `roleAssignmentScheduleInstances` for active
+  roles and `roleEligibilityScheduleInstances` for eligible ones); an access
+  review instance's `endDateTime` is the scheduled end, not when it
+  completed.
 - **Beta-only fields are not v1.0 fields.** Some managed-device and sign-in
   properties are documented on the beta reference only; reading them means
   calling `/beta`, which is unsupported in production.
@@ -288,3 +308,7 @@ throttling and the models itself.
 - Export Intune reports: https://learn.microsoft.com/en-us/intune/device-management/reports/export-graph-apis
 - Available Intune reports: https://learn.microsoft.com/en-us/intune/device-management/reports/ref-graph-available-reports
 - Java SDK: https://github.com/microsoftgraph/msgraph-sdk-java
+- https://learn.microsoft.com/en-us/graph/api/group-list-members
+- https://learn.microsoft.com/en-us/graph/api/resources/intune-devices-windowsprotectionstate
+- https://learn.microsoft.com/en-us/graph/api/resources/unifiedroleassignmentscheduleinstance
+- https://learn.microsoft.com/en-us/graph/api/resources/accessreviewinstance

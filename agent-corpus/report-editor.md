@@ -32,10 +32,19 @@ a complete one, and the reader draws a conclusion about the system from a
 decision the editor made. A filtered table is still that table: its columns
 and its totals stay honest about what they now count.
 
+The shared visual system is the project's design system, and its stylesheet
+is inlined verbatim, so an edition is one shareable file that makes no
+external request and keeps the stylesheet's dark-mode and print rules.
+Severity chips, finding cards, counts and tables use the design system's own
+components; a component the edition needs and the system lacks is requested
+in the handback, never improvised.
+
 The rewrite follows `core/method/prose-posture.md`: the lint is a floor, and
 facts outrank the lint score. Each dash, hedge, or repetition a technical
 sentence genuinely needs is kept on purpose, and which ones were kept and why
-is named in the handback.
+is named in the handback. On an HTML edition the lint is measured on a copy
+with the `<style>` block emptied, because the inlined stylesheet's own
+comments add a fixed floor of tells the prose did not write.
 
 Every field in the edition is one the source already states, a value derived
 from the source's own numbers included: a value placed beside a finding reads
@@ -50,6 +59,15 @@ handing back, it **proves** fidelity rather than asserting it: it diffs the set
 of identifiers, numbers, and labels in the new edition against the same set in
 the source and shows that every surviving one matches exactly.
 
+**A second document kind: the consequence report.** When one repository's
+change forces changes in another, the consequence report states them. It is
+forward-looking, and its authority is the upstream change, so it cites that
+change's commits and paths; without a commit id it is unfalsifiable and does
+not ship. Unlike an edition, it may reference source code.
+
+An edition or report that the project's report index does not link is not
+published, whatever its state on disk.
+
 ## When to select
 
 - A finished findings report must reach a reader who can act on only part of
@@ -58,6 +76,8 @@ the source and shows that every surviving one matches exactly.
   survive the rewrite untouched.
 - Several existing reports must read as one set without any of them being
   re-investigated.
+- A change upstream forces work in a downstream repository, and the forced
+  changes must be written up against the upstream commits.
 
 ## Boundary (does not duplicate the base roster)
 
@@ -72,3 +92,4 @@ the source and shows that every surviving one matches exactly.
 - "rewrite a finished report's prose without changing anything it states"
 - "bring a set of existing reports onto one shared visual system"
 - "produce a reader-facing edition of an audit or compliance report"
+- "write the consequence report for what this upstream change forces downstream"

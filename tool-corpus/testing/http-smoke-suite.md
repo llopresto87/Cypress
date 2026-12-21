@@ -136,6 +136,55 @@ When an assertion uncovers a confirmed bug:
 - Recording the bug, telling the owner, the fix and the re-run follow
   `protocols/test-first.md` (`test-first.known-bug`).
 
+### Edge contract checks
+
+After a change to the edge, to CORS, or to WebSocket routing, run these eight
+checks besides the suite. Why each property must hold, and the procedure that
+moves a client onto one origin, is `skill-corpus/same-origin-web-edge.md`
+(steps 5 and 7); these are the commands that prove it on the running system.
+
+1. **The served bundle carries the relative bases.** Inside the serving
+   container, list the API and WebSocket base URLs the built bundle holds and
+   expect the relative base:
+   `grep -rhoE '<urlKey>:"[^"]*"' <webroot>/*.js | sort -u`.
+2. **The retired host appears in no bundle:**
+   `grep -rc '<old-host>' <webroot>/*.js | grep -v ':0'` prints nothing, after
+   confirming the files exist (`ls <webroot>/*.js`); a grep error is a failed
+   check.
+3. **The rendered proxy configuration emits no CORS header of its own:**
+   `grep -c 'Access-Control-Allow-Origin'` over a non-empty rendered
+   configuration is 0, so only the service answers for its allowlist.
+4. **A same-origin call through the edge** with
+   `-H "Origin: <edge origin>"` returns the expected status and exactly one
+   allow-origin echo (two means the edge and the service both added one).
+5. **Fail-closed preflight:**
+   `curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://not-listed.example" -H "Access-Control-Request-Method: POST" <backend>/<path>`
+   prints a status line and no `Access-Control-Allow-Origin` header (header
+   names compare case-insensitively); no status line is a failed check, not a
+   pass.
+6. **A listed origin's preflight**, the same command with that origin, returns
+   200 with the echo and the method list.
+7. **The login response no longer pairs a wildcard origin with
+   credentials.**
+8. **The WebSocket upgrade through each edge returns 101** (the open socket
+   then ends at `--max-time`, so `curl` exits 28 after printing 101):
+
+```bash
+curl -sk --max-time 5 -o /dev/null -w "%{http_code}" \
+  -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  "https://<edge>/<ws-path>"
+```
+
+Two rules for running checks like these across a fleet:
+
+- **A fleet gate that may run during an incident is strictly read-only.** Its
+  one `POST`, if it needs one, carries an empty body to an endpoint that only
+  computes.
+- **An unauthenticated sweep that expects 401 on every routed prefix is also
+  the route-presence check** (the rejection assertion above): a gateway can
+  start healthy with zero routes, and only a per-route answer shows it.
+
 ## 4. Portable vs blueprint
 
 - **Portable (use as-is):** the PASS/FAIL counter harness, colored output, single
@@ -323,3 +372,7 @@ stub that answers every path with 200.
   endpoint by its handler rather than its verb: a `GET` that allocates from
   a finite single-use pool is drained by probes and is never a liveness
   check; by harvest.
+- 2026-11-20: added the edge contract checks (§3): bundle bases, retired
+  host, no edge-emitted CORS header, a single echo, fail-closed and listed
+  preflights, no wildcard with credentials, the WebSocket 101, a read-only
+  fleet gate and the 401 sweep as a route-presence check; by harvest.

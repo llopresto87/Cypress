@@ -73,8 +73,16 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
   or `include_read_only` say otherwise; `hide_defaults` (default true) drops
   default values; `handle_disabled` chooses how unset values appear.
 - **`api_find_and_modify`** finds entries by `find` and sets `values` on all
-  of them. `require_matches_min` (default 0) and `require_matches_max` make it
-  fail instead of modifying when the match count is unexpected.
+  of them; it never creates one (General pitfalls). `require_matches_min`
+  (default 0) and `require_matches_max` make it fail instead of modifying when
+  the match count is unexpected; `allow_no_matches`, when unset, is induced
+  from `require_matches_min`, so by default a `find` that matches nothing
+  passes as ok. `ignore_dynamic` and `ignore_builtin` (from 3.7.0) both
+  default to `false`, so dynamic and builtin entries are matched; 3.15.0
+  deprecated that default, and upstream announces it becomes `true` in 4.0.0.
+  Set both explicitly on every task so the upgrade does not change what a
+  `find` matches; upstream recommends `true` unless the task means to modify
+  dynamic or builtin entries.
 - **`api`** is the raw interface: `path` plus one of `add`, `remove`,
   `update`, `cmd`, `query` or `extended_query` (attributes plus `where`
   conditions). It does not support check mode.
@@ -93,6 +101,50 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
 - **Reconcile a set in one call.** `api_modify` with `handle_absent_entries:
   remove` makes the whole path (or the `restrict`ed subset) equal to `data`.
   Pass the full list in one task; never loop it per item (General pitfalls).
+- **An empty complete list must be a no-op, not a wipe.** `api_modify` with
+  `handle_absent_entries: remove` and `data: []` deletes every entry of the
+  path (or of the `restrict` slice). Guard each reconciling task with
+  `when: <list> | length > 0`, so an empty or unset list leaves the device
+  alone; a partial list stays destructive by design.
+- **Choose the apply semantics per path, and write them down.** A
+  classification observed in practice on the 3.x line (key sets can change
+  per release; check the collection's `_api_data.py`):
+
+  | semantics | paths | how it behaves |
+  |---|---|---|
+  | complete ordered replace | `ip firewall filter`, `raw`, `mangle`, `nat`, `interface list member` | `handle_absent_entries: remove`, `ensure_order: true`, with the empty-list guard |
+  | keyed complete set | `system ntp client servers` (key `address`) | the list is the whole set, matched by its key |
+  | exact match or add | `ip dns static` | no primary key: changing a field adds a duplicate |
+  | upsert by key | address lists, DHCP pools, servers, networks and leases, interface lists, interfaces, bridges, VLANs, addresses, users, services, WireGuard, queues | an entry removed from `data` stays on the device |
+  | read before create | `ip route` | identity is destination, gateway and table (General pitfalls) |
+  | update existing or fail | keyless IPsec identities and policies | `api_find_and_modify` (General pitfalls) |
+
+  Removing an entry from the data of an upsert path never removes it from the
+  device; say so when reporting a change.
+- **Retire by disabling, not by deleting from data.** Because upsert paths
+  never delete an entry the data has dropped, retire an entry by keeping it in
+  the data, full field set retained, with `disabled: true`; rollback is then a
+  one-field flip. Removing it from the data leaves it active and unmanaged on
+  the device.
+- **Converge a VLAN-filtering bridge in phases.** RouterOS says to create the
+  bridge with `vlan-filtering` off, add ports with `pvid` and `frame-types`,
+  add the bridge VLAN table, and enable filtering last "to avoid losing access
+  to the device before VLANs are completely configured". Changing
+  `vlan-filtering` can briefly disable all bridge ports and reset the switch
+  chip, and on many devices it disables hardware offload. Port defaults:
+  `pvid` 1, `frame-types` `admit-all`, `ingress-filtering` `yes` (the default
+  since RouterOS 7). In Ansible, leave `vlan-filtering` out of the first-pass
+  bridge data and set it last with `api_find_and_modify` on the bridge by name
+  (`allow_no_matches: false`, `require_matches_max: 1`, `ignore_dynamic` and
+  `ignore_builtin` set), so a failed prerequisite can never create an empty
+  bridge with filtering on.
+- **Guard a complete filter table before applying it.** Before an
+  `ensure_order` apply of `ip firewall filter`, assert that the effective list
+  is non-empty and holds an `input`-chain `accept` for the management ports
+  the controller uses (API 8728/8729, SSH 22), or a recorded waiver. RAW
+  (`prerouting`, `output`) runs before connection tracking and the filter
+  table, so review RAW changes first: filter counters never see what RAW
+  dropped, and RAW rules are stateless.
 - Back up a path with `api_info` before changing it with `api_modify`; the
   output is the restore input.
 - Use `restrict` to own one slice of a shared path (a chain, a list name)
@@ -124,7 +176,43 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
   practice). Paths with primary keys match by those keys instead. To change
   such an entry in place, use `remove` with the full list, or
   `api_find_and_modify`. On these paths `remove` cannot be combined with
-  `handle_entries_content: ignore`; the module fails.
+  `handle_entries_content: ignore`; the module fails. A task that must only
+  update such an entry (IPsec identities and policies are examples) uses
+  `api_find_and_modify` with `allow_no_matches: false` and
+  `require_matches_max: 1`, so a missing match fails instead of being skipped.
+  Creating one needs a compound identity proven on a lab device, a read before
+  the create, and the raw `api` module's `add`; `api` has no check mode, so
+  under `--check` the add is skipped and the role must report its own "would
+  change" prediction (observed in practice).
+- **`api_find_and_modify` never creates.** It changes the entries `find`
+  selects and nothing else. With `allow_no_matches: true`, or
+  `require_matches_min: 0` and `allow_no_matches` unset, a missing entry is a
+  silent no-op that reports ok; it is not an upsert. Observed in practice: a
+  role that converged new static DNS records and addresses through it skipped
+  every new entry. Create with `api_modify` (`handle_absent_entries: ignore`
+  keeps it non-destructive), and keep `api_find_and_modify` for entries that
+  must already exist, with `allow_no_matches: false`.
+- **Flag properties read back as an empty string, not a boolean.** RouterOS
+  returns a set flag (`fib` on `routing table`, for example) as `""` and an
+  unset one as absent or `null`. `api_modify` does no value transformation, so
+  `data` giving `fib: true` never equals the device's `""`: on a path matched
+  by full equality the module adds a new entry on every run, and with
+  `handle_absent_entries: remove` it deletes and recreates them (observed in
+  practice: check mode proposed a duplicate table). Write the flag as the API
+  does (`""` when set, omitted when not), or create only the names a prior
+  `api_info` read proves missing, update other fields by name, and set or
+  clear the flag (`!fib`) in a separate step.
+- **A loop of creates against one earlier read duplicates a repeated entry.**
+  A read-then-create pattern (`api_info` once, then a looped create guarded by
+  "not in the read result") checks every item against the same snapshot, so
+  two desired items with the same identity both pass the guard and both are
+  created (observed in practice). De-duplicate the desired list, or assert it
+  is unique, before the loop.
+- **Normalize the routing table before comparing routes.** Observed in
+  practice: a route read back through `api_info` omits `routing-table` when it
+  is the default `main`, consistent with `hide_defaults: true`. Treat an
+  absent value as `main` before comparing desired routes with the device, or
+  every main-table route looks missing.
 - **Check mode does not ask the device.** `api_modify` in check mode computes
   the diff against what it read and sends nothing, so a parameter the device
   rejects still passes the check. Observed in practice: a field the device's
@@ -145,7 +233,15 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
   also `[persistent_connection] command_timeout` or `ansible_command_timeout`)
   and then raises and closes the connection. Raise it for commands that print
   a lot, and keep commands short: RouterOS wraps long lines unless the login
-  user carries a `+cet512w`-style suffix.
+  name carries terminal options. Suffixes after `+` on the user name set them:
+  `<n>w` width, `<n>h` height, `c` colours off, `t` no terminal-capability
+  detection, `e` dumb terminal (`admin+ct80w`; automation sets a wide width,
+  as in `+cet512w`). In the CLI a command starting with `/` runs at the base
+  level whatever the current menu; `print` takes `without-paging` (no pause
+  per screen), `detail` (property=value form), `brief` (table) and
+  `where <cond>` (the `find` syntax); `find` returns internal item numbers for
+  use in another command. A text export captured this way is not a reliable
+  backup (Operational behaviour).
 - **Write-only fields break strict idempotence.** A path with write-only
   fields cannot compare their current value; with `handle_write_only:
   always_update` the task reports `changed` every run, and with the default
@@ -189,6 +285,31 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
   modifies, removes and moves, and then applies them one by one. The source
   has no rollback step, so a failure partway leaves the earlier changes on
   the device; take an `api_info` backup first.
+- **What each backup holds.** An `api_info` dump restores one path; neither it
+  nor an export is a full device backup. `/export` writes the configuration as
+  CLI commands, compact by default (`terse` prints each item as a full command
+  with its menu path, `verbose` includes defaults, `file=<name>` writes it on
+  the device); RouterOS 7 hides sensitive values unless `show-sensitive` is
+  given, and an export never holds user passwords, installed certificates, SSH
+  keys, Dude or User Manager data. It is plain text, for moving configuration
+  between devices. `/system backup save` writes a binary clone that carries
+  the device's MAC addresses and sensitive data and is meant for the same
+  device: encrypted with `aes-sha256` by default when a `password` is given,
+  unencrypted without one (from RouterOS 6.43); upstream recommends restoring
+  it on the same RouterOS version (`/system backup load name=...
+  password=...`, which asks to reboot). The `password=` on the `save` command
+  line is visible on the device even when the Ansible task is `no_log`.
+  Observed in practice: `/export` captured through `command` over
+  `network_cli` returned a near-empty body on every run while the binary
+  backup was fine, cause not established. Check the size and content of any
+  captured export, or run `/export file=<name>` on the device and fetch the
+  file.
+- **Safe Mode for hand changes.** For a manual CLI change on a remote router,
+  enter Safe Mode (Ctrl+X or F4; a button in WinBox): if the session ends
+  abnormally, its changes are undone (TCP timeout 9 minutes). Ctrl+D exits and
+  undoes; `/quit` exits keeping the changes. The history holds up to 100
+  actions; beyond that the session leaves Safe Mode and nothing is undone.
+  Ansible API runs do not use Safe Mode.
 - New RouterOS releases add paths and fields; a key the collection does not
   know for a path fails the task ("Unknown key") before anything is sent, and
   the collection's changelog records each addition.
@@ -197,7 +318,13 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
 - **ansible-core** (`library-corpus/pypi/ansible-core.md`): module defaults
   groups, check mode, `delegate_to: localhost`, and the extra-vars pitfall.
 - **ansible.netcommon**: the `network_cli` connection and its timeouts, used
-  by `command` and `facts`.
+  by `command` and `facts`. Observed in practice, roles mix the two
+  transports: the API for structured configuration, `network_cli` for exports,
+  file transfer and CLI-only reads. When the device's steady state disables
+  the API service, a transient SSH bootstrap enables it and the
+  service-hardening role runs last. That bootstrap uses `command`, which is
+  skipped under `--check`, so later API tasks in a check run fail to connect;
+  do not force a production change to make a dry run green.
 - **librouteros** (PyPI): the API transport, a requirement on the control
   node.
 - **community.crypto** (`library-corpus/galaxy/community.crypto.md`): upstream
@@ -223,6 +350,10 @@ It also ships filter plugins for RouterOS quoting (`quote_argument_value`,
 - 3.0.0 dropped support for Ansible 2.9, ansible-base 2.10 and ansible-core
   before 2.15, and `command` stopped declaring check-mode support. Stay on
   2.x for older controllers.
+- 3.7.0 added `ignore_dynamic` and `ignore_builtin` to `api_find_and_modify`;
+  3.14.0 let `api_info` and `api_modify` disable `fib` on the routing-table
+  path; 3.15.0 deprecated the `false` default of `ignore_dynamic` and
+  `ignore_builtin`, which upstream announces becomes `true` in 4.0.0.
 
 ## Upstream docs
 - Collection docs: https://docs.ansible.com/ansible/latest/collections/community/routeros/

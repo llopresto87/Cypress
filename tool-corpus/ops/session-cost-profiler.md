@@ -63,8 +63,10 @@ session-cost-profile \
     the session never actually watched fail); reversals (a change undone or
     re-done within the session); mutants killed/total where a mutation pass
     ran, or its explicit absence.
-- **Exit codes:** 0 the report was produced; 1 the named session's transcripts
-  could not be read at all; 2 usage error.
+- **Exit codes:** 0 the report was produced; 2 usage error, a malformed session
+  selector or checkpoint marker included; 3 the named session's transcripts
+  could not be read at all; 130 cancelled. It reports and judges nothing, so it
+  has no finding code 1.
 - **Preconditions:** read access to the host's session/subagent transcript
   store for the named session.
 
@@ -202,3 +204,4 @@ mutants survived."
 - 2026-09-26 — created by
   docs-librarian.
 - 2026-09-26 — corrected after review: hook claims checked against the upstream hooks and sub-agents pages; skill frontmatter hooks are session-scoped, not spawn-scoped; the untrusted-folder gap.
+- 2026-12-21: unreadable transcripts exit 3, not 1. By harvest.

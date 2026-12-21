@@ -35,6 +35,14 @@ source at https://github.com/microsoft/TypeScript.
 - `tsconfig.json` holds `compilerOptions` plus the file set (`files`,
   `include`, `exclude`). `extends` lets several configs (the app build, the
   spec build) share a base and differ only where they must.
+- From 5.9 a plain `tsc --init` writes a short config of active settings
+  instead of the long commented list: `module: nodenext`, `target: esnext`,
+  `types: []`, `strict`, `verbatimModuleSyntax`, `isolatedModules`,
+  `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+  `noUncheckedSideEffectImports`, `moduleDetection: force`, `skipLibCheck`,
+  `jsx: react-jsx`, with source maps and declarations on. A config generated
+  before 5.9 and one generated after differ in strictness on the same
+  compiler.
 - **Strict mode** (`strict: true`) is the recommended baseline. It turns on the
   strict family: `noImplicitAny`, `strictNullChecks`, `strictFunctionTypes`,
   `strictBindCallApply`, `strictBuiltinIteratorReturn`,
@@ -63,8 +71,10 @@ source at https://github.com/microsoft/TypeScript.
   targets bundler-based builds rather than Node's own resolution algorithm and
   pairs naturally with `isolatedModules` / `importHelpers`.
 - For code run by Node itself, `module: "nodenext"` floats: it tracks the
-  newest Node behavior the compiler knows, and implies a floating `target`. The
-  fixed `node<NN>` module modes pin one Node line's behavior instead.
+  newest Node behavior the compiler knows, and implies the floating
+  `--target esnext`. The fixed `node<NN>` module modes pin one Node line's
+  behavior instead: `--module node20` (5.9) implies `--target es2023` and is
+  meant to stay stable.
 - `types` in `compilerOptions` limits which `@types/*` packages load
   automatically. An empty list loads none; naming only what the code runs
   against (`["node"]` for Node-side code) keeps unrelated ambient types out.
@@ -72,8 +82,8 @@ source at https://github.com/microsoft/TypeScript.
   stops adding globals (`process`, a test runner's `describe`) and
   auto-import suggestions. Its default changed across major lines.
 - `typeRoots` replaces the automatic upward walk for `@types` folders: once
-  set, only the listed folders load, so a list without `./node_modules/@types`
-  drops every package from there.
+  set (from 5.1), only the listed folders load, so a list without
+  `./node_modules/@types` drops every package from there.
 - `paths` maps import specifiers to locations for the type checker only. It
   does not rewrite the emitted import, so the bundler or runtime needs the same
   mapping. A `paths` alias is a workspace-wide convention: adding one for a
@@ -159,6 +169,7 @@ source at https://github.com/microsoft/TypeScript.
   source change. The usual fixes are realigning the ambient type packages
   (`@types/node`) and making the implicit explicit: explicit element types,
   explicit type arguments on the generic calls that now infer differently.
+  The 5.9 release is a worked case of both (Major lines).
 - `skipLibCheck: true` skips type-checking of every declaration file, the
   project's own `.d.ts` files included, so a broken ambient declaration can go
   unnoticed.
@@ -169,7 +180,9 @@ source at https://github.com/microsoft/TypeScript.
   `noEmitOnError` (or a separate `--noEmit` gate that fails the pipeline), a
   red type-check and a produced bundle can coexist.
 - Setting `typeRoots` to a custom folder silently drops `node_modules/@types`,
-  and the symptom is a wave of "cannot find name" errors for globals.
+  and the symptom is a wave of "cannot find name" errors for globals, or
+  `TS2688: Cannot find type definition file for 'node'`. List
+  `./node_modules/@types` in `typeRoots` beside the custom folder.
 - A `paths` alias that the bundler or runtime does not also know compiles
   cleanly and fails at runtime with an unresolved import.
 - **The command-line compiler and the compiler library are not the same
@@ -239,6 +252,22 @@ source at https://github.com/microsoft/TypeScript.
   are accepted without warning.
 - `// @ts-expect-error` exists from a later 3 release onward; the catch-variable
   `unknown` behind `useUnknownInCatchVariables` arrived during the 4 line.
+- 5.1 needs an ES2020 runtime, in practice Node.js 14.17 or later; under
+  Node 10 or 12 the compiler fails with `SyntaxError: Unexpected token '?'`.
+  5.1 also stops the upward walk for `node_modules/@types` once `typeRoots`
+  is set.
+- 5.9: `ArrayBuffer` is no longer a supertype of several `TypedArray` types,
+  including subtypes of `Uint8Array` such as Node's `Buffer`. Upstream's
+  remedies, in order: update `@types/node`; name the buffer type
+  (`Uint8Array<ArrayBuffer>` instead of plain `Uint8Array`, whose default is
+  `ArrayBufferLike`); or pass the array's `.buffer`. 5.9 also changed
+  type-argument inference so type variables stop leaking between calls;
+  upstream calls the new errors hard to predict and fixable with explicit
+  type arguments on the generic call. It adds
+  `import defer * as ns from "..."`: namespace form only, with no named or
+  default form; it works only under `--module preserve` or `esnext`, and
+  TypeScript does not transform or downlevel it, so the runtime must support
+  it.
 
 ### The 6 line
 - Upstream states it is the last line built on the JavaScript codebase, and

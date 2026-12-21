@@ -92,7 +92,8 @@ tool-corpus/<category>/<name>.md
   - `ops`:
     - delivery: deploy pipelines, chained pipeline-run driving (with an Azure
       DevOps arm), large-artifact staging, registry digest resolution, image
-      pin linting;
+      pin linting, syncing a generated published branch from a maintainer
+      branch;
     - secrets and certificates: secret rotation, cert generation,
       structured-secret field detection, source-default credential gating,
       outgoing-tree secret gating at publication and staging;
@@ -110,7 +111,12 @@ tool-corpus/<category>/<name>.md
     - scheduled work: the two guards a sweep needs across replicas;
     - agent sessions and graphs: destructive-command guarding, session cost
       profiling, bounded source-packet routing for small-context models,
-      citation-anchor resolution.
+      citation-anchor resolution, agent-guidance layer linting, spec scope
+      tripwires;
+    - gates: aggregating independent gates under one runner, with the record
+      grammar a multi-step gate reports in;
+    - documents: self-contained HTML reports generated from hand-written CSV,
+      Markdown-to-word document chains.
   - `testing`: smoke suites, behavior-baseline capture, in-network end-to-end
     driving, fire-and-forget command observation, live contract checking,
     CI-runner simulation, remote-host stub fixtures, failure-signature

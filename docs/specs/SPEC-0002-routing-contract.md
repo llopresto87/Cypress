@@ -1,6 +1,6 @@
 ---
 status: back-written
-status_date: 2026-11-30
+status_date: 2026-12-21
 owner: data-ml
 status_evidence: tests/test_agent_lint.py (CorpusHonestyTests, CompoundFragmentTests), agents/_routes.golden.tsv, tests/run.sh
 ---
@@ -451,6 +451,10 @@ loaded node always loads with it. Tiers, phrases and constants are §6's.
   once, with its tier-2 kind
 - **Note:** added 2026-10-07 for 8.1.2, on the owner's ruling of plan
   `docs/plans/grill-8.1.2-tool-surfacing.md` §12 question 12, option (a)
+- **And:** when every tier-2 entry is `inferred`, a node of another kind or
+  origin whose phrase the task holds loads as `phrase` too, at most
+  `STRONG_TIER_CAP` of them (over it, none); beside a `named_path` entry it
+  does not
 
 ### Contract: PATH_ROUTE_SKILL_ADDITION_IS_CAPPED
 - **Given:** the graph of PATH_ROUTE_ADDS_SEED_SKILL_PHRASES, and in turn a
@@ -729,11 +733,16 @@ node with `origin: seed` whose trigger phrase the task holds, as tier 3
 holds one, is added as an entry with `how.kind` `phrase`, after the tier-2
 entries in node-id order; when more than `PATH_TIER_SKILL_CAP` such skills
 hit, none is added. No other tier adds anything, and `how.kind` gains no
-value, so the `cypress.plan/1` document (SPEC-0003 §6) is unchanged. A seed
+value, so the `cypress.plan/1` document (SPEC-0003 §6) is unchanged. When
+every tier-2 entry is `inferred`, the file pattern is weak evidence of the
+owner, so the other phrase-held nodes (any kind and origin, the seed skills
+above aside) are added too, as `phrase`; when more than `STRONG_TIER_CAP` of
+them hit, none is added. A seed
 skill says how a session uses a seed tool (ADR-0030), and the questions such
 a tool answers usually name a file a plant node owns; without the addition
 the first-tier rule loads the owner and never the skill. A node of another
-origin is not added, so a plant's own phrases keep the first-tier rule. Measured 2026-10-07 on a fresh install of seed `373b341`: 3 of the 39
+origin is not added beside a `named_path` entry, so there a plant's own
+phrases keep the first-tier rule. Measured 2026-10-07 on a fresh install of seed `373b341`: 3 of the 39
 rows of `tests/graph-routes.golden.tsv` route by tier 2, and none holds a
 phrase of any of the 15 seed skills, so no row, class figure or `GRAPH_*`
 ratchet changes; a new seed skill's phrases are measured by the same gate
@@ -1018,6 +1027,7 @@ ROUTE (ranked, confidence: HIGH)     # the compound itself still routes
 | AN_ABSOLUTE_FLOOR_IS_KEYED_TO_ITS_ROSTER | test_the_measured_roster_still_gates_on_the_paraphrase_floor | tests/test_agent_lint.py | integration | green |
 | GRAPH_ROUTE_NAMED_ID_LOADS_IT | test_graph_route_named_id_loads_it | tests/test_graph_lint.py | integration; gains the bare-`root` row (amended 2026-10-01) | green |
 | GRAPH_ROUTE_NAMED_PATH_LOADS_ITS_OWNER | test_graph_route_named_path_loads_its_owner | tests/test_graph_lint.py | integration | green |
+| PATH_ROUTE_ADDS_SEED_SKILL_PHRASES | test_inferred_only_path_route_adds_phrase_nodes: an `inferred` hit adds a phrase-held subsystem node; a `named_path` hit does not | tests/test_graph_lint.py | integration | green |
 | PATH_ROUTE_ADDS_SEED_SKILL_PHRASES | test_path_route_adds_seed_skill_phrases (8.1.2): the §4 fixture; arms path removed (tier 3 as before), named id (no skill added), tier 2 over `STRONG_TIER_CAP` (tier 3 as before), an `inferred` entry, a seed skill that tier 2 loaded (once, its tier-2 kind) | tests/test_graph_lint.py | integration | green |
 | PATH_ROUTE_SKILL_ADDITION_IS_CAPPED | test_path_route_skill_addition_is_capped (8.1.2): exactly `PATH_TIER_SKILL_CAP` skills added in node-id order after the tier-2 entries; one more adds none; two runs byte-identical | tests/test_graph_lint.py | integration | green |
 | PATH_ROUTE_SKILLS_OVER_CAP | test_path_route_skill_addition_is_capped, its over-cap arm | tests/test_graph_lint.py | integration | green |
@@ -1316,3 +1326,6 @@ moves with each entry here.
   `adapts` or role-format line keeps a node a candidate whatever value the
   parser kept last (round 10.0.1). No earlier clause changed; the §10 rows turn
   `green` with the round's gate run.
+- 2026-12-21. A harvest correction. PATH_ROUTE_ADDS_SEED_SKILL_PHRASES: a tier
+  decided by file patterns alone now also loads the node whose phrase the task
+  holds.

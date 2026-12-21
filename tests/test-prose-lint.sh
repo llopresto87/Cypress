@@ -181,6 +181,10 @@ printf '# Extra\n\nA short paragraph about the store and the keys it holds.\n' \
   >"$GR/new.md"
 run 0 --file "$GR/new.md" --against HEAD
 grep -q "new in working copy" "$TMP/out" || fail "a file absent from REV was not reported as new"
+# a REV git cannot resolve is a usage error, never a skipped fact check
+run 2 --file "$GR/doc.md" --against no-such-rev
+grep -q "no-such-rev" "$TMP/out" || fail "an unresolvable REV was not named"
+grep -q "prose lint: PASS" "$TMP/out" && fail "an unresolvable REV printed a pass line"
 echo "  --against: reword passes; number, heading, must -> should fail — OK"
 
 # 8. A scan that matched no file must not read as a clean one (exit 2, not 0).
@@ -242,4 +246,65 @@ run 1 --file "$TMP/connector.md"
 grep -q "dash as connector" "$TMP/out" || fail "the en-dash connector was not named"
 echo "  labelled ranges exempt, en-dash connectors still caught — OK"
 
+echo "test-prose-lint: labelled ranges exempt, connectors still caught — OK"
+
+# --- an inline stylesheet or script is not prose ---------------------------
+# An HTML edition carries its stylesheet inline, and a stylesheet's section
+# comments are full of dashes and headings that are not sentences. Charging
+# them as tells made one edition read as dozens of findings with its prose
+# clean. The bodies of <style> and <script> are blanked like an HTML comment,
+# newlines kept so a finding after them still names its real line.
+HTMP="$(mktemp -d)"; trap 'rm -rf "$TMP" "$HTMP"' EXIT
+cat > "$HTMP/edition.html" <<'HTML'
+<html><head>
+<style>
+/* ---- Header — let's dive in — the masthead ---- */
+.masthead { color: black; }
+/* ---- Body — additionally, delve — the columns ---- */
+</style>
+<script>
+// Let's dive in — the loader — additionally, delve
+var x = 1;
+</script>
+</head><body>
+<p>The cache keeps the last value for the next read.</p>
+</body></html>
+HTML
+python3 "$LINT" --file "$HTMP/edition.html" >"$HTMP/out" 2>&1 \
+    || { cat "$HTMP/out" >&2; echo "test-prose-lint: FAIL — a <style>/<script> body was scored as prose" >&2; exit 1; }
+grep -q "dashes 0.0/1000" "$HTMP/out" \
+    || { cat "$HTMP/out" >&2; echo "test-prose-lint: FAIL — a stylesheet dash charged the dash rate" >&2; exit 1; }
+# The same tell outside the element is still a tell, on its own line.
+cat > "$HTMP/edition-prose.html" <<'HTML'
+<html><head>
+<style>
+.masthead { color: black; }
+</style>
+</head><body>
+<p>Let's dive in. The cache is not just a store, but a contract.</p>
+</body></html>
+HTML
+python3 "$LINT" --file "$HTMP/edition-prose.html" >"$HTMP/out2" 2>&1 \
+    && { cat "$HTMP/out2" >&2; echo "test-prose-lint: FAIL — prose after a <style> element stopped being scored" >&2; exit 1; }
+grep -q "edition-prose.html:6: §1 strong" "$HTMP/out2" \
+    || { cat "$HTMP/out2" >&2; echo "test-prose-lint: FAIL — the tell after <style> lost its line number" >&2; exit 1; }
+echo "test-prose-lint: <style>/<script> bodies blanked, prose around them scored — OK"
+
+# --- a verbatim capture under sources/raw/ is not the author's prose -------
+# A raw snapshot keeps the source's own wording and punctuation, so a walk
+# over a collection does not score it; the same text anywhere else is scored.
+cp "$FIX/clean.md" "$HTMP/clean.md"
+mkdir -p "$HTMP/walk/sources/raw" "$HTMP/walk/sources/normalized"
+cp "$FIX/clean.md" "$HTMP/walk/clean.md"
+cp "$FIX/telly.md" "$HTMP/walk/sources/raw/upstream-page.md"
+python3 "$LINT" --root "$HTMP/walk" >"$HTMP/out3" 2>&1 \
+    || { cat "$HTMP/out3" >&2; echo "test-prose-lint: FAIL — a file under sources/raw/ was scored" >&2; exit 1; }
+grep -q "1 file(s)" "$HTMP/out3" \
+    || { cat "$HTMP/out3" >&2; echo "test-prose-lint: FAIL — the raw capture was counted as a scanned file" >&2; exit 1; }
+cp "$FIX/telly.md" "$HTMP/walk/sources/normalized/upstream-page.md"
+python3 "$LINT" --root "$HTMP/walk" >"$HTMP/out4" 2>&1 \
+    && { cat "$HTMP/out4" >&2; echo "test-prose-lint: FAIL — the same text outside sources/raw/ was not scored" >&2; exit 1; }
+grep -q "normalized/upstream-page.md:3: §1 strong" "$HTMP/out4" \
+    || { cat "$HTMP/out4" >&2; echo "test-prose-lint: FAIL — the tell outside sources/raw/ was not named" >&2; exit 1; }
+echo "test-prose-lint: sources/raw/ skipped on a walk, the same text elsewhere scored — OK"
 echo "test-prose-lint: PASS"

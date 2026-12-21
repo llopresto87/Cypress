@@ -121,6 +121,11 @@ https://github.com/nodesource/distributions.
   to install an exact version (`apt-cache policy nodejs`, then
   `apt-get install nodejs=<version>`) and says nothing about how long a
   version stays available.
+- **A lockfile is only as portable as the npm that wrote it.** Regenerate and
+  verify it inside the image that will consume it (a throwaway
+  `docker run --rm` on a scratch copy). Observed in practice: a user-level
+  `~/.npmrc` with `legacy-peer-deps=true` wrote a lock that the image's `npm ci`
+  rejected for missing peer entries.
 - An `engines` mismatch is a warning, not an error, by default. A green install
   does not show that the runtime matches what the packages declare.
 - A floating `node` image tag (no major) is a different runtime on every pull.

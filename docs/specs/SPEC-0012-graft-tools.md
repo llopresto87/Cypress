@@ -279,6 +279,21 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   line, which stays `KERNEL STALE`, exit 1
 - **Check:** covered — tests/test-graft-tools.sh::case_audit_kernel_currency (GT22)
 
+### Contract: AUDIT_READS_A_GENERATED_VIEW_ON_ITS_ADDED_LINES
+- **Given:** a backup of a generated harness view, and a `--tokens` word its generator carries
+- **When:** the audit runs
+- **Then:** signals are read only on lines that no generator text (current, `--base`, always-loaded) carries: a stale view is
+  `GENERATED`, and one with a plant line holding the word is `CUSTOMIZED`
+- **Check:** covered — tests/test-graft-tools.sh::case_audit_tokens_skip_lines_the_generator_carries (GA-T1)
+
+### Contract: AUDIT_READS_A_SEED_TEMPLATE_BACKUP_AS_MACHINERY
+- **Given:** a backup of a seed-backed template under `docs/graph/templates/` whose frontmatter says `origin: project`
+- **When:** the audit runs
+- **Then:** it is not counted as a knowledge overwrite when it is byte-equal to a
+  seed revision of that template
+- **And:** a plant's own file there, or one holding a line of the plant's, still is
+- **Check:** covered — tests/test-graft-tools.sh::case_audit_seed_template_backup_is_not_knowledge (GA-O1)
+
 ### Contract: ENGINE_CURRENCY_SKIPS_CONFIG_ASSIGNMENTS
 - **Given:** a seed engine whose `KINDS` assignment spans two lines and a
   plant engine with its own one-line `KINDS` and `ROOT_ID`, the rest identical
@@ -327,6 +342,13 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   identical leaf, and `unfilled scaffolds: 1 reported`, exits 1, and renames
   and removes nothing
 - **Check:** covered — tests/test-graft-tools.sh::case_unfilled_reports_identical_scaffold (GT16)
+
+### Contract: UNFILLED_MATCHES_EARLIER_TEMPLATE_REVISIONS
+- **Given:** a leaf byte-identical to an earlier committed revision of its
+  template, which the seed has since changed, and a filled leaf
+- **When:** `--unfilled` runs against a seed that is a Git work tree
+- **Then:** the first leaf is reported `UNFILLED` and the filled one is not
+- **Check:** covered — tests/test-graft-tools.sh::case_unfilled_matches_an_earlier_template_revision (GT30)
 
 ### Contract: UNFILLED_RENAME_KEEPS_THE_BODY
 - **Given:** that plant
@@ -414,6 +436,27 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
 - **And:** an entry whose Merged and Kept sections each say `- none` exits 0
 - **Check:** covered — tests/test-graft-tools.sh::case_audit_record_zero_files_fails_closed (GA-K4)
 
+### Contract: RECORD_BEFORE_NAMES_A_TRUNCATED_RECORD
+- **Given:** the plant's changelog and the copy of it taken before the graft
+- **When:** `--record <changelog> --before <copy>` runs
+- **Then:** a changelog that still begins with the copy's bytes prints
+  `APPENDED`, and the record is judged as without the flag
+- **And:** one whose earlier entries were replaced prints `TRUNCATED` and exits 1
+- **Check:** covered — tests/test-graft-tools.sh::case_audit_record_truncated_changelog (GA-K6)
+
+### Contract: RECORD_READS_A_PROSE_BULLET_AS_PROSE
+- **Given:** a Merged or Kept bullet that names no file and may name none: no backtick, `/`, file suffix
+  or `*file` name anywhere in it, and a first word that does not stand alone, is not set off by
+  punctuation and is no file of the plant
+- **When:** `--record` runs
+- **Then:** it prints `PROSE` with the bullet and checks no file for it; an entry with no other
+  readable file still fails closed, `- none` beside it or not
+- **And:** any other bullet is checked by the file it names, or fails as `NO-PATH`; a lost file
+  with no suffix named inside a longer sentence reads as prose, and the `PROSE` line shows it
+- **Check:** covered — tests/test-graft-tools.sh::case_audit_record_none_beside_prose_fails (GA-K8),
+  case_audit_record_named_file_is_not_prose (GA-K9)
+- **Check:** covered — tests/test-graft-tools.sh::case_audit_record_prose_bullet_is_not_a_path (GA-K7)
+
 ### The ledger
 
 ### Contract: LEDGER_CLASSIFIES_EACH_MACHINERY_FILE
@@ -430,6 +473,12 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   a line the seed still carries, whatever it added
 - **And:** the plant's own node gets no row
 - **Check:** covered — tests/test-graft-tools.sh::case_ledger_classifies_three_ways (GL-a)
+
+### Contract: LEDGER_CLASSES_A_LACKED_FILE_ABSENT
+- **Given:** a file the base had and the seed changed, which the plant lacks
+- **When:** `graft-ledger.py` runs
+- **Then:** its row is `ABSENT`, not `MERGE`
+- **Check:** covered — tests/test-graft-tools.sh::case_ledger_classes_a_lacked_file_absent (GL-g)
 
 ### Contract: LEDGER_BASE_IS_THE_STAMPED_TAG
 - **Given:** that seed and plant, the stamped version tagged v1.1.0
@@ -529,6 +578,14 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   Rehearsal and live activation are separate evidence.
 - **Check:** test — tests/test-graft-tools.sh::case_graft_adopts_workflow (GR-ready)
 
+### Contract: GRAFT_READY_READS_A_REVIEWED_COMPANION
+- **Given:** a plant whose brief template carries reviewed list items appended to its COMPANION block, and an independent
+  file of those items
+- **When:** `graft-ready.py` runs with `--reviewed-companion FILE`
+- **Then:** it passes only when the template equals the seed's with exactly those items at the end of that block;
+  without the flag the seed's own bytes are required, and a file that is not list items is refused
+- **Check:** covered — tests/test-graft-tools.sh::case_graft_ready_reads_a_reviewed_companion (RC-a)
+
 ### Contract: GRAFT_RECONCILES_RECORD_SHAPES
 - **Given:** project records of mixed ages, including specs and decisions
   with dated status in prose, even under a current seed stamp
@@ -544,6 +601,23 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   choices, evidence and plan IDs. An interrupted writer can leave a prefix
   applied. Survey again before resuming.
 - **Check:** test — tests/test-graft-tools.sh::case_graft_record_shapes (GR-shapes)
+
+### Contract: GRAFT_RUN_EXCLUDES_ONLY_WHAT_IS_NAMED
+- **Given:** a plant whose scratch directory holds a link back into the plant
+- **When:** graft-run runs with `--exclude <rel>`
+- **Then:** that path is left out of the stage copy and its link scan and the report lists it
+- **And:** exit 2 refuses a path that is, holds or sits in `docs/graph`, the stamp, a kernel file or
+  a harness directory (`.claude/worktrees` excepted), compared as the filesystem resolves it and
+  every link under them, and one not spelled as the directory entries are
+- **Check:** covered — tests/test-graft-tools.sh::case_run_exclude_refuses_what_the_graft_reads (GR-y)
+- **Check:** covered — tests/test-graft-tools.sh::case_run_excludes_named_scratch (GR-x)
+
+### Contract: ADOPTED_INSTRUCTIONS_ACCEPTS_ANY_EARLIER_SEED_KERNEL
+- **Given:** this run's kernel backups, one equal to an earlier committed seed kernel that is not the base
+- **When:** graft-run judges `graft.gate.adopted-instructions`
+- **Then:** it counts that backup as a verified seed copy and names the revision, as the installer files no row for it;
+  a backup that matches none still blocks
+- **Check:** covered — tests/test-graft-tools.sh::case_run_accepts_any_earlier_seed_kernel (GL-k)
 
 ### Contract: GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE
 - **Given:** that run, and the Phase 7 table of the seed's `protocols/graft.md`
@@ -720,7 +794,10 @@ and add the adaptation node to it.
   `--record <file>`; `--harness` (SPEC-0001). `--date` is a prefix of the
   backup stamp and defaults to the newest day this plant's backups carry.
 - `graft-ledger.py <plant> <seed> [--base] [--base-dir <dir>]`
-- `graft-run.py <plant> <seed> --stage <dir> [--tools <a,b,...>]`
+- `graft-run.py <plant> <seed> --stage <dir> [--tools <a,b,...>]
+  [--exclude <rel>]...`
+- `graft-ready.py <plant> <seed> [--adopt-engines-from <rev>]
+  [--reviewed-companion <file>]`
 
 - `graft-shapes.py <plant> [--json] [--apply SHA256 --steward-ratified --backup-dir NEW]`
   reports `cypress.graft-shapes/1` with target version, seed form hashes,
@@ -756,7 +833,8 @@ and add the adaptation node to it.
   STALE: <file>: <n> seed engine line(s)`
 - unfilled: `  UNFILLED docs/graph/<rel>`, `  DISCLOSED docs/graph/<rel>`,
   `  unfilled scaffolds: <n> reported|renamed|removed (of <m> ...)`
-- record: `KEPT`, `LOST`, `MISSING`, `UNMAPPED`, `NO-PATH`, each with its path
+- record: `KEPT`, `LOST`, `MISSING`, `UNMAPPED`, `NO-PATH`, each with its path,
+  and `PROSE` with its bullet
 - ledger: `base: <tag> (from the tag of the stamped version <v>)`,
   `base: <commit> (inferred by content lineage; ...)`, `matched: <n> of <m>
   ...`, `base: <dir> (the directory --base-dir names, ...)`, then rows
@@ -823,12 +901,12 @@ base: v1.1.0 (from the tag of the stamped version 1.1.0)
 
 - [x] AC-1: a fast-forward that buried a plant customization or overwrote plant knowledge fails the audit, and a clean one passes; maps to AUDIT_GATES_A_BURIED_CUSTOMIZATION, AUDIT_PASSES_A_CLEAN_FAST_FORWARD, AUDIT_GATES_A_PLANT_KNOWLEDGE_OVERWRITE, AUDIT_MAPS_A_DELIVERED_TOOL_TO_ITS_SEED_SOURCE
 - [x] AC-2: an audit of nothing, or one run on a misread command line, never reads as clean; maps to AUDIT_REFUSES_A_ROOT_WITH_NO_GRAPH, AUDIT_REFUSES_A_DATE_THAT_AUDITS_NOTHING, AUDIT_DATE_IS_A_STAMP_PREFIX, AUDIT_READS_SPACE_FORM_OPTIONS_AND_REFUSES_A_STRAY_ARGUMENT, AUDIT_REFUSES_A_FLAG_TAKEN_AS_A_VALUE
-- [x] AC-3: the customization gate fires on what the plant authored and on nothing else; maps to AUDIT_IGNORES_A_GENERIC_PHRASE_THE_SEED_SHIPS, AUDIT_REPORTS_A_TOKEN_OR_A_PHRASE_THE_SEED_LACKS, AUDIT_MATCHES_A_TOKEN_AT_WORD_EDGES, AUDIT_READS_A_BASE_IDENTICAL_BACKUP_AS_DELTA, AUDIT_READS_AN_ENGINE_LINE_THE_ENGINE_KEPT_AS_NOT_LOST, AUDIT_SKIPS_A_NESTED_PLANT_COPY, AUDIT_SKIPS_A_VENDORED_SEED_CHECKOUT
+- [x] AC-3: the customization gate fires on what the plant authored and on nothing else; maps to AUDIT_IGNORES_A_GENERIC_PHRASE_THE_SEED_SHIPS, AUDIT_REPORTS_A_TOKEN_OR_A_PHRASE_THE_SEED_LACKS, AUDIT_MATCHES_A_TOKEN_AT_WORD_EDGES, AUDIT_READS_A_BASE_IDENTICAL_BACKUP_AS_DELTA, AUDIT_READS_AN_ENGINE_LINE_THE_ENGINE_KEPT_AS_NOT_LOST, AUDIT_SKIPS_A_NESTED_PLANT_COPY, AUDIT_SKIPS_A_VENDORED_SEED_CHECKOUT, AUDIT_READS_A_GENERATED_VIEW_ON_ITS_ADDED_LINES, AUDIT_READS_A_SEED_TEMPLATE_BACKUP_AS_MACHINERY
 - [x] AC-4: the kernel, engine and schema currency report what is stale and gate only the kernel; maps to AUDIT_GATES_A_STALE_OR_EXTENDED_KERNEL, STANDING_KERNEL_DEVIATION_CLEARS_AN_EXTENDED_KERNEL, ENGINE_CURRENCY_SKIPS_CONFIG_ASSIGNMENTS, AUDIT_WITHOUT_ENGINE_PAIRS_PRINTS_NO_ENGINE_VERDICT, SCHEMA_CURRENCY_IS_REPORTED_NOT_GATED, SCHEMA_CURRENCY_COMPARES_CONTRACT_TERMS
-- [x] AC-5: an unfilled scaffold is reported, and renamed or removed only on request; maps to UNFILLED_REPORTS_EACH_TEMPLATE_IDENTICAL_LEAF, UNFILLED_RENAME_KEEPS_THE_BODY, UNFILLED_PRUNE_REMOVES_ONLY_THE_SCAFFOLD, UNFILLED_MODEL_MAP_IS_DISCLOSED, EXECUTED_VERIFICATION_RUNBOOK_IS_FILLED, UNFILLED_MIRRORS_THE_SEED_TEMPLATE_TREE, UNFILLED_REMEDIES_NEED_UNFILLED_AND_EXCLUDE_EACH_OTHER
-- [x] AC-6: a delta the graft record claims and the plant lost fails the graft; maps to RECORD_GATES_A_LOST_DELTA, RECORD_READS_THE_LATEST_DATED_GRAFT_HEADING, RECORD_READS_EVERY_PATH_OF_A_BOLD_LABEL_BULLET, RECORD_WITH_NO_READABLE_FILE_FAILS_CLOSED
-- [x] AC-7: the ledger classes each machinery file and says where its base came from; maps to LEDGER_CLASSIFIES_EACH_MACHINERY_FILE, LEDGER_BASE_IS_THE_STAMPED_TAG, LEDGER_INFERS_THE_BASE_BY_CONTENT_LINEAGE, LEDGER_NAMES_A_BASE_OLDER_THAN_HISTORY_A_LOWER_BOUND, LEDGER_ROWS_A_NEW_ADAPTER_FILE_SEED_NEW
-- [x] AC-8: a rehearsal runs on a stage, leaves the plant as it was, and ends in the gate table that sets its exit code; maps to GRAFT_RUN_REFUSES_A_STAGE_INSIDE_THE_PLANT, GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL, GRAFT_RUN_INSTALLS_INTO_A_STAGE_COPY_AND_KEEPS_THE_LOG, GRAFT_RUN_RECONCILES_THE_THREE_ENGINES, GRAFT_RUN_DERIVES_TOKENS_FROM_THE_PLANT, GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE, GRAFT_RUN_EXITS_1_ON_A_BLOCK, GRAFT_RUN_PASSES_THE_INFERRED_BASE_TO_THE_AUDIT, GRAFT_RUN_INFERS_ADAPTERS_FOR_A_STAMP_WITHOUT_TOOLS, GRAFT_RUN_ROUTES_ROW_REPORTS_THE_HOOK_CHECK
+- [x] AC-5: an unfilled scaffold is reported, and renamed or removed only on request; maps to UNFILLED_REPORTS_EACH_TEMPLATE_IDENTICAL_LEAF, UNFILLED_MATCHES_EARLIER_TEMPLATE_REVISIONS, UNFILLED_RENAME_KEEPS_THE_BODY, UNFILLED_PRUNE_REMOVES_ONLY_THE_SCAFFOLD, UNFILLED_MODEL_MAP_IS_DISCLOSED, EXECUTED_VERIFICATION_RUNBOOK_IS_FILLED, UNFILLED_MIRRORS_THE_SEED_TEMPLATE_TREE, UNFILLED_REMEDIES_NEED_UNFILLED_AND_EXCLUDE_EACH_OTHER
+- [x] AC-6: a delta the graft record claims and the plant lost fails the graft; maps to RECORD_GATES_A_LOST_DELTA, RECORD_READS_THE_LATEST_DATED_GRAFT_HEADING, RECORD_READS_EVERY_PATH_OF_A_BOLD_LABEL_BULLET, RECORD_WITH_NO_READABLE_FILE_FAILS_CLOSED, RECORD_BEFORE_NAMES_A_TRUNCATED_RECORD, RECORD_READS_A_PROSE_BULLET_AS_PROSE
+- [x] AC-7: the ledger classes each machinery file and says where its base came from; maps to LEDGER_CLASSIFIES_EACH_MACHINERY_FILE, LEDGER_BASE_IS_THE_STAMPED_TAG, LEDGER_INFERS_THE_BASE_BY_CONTENT_LINEAGE, LEDGER_NAMES_A_BASE_OLDER_THAN_HISTORY_A_LOWER_BOUND, LEDGER_ROWS_A_NEW_ADAPTER_FILE_SEED_NEW, LEDGER_CLASSES_A_LACKED_FILE_ABSENT
+- [x] AC-8: a rehearsal runs on a stage, leaves the plant as it was, and ends in the gate table that sets its exit code; maps to GRAFT_RUN_REFUSES_A_STAGE_INSIDE_THE_PLANT, GRAFT_RUN_LEAVES_THE_PLANT_BYTE_IDENTICAL, GRAFT_RUN_INSTALLS_INTO_A_STAGE_COPY_AND_KEEPS_THE_LOG, GRAFT_RUN_RECONCILES_THE_THREE_ENGINES, GRAFT_RUN_DERIVES_TOKENS_FROM_THE_PLANT, GRAFT_RUN_ENDS_WITH_THE_GATE_TABLE, GRAFT_RUN_EXITS_1_ON_A_BLOCK, GRAFT_RUN_PASSES_THE_INFERRED_BASE_TO_THE_AUDIT, GRAFT_RUN_INFERS_ADAPTERS_FOR_A_STAMP_WITHOUT_TOOLS, GRAFT_RUN_ROUTES_ROW_REPORTS_THE_HOOK_CHECK, GRAFT_RUN_EXCLUDES_ONLY_WHAT_IS_NAMED, ADOPTED_INSTRUCTIONS_ACCEPTS_ANY_EARLIER_SEED_KERNEL, GRAFT_READY_READS_A_REVIEWED_COMPANION
 - [ ] AC-9: a graft keeps every role adaptation as the plant wrote it, names the ones the running seed cannot compose with the owner's repair, finds a lost source line at its owner whatever an adaptation says, and a move back to an earlier seed is coordinated; maps to GRAFT_PRESERVES_ROLE_ADAPTATIONS, GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER, GRAFT_NAMES_EACH_ADAPTATION_DEFECT_AND_CLEARS_ON_REPAIR, ROLE_ADAPTATION_DOWNGRADE_IS_COORDINATED
 
 - [x] AC-10: the applied plant must pass GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW before handoff.
@@ -845,7 +923,9 @@ contract's name, and each passed in the round's full gate runs of
 2026-12-13. The graft-run cases GR-b to GR-h and GR-j share
 one run over one installed plant (`gr_run_once`); GR-i copies that plant; the
 GL cases share one tagged seed repository; GT05 to GT15 and GT24 to GT29 build
-on the state earlier cases leave in the same temporary directory.
+on the state earlier cases leave in the same temporary directory. Each contract
+added 2026-12-21 is held by the new case its Check line names, seen failing
+before the change.
 
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
@@ -910,3 +990,13 @@ on the state earlier cases leave in the same temporary directory.
   now separates a reusable fact from an obsolete obligation, keeps stripping
   both fields as a negative control, and checks both engines, `--show`, the
   host files and the Prime child brief for each recovery.
+- 2026-12-21. A harvest correction. UNFILLED_MATCHES_EARLIER_TEMPLATE_REVISIONS
+  and RECORD_BEFORE_NAMES_A_TRUNCATED_RECORD added, each with its existing case
+  (GT30, GA-K6).
+- 2026-12-21. Graft-tool corrections from a harvest, each with its new case:
+  generated views are read on added lines (GA-T1), a seed template backup is
+  machinery (GA-O1), a prose bullet is prose (GA-K7), the ledger class ABSENT
+  (GL-g), any earlier seed kernel is a seed copy (GL-k), `graft-run --exclude`
+  (GR-x) and `graft-ready --reviewed-companion` (RC-a). The last stays subject
+  to the owner's ratification. After review the template exemption, the prose
+  reading and `--exclude` were narrowed (GA-O1, GA-K8, GA-K9, GR-y).

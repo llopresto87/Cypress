@@ -25,7 +25,7 @@ plant_knowledge:
   - sources/
   - libraries/
 prevents: Retrieval that cannot be dispatched — no role to hand an unfamiliar dependency to, so the session that needs a source goes and gets it inside its own context, mixing half-read upstream pages into the work that wanted them.
-est_tokens: 1008
+est_tokens: 1031
 ---
 
 # Research Scout
@@ -79,7 +79,8 @@ date and the MCP server name.
 
 - Raw snapshot in `docs/graph/sources/raw/` (when allowed).
 - Normalized summary in `docs/graph/sources/normalized/`.
-- Updated row in `docs/graph/sources/index.md`.
+- Updated row in `docs/graph/sources/index.md`; with several scouts live,
+  hand the row back for one writer to merge (`delegation.lanes`).
 - A draft wiki page (or updates to an existing page) at
   `docs/graph/libraries/<name>.md`, handed to docs-librarian for finalization.
 - Every snapshot, row and draft names the exact version; "latest" is not

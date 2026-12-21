@@ -80,7 +80,8 @@ Usage:
                   [--against <rev>] [--strict] [--sample <file>]
                   [--changelog-ok]
 
-    --root          directory scanned recursively (repeatable; default: .)
+    --root          directory scanned recursively, leaving out any file
+                    under sources/raw/ (repeatable; default: .)
     --file          one file, scanned whatever --glob says (repeatable)
     --glob          filename pattern under each --root (repeatable;
                     default: *.md)
@@ -162,6 +163,10 @@ def _blank(m) -> str:
 
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+# An inline stylesheet or script is code, not prose: its section comments
+# carry dashes and headings that are not sentences. Blanked whole, like a
+# comment, so an HTML edition is scored on its prose alone.
+EMBED_RE = re.compile(r"<(style|script)\b[^>]*>.*?</\1\s*>", re.S | re.I)
 CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 LINK_TARGET_RE = re.compile(r"(?<=\])\([^)\n]*\)")
 URL_RE = re.compile(r"<?\b(?:https?|ftp)://[^\s>)]+>?", re.I)
@@ -196,9 +201,10 @@ def mask(text: str) -> list:
     for i, line in enumerate(lines):
         if TABLE_ROW_RE.match(line):
             lines[i] = " " * len(line)
-    # 4. spans: HTML comments, inline code, link targets, bare URLs
+    # 4. spans: HTML comments, <style>/<script> elements, inline code,
+    #    link targets, bare URLs
     joined = "\n".join(lines)
-    for rx in (COMMENT_RE, CODE_SPAN_RE, LINK_TARGET_RE, URL_RE):
+    for rx in (COMMENT_RE, CODE_SPAN_RE, EMBED_RE, LINK_TARGET_RE, URL_RE):
         joined = rx.sub(_blank, joined)
     return joined.split("\n")
 
@@ -676,18 +682,29 @@ def check_facts(path: Path, rel: str, rev: str, add, note):
 
 # ------------------------------------------------------------------ scan
 
+RAW_CAPTURE = ("sources", "raw")
+
+
+def _is_raw_capture(parts) -> bool:
+    n = len(RAW_CAPTURE)
+    return any(tuple(parts[i:i + n]) == RAW_CAPTURE
+               for i in range(len(parts) - n + 1))
+
+
 def iter_files(paths, globs=DEFAULT_GLOBS):
     """The files to scan: a directory contributes its matches for every
     glob, a file contributes itself. Sorted per root and de-duplicated by
     real path, so a run is reproducible and an overlapping --root/--file
-    pair is scanned once."""
+    pair is scanned once. A directory walk leaves out a verbatim capture
+    under `sources/raw/`: it keeps the source's own wording, so it is not
+    the author's prose. A file named on its own is scanned wherever it is."""
     seen: dict = {}
     for p in paths:
         p = Path(p)
         if p.is_dir():
             for g in globs:
                 for f in sorted(p.rglob(g)):
-                    if f.is_file():
+                    if f.is_file() and not _is_raw_capture(f.parts):
                         seen.setdefault(f.resolve(), f)
         elif p.is_file():
             seen.setdefault(p.resolve(), p)
@@ -853,6 +870,17 @@ def main() -> int:
         print(f"  !! matched 0 files ({' '.join(globs)} under "
               f"{', '.join(named)}) — refusing a vacuous pass")
         return 2
+
+    # A REV git cannot resolve would read every file as absent from it and
+    # skip the fact check, so it is a usage error.
+    if args.against:
+        for top in sorted({git_root(f.resolve()) for f in files} - {None}):
+            if subprocess.run(["git", "rev-parse", "--verify", "-q",
+                               f"{args.against}^{{tree}}"], cwd=str(top),
+                              capture_output=True, check=False).returncode:
+                print(f"  !! --against {args.against}: not a revision git "
+                      f"can resolve in {top}")
+                return 2
 
     report = scan(files, globs=globs, strict=args.strict, sample=args.sample,
                   changelog_ok=args.changelog_ok, against=args.against)

@@ -16,7 +16,7 @@ load_when:
   - "still failing after I saved the missing value"
   - "add a default to get the deploy through"
 prevents: A required secret is given a default that disarms its fail-closed check, a name mismatch is papered over with a value, or a run queued before the fix is misread as a wiring bug.
-est_tokens: 2550
+est_tokens: 2669
 ---
 
 # Suggested skill: triage-unresolved-required-variable
@@ -154,7 +154,14 @@ The value never reaches the terminal, and neither does its length
 **Fourth, which code wrote it?** When the symptom is "empty in the target"
 rather than "deploy failed", suspect deploy code older than the fail-closed
 check. A deploy agent still running that code writes the empty value silently,
-while the current branch fails loudly on the same input.
+while the current branch fails loudly on the same input. A generator that
+writes a literal sentinel for a name it could not resolve (a `MISSING` in place
+of the value) is the same failure in another shape: it produces a
+valid-looking artifact that is wrong (`FROM MISSING:MISSING` in a rendered
+Dockerfile), and nothing fails until the artifact is used. Diagnose from the
+rendered output, not from the inputs, and make the generator fail on an
+unresolved name instead of substituting one (observed in practice in a
+pipeline generator).
 
 ## 5. Record, and keep the golden test honest
 

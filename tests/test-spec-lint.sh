@@ -209,6 +209,28 @@ CASE=16b; run_rc 0 lint
 hasnt -i promot
 rm -f "$SPECS"/*.md "$TMP"/tests/*
 
+# 12b. `--root DIR` alone checks the specs under DIR, not those beside the script;
+#      with none there, the SKIP line names the path it looked at.
+OTHER="$TMP/other"; mkdir -p "$OTHER/docs/graph/specs"
+printf -- '---\nstatus: stable\n---\n\n# bad\n' > "$OTHER/docs/graph/specs/SPEC-0001-bad.md"
+CASE=12b; run_rc 1 lint --root "$OTHER"
+has "unknown status 'stable'"
+rm -rf "$OTHER/docs"
+run_rc 0 lint --root "$OTHER"
+has -F "SKIP — no $(cd "$OTHER" && pwd -P)/docs/graph/specs"
+
+# a `--root` that is not a directory is a typo, not a plant without specs
+run_rc 1 lint --root "$TMP/no-such-root"
+has -F -- "--root"
+has "is not a directory"
+
+# 12c. a hyphenated criterion label after `maps to` is not a contract slug
+spec SPEC-0010-label draft y "LABELLED_THING"
+sed 's/maps to LABELLED_THING/maps to LABELLED_THING (see AC-P23)/' "$SPECS/SPEC-0010-label.md" > "$TMP/label"
+mv "$TMP/label" "$SPECS/SPEC-0010-label.md"
+CASE=12c; run_rc 0 lint
+rm -f "$SPECS"/*.md
+
 # 13. no specs dir at all -> SKIP, exit 0
 rm -rf "$SPECS"
 CASE=13; run_rc 0 lint

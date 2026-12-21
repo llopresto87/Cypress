@@ -603,6 +603,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 41
 
+### Increment 43: Harvest: graft and install read what a grown plant kept
+- Spec contracts: SPEC-0001/KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED, SPEC-0001/KEPT_KERNEL_PAIR_STAYS_TWO_FILES, SPEC-0012/ADOPTED_INSTRUCTIONS_ACCEPTS_ANY_EARLIER_SEED_KERNEL, SPEC-0012/AUDIT_READS_A_GENERATED_VIEW_ON_ITS_ADDED_LINES, SPEC-0012/AUDIT_READS_A_SEED_TEMPLATE_BACKUP_AS_MACHINERY, SPEC-0012/GRAFT_READY_READS_A_REVIEWED_COMPANION, SPEC-0012/GRAFT_RUN_EXCLUDES_ONLY_WHAT_IS_NAMED, SPEC-0012/LEDGER_CLASSES_A_LACKED_FILE_ABSENT, SPEC-0012/RECORD_BEFORE_NAMES_A_TRUNCATED_RECORD, SPEC-0012/RECORD_READS_A_PROSE_BULLET_AS_PROSE, SPEC-0012/UNFILLED_MATCHES_EARLIER_TEMPLATE_REVISIONS
+- Files touched: `install.sh`, `tools/graft-*.py`, `protocols/graft.md`, `docs/specs/SPEC-0001-install-placement.md`, `docs/specs/SPEC-0012-graft-tools.md`, `tests/test-install-kernel-modes.sh`, `tests/test-graft-tools.sh`
+- Tests to write (RED): the kept-kernel cases in `tests/test-install-kernel-modes.sh` and the graft cases in `tests/test-graft-tools.sh`
+- Behavior added: a kept kernel is reported as kept, and a second real kernel stays a file of its own. The graft tools read truncated records, prose bullets, generated views, template backups and earlier template revisions for what they are, and leave out only what the caller names.
+- Gate: the install and graft suites and `bash tests/run.sh`
+- Rollback path: revert the increment's commit
+- Effort: medium
+- Phase: GREEN
+- Depends on: increment 42
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -652,3 +663,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-13: increment 40 covers Claude Code session recovery with synthetic events. Live retention and adherence remain unverified.
 - 2026-12-17. Increment 41 checks existing project records at graft and growth handoff.
 - 2026-12-17. Increment 42 guards explicit writes to temporary storage and reconciles older seed kernels.
+- 2026-12-21. Increment 43 records the harvest from grown plants: the install and graft contracts it added.

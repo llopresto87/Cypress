@@ -31,6 +31,9 @@ closed (`core/method/secrets-posture.md` names the pair):
 - **Staging gate (the convenient one).** Runs before a commit over the staged
   paths; a file that must be encrypted and is staged in plaintext is either
   encrypted and re-staged, or the commit is refused (§3.2).
+- **Commit-candidate mode (the whole working copy).** Run on demand or in a
+  pre-commit hook over every file git could commit, tracked or not, so a
+  secret is caught before anyone stages it (§3.3).
 
 Each outgoing blob is judged by three independent rules:
 
@@ -111,8 +114,10 @@ exit 1 if any finding
   positives.
 - **A value is safe when it is clearly not a literal credential:** empty or
   quoted-empty; a comment; a template or secret-store reference in the
-  project's syntax (one surrounding quote layer stripped first); an explicit
-  null or omit token; a boolean or a plain number. Everything else blocks.
+  project's syntax such as `{{ ... }}` (one surrounding quote layer stripped
+  first); an explicit null or omit token (`omit`, `~`, `null`, `None`); a
+  boolean token (`true`, `false`, `yes`, `no`, `on`, `off`) or a plain number.
+  Everything else blocks.
 - **Reassemble block scalars.** A secret-shaped key whose value is a
   block-scalar indicator (`|`, `>`, with chomping marks) carries its real value
   on the following, more-indented lines. Join them and judge the joined text:
@@ -139,6 +144,35 @@ file, including hunks the author had deliberately left unstaged, and the
 author's plaintext working copy is gone. Review the staged state after it runs;
 a project that dislikes mutation keeps only the refusal branch. The
 publication gate is the one that must exist; this one is a convenience.
+
+### 3.3 Commit-candidate mode
+
+- **The file set** is every file git could commit:
+  `git ls-files -co --exclude-standard`, binaries skipped (`grep -Iq .` fails
+  on a binary file), or an explicit file list the caller passes. An unreadable
+  file is exit 3, never skipped (that `grep` fails on it too).
+- **Rules beyond the three above:**
+  - a bcrypt hash (`$2`, an optional `a`, `b` or `y`, `$`, a two-digit cost,
+    `$`, then 53 characters);
+  - a run of 40 or more hex characters;
+  - **live-value search**: load the secret values from the live env file once,
+    in-process, and search every committable file for each; report only the
+    key name; skip values under 6 characters and placeholders, which match
+    ordinary text. A live env file that cannot be read is reported as
+    `live-value search: not run`, never as clean;
+  - **an env file in git**: any `.env`, `*.env` or `.env.*` other than
+    `*.example` that is tracked, staged (`git diff --cached --name-only`), or
+    untracked and not ignored.
+- **A name check over `git ls-files` pins what the caller's environment can
+  change:** `GIT_LITERAL_PATHSPECS=0` (otherwise a magic pathspec turns literal,
+  matches nothing and exits 0: a false clean), `:(top,glob)` anchoring
+  whatever the cwd or `GIT_WORK_TREE`, and `-c core.quotePath=true` without
+  `-z`, so an odd name prints as one safe line. Honour `GIT_INDEX_FILE`, and
+  exit non-zero when the index cannot be listed.
+- **Rails.** Never use `grep -o`, which prints the matched value; keep the
+  path and line number only. Build every pattern from split literals, so the
+  script never matches its own text. Refuse to run under xtrace
+  (`case "$-" in *x*)`), which would echo every value the script reads.
 
 ## 4. Portable vs blueprint
 
@@ -167,6 +201,8 @@ publication gate is the one that must exist; this one is a convenience.
 - **A finding means exposure is possible, not proven.** If the commit already
   reached any remote, rotation is owed whatever the rewrite does: history keeps
   the value (`core/method/secrets-posture.md`).
+- **`.gitignore` does not stop `git add -f`,** so an ignore rule is not the
+  name check.
 - **Name heuristics miss renamed keys and over-match look-alikes.** Keep the
   vocabulary and the safe-value shapes in one table with a test per entry; a
   false positive is fixed by tightening the value shape, never by dropping the
@@ -207,3 +243,8 @@ deletion line is ignored.
 - 2026-10-14: created as a blueprint from a publication hook proven by
   hook-level tests over synthetic repositories, and a staging hook observed
   without tests (§3.2 carries that lower confidence).
+- 2026-11-20: added the commit-candidate mode with its extra rules and rails
+  (§3.3) and named the placeholder tokens of the safe-value list (§3.1),
+  from a harvest across two plants.
+- 2026-12-21: the name check pins the pathspec, anchoring, quoting and index
+  settings a caller can change (§3.3, §5). By harvest.

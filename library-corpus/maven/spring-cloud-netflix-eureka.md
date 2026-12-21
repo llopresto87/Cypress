@@ -116,7 +116,11 @@ Eureka itself.
 - **Transitive XML stack.** `eureka-client` declares
   `com.thoughtworks.xstream:xstream` at compile scope and
   `org.codehaus.jettison:jettison` at runtime scope, so both reach every
-  application with the client starter. The client fetches the registry as
+  application with the client starter. The server side carries more of it:
+  `com.netflix.eureka:eureka-core`, which the server starter brings, declares
+  `xstream` and `com.fasterxml.woodstox:woodstox-core` at compile scope
+  (eureka-core 2.0 POMs). None of these is marked optional in the Netflix POMs,
+  so they reach every consumer's class path. The client fetches the registry as
   JSON. Observed in practice: excluding both from the client starter is safe,
   gated by a dependency-tree check that they are absent and the client still
   resolves. The exclusion is for clients only. The server's default full-XML

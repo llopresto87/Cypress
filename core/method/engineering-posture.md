@@ -24,7 +24,7 @@ load_when:
   - "is this abstraction or extra worker worth its cost"
   - "sync queue starved by one item, requeue to the back, transient or permanent error"
 prevents: Work with several sources of truth, context loaded in bulk, structure that does not earn its cost, and changes bolted on instead of integrated.
-est_tokens: 2214
+est_tokens: 2685
 ---
 
 # Engineering posture
@@ -170,6 +170,11 @@ the file and the direct consequences of the request; unrelated issues
 are their own increment. The method, the moves that break it, and the
 append-only exception are `skill.holistic-editing`.
 
+Before editing a file, find what consumes it: a Dockerfile `COPY`, a `-c`
+flag, a mount. A pin file that nothing installs from, or a config profile that
+nothing builds, absorbs the change and fixes nothing. A fix proven in one unit
+is not applied to its siblings unless they show the same symptom.
+
 ## 10. Build for the next maintainer, who is probably also you (or an LLM)
 
 The next person to touch this code has less context than you do right
@@ -217,6 +222,21 @@ an item-specific error classed transient lets one item that cannot be
 served take every cycle. Classify by the innermost cause, because a
 resilience library can wrap the cause in an exception of its own (a
 retry that gave up, an open circuit).
+
+Oldest-touched-first has a counter-case: when each attempt bumps the touch
+time, a dense set of poison items keeps every slot eligible for retry and a
+fresh valid event sorts last. Add "stop the cycle at the first transient
+failure" and throughput collapses to about one item per tick: no data lost,
+hours of staleness. Order fresh work separately from retries, and never stop
+the cycle because one item failed; a shared abort flag across parallel groups
+keeps that stop and widens its blast radius from one group to all of them. An
+attempt counter counts failures, not polls: a "still waiting" pass never
+increments it, and a park-on-first-occurrence path reads "attempt 0/N" by
+design, not as an exhausted budget. A terminal state reachable by two causes
+carries a marker that tells them apart, so it never reads as completion.
+Once-only alerting comes from the terminal state's early-return guard, not from
+a flag; when the alert is coupled to the terminal state, fire it at the hard
+ceiling rather than the soft target, so it bounds lateness.
 
 ## Neighbours
 

@@ -63,6 +63,11 @@ LLM agents with pluggable models, tools/toolkits, and storage backends.
 - `RedisDb` needs the `redis` package (`library-corpus/pypi/redis.md`);
   importing `agno.db.redis` raises `ImportError` when it is missing, before
   any `RedisDb` is constructed.
+- `OpenAIChat`'s `max_tokens` is documented as deprecated; use
+  `max_completion_tokens`, the "completion-token budget, including visible
+  output and reasoning tokens". With a reasoning model the budget is shared,
+  so a value sized for the visible answer alone can end in an empty answer
+  (`library-corpus/pypi/openai.md`, the `finish_reason` note).
 
 ## Testing
 - Upstream documents no test harness on the pages read for this page. Agents

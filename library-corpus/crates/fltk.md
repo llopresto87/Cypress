@@ -241,6 +241,20 @@ All in `drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx`:
 - Panics inside widget callbacks are caught at the boundary
   (`fltk/src/macros/widget.rs:714,721,899`), so a failing callback can be
   swallowed without a crash; log inside callbacks.
+- **A large X11 paste can end empty** (read from the `fltk-sys` 1.5.23 source).
+  The INCR reader takes any `PropertyNotify` with `PropertyNewValue` as the
+  next chunk, whatever its window or property, and FLTK also selects
+  `PropertyChangeMask` on the root window; a paste also converts with the last
+  event time FLTK saw. Where large pastes matter, read `CLIPBOARD` or `PRIMARY`
+  on your own connection and window with a fresh server time (observed in
+  practice). In the same tree, Wayland `paste` returns at once for any source
+  but the clipboard (FLTK's master branch has primary-selection code that this
+  tree lacks), and when nothing is offered.
+- **A callback cannot cancel FLTK's own handling by default.** The C++ wrapper
+  under the Rust crate has `super_handle_first = true`: the widget's `handle`
+  runs first and the closure's result is only OR-ed in. Call
+  `super_handle_first(false)` to let `true` consume the event (`fltk-sys`
+  1.5.23 source).
 
 ## Testing
 - Drawing can be tested headless only with a display server; run a Wayland

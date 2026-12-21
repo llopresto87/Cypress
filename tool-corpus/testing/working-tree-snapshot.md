@@ -151,6 +151,13 @@ def copy_repo_tree(destination: Path, *, include_untracked: bool = True,
 rather than returning an empty list. A silent empty listing is precisely the
 failure mode this module exists to delete, so it must never be reachable.
 
+**One tree on two hosts, or a tree that is hashed.** Drive the copy and the
+hashes from one NUL-delimited manifest (for `rsync`, `--from0 --files-from`).
+Copy a frozen snapshot, never the live tree. Each side hashes content, the
+executable bit and link targets, and nothing launches unless every digest
+matches; a mismatch never falls back to one host. Re-enumerate after the run
+and compare membership and hashes.
+
 ## 4. Portable vs blueprint
 
 - **Portable (use as-is):** both signatures, keyword-only; the default-to-working-tree
@@ -179,6 +186,8 @@ failure mode this module exists to delete, so it must never be reachable.
   whether it passes. Both directions are silent failures, which is why the rule
   is *default to the working tree, switch only when the committed tree is the
   subject, and record the reason inline.*
+- **A line-wise `read` over the listing hides path parts** after a newline
+  embedded in a name; read it NUL-delimited.
 - **It cannot run against an unpacked archive.** It needs the version-control CLI
   on the path and a real repository; there is no degraded mode, on purpose.
 - **A helper in a test directory gets collected as a test.** Keep its filename
@@ -213,3 +222,5 @@ both staged and unstaged — that equivalence is the regression this exists for.
 ## 8. Changelog
 
 - 2026-09-13 — created by docs-librarian.
+- 2026-12-21: one manifest drives both the copy and the hashes across hosts
+  (§3, §5). By harvest.

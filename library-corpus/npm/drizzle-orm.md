@@ -158,6 +158,20 @@ https://github.com/drizzle-team/drizzle-orm.
 - **`schemaFilter` default moved.** On 0.x, `push` and `pull` manage only the
   `public` schema unless `schemaFilter` lists others; on 1.0 they manage every
   schema by default.
+- **A column inside a selected ``sql`...` `` field can lose its table.**
+  Observed in practice (version not recorded): in a query with no joins the
+  PostgreSQL builder renders a bare column in a selected `sql` field
+  unqualified, so a correlated subquery binds to itself and counts every row.
+  Wrap each outer reference as ``sql`${table.column}` ``.
+- **Index and query `desc` disagree on NULLs.** Observed in practice (version
+  not recorded): `col.desc()` in `index()` emits `DESC NULLS LAST` while the
+  query `desc()` keeps PostgreSQL's NULLS FIRST, so the plan adds a sort. Spell
+  `desc nulls last` in the query.
+- **Decide an at-most-once insert by the returned rows:**
+  `onConflictDoNothing().returning()` returns none when the row already
+  existed.
+- **Regenerating a migration drops hand edits.** Backfill statements added to a
+  generated file vanish when it is generated again.
 
 ## Testing
 - Test against a database, not a mock: run the same migrations the deployment

@@ -44,7 +44,13 @@ images (`python:<minor>` and its `-slim` variant).
 - Keep the resolver out of the runtime image: install Poetry or pip-tools in a
   build-stage environment, export requirements, and install those with pip. The
   shipped image then holds neither resolver nor lockfile tooling. Observed in
-  practice.
+  practice. With Poetry, `poetry export` is provided by `poetry-plugin-export`
+  from 1.2, and from 2.0 the plugin is not installed by default, so a
+  build stage running `poetry export` on 2.x must install it. `poetry lock`
+  changed at 2.0: on 1.x a bare `poetry lock` re-resolves and can move every
+  unpinned transitive dependency (`--no-update` keeps the locked versions);
+  from 2.0 `poetry lock` keeps them by default and `poetry lock --regenerate`
+  is the old full re-resolve.
 - Container environment: `PYTHONUNBUFFERED=1`, because stdout is
   block-buffered when it is not a terminal and logs otherwise arrive late or are
   lost on a crash. `PYTHONDONTWRITEBYTECODE=1` suits immutable images, at the
@@ -163,6 +169,18 @@ images (`python:<minor>` and its `-slim` variant).
   `urllib.request.urlopen` never runs the opener's handlers, so it passes while
   the refusal is broken. Only a real pair of loopback servers, one answering
   302 to the other, exercises the redirect handler.
+- **`str.splitlines()` splits where a shell does not**: also on CR, U+2028,
+  U+2029, NEL, FF, VT and 0x1C to 0x1E, while shells split on LF only, so a
+  Python gate reading shell source can be fed a forged line (split on `"\n"`
+  there).
+- **On macOS `os.killpg` can raise `PermissionError`**, not
+  `ProcessLookupError`, when only zombies remain in the group (observed in
+  practice); handle both.
+- **`subprocess.run(timeout=)` kills the direct child only.** Its children keep
+  running. For a whole tree use `Popen(..., start_new_session=True)`, and when
+  `communicate(timeout=)` raises `TimeoutExpired`, call
+  `os.killpg(proc.pid, signal.SIGKILL)` and then `communicate()` again. A
+  descendant that starts its own session leaves the group and survives.
 - Stale bytecode: by default a `.pyc` is invalidated by comparing the source's
   modification time and size. A rewrite with the same size inside the same
   second is not recompiled, so the old code runs; this bites mutation testing
@@ -190,6 +208,53 @@ images (`python:<minor>` and its `-slim` variant).
   Observed in practice. The image documentation warns in general terms that
   the Alpine variant uses musl libc, so software often runs into issues
   depending on its libc assumptions.
+- **Text parsing and validation.** Standard-library parsers accept more than
+  the format a validator means to enforce:
+  - **`$` accepts a trailing newline.** `$` matches at the end of the string
+    *or just before a final `\n`*, so `re.match(r"[a-z]+$", "abc\n")`
+    succeeds and a validator built on `match` or `search` with `^...$` lets a
+    trailing newline through. Validate a whole value with `re.fullmatch(...)`,
+    or end the pattern with `\Z` (`\z` from 3.14, where `\Z` becomes its
+    alias).
+  - **`IGNORECASE` widens ASCII ranges.** With a str pattern, `[a-z]` or
+    `[A-Z]` under `re.IGNORECASE` also matches four non-ASCII letters: U+0130
+    `İ`, U+0131 `ı`, U+017F `ſ` and U+212A (the Kelvin sign). Add `re.ASCII`
+    (or drop `IGNORECASE` and list both cases) where the range guards an
+    identifier, a path or a host name.
+  - **`\d`, `\w` and `\s` are Unicode-aware for str patterns.** `\d` matches
+    any Unicode decimal digit (category Nd), not only `[0-9]`; `\s` and `\S`
+    follow `str.isspace()`, non-breaking spaces included. For a destination or
+    format check use explicit classes (`[0-9]`) or `re.ASCII`.
+  - **`int()` accepts any Unicode decimal digit**, surrounding whitespace, a
+    sign, leading zeros and a single `_` between digits (the `_` separator
+    from 3.6): `int("١٢")` is `12`. A "numeric string" check by `int()`
+    succeeding is not an ASCII-digits check. From 3.11 a string longer than the
+    integer-string conversion limit raises `ValueError`
+    (`sys.set_int_max_str_digits`).
+  - **`date.fromisoformat` accepts more than `YYYY-MM-DD` from 3.11**: the
+    basic form `20191204` and ISO week dates `2021-W01-1` parse too
+    (reduced-precision, extended and ordinal dates still do not); before 3.11
+    only `YYYY-MM-DD` parsed, and `datetime.fromisoformat` widened at the same
+    release. A parser used as a format validator therefore accepts inputs the
+    format forbids: check the shape with a regex first.
+  - **`html.escape(s)` (`quote=True` by default) also escapes `"` and `'`**;
+    the single quote comes out as `&#x27;`, not `&#39;` or `&apos;` (observed
+    in practice; the doc page does not print the sequence). Golden outputs and
+    string comparisons must expect that form; `quote=False` leaves both quotes
+    alone, which is unsafe inside an attribute value.
+  - **`csv` reading needs `newline=''` and `strict=True`.** Open the file with
+    `newline=''`, or newlines inside quoted fields break and an extra `\r` is
+    written on CRLF platforms; `strict=True` raises `csv.Error` on malformed
+    input, which the default `False` tolerates. Observed in practice: the
+    reader can keep a NUL character inside a cell instead of raising, so a NUL
+    in untrusted input reaches the output unless checked; the csv docs say
+    nothing about NUL.
+  - **A lazy `.*?` between an opener and a closer is quadratic on unclosed
+    input.** `re` backtracks: a pattern like `\*\*(.*?)\*\*` over a long line
+    with many openers and no closer retries the lazy scan from every opener,
+    so a 1 MiB line of unclosed markers takes seconds. Bound the line length
+    before matching, or tokenise with a linear scanner. Observed in practice
+    (measured); the `re` docs do not discuss backtracking cost.
 
 ## Testing
 - `python -m unittest discover -s <dir>` puts the start directory on
@@ -216,6 +281,9 @@ images (`python:<minor>` and its `-slim` variant).
   never reach them.
 - PEP 668 keeps `pip` out of a distribution-managed interpreter (pitfall above);
   use a virtual environment rather than `--break-system-packages`.
+- Untrusted text: a lazy regex over unbounded input can take seconds per line,
+  and the `csv` reader passes a NUL through and tolerates malformed rows
+  unless `strict=True` (Text parsing and validation, above).
 
 ## Operational behaviour
 - One interpreter process runs Python bytecode on one thread at a time (the
@@ -237,6 +305,12 @@ images (`python:<minor>` and its `-slim` variant).
 
 ## Major lines
 
+### 3.11 line
+- `int()` on a string longer than the integer-string conversion limit raises
+  `ValueError` (`sys.set_int_max_str_digits`).
+- `date.fromisoformat` and `datetime.fromisoformat` accept the basic and ISO
+  week-date forms, not only `YYYY-MM-DD`.
+
 ### 3.13 line
 - PEP 594 is complete: `aifc`, `audioop`, `cgi`, `cgitb`, `chunk`, `crypt`,
   `imghdr`, `mailcap`, `msilib`, `nis`, `nntplib`, `ossaudiodev`, `pipes`,
@@ -246,6 +320,7 @@ images (`python:<minor>` and its `-slim` variant).
 ### 3.14 line
 - `concurrent.futures.InterpreterPoolExecutor` runs work in subinterpreters,
   a third offload pool beside threads and processes.
+- `re` gains `\z` for the absolute end of the string; `\Z` becomes its alias.
 
 ## Upstream docs
 - https://docs.python.org/3/: official Python documentation
@@ -256,3 +331,4 @@ images (`python:<minor>` and its `-slim` variant).
   rounding modes
 - https://peps.python.org/pep-0008/: PEP 8, the style guide
 - https://www.python.org/: Python homepage and downloads
+- https://github.com/python/cpython/blob/v3.14.0/Lib/subprocess.py

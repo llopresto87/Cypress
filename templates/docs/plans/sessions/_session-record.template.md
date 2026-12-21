@@ -42,7 +42,7 @@ How it applies: <one short paragraph>
 
 ## Paused state
 
-(Only for a live operation stopped mid-flight; routine progress is grill.md §14/§15.)
+(For work stopped mid-flight: a live operation, or a session paused by a baton pass before a compaction (skill.baton-pass). An idea nobody has verified goes here as a question, never as a finding. Routine progress is grill.md §14/§15.)
 
 ### As of <YYYY-MM-DD>
 

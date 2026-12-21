@@ -128,7 +128,12 @@ live in `jstedfast/MailKit` and `jstedfast/MimeKit`, with API docs at
 - **MimeKit does not escape or sanitize HTML.** It sends the `HtmlBody` it is
   given. Observed in practice and consistent with the API: values interpolated
   into an HTML template must be encoded by the template layer, because nothing
-  downstream will.
+  downstream will. Encode each value for the context it lands in: HTML element
+  content, HTML attribute value, URL. An attribute value needs attribute
+  encoding even when it contains no `<` or `>` (a value such as `" onerror=`
+  leaves the attribute). Template compilers such as MJML do not encode
+  substituted values either, and masking a value is a privacy measure, not an
+  injection control (observed in review).
 - **Garbled text or `NotSupportedException` ("No data is available for
   encoding")** on .NET (Core) means the code-pages provider was never
   registered (Install, setup and configuration).

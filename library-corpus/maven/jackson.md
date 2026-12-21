@@ -112,7 +112,24 @@ current LTS lines.
   excepted, which returns null); the 2 line's `textValue()` returned null.
   Guard with `isString()`, or use `stringValue(defaultValue)` or
   `stringValueOpt()`; `asString()` coerces scalars and throws only on
-  structured nodes.
+  structured nodes. Observed in practice (bytecode read; the Javadoc was not
+  checked): `JsonNode.booleanValue()` on the 3 line likewise throws on a
+  non-boolean node, `MissingNode` included; test `isBoolean()` first or use
+  `asBoolean()`.
+- **A mapper bean from a dependency displaces Boot's mapper** (Boot 2 and 3,
+  Jackson 2). Boot's auto-configured `ObjectMapper` is `@Primary` and backs off
+  when the context holds any bean of that type; defining one "disables all
+  auto-configuration of the `ObjectMapper`". A shared library (logging,
+  tracing, audit) that registers a bare `new ObjectMapper()` bean therefore
+  becomes the HTTP mapper of every application that includes it, and that flips
+  unknown-property handling: Boot's builder disables
+  `FAIL_ON_UNKNOWN_PROPERTIES` (`Jackson2ObjectMapperBuilder` Javadoc), while a
+  bare mapper keeps Jackson 2's own default (enabled), so a client that sends
+  one extra field gets a 400 with no body and no stack trace. Observed in
+  practice: web-slice tests that exclude the library's bean never see it. Remove
+  or scope the library bean (or make Boot's mapper `@Primary` explicitly), or
+  put `@JsonIgnoreProperties(ignoreUnknown = true)` on the affected request
+  types. The Boot 4 back-off condition for a `JsonMapper` is not recorded here.
 - **The default mapper reads numbers as `Integer` (when the value fits) and
   `Double`.** `DeserializationFeature.USE_LONG_FOR_INTS` and
   `USE_BIG_DECIMAL_FOR_FLOATS` are both off by default. Where a stored value
@@ -152,6 +169,16 @@ current LTS lines.
   - `YAMLReadFeature.EMPTY_STRING_AS_NULL` is on for `YAMLMapper.builder()`
     and off for a bare factory builder; with it on only an empty plain scalar
     (`a:`) is null, while `''`, `""` and `~` stay strings.
+  - `.nan`, `.inf` and `-.inf` arrive as numeric tokens, while `+.inf` and the
+    capitalised spellings arrive as strings.
+- **The byte and stream readers are not a strict UTF-8 decoder.** Observed in
+  practice (3 line): `readTree(byte[])` reads overlong forms (`C0 AE`) as their
+  canonical character, accepts `F4 90 80 80`, and detects UTF-16 and UTF-32
+  from zero bytes with no BOM, so ASCII JSON in UTF-16 passes a UTF-8 byte check
+  and still parses. `readTree(String)` detects nothing and refuses a leading
+  U+FEFF. For security-relevant bytes, bound the size, decode with a
+  `CharsetDecoder` set to `REPORT` and parse that `String`, so the value checked
+  is the value parsed; never log it.
 
 ## Testing
 - Freeze serialization: a test per wire type that serializes a fixed object and
@@ -171,6 +198,24 @@ current LTS lines.
   (`BasicPolymorphicTypeValidator.builder()`).
 - `FAIL_ON_TRAILING_TOKENS` is on by default in Jackson 3; upstream recommends
   keeping it on for security and correctness.
+- **Parsing limits on the 3 line (`StreamReadConstraints`).** Defaults: nesting
+  depth 500 ("was 1000 in Jackson 2.x; lowered in 3.0"), number length 1000,
+  string length 100,000,000, name length 50,000, document length and token
+  count unlimited (-1). A violation throws `StreamConstraintsException`, which
+  extends `JacksonException` directly, not `StreamReadException`, so a
+  `catch (StreamReadException e)` misses it. The limits are set on the factory
+  builder and the factory is handed to the mapper
+  (`JsonMapper.builder(JsonFactory.builder().streamReadConstraints(c).build())`).
+  Observed in practice: `JsonMapper.Builder` has no constraints method, so a
+  `JsonMapperBuilderCustomizer` cannot set them, and `readTree`, `readValue`
+  and streaming parsers all inherit the factory's limits.
+- **Duplicate keys: the last one wins unless strict detection is on.**
+  `StreamReadFeature.STRICT_DUPLICATE_DETECTION` (off by default) makes the
+  parser throw on every read path, at a cost in parse time; the YAML recipe
+  above enables it. Observed in practice: a `TokenBuffer` replay
+  (`TokenBuffer.forBuffering(parser, parser.objectReadContext())`,
+  `copyCurrentEvent` per token, then `readTree(buffer)`) does not re-apply
+  duplicate detection, so the pass that fills the buffer must already run it.
 - Report vulnerabilities through the coordinated-disclosure process the
   project README describes.
 
@@ -201,8 +246,9 @@ parameter-name support are separate modules to register. Mutable
 - **Coordinates and packages** move to `tools.jackson.*`;
   `jackson-annotations` stays on `com.fasterxml.jackson.annotation`, so
   `@JsonInclude`, `@JsonIgnore`, `@JsonFormat` and `@JsonProperty` survive
-  unchanged. Databind annotations such as `@JsonSerialize` and
-  `@JsonDeserialize` do move.
+  unchanged: Jackson 3.0 uses `jackson-annotations` 2.20, one artifact shared
+  by both generations, whose group id and package do not change. Databind
+  annotations such as `@JsonSerialize` and `@JsonDeserialize` do move.
 - Java 17 baseline. Everything deprecated on the last 2 line before the split
   is removed. The parameter-names, JDK 8 and `java.time` modules are built into
   databind.
@@ -221,7 +267,11 @@ parameter-name support are separate modules to register. Mutable
   (the most likely to break raw-string tests); `DEFAULT_VIEW_INCLUSION` off
   (matters for `@JsonView`); `FIX_FIELD_NAME_UPPER_CASE_PREFIX` on, and
   standard bean naming always. Observed in practice: an all-caps accessor such
-  as `getOTP()` serializes as `OTP` where the 2 line gave `otp`.
+  as `getOTP()` serializes as `OTP` where the 2 line gave `otp`. Further 3.0
+  flips (JSTEP-2): `DateTimeFeature.ONE_BASED_MONTHS` on (months are 1-based
+  where Jackson writes month numbers itself);
+  `StreamReadFeature.USE_FAST_DOUBLE_PARSER` and `USE_FAST_BIG_NUMBER_PARSER`
+  on; `StreamWriteFeature.USE_FAST_DOUBLE_WRITER` stays off.
 - **Spring Boot 4.** Both generations can sit on the class path, and Jackson 3
   is the default HTTP mapper. `spring.jackson.use-jackson2-defaults=true` makes
   the Jackson 3 mapper follow Boot's former Jackson 2 defaults as closely as it
@@ -245,6 +295,7 @@ parameter-name support are separate modules to register. Mutable
 - https://github.com/FasterXML/jackson-databind/wiki/Deserialization-Features
 - https://github.com/FasterXML/jackson-databind (3.x branch: `JsonNode`, `DeserializationFeature` Javadoc in source)
 - https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md
+- https://github.com/FasterXML/jackson-core (3.x branch: `StreamReadConstraints`, `StreamConstraintsException`)
 - https://github.com/FasterXML/jackson/wiki/Jackson-Polymorphic-Deserialization-CVE-Criteria
 - The Spring blog post "Introducing Jackson 3 support in Spring" (https://spring.io/blog)
 - https://docs.spring.io/spring-boot/reference/features/json.html

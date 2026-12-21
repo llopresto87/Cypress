@@ -21,7 +21,7 @@ stack:
   - library-corpus/platform/azure-devops-rest
   - library-corpus/platform/azure-cli
 prevents: An Azure Pipelines run is queued against the wrong definition ref or scope, its compiled YAML and built commit are never proven, and a whole-group round trip of a variable group writes back the null its secrets read as.
-est_tokens: 3441
+est_tokens: 3726
 ---
 
 # Suggested skill: drive-azure-pipelines-cli
@@ -61,6 +61,9 @@ on-premises server URL fails (`library-corpus/platform/azure-cli.md`).
 - `printf '%s' "$<PAT_VAR>" | az devops login --organization https://dev.azure.com/<org>`
   reads the token on stdin, so it never appears as an argument. Exporting
   `AZURE_DEVOPS_EXT_PAT` for the process instead needs no login command.
+- `az devops login` leaves the token stored after the shell exits. Run
+  `az devops logout --organization https://dev.azure.com/<org>` when the task
+  ends, or use the process variable.
 - Without a credential every command fails with the login-required message
   quoted on `library-corpus/platform/azure-cli.md`. Fix the session once; a
   re-login in the middle of a procedure hides an expired token.
@@ -106,6 +109,15 @@ against the preview call and real runs:
 - An empty string is not a valid value for a `string` parameter; the
   sentinel-default idiom is on `library-corpus/platform/azure-pipelines-yaml.md`
   (General pitfalls).
+- When a parameter's blank default means "everything" and an exclusion can
+  only be expressed by enumerating the wanted set (removing or emptying an
+  entry in a per-environment file does not exclude it), the explicit list in
+  the call is the contract. Never "simplify" it back to blank: a first
+  production deploy run with the blank default started a stack that collided
+  on its published ports.
+- Two pipelines whose ids differ by one digit and whose names differ by one
+  suffix, deploying to different environments, are a wrong-target trap. Confirm
+  which one is meant by asking; never infer it from the user's phrase.
 
 ## 4. The dry run that costs nothing
 
@@ -209,8 +221,13 @@ printf 'header = "Authorization: Basic %s"\n' "$(printf ':%s' "$<PAT_VAR>" | bas
   conservative rule is never to write the whole group, for fear of blanking
   secrets, while
   a report on a vendor-maintained provider's tracker says the service leaves
-  the stored secret unchanged. Neither is documented; one variable at a time
-  removes the question.
+  the stored secret unchanged. Neither is documented.
+- **A single-variable verb is not a single-variable write.** In the CLI
+  extension, `variable create`, `update` and `delete` read the group and write
+  it back whole (`library-corpus/platform/azure-cli.md`). They do remove the
+  hand-built group body. Record the secret names
+  before and after, and since surviving names and counts say nothing about
+  values, prove each secret by a later run that reads it.
 - A group edit reaches only runs queued after it
   (`library-corpus/platform/azure-pipelines-yaml.md`, General pitfalls).
 

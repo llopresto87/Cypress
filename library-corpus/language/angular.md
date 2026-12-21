@@ -189,12 +189,31 @@ https://github.com/angular/angular-cli (CLI and builders).
   one file half-converted.
 - Use a same-origin, relative API base. Call the backend as `api/...` or
   `/api` through the app's own reverse-proxy edge, not through an
-  absolute URL in `environment*.ts`, and derive a WebSocket endpoint as
-  path-only or protocol-relative so `ws`/`wss` follows the page scheme. This
-  removes CORS from the picture and survives a host or domain change without
-  a rebuild. Observed in practice; upstream supports it
-  from two sides: the dev proxy exists to serve relative paths, and
-  `HttpClient` sends its XSRF header only to relative and same-origin URLs.
+  absolute URL in `environment*.ts`. This removes CORS from the picture and
+  survives a host or domain change without a rebuild. Observed in practice;
+  upstream supports it from two sides: the dev proxy exists to serve relative
+  paths, and `HttpClient` sends its XSRF header only to relative and
+  same-origin URLs.
+- When the configured WebSocket base is a path, build the absolute URL at
+  runtime from the page:
+  `` `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${base}` ``;
+  a value that is already a full URL is used unchanged. The scheme follows the
+  page, so mixed-content blocking cannot occur. The current WHATWG/MDN
+  `WebSocket` constructor also accepts `http`/`https` and relative URLs
+  (resolved against the calling script's base, `https` becoming `wss`); the
+  per-browser versions for that change are not recorded here, so derive from
+  `location` when older browsers are in scope. Observed in practice.
+- When the API base must be baked in at build time, keep the image
+  same-origin by default and overridable without a source change. The
+  production environment file carries literal tokens (for example
+  `___API_BASE_URL___`, `___API_WS_BASE_URL___`) instead of URLs; the image
+  build declares `ARG API_BASE_URL=/api` (a relative, same-origin default) and
+  substitutes the tokens with
+  `sed -i "s|___API_BASE_URL___|${API_BASE_URL}|g; ..." src/environments/environment.prod.ts`
+  in the same `RUN` as `ng build`, before it. A deploy that really serves
+  from another origin passes `--build-arg API_BASE_URL=https://<host>/api`.
+  Use `|` as the sed delimiter because the value contains `/`. Observed in
+  practice.
 - Under a path prefix, use document-relative URLs. `HttpClient` resolves a
   relative URL against the document base (`<base href>`), while a
   root-absolute `/...` URL (in the API base, in CSS `url(/...)`, in
@@ -249,6 +268,12 @@ https://github.com/angular/angular-cli (CLI and builders).
   through the browser path (page origin, then the edge). A page served over
   https that calls `ws://` or `http://` is blocked as mixed content. Observed
   in practice.
+- **Whether a substituted base ends in `/` is part of the contract** with the
+  code that appends to it: `base + 'path'` needs `/api/`, `base + '/path'`
+  needs `/api`. Two apps in one stack can need different forms. State the
+  expected form beside the token, because a wrong one yields `apipath` or
+  `//path` URLs that fail as 404s, not as configuration errors. Observed in
+  practice.
 - **A returning browser can keep a stale bundle.** A cached `index.html`, or a
   service worker, keeps the old bundle and its baked configuration after a
   correct redeploy. Serve `index.html` uncached, make the hashed assets
@@ -271,6 +296,16 @@ https://github.com/angular/angular-cli (CLI and builders).
 - Server-side rendering introduces a distinct security and behavior surface
   (e.g. URL normalization / origin handling) that does not exist in
   client-only apps; whether it applies depends on whether SSR packages are used.
+- **Clipboard writes must start inside the user gesture on Safari** (macOS,
+  iOS, iPadOS). WebKit requires `navigator.clipboard.write`/`writeText` to be
+  called during a user gesture; a call outside one rejects with
+  `NotAllowedError`. Observed in practice: any `await` between the click
+  handler's start and the call ends the gesture in WebKit while Chromium
+  tolerates it, so the bug shows only on Safari. Either build the payload
+  from data already loaded (prefetch it earlier, for example when the item is
+  expanded), or call `write()` synchronously with a `ClipboardItem` whose
+  values are promises resolving to the string or Blob. The Async Clipboard API
+  is in Safari from 13.1.
 - A count of `effect()` calls, or of `[innerHTML]` bindings, is not an audit.
   Whether an effect propagates state, or a bound value can carry attacker
   content, is only known once each site is read.

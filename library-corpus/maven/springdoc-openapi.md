@@ -31,7 +31,11 @@ starters are `org.springdoc:springdoc-openapi-starter-webmvc-ui` and
 - **Default endpoints:** `/v3/api-docs` (JSON), `/v3/api-docs.yaml`, and
   `/swagger-ui.html`, which redirects to `/swagger-ui/index.html`, plus the UI
   assets. The servlet context path prefixes all of them;
-  `springdoc.api-docs.path` and `springdoc.swagger-ui.path` move them.
+  `springdoc.api-docs.path` (default `/v3/api-docs`) and
+  `springdoc.swagger-ui.path` (default `/swagger-ui.html`) move them, and both
+  defaults are the same on 1.x and 3.x, so a line change by itself does not
+  move the two entry paths. `springdoc.swagger-ui.use-root-path=true` serves
+  the UI at the application root.
 - **Switches:** `springdoc.api-docs.enabled` (default true) turns off the
   document endpoint and, per the FAQ, all of springdoc's auto-configuration;
   `springdoc.swagger-ui.enabled` (default true) turns off only the UI.
@@ -83,7 +87,15 @@ starters are `org.springdoc:springdoc-openapi-starter-webmvc-ui` and
   secure or disable them where they should not be public.
 - **Turning off the UI leaves the document.** `springdoc.swagger-ui.enabled=false`
   hides only the UI; production that must not publish the API description also
-  needs `springdoc.api-docs.enabled=false`. Prefer turning the document off
+  needs `springdoc.api-docs.enabled=false`. Even both switches leave the UI
+  files: they ship as a WebJar, and Boot serves any WebJar content under
+  `/webjars/**` through its default resource handling, which springdoc's
+  toggles never touch, so `/webjars/swagger-ui/index.html` still answers 200
+  (observed in practice). Add `spring.web.resources.add-mappings=false`, which
+  turns off Boot's static-content serving entirely, or drop the UI dependency
+  from the build (the only choice for an application that serves its own
+  static files), and verify with a request to the WebJar path, not only
+  `/swagger-ui.html`. Prefer turning the document off
   (404) to authenticating it where nothing consumes it: a 401 path still hands
   the full operation map to any authenticated user. When checking an edge for
   exposure, request a known-bogus path beside each document path, because an
@@ -94,8 +106,14 @@ starters are `org.springdoc:springdoc-openapi-starter-webmvc-ui` and
   [`http-smoke-suite`](../../tool-corpus/testing/http-smoke-suite.md)).
 - **Allow-lists follow the paths.** Security allow-list entries are written
   against one line's default paths; after a line change, or a move from
-  springfox, re-check them against the paths actually served. A stale springfox
-  allow-list makes the UI answer 401 (observed in practice).
+  springfox, re-check them against the paths actually served. The two entry
+  paths keep their defaults (Install); what changes an entry's match is the
+  security line's matcher (path-pattern parsing of entries such as
+  `/swagger-ui**`, see [`spring-security`](./spring-security.md)) and leftover
+  springfox-era entries (`/swagger-resources/**`, `/webjars/**`) that no
+  springdoc line serves for its own document. A stale springfox allow-list
+  makes the UI answer 401 (observed in practice). Check the served paths once
+  after the move.
 - When overriding Boot's `HttpMessageConverter`s, keep a
   `ByteArrayHttpMessageConverter` registered, or the UI cannot render the
   document (FAQ).

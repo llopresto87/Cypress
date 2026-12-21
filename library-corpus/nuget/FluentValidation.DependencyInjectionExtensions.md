@@ -45,6 +45,12 @@ directly from the code being validated.
   validator never runs. Nothing throws; validation is simply skipped, and the
   request reaches the handler looking validated. Polymorphic dispatch and
   scan-based validator registration do not compose for free.
+- **A validator judges the value it receives, not the value that is stored.**
+  When the handler then persists a normalized form (trimmed, lower-cased), the
+  validator is not guarding the stored value. Observed in practice. Give the
+  field one owner for both rule and normalization
+  ([`../language/dotnet.md`](../language/dotnet.md), "Validate the value you
+  persist").
 
 ## Upstream docs
 - https://docs.fluentvalidation.net/en/latest/

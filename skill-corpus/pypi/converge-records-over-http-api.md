@@ -19,7 +19,7 @@ load_when:
 stack:
   - library-corpus/pypi/ansible-core
 prevents: Records on an appliance managed only over HTTP are written by ad hoc calls with no login gate, no read-back and an Ansible changed flag taken as proof, so drift and wrong writes go unseen.
-est_tokens: 4304
+est_tokens: 4625
 ---
 
 # Suggested skill: converge-records-over-http-api
@@ -233,7 +233,16 @@ or a body value in `<SUCCESS_CODES>`). Without it the play recap reports
 `dest` file (`library-corpus/pypi/ansible-core.md`, General pitfalls).
 A write the target refuses fails the run with an actionable `fail_msg` that
 carries the raw response, so the next operator can tell a refusal from a
-validation error.
+validation error. A target that reports a failed write in a return code
+inside the body while answering HTTP 200 is the common counter-example to a
+status-code check: assert the body's code, not only the status (observed in
+practice on an appliance API).
+
+When a request changes the `<STABLE_KEY>` of a record (a new key value for
+the same subject, say), decide replace or add before writing. A replacement
+changes the key on the existing record and keeps its secret; keeping both the
+old and the new key is a second record. When the request does not say which,
+ask.
 
 Put `no_log: true` on every write task whose body carries a secret. In
 verbose mode Ansible shows what a task was given (upstream FAQ, "How do I
@@ -269,6 +278,14 @@ default in `defaults/main.yml` is `false` (`restrictive-policy`). After a
 write, it re-reads the setting from the address the inventory expects and
 fails loudly when the target no longer answers there.
 
+A second kind of guarded setting destroys information instead of stranding
+the operator: a value the inventory contract still holds as a placeholder
+would overwrite the real one on the device. It sits behind its own, second
+flag, separate from `apply`. On a target whose write unit is a whole settings
+page, unrelated keys on that page converge with the one you meant to change:
+read the live page, align every key on it in the inventory, show the diff,
+apply, and read back.
+
 ## 7. Secrets, and proof
 
 - Write each per-record secret with
@@ -288,6 +305,11 @@ fails loudly when the target no longer answers there.
   `changed=0` is not that proof.
 
 ## 8. Pitfalls specific to this shape
+
+- **State what the procedure was exercised against.** The instantiated skill
+  names the targets (model, firmware) its runs were proven on, and asks
+  before extending to another. A clean run does not retire a known transient
+  failure from its notes.
 
 - **One error code, two causes.** A target can return the same error code for
   a permanent validation failure (a field too long) and for a transient (the

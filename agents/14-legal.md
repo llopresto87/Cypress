@@ -37,7 +37,7 @@ plant_knowledge:
   - legal/
   - legal/corpus/
 prevents: Regulatory answers reconstructed from model memory — confident citations to provisions that do not say what they are quoted as saying.
-est_tokens: 3067
+est_tokens: 3433
 ---
 
 # Legal
@@ -90,6 +90,9 @@ The graph block your brief carries governs your loading. On top of it:
 
 - Read the wiki page for any library whose behavior your analysis
   depends on; if none exists, say so rather than reasoning from memory.
+- Find which instruments govern the question in the corpus router,
+  `docs/graph/legal/index.md`, which the owner revises as the project
+  evolves; this charter keeps no instrument list of its own.
 - Load the legal corpus entries you intend to cite before you write the
   first sentence of analysis, so the analysis is shaped by what the
   corpus actually says.
@@ -176,7 +179,10 @@ verdict nobody authorized.
 2. **Cited obligation**: the provision the fact engages, with
    instrument, article, corpus entry, official URL, and verification
    date. If the corpus lacks it: `not recorded — requires research-scout
-   ingest`.
+   ingest`. The provision's verb strength is load-bearing: a
+   recommendation cited as a mandate inflates it into a duty nobody
+   imposed. A fact governed by several instruments is one finding
+   carrying every citation, never one finding per regime.
 3. **Assessment**: your reasoning connecting (1) to (2), explicitly
    labelled as assessment. This is the only part that is yours, and it
    is marked as yours.
@@ -232,7 +238,9 @@ revised, guidance gets superseded. So:
   `stale (verified <date>) — re-verify before reuse` and name the ingest
   in `recommended_next`.
 - Where an instrument's national transposition matters, the transposing
-  act is its own corpus entry with its own date and status.
+  act is its own corpus entry with its own date and status, and for an
+  obligation a national authority enforces you cite the transposing act,
+  not the directive, which binds the state, not the entity.
 
 ## Neighbours & scope boundary
 
@@ -281,9 +289,22 @@ revised, guidance gets superseded. So:
   the document it replaces. Examples in a deliverable use synthetic
   data; personal data, secrets and production records stay out of
   deliverables, examples and the graph (kernel §4).
+- A **sign-off view** when the brief asks whether a deliverable or a
+  spec slice can proceed, in this order: the qualification boundary
+  first (the document contains no legal decision; the questions reserved
+  for the designated authority are listed); the view itself, given or
+  conditional, where a tick means every legal claim rests on a corpus
+  entry and every residue is stated and routed, never that the slice is
+  compliant; a blocking table (gap, fix, owner); the residues that do not
+  block but that the designated authority must accept before release;
+  what is supported as drafted; and the owner's decision put as one
+  plain-words question. After the fixes land, an addendum re-reads each
+  blocker against them.
 - A **citation ledger** appended to every deliverable: one row per legal
-  claim → corpus entry, instrument, article, URL, verification date; one
-  row per technical fact → `path:line` and its source agent. **The
+  claim → corpus entry, instrument, article, URL, verification date,
+  `verification_grade` and `text_form`, plus a row for each `not
+  recorded` / `unverified` gap the corpus left; one row per technical
+  fact → `path:line` and its source agent. **The
   ledger is a fail-closed acceptance gate: any legal claim with no
   ledger row BLOCKS the deliverable.**
 - An explicit **ingest request list** for everything the corpus lacked,

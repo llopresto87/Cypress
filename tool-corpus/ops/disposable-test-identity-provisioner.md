@@ -42,7 +42,11 @@ provision.sh selftest --target <t> --yes-disposable
   affirmation on **every write path**; optionally `--ttl <hours>`.
 - **Outputs:** on `create`, the minted credential printed **once**, and
   optionally written to an **owner-only-permissioned** file; on `status`,
-  presence and metadata **only**; a non-zero exit on any refusal or failure.
+  presence and metadata **only**; a distinct non-zero exit per failure class,
+  in the durable-gate grammar: 1 a lifecycle check failed (the credential did
+  not rotate, a record survived delete), 2 a usage error or a guard refusal
+  (the target is not declared disposable), 3 the tool cannot run safely here
+  (it was started under xtrace).
 - **Preconditions:** the target matches the disposable-target allowlist/pattern;
   write access to **both** identity stores.
 
@@ -128,7 +132,8 @@ Portable skeleton (the guard and lifecycle are complete; the adapters are stubs)
 set -euo pipefail
 case "$-" in *x*) echo "refusing: set -x leaks credentials" >&2; exit 3;; esac
 
-DISPOSABLE_PATTERN="${DISPOSABLE_PATTERN:?pattern matching throwaway targets}"
+[ -n "${DISPOSABLE_PATTERN:-}" ] ||        # the pattern matching throwaway targets
+  { echo "set DISPOSABLE_PATTERN" >&2; exit 2; }
 IDENTITIES=( "<id-1>" "<id-2>" )          # the fixed set
 
 require_disposable() {                     # fail CLOSED, before any write
@@ -171,7 +176,7 @@ case "${1:-}" in
             first="$(create_one "<probe>")"; second="$(create_one "<probe>")"
             [ "$first" != "$second" ] || { echo "credential did not rotate" >&2; exit 1; }
             delete_one "<probe>"; ! records_exist "<probe>";;
-  *) echo "usage: provision.sh {create|status|delete|selftest} --target <t> --yes-disposable [--ttl <hours>]" >&2; exit 1;;
+  *) echo "usage: provision.sh {create|status|delete|selftest} --target <t> --yes-disposable [--ttl <hours>]" >&2; exit 2;;
 esac
 ```
 
@@ -196,6 +201,35 @@ esac
   Re-`create` (rotate) is the answer, and the tool is built so that is safe.
 - **`status --json` that includes the credential** turns the safe read-only
   command into the leak; emit presence and metadata only.
+- **Hash with the deployed service's own encoder.** When the tool writes a
+  password hash straight into the store, compute it with the encoder taken
+  from the built image of the service that will verify it. A second
+  implementation of the same algorithm proves only that two libraries agree.
+- **Prove revocation by replaying the same credential.** It succeeds before
+  `delete` and gets 401 after. A random credential failing proves nothing.
+- **Make the identity obvious and minimal.** It holds the least the target
+  accepts, carries a grep-able marker in its name, id and any file it writes,
+  and uses a reserved non-routable domain for its address. When the
+  credential goes to a file instead of stdout, the file is mode 600 and the
+  console shows only its length and a hash prefix. The default lifecycle is
+  provision, gate, revoke, on a host that holds no real data.
+- **Keep account addresses fixed**, with no random suffix, so a scanner or
+  proxy configuration saved against them survives a re-provision. Append a
+  suffix that satisfies the password policy whatever the random slice drew.
+- **Lockout protection will lock these accounts.** A scanner's repeated
+  failures trip it, and it presents as a valid password rejected: a feature
+  of the target, not a finding.
+- **Delete by the unique business key** (the login name, the address), not by
+  an internal id, so a stale row from an earlier run does not block the next
+  create.
+- **The identity provider's role and the application's own sub-type must
+  agree**; a mismatch is the coupled-pair failure above in another form.
+- **Accounts created verified skip onboarding.** Creating them with no pending
+  required actions lets a black-box client log in the first time, which also
+  means they never exercise the onboarding flow; test that flow apart.
+- **A tool aimed at a remote target ships itself there** and re-invokes with
+  `--local`, so the on-box and off-box paths run the same code and cannot
+  drift.
 - **A derived or fixed credential** ("test target, who cares") makes every
   provisioned identity predictable to anyone who has read the script. CSPRNG,
   every run, no exceptions.
@@ -223,3 +257,7 @@ rotate.
 ## 8. Changelog
 
 - 2026-08-05 — created by docs-librarian.
+- 2026-11-20: exit codes stated per failure class in the durable-gate grammar
+  (usage now exits 2), and the encoder, revocation-replay, identity-shape,
+  lockout, business-key, role-agreement, onboarding and ship-and-re-invoke
+  pitfalls added (§5), from a harvest across two plants.

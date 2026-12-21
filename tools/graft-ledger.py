@@ -15,6 +15,8 @@ Classes, first match wins:
   KEEP-PLANT    the seed equals the base and the plant differs: the seed has
                 nothing new here, the plant's edit stands
   SEED-NEW      the seed has the file and neither the base nor the plant does
+  ABSENT        the plant lacks a file the base had and the seed changed: it
+                was deleted or never delivered, so there is nothing to merge
   HARVESTED     all three differ, every line the plant added over the base
                 is already in the seed's version (a harvest carried it back),
                 and no line the plant removed is still in it
@@ -84,7 +86,8 @@ plant_walk = graft_audit.plant_walk
 
 GRAPH_HOME = graft_audit.GRAPH_HOME
 STAMP_REL = plant_walk.STAMP_REL
-CLASSES = ("CURRENT", "FAST-FORWARD", "KEEP-PLANT", "SEED-NEW", "HARVESTED", "MERGE")
+CLASSES = ("CURRENT", "FAST-FORWARD", "KEEP-PLANT", "SEED-NEW", "ABSENT",
+           "HARVESTED", "MERGE")
 KERNEL_FILES = ("CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md")
 # install.sh place_graph_machinery (and place_legal_corpus): the seed trees
 # placed under docs/graph/, as (seed subtree, plant subtree, name glob)
@@ -359,6 +362,8 @@ def classify(plant_oid, seed_oid, base_oid, texts) -> str:
         return "KEEP-PLANT"
     if base_oid is None and plant_oid is None:
         return "SEED-NEW"
+    if plant_oid is None:
+        return "ABSENT"
     base_lines, plant_lines, seed_lines = (t().splitlines() for t in texts)
     added, removed = [], []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(

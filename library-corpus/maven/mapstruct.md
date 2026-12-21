@@ -61,12 +61,16 @@ Upstream home: https://mapstruct.org, source on GitHub `mapstruct/mapstruct`.
   (seed advice; upstream is silent).
 
 ## General pitfalls
-- **Lombok needs the binding processor.** From the Lombok release that
-  introduced it (late in the 1.18 series; earlier Lombok needs no binding), `org.projectlombok:lombok-mapstruct-binding` must sit beside
-  Lombok; without it, in the reference's words, MapStruct "stops working with
-  Lombok". The reference lists `annotationProcessorPaths` in the order
-  `mapstruct-processor`, `lombok`, `lombok-mapstruct-binding`. Observed in
-  practice: without the binding, the generated mapper can silently skip the
+- **Lombok needs the binding processor.** From Lombok 1.18.16, which
+  "introduces a breaking change" (earlier Lombok needs no binding),
+  `org.projectlombok:lombok-mapstruct-binding` must sit beside Lombok; without
+  it, in the reference's words, MapStruct "stops working with Lombok". The
+  reference's example lists `annotationProcessorPaths` as
+  `mapstruct-processor`, `lombok`, `lombok-mapstruct-binding`, and does not
+  say the order matters. Observed in practice, builds with the binding listed
+  first also compile; whether every mapper then maps the Lombok accessors was
+  not shown, so check a generated `*MapperImpl` after changing the path.
+  Observed in practice too: without the binding, the generated mapper can silently skip the
   Lombok-generated accessors and produce null or blank output with no compile
   error. Lombok-generated code may also not match a mapping's expectations;
   adjust the mapping or `lombok.config`.
@@ -100,10 +104,11 @@ Upstream home: https://mapstruct.org, source on GitHub `mapstruct/mapstruct`.
   with no reflection or extra dependency. There is nothing else to operate.
 
 ## Interop
-- **Lombok:** the binding processor and order above.
+- **Lombok:** the binding processor above.
 - **Spring, CDI, JSR-330, Jakarta inject:** component models.
 - **Other processors** ([`querydsl.md`](./querydsl.md), Lombok) share the
-  compile phase, so processor registration and order are load-bearing.
+  compile phase, so processor registration is load-bearing: the binding must
+  be on the path.
 - Java records are supported as sources and targets.
 
 ## Major lines

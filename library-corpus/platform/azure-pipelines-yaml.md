@@ -4,9 +4,13 @@
 > (`library-corpus/README.md`). This is a **hosted-platform surface**: there is
 > no installable package and no version to pin, so it is pinned by **retrieval
 > date**: the surface below was last confirmed against upstream documentation
-> **2026-09-25** for the governance, target, checkout, cache and attempt-counter
-> details; the rest was confirmed on earlier dates. Some details were read in
-> the agent's source or measured with compile-only preview runs, as marked. For
+> **2026-11-20** for the expression, type-casting, variable-precedence and
+> expansion, template-path, timeout, cache, checkout-default and
+> artifact-download details, **2026-09-25** for the governance, target and
+> attempt-counter details; the rest was confirmed on earlier dates. Some
+> details were read in the agent's or the tasks' source or measured with
+> compile-only preview runs, as marked; source-read details are implementation,
+> not a documented contract. For
 > a project's own agent pools, service connections, variable groups and
 > governance checks, run `ingest-library` against the project itself, and
 > re-confirm anything load-bearing against current upstream docs.
@@ -39,15 +43,24 @@ authorized, then executed**. Each phase sees a different world.
   to repositories", "limit variables that can be set at queue time", and every
   check on a protected resource. An organization-level setting wins over the
   project.
-- **Checkout defaults differ by pipeline age and organization.** Newer
-  pipelines may default to a shallow depth of 1 with no tags; older ones fetch
-  full history with tags. An explicit `fetchDepth: 0` overrides the UI shallow
-  setting and an explicit `fetchTags` overrides "sync tags". `persistCredentials`
-  defaults to false and `clean` follows the UI setting.
-- **Timeouts.** `timeoutInMinutes` defaults to 60 when unset, and
-  `cancelTimeoutInMinutes` bounds how long a canceled job may run its cleanup.
-  `0` means no limit only where no hosted cap applies; a hosted agent caps a job
-  whatever the YAML says. Treat the numbers as orientation and confirm them.
+- **Checkout defaults differ by pipeline age.** Pipelines created after the
+  Azure DevOps sprint 209 update default to a shallow depth of 1 with no tag
+  sync; pipelines created before it keep full history and tag sync. An
+  explicit `fetchDepth: 0` overrides the UI shallow setting and an explicit
+  `fetchTags` overrides "sync tags". `persistCredentials` defaults to false.
+  `clean` unset follows the UI Clean setting, which defaults to true and runs
+  `git clean -ffdx` then `git reset --hard HEAD` before fetching. With no
+  `checkout` step a job checks out `self`, and a deployment job checks out
+  `none`.
+- **Timeouts.** `timeoutInMinutes` unset is 60. `0` means the maximum:
+  unlimited on self-hosted agents, 360 minutes on Microsoft-hosted agents for a
+  public project and repository, 60 minutes for a private one unless extra
+  capacity is paid for; a hosted agent caps a job whatever the YAML says.
+  `cancelTimeoutInMinutes`, how long a canceled job may run its cleanup, is 5
+  when unset, range 1 to 35790. The timeout starts when the job starts
+  running, not while it is queued. A timed-out job is "terminated"; which
+  result label it gets (failed or canceled) is not documented. Server
+  (agentless) jobs default to 60 minutes and cap at 30 days.
 - **Service versions.** The cloud service and the on-premises server ship
   different feature sets (see Major lines).
 
@@ -87,6 +100,27 @@ pool: / workspace: {clean: outputs|resources|all}
   variable-group references, and it accepts its own `parameters:`. Mapping
   syntax and list syntax cannot be mixed in one `variables:` section; anything
   beyond literal pairs needs list syntax.
+- **Variable precedence (YAML), highest first:** job level, stage level,
+  pipeline level, queue-time value, the Pipeline-settings UI; for the same name
+  at the same scope, the last one set wins. A variable in the YAML `variables:`
+  block cannot be overridden at queue time ("its value is fixed"): to make one
+  settable, define it only in the UI with "Let users override this value", or
+  use a runtime parameter, upstream's stated practice for non-secrets. The
+  Classic tab of the same page lists queue time highest; that order is
+  Classic-only.
+- **Type casting.** Variables are always strings; typed values need
+  parameters. Boolean to string gives `'True'`/`'False'`; null gives `''`;
+  string to Boolean is `False` only for `''`, so any other string, `'false'`
+  included, is `True`. In `eq()` booleans compare as numbers (`False` is 0,
+  `True` is 1), so `eq('true', true)` is `True`.
+- **Template paths and limits.** A template path that starts with `/` is
+  absolute within the repository; any other path is relative to the including
+  file. Template files must exist on disk at run start ("You can't reference
+  templates in an artifact"). A repository resource with no `ref` uses
+  `refs/heads/main`, and only the template files of another repository are
+  used, so its scripts are not available to the run. Imposed limits: at most
+  100 YAML files included, directly or indirectly, 100 levels of nesting, and
+  20 MB of memory while parsing (upstream: typically 600 KB to 2 MB of YAML).
 - The inline checkout form `git://Project/Repo@ref` needs no `resources` entry.
 - `resources.pipeline.<alias>.*` variables (run id, source branch and so on)
   exist only at runtime, so a template expression cannot see them.
@@ -97,6 +131,14 @@ pool: / workspace: {clean: outputs|resources|all}
   command and `isOutput=true`. Another job in the same stage reads it as
   `$[ dependencies.<job>.outputs['<step>.<var>'] ]`; a job in a later stage
   reads `$[ stageDependencies.<stage>.<job>.outputs['<step>.<var>'] ]`.
+- **`download:` locations.** An artifact of the current run lands in
+  `$(Pipeline.Workspace)/<artifact name>`; one of a pipeline resource in
+  `$(Pipeline.Workspace)/<resource id>/<artifact name>`, whether one named
+  artifact or all of them are downloaded. The `download` keyword always uses
+  the default location; only `DownloadPipelineArtifact@2` with `path:` changes
+  it, and the step's `target:` selects the execution context, not the
+  destination. `download: current` sees only the artifacts of jobs it depends
+  on, so it belongs in a separate job with `dependsOn` on the publisher.
 - **Attempt counters.** `System.JobAttempt`, `System.StageAttempt` and
   `System.PhaseAttempt` start at 1 and go up on each retry. None exists at
   template expansion.
@@ -116,7 +158,9 @@ pool: / workspace: {clean: outputs|resources|all}
   variables a step may set with `settableVariables`.
 - **Block variable setting with `settableVariables: none`.** That is the
   documented spelling. Measured: the compiler normalizes it to `[]` in the
-  compiled YAML, and a list of names is kept as written.
+  compiled YAML, and a list of names is kept as written. A set the allow-list
+  forbids is skipped with a warning on the run page, not a failure, and an
+  unset `settableVariables` allows every variable.
 - **Generate maps instead of hand-maintaining them.** A typed `object` parameter
   plus `${{ each }}` and `${{ insert }}` emits an `env:` or `variables:` mapping
   whose key names the template never has to know:
@@ -188,8 +232,12 @@ pool: / workspace: {clean: outputs|resources|all}
   key, so supply ordered `restoreKeys` prefixes, or a lockfile change leaves a
   zero-hit cache. Cache scope is already isolated per project, pipeline and
   branch (and per fork pull-request ref), so do not fold those identifiers into
-  the key. Caches expire after a period of inactivity, and upstream documents no
-  per-cache or per-organization size cap.
+  the key; a pull-request run reads the target branch's cache but cannot write
+  to it. A cache is saved by a post-job step only when every step of the job
+  succeeded. `cacheHitVar` is set to `true`, `inexact` (a restore-key hit) or
+  `false`. Caches expire after seven days without activity, there is no size
+  limit per cache or per organization, and a cache cannot be cleared: change a
+  literal segment of the key (`version2`, say) to start over.
 - **Cache and artifact are not substitutes.** Use a pipeline artifact for output
   a downstream job cannot regenerate; use a cache only where the job can rebuild
   the files on a miss. Caching something a later stage strictly requires, with
@@ -234,10 +282,23 @@ pool: / workspace: {clean: outputs|resources|all}
   blob, a line of a certificate, a decoded half of a credential pair) prints in
   clear. So a secret should never hold structured data: store each part as its
   own secret. A masked value is no proof that a value exists, so do not use the
-  log to check that a secret is set. Setting a secret from a script with
+  log to check that a secret is set. Per the agent source, besides the raw
+  value the masker registers JSON-string-escaped, URI-data-escaped and
+  backslash-escaped forms of every secret; for secret variables known at job
+  start it also masks the `%AZP25`/`%0D`/`%0A` command-escaped form and the
+  base64 of the whole UTF-8 value (and that base64's escaped forms). Not
+  masked: base64 of a substring or of the secret inside a larger string,
+  base64url, hex, double encoding; a secret that goes through any other
+  transformation prints in clear. Setting a secret from a script with
   `task.setvariable` and `issecret=true` is, in upstream's own words, the least
   secure way to create one; define it in the pipeline settings or a variable
   group instead.
+- **An untyped parameter is a string, and a non-empty string is truthy.**
+  Upstream: "Scalar parameters without a specified type are treated as
+  strings. `eq(true, parameters['myparam'])` will return `true`, even if the
+  `myparam` parameter is the word `false`." Declare `type: boolean` (and lean
+  on queue-time validation), or compare as a string:
+  `eq(parameters['myparam'], 'true')`.
 - **An empty string is not a valid value for a `string` parameter.** Queueing
   with `''` is rejected, so "unset" cannot be spelled as empty. Omit the
   parameter and let its default apply, or give it a sentinel default (a single
@@ -258,11 +319,27 @@ pool: / workspace: {clean: outputs|resources|all}
   garbage into a script or a filename. The identical typo behind `${{ }}` or
   `$[ ]` silently becomes an empty string, with no error and no warning. The
   silent one is the dangerous one.
-- **A custom `condition:` replaces the implicit success gate.** Stages and jobs
-  default to `succeeded()`; writing any condition removes that default, so a
-  branch-name condition without `and(succeeded(), ...)` runs the job even after
-  its dependency failed or the run was canceled. `always()` is for work that
-  must run after a cancel too.
+- **String comparisons ignore case.** `eq`, `ne`, `in`, `notIn`, `lt`, `le`,
+  `gt`, `ge`, `containsValue`, `contains`, `startsWith` and `endsWith` use
+  ordinal ignore-case comparison for strings, so
+  `eq(variables['Build.SourceBranchName'], 'Main')` matches `main`. `eq`,
+  `ne`, `in` and `notIn` convert the right operand to the left operand's type
+  and treat a failed conversion as not equal (`eq` gives `False`, `ne`
+  `True`); `lt`, `le`, `gt` and `ge` raise an error instead.
+- **A custom `condition:` replaces the implicit success gate.** Stages run in
+  file order, each depending on the one before; jobs in a stage run in
+  parallel unless `dependsOn` is set. The default condition is `succeeded()`
+  over all direct and indirect dependencies, computed recursively. Writing any
+  condition removes that default, so a branch-name condition without
+  `and(succeeded(), ...)` runs the job even after its dependency failed or the
+  run was canceled. `always()` is for work that must run after a cancel too.
+  Upstream: "If a stage, job, or step's parent is skipped, the stage, job, or
+  step doesn't run, regardless of its conditions." It leaves one point
+  unreconciled: whether `always()` or `succeededOrFailed()` runs after a
+  dependency that its own condition skipped. Its examples show a job running
+  after a skipped dependency when its condition accepts `Skipped`, and suggest
+  `not(canceled())` over `succeededOrFailed()` when dependencies may be
+  skipped. Confirm with one run before relying on either reading.
 - **A second `checkout` silently moves the first repository's path.** With one
   non-default checkout, that repository takes the primary source location; with
   several checkouts, each lands in a folder named after the repository (not the
@@ -283,10 +360,18 @@ pool: / workspace: {clean: outputs|resources|all}
   triggered run compiles from its own "default branch for manual and scheduled
   builds". `resources.pipeline.<alias>.sourceBranch` reports the triggering
   run's branch, not the branch whose YAML was compiled.
-- **`download:` without `artifact:` fails open.** The first path segment of
-  each pattern is taken as the artifact name, and no match is not an error. With
-  a named artifact, a missing artifact fails. Assert that the files you need
-  exist.
+- **`download:` without `artifact:` fails open, and its pattern shape has two
+  readings.** Upstream ("Multiple artifacts"): patterns should assume their
+  first segment is, or matches, an artifact name (`WebApp/**`), and the step
+  does not fail when nothing matches. Observed in practice (Azure DevOps
+  Services, the `download:` shortcut, several artifacts in the run): patterns
+  of the form `<artifact-name-glob>/**` logged "Filtered 0 files" and
+  downloaded nothing, while patterns written as paths inside the artifact
+  (`<dir-inside-artifact>/**`, `**/<file>`) downloaded the files, which landed
+  under `$(Pipeline.Workspace)/<artifact>/`. With a named artifact, a missing
+  artifact fails. The fail-open half holds either way: assert that the files
+  you need exist, and test the pattern shape with one run before relying on
+  either reading.
 - **A clean compile does not prove `target:` is spelled right.** Measured: the
   compiler rejects unknown `target:` keys and unknown `settableVariables`
   scalars, but a misspelt `commands:` value compiles unchanged.
@@ -299,12 +384,27 @@ pool: / workspace: {clean: outputs|resources|all}
   low-disk warning, and reads like a build failure. A full no-cache rebuild of
   large images with several builds in parallel is the usual cause (cause and
   fix on [`container/docker.md`](../container/docker.md)).
-- **Cross-job and cross-stage variable propagation is not automatic.** A
-  variable set by a logging command is job-scoped; exposing it elsewhere needs
-  `isOutput=true` and the dependency syntax in Core API.
+- **Cross-job and cross-stage variable propagation is not automatic, and
+  macros expand late.** A variable set by a logging command is job-scoped;
+  exposing it elsewhere needs `isOutput=true` and the dependency syntax in Core
+  API. `$( )` references expand once when the run starts and again at the
+  start of each step, so a value set with `task.setvariable` is visible from
+  the next step on, never inside the step that set it. On the agent `$( )`
+  expands recursively (`myOuter: $(myInner)` prints `myInner`'s value).
+  Because variables expand at job start, a variable cannot drive
+  `strategy: matrix`; an output variable of an earlier job can, through
+  `$[ dependencies... ]`.
+- **`bash:` and `Bash@3` run an inline script without errexit.** Per the
+  tasks source, the task writes the script to
+  `$(Agent.TempDirectory)/<uuid>.sh` and starts `bash <file>` with that single
+  argument: no `--noprofile`, `--norc`, `set -e` or `pipefail`. The step's
+  result is the exit code of the last command, so a command that fails
+  mid-script neither stops it nor fails the step. Start inline scripts with
+  `set -euo pipefail` when every command must succeed. `failOnStderr: true`
+  fails the step after exit if anything was written to stderr.
 - **Job timeouts have a default, and hosted agents cap regardless.** An unset
   timeout is not unlimited, and zero or a very high value does not raise a hosted
-  agent's ceiling.
+  agent's ceiling (numbers under Install, setup and configuration).
 - **Interpolating an expression into a `template:` path is a community pattern,
   not a documented one.** Selecting between fixed template names with
   `${{ if }}` / `${{ else }}` is documented and safe; building the path string
@@ -358,9 +458,20 @@ pool: / workspace: {clean: outputs|resources|all}
   `setendpoint`. That list is implementation detail. Because `setvariable`
   stays allowed, a step that echoes external text can still inject variables:
   pair `restricted` with a `settableVariables` allow-list, or `none`.
-- Per the agent source, the agent rewrites `##vso` to `**vso` in git subprocess
-  output, so a logging command hidden in a commit subject is inert at checkout.
-  This is implementation behaviour, not a documented contract.
+- **`##vso[` is recognised anywhere in an output line, case-sensitively.** Per
+  the agent source, the agent finds the prefix with an ordinal search at any
+  offset and ignores the text before it, so `echo "prefix ##vso[task.setvariable
+  ...]"` fires a command. A step that echoes untrusted text (a commit message,
+  a pull-request title, a scanner finding) can therefore set variables unless
+  `target: settableVariables` restricts it. The built-in checkout is the
+  exception: the agent rewrites `##vso` to `**vso` (case-insensitively) in git
+  subprocess output, so a logging command hidden in a commit subject is inert
+  at checkout. Both are implementation behaviour, not a documented contract.
+- **`task.setvariable` on a read-only or predefined name warns and proceeds by
+  default.** Per the agent source, the agent throws only when its
+  `agent.readOnlyVariables` knob is on; otherwise it logs a warning and sets
+  the value. Whether the knob is on for hosted jobs is not recorded.
+  Implementation detail, not a documented contract.
 - **Checks on protected resources.** A repository, environment, service
   connection, agent pool, secure file or variable group can carry checks.
   - Checks run once per stage: every check on every resource the stage uses
@@ -385,9 +496,20 @@ pool: / workspace: {clean: outputs|resources|all}
   project): only variables marked settable can be overridden, and the UI add
   button disappears. A REST or CLI queue that sets an unmarked variable fails
   with a validation error naming it.
-- `persistCredentials: true` leaves the job token in the checkout's git
-  configuration for later steps (`library-corpus/cli/git`, the `extraheader`
-  idiom). Keep the default `false` unless a later step pushes.
+- **`persistCredentials` decides whether the job token stays in git config.**
+  Per the agent source: with `false` (the default) the checkout still
+  authenticates, through a per-command `-c http.extraheader=...` argument, so
+  nothing is stored, and before the fetch the agent removes any leftover
+  `http.<url>.extraheader` and `http.extraheader` and warns if any
+  `*.extraheader` key remains. With `true` it writes
+  `http.<repository-url>.extraheader = AUTHORIZATION: bearer <token>` for Azure
+  Repos (`basic base64(user:password)` for other providers) into the
+  checkout's config (`library-corpus/cli/git`, the CI-token pitfall). The
+  header stays for the whole job, not only the checkout step, and the agent
+  unsets each key it wrote in post-job cleanup; `remote.origin.url` stays the
+  plain repository URL. A self-hosted agent does not undo other local git
+  config changes on its own. Keep the default `false` unless a later step
+  pushes.
 
 ## Operational behaviour
 - A run moves through compile, authorize and execute. Errors in the first phase
@@ -401,6 +523,9 @@ pool: / workspace: {clean: outputs|resources|all}
 - **Variable groups:** upstream documents no cap on variables per group, value
   size or groups per pipeline.
 - Self-hosted agents keep their workspace between runs (General pitfalls).
+- `Agent.TempDirectory` is cleaned after each pipeline job, so anything a step
+  writes there (the `Bash@3` script files included) does not survive into the
+  next job.
 
 ## Interop
 - **Azure DevOps REST** (`library-corpus/platform/azure-devops-rest`): the

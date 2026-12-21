@@ -138,8 +138,8 @@ Why and how: `grill.increment-shape` in protocols/grill.md.
 - Run: <the command that proves a `run`-kind contract; present only when the increment has one>
 - Review: <what the reviewer confirms for a `review`-kind contract; present only when the increment has one>
 - Behavior added:
-- Gate:
-- Rollback path:
+- Gate: <the commands that prove the increment, each in backticks. Every backticked span on this line is run as a command, so name identifiers without backticks>
+- Rollback path: <the path, or `none — <why>` for a forward-only act, such as a rotated secret whose old value is compromised (re-rotate instead)>
 - Effort:
 - Phase:
 - Depends on:
@@ -206,5 +206,9 @@ that outgrows a changelog line becomes a new numbered section here
 (§16, §17, …) holding findings; new plan work goes into §9. One file
 stays the definitive state of the plan: earlier sections are struck
 through when superseded, never silently rewritten or split off.
+An investigation section closes with two lists: Root-Cause Verdicts, each
+hypothesis CONFIRMED, REFUTED with the reason it dies, or UNDECIDED with
+an explicit odds statement; and "resolved, do not re-open", so the next
+session does not re-litigate what was settled.
 -->
 

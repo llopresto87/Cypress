@@ -72,7 +72,9 @@ orchestrates: scouts investigate and authors write.
    paths/symbols for every claim. Each scout writes one ledger per boundary
    to the plant's gitignored seed-organ scratch,
    `.cypress/growth/<slug>.ledger.md`, outside `docs/graph/`, because a ledger
-   is growth-time feedstock rather than plant knowledge.
+   is growth-time feedstock rather than plant knowledge. A graph page therefore
+   cites no gitignored path: a fact's evidence is restated with its source path
+   or command, or the cited file is tracked.
 2. Reconcile the per-boundary ledgers into a coherent evidence set in the
    orchestration plane, cross-referencing the persisted ledgers rather than
    re-holding every claim in context. Resolve each contradiction with another
@@ -303,8 +305,8 @@ evidence for. A row may not be left blank.
 
 **No unfilled scaffold survives growth.** The installer places every leaf of
 the seed's `templates/docs/**` under `docs/graph/` so each collection has
-somewhere to land; a leaf still byte-identical to its template when growth
-ends is a scaffold posing as knowledge, and it **shadows** the authored leaf a
+somewhere to land; a leaf still byte-identical to its template, at the
+current or any released seed version, when growth ends is a scaffold posing as knowledge, and it **shadows** the authored leaf a
 cold agent needed: the router resolves to placeholders and reads them as facts.
 `grow.gate.no-scaffold` is where that is proved. Where a scaffold is honestly
 unfilled (its collection is absent-with-reason), the session re-runs the same
@@ -519,7 +521,11 @@ phase it closed, in the delivery.
 Determine whether the target is empty/new, one repository, a workspace or
 monorepo, or an umbrella containing sibling repositories. Stay inside the
 user-placed scope. Record each repository's path, current branch, HEAD, role,
-manifests, and stack.
+manifests, and stack. Where the checked-out tree is a skeleton but history
+shows code was removed, list the remote branches and compare their tips by
+date; read another branch only with `git show <ref>:<path>` (never fetch,
+checkout or pull), describe the component as checked out with its branch
+provenance, and put "which branch is canonical" to the owner.
 
 **Read the plant's version-control shape, then take the baseline, before the
 first growth write.** The shape is four facts: whether the plant root has a
@@ -1179,7 +1185,9 @@ themselves stay as growth found them.
 
 For an existing graph, refresh current fact owners rather than duplicating
 them, preserve valid hand-authored knowledge, cite contrary evidence for
-stale claims, and record unresolved conflicts. Source the scouts could not
+stale claims, and record unresolved conflicts. On a refresh the existing
+graph is the claim under audit: scouts read source only, and the author
+compares their ledgers against the graph. Source the scouts could not
 access is recorded `unknown` with its blocker.
 
 ## Phase 5 — Connect and fertilize (the librarian rebalance pass)

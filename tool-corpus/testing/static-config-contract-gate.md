@@ -78,6 +78,12 @@ not choosing the wrong enumerator once; it is a case phrased in terms of the
 narrow one when the contract it enforces is about the whole set. Name, in
 each case, which enumerator it needs and why.
 
+The same rule holds one scope up. A gate whose **set of artifacts** (the
+servers a configuration serves, the files a tree holds) is written into the
+gate instead of read from the artifact cannot see a block added later: the
+enumeration failure has only moved up a level. Read that set from the
+artifact as well.
+
 ### Two operating modes, two different questions
 
 **Text mode** compares the artifact's own format strings, after stripping
@@ -228,6 +234,12 @@ in anyone's memory.
   genuinely orphaned. A gate that no link in that chain calls runs only when
   someone remembers. Say so on the gate's own page, and record the
   wire-or-retire decision where the project keeps open decisions.
+- **A gate that is the only check on its surface says so.** Where every other
+  validator is blind to the surface (a runtime test that cannot reach it, a
+  linter that does not read the format), the gate's own page names it as the
+  sole check, so nobody retires it as redundant. A static gate is often that
+  check for one reason: it is the one that runs on a host with no container
+  engine.
 
 ## 4. Portable vs blueprint
 
@@ -358,3 +370,7 @@ indentation the format allows.
 - 2026-10-14: text mode checks a rule spanning keys of one unit by chunking
   files into units textually, with no parser, printing its census and
   paired with a positive case on the fixed unit (§3, §6). By harvest.
+- 2026-11-20: the set of artifacts is read from the artifact too, never
+  assumed (§3, "Enumerate, never assume"), and a gate that is the only check
+  on its surface records that on its page (§3, "Recorded limits"). By
+  harvest.

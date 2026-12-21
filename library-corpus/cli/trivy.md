@@ -82,7 +82,14 @@ trivy image --server http://<host>:4954 --token <t> <ref>
   `VulnerabilityID`, `PkgName`, `InstalledVersion`, `FixedVersion`, `Status`,
   `Severity` and a PURL. Within one `SchemaVersion`, optional fields may be
   added or left out (`FixedVersion` is absent when no fix exists), so a
-  consumer ignores unknown fields and assumes no optional one.
+  consumer ignores unknown fields and assumes no optional one. In an image
+  scan each `Result` carries a `Class` (`os-pkgs` for the distribution's
+  packages, `lang-pkgs` for language lockfiles and archives), each
+  vulnerability a `Layer` (`DiffID`, and the digest when known), and
+  `Metadata` lists the image's layers. After a base-image bump, split the
+  remaining findings into base OS layers and application tree from those
+  fields, so a residual that only a base-image (or major) upgrade can fix is
+  recorded as such and not re-opened as a dependency bump every round.
 - **Filtering.** `--ignore-unfixed` keeps only fixable findings;
   `--ignore-status <list>` drops by status; `--pkg-types os|library` limits the
   inventory; `--skip-files` and `--skip-dirs` take doublestar globs (also
@@ -93,8 +100,20 @@ trivy image --server http://<host>:4954 --token <t> <ref>
   `--ignorefile` says otherwise. `.trivyignore.yaml` is **experimental**: it is
   read only when passed through `--ignorefile`, and scopes each entry by
   `paths`, `purls` (vulnerabilities only) and `expired_at`, with a `statement`
-  that is a reason and does not filter. A Rego policy (`--ignore-policy`,
-  package `trivy`, rule `ignore`) is experimental too.
+  that is a reason and does not filter.
+- **Rego ignore policy** (experimental, outside the compatibility policy).
+  `--ignore-policy <file>` compiles the file as **Rego v0** (package `trivy`,
+  boolean rule `ignore`; Rego v1 syntax is a different dialect) and evaluates
+  it once per finding, with `input` set to that finding's JSON fields (as in
+  `--format json`) plus a `Type` field (`vulnerability`, `misconfiguration`,
+  `secret`, `license`). It filters vulnerabilities, misconfigurations, secrets
+  and licences, not crypto findings, and runs after the ID-based ignore file
+  and before VEX. A rule meant to drop one package's vulnerabilities tests
+  `input.Type == "vulnerability"` as well as `input.PkgName`, or it drops other
+  kinds too. Suppressed findings show under `--show-suppressed` as "Filtered
+  by Rego", with the policy file as source. Modes that scan packages (`image`,
+  `fs`) apply it; `config` produces no package findings for it. The dialect is
+  set in the scanner source, so re-check it at every scanner upgrade.
 - **Dev dependencies.** npm and yarn dev dependencies are left out unless
   `--include-dev-deps` is passed (npm, yarn and gradle support it).
 - **Secret scanning.** On by default for `image` and `fs`; built-in rules over
@@ -159,6 +178,17 @@ trivy image --server http://<host>:4954 --token <t> <ref>
 - **Never apply VEX to the SBOM-generation run.** The SBOM stays the
   unsuppressed inventory; VEX applies in a later scan of it. (Observed in
   practice; consistent with the documented flow.)
+- **Route each kind of suppression to the one mechanism that can carry it.**
+  (a) Not reachable, per vulnerability: a VEX `not_affected` statement with a
+  justification. (b) A whole package that never executes in the target, by
+  recorded decision: one Rego ignore policy and nowhere else, so VEX files do
+  not fill with per-vulnerability rows for it. (c) Affected, risk accepted:
+  **not VEX**, because only not-affected or fixed statuses filter and an
+  `affected` statement suppresses nothing; use an ignore-file entry with a
+  `statement` and an expiry (upstream's own `.trivyignore.yaml` example reads
+  "Accept the risk") and keep the decision in a risk register. (d) A false
+  positive of a different scanner feeding the same gate: that scanner's own
+  suppression mechanism, checked against how the gate counts.
 - **Scan an immutable reference.** Scan by digest or pinned tag, and re-scan and
   diff when the scanner version moves: scan results are outside upstream's
   compatibility policy.
@@ -190,6 +220,21 @@ trivy image --server http://<host>:4954 --token <t> <ref>
   socket not mounted into the scanner container, makes `image` fail or fall
   through to a registry image of the same name (observed in practice; upstream
   documents the source order).
+- **An `image` scan through the Docker socket fills the scanner container's
+  `/tmp`.** Observed in practice: one scanner container per image, with only
+  the socket mounted, wrote a large share of a large image's local size
+  into its `/tmp`, an overlay on the host disk, and the layer-analysis cache
+  did not avoid it. Run such scans one at a time (they share the cache
+  directory as well), give `/tmp` a bounded volume, and check free space
+  first. Upstream says only that Trivy looks in the local Docker Engine first
+  and that pulled layers go to a temporary folder that is always cleaned; it
+  does not describe the Engine export or its disk use.
+- **A suppressed and an unsuppressed scan of the same image disagree by
+  design.** When two scan paths cover one target and only one applies VEX or
+  an ignore policy, their verdicts differ for that reason alone. Record in
+  every run summary whether suppression was applied, and which file (by hash);
+  where both paths report, keep both verdicts, each labelled, and a document
+  that cites one says which (observed in practice).
 - **`--scanners vuln` drops secret scanning**, and the secret scanner reads the
   files in the target, not git history (upstream describes files only), so it
   does not replace a history scanner such as gitleaks.
@@ -204,6 +249,16 @@ trivy image --server http://<host>:4954 --token <t> <ref>
   upstream schema.
 - Remote `repo` scans clone under `/tmp`; a dirty repository bypasses the scan
   cache.
+- **What a clean image report does not say** (observed in practice). It covers
+  OS and language packages, not the shipped server product's own advisories, so
+  read the vendor's release notes between the running and the latest version.
+  `Unsupported os` means no OS package was scanned: absent coverage, never zero.
+  A missing scanner or a null count means "not run".
+- **SARIF `security-severity` is not always a CVSS score.** Without a CVSS v3
+  score from the severity source it holds a constant for the severity (9.5, 8.0,
+  5.5, 2.0; `pkg/report/sarif.go`). Read
+  `Results[].Vulnerabilities[].CVSS[SeveritySource].V3Score` from the JSON
+  report, treat a missing entry as no score, and name one scale per number.
 
 ## Testing
 Upstream gives consumers no test guidance; it documents each filter with an

@@ -1,6 +1,6 @@
 ---
 name: validate-knowledge
-description: 'Prove that a knowledge base actually works before trusting it — after building or adopting docs, a knowledge graph, or a wiki, verify it can orient a fresh agent and resist false premises. Use at the end of an adoption, after a large docs change, or before relying on the graph to route work. Two methods: clean-context test agents answering known-answer and adversarial questions, and enforcement tests that plant a violation and confirm the linter catches it. A smoke test proves code runs; this proves the knowledge is correct, navigable, and honest.'
+description: 'Prove that a knowledge base actually works before trusting it — after building or adopting docs, a knowledge graph, or a wiki, verify it can orient a fresh agent and resist false premises. Use at the end of an adoption, after a large docs change, or before relying on the graph to route work. Two methods: clean-context test agents answering known-answer and adversarial questions, and enforcement tests that plant a violation and confirm the linter catches it.'
 id: skill.validate-knowledge
 tier: 2
 kind: skill
@@ -78,6 +78,13 @@ the answers against ground truth you already know.
 A base passes when a cold agent answers correctly, loads minimally, and
 refuses the false premises, citing sources, without opening the raw
 source tree.
+
+Duplicate fact homes hide from `owns:` keys, which the linter compares: a
+node and its leaf can state the same rows under different keys. Find them
+by textual overlap (shared 10-grams between a node and its leaf). The node
+keeps the shape and the interlock; the leaf keeps the per-item rows and
+their evidence. A detector run more than once is a tool candidate
+(`skill.toolcraft`).
 
 ## Method 2: enforcement tests
 

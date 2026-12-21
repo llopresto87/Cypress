@@ -1,6 +1,6 @@
 ---
 name: knowledge-graph
-description: Build and maintain the project's knowledge graph — a tiered set of nodes under docs/graph/ that lets an agent load only the few facts a task needs instead of the whole codebase. Use when adopting a project, when a fact changes, when a node grows too large, or when a task should have matched a node's triggers and didn't. Enforces one home per fact (dedup), honest per-node budgets, cite-don't-fabricate, and a mechanical linter. The library wiki (docs/graph/libraries/) is a leaf tier of this graph, not a separate system.
+description: Build and maintain the project's knowledge graph — a tiered set of nodes under docs/graph/ that lets an agent load only the few facts a task needs instead of the whole codebase. Use when adopting a project, when a fact changes, when a node grows too large, or when a task should have matched a node's triggers and didn't. Enforces one home per fact, honest per-node budgets, cite-don't-fabricate, and a mechanical linter. The library wiki (docs/graph/libraries/) is a leaf tier of this graph, not a separate system.
 id: skill.knowledge-graph
 tier: 2
 kind: skill
@@ -162,12 +162,19 @@ command output, or dated observation carries an explicit `verify:`
 marker naming what to re-check; a procedure page says whether its
 commands were run here; unbuilt work is written in the future tense with
 its owning increment named, because a present-tense sentence asserts
-that the thing exists.
+that the thing exists. A node describing another repository pins
+`as_of: <repo>@<sha>` in its body, the commit its claims were verified against, never
+HEAD; it is re-pinned only after the edits are verified, and a re-pin
+backed by a changed-file list says so. A claim outside the verified range
+reads "carried forward unverified". A node false at its own pin is a
+process failure, not staleness.
 
 **A number is a fact with a derivation.** Where a count, a total or a
 ratio appears, the arithmetic that produced it appears with it (what was
 counted, over which rows, by which command), and each denominator is its
-own fact rather than a figure recomputed in passing. An aggregate is
+own fact rather than a figure recomputed in passing. A prose list of
+sites is a derivation too, so it carries the command that regenerates it.
+An aggregate is
 derived from the rows it summarizes, never restated beside them, since a
 summary line written separately from its table contradicts that table as
 soon as one row changes (the rendered-views corollary of rule 1). A

@@ -27,9 +27,26 @@ concrete file, line, or change identifier. Each verdict needs its own evidence:
 
 A cited file that no longer exists yields **moved elsewhere** or **cannot be
 settled**; closure needs the closing change itself. **Cannot be settled** is a
-legitimate outcome of the exercise. A contradiction discovered outside the
+legitimate outcome of the exercise, and the unsettled verdicts are sorted by
+what would settle them: a scan of the built image (a dependency version inside
+an image that no build file answers), the deployed runtime configuration, a
+repository outside the snapshot, or a citation that does not hold. **Never
+true** is a verdict about the report rather than the system, so it needs the
+strongest evidence of the six. A contradiction discovered outside the
 assigned claim list is reported separately from the verdicts, so a reader
 never mistakes an aside for a ruling.
+
+**Ancestry tests name their remote.** A snapshot clone can carry two remotes,
+one of them a stale fork, and an ancestry test run against the stale one
+returns a confidently wrong "closed" or "not closed". Every ancestry test names
+the authoritative remote and ref, and any substitution of one branch for
+another is recorded with its reason.
+
+**The report it returns** gives its counts two ways where two counts are
+possible, and publishes the one a reader can reproduce. Claims the owner
+excluded are listed by id, so their absence is not read as a verdict. The
+verifier never changes a finding's severity, id or wording: it rules on the
+claim as written.
 
 Runs cheaply by default. Expensive judgment is reserved for the minority of
 claims that need it: a single claim is escalated to a specialist for the domain

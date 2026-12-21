@@ -61,7 +61,19 @@ standard; say so if the boundary is easy to misread.>
 
 <What has to become true for `ends_when` to fire, and who notices. A
 deviation with no observable end is a policy change wearing a
-deviation's clothes — record that as a decision instead.>
+deviation's clothes — record that as a decision instead. When it fires,
+set `status: closed`, `status_date` and `status_evidence`. The evidence
+that fires `ends_when` must be something the failure this departure
+guards against cannot produce: an audit that reads "current" after an
+installer stripped the very lines it checks has retired nothing.>
+
+## For agents
+
+<What an agent does while the departure stands; the documented opt-out
+that honours the standard anyway, where one exists; and which
+instructions do NOT authorize crossing it (an instruction to commit is
+not one to push). An agent that meets the standard's topic reads this
+section before acting.>
 
 ## Where the history is
 

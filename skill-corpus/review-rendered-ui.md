@@ -7,6 +7,7 @@ kind: skill
 title: review-rendered-ui, a looked-at render as the evidence a UI change was seen
 owns:
   - review-rendered-ui.render-matrix
+  - review-rendered-ui.accessibility-state-floor
   - review-rendered-ui.structural-defect-to-red
 requires:
 load_when:
@@ -15,7 +16,7 @@ load_when:
   - "page tests pass but nobody has seen the render"
   - "visual review of the ui change"
 prevents: A UI change is reported verified on structural page tests alone while the drawn page shows empty containers, a broken layout at one width, or flat type weight.
-est_tokens: 1396
+est_tokens: 2029
 ---
 
 # Suggested skill: review-rendered-ui
@@ -76,6 +77,45 @@ at each width. Two traps:
   whose fallback font has no bold face draws every weight the same, so a weight
   judgement made under such a fallback is meaningless. Confirm the intended font
   with its bold face is the one that rendered before grading emphasis.
+
+### 2a. Hold each surface to the accessibility and state floor
+
+The design baseline judges how a surface looks; this floor judges whether
+every user can operate it and whether each state is drawn. Check it on the
+same renders, plus a keyboard pass and a reduced-motion pass:
+
+- **Semantics and operation.** Semantic HTML before ARIA. The primary flow
+  is operable by keyboard alone. A modal traps focus and restores it to the
+  opener on close. The focus ring is restyled, never removed. Icon-only
+  controls carry accessible names. Media carry `alt`; decorative images carry
+  a deliberate `alt=""`. Text meets AA contrast in every theme. Motion
+  honours the reduced-motion preference. Target size and focus-indicator
+  contrast follow the current WCAG level the product commits to (read the
+  criteria from the standard, not from memory). DOM order is reading order is
+  tab order.
+- **States, per surface.** Loading is a content-shaped skeleton, never a
+  blank spinner. Empty is a one-line headline, a body and at most one primary
+  action. Error says what happened, offers one recovery action and keeps what
+  the user typed. A failed request never renders the cheerful empty state.
+  The end of a list is an explicit state. User copy carries no status codes,
+  storage paths, stack traces or signals of whether an account exists.
+- **Announcing asynchronous progress** (a polled job, a background save).
+  Announce a state change the user caused or is waiting for, never a poll
+  tick. The live region is a permanent node with `role="status"`,
+  `aria-live="polite"` and `aria-atomic="true"` (polite for failures too),
+  and it is never the swap target: a swapped region is a new node each time,
+  so announcements are missed or repeated. Fill it out of band, only from the
+  response to the user's action and from the terminal poll answer; an
+  in-flight poll answer carries no live element. Never hide the empty region
+  with `display:none`, `hidden` or `visibility:hidden`. No swap moves focus,
+  and the swapped nodes carry no transition. One live region per block, with
+  a source prefix in every sentence it speaks. The flow also works without
+  script. Whether the announcement is actually spoken is checked by hand with
+  a screen reader; a render cannot show it.
+
+Observed in practice as a design floor in two products, one with a browser
+review lane run against it; the screen-reader behaviour above is the design's
+stated intent until that manual check confirms it.
 
 ### 3. Reproduce each defect, fix it, re-observe
 

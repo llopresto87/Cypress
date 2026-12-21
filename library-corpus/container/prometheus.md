@@ -91,11 +91,20 @@ before it, which is how a dropped or mis-labelled target is diagnosed.
   weeks. Pin an LTS or an explicit release. Observed in practice: a floating
   `:latest` crossed into a new major unannounced; upstream makes no statement
   on `latest`.
-- **Credentials from files.** Use `password_file`, `credentials_file` and
-  mounted secrets. Observed in practice: an inline password in a committed
-  config leaked through the repository whatever the API redacts; upstream
-  redacts credentials only in some endpoints (the scrape-pool config one, for
-  instance).
+- **Credentials from files, and only in secret fields.** Upstream's redaction
+  rule is by field type, not by endpoint: "Fields containing secrets in
+  configuration files (marked explicitly as such in the documentation) will
+  not be exposed in logs or via the HTTP API", and "Secrets should not be
+  placed in other configuration fields, as it is common for components to
+  expose their configuration over their HTTP endpoint." Fields typed
+  `<secret>` include `basic_auth.password`, `authorization.credentials`,
+  `oauth2.client_secret`, `tls_config.key`, `proxy_connect_header` values and
+  the `secrets` of `http_headers`; the first four have `*_file` alternatives
+  (`password_file`, `credentials_file`, `client_secret_file`, `key_file`). A
+  credential in a secret-typed field is redacted from the API and logs, one in
+  any other field is not, and neither protects the file itself: an inline
+  password in a committed config is a repository finding. Prefer the `*_file`
+  forms with mounted secrets.
 - **Do not template the config with `sed` at startup.** Observed in practice:
   it forced the container to run as root to write the file; the image runs as
   `nobody`, and environment expansion exists only for `external_labels`.
@@ -159,6 +168,9 @@ Upstream gives no test recipe; its hooks make one easy:
 - Alertmanager's API answers any origin (`Access-Control-Allow-Origin: *`);
   without authentication, any web page a browser on its network visits can use
   it.
+- Only fields typed `<secret>` are redacted from the HTTP API and logs; a
+  credential in any other field is served to whoever reads the configuration
+  endpoint (see Idioms, "Credentials from files").
 - The image runs as `nobody`. Security fixes are best effort by volunteers.
 
 ## Operational behaviour

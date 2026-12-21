@@ -239,6 +239,23 @@ statement that is filled from the scanner rule's short description of the
 advisory (for example, the affected subsystem), so that statements of one
 class do not all read the same.
 
+### Freezing the scope of a suppression policy
+
+A statement document has a review date; a scanner's own ignore or suppression
+policy file often has none, and it widens one line at a time. Freeze its scope
+with a gate that compares the policy's exact body with a constant held in the
+gate itself:
+
+- read the file as raw bytes; drop whole-line comments; normalise per-line
+  whitespace and CRLF;
+- allow only tab, LF and 0x20 to 0x7E, and refuse any other byte;
+- compare ordinally with the frozen constant.
+
+Any widening (another package, another advisory, a lower severity floor) then
+fails until someone edits the gate, which makes the widening a reviewed change
+rather than a one-line drift. A package-wide ignore is a deviation, and it
+ends only by a new decision, never by expiry of attention.
+
 ## 4. Portable vs blueprint
 
 - **Portable (adopt verbatim):** the reviewed table as the only input a
@@ -324,3 +341,5 @@ negative control; `--dry-run` writes nothing.
   dated, as `release-posture` §4 requires; a sample table row and its
   statement are shown; the choice of `timestamp` over `last_updated` is
   stated; generated counts and the optional per-statement slot are named.
+- 2026-11-20: added the scope freeze for a scanner's suppression policy
+  (§3), from a harvest.

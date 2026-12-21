@@ -538,6 +538,11 @@ class Plant:
                 return True
         return False
 
+    def excluded(self, path: str) -> bool:
+        """An `exclude` pattern names this nested work tree: the plant said it
+        is not its code, which .gitignore cannot say of a tracked gitlink."""
+        return any(source_paths.path_matches(path, p) for p in self.config["exclude"])
+
     def askable(self, path: str) -> bool:
         """Whether Git can be asked about `path` in its repository: no foreign
         directory on the way, and no nested work tree that no `repo:` governs
@@ -2234,7 +2239,8 @@ def hints(plant: Plant, inventory: list) -> list:
         if paths:
             found.append(hint("class-holds-non-tests", CONFIG_PATH, paths))
     patterns = [f"{key}: {p}" for key, ps in (plant.config_set or {}).items() for p in ps
-                if not any(source_paths.path_matches(r["path"], p) for r in inventory)]
+                if not any(source_paths.path_matches(r["path"], p) for r in inventory)
+                and not (key == "exclude" and any(source_paths.path_matches(u, p) for u in plant.unnamed))]
     if patterns:
         found.append(hint("config-pattern-unmatched", CONFIG_PATH, [], patterns))
     return found
@@ -2272,7 +2278,8 @@ def answer(query: str, args, root: Path) -> dict:
         if usable:
             problems += test_records(plant, body["inventory"])
         problems += [repo_unresolved(rel, name) for rel, _, kind, name in graph_pages(root) if kind == "unresolved"]
-        problems += [incomplete("repository-unnamed", p) for p in sorted(set(plant.unnamed))]
+        problems += [incomplete("repository-unnamed", p) for p in sorted(set(plant.unnamed))
+                     if not plant.excluded(p)]
         doc["hints"] = hints(plant, body["inventory"]) if usable else []   # no inventory to match against
         doc["seconds"] = time.perf_counter() - started
     else:

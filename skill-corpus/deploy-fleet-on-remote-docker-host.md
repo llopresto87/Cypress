@@ -10,14 +10,17 @@ owns:
   - deploy-fleet-on-remote-docker-host.deploy-folder
   - deploy-fleet-on-remote-docker-host.pipeline
   - deploy-fleet-on-remote-docker-host.estate-gate
+  - deploy-fleet-on-remote-docker-host.update-rollback-in-place
 requires:
 load_when:
   - "deploy the fleet to a remote docker host over ssh"
   - "bring the stack up on the server from nothing"
   - "build the images on the remote host, no local docker daemon"
   - "redeploy or roll back a compose fleet on the host"
+  - "update an installed compose estate, record the rollback target, back up the volumes"
+  - "switch the installed stack from staging to production profile in place"
 prevents: A fleet deploy builds against a drifting local toolchain, lands on an unverified host or on another tenant's stack, and passes on a zero exit from compose while services are missing or the edge proxies to stale addresses.
-est_tokens: 4868
+est_tokens: 7020
 ---
 
 # Suggested skill: deploy-fleet-on-remote-docker-host
@@ -146,7 +149,18 @@ written and kept out of argv and logs.
    key: on first contact, compare the recorded fingerprint with one obtained
    out of band (the provider console, the host's own `ssh-keygen -lf`) and
    commit `known_hosts`; a rebuilt host fails the check until it is re-pinned
-   the same way. (A bare-IP host with no `~/.ssh/config` entry needs `-i`; a
+   the same way. The operator's own ssh client configuration still applies
+   to every option the command line does not set, and some of those can
+   weaken the pinned channel. Observed in practice: a security review found
+   options in an operator's configuration that the deploy's own `-o` set did
+   not neutralise. Set every option that bears on host-key trust explicitly
+   on the command (check the list against `ssh_config(5)`, not memory), or run
+   with a configuration file the deploy owns (`-F <file>`) where no
+   interactive step needs the operator's. The configuration can also lock a
+   key out: a `Host *` block with `IdentityAgent none` and `IdentitiesOnly yes`
+   never offers an agent-held key, so `Permission denied (publickey)` does not
+   by itself mean the key is not deployed. Override it on the call
+   (`-o IdentityAgent=SSH_AUTH_SOCK -o IdentitiesOnly=no`). (A bare-IP host with no `~/.ssh/config` entry needs `-i`; a
    host that DOES have a config entry is addressed by alias without `-i`.)
    **Know what you may do on the host before the first command.** On a host
    you do not own outright, that is only the acts the owner named for it (a
@@ -255,6 +269,20 @@ written and kept out of argv and logs.
      during recreation can leave it in that stopped state, so do not count
      on the policy. Recovery: `docker start` the existing containers first,
      then check `docker compose ps -a`, then resume the serialized build.
+   - **A long step keeps its state on the host.** Over a link that drops, run
+     the remote step detached (the `setsid` form above) and have the step
+     script write its own `pid` (`echo $$`), a `state` file and, when it ends,
+     an `rc` file. Poll with short bounded calls (`-o ConnectTimeout=8 -o
+     ServerAliveInterval=10 -o ServerAliveCountMax=3 -o BatchMode=yes`). Exit
+     codes, pid files and name-pattern traps follow
+     `toolcraft.bounded-execution`; here, retry an ssh exit 255 with backoff for
+     some minutes before calling the host unreachable, and read `rc` and
+     `kill -0 "$(cat pid)"` before relaunching. Compare checksums at both ends
+     after an upload. A run that lasts hours dies with a controller that streams it from the workstation: run
+     the controller on the host, with a dedicated key accepted only from
+     loopback (`from="127.0.0.1,::1",restrict` in `authorized_keys`) and
+     removed on every exit path, `trap '' HUP`, and a DONE file that is
+     written however the run ends.
    - **Restart an edge that resolved its upstreams at boot.** A reverse proxy
      whose `proxy_pass` names a static upstream host resolves it once at
      start (`library-corpus/container/nginx.md`). `up` recreates a changed
@@ -305,6 +333,97 @@ repoints that service to its previous retained tag the same way (the
 `release`/`rollback` runbook templates own the retag-don't-rebuild doctrine).
 Disk hygiene on the host: prune build cache and dangling images and leave
 volumes in place, because `--volumes` deletes the data.
+
+When the bring-up is an installer that someone re-runs after a failure, give it
+one entry point and a state file beside `.env` that holds no secret. The file is
+a hint that read-only probes overrule, so a stale or lost one costs a question
+and never a second set of secrets or a second administrator. A resumed run asks
+again only for what was never stored (a password), and a status verb writes
+nothing and names the next command.
+
+## Update, roll back, and switch profile in place on an installed estate
+
+The rollback doctrine (fix forward by default, reversal never autonomous,
+Path A config revert against Path B data restore) is
+`templates/docs/runbooks/rollback.md`; this section adds what an installed
+Compose estate needs around it. Observed in practice on installed estates;
+where a step says the restore was never rehearsed, its commands are derived
+from the shipped runbook, not from a drill.
+
+1. **Build first, and record the rollback target before the update.** Build
+   the new images under a throwaway project name, so that no live tag moves
+   (a service with an explicit `image:` name needs a throwaway tag as well;
+   the switch retags these images), and write a `prepared` marker last. Before
+   switching, check that each
+   running container's image id equals its tag, that its
+   `com.docker.compose.project.working_dir` label names the folder being
+   replaced, that the database holds no failed migration row, and record the
+   data volume's `CreatedAt`. Tag the running images as rollback anchors, and
+   refuse a tag that already names another image. Write down the running
+   images: tag, image ID, and the registry digest where one exists. A locally
+   built image has no registry digest, so a `docker inspect` format template
+   that reads the digest must handle its absence instead of failing on the
+   empty field. Tag the outgoing image of a single-service swap before the
+   update (`build <svc>`, then `up -d --no-deps --force-recreate <svc>`), or
+   there is nothing to go back to.
+2. **Back up every volume, key material included.** Stop the writers before
+   the database dump, and verify the dump before anything depends on it: exit
+   status, a size floor, mode 0600, and for a PostgreSQL custom-format dump
+   (`pg_dump -Fc`) the `PGDMP` header and `TABLE DATA` entries for named
+   tables in `pg_restore -l`. A backup that omits the
+   volume holding a framework's key ring (the keys that protect stored
+   values) looks complete until the restore, when the protected values are
+   unreadable. A file copy of a running database's volume is not a backup of
+   it: take the dump, or copy the volume with the database stopped.
+3. **Know how a bad update fails.** A migration that runs on start and fails
+   throws out of startup; under a restart policy the container crash-loops,
+   and that is visible only in `docker compose logs`, not in a non-zero exit
+   anywhere. Rolling the image back does not roll the schema back: the only
+   recovery from a bad migrating update is a restore. Decide the failure
+   branches before switching: bring the database up, check that the volume's
+   name and `CreatedAt` are unchanged, migrate, then `up --wait`. A failure
+   that left the schema and its history unchanged is the reversible case: the
+   switch puts the old stack back itself only when the owner's go-ahead for this
+   switch named that fallback, and otherwise stops. A changed schema or history,
+   or an unhealthy stack after the migration, always stops for the owner. A
+   logical dump is not always a faithful restore source (observed in practice: `pg_restore` re-rendered a `CHECK`
+   expression, and an application that fingerprints its schema refused to
+   start), so before a migrating switch also
+   take a physical copy, with the database stopped or through the engine's own
+   base-backup tool.
+4. **Never reach for the destructive shortcuts.** `down -v` as a fix wipes
+   every volume and re-runs first-boot initialisation. When the project pins
+   its file list (a `COMPOSE_FILE` in its `.env`), pass no `-f`: an explicit
+   `-f` overrides the pin.
+5. **State the restore path honestly.** When the restore was never
+   rehearsed, the runbook says so, and the commands stay "derived, not
+   drilled" until a drill runs them.
+
+**An in-place profile switch** (staging to production on the same host)
+follows one more set of rules:
+
+- When the services read one mounted configuration file and repoint their
+  infrastructure by environment (environment beats file), the effective
+  production configuration is the env files plus the profile, and any overlay
+  files are documentary: a reader must not assume they are live.
+- Activating the production profile may change one thing only: deactivating
+  the staging seeders. Production data continues by volume persistence, never
+  by re-seeding, and a seeder refuses to run under the production profile
+  (`skill-corpus/seed-demo-world-for-manual-ui-review.md`).
+- Take a dump of each database before the switch (for a MySQL-family engine,
+  `--single-transaction --routines --triggers --events --databases <db>`),
+  then confirm the files exist, the dump carries its completion marker, and a
+  sanity row count matches.
+- Layer the env files base first and the mode file last
+  (`--env-file .env --env-file <mode>.env --profile <mode>`), so the mode's
+  values win. Omit `--remove-orphans` on the switch, so a retained dependency
+  outside the profile (a mail sink, say) keeps running.
+- A gate that logs in as seeded accounts gets a transient credential: layer
+  the staging env file in with the production file still last, run the gate,
+  then re-apply pure production and confirm the secret is unset inside the
+  running container.
+- Confirm staging is still recreatable with a non-destructive render
+  (`docker compose … config --services`).
 
 ## The invocation
 

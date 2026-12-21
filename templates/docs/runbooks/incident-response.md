@@ -33,6 +33,9 @@ depends on is explicit.
   redeploy or a rebuild clears the record that explains the fault,
   capture is a precondition of containment and not a parallel task.
   Name them here.
+- Which configuration is bound only at process start. Such a value is
+  invisible until the next restart, including the restart performed as
+  containment, so a containment restart can change behaviour on its own.
 - What the failure domains actually are. Where one component sits
   underneath several unrelated failure paths, or where containing one
   unit and containing everything are the same act, the smallest
@@ -49,6 +52,22 @@ depends on is explicit.
   result before concluding that a deploy did or did not happen.
 
 Keep this section to what changes the loop's execution.
+
+## Personal data involved: route, do not judge
+
+Where the incident may touch personal data, route at once, in parallel
+with containment: to the regulatory specialist and to the owner as a
+numbered decision. Send the containment state and a redacted evidence
+inventory, never a payload. Whether to notify is not decided here. List
+what that decision needs and where the repository records it, or mark it
+`not recorded`:
+
+- Controller and processor roles: `<...>`
+- Data-protection contact: `<...>`
+- Supervisory authority and its contact: `<...>`
+- Notification threshold and clock: `<...>`
+- Breach register: `<path>`
+- Notification template: `<path>`
 
 ## The loop
 

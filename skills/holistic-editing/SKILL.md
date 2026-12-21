@@ -1,6 +1,6 @@
 ---
 name: holistic-editing
-description: 'The discipline for any change, fix, refactor, or review whose unit of work is larger than a trivial one-liner. Use whenever you edit existing code or a knowledge page — the unit of work is the whole file or module, never the smallest diff that satisfies the request. A change is complete only when the file reads as if the requirement had existed from the beginning: no bolted-on functions, no _v2 wrappers, no special-case branches around logic that should itself change, no now-dead code left "to be safe." Coherence outranks minimal diffs. Load this before editing a file of any substance; it governs how implementer, reviewer, and every specialist touch existing files.'
+description: 'The discipline for any change, fix, refactor, or review larger than a trivial one-liner. Use whenever you edit existing code or a knowledge page: the unit of work is the whole file or module, never the smallest diff that satisfies the request. A change is complete only when the file reads as if the requirement had existed from the beginning: no bolted-on functions, no _v2 wrappers, no special-case branches around logic that should itself change, no now-dead code left "to be safe." It governs how implementer, reviewer, and every specialist touch existing files.'
 id: skill.holistic-editing
 tier: 2
 kind: skill
@@ -59,7 +59,9 @@ integrated into the existing design, not stapled to its edge.
 3. **Assess the ripple.** List everything the change invalidates,
    duplicates, or makes obsolete: helpers to merge, branches that go
    dead, names that no longer describe their contents, comments and docs
-   that go stale, tests the change implies.
+   that go stale, tests the change implies. After a decision, search for the
+   pre-decision wording; a stale sentence outside the write set is handed back
+   as path plus text.
 4. **Integrate.** Rewrite the affected regions as a whole. Restructure,
    rename, merge, and delete as needed. **Deletion and consolidation are
    first-class outcomes, not side effects.**
@@ -185,6 +187,18 @@ their content says, so review passes over them.
   artifacts such as backups stored under the old name. Rewriting them would
   state that a run happened under a name it never had. Name both sets in the
   rename's changelog line.
+- **A claim that was never true** is more dangerous than one that rotted:
+  no commit made retracting it anyone's duty. Quoting a clause in order
+  to correct it re-asserts the citations inside it, so the correction
+  restates only what it keeps.
+- **A present-tense instruction section** is not a record: a stale
+  sentence there is a wrong order and is fixed in place, while record
+  sections in the same file keep their history.
+- **A working record a later session picks up cold** (a handover) gets a
+  dated SUPERSEDED banner on top naming the current state; its body
+  stays.
+- **A file that is moving** is cited by grep anchor, never by line range,
+  because a vacated range is soon occupied by something else.
 
 ## Self-check, run before you answer
 

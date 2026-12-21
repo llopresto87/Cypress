@@ -42,7 +42,16 @@ corosync, and read-only on a node that has lost quorum.
   a subscription key. Without one, disable it and add `pve-no-subscription`
   (upstream: not for production). The Debian base repositories are always
   needed too. Repository codenames and the Ceph release name belong to one
-  major line (see Major lines).
+  major line (see Major lines). The Ceph enterprise source needs a subscription
+  as well. Observed in practice on the 9 line: remove both
+  `pve-enterprise.sources` and `ceph.sources` (deb822, so cleaning only
+  `*.list` misses both), then add `pve-no-subscription` and the Ceph
+  `no-subscription` stanza (`Types: deb`,
+  `URIs: http://download.proxmox.com/debian/ceph-<release>`,
+  `Suites: <debian-codename>`, `Components: no-subscription`,
+  `Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg`). Automation
+  asserts that the Debian codename is supported before it writes a source
+  file.
 - **Network.** Host networking is `/etc/network/interfaces`, applied with
   `ifreload -a` (ifupdown2) or a reboot. Bridges are conventionally `vmbr<N>`
   (`vmbr0` is the standard one), bonds `bond<N>`, VLAN devices

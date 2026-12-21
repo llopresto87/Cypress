@@ -59,7 +59,7 @@ the framework.
   of the deprecated pipeable `merge`/`concat`/`zip`/`combineLatest`/`race`.
 - Pass `subscribe` (and `tap`) a single `next` function or an observer object.
   Every signature with more than one callback argument has been deprecated
-  since the 6 line.
+  since RxJS 6.4.
 - Prefer `firstValueFrom`/`lastValueFrom` over the deprecated `toPromise()` when converting an Observable to a Promise. The swap changes behavior on an empty
   completion (see the pitfall below).
 - Give every manual long-lived subscription an owner that ends it:

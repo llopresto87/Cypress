@@ -1,12 +1,13 @@
 ---
 name: shared-line-qos-design
-description: Design a queue tree that actually prioritizes traffic on a shared internet uplink, stated as invariants each of which names what breaks silently when violated (shape below the measured rate, one root per shared pool, borrowing classes, fast path off for shaped traffic, a marking rule behind every queue, a classifier on the address the queue sees). Invoke when building or fixing QoS on an API-managed edge router, or when a configured shaper is not engaging.
+description: Design a queue tree that actually prioritizes traffic on a shared internet uplink, stated as invariants each of which names what breaks silently when violated (shape below the measured rate, one root per shared pool, borrowing classes, fast path off for shaped traffic, a marking rule behind every queue, a classifier on the address the queue sees, marks in evaluation order including router-originated traffic), and a rollback that survives an upsert-only apply. Invoke when building or fixing QoS on an API-managed edge router, or when a configured shaper is not engaging.
 id: skill.shared-line-qos-design
 tier: 2
 kind: skill
 title: shared-line-qos-design, the queue-tree invariants that make a shared-uplink shaper engage
 owns:
   - shared-line-qos-design.invariants
+  - shared-line-qos-design.upsert-rollback
 requires:
 load_when:
   - "set up QoS on a shared internet uplink, build a queue tree, prioritize traffic on the edge router"
@@ -14,7 +15,7 @@ load_when:
 stack:
   - library-corpus/galaxy/community.routeros
 prevents: A queue tree is built that raises no error and prioritizes nothing, because one silently violated invariant keeps the shaper from engaging while every counter looks plausible.
-est_tokens: 2040
+est_tokens: 2916
 ---
 
 # Suggested skill: shared-line-qos-design
@@ -63,7 +64,11 @@ est_tokens: 2040
    it defaults to `rate`, which means no borrowing. Give each leaf a `ceil`
    equal to its parent's, and keep a parent's `rate` equal to the sum of its
    children's rates (the HTB user guide's rule). On this router OS the
-   guaranteed rate is `limit-at` and the maximum is `max-limit`. *Silently
+   guaranteed rate is `limit-at` and the maximum is `max-limit`. Observed in
+   practice as a working alternative: guarantees that sum below the parent's
+   `max-limit`, leaving headroom, with no host or class capped below the
+   shaped rate; protection then comes from the guarantees, priority,
+   per-host fairness and shaping below the line rate. *Silently
    breaks:* a leaf left at the default `ceil` cannot use bandwidth the other
    classes leave idle, so the line runs under its rate while that class waits.
 
@@ -95,6 +100,28 @@ est_tokens: 2040
    keyed on an address that translation has already replaced sees every host
    behind one public address as a single host. Confirm what the classifier
    keys on from the queue's live sub-queues, not from the design.
+   Classify interactive conferencing media by the address ranges and media
+   ports its vendor publishes, not by the DSCP value the packet carries:
+   a host can mark its own traffic into the top class, a risk bounded only
+   because the default class keeps its guarantee. Signaling addresses change,
+   so signaling stays in the default class. Refresh the ranges on a schedule,
+   record the retrieval date and the source article's revision in the
+   configuration comment, and keep retired ranges as `disabled` entries,
+   because address lists upsert (observed in practice; the vendor's ranges
+   and whether DSCP is trusted are read from the vendor at the time).
+
+7. **Mark in the order the router evaluates, and mark the router's own
+   traffic.** Set connection marks first, then packet marks from them; when
+   several rules set a connection mark the last one wins, so mark each packet
+   once. Traffic the router originates or terminates (tunnel encapsulation,
+   its own DNS and NTP) runs through the input and output chains and never
+   traverses forward, so forward-chain marks never see it: give it its own
+   marks into the default class. Whether the global tree shapes input- and
+   output-chain packets depends on the release: prove it from the queue
+   counters under that traffic (observed in practice). *Silently breaks:* a
+   later connection-mark rule re-marks traffic an earlier one classified, and
+   router-originated traffic carries no mark at all, so the marks are inert
+   and the tunnel competes unshaped.
 
 ## Validate the design, do not trust the config
 
@@ -105,6 +132,31 @@ treats latency below 15 to 25 ms in such a test as bufferbloat under control), w
 `skill-corpus/galaxy/managed-edge-read-only-triage.md` reads the queue counters.
 Paths not yet tested under load (a second WAN, a tunnel, router-originated
 traffic) are recorded as unverified, not assumed.
+
+## Roll back on an upsert-only apply
+
+Removing a queue or a mark from the source of truth does not remove it from
+the device, because queues and address lists upsert (the collection's library
+page, "Retire by disabling, not by deleting from data"). So a redesign keeps
+the legacy queues and marking rules in the source with their full field sets,
+converged to `disabled`, and rollback is a flip: set `disabled` back on the
+legacy objects and on the new ones, and restore the old mangle list, which is
+a complete ordered list and so restores whole. Keep an emergency device-side
+one-liner that disables the new tree by its name pattern
+(`/queue tree disable [find where name~"^<prefix>"]`) for when the automation
+is not reachable.
+
+## Worked example: CAKE leaves under the tree
+
+Observed in practice, applied and load-tested: CAKE as the leaf queue type
+under the HTB tree, with `cake-flowmode` set to `dual-srchost` on the upload
+leaves and `dual-dsthost` on the download leaves (per-host fairness inside
+each class), `cake-diffserv` `besteffort` (the tree, not DSCP, does the
+classification), no `cake-nat` (classification already happens on the
+pre-translation address, invariant 6), and `cake-bandwidth` left unset
+because the tree does the shaping. A lone upload then reached the shaper's
+rate with no rise in ping and no loss, which is the engaged signature the
+validation below looks for.
 
 ## Sources
 
@@ -134,3 +186,5 @@ traffic) are recorded as unverified, not assumed.
   grades this design)
 - `skill-corpus/add-infrastructure-object-safely.md` (the gated path for making
   the change)
+- `skill-corpus/galaxy/network-device-change-operating-protocol.md` (the lane,
+  action class and safe-change loop the apply runs under)

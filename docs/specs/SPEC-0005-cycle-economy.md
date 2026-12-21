@@ -1752,6 +1752,11 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   An automatic pass must also match the plan path, unit and row. Vetoes
   still apply to the entire input identity. Rerun a gate naming another
   plan file directly. Force a rerun whenever an indirect input is missing.
+- **And:** since every backticked span of `Gate:` is run, each span's first
+  word is resolved before any of them runs. A word the shell cannot find (a
+  backticked identifier in the line's prose) refuses the gate (exit 2), names
+  the word and records nothing. A word only the shell can expand, or a span
+  that sets `PATH`, is not judged
 
 ### Contract: CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET
 - **Test file:** `tests/test-cycle.sh`
@@ -1853,6 +1858,8 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   the proof required, so a behavioral pass can cover the same operation.
   A command that changes its tree or sheet still reports its result. A
   failure still vetoes reuse on the starting identity.
+- **And:** terminal colour codes are removed before a summary is read, and
+  Vitest's `Tests  N passed (M)` line is a recognized summary
 
 ### Contract: CYCLE_DRIVER_PRECHECK_ATTRIBUTES_ITS_SCOPE
 - **Test file:** `tests/test-cycle.sh`
@@ -4662,3 +4669,7 @@ kept outside the seed.
   case. X985 covers an offered multi-row author check. X981 and X987
   protect reuse across checkout, assignment and sheet changes. The slice
   reader refuses a key that has two meanings in the same spec.
+- 2026-12-21. A harvest correction. CYCLE_DRIVER_RUNS_A_GATE_QUIETLY refuses a
+  backticked word that is no command before any command runs, and
+  CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION reads coloured
+  output and Vitest summaries.

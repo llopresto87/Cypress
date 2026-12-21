@@ -1113,6 +1113,9 @@ install.
   by its `BUILD_FIX` line, and no inventory path lies under `vendor/lib/`;
   with `vendor/lib/` in the root's `.gitignore`, or with a node
   `repo: vendor/lib`, there is no such record
+- **And:** with `exclude: ["vendor/lib"]` in the plant config there is no such
+  record either, and the pattern is not reported `config-pattern-unmatched`:
+  this is the remedy for a tracked gitlink, which `.gitignore` cannot hide
 
 ### Contract: BUILD_NAMES_TESTS_OUTSIDE_THE_TEST_CLASS
 - **Given,** in turn: (a) a plant whose `docs/graph/spec-lint.py` holds no
@@ -3818,3 +3821,7 @@ flagged assumption in grill.md §12. Sign-off keeps the status `draft`;
   §2 and §10 follow.
 - 2026-12-13. Added the private batch map projection to §6. The parity and
   fallback checks in `tests/test-brief.sh` compare it with both queries.
+- 2026-12-21. A harvest correction: an `exclude` pattern that names a nested work
+  tree silences its `build` record `repository-unnamed`
+  (BUILD_NAMES_REPO_VALUES_THAT_NAME_NOTHING). The `BUILD_FIX` text is
+  unchanged.

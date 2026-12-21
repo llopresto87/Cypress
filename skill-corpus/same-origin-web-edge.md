@@ -18,8 +18,11 @@ load_when:
   - "works in chrome but fails in firefox with a self-signed certificate"
   - "blank page on a network without internet"
   - "publish the app under a path prefix on a shared reverse proxy"
+  - "mount the app at the root of a shared reverse proxy"
+  - "the backend logs nothing for a failing request behind the proxy"
+  - "a demo needs endpoints the hardened backend cannot serve"
 prevents: A browser-only failure is patched by widening CORS or the certificate, proxy locations drop sub-paths, a shell fallback answers API misses with HTML and a 200, and server-side checks call the deploy green.
-est_tokens: 6872
+est_tokens: 8796
 ---
 
 # Suggested skill: same-origin-web-edge
@@ -70,6 +73,18 @@ credentials because the user saw a login error.
   no API call to the API edge; the client-side causes to check next are the
   ones this procedure covers (trust scope per origin, mixed content, a cached
   bundle).
+- When the access log records a 4xx whose body you cannot read, its logged
+  byte count compared with the candidate error bodies can name the error
+  without the body. Observed in practice: an exact-match redirect allowlist
+  whose entry ends in `/` rejected a client that sent its origin without the
+  trailing slash, while requests from the provider's own console, which omit
+  the parameter, succeeded and masked the mismatch.
+- When the backend logs no query at all for a failing request, the fault is
+  upstream of the backend. Capture the request line on the wire between the
+  proxy and the gateway (`tcpdump` on that hop) and read it. Observed in
+  practice: a proxy truncated the path, and the bare framework 401 with no body
+  that came back read as a credentials failure. Once fixed, prove the fix is
+  permanent by recreating the upstream and probing again.
 - Count the distinct origins the page uses. Browsers scope a user's
   certificate exception differently. Firefox stores an exception per host and
   port (the documented `cert_override.txt` format keys each entry as
@@ -180,8 +195,24 @@ the application shell.
 - A structural removal beats a gate over a fail-open surface, but keep a
   regression leg (G2), because the fallback is a one-line change away from
   coming back.
+- **A demo client against a backend that cannot serve some endpoints.** When a
+  demo of the client needs endpoints the hardened backend does not serve, put
+  fixed JSON behind the edge without loosening the backend. Serve it from a
+  static, unprivileged web container that holds only the files (no logic, no
+  secrets), named and commented as DEMO so nobody mistakes a stub for real
+  data. Route it by exact-match paths only, and only on one dedicated
+  listener; everything else on that listener still goes to the real gateway.
+  Guard per-id files with an id pattern and answer 404 on a mismatch. Prove
+  isolation: the same path on the production listeners still answers the
+  gateway's 401. Make the edge depend on the demo container being started,
+  not healthy, so a sick demo container can never hold the production
+  listeners down. Derive the stub shapes from the client's own response
+  parsers and assert them in the smoke run, because a stub that drifts from
+  the parser fails only in the demo. Add the demo's exact origin to the CORS
+  allowlist through the same setting as the others (step 7), never a
+  wildcard.
 
-Gate: G2.
+Gate: G2, and for a demo listener the isolation probe above.
 
 ### 5. Make the client's API base relative, or supply it at run time
 
@@ -229,6 +260,12 @@ The move this replaces is trusting the framework's default asset hosts.
   fetched only for characters no bundled font covers), name it, record what
   would trigger it and who owns it, and do not claim the client is provably
   offline.
+- A presigned object-storage URL is built from the storage client's own
+  configured host, and the signature covers that host
+  (`library-corpus/container/minio.md`). A client pointed at an in-network
+  name produces URLs nobody outside resolves, and the edge cannot repair them
+  by rewriting the host. Configure the presigning client with the public
+  origin, so the URL the browser fetches is on the page origin's edge.
 
 Gate: G3, run with every public host blocked.
 
@@ -245,6 +282,8 @@ is now same-origin.
   service), gate that the copies agree, and probe each routed prefix with and
   without `Origin`: the two answers must match. Never fix a mismatch by
   widening.
+- An origin is compared as a whole, so an allowlist that trusts `localhost`
+  rejects `127.0.0.1`, and the reverse.
 - A check asserting that the page origin receives a cross-origin
   `Access-Control-Allow-Origin` becomes vacuous after the move. Re-point it or
   retire it; a check that can no longer fail is a green lie
@@ -260,6 +299,35 @@ is now same-origin.
   server-to-server probes). Record that a native client has no certificate
   warning page at all and needs its own trust decision; this procedure does not
   fix it.
+
+#### A self-signed edge
+
+An edge that serves a self-signed certificate (an IP-only host, say) carries
+these rules:
+
+- A self-signed certificate encrypts but does not authenticate: an active man
+  in the middle presents his own certificate, and a user who accepts the
+  warning without comparing fingerprints hands over login and token. Print the
+  certificate's SHA-256 fingerprint at deploy and deliver it to users out of
+  band; record the residual risk until a name and a CA-issued certificate
+  exist.
+- No HSTS while the certificate is self-signed and the host is an IP. HSTS
+  stops the user from bypassing the warning, and the browser keeps it cached
+  after a return to plain HTTP.
+- The redirect rule above applies unchanged. Where the owner chooses 301 over
+  308, record that a plain-HTTP `POST` arrives as a `GET`.
+- Application-generated links (mail, exports) carry the `https` base URL, or
+  the first hop goes out in plain text with no HSTS to catch it. Validate any
+  environment-supplied name list before it reaches a generated configuration
+  (the certificate's name list, a `server_name`): a newline in it injects
+  lines.
+- Reached by IP address, the edge may be unable to choose its certificate.
+  Observed in practice: an edge behind bridge NAT, addressed by IP, failed the
+  handshake with TLS alert 80; it served once it ran with host networking and
+  its upstreams were published on loopback only. Reached by IP, the certificate needs
+  an IP subject alternative name.
+- With a local certificate authority kept in a volume, `down -v` drops its
+  root, and every client has to trust the new one.
 
 Gate: the with-and-without-`Origin` pair matches on every routed prefix, and
 every redirect probe lands on the configured identity with its method intact.
@@ -281,6 +349,8 @@ restarting it.
   prefix without its trailing slash redirects to the prefix with the slash.
   Record whether the proxy verifies the application's upstream certificate;
   turning verification off is a decision, not a default.
+  Stripping is not reversed for you: a path the application builds against its
+  own base (an object-storage bucket path, say) needs an explicit rewrite.
 - Build the client prefix-agnostic: a relative base href (or one built for the
   prefix; rewriting HTML in flight is unreliable, see
   `library-corpus/container/nginx.md`) and relative API and WebSocket URLs, so
@@ -300,6 +370,43 @@ restarting it.
 - A smoke suite that probes only the direct origin cannot see the prefixed
   public path. Give it a base-path parameter
   (`tool-corpus/testing/http-smoke-suite.md`).
+
+#### Root-mounted tenant on a shared proxy
+
+Mount at `/` instead of under `<PUBLIC_PREFIX>` when the client calls a baked
+relative API base (`/api/`) that a stripped prefix would break. The route file
+is then included inside the shell's `server {}` block, so it may hold
+`location` blocks only: no `upstream` or `server` block and no limit zones
+(the include-scope rule is on `library-corpus/container/nginx.md`), and no
+`add_header`, because one there replaces the security headers the location
+would otherwise inherit from the shell, HSTS included. A root catch-all has
+consequences to record before it ships:
+
+- The shell's exact `location = /` and its longer prefixes (a health path)
+  still win, so a bare root can stay the shell's 404 while deep links reach
+  the app. Another tenant's regex locations beat any prefix, yours included.
+- Every path nobody else claims now reaches the app, so the app's whole API
+  surface is reachable from the Internet, where a sibling tenant may publish
+  only an allowlist. Put that to security review (`agents/05-security.md`)
+  before the route ships.
+- `proxy_buffering` takes `on` or `off`, not a variable, so turning it off
+  for a streaming path turns it off for the whole location unless a second
+  location repeats the upstream address.
+- A short `proxy_connect_timeout`, so a down app fails fast with 502 instead
+  of hanging; a body-size limit raised to match the app's own edge.
+- An upstream reached over TLS with certificate verification off is a
+  recorded decision with its cost: the proxy cannot tell the app's edge from
+  any other TLS service on that address. Compensate before the first reload:
+  compare the SHA-256 fingerprint the target presents
+  (`openssl s_client -connect <ip>:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256`)
+  with the recorded one, and stop on a mismatch. Turning verification on
+  against an IP-only target is unproven: whether the proxy's name check
+  accepts an IP in the certificate's names was never verified, so do not
+  claim it.
+- Operator steps: copy the file into the shell's include directory, `nginx -t`
+  in the proxy, then a graceful reload, then external probes (the client's
+  index 200, an authenticated API route 401, the WebSocket upgrade 101).
+  Rollback: remove the file, `nginx -t`, reload.
 
 Gate: through the public prefixed URL, the page and its assets answer 200, the
 health endpoint answers healthy, a protected route answers 401, the WebSocket
@@ -334,6 +441,13 @@ How the probes run:
 - Read the bare media type: the `Content-Type` value lowercased, with
   parameters such as the charset dropped. A missing header is a distinct value,
   never an empty string that could match.
+- Know what else the probes measure. Traffic from the deploy host can reach a
+  containerized edge as the bridge gateway, one bucket for a per-address rate
+  limit, so a load run from there measures the limiter. A browser does not
+  cache over HTTP a page whose certificate it rejects (observed in practice),
+  so timings taken past the warning are not a returning user's. A wrapper
+  script's default tool image can override the pinned one: assert the image
+  reference that actually ran.
 
 The legs:
 
@@ -348,7 +462,12 @@ The legs:
   this failure. Name the loudest case on its own: HTML through the page origin
   where the direct answer is not HTML. Check the precondition first: each
   probe's prefix is one `<EDGE_CONFIG>` proxies, otherwise the probe measures
-  the static file server and the leg is an error, not a pass.
+  the static file server and the leg is an error, not a pass. The same
+  equivalence proves an alias route (a second path to one backend route):
+  compare the alias and the original on the computed mapping (status, a hash
+  of the body, and the auth posture: both refuse without a token and both
+  answer with one), and add negative probes on the sibling prefixes the alias
+  must not capture.
 - **G2, a miss is a 404 and not the shell.** Through `<PAGE_ORIGIN>`, a few
   API-shaped paths that no location proxies (an unknown prefix, a near-miss of
   a real prefix, a path ending in `.json`) answer 404, and the body is not the

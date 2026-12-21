@@ -17,7 +17,7 @@ load_when:
   - "replace the artifact in the running instance and reload"
   - "stop the active harm before the pipeline can deploy"
 prevents: A fix is copied into a live instance without a per-invocation authorization or a disclosed drift debt, is verified by a string search that lies, and silently vanishes on the next ordinary deploy.
-est_tokens: 2098
+est_tokens: 2416
 ---
 
 # Suggested skill: live-patch-stopgap
@@ -120,6 +120,28 @@ given after the drift debt below was stated in full.**
    instantiated page names the reload at the point of use.
 7. **Verify, then report, in the same message.** A report of a patch whose
    effect has not yet been observed is a claim about the future.
+
+### Instantiation: a container runtime
+
+Observed in practice, the steps above on a container runtime:
+
+- **Inspect** (step 1): copy the application directory out of the running
+  container, `docker cp <container>:<app-dir> <scratch>`, and read the
+  runtime configuration inside it for the target framework version. Build
+  locally against that version: a newer local SDK that rolls forward does
+  not roll forward inside a runtime image pinned to the older one.
+- **Write into the writable layer** (step 4): `docker cp <artifact>
+  <container>:<path>` over the shipped file lands in the container's writable
+  layer; the image is untouched. On a distroless or chiseled image there is no
+  shell, so `docker exec` is unavailable and the daemon-mediated `docker cp`
+  is the mechanism.
+- **Ownership** (step 5): `docker cp` creates the copied file as root, so
+  check that the container's non-root user can read it before the reload.
+- **Reload** (step 6): `docker restart` keeps the writable layer and the
+  patch. Removing and recreating the container, `compose up -d` with a changed
+  definition, or a pipeline deploy each build a new container from the image
+  and discard the patch: that is the drift debt coming due, and the moment to
+  have landed the permanent fix.
 
 ## Phase 4 — Verification
 

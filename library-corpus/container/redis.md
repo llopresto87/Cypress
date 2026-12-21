@@ -22,7 +22,10 @@ it runs as one service from the official image, with its data directory
 - **User.** The entrypoint fixes ownership of the data and config directories
   in the basic cases, then drops from root to the `redis` user and removes
   unneeded capabilities. `--user`, or (from the 8 line) `SKIP_FIX_PERMS=1` and
-  `SKIP_DROP_PRIVS=1`, skip those steps.
+  `SKIP_DROP_PRIVS=1`, skip those steps. The `redis` user is uid 999 in both
+  variants, but its group is gid 999 on Debian and 1000 on Alpine (7.4 and 8.12
+  Dockerfiles), so switching variant over an existing volume or a
+  group-readable mount changes group access.
 - **Protected mode is off in the image.** The server's own default is
   `protected-mode yes` with `bind 127.0.0.1 -::1`, which accepts only loopback
   and Unix sockets while no password is set. The official image patches the
@@ -183,3 +186,5 @@ it runs as one service from the official image, with its data directory
 - https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/
 - https://github.com/redis/redis/blob/unstable/redis.conf
 - https://github.com/docker-library/redis
+- https://github.com/redis/docker-library-redis/tree/v8.12.2 (`debian/` and `alpine/`
+  Dockerfiles)

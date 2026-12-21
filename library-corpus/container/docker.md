@@ -70,6 +70,14 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
   image; `--no-cache` ignores the build cache; `--no-cache-filter <stage>`
   rebuilds one stage; `--progress=plain` prints step output (pipe it through
   `tee`, since build logs are not stored).
+- **Target platform**: `DOCKER_DEFAULT_PLATFORM` sets the platform of every
+  command that takes `--platform`, `docker build` included. With
+  `DOCKER_DEFAULT_PLATFORM=linux/arm64` on an x86_64 host, `docker build`
+  produces an arm64 image: a `FROM` without its own `--platform` pulls the
+  target platform, and a `RUN` for a foreign platform needs binfmt/QEMU on the
+  host. Compose builds read it too (see
+  [`docker-compose.md`](docker-compose.md), "Build platform"). A forgotten
+  export changes the CPU architecture of every later image.
 - **Tags vs digests**: an image is addressed by a mutable tag (e.g.
   `name:label`) or by an immutable content-addressed `@sha256:...` digest. Tags
   can be moved to point at new content; a digest always names exactly one image.
@@ -203,6 +211,24 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
   content-addressed pins, but an image id declared for comparison depends on the
   store type: the same image reads as a mismatch on a daemon using the other
   store. Record which store the declared value was measured on.
+- **`docker save` / `docker load` and image ids.** `docker save` saves every
+  platform variant present in the image store by default; `--platform` on
+  `save` and `load` needs API 1.48 or later. Observed in practice: an image id
+  stayed the same across `save` → `rmi` → `load` on one daemon with the
+  containerd store. Not established: the id after moving between daemons,
+  between a classic and a containerd store (see the bullet above), or after
+  `save --platform` narrows a multi-platform image. With the containerd store
+  (the default for fresh installs from Engine 29.0), upstream warns that
+  `docker save` "can fail or produce an incomplete archive without reporting
+  an error" when layer content is missing from the content store (lazily
+  pulled images): load the archive somewhere and compare ids before trusting
+  it.
+- **Never measure a release through a bare repository name.** `docker image
+  inspect <repo>` with no tag resolves `<repo>:latest`, the last image built or
+  pulled on that machine under that tag, and returns a valid id of the wrong
+  image. Pass the release's own tag or digest, and record the image id (and,
+  for pulled images, the RepoDigest; locally built images have none) next to
+  the tag it was read from. (observed in practice)
 - **A no-cache rebuild peaks well above its final footprint.** With the build
   cache disabled, near-identical images share no layers, and parallel builds
   stack their intermediate state on the same disk, so a build host can fill up
@@ -213,6 +239,25 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
   or base-image security fixes are never picked up), lower build parallelism for large
   topologies, and check free space before queueing a large rebuild. A full disk
   on the build host tends to surface as a failure of whatever was being built.
+  Parallelism can also take the daemon down: observed in practice, one
+  `docker compose up -d --build` of many images killed dockerd with
+  `fatal error: concurrent map iteration and map write` in BuildKit solver
+  frames, and after systemd restarted it the `restart: unless-stopped`
+  containers did not come back. No upstream release note names this trace. On
+  large topologies lower build parallelism (`COMPOSE_PARALLEL_LIMIT`, or build
+  in batches), and after any daemon restart check that the services came back.
+- **A memory ceiling set too low is not a readable error.** "By default, if an
+  out-of-memory (OOM) error occurs, the kernel kills processes in a container";
+  with a restart policy the container comes back and is killed again, so the
+  symptom is a restart loop, not a message. Size `mem_limit` /
+  `deploy.resources.limits.memory` from a measured peak. A build is not one of
+  the running containers: the peak of a first `up -d --build` on a shared host
+  is covered by no container ceiling. Observed in practice (Docker 29): a
+  cgroup memory kill can leave `State.OOMKilled` false, with only the restart
+  count moving and `Memory cgroup out of memory` in the kernel log;
+  `journalctl -k` without privilege prints nothing, so a grep of it reads as
+  "no OOM". `docker update --memory --memory-swap` raises a live cap without a
+  restart, and the next recreate discards it.
 - **A cache mount is not an artifact store.** When a producer and its consumer
   are separate `RUN` steps, the producer can be served from cache while the
   mount has been pruned, and the consumer fails with an unrelated-looking
@@ -235,6 +280,24 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
   `COPYFILE_DISABLE=1` on the archive and add `**/._*` and `.DS_Store` to
   `.dockerignore`. A direct `docker build` from macOS does not create them;
   only a tar, SMB or FAT hop does (observed in practice).
+- **`.dockerignore` patterns match whole path names, not suffixes.** Matching
+  follows Go `filepath.Match` plus `**`, so `**/.env` excludes files named
+  exactly `.env` and not `prod.env` or `x.env`; write `**/*.env` (and keep
+  `**/.env`) when every env file must stay out of the context. Observed in
+  practice: a context that relied on `**/.env` shipped a credentials file and
+  an internal docs tree into a build-stage layer (the final stage copied only
+  publish output, so the shipped image was clean). Check with a listing of the
+  build context, not by reading the rules.
+- **A CRLF script fails with an error that names the interpreter, not the line
+  endings.** A shell script checked out on Windows with CRLF fails at exec with
+  `cannot execute: required file not found` (or `no such file or directory`),
+  because the kernel looks for `/bin/sh\r`. An image entrypoint can strip `\r`
+  at build time, but a script run straight from a checkout or a bind mount (an
+  init script mounted into a database container, a healthcheck script) cannot
+  repair itself. Pin those paths in `.gitattributes` (`*.sh text eol=lf`, plus
+  `Dockerfile`, `*.sql`, templates): `eol=lf` keeps the index's LF in the
+  working tree at checkout. The trap: the repository blobs are LF, so every
+  Linux checkout works and only a Windows checkout breaks.
 - **A client older than the daemon's API floor fails**, with "client version X
   is too old". Observed in practice: a caller that read any non-zero
   `docker info` as "Docker not running" then skipped its work silently (a
@@ -242,6 +305,16 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
   version instead of negotiating reported "Could not find a valid Docker
   environment", so the tests that assumed Docker skipped themselves. Fix the
   client, not the daemon.
+- **The client's configuration reaches into containers and builds.** Observed in
+  practice: `proxies` in `~/.docker/config.json` injects `HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` into `docker run` containers, so an
+  `-e` allow-list is not the whole environment. With a remote current context, a
+  path check run locally and the daemon's bind mount see different filesystems.
+  `buildx build --iidfile <path>` deletes and rewrites that path, so give it a
+  private `mktemp -d`.
+- **`container prune -f` then `image prune -af` takes the rollback with it.**
+  Every stopped hand-started container goes, then its image (observed in
+  practice). Never run the pair as an unconditional post-deploy step.
 
 ## Testing
 - Build every Dockerfile variant in CI, not only the one being edited, and run
@@ -268,9 +341,24 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
 - Build cache and images accumulate until pruned; disk planning is in the
   pitfalls above.
 - Restart policies apply only to containers that were created successfully.
+- **`docker cp` into a container writes as root into the writable layer.**
+  "Files copied to a container are created with `UID:GID` of the root user"
+  unless `-a` keeps the source ownership, so a non-root process may not be
+  able to read what was copied. `cp` works on running or stopped containers and
+  needs no shell inside, which makes it the inspection and patch path for
+  distroless or chiseled images where `docker exec` has nothing to run.
+  Observed in practice: a copy survives `docker restart` (same container, same
+  writable layer) and is discarded by anything that recreates the container
+  (`rm` + `run`, `docker compose up -d` after a change, a redeploy).
+- **`timeout N docker exec` ends only the client**; the process in the container
+  keeps running, so arm a shorter deadline inside it. `docker cp` does not reach
+  a tmpfs mount (`/tmp` under `read_only`, say): use
+  `docker exec -i <c> tee <path> < file` (both observed in practice).
 
 ## Interop
-- Compose: [`container/docker-compose.md`](docker-compose.md).
+- Compose: [`container/docker-compose.md`](docker-compose.md); its builds
+  honour `DOCKER_DEFAULT_PLATFORM` for services with no `platform:` of their
+  own (Core API, "Target platform").
 - Base images: [`container/eclipse-temurin.md`](eclipse-temurin.md) for JVM
   runtimes, [`container/nginx.md`](nginx.md) for static frontends.
 - Image scanning: [`cli/trivy.md`](../cli/trivy.md).
@@ -301,3 +389,10 @@ multi-container wiring on [`container/docker-compose.md`](docker-compose.md).
 - https://docs.docker.com/engine/storage/containerd/
 - https://docs.docker.com/engine/storage/bind-mounts/
 - https://docs.docker.com/engine/deprecated/ (legacy builder fallback)
+- https://docs.docker.com/reference/cli/docker/ (environment variables,
+  `DOCKER_DEFAULT_PLATFORM`)
+- https://docs.docker.com/reference/cli/docker/image/save/;
+  https://docs.docker.com/reference/cli/docker/container/cp/
+- https://docs.docker.com/engine/containers/resource_constraints/
+- https://docs.docker.com/build/concepts/context/ (`.dockerignore` matching)
+- https://git-scm.com/docs/gitattributes (`eol=lf`)

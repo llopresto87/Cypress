@@ -16,7 +16,7 @@ load_when:
   - "refresh the demo data after a schema change"
   - "demo world with broken and empty cases"
 prevents: Rows injected by hand break foreign keys, vanish to purge jobs, crash screens on missing relations, touch real records, and are verified by counts no screen ever reads.
-est_tokens: 3097
+est_tokens: 3679
 ---
 
 # Suggested skill: seed-demo-world-for-manual-ui-review
@@ -155,6 +155,30 @@ variable (§3.2); the pitfalls (§5). This procedure adds three decisions:
 Gate: the script parses, and it runs inside one transaction from its first
 statement to its last.
 
+**When the seed must live inside the service** (an in-service seeder the
+service runs itself), observed in practice in two products:
+
+- It is off by default and opted in by a profile that only the staging
+  environment sets. A startup guard THROWS when the production profile is
+  active; prove the guard by starting with both profiles and watching the
+  start fail.
+- It runs after the application context is complete (an application runner),
+  never during bean construction.
+- Synthetic credentials are hashed at seed time with the live encoder. The
+  password is generated per run and never printed. Prove idempotency by
+  restarting with a DIFFERENT password and comparing a fingerprint of the
+  seeded rows: the world must not change.
+- A dormant unsafe seeder is deleted, not disabled: left in place it is a leak
+  and a re-enable risk, and a password it committed is treated as already
+  compromised. Search for other copies before calling it gone; one more turned
+  up unrecorded.
+
+**Reference data** in the world (a list of real places, a public catalogue)
+comes from public archives, with licence and retrieval date recorded, and
+per-row provenance in comment header lines the loader skips. A field that was
+synthesized is flagged as not citable as measured. When the provenance-backed
+corpus is absent, hand back rather than invent it.
+
 ### 3. Apply
 
 Ship the script to the host and feed it to the datastore's own client, inside
@@ -169,6 +193,24 @@ hand to get past an error.
 
 Gate: exit 0, and a second apply also exits 0 and leaves the same world
 (idempotency proved, not assumed).
+
+**Operating a loader on a live database** that someone else built (a demo
+loader with seed and reset commands), observed in practice:
+
+- A loader's exit code proves nothing when it hides database errors. Judge it
+  only by the lines it prints, and stop on any error line: the relational part
+  may have rolled back while a document-store part ran.
+- Count the affected tables first and keep that as BEFORE; write the expected
+  delta per table. Seeding twice replaces the seed; a reset returns the counts
+  to BEFORE.
+- Before a seed or a reset, take a backup into a folder OUTSIDE any directory
+  the deploy mirrors with delete, or the next deploy removes it. The backup
+  lists its files, each with a size above zero.
+- A reset stopped by a foreign-key error means demo activity points at seeded
+  rows. Never delete by hand: restore from the backup after the owner names
+  the files.
+- Synthetic rows carry markers a reader can see: reserved-domain emails, a
+  marker value, an id range.
 
 ### 4. Verify through the real API, as each screen does
 

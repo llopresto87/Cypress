@@ -731,6 +731,61 @@ class StatusAndPlantTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("environment_class 'sorta-prod' not in", r.stderr)
 
+    # Rule 13: a deviation whose `ends_when` fired is retired as `closed`, the
+    # base word, with the `status_evidence` that names what fired it. Before,
+    # `standing` was the only word, so a departure that had ended stayed
+    # standing in the graph.
+    _DEVIATION_KEYS = ("departs_from: secrets.transport-trust\n"
+                       "reason: verification hangs first-boot provisioning\nscope: bootstrap only\n"
+                       "ends_when: fleet configured\nrecorded_in: ADR-0002")
+
+    def test_deviation_closed_with_evidence_passes(self):
+        n = self._node_with("deviation.host-key", "deviation",
+            "status: closed\nstatus_date: 2026-01-01\n"
+            "status_evidence: fleet configured, recorded on the provisioning run\n"
+            + self._DEVIATION_KEYS)
+        r = run_lint(self._graph({"deviation.host-key": n}, self.PLANT))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_deviation_closed_without_evidence_fails(self):
+        n = self._node_with("deviation.host-key", "deviation",
+            "status: closed\nstatus_date: 2026-01-01\n" + self._DEVIATION_KEYS)
+        r = run_lint(self._graph({"deviation.host-key": n}, self.PLANT))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("status 'closed' requires 'status_evidence'", r.stderr)
+
+    def test_deviation_other_status_still_fails(self):
+        n = self._node_with("deviation.host-key", "deviation",
+            "status: superseded\nstatus_date: 2026-01-01\nsuperseded_by: deviation.other\n"
+            + self._DEVIATION_KEYS)
+        r = run_lint(self._graph({"deviation.host-key": n}, self.PLANT))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("deviation status must be 'standing' or 'closed'", r.stderr)
+
+    # Rule 14: the coverage record and the `grown:` flag can disagree; the
+    # lint keeps treating the plant as grown and says the flag is stale.
+    def _plant_graph(self, grown_line: str) -> Path:
+        self._n += 1
+        plant = self.tmp / f"p{self._n}" / "plant"
+        g = build_graph(plant / "docs", {"root": node_md("root", "root", owns=["root.map"])})
+        self.assertEqual(g, plant / "docs" / "graph", "harness: graph must sit at <plant>/docs/graph")
+        front = self.PLANT.replace("---\nplant:", f"---\n{grown_line}\nplant:", 1)
+        idx = g / "index.md"
+        idx.write_text(front + idx.read_text(encoding="utf-8"), encoding="utf-8")
+        (plant / ".cypress").mkdir()
+        (plant / ".cypress" / "coverage.json").write_text("{}\n", encoding="utf-8")
+        return g
+
+    def test_coverage_record_with_grown_false_warns(self):
+        r = run_lint(self._plant_graph("grown: false                       # set true by grow Phase 6"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("coverage record present but index.md reads grown: false", r.stderr)
+
+    def test_coverage_record_with_grown_true_does_not_warn(self):
+        r = run_lint(self._plant_graph("grown: true"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("coverage record present", r.stderr)
+
 
 # --------------------------------------------------------------------------
 # --plan output helpers
@@ -2624,6 +2679,18 @@ class NodeRouterLadderTests(_TmpCase):
             self.assertEqual([e["id"] for e in d["load"]].count("skill.alpha"), 1,
                              f"{t!r}: {d['load']!r}")
             self.assertLoadedAs(d, "skill.alpha", "named_path", task=t)
+
+    def test_inferred_only_path_route_adds_phrase_nodes(self):
+        """A file-pattern (`inferred`) hit is weak evidence of the owner: the
+        phrase-held nodes of any kind load beside it; a `named_path` hit keeps
+        the seed-skill addition alone."""
+        self.add_seed_skill_fixture()
+        t = "bump infra/main.tf and the velvet tundra"
+        d = self.route(t)
+        self.assertLoadedAs(d, "expertise.terraform", "inferred", "infra/main.tf", t)
+        self.assertLoadedAs(d, "subsystem.gamma", "phrase", "velvet tundra", t)
+        t = "fix src/app.py and the velvet tundra"
+        self.assertNotIn("subsystem.gamma", self.hows(self.route(t)), t)
 
     def test_path_route_skill_addition_is_capped(self):
         """PATH_ROUTE_SKILL_ADDITION_IS_CAPPED, failure PATH_ROUTE_SKILLS_OVER_CAP:

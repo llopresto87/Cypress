@@ -61,6 +61,13 @@ longer resolve, and mirror what it runs.
   server accepts only path-style requests (`<host>/<bucket>/<key>`). With it
   set, every subdomain of that name is reserved for bucket names.
 - **UI.** `MINIO_BROWSER=off` disables the embedded UI.
+- **CORS on the S3 API.** `MINIO_API_CORS_ALLOW_ORIGIN` (config key `api
+  cors_allow_origin`) lists the browser origins allowed, and defaults to `*`
+  (see Security defaults). The value is split on commas only, with no trimming,
+  and an empty element (a trailing comma) is rejected as "invalid cors value";
+  observed in practice, a space-separated list was taken as one origin and
+  matched nothing, so browsers got no `Access-Control-Allow-Origin`. Wildcards
+  such as `https://*.example.com` match.
 - **Images.** Upstream images are built on Red Hat UBI micro; an image built
   from the repository's `Dockerfile` expects a `minio` binary built first in
   the project root.
@@ -108,11 +115,27 @@ longer resolve, and mirror what it runs.
   Configure every client with the endpoint and path-style together.
 - **Serve public reads deliberately.** Either a narrow `mc anonymous set
   download` on a prefix, presigned URLs, or a proxy in front; never `public`
-  on a bucket holding anything else.
+  on a bucket holding anything else. Split public and private content by
+  bucket, chosen by upload path, so the decision does not rest on guessing at
+  keys.
+- **Assert privacy on every start.** A bucket policy persists until it is
+  removed: changing the code that sets a bucket's anonymous policy does not
+  change a bucket that already has one, so an installation upgraded from a
+  public-read layout keeps serving anonymously, and the configuration shows no
+  trace of it. When a bucket must be private, remove its anonymous policy
+  actively on every start (`mc anonymous set none <alias>/<bucket>`, or the
+  SDK's policy-delete call) and fail the start if the bucket cannot be
+  confirmed private. (observed in practice)
 - **Plan for the maintenance status.** The community line receives no further
   releases from the vendor; record that in the project's dependency page and
   keep the store behind the S3 API so another S3-compatible server can replace
   it without touching application code.
+- **A blanket `download` on a bucket also allows listing**, which defeats an
+  application-side guard when keys are derivable. For anonymous reads of one
+  prefix allow `s3:GetObject` on that prefix only, with no `ListBucket`, through
+  `mc anonymous set-json`. The server image's entrypoint prepends `minio` to
+  other commands, so override it to run the bundled `mc` (observed in
+  practice).
 
 ## General pitfalls
 - **A client left on virtual-host addressing fails against a default server.**
@@ -139,6 +162,14 @@ longer resolve, and mirror what it runs.
   any change on the project side (see the distribution status above).
 - **Parity is fixed per object.** Changing erasure-code parity later does not
   rewrite existing objects.
+- **A presigned URL is valid only at the host it was signed for.** SigV4 always
+  signs the `host` header, and an SDK presigns locally from its own configured
+  endpoint, with no request and no region lookup. A URL signed by a client that
+  points at an in-network service name works only at that name, and a reverse
+  proxy that rewrites the host breaks the signature (`403
+  SignatureDoesNotMatch`). Presign with a second client whose endpoint is the
+  public host and scheme; that host need not resolve from inside the
+  container, because signing makes no connection.
 
 ## Testing
 - Run the same image (same tag or digest) in tests as in deployment, with the
@@ -160,6 +191,12 @@ longer resolve, and mirror what it runs.
 - A bucket answers only authenticated requests until an anonymous policy is
   set; `mc anonymous set upload|download|public` opens a bucket or prefix to
   unauthenticated writes, reads or both.
+- CORS on the S3 API allows every origin until set:
+  `MINIO_API_CORS_ALLOW_ORIGIN` defaults to `*`, the server matches each request
+  origin against that list and allows credentials, so the default answers any
+  origin with that origin echoed back, and any site's script can drive
+  presigned or credentialed requests from a browser. Set it to the exact
+  browser origins (format under Install).
 - Health endpoints are unauthenticated by design and expose only a status
   code.
 - The UI is on by default (`MINIO_BROWSER=off` disables it); expose it only on
@@ -201,6 +238,9 @@ longer resolve, and mirror what it runs.
 - https://github.com/minio/docs/blob/main/source/reference/minio-server/settings/console.rst
 - https://github.com/minio/docs/blob/main/source/operations/deployments/baremetal-deploy-minio-as-a-container.rst
 - https://github.com/minio/docs/blob/main/source/operations/monitoring/healthcheck-probe.rst
+- CORS: `internal/config/api/api.go` and `corsHandler` in `cmd/routers.go` in
+  https://github.com/minio/minio
+- SigV4 signing (the signed `host` header): https://docs.aws.amazon.com/IAM/latest/UserGuide/create-signed-request.html
 - https://github.com/minio/docs/tree/main/source/reference/minio-mc and
   `minio-mc-admin` (`mc mb`, `mc anonymous set`, `mc admin policy attach`,
   `mc admin accesskey create`)

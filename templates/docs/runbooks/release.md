@@ -32,6 +32,11 @@ by design with the field that proves it is the designed verdict.
 
 ## Procedure (named commands)
 
+What the bare command does: `<the target, profile and certificate the
+zero-argument invocation selects, and each selecting variable with its
+default>`. A default that selects production is the owner's to confirm,
+not to inherit.
+
 1. Preflight / readiness check: `<cmd>`
 2. Build (produces the immutable artifact): `<cmd>`
 3. Migration (with its rollback): `<cmd>`

@@ -50,7 +50,9 @@ default is `ioredis`, which this page cites but does not own.
 - **Connection options that change behaviour** (ioredis names, as BullMQ
   documents them):
   - `maxRetriesPerRequest`: how many times a failed command is retried
-    before it throws. A `Worker` needs `null` (retry forever). BullMQ sets
+    before it throws; ioredis's own default flushes pending commands with an
+    error after every 20 retry attempts, and `null` waits forever. A
+    `Worker` needs `null` (retry forever). BullMQ sets
     `null` itself on connections it creates for a worker; a hand-built
     ioredis instance passed to a worker must already carry it. The two
     upstream pages word the consequence differently: the connections guide
@@ -61,7 +63,10 @@ default is `ioredis`, which this page cites but does not own.
   - `enableOfflineQueue`: ioredis buffers commands while disconnected. Set
     it to `false` on a producer `Queue` to fail fast; keep it on workers.
   - `retryStrategy`: for connections BullMQ creates, exponential backoff
-    between 1 and 20 seconds, retried forever.
+    between 1 and 20 seconds, retried forever. BullMQ substitutes this only
+    on the connections it builds: a hand-built ioredis client keeps the
+    ioredis default, exponential backoff capped at 5 seconds plus up to
+    199 ms of jitter.
   - `keyPrefix` (ioredis) is incompatible with BullMQ; use BullMQ's own
     `prefix` option to namespace queues.
 - **Other clients.** BullMQ ships adapters (`createIORedisClient`,
@@ -139,8 +144,9 @@ default is `ioredis`, which this page cites but does not own.
 - **Bound what you keep.** By default completed and failed jobs are kept
   forever. Set `removeOnComplete`/`removeOnFail` to a count or
   `{ age, count }` (keep few completed, many failed for inspection).
-- **Attach an `error` listener** to every `Worker` and `Queue`; without one
-  Node's unhandled `error` event can stop the worker.
+- **Attach an `error` listener** to every `Worker` and `Queue`; without one the
+  raw error goes to the console (5.81), and it can carry the Redis URL with its
+  credentials.
 - **Throw `Error` objects** from processors; anything else breaks failure
   handling. Use `UnrecoverableError` to fail without retrying.
 - **Scale with processes, then concurrency.** Several workers across
@@ -172,6 +178,12 @@ default is `ioredis`, which this page cites but does not own.
 - **Mixed versions during a rollout**: an older worker can break on a job
   that uses a feature only a newer producer knows. Upgrade every instance
   first, then ship code that uses the feature.
+- **Failures leak and go unrecorded** (read from the 5.81 source). Failed jobs
+  keep stack traces in Redis unless `stackTraceLimit: 0`. A job past
+  `maxStalledCount` is failed on a worker's next fetch without the processor
+  being run again, so the handler's terminal write never happens: repeat it in a
+  `failed` listener, idempotent and conditional on the record still being in
+  progress.
 
 ## Testing
 - Upstream ships no in-memory queue. Tests of real queue behaviour run
@@ -220,7 +232,11 @@ default is `ioredis`, which this page cites but does not own.
 ## Interop
 - Redis server, persistence, ACLs and TLS: [`container/redis.md`](../container/redis.md).
 - `ioredis` is the default client; node-redis, Bun's client and Valkey Glide
-  work through the adapters above.
+  work through the adapters above. The ioredis README itself recommends
+  node-redis for new projects, so Redis use outside BullMQ is a deliberate
+  client choice, not a reuse of ioredis because the lockfile already has it.
+  ioredis's Node.js floor, per its README: the 6 line needs Node.js 20 or
+  later, the 5 line Node.js 12 or later.
 - The PostgreSQL backend uses `pg`: see [`pg.md`](pg.md).
 - Validate configuration and payload shapes before `add` (for example with
   [`zod.md`](zod.md)), since the job data is untyped JSON at rest.

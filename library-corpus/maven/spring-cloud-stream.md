@@ -107,6 +107,17 @@ https://docs.spring.io/spring-cloud-stream/reference/, source on GitHub
   handlers log and drop the message unless a binder DLQ is configured; the docs
   say this is not acceptable in most cases. A consumer that always throws does
   not loop by default; a loop needs the next pitfall.
+- **A handler that swallows its own failure acks the message.** A consumer that
+  catches a downstream failure (a mail send, a template that does not exist)
+  and returns normally tells the binder the message succeeded, so it is
+  acknowledged and the failure is lost, with no retry and no DLQ entry. Rethrow
+  (a dedicated exception type keeps the cause readable in the log): the binder
+  then retries and hands the message to the error handling above, which drops
+  it or dead-letters it when a DLQ is bound. With `requeueRejected` at its
+  default `false`, a permanently failing message fails loudly and is discarded
+  instead of looping. Observed in practice: a silently swallowing consumer
+  passed every end-to-end check while delivering nothing, until the rethrow
+  made the failure visible.
 - **`requeueRejected=true` with `republishToDlq=false`** requeues and redelivers
   a poison message forever.
 - **A custom `error-handler-definition`** replaces the framework handlers, so a
@@ -127,6 +138,13 @@ https://docs.spring.io/spring-cloud-stream/reference/, source on GitHub
   convention but not this failure mode.
 - With several Rabbit binders, exclude `RabbitAutoConfiguration` so its
   configuration is not applied to both.
+- **A starter with no bindings is inert, and stays inert across a migration.**
+  The binder starter on the class path with no `spring.cloud.stream` bindings
+  in the served or local configuration binds nothing and publishes nothing.
+  Observed in practice: a framework-major migration that re-read build files
+  and code but not the externalized configuration carried such a dormant
+  starter across intact. Check the configuration, not the dependency list,
+  before assuming a service can publish.
 - Delivery semantics, ordering, partitioning and acknowledgement are the
   binder's and broker's properties; do not assume exactly-once or ordered
   delivery without configuring for it.
@@ -195,6 +213,13 @@ https://docs.spring.io/spring-cloud-stream/reference/, source on GitHub
 
 ### Stream 5 (train 2025.1, Boot 4)
 - Breaking changes for Jackson 3, JSpecify nullability, Framework 7 and Boot 4.
+- Observed in practice: functional-model code (`Consumer` beans, `StreamBridge`
+  calls) and the `spring.cloud.stream` binding configuration crossed from the
+  Stream 3 line to the Stream 5 line with no source or configuration change.
+  The breaking changes listed for Stream 4 and 5 fall on the annotation model
+  and on converter, Jackson and nullability behaviour, so a service already on
+  the functional model and on byte payloads migrates its messaging with the
+  train.
 
 ## Upstream docs
 - https://docs.spring.io/spring-cloud-stream/reference/

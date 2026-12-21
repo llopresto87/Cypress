@@ -15,6 +15,7 @@ requires:
 peers:
   - protocol.canonize
   - protocol.recover
+  - skill.explain-simply
 artifacts:
   - templates/prompts/handback-payload.md
 load_when:
@@ -150,7 +151,9 @@ should strive to be as understandable as possible". Before a choice is
 asked, it is explained in prose: what the earlier decision says, quoted;
 what changes, with one concrete example; what it costs; and what stays
 the same. If the owner says the explanation fell short, explain again
-and confirm the answer before building on it. Wherever this summary, or
+and confirm the answer before building on it. The full form, opened only
+on the owner's request and never on the session's own initiative, is
+`skill.explain-simply`; numbering stays here. Wherever this summary, or
 any message in the session, puts a choice in the owner's hands (an
 option set, an open question, a conflict between specialists, a
 ratification), it arrives as a numbered list of individually approvable

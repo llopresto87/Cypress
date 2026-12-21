@@ -38,7 +38,7 @@ The stable contract: how you run it, what it takes, what it returns.
 ```
 
 - **Inputs:** <args, flags, env vars, files, stdin — each with type/shape>
-- **Outputs:** <stdout/stderr/exit code, files written, side effects>
+- **Outputs:** <stdout/stderr, files written, side effects; exit codes in the gate grammar (0 clean, 1 finding, 2 declaration invalid, 3 could not run, 130 cancelled; docs/graph/skills/toolcraft.md) or the tool's own, stated in full>
 - **Preconditions:** <what must be true before running — services up, auth, cwd>
 
 Treat this section as the tool's public API. Changing it is a versioned

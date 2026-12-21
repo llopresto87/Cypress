@@ -2313,6 +2313,16 @@ def x462(base):
                                                          f"{imp.get('incomplete')!r}")
     except CaseFail as e:
         problems.append(f"arm unnamed (REPOSITORY_UNNAMED): {e}")
+    try:
+        u = unnamed_plant("excluded")
+        write(u.dir, CONFIG_PATH, json.dumps({"exclude": ["vendor/lib"]}) + "\n")
+        d = query(u, "build")
+        check("repository-unnamed" not in reasons(d), f"build holds a repository-unnamed record under "
+                                                      f"exclude: {d.get('incomplete')!r}")
+        check(not [h for h in d.get("hints", []) if h.get("hint") == "config-pattern-unmatched"],
+              f"the exclude pattern that names the repository is reported unmatched: {d.get('hints')!r}")
+    except CaseFail as e:
+        problems.append(f"arm excluded (REPOSITORY_UNNAMED): {e}")
     for name, kw in (("ignored", {"ignore": True}), ("named", {"named": True})):
         try:
             d = query(unnamed_plant(name, **kw), "build")

@@ -8,14 +8,18 @@ title: harden-docker-host, the ordered and verified security floor for a Docker 
 owns:
   - harden-docker-host.ordered-floor
   - harden-docker-host.verify-each-control
+  - harden-docker-host.root-owned-recovery
+  - harden-docker-host.temporary-port-exposure
 requires:
 load_when:
   - "harden the docker host"
   - "security baseline for an ubuntu docker server"
   - "audit an existing docker host's hardening"
   - "docker inside an lxc container fails"
+  - "read or copy root-owned files without sudo, the account is in the docker group"
+  - "temporarily expose an internal container port, give outside access to the database for a while"
 prevents: A host is called hardened because commands ran, while published ports bypass the firewall, password login stays on, and a firewall change applied in-session locks the operator out.
-est_tokens: 1768
+est_tokens: 2857
 ---
 
 # Suggested skill: harden-docker-host
@@ -88,7 +92,10 @@ control verify it is actually active:
    `userns-remap` against the existing named volumes and bind mounts on a
    copy or in a maintenance window first; `docker-host-hardening.md`
    (user-namespace remapping) says what breaks. Verify: the daemon socket is
-   not listening on any TCP port; container root ≠ host root.
+   not listening on any TCP port; container root ≠ host root. The same
+   equivalence is the one sanctioned way to reach root-owned files from an
+   account with no passwordless `sudo` ("Recover root-owned files through
+   daemon-group membership", below).
 4. **The ufw-vs-Docker-iptables trap.** Confirm a `-p`-published port is not
    reachable off-host *past* a firewall "deny"; bind sensitive ports to
    loopback (`127.0.0.1:host:container`) rather than trusting the host firewall
@@ -110,6 +117,73 @@ control verify it is actually active:
 Record each control as applied+verified or absent-with-reason in the host's
 `operations.md` / `verification.md` runbook: a hardening step that ran but
 asserted nothing is a green lie.
+
+## Recover root-owned files through daemon-group membership
+
+When the login account has no passwordless `sudo` but is in the daemon's
+group (step 3: that membership is root), files a container wrote as root can
+be read, copied or re-owned through a throwaway root container. A bind mount
+is not a sandbox: this is a privilege escalation, and it is auditable, because
+the daemon log records the API call. Do not reach for it where one `sudo`
+command would do.
+
+1. **Run a throwaway root container with the narrowest mount.** Mount only the
+   path you need, read-only when you only read it, and pass `--rm` so nothing
+   outlives the operation. A minimal image has BusyBox, not GNU tools: wrap
+   the command in `sh -c` and use BusyBox's flags.
+2. **Archive into a directory the calling user owns.** Write the archive
+   through a second mount of a directory the login user owns, so the result
+   is reachable without the container.
+3. **Extract and `chown` inside the container, and preserve ownership.** Where
+   files must land re-owned, do it inside the container, and keep the original
+   owners and groups instead of flattening every file to the login user: the
+   service that wrote them reads them back as its own user.
+4. **Verify from inside a container.** Compare sizes and file counts inside a
+   container, not as the login user: `du` run as the login user under-reports
+   or fails on directories it cannot traverse, and reads as a short copy.
+
+An operation that recurs wants a tool card (`skill.toolcraft`), not a
+remembered command line.
+
+## A temporary, authorized exposure of an internal port
+
+When the owner authorizes reaching an internal-only service port from outside
+for a bounded time (a database a migration tool must reach, say), expose it
+with a sidecar the deployment never touches. Observed in practice on a
+single-host Compose estate, measured before and after, with its end
+condition observed firing on a recorded reboot.
+
+1. **Mechanism: a forwarder outside the Compose project.**
+   `docker run -d --name <sidecar> --network host --restart=no <tcp-forwarder image>@sha256:<digest>`,
+   listening on `<port>` and forwarding to `<container-ip>:<port>`. Host
+   network plus the target's fixed container IP is deliberate: the sidecar
+   holds no endpoint on the project's network, so a `compose down` cannot fail
+   on a network with active endpoints, and a target recreated on a new IP
+   leaves the forwarder FAILING CLOSED (it listens with nothing behind it)
+   instead of following the target. The target container is untouched.
+2. **Prove what listens, at the protocol level.** A port that accepts a TCP
+   connection proves nothing about who answers. Speak the service's protocol:
+   for PostgreSQL, send the protocol's `SSLRequest` message and read the
+   one-byte answer (`N`, observed in practice, meant the server offered no
+   TLS). Then read the server's client-authentication configuration inside the
+   container and show that remote connections require a password scheme while
+   any trust rule is loopback-only.
+3. **Know its lifecycle before you report it.**
+
+   | event | effect on the sidecar |
+   |---|---|
+   | redeploy of the Compose project | neither sees nor removes it |
+   | target recreated on a new IP | listens with nothing behind it (fails closed) |
+   | host reboot | gone (`--restart=no`) |
+   | teardown | one `docker rm -f <sidecar>` |
+
+   The operator's expectation that "the next deploy will wipe it" is wrong, and
+   that is the load-bearing half of this table: the exposure ends by teardown
+   or reboot, never by a deploy.
+4. **Record the authorization chain exactly.** Who refused, who overrode, and
+   what corroborated the environment class, in the host's runbook as a
+   standing deviation with its end condition. The exposure becomes a finding
+   the moment the environment is promoted to a production class.
 
 ## Reference files
 

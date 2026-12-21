@@ -15,7 +15,7 @@ load_when:
   - "who maintains this file, human-maintained, script-generated, or AI-seeded"
   - "documentation drift versus the implementation, precedence rule, which one wins"
 prevents: A hand-edited generated file that nothing checks for staleness, and two documents that disagree with no rule for which one gets corrected.
-est_tokens: 893
+est_tokens: 1075
 ---
 
 ## 12. Every artifact has one maintenance contract; a generated one carries its marker, recipe, and staleness gate
@@ -34,7 +34,11 @@ because an agent's future attention is not a maintenance plan:
    advisory report, never a build failure. *Generated* means only that a
    deterministic script produced it: derivation was a category-3
    artifact's one-time seeding method, so it is never that artifact's
-   source of truth, and at most it feeds an advisory drift report.
+   source of truth, and at most it feeds an advisory drift report. A
+   baseline seeded from the current state stays marked unreviewed until a
+   human signs one increment. Before baselining from a working tree, run
+   `git stash list` and `git log --all -S <symbol>`: a fix sitting only in
+   a stash makes the drift gate defend the bug.
 
 Calling an artifact *generated* obliges four things together, or the
 word means nothing: an in-file marker, human- and machine-visible, at
@@ -45,8 +49,13 @@ every change made through the generator (the artifact is rebuild output,
 not source, so an upgrade regenerates it and counts none of it toward
 its change budget); and a staleness gate that fails when the artifact no
 longer matches its source. Record the input provenance (which revision
-of every input the artifact was derived from), because a green
-regeneration proves nothing without it. A committed, script-generated,
+of every input the artifact was derived from, and the branch each sibling
+repository was on), because a green regeneration proves nothing without
+it; derive from the integration branch, never from a release-candidate
+branch. Evidence that leaves the project as a deliverable (scan summaries,
+remediation summaries) is script output of the pipeline run: a model may
+read it and plan from it but never writes or edits it, because its value is
+that the same input yields the same bytes. A committed, script-generated,
 hand-editable file with nothing to catch the drift is a live defect, not
 a stylistic gap. Where two tools need the same content, author it once
 and generate the second view; the graft protocol's treatment of harness
@@ -68,7 +77,9 @@ the index is corrected, and the record names which copy drifted. A stale
 operational document is worse than none, because it is trusted at the
 moment it is used: every command in a runbook is expected to work, and a
 change that stales it fixes it in the same increment, or marks it stale
-where it can no longer be kept current. A citation to a decision record
+where it can no longer be kept current. Check delivered documentation
+against the code, never against other documents, and scope every
+guarantee: one that holds in one place is not stated as general. A citation to a decision record
 that does not exist is a finding, sharpest where it authorized weakening
 a control; label it inline-only provenance rather than following it as if
 a review had happened. A mechanism that grew enforcement points and

@@ -120,6 +120,21 @@ Upstream home: nginx.org (docs and CHANGES).
   upstream outage is an immediate client error. The `mail {}` module, by
   contrast, terminates the protocol and needs TLS material and an `auth_http`
   backend; it is not a pass-through.
+- **Rate limiting (`limit_req`)**: `limit_req_zone <key> zone=<name>:<size>
+  rate=<n>r/s|r/m` defines a leaky bucket per key value; `limit_req
+  zone=<name> [burst=N] [nodelay | delay=N]` applies it. Burst defaults to
+  zero; excess requests are delayed until the burst is exceeded, then refused;
+  `nodelay` serves the burst at once, and `delay=` (from 1.15.7) delays only
+  past a threshold. The refusal status defaults to **503** (`limit_req_status
+  429` is the conventional choice). Several `limit_req` lines may apply at one
+  level, and, like `add_header`, they are inherited only when the current level
+  declares none. "Requests with an empty key value are not accounted", which
+  makes a `map` the exemption tool: `map $request_method $post_addr { POST
+  $binary_remote_addr; default ""; }` limits only form posts, and `map $uri
+  $limit_req_key { default $binary_remote_addr; ~^/static-prefix/ "";
+  ~*\.(js|css|wasm|woff2?|png|svg)$ ""; }` leaves static assets uncounted
+  while the same zone brakes everything else. Rejections are logged with the
+  request line (see pitfalls).
 
 ## Idioms & best practices
 - Serve the SPA with the `try_files … /index.html` fallback in `location /`
@@ -153,15 +168,51 @@ Upstream home: nginx.org (docs and CHANGES).
   rate-limit bucket downstream). **Appending** with
   `$proxy_add_x_forwarded_for` keeps the chain, but every consumer downstream
   must then trust only the hops it knows. An identity provider behind the edge
-  usually asks for the overwrite.
+  usually asks for the overwrite. When appending, the rightmost entry is the
+  peer nginx observed and cannot be forged by the client, so a consumer that
+  reads exactly one hop from the right (a forward limit of one) cannot be
+  spoofed by header rotation, but only while nginx is the sole proxy in front:
+  adding a CDN or load balancer in front changes which hop is trustworthy.
 - Treat the access-log format as a decision. Any route that carries a
   credential in the URL (a token in a websocket handshake query string, a
   signed-link parameter) needs a format that omits or redacts the query string
   there. Mask with one `log_format` over a `map` chain at http scope, used by
   one `access_log` per server (the map is evaluated lazily, after location
-  selection); per-location `access_log` lines drift.
+  selection); per-location `access_log` lines drift. Log `$uri` rather than
+  `$request`.
+- Coarsen the client address in the access log, not in the limiter. An address
+  is personal data: truncate it through a `map` used only by the `log_format`,
+  `map $remote_addr $client_addr_trunc { ~^(?<v4>\d+\.\d+\.\d+)\. $v4.0;
+  ~^(?<v6>[^:]+:[^:]+): $v6::; default 0.0.0.0; }` (IPv4 keeps three octets,
+  IPv6 two groups). `limit_req` and `limit_conn` keep keying on the full
+  `$binary_remote_addr`, and upstreams still receive the full address in
+  forwarded headers; only the log record is coarsened. Restoring full
+  addresses is a deliberate, recorded change (why, for how long).
 - Classify requests on `$uri` (normalized, decoded, no query string), never on
   `$request_uri`, which a request such as `GET /x?/hub` can spoof.
+- Put a rate-limited route on a prefix location, not an exact match. Location
+  matching runs on the normalized `$uri` (percent-decoded, `merge_slashes`
+  applied), so a prefix such as `location ^~ /path/token` (no trailing slash)
+  is taken by every variant that still starts with it: `/path/token;x=y`,
+  `/path/token/`, `/path/%74oken`, `/path//token`. An exact `location =
+  /path/token` holding the `limit_req` lets those variants fall to another
+  location and its looser or absent zone. (observed in practice)
+- Size bursts against a page view, and exempt what a cold load pulls. One cold
+  load of a single-page application, especially one shipping many framework
+  files, fetches dozens of assets in parallel; a per-second ceiling over them
+  refuses part of the first load (observed in practice: 429s mid-load and
+  client-side "Failed to fetch" stream resets), and the asset count changes
+  with every build, so a ceiling picked today breaks on the next. Exempt static
+  assets by empty key (Core API, rate limiting) and keep a separate, tight zone
+  keyed on the address for the authentication surfaces, so no path shape
+  escapes it. A sign-in is itself several requests (authorize, login page and
+  its resources, form post, code exchange), and many users behind one NAT are
+  one address: be generous on burst and strict on the average rate (observed in
+  practice: a burst sized for one user failed a share of acceptance checks with
+  429). An administration console that is itself a JavaScript application
+  under a prefix pulls well over a hundred requests per cold load, none
+  exemptible: give it a large burst and make an address restriction (`allow
+  <cidr>; deny all;`) the control there, not a rate.
 - Scope security-header sets per application. A single content security policy
   written for one app and applied to every location can break another app
   behind the same edge, an identity provider's login page with inline scripts
@@ -179,7 +230,12 @@ Upstream home: nginx.org (docs and CHANGES).
   turns healthy).
 - `client_max_body_size` defaults to 1m (413 above it); raise it only on the
   upload location. Enable `gzip on` with `gzip_types` for JS, CSS and JSON.
-- Prefer a catch-all `default_server` that returns 444 to `if ($host …)`.
+- Prefer a catch-all `default_server` that returns 444 to `if ($host …)` for
+  plain HTTP. On 443, `return 444` acts after the TLS handshake, so a catch-all
+  that only returns 444 still needs, and presents, a certificate. Put
+  `ssl_reject_handshake on` (from 1.19.4) in the `listen 443 ssl
+  default_server` block instead: it refuses handshakes for names no other
+  server claims and needs no certificate.
 - Build an SPA with the right base href for a sub-path instead of rewriting it
   with `sub_filter`, which is unreliable.
 - `autoindex on` on an upload location makes it listable at the edge; record
@@ -275,7 +331,23 @@ Upstream home: nginx.org (docs and CHANGES).
   stale config.
 - **A hand-rolled `envsubst < tpl`** with no variable list blanks `$host`,
   `$uri` and `$remote_addr` (observed in practice; upstream's hook avoids it by
-  passing a list).
+  passing a list). Single-quote that list when running it by hand:
+  `envsubst '${APP_DOMAIN}'` passes the name, while in double quotes the shell
+  expands it and envsubst receives the value, which names no variable. Nothing
+  is substituted, `${APP_DOMAIN}` stays literal in `server_name`, every request
+  falls to the default server (a 444 catch-all drops it), and `nginx -t` still
+  passes (observed in practice). To apply a template edit, restart or recreate
+  the container so the image's entrypoint renders it again, instead of
+  rendering by hand and reloading.
+- **Rendering config with `sed`: the delimiter trap.** A delimiter that occurs
+  in the pattern or the replacement silently corrupts the substitution: `#`
+  breaks on a replacement carrying an nginx `#` comment; `,` breaks on a BRE
+  interval `\{0,1\}`, whose comma ends the pattern field (escape it
+  `\{0\,1\}`, as nginx's own image scripts do, or use ERE with a delimiter such
+  as `|`). Follow every rendering `sed` with a `grep -q` of the expected
+  result, so a base-image change that moves the edited line breaks the build,
+  not a production boot. Prefer the image's envsubst templates with an explicit
+  variable list. (observed in practice)
 - **`read_only: true` on stock nginx** fails on boot-time writes under
   `/etc/nginx` or the web root; move them to tmpfs first.
 - **SIGKILL to the master** orphans workers that keep the port bound; stop with
@@ -328,6 +400,19 @@ Upstream home: nginx.org (docs and CHANGES).
 - `add_header` without `always` skips error responses; the default access log
   records query strings.
 - `autoindex` is off by default; `client_max_body_size` is 1m.
+- `server_tokens` defaults to `on`: the version appears in the `Server` header
+  and on generated error pages; set `server_tokens off`. `ssl_session_tickets`
+  defaults to `on` (since 1.5.9), and a shared session cache does not turn
+  tickets off.
+- **Basic auth: the workers read the user file.** Observed in practice:
+  `auth_basic_user_file` is read by the worker processes at request time, not
+  by the root master at load, so the file and its directory must be readable by
+  the worker user (for example group `nginx`, directory 0750, file 0640, writes
+  root-only). A root-only 0700 directory passes `nginx -t` and boots, and then
+  a correct credential fails while a wrong one still gets 401. Generate the
+  file at container start without putting the password in argv: `htpasswd
+  -ciB -C 12 <file> <user>` with the password on stdin (`-i`), never `-b`; on
+  Alpine the binary comes from `apache2-utils`.
 - The stock `nginx.conf` has no security headers, no CSP and no rate limits;
   all are the operator's job.
 
@@ -375,7 +460,8 @@ stable line inherits the mainline changes before it.
 - `add_header` (the code list, `always`, inheritance): https://nginx.org/en/docs/http/ngx_http_headers_module.html
 - https://nginx.org/en/docs/http/ngx_http_proxy_module.html
 - `error_page` inheritance, `merge_slashes`: https://nginx.org/en/docs/http/ngx_http_core_module.html
-- `limit_req_log_level`: https://nginx.org/en/docs/http/ngx_http_limit_req_module.html
+- `limit_req`, `limit_req_zone`, `limit_req_log_level`: https://nginx.org/en/docs/http/ngx_http_limit_req_module.html
+- `ssl_reject_handshake`, `ssl_session_tickets`: https://nginx.org/en/docs/http/ngx_http_ssl_module.html
 - https://nginx.org/en/docs/http/websocket.html
 - https://nginx.org/en/docs/http/configuring_https_servers.html
 - https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html

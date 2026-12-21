@@ -120,7 +120,10 @@ before recording it. The checks, in the order a probe meets them:
   its own argument, where no shell parsing can reach it, over one that
   splices it into a combined string (a `ref:path` or `host:port` token),
   and quote every glob meant for the program so the shell passes it
-  through untouched.
+  through untouched. Worked case: zsh applies history modifiers after
+  `$var:`, so `"$ref:utilities/x"` applies `:u` and uppercases the path;
+  git exits 128 and an `if` reads that as "absent from this branch".
+  Write `"${ref}:path"`. Observed: `:t` fails silently, `:s` loudly.
 - **Exit code over emptiness.** Read the probe's **exit code**, never the
   emptiness of its output: a corrupted probe and a clean negative both
   come back empty, and only one of them means what you are about to write

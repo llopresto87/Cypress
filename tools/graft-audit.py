@@ -84,7 +84,9 @@ CLAUDE.md is compared after its `@AGENTS.md` import line and the blank line.
 
 install.sh copies every leaf of the seed's templates/docs/<rel> to the plant's
 docs/graph/<rel> when missing. A leaf still BYTE-IDENTICAL to its template at
-grow Phase 6 / graft Phase 7 was never filled: it is a scaffold posing as
+grow Phase 6 / graft Phase 7 was never filled, and so is one identical to any
+revision of that template the seed's Git history holds (a scaffold placed
+from an earlier release differs from today's template): it is a scaffold posing as
 knowledge, and a fresh agent routed to it reads placeholders as facts. Each one
 is reported as `UNFILLED docs/graph/<rel>`; --rename moves it to
 `<name>.unfilled.md` (the body survives, the router stops trusting it) and
@@ -127,6 +129,12 @@ nothing is not a pass. An entry whose sections say `none` declares that the
 graft merged and kept nothing, and passes. UNMAPPED is reported and does not
 gate. Run it last in Phase 7, after
 every remedy that re-ran the installer.
+
+With --before <pre-graft copy of the record> it first checks that the copy's
+bytes are a prefix of the record: the record is append-only, and an installer
+pass that replaced it with its one new entry leaves that entry readable and
+every earlier one gone. Such a record is TRUNCATED and fails the run; one the
+graft appended to is APPENDED.
 
 MODE 4 — harness homes (--harness)
 
@@ -177,6 +185,7 @@ Usage:
                  [--engine <plant-engine>:<seed-engine>]...
   graft-audit.py <plant-root> <seed-root> --unfilled [--rename | --prune]
   graft-audit.py <plant-root> <seed-root> --record <docs/graph/changelog.md>
+                 [--before <pre-graft copy of it>]
   graft-audit.py <plant-root> <seed-root> --harness
 --date is a PREFIX of the backup stamp install.sh writes (YYYYMMDD-HHMMSS), so
 `--date 20260101` audits a whole day and `--date 20260101-1632` audits the one
@@ -195,6 +204,7 @@ after they were renamed/removed. Exit 2 on a malformed command line.
 Dependency-free.
 """
 import difflib
+import hashlib
 import json
 import re
 import subprocess
@@ -213,7 +223,7 @@ _pw_spec.loader.exec_module(plant_walk)
 GENERIC_SIGNALS = ("this project's", "this program", "our stack", "our program",
                    "this plant", "our deploy", "in this program")
 
-VALUE_OPTIONS = ("date", "tokens", "engine", "base", "record")
+VALUE_OPTIONS = ("date", "tokens", "engine", "base", "record", "before")
 FLAG_OPTIONS = ("unfilled", "rename", "prune", "harness")
 
 
@@ -274,6 +284,9 @@ def parse_args():
     if len(pos) > 2:
         print(f"  !! unexpected extra arguments: {pos[2:]} — "
               f"did an option value go astray?")
+        sys.exit(2)
+    if opt.get("before") and not opt.get("record"):
+        print("  !! --before is the pre-graft copy of the --record file; add --record")
         sys.exit(2)
     if (opt.get("rename") or opt.get("prune")) and not opt.get("unfilled"):
         print("  !! --rename/--prune act on --unfilled findings; add --unfilled")
@@ -1004,7 +1017,8 @@ def main() -> int:
         action = "prune" if opt.get("prune") else "rename" if opt.get("rename") else None
         return audit_unfilled(plant, seed, action)
     if opt.get("record"):
-        return audit_record(plant, seed, Path(opt["record"]))
+        before = Path(opt["before"]) if opt.get("before") else None
+        return audit_record(plant, seed, Path(opt["record"]), before)
     return audit_backups(plant, seed, opt)
 
 
@@ -1057,13 +1071,26 @@ def _section_of(label: str):
     return next((s for s in KEPT_SECTIONS if name.startswith(s)), None)
 
 
-def _bullet_paths(text: str) -> list:
+# what may name a file anywhere in a bullet: a backtick, a `/`, a suffix, a *file
+MAY_NAME_A_FILE = re.compile(r"`|/|\.[A-Za-z][\w-]*(?![\w-])|\b[A-Z]\w*file\b")
+
+
+def _bullet_paths(text: str):
     """Each bullet names its file by its first backticked path, or its first
-    word, with one `{a,b}` group expanded."""
+    word, with one `{a,b}` group expanded. [] when it may name a file the audit
+    cannot read from it, and None when it is plainly prose."""
     head = re.split(r"\s+[—–]\s+|\s+-\s+", text, maxsplit=1)[0]
     tick = re.search(r"`([^`]+)`", head)
-    word = tick.group(1) if tick else (head.split() or [""])[0]
-    return _expand(word)
+    if tick:
+        return _expand(tick.group(1))
+    words = head.split() or [""]
+    word = words[0].rstrip(":,;.")
+    # the first word is the name when it stands alone, is set off by
+    # punctuation, or looks like a path
+    if (len(words) == 1 or words[0] != word or words[1].startswith("(")
+            or "/" in word or re.search(r"\.[A-Za-z][\w-]*$", word)):
+        return _expand(word)
+    return [] if MAY_NAME_A_FILE.search(text) else None
 
 
 def _expand(word: str) -> list:
@@ -1118,13 +1145,35 @@ def kept_artifacts(body):
     return out, declared_none
 
 
-def audit_record(plant: Path, seed: Path, record: Path) -> int:
+def record_kept_prefix(record: Path, before: Path) -> bool:
+    """The record is append-only: the pre-graft copy's bytes must be a prefix
+    of the record as it stands. A pass that rewrote the file with its one new
+    entry keeps the newest entry readable and loses every earlier one."""
+    try:
+        old = before.read_bytes()
+    except OSError:
+        print(f"  !! cannot read the pre-graft copy {before}")
+        return False
+    if record.read_bytes().startswith(old):
+        print(f"  APPENDED    {record}: its pre-graft {len(old)} bytes are unchanged")
+        return True
+    print(f"  TRUNCATED   {record}: its pre-graft {len(old)} bytes are not a prefix of "
+          f"it; the append-only record lost earlier entries. Restore them from "
+          f"{before} and append the graft entry after them")
+    return False
+
+
+def audit_record(plant: Path, seed: Path, record: Path, before=None) -> int:
     """MODE 3: every file the newest graft entry lists as merged or kept still
-    carries its plant delta."""
+    carries its plant delta, and, given the pre-graft copy, the record kept
+    every byte it had before the graft."""
     try:
         text = record.read_text(errors="replace")
     except OSError:
         print(f"  !! cannot read the graft record {record}")
+        return 1
+    if before is not None and not record_kept_prefix(record, before):
+        audit_record(plant, seed, record)
         return 1
     entry = newest_graft_entry(text)
     if entry is None:
@@ -1134,9 +1183,17 @@ def audit_record(plant: Path, seed: Path, record: Path) -> int:
     heading, body = entry
     items, declared_none = kept_artifacts(body)
     print(f"  record: {heading}")
+    # a first word that is a file of the plant is its name, however it reads
+    items = [(s, raw, p if p is not None else
+              [w for w in [raw.split()[0]] if (plant / w).is_file() or (plant / GRAPH_HOME / w).is_file()]
+              or None) for s, raw, p in items]
+    prose = [(s, raw) for s, raw, p in items if p is None]
+    for section, raw in prose:
+        print(f"  PROSE       a {section} bullet names no path, read as prose: {raw}")
+    items = [i for i in items if i[2] is not None]
     print(f"  merged or kept files listed: {sum(len(p) for _, _, p in items)}")
     if not items:
-        if declared_none:
+        if declared_none and not prose:
             print("  the entry declares no merged or kept file (`none`); nothing to re-check")
             return 0
         print("  NO-PATH     the entry lists no merged or kept file the audit can read "
@@ -1183,20 +1240,68 @@ def audit_record(plant: Path, seed: Path, record: Path) -> int:
     return 0
 
 
+def _blob_id(data: bytes) -> str:
+    """Git's object id for these bytes as a blob."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def template_history(seed: Path) -> dict:
+    """{rel: {blob ids}} of every committed revision of each templates/docs/
+    leaf, read from the seed's Git history in one pass ({} when the seed is
+    not a Git work tree). A leaf placed from an earlier template and never
+    filled differs from today's template and is still a scaffold."""
+    try:
+        r = subprocess.run(["git", "-C", str(seed), "log", "--format=", "--raw",
+                            "--no-abbrev", "--no-renames", "--relative", "--",
+                            TEMPLATE_DOCS], capture_output=True, text=True)
+    except OSError:
+        return {}
+    if r.returncode != 0:
+        return {}
+    prefix, out = TEMPLATE_DOCS.rstrip("/") + "/", {}
+    for line in r.stdout.splitlines():
+        if not line.startswith(":") or "\t" not in line:
+            continue
+        meta, path = line.split("\t", 1)
+        if not path.startswith(prefix):
+            continue
+        ids = {x for x in meta.split()[2:4] if x.strip("0")}
+        out.setdefault(path[len(prefix):], set()).update(ids)
+    return out
+
+
+def seed_wrote(seed: Path, src: Path, data: bytes) -> bool:
+    """Whether `data` is byte for byte the seed file `src`, today's or any
+    committed revision of it."""
+    if src.read_bytes() == data:
+        return True
+    try:
+        r = subprocess.run(["git", "-C", str(seed), "log", "--format=", "--raw", "--no-abbrev",
+                            "--no-renames", "--", src.relative_to(seed).as_posix()],
+                           capture_output=True, text=True)
+    except OSError:
+        return False
+    return r.returncode == 0 and _blob_id(data) in {
+        x for line in r.stdout.splitlines() if line.startswith(":") for x in line.split()[2:4]}
+
+
 def audit_unfilled(plant: Path, seed: Path, action) -> int:
     """MODE 2: report (and on request rename/remove) every docs/graph/<rel>
-    leaf byte-identical to the seed's templates/docs/<rel>."""
+    leaf byte-identical to the seed's templates/docs/<rel>, as it stands or at
+    any revision the seed's Git history holds."""
     if not (seed / TEMPLATE_DOCS).is_dir():
         print(f"  !! {seed} has no {TEMPLATE_DOCS}/ — not a seed root; "
               f"refusing a vacuous scaffold audit")
         return 1
+    history = template_history(seed)
     mirrored, unfilled, disclosed = 0, [], []
     for rel, f, t in scaffold_pairs(plant, seed):
         # a delivered blank form is byte-identical by design — it is the template
         if f.name.endswith(".template.md") or f.name.startswith("_"):
             continue
         mirrored += 1
-        if f.read_bytes() != t.read_bytes():
+        data = f.read_bytes()
+        if data != t.read_bytes() and _blob_id(data) not in history.get(rel, ()):
             continue
         if rel == VERIFICATION_RUNBOOK and has_executed_gate(f.read_text(errors="replace")):
             continue
@@ -1312,8 +1417,12 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
         # A node the plant authored (`origin: project`, a role adaptation
         # among them) is plant knowledge wherever it sits, even at a path a
         # seed node of the same name now backs.
+        # A seed template the plant never wrote in is machinery: the
+        # `origin: project` it carries is for the node it scaffolds.
         if rel.startswith("docs/graph/") and (not (is_seed_owned_graph_path(rel) and seed_backed)
-                                              or _fm_value(_frontmatter(b), "origin") == "project"):
+                                              or (_fm_value(_frontmatter(b), "origin") == "project"
+                                                  and not (rel.startswith("docs/graph/templates/")
+                                                           and seed_wrote(seed, src, b.read_bytes())))):
             knowledge_hits.append(b.relative_to(plant).as_posix())
         if not seed_backed:
             # A generated harness view has a seed GENERATOR rather than a seed
@@ -1331,7 +1440,10 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
                     body = codex_backup_text(body, block)
                 else:
                     body = without_adaptation_block(body, block)
-                hit = signals(body, [gen_text] + _always_loaded_texts(gen_text, seed))
+                # only the lines no generator text carries can be the plant's
+                seed_texts = [gen_text] + ([_seed_text_at(seed, base, gen)] if base else [])
+                seed_texts += _always_loaded_texts(gen_text, seed)
+                hit = signals("\n".join(_added_lines(body, seed_texts)), seed_texts)
                 if hit:
                     counts["CUSTOMIZED"] += 1
                     customized.append((b.relative_to(plant).as_posix(), hit))

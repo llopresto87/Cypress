@@ -69,6 +69,11 @@ inference servers) by setting `base_url`.
 - The key travels in a request header to `base_url`; a compatible backend
   reached over plain HTTP sees it in clear.
 - Keep the key out of source control (the README's `.env` advice above).
+- On a vLLM backend (per its security docs, retrieved 2026-12-21), `--api-key`
+  authenticates only endpoints under `/v1`, `/v2`, `/inference` and `/cohere`;
+  other endpoints on the same server, notably `/invocations`, are not
+  authenticated. Do not rely on `--api-key` alone: keep the server behind a
+  network boundary or an authenticating proxy.
 
 ## Operational behaviour
 - With the defaults a stalled request can hold its caller for the timeout
@@ -80,6 +85,22 @@ inference servers) by setting `base_url`.
 ## Interop
 - Any server implementing the OpenAI API can sit behind `base_url`; fields it
   adds go through `extra_body`.
+- vLLM as the backend (its OpenAI-compatible server; per the vLLM docs as
+  retrieved 2026-12-21):
+  - By default it applies the model repository's `generation_config.json`
+    sampling defaults when present (`--generation-config vllm` turns that
+    off), so a request that omits sampling parameters gets the model author's
+    defaults, not the server's.
+  - `chat_template_kwargs`, a request field sent through `extra_body`, passes
+    keyword arguments to the chat-template renderer, for example a model's
+    thinking switch.
+  - Message roles are rendered by the model's chat template, so the role
+    precedence an OpenAI model documents (`developer` over `system`) does not
+    carry over, and `system` against `user` is not an enforced trust boundary.
+  - Structured outputs go in
+    `extra_body={"structured_outputs": {"choice": [...]}}` (also `json`,
+    `regex`, `grammar`). A constraint is a control, not a proof: check that the
+    returned string is one of the allowed values.
 - The async client uses an HTTPX-based transport by default, and the README
   documents an optional `aiohttp` transport for higher concurrency.
 

@@ -1212,5 +1212,31 @@ rc=0; out="$(C "$P" --unit u 2>"$T/err")" || rc=$?
   && ok "X664 CYCLE_DRIVER_FALLS_BACK_TO_THE_TEMPLATE_ENGINE: with no usable engine the refusal says so, exit 2" \
   || bad "X664 CYCLE_DRIVER_FALLS_BACK_TO_THE_TEMPLATE_ENGINE (none)" "rc $rc; out: $out; err: $(cat "$T/err")"
 
+# CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION (Vitest, colour): Vitest's `Tests  N passed (M)` line,
+# with or without terminal colour codes, shows the tests ran
+x=0
+"$PY" - "$ROOT/tools/cycle.py" <<'PY' || x=1
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("cycle", sys.argv[1]); m = importlib.util.module_from_spec(s)
+sys.modules["cycle"] = m; s.loader.exec_module(m)
+plain = " Test Files  1 passed (1)\n      Tests  5 passed (5)\n"
+colour = " \x1b[2m Test Files \x1b[22m 1 passed (1)\n\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m5 passed\x1b[39m\x1b[22m\x1b[90m (5)\x1b[39m\n"
+for text in (plain, colour):
+    r = m.gate_read(text)
+    assert r["recognized"] and r["executed"] == 5 and not r["bad"], (text, r)
+r = m.gate_read("      Tests  1 failed | 4 passed (5)\n")
+assert r["executed"] == 5 and r["bad"] == 1, r
+PY
+[[ $x == 0 ]] && ok "CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION (Vitest, colour)" || bad "CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION (Vitest, colour)" "see above"
+
+# CYCLE_DRIVER_RUNS_A_GATE_QUIETLY: a backticked identifier in `Gate:` prose is
+# refused before any command runs, and no evidence row is written
+x=0; P="$T/pname"; setup "$P"
+"$PY" -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); t=p.read_text(); assert "- Phase: RED" in t; p.write_text(t.replace("- Phase: RED", "- Gate: the `UserStore` contract: `touch ran.marker` non-test\n- Phase: RED", 1))' "$P/docs/graph/plans/grill.md"
+rc=0; o="$(C "$P" gate 1 --unit u 2>&1)" || rc=$?
+[[ $rc -eq 2 ]] && grep -q 'backticks in `Gate:` are commands' <<<"$o" && grep -q UserStore <<<"$o" || x=1
+[[ ! -e "$P/ran.marker" && ! -s "$P/docs/graph/plans/u/evidence.jsonl" ]] || x=1
+[[ $x == 0 ]] && ok "CYCLE_DRIVER_RUNS_A_GATE_QUIETLY (a backticked name)" || bad "CYCLE_DRIVER_RUNS_A_GATE_QUIETLY (a backticked name)" "rc $rc: $o"
+
 if [[ $fail -ne 0 ]]; then echo "cycle driver: FAIL"; exit 1; fi
 echo "cycle driver: PASS"

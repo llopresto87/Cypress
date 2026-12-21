@@ -184,6 +184,17 @@ Read the automation marker from the environment the runner sets, and check it
   fires on a redirect (that is outcome (2), handled separately) and never on a
   malformed or revoked credential presented as if it were a permission gap —
   conflating the two sends whoever reads the remedy down the wrong fix.
+- **Print safety has two shapes, by where the text came from.** Text from the
+  server (a group name, a description) is allowlisted and replaced by a
+  placeholder where it is projected into output. Text from the repository's
+  own declaration is validated and refused, never substituted: there a false
+  positive is a hard exit with no legal remedy (renaming a group can revoke
+  per-pipeline authorisations), and the declaration is a transcription
+  channel that reviewer guidance tells reviewers not to "fix". Keep one
+  sanitisation choke point for both. The banned set is the C0 controls, DEL,
+  and the CI platform's in-band logging-command prefixes anywhere in a line
+  (the platform's library page names them), since a printed prefix turns
+  data into a pipeline command.
 - **A remedy line never names a vendor role or permission that nobody
   verified.** A maintainer follows that sentence literally; a plausible-sounding
   but unconfirmed role name turns the remedy into a wrong instruction with the
@@ -230,3 +241,5 @@ run there is treated as proof rather than as evidence.
   docs-librarian.
 - 2026-10-05: folded in the inert-name pitfall: only a declared source is
   audited, never an alias target or a run-time value (§5), by docs-librarian.
+- 2026-11-20: folded in the two print-safety shapes and the single
+  sanitisation choke point (§5), from a harvest.

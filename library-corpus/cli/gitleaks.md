@@ -32,23 +32,33 @@ a successor project. The repository is not archived.
   3. `GITLEAKS_CONFIG_TOML` (the file content);
   4. `.gitleaks.toml` in the scanned path;
   5. the built-in default config.
+  Step 4 and the ignore file are read from the target without being named
+  (see the implicit-config pitfall).
 - **Replacing versus extending.** A custom config **replaces** the default
   rules unless it says `[extend] useDefault = true`. `[extend] path = "<file>"`
   extends another file instead; the two cannot be combined, and `path` is
-  relative to where gitleaks was invoked, not to the base file. Extended rules
-  override same-id rules, allowlist arrays are appended (duplicates allowed),
+  relative to where gitleaks was invoked, not to the base file. A custom rule
+  with the same `id` as an extended one is **merged into it field by field**,
+  not swapped for it: the merge starts from the base rule and overwrites only
+  the fields the custom rule sets to a non-zero value (`description`,
+  `entropy`, `secretGroup`, `regex`, `path`), while `tags`, `keywords` and
+  `allowlists` are appended. A custom rule that replaces the default's regex
+  but leaves `entropy` unset therefore inherits the default's entropy floor and
+  keywords, and the default's allowlists keep applying to the new regex.
+  Global allowlist arrays are appended too (duplicates allowed),
   `disabledRules` drops inherited rules, and extension chains go two deep.
 - **Config shape.** `title`, `minVersion` (an older binary warns and may lack
   features), `[extend]`, `[[rules]]` and global `[[allowlists]]`. A rule has
-  `id`, `description`, `regex`, `secretGroup` (the capture group the entropy
-  check reads), `entropy` (minimum Shannon entropy), `path` (alone, a path-only
+  `id`, `description`, `regex`, `secretGroup` (the capture group that becomes
+  the finding's `Secret`; see the capture-group pitfall), `entropy` (minimum Shannon entropy), `path` (alone, a path-only
   rule; with `regex`, both must match), `keywords`, `tags`, its own
   `[[rules.allowlists]]` and, experimentally, `[[rules.required]]` (composite
   rules with `withinLines`/`withinColumns`). Regexes use Go's engine, which has
   no lookaheads.
 - **Allowlist semantics.** A finding is dropped if any allowlist matches.
   Inside one allowlist, `commits`, `paths`, `regexes` and `stopwords` combine
-  with OR by default; `condition = "AND"` requires all. `regexTarget` is
+  with OR by default; `condition = "AND"` requires all (but see the `dir` path exception under
+  Idioms). `regexTarget` is
   `secret` (default), `match` or `line`. Global allowlists win over rule ones,
   `targetRules` scopes a shared allowlist to named rules, and a listed commit
   is skipped entirely.
@@ -109,6 +119,25 @@ gitleaks git --baseline-path old.json --report-path new.json   # only new findin
   the captured secret, not the line; and `useDefault` and `path` cannot be
   combined in one `[extend]`. The anchored form was a reviewer's
   recommendation; the default-rule match itself was observed.
+- **Scope a path suppression to one rule.** With `[extend] useDefault = true`,
+  append a `[[rules]]` entry holding only the default rule's `id`, with
+  `[[rules.allowlists]]` `paths`: it merges into the default rule, and other
+  rules still read the file. Prove it with three synthetic controls: the
+  suppressed case, the same line elsewhere still reported, another rule in that
+  file still reported (observed in practice).
+- **In a `dir` scan a global `paths` entry ignores the condition.** The
+  directory walk (and archive unpacking) skips every file or folder that
+  matches any global `[[allowlists]]` `paths`, even with `condition = "AND"`
+  and a secret regex, so a second key in that file is never read. `git` mode
+  does apply the `AND`. To narrow by path and regex in `dir`, use a rule
+  allowlist or `targetRules`; a `.gitleaksignore` fingerprint names one finding
+  and has no such gap (source read, 8.25.0 to 8.30.1).
+- **Anchor an allowlist regex on a connection-string or URL rule.** An
+  unanchored entry meant to pass a credential-free JDBC or URL form also
+  matches a URL that carries `password=` or `user:pass@` elsewhere, and
+  silences it. Anchor it and exclude `@`, `?`, `;`, `&` and quotes from the
+  parts it accepts, for example
+  `^jdbc:[a-zA-Z0-9]+://[^@\s"'?;&]+/[^@\s"'?;&]+$` (observed in practice).
 - **Scan full history with `--redact`.** Raw reports hold the secret in
   `Secret` and `Match`. Observed in practice: keep raw reports out of the
   repository and of build artifacts; untracked raw copies sat one `git add -A`
@@ -136,6 +165,25 @@ gitleaks git --baseline-path old.json --report-path new.json   # only new findin
 - **A clean scan means no rule matched**, not that no secret exists. Default
   rules read lines, not structure: observed in practice, password hashes in
   JSON exports went unreported until a custom rule was written.
+- **The capture group decides what the Secret is.** If a rule's regex has
+  capture groups, the finding's `Secret` is group `secretGroup` when that is
+  set, otherwise the **first non-empty** group; with no groups it is the whole
+  match. The entropy floor and every rule allowlist (default
+  `regexTarget = "secret"`) are evaluated against that Secret. A custom rule
+  `(password|token)\s*[:=]\s*(\S+)` without `secretGroup = 2` makes the
+  *keyword* the Secret: its low entropy drops the finding silently, and the
+  rule's allowlists never fire because they test the keyword. Make the keyword
+  group non-capturing, `(?:...)`, or set `secretGroup`. Entropy is compared
+  with `<=`, so a Secret whose entropy equals the floor is dropped too.
+- **The config and the ignore file are read from the scan target,
+  implicitly.** With no `--config`, a directory target's `.gitleaks.toml` is
+  loaded (step 4 of the lookup). `.gitleaksignore` is loaded from the
+  `--gitleaks-ignore-path` location (default `.`, the working directory, as a
+  file or a folder holding one) **and** from the scan target, both. A "default
+  rules, no suppression" baseline run inside a repository that carries either
+  file measures that repository's config and suppressions, not the defaults:
+  move both out of the target, or scan a copy, and pass them explicitly when
+  the comparison matters.
 - **Custom-rule blind spots.** Observed in practice: a custom password rule
   that required quoted values missed unquoted dotenv lines. The default
   generic rule accepts both forms.
@@ -150,6 +198,10 @@ gitleaks git --baseline-path old.json --report-path new.json   # only new findin
 - `useDefault` and `path` in `[extend]` are mutually exclusive; the `extend`
   path resolves from the working directory.
 - Decoding and archive traversal are off unless asked for.
+- Observed in practice, three more ways a scan misleads. `gitleaks dir` does
+  not honour `.gitignore`. One rule's finding can hide another's on the same
+  line, so re-scan after each suppression. The rules' RE2 `\s` is ASCII-only:
+  an unquoted value followed by U+2028 escaped `generic-api-key`.
 
 ## Testing
 Upstream gives consumers no test guidance; it ships its own fixtures and
@@ -179,6 +231,12 @@ shapes below were observed in practice:
   bound it.
 - A secret present in several commits yields one finding and one fingerprint
   per commit.
+- **Generic findings are deduplicated against specific ones.** After
+  detection, a finding whose rule id contains `generic` is dropped when a
+  non-generic rule reported, on the same start line and commit, a Secret that
+  contains the generic one. The value is still reported once, by the specific
+  rule, so counts of `generic-*` findings fall when a specific rule is added or
+  fixed.
 - A config's `minVersion` makes an older binary warn instead of failing.
 
 ## Interop
@@ -207,3 +265,5 @@ Read the release notes for the version in use before relying on a config key.
 - https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml
 - https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml
 - https://github.com/gitleaks/gitleaks/releases
+- https://github.com/gitleaks/gitleaks/blob/v8.30.1/sources/common.go (path allowlists in
+  `dir` scans)

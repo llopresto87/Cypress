@@ -30,13 +30,18 @@ one applies. A page no node reaches is a page the router never surfaces.
    Write only claims backed by a retrieved source.
 2. **Where this project stands.** One row or paragraph per point of the
    standard. Each says either *measured*, with the file and line that show it,
-   or *not measured in this pass*.
+   or *not measured in this pass*. An upstream item that does not reach the
+   project's situation is declined with its reason, not scored. Where upstream
+   has no rule for the project's shape (several live majors at once, say),
+   score each live line separately.
 3. **Departures.** Anything the standard says not to do that this project does,
    written down with its reason. A departure the owner has decided to keep is
-   a `deviation.*` node, and the page links it.
+   a `deviation.*` node, and the page links it. An observation that no
+   standard reaches is recorded as an observation, never as a violation.
 4. **What was not measured.** Every page ends with this section: the parts of
    the standard this pass did not check, so the next reader knows where the
-   page's silence is ignorance rather than compliance.
+   page's silence is ignorance rather than compliance. It also names the
+   upstream lists that were not retrieved.
 
 ## What a page links instead of restating
 

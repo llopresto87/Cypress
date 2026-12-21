@@ -49,8 +49,14 @@ all differ. Reference: https://docs.micrometer.io/tracing/reference/.
   `management.zipkin.tracing.{endpoint,connect-timeout,read-timeout,encoding}`
   keys carry an error-level deprecation in the Boot 4 metadata, and an
   error-level property is not bound, so `MANAGEMENT_ZIPKIN_TRACING_ENDPOINT`
-  does nothing. The metadata dates the deprecation earlier, but the Boot 3
-  reference still lists the old key as current, so treat it as a Boot 4 break.
+  does nothing. The metadata dates the deprecation earlier (`since: 3.2.0` on
+  all four keys), but the Boot 3 reference still lists the old key as current,
+  so treat it as a Boot 4 break. Two more Boot 4 renames are error-level in the
+  same metadata, so the old key is not bound:
+  `management.tracing.brave.span-joining-supported` became
+  `management.brave.tracing.span-joining-supported`, and
+  `management.zipkin.tracing.export.enabled` became
+  `management.tracing.export.zipkin.enabled` (both since 4.0.0).
 - **Log correlation.** With Micrometer Tracing, Boot adds a correlation id built
   from the `traceId` and `spanId` MDC values to log lines by default.
 

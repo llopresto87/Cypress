@@ -131,6 +131,26 @@ def extract_section(text: str, heading: str) -> str:
     return "".join(lines[starts[0]:end])
 ```
 
+### Audit checks
+
+`router audit` resolves every route, and the same dependency-free tier is the
+cheap place for the checks that keep the repository safe to pack:
+
+- **Enumerate what could be committed, not what is.** List with
+  `git ls-files --cached --others --exclude-standard -z` (regular files only),
+  so a new unsafe artifact is caught before its first commit.
+- **Scan examples, not only files.** Read fenced code in Markdown and the
+  shell scripts, hooks and workflow files for unsafe executable examples (a
+  command that renders decrypted vault variables, a vault `view` or
+  `decrypt`), so the documentation cannot teach them.
+- **Broken local Markdown links** are errors.
+- **Tracked operational logs and legacy expect-style scripts** are errors, and
+  a credential in an expect `send` line is a finding of its own.
+- **A removed linter configuration key fails the audit.** A key that the linter
+  no longer reads makes the lint silently stop linting what it named.
+- **Warn when an always-on instruction file exceeds a line cap**: every line
+  of it is paid in every session.
+
 ## 4. Portable vs blueprint
 
 - **Portable (carry over):** the profile / chunk / topic model; dedupe by
@@ -154,6 +174,11 @@ def extract_section(text: str, heading: str) -> str:
 - **The denylist is a floor, not a scanner.** It refuses paths by shape; it does
   not inspect content. A secret in an ordinary-looking file still needs the
   publication gate (`tool-corpus/ops/outgoing-tree-secret-gate.md`).
+- **A prose list of refused paths drifts from the predicate.** A documented
+  directory denial can go unimplemented while suffix rules happen to catch
+  most of what lives there. Derive the documented list from the executable
+  predicate, or have the audit assert that every documented category is
+  refused.
 - **The pack is generated output.** Write it to stdout or an ignored path and
   say "do not commit" in its header; a committed pack goes stale and becomes a
   second home for every file it copied.
@@ -187,3 +212,5 @@ same arguments produce byte-identical manifests on two runs.
 
 - 2026-10-14: created as a blueprint from a stdlib packet router whose test
   resolves every route; profile sizes, topics and paths stay with the project.
+- 2026-11-20: added the audit checks (§3) and the documented-versus-executed
+  denylist pitfall (§5), from a harvest.

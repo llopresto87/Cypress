@@ -41,6 +41,12 @@ release-train matrix of module line, minimum driver and tested servers).
   collection name is the simple class name with a lower-case first letter
   (`SavingsAccount` → `savingsAccount`); `@Document(collection = "...")`
   overrides it. Nested objects are stored embedded, not as references.
+- **Id mapping:** a property named `id` (or annotated `@Id`) of type `String`
+  or `BigInteger` is converted to and stored as an `ObjectId` when the value
+  converts, and stored as it is when it does not. `@MongoId` keeps the
+  property's actual type, and `@MongoId(FieldType.…)` converts to the declared
+  type; with either, a missing id gets a new `ObjectId` converted to that type.
+  Ids are generated for `String`, `ObjectId` and `BigInteger` properties.
 - **Type hints:** `DefaultMongoTypeMapper` stores the fully qualified class
   name under `_class` for top-level documents and for values whose type is a
   subtype of the declared property type. `@TypeAlias("...")` stores a short key
@@ -48,6 +54,13 @@ release-train matrix of module line, minimum driver and tested servers).
   (first save, or the initial entity set).
 - **Repositories:** interfaces extending `MongoRepository<T, ID>`, with CRUD and
   derived query methods; `@Query` for JSON queries.
+- **New or existing on `save`:** repository `save` uses Spring Data's
+  entity-state detection. A `@Version` property that is `null` (or `0` when
+  primitive) means new; without one, the id decides, `null` (or `0`) meaning
+  new. An entity implementing `Persistable` decides through `isNew()`; under
+  `AccessType.PROPERTY` the `Persistable` accessors are persisted too, so mark
+  them `@Transient`. On `MongoTemplate`, `insert` fails on an existing id and
+  `save` overwrites the document with that id.
 - **`MongoTemplate`:** queries, updates and aggregations the repository
   abstraction does not cover.
 - **Indexes:** `@Indexed` and `@CompoundIndex` create indexes only for
@@ -64,13 +77,22 @@ release-train matrix of module line, minimum driver and tested servers).
 - **GridFS:** `GridFsTemplate`/`ReactiveGridFsTemplate` store, find and delete
   files with metadata. GridFS is for files beyond the 16 MiB BSON document
   limit; the default bucket `fs` uses the `fs.files` and `fs.chunks`
-  collections.
+  collections. MongoDB does not support sort criteria when retrieving GridFS
+  files, so `GridFsTemplate.find` disregards any sort on the `Query` handed to
+  it; sort the results in the application.
 - Collections are schemaless: no DDL, no entity-relationship mapping. Related
   data is embedded or referenced by id, not joined.
 
 ## Idioms & best practices
 - Use `MongoRepository` for CRUD and simple queries; drop to `MongoTemplate`
   for aggregation pipelines and complex updates.
+- Update nested arrays in place instead of replacing the document:
+  `Update.filterArray(...)` (from 2.2) adds `arrayFilters` for the filtered
+  positional operator, so `set("items.$[item].values.$[v].x", ...)` with one
+  `filterArray` per identifier updates the matching elements. The
+  `CriteriaDefinition` given to `filterArray` goes to the driver "without
+  further type or field mapping": use the stored field names, not the property
+  names.
 - Declare `@Document(collection = "...")` when the collection name must
   survive a class rename, and `@TypeAlias` on persisted types that may be
   renamed or moved.
@@ -110,6 +132,15 @@ release-train matrix of module line, minimum driver and tested servers).
   written under the old defaults is read with whatever is now configured, so
   set the old representation explicitly when upgrading (an inference from the
   removed defaults).
+- **`isNew()` disagreeing across stores.** Observed in practice: an `isNew()`
+  that tests for a blank string instead of `null` makes an empty-string id
+  "new" in one store while the default detection elsewhere treats it as
+  existing, so stores sharing a base class can disagree on the same id.
+- **A repository scan that finds nothing fails nothing.** Observed in
+  practice: a misspelled `@EnableMongoRepositories(basePackages = …)` matches
+  no interface and raises no error, and stays hidden while the module's beans
+  are plain `@Repository` classes. Check that the scan finds the repository
+  interfaces it is meant to.
 - Schemaless collections mean a mapping mistake fails at read or write time,
   not at a schema check.
 
@@ -131,6 +162,11 @@ release-train matrix of module line, minimum driver and tested servers).
   objects, and the reference says to sanitize strings passed to it. The escape
   guarantee covers `String` parameters only, not `Map` or `Document`
   arguments.
+- Request text used in a regex match (a derived `Regex` query method or a
+  `@Query` `$regex`) is pattern syntax: quote it with `Pattern.quote`
+  ("Metacharacters or escape sequences in the input sequence will be given no
+  special meaning") before a case-insensitive match. The server's regex engine
+  is PCRE2 from MongoDB 6.1; its `$regex` page says nothing on quoting input.
 - Boot's default target is an unauthenticated `mongodb://localhost/test`;
   credentials and TLS (`spring.mongodb.ssl.*` on Boot 4) are opt-in.
 

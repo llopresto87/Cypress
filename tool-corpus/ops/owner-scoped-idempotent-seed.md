@@ -62,7 +62,8 @@ DEMO_PASSWORD="$(cat "$DEMO_PASSWORD_FILE")" \
   a credential"), so the command line names the file and never the value.
 - **Verifier outputs and exit codes:** one `PASS` or `FAIL` line per login and
   check, a summary; exit 0 all passed, 1 any failed, 2 a usage error, an
-  unreadable plan, a missing environment variable or a plan with no check.
+  unreadable plan or a plan with no check, 3 a missing environment variable
+  (the environment cannot run the plan as declared).
 - **Preconditions:** a current dump; the live schema read before writing the
   seed (step 0 below); a way to run the engine client against the target.
 
@@ -236,7 +237,8 @@ Usage:
 The plan names logins and checks (see the page). Secrets never sit in the
 plan: a value written "${NAME}" is read from the environment variable NAME.
 Exit 0: every login and check passed. Exit 1: any failed. Exit 2: usage error,
-an unreadable plan, a missing environment variable, or a plan with no check.
+an unreadable plan, or a plan with no check. Exit 3: a missing environment
+variable.
 """
 import argparse
 import json
@@ -254,11 +256,15 @@ class PlanError(Exception):
     pass
 
 
+class EnvironmentMissing(PlanError):
+    """The plan is valid but this environment cannot run it (exit 3)."""
+
+
 def env_expand(value):
     if isinstance(value, str):
         def sub(m):
             if m.group(1) not in os.environ:
-                raise PlanError(f"environment variable {m.group(1)} is not set")
+                raise EnvironmentMissing(f"environment variable {m.group(1)} is not set")
             return os.environ[m.group(1)]
         return VAR.sub(sub, value)
     if isinstance(value, dict):
@@ -526,6 +532,9 @@ def main():
         return 2
     try:
         plan = load_plan(a.plan)
+    except EnvironmentMissing as exc:  # caught first: could not run, not invalid
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
     except PlanError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -650,3 +659,6 @@ verifier.
   disk only, in a file no model ever reads, and never in docs, plans, tests a
   model reads, or the seed; the hash-only rule stands. §2 and §5 say how the
   value reaches the verifier without passing through a model.
+- 2026-11-20: exit codes aligned with the durable-gate grammar: a missing
+  environment variable exits 3 (`EnvironmentMissing`, caught before the
+  plan's other errors), usage and plan errors stay 2.

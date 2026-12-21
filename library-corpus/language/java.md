@@ -66,6 +66,7 @@ Language and platform features by the release that made them final:
 | 16 | records (395), pattern matching for `instanceof` (394) |
 | 17 | sealed classes (409) |
 | 21 | pattern matching for `switch` (441), record patterns (440), sequenced collections (431), virtual threads (444), generational ZGC (439) |
+| 24 | Class-File API, `java.lang.classfile` (JEP number not recorded here) |
 | 25 | scoped values (506), compact source files and instance main methods (512), flexible constructor bodies (513), compact object headers (519), generational Shenandoah (521), Key Derivation Function API (510) |
 
 - **Virtual threads** (21) are JDK-managed lightweight threads for the
@@ -73,6 +74,16 @@ Language and platform features by the release that made them final:
   entry point.
 - **Sequenced collections** (21) add interfaces with uniform first/last access
   and reverse-order views for collections with a defined encounter order.
+- **Reading compiled classes: the Class-File API** (final in 24; its package
+  Javadoc says "Since: 24" and is not marked preview).
+  `ClassFile.of().parse(bytes)` returns a `ClassModel`, "an immutable
+  description of a class file". It is inflated lazily, so models "may not be
+  thread safe" and an accessor can throw `IllegalArgumentException` on a
+  malformed class file long after `parse` returned.
+  `ClassModel.constantPool()` is "a lazily-inflated, read-only view of the
+  constant pool". Standard attributes have interfaces in
+  `java.lang.classfile.attribute` and mappers in `Attributes`; an
+  unrecognized attribute is an `UnknownAttribute` (raw bytes only).
 - The JDK 25 page also lists preview and incubator items (stable values,
   structured concurrency, primitive types in patterns, the vector API, module
   import declarations); they are not part of the stable language.
@@ -86,6 +97,20 @@ Language and platform features by the release that made them final:
   need no change. JDK 24 removes most of that pinning (JEP 491).
 - Upgrade a library that needs deep reflection into JDK internals; treat
   `--add-opens` as a stop-gap with an owner and an exit.
+- **A reference scan over bytecode reads more than instructions** (observed in
+  practice, hardened against bypasses found in review). To find every type a
+  class can touch, walk the constant pool (class entries, member refs, and
+  `NameAndType` descriptors, which name types that appear only in a
+  signature); `ldc` of a class or `MethodType` constant; annotation values
+  (`AnnotationValue.OfClass`, `OfArray`, `OfAnnotation`, recursively) in all
+  six runtime annotation attributes; the `AnnotationDefault` of an annotation
+  interface; and `Signature` attributes on every attributed element (class,
+  field, method, `Code`, record component). Reflection by name
+  (`Class.forName("...")`) is a String constant, not a class entry, and needs
+  its own rule. Load an owner for an assignability check with
+  `Class.forName(name, false, loader)` so the scanned class's static
+  initializer does not run. Nest membership is two-sided: the class's
+  `NestHost` names the host and the host's `NestMembers` lists the class.
 - Observed in practice: a modern language level says nothing about the dialect
   the code is written in. Compiling at 17 does not mean the code uses records,
   `sealed` or patterns; read the module before assuming its idioms, and write in
@@ -113,11 +138,41 @@ Language and platform features by the release that made them final:
   run time prints the warning unless the agent is passed with `-javaagent` or
   `-XX:+EnableDynamicAgentLoading` is set. JEP 451 names serviceability tools;
   its reach into mocking libraries is an inference.
+- **A text search over Java source is not a token search.** Unicode escapes
+  are translated before lexical analysis, so `\u0061bc` declares `abc`, and a
+  `\u000a` inside a `//` comment ends the comment and makes the rest of the
+  line code. Identifiers compare "after ignoring characters that are
+  ignorable": `Character.isIdentifierIgnorable` is true for the non-whitespace
+  ISO controls `\u0000`-`\u0008`, `\u000E`-`\u001B` and `\u007F`-`\u009F`
+  (NEL included) and for every `FORMAT` character (soft hyphen U+00AD,
+  zero-width space U+200B), so a name can carry invisible characters a grep
+  misses. `$` is a legal identifier character. `permits`, `record`,
+  `sealed`, `var` and `yield` are contextual keywords: ordinary identifiers
+  elsewhere, but not legal type names (`non-sealed` is a keyword that can never
+  be an identifier). A rule that must hold
+  against adversarial source checks bytecode, or normalizes escapes and
+  ignorables first (observed in practice: each of these bypassed a
+  source-text rule).
+- **`Double.MIN_VALUE` is the smallest positive nonzero `double`**, not the
+  most negative value, so a running maximum seeded with it never selects a
+  value at or below zero (observed in practice as a recorded defect). Seed a
+  maximum with `Double.NEGATIVE_INFINITY` (or `-Double.MAX_VALUE`), or take
+  the max over the values.
 - **Scanners do not see the JVM** (observed in practice). The compile level is a
   compiler flag, not an artifact, so an SBOM or CVE scan built from the build
   descriptor never lists the JDK or JRE that runs. Only a base-image scan, of a
   base pinned closely enough to be reproducible, makes the runtime visible. See
   [`eclipse-temurin`](../container/eclipse-temurin.md).
+- **An untrusted number can exhaust the heap after it parses.**
+  `new BigDecimal(text).toPlainString()` on an exponent such as `1e999999999`
+  or `1e-999999999` throws `OutOfMemoryError`, decoding through `double` gives
+  `Infinity`, and Jackson's `getDecimalValue()` loses the source spelling
+  (observed in practice). Keep the token text and bound the exponent-free
+  length, computed arithmetically from that text, zero mantissas included,
+  before building anything.
+- **A line-based regex lint stops at more than `\n`.** Without `DOTALL`, `.`
+  does not match U+0085, U+2028 or U+2029, so `secret.*` fails to match across
+  one and the rule is bypassed (observed in practice).
 
 ## Testing
 - Run the suite on the runtime that production uses, and on the newest LTS as
@@ -135,6 +190,9 @@ Language and platform features by the release that made them final:
   (JEP 451).
 - Strong encapsulation (17) closes reflective access to JDK internals unless a
   flag opens it; every `--add-opens` widens that again.
+- A heap dump holds every secret in memory: keep
+  `-XX:+HeapDumpOnOutOfMemoryError` off in production unless the dumps are
+  protected.
 - **A secret file that is never wider than its mode and never a link.**
   `Files.newByteChannel(path, Set.of(CREATE_NEW, WRITE, NOFOLLOW_LINKS),
   PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("r--------")))`
@@ -156,9 +214,22 @@ Language and platform features by the release that made them final:
   that remain available (a floor of years, per distribution, which moves) and
   the quarterly security content (plant framing of the Temurin support page).
 - Non-LTS releases leave support when the next release ships.
-- Container-aware heap sizing is on
-  [`eclipse-temurin`](../container/eclipse-temurin.md), under Install, setup and
-  configuration.
+- **Compact strings and memory budgets.** By default a String of only Latin-1
+  characters takes one byte per char; one character outside Latin-1 makes the
+  whole string UTF-16, two bytes per char. A budget computed from UTF-8 byte
+  length therefore understates heap use, about twice for mostly-Latin text
+  with one wider character; charge `max(utf8Length, 2 * length())` where a
+  heap bound matters. `-XX:-CompactStrings` forces UTF-16 for every string.
+  The launcher also reads options from `JDK_JAVA_OPTIONS` (prepended, with a
+  notice on stderr) and the JVM from `JAVA_TOOL_OPTIONS`, so whoever controls
+  the environment can change the budget.
+- **The OOM flags are heap-only.** `-XX:+HeapDumpOnOutOfMemoryError` (off by
+  default) "applies only to `OutOfMemoryError` exceptions caused by Java Heap
+  exhaustion; it does not apply to `OutOfMemoryError` exceptions thrown
+  directly from Java code" or to other resource exhaustion. The exit flag,
+  direct-buffer exhaustion, the kernel OOM kill and the direct-memory default
+  are on [`eclipse-temurin`](../container/eclipse-temurin.md), with
+  container-aware heap sizing under Install, setup and configuration.
 
 ## Interop
 - **Spring.** Spring Framework 6 and Spring Boot 3 require Java 17 and
@@ -215,5 +286,8 @@ and PEM encodings are previews. The 32-bit x86 port is removed (JEP 503).
 - https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html and the 25 equivalent
 - https://www.oracle.com/java/technologies/javase/23-relnote-issues.html
 - https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html (class-file versions)
+- https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html (lexical structure: Unicode escapes, identifiers, contextual keywords)
+- https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html (Class-File API)
+- https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html (`JDK_JAVA_OPTIONS`, `CompactStrings`, the OOM and direct-memory flags)
 - https://docs.oracle.com/en/java/javase/17/migrate/ and the 21 equivalent
 - https://adoptium.net/support/ (a distribution's support policy)

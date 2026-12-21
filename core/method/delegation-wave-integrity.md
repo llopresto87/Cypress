@@ -20,7 +20,7 @@ load_when:
   - "an interrupted spawn left nothing on disk, in-progress output file"
   - "run the same check again, can a green result from earlier be reused, the batch-tip run repeats a worker's gate"
 prevents: An out-of-lane write that nobody detects, a shared file split across two lanes, an accepted uncommitted edit reverted as if a lane had made it, and an interrupted worker that leaves nothing on disk.
-est_tokens: 872
+est_tokens: 1318
 ---
 
 # Running a parallel wave
@@ -42,11 +42,19 @@ wave, or reaches its holder as handback rows. Each brief carries its worker's
 row and names the concurrent writers (`delegation.briefs`). A worker that finds
 it needs a write outside its row stops there and hands back with the edit it
 needs instead of making it in passing, because a fix in passing is a second
-writer the lane holder does not know about. A brief that lets a worker clean
+writer the lane holder does not know about. An owner's direct instruction that
+widens a worker's lane outranks the brief the table came from: the worker
+follows it and says so in its next output, and the caller re-reads the table
+before dispatching another writer to that file set. Every spawn id is unique,
+because it keys every register and brief: check the spawn log before reusing
+one. Scratch paths are lane paths: each spawn writes scratch under its own
+private prefix inside the session scratchpad, never in a shared scratch
+directory or /tmp, and removes only scratch it created. A brief that lets a worker clean
 up on a shared host limits removal to what the spawn created and named
 itself (a name carrying the lane and spawn id, run with auto-removal), never
 by prefix or pattern, because a pattern also matches what other writers or
-the owner run there.
+the owner run there. A shared measurement device is a shared write set:
+serialize timed runs on it with a lock.
 
 ## The baseline, diffed after the wave (`delegation.wave-baseline`)
 
@@ -62,12 +70,22 @@ anything commits. Take baselines without
 moving the shared tree: hash the files, copy them, or read
 `git show HEAD:<path>`, and run no `git stash`, `checkout`, `restore` or
 `reset`, because those move other writers' uncommitted files. The
-orchestrator commits each lane by pathspec.
+orchestrator commits each lane by pathspec, and only after that lane handed
+back, because a live worker's write set is half-written. A pathspec commit
+(`git commit -- <paths>`) takes the whole working-tree content of those paths,
+another lane's edit to the same file included: when two lanes touched one file,
+stage the reviewed hunks explicitly, check that `git diff --cached
+--name-only` lists only your paths, then commit without a pathspec.
 
-Two cheap signs show that a race between lanes did damage: an orphaned leaf
-that no node references, and a heading duplicated inside a node two lanes
-touched. Check for both after lanes that shared a neighbourhood return, beside
-the baseline diff.
+Cheap signs show that a race between lanes did damage: an orphaned leaf that no
+node references, a heading duplicated inside a node two lanes touched, conflict
+markers, a duplicated frontmatter key, a repeated paragraph, a truncated file, a
+missing final newline. Check for them after lanes that shared a neighbourhood
+return, beside the baseline diff. Verify each deliverable on its own too
+(digest, item count, no field labels from another target, a title that matches
+the filename): one spawn can overwrite another's output in shared scratch
+without any error. An editing worker reports `git diff --stat`, where a runaway
+replace shows.
 
 ## Output that survives an interrupted worker (`delegation.durable-output`)
 
@@ -77,7 +95,9 @@ marker at its top, appends each finding as it is found and flushes it to disk,
 and changes the marker to complete as its last write. A worker stopped by a
 usage limit, a host restart or a stall then leaves durable partial output,
 marked as partial, that the resumed or the next worker continues from; one that
-writes only at the end leaves nothing. The report body's overflow note follows
+writes only at the end leaves nothing. One write can also exceed the worker's
+output limit and end the turn: write a large file in parts and assemble them
+with the shell, and a recovery brief says assemble, not rewrite. The report body's overflow note follows
 the same rule (`templates/prompts/handback-payload.md`).
 
 ## Reusing a check result (`delegation.evidence-reuse`)

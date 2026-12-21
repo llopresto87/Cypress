@@ -194,8 +194,10 @@ derived for a release.
   same-origin` on the responses; without them a Wasm build runs
   single-threaded. WasmGC needs a recent Chromium-based browser, and no iOS
   browser can run Flutter Wasm, so the JavaScript output stays the fallback.
-- Current Flutter releases have no HTML renderer and no `--web-renderer` flag.
-  A guide that says `--web-renderer html` predates their removal.
+- Current Flutter releases have no HTML renderer and no `--web-renderer` flag:
+  the tool parameter was removed in Flutter 3.29.0, after the HTML renderer
+  had already been dropped from the public docs. A guide that says
+  `--web-renderer html` predates their removal.
 - A stale service worker or a cached `index.html` can keep returning browsers
   on an old bundle. Observed in practice on an older Flutter release with the
   classic loader: `index.html` carried `serviceWorkerVersion` and was the only
@@ -222,6 +224,9 @@ tools, and each pair has a compatibility table upstream.
   module applies `com.android.application`, Kotlin and
   `dev.flutter.flutter-gradle-plugin`. Older projects that use `buildscript`,
   `apply plugin` and `apply from: flutter.gradle` must be migrated by hand.
+- Flutter 3.29.0 moved the Android templates to AGP 8.7 and Gradle 8.10.2. A
+  project generated earlier keeps its own wrapper and plugin versions until
+  it is migrated; a Flutter upgrade does not move them.
 - `compileSdk`, `minSdk`, `targetSdk`, `ndkVersion`, `versionCode` and
   `versionName` default to `flutter.*` values from the Flutter Gradle plugin;
   replace them with literals to pin them or to raise `minSdk` for a plugin.
@@ -421,6 +426,7 @@ imperative `buildscript` and `apply plugin` form.
 - https://docs.flutter.dev/deployment/android
 - https://docs.flutter.dev/deployment/obfuscate
 - https://docs.flutter.dev/release/breaking-changes
+- https://docs.flutter.dev/release/release-notes
 - https://developer.android.com/build/releases/about-agp
 - https://docs.gradle.org/current/userguide/compatibility.html
 - https://dart.dev/tools/pub/pubspec

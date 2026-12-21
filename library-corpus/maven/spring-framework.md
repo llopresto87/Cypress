@@ -54,6 +54,14 @@ docs list versions and do not prescribe this).
   through the proxy are advised: a call from one method of the bean to another
   (self-invocation) bypasses the advice. AspectJ weaving (compile time or load
   time) has no such limit.
+- **Post-processors: ordering and scope.** Auto-detected `BeanPostProcessor`s
+  run sorted (implement `Ordered`, or `PriorityOrdered` to run earlier); ones
+  added programmatically with `addBeanPostProcessor` ignore `Ordered`, run in
+  registration order and always before the auto-detected ones. Post-processors
+  are per container: one defined in a parent context does not process the beans
+  of a child context (Boot's management child context, for one).
+  `AbstractBeanFactory.getBeanPostProcessors()` returns the live internal list
+  (copy-on-write), not a copy.
 - **`@Transactional`.** In proxy mode, self-invocation starts no transaction even
   when the called method is annotated; the proxy must be fully initialized, so
   do not rely on it in `@PostConstruct`. Since 6, protected and
@@ -107,6 +115,23 @@ docs list versions and do not prescribe this).
 ## General pitfalls
 - **Self-invocation** bypasses `@Transactional`, `@Async`, `@Cacheable` and the
   other proxy-mode annotations.
+- **Early-created beans skip later post-processors.** Every
+  `BeanPostProcessor`, and the beans it directly references, is instantiated in
+  a startup phase before the post-processors are registered; such beans "are
+  not eligible for auto-proxying", and any bean created in that phase misses
+  full post-processing (WARN: "Bean '…' of type […] is not eligible for getting
+  processed by all BeanPostProcessors"). Autowiring into a post-processor can
+  drag unexpected beans into that phase. Declare `@Bean` methods that return a
+  `BeanPostProcessor` or `BeanFactoryPostProcessor` `static`, with no
+  dependencies. Observed in practice: framework and Boot infrastructure can
+  also create a bean early, so a post-processor that must see every instance of
+  a type cannot rely on registration order alone and must handle instances
+  created before it.
+- **`AopUtils.isAopProxy` is a heuristic, not proof.** Its body is
+  `object instanceof SpringProxy && (Proxy.isProxyClass(object.getClass()) || object.getClass().getName().contains("$$"))`:
+  any class that implements `SpringProxy` and has `$$` in its name passes. Code
+  that unwraps proxies to reach a target (to decorate the real bean, say) must
+  not take the check as proof of a Spring-made proxy.
 - **Checked exceptions commit** by default.
 - **A class-path resource inside a jar is not a file**: `Resource.getFile()`
   (and `ResourceUtils.getFile("classpath:...")`) fail inside a packaged
@@ -135,6 +160,20 @@ docs list versions and do not prescribe this).
   JDK `HttpClient` in production. Where transport behaviour is under test
   (timeouts, redirects, TLS, compression, size limits), set the request factory
   explicitly.
+- **The status picks the exception before anyone reads the body.**
+  `DefaultResponseErrorHandler`, the default for `RestTemplate`, "checks for the
+  status code": a 4xx throws `HttpClientErrorException` or a status-specific
+  subclass (`HttpClientErrorException.UnprocessableEntity` and the rest), a 5xx
+  `HttpServerErrorException`, chosen from the status alone, with the body only
+  attached. A proxy error page, a gateway's 502 or an unrelated 422 from another
+  layer therefore arrives as the same exception type as the downstream
+  service's own domain error. Classify a downstream failure by a decoded
+  discriminator in the body (an error-code field), treat everything else as a
+  generic fault, and keep the classifier from throwing while it parses.
+  Observed in practice: a 422 from another layer was reported to users as the
+  domain outcome. On 7.1 the handler is deprecated for removal in favour of
+  `RestClient.ResponseSpec.ErrorHandler` (`onStatus`), where the same rule
+  applies.
 - **Compressed responses on the JDK connector.** The reactive
   `JdkClientHttpConnector` (`WebClient` on the JDK `HttpClient`) hands a
   `Content-Encoding: gzip` body through as compressed bytes; the source reads
@@ -203,6 +242,30 @@ docs list versions and do not prescribe this).
   through `SpelParserConfiguration` or `spring.expression.maxOperations`), and
   `SimpleEvaluationContext` no longer compiles expressions by default; both
   arrived in 7 maintenance releases.
+- **`@Value` evaluates `#{...}` inside a resolved placeholder value.** For a
+  `@Value`, and any embedded value the bean factory resolves for injection, the
+  container first resolves `${...}` placeholders and then evaluates the result
+  as a bean expression: `DefaultListableBeanFactory.doResolveDependency` calls
+  `resolveEmbeddedValue(strValue)` and passes the resolved string to
+  `evaluateBeanDefinitionString`. A property value that contains `#{` (from an
+  environment variable, a config file, a config server) is therefore evaluated
+  as SpEL with access to the bean factory. Treat any setting an operator or an
+  outside party can supply as code when it reaches `@Value`: validate or reject
+  `#{` in such values before the context starts, or bind them through Boot's
+  `@ConfigurationProperties`, which runs no SpEL on values (see
+  [`spring-boot`](./spring-boot.md)).
+- **No switch turns SpEL off on 6 and 7.** Framework 5.3 read a
+  `spring.spel.ignore` system property (`SpringProperties`) and, when it was
+  true, did not register the `StandardBeanExpressionResolver`; the flag is
+  absent from `AbstractApplicationContext` on the 6.2 branch and on main, where
+  `prepareBeanFactory` always registers the resolver. Closing expression
+  evaluation on 6 and 7 means replacing the factory's `BeanExpressionResolver`
+  early. Observed in practice (bytecode read): the `EmbeddedValueResolver`
+  built for `EmbeddedValueResolverAware` beans keeps the resolver object it was
+  built with, so replacing the factory's resolver later does not reach it;
+  changing the parser of the existing `StandardBeanExpressionResolver`
+  (`setExpressionParser`) does reach every holder of that object, and its
+  expression cache is private and not publicly cleared.
 - CORS credential rules (`allowCredentials` with wildcard origins) are on
   [`spring-security`](./spring-security.md).
 
@@ -230,7 +293,8 @@ docs list versions and do not prescribe this).
   `BeanDefinitionRegistryPostProcessor` that component scan finds runs after
   the scanned definitions are registered, so it can still remove one before any
   singleton exists. For work that must finish before the web server opens its
-  port, use a `SmartLifecycle` whose phase is just below the server's.
+  port, use a `SmartLifecycle` whose phase is just below the server's (Boot names
+  that phase; see [`spring-boot`](./spring-boot.md)).
 - Not covered here (no fetch): data access beyond transactions (`JdbcTemplate`,
   `spring-orm`), JMS messaging, WebFlux internals, validation internals and
   scheduler configuration.
@@ -261,7 +325,8 @@ support has ended. Trailing-slash matching is on by default.
 
 ### Framework 6
 Java 17 and Jakarta EE 9 baseline (`javax.*` becomes `jakarta.*`). RPC-style
-remoting, Joda-Time support, EJB access and the Ehcache package removed.
+remoting, Joda-Time support, EJB access and the Ehcache package removed, and
+the `spring.spel.ignore` flag is gone (Security defaults).
 Trailing-slash matching deprecated and off by default. Micrometer Observation
 instrumentation added. Later 6 releases removed debug-info parameter-name
 discovery (compile with `-parameters`), added `RestClient`, virtual-thread
@@ -294,6 +359,7 @@ do not mention it).
 - https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-Versions
 - https://github.com/spring-projects/spring-framework/wiki (release notes per generation and feature branch)
 - https://docs.spring.io/spring-framework/reference/core/aop/proxying.html
+- https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html (post-processors)
 - https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html
 - https://docs.spring.io/spring-framework/reference/integration/rest-clients.html
 - https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html (nested transactions)

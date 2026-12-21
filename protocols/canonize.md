@@ -22,6 +22,7 @@ peers:
   - protocol.deliver
   - protocol.harvest
   - skill.adr-writer
+  - skill.baton-pass
   - skill.source-index
 artifacts:
   - templates/prompts/graph-session-bootstrap.md
@@ -150,14 +151,15 @@ shape belong to `method.stewardship-posture`
 record the task wrote or appended to since the last close-out; it
 carries the paths ONLY, and the librarian reads each record itself. When
 a compaction comes before close-out, what the session saves into the record
-first is `skill-corpus/pre-compaction-session-save.md`, which grow seeds into
-a plant as `docs/graph/skills/pre-compaction-session-save.md`. The
+first, and where, is `skill.baton-pass` (`docs/graph/skills/baton-pass.md`,
+a core skill in every plant). The
 librarian walks every item that has no line in the record's "Canonize
 status" and gives each exactly one outcome. An owner rule about how agents
 work with this owner goes to `crosscut.operator`
 (`docs/graph/nodes/_operator.template.md`); an owner rule about the
 project goes to the node that owns its topic, and a procedure to a project
-skill. A corrected assumption is fixed in place, in the node or leaf that
+skill. An owner ruling is placed with what it settles and the guard, if
+any, that would catch a silent flip back (or "no guard"). A corrected assumption is fixed in place, in the node or leaf that
 asserted the wrong thing. Paused state is not placed
 ("paused state; stays in the record"). Anything else is placed where it belongs, or not placed
 with the reason. Per item the librarian appends one line to "Canonize
@@ -171,6 +173,14 @@ sits outside it, and retiring a harness entry stays the owner's decision,
 taken by name (kernel §4). The record is a source of knowledge candidates,
 so it adds no sixth duty to this close-out. A T2/T3 task that wrote no
 record is handed back as the finding "no session record".
+
+*Mid-work pass.* A librarian pass the owner asks for while work still runs
+places only what is settled. The brief lists the live spawns and the files
+each edits, and the librarian edits none of them; an edit owed to the plan
+or a spec returns in its handback for the session to apply. An owner offer
+still unanswered is "waiting on the owner; do not place". The code-anchor
+re-baseline runs last. The pass does not replace the close-out spawn at
+task end.
 
 **Tool candidates** (§3.8, `docs/graph/skills/toolcraft.md` owns the
 doctrine): catalog any durable tool the work produced (recurs across
@@ -217,7 +227,9 @@ one line, its home in the plant, its provenance and trigger, and a first guess
 at its class. The form's admission test filters first: a lesson that would make
 no sense in a repository with none of this project's services or domain is a
 project rule, and it gets no row. A lesson bound to a stack still gets a row,
-because harvest keys it by stack. A row is struck with a dated note, never
+because harvest keys it by stack. Identical lint errors across a whole node
+class, unchanged by the increment, signal a fault in seed tooling: they get a
+row as a seed correction, never a "pre-existing" label. A row is struck with a dated note, never
 rewritten. The record is the plant's own, so a graft that overwrites a charter
 cannot take its lessons with it, and a harvest can start from the rows instead
 of re-reading the plant's history. A row decides nothing: harvest stays the
@@ -349,7 +361,10 @@ harvest-candidate row, and `harvest`'s agnosticism gate decides the rest).
      directory the plant actually uses (`.claude/skills/<name>/SKILL.md`
      and kin). Check `skill-corpus/` first for a ready one, dedupe
      against skills already present, and compose existing disciplines by
-     reference.
+     reference. An edit to an existing skill or agent node refreshes those
+     projections in the same change, or names each as owed. Many nodes at
+     or just under the body ceiling is a structural signal: report a
+     widening pass as owed, never trim doctrine to fit.
    - *Status:* run the status register (`--open --hotfix`) and walk it
      item by item, moving in frontmatter, with evidence, what this session
      moved.
@@ -376,7 +391,10 @@ harvest-candidate row, and `harvest`'s agnosticism gate decides the rest).
      The next session compares against the anchor once at its start: its
      session-start hook runs `--compare`, and a host with no hook reads
      that line. A refusal (exit 1) leaves the old anchor standing, and its
-     stderr line takes the place of the printed line. Nothing runs the
+     stderr line takes the place of the printed line. `--record` declares the
+     whole drift range reconciled: after a partial pass leave the old anchor
+     and list what was not reviewed. A moved vendored dependency still has the
+     plant nodes describing it re-read. Nothing runs the
      tool per prompt or per tool call.
 4. **Confirm or record-empty.** The librarian hands back nodes/fact-keys
    touched, tool cards written, status items moved (id → new status +

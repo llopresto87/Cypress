@@ -31,7 +31,7 @@ load_when:
   - "do not fake a human voice; no planted typos, no detector chasing, no invented anecdotes"
   - "when to stop editing; difference is not improvement; over-editing stable language"
 prevents: Prose written to a style rule instead of to its meaning, with the genre ignored and the information contract broken in the name of readability.
-est_tokens: 4317
+est_tokens: 4372
 ---
 
 # Prose posture
@@ -210,7 +210,9 @@ required field block that reads as repeated bold labels, a required title
 or heading punctuation that inflates a whole-file dash rate), a
 language-independent check also fires on the mandated structure and cannot
 tell it from the tell it is named after. There the finding is advisory:
-record why it was kept and leave the mandated shape.
+record why it was kept and leave the mandated shape. The body of an
+inline `<style>` or `<script>` element in an HTML edition is not prose,
+and the tool blanks it before scoring.
 
 Stock model vocabulary (`additionally`, `crucial`, `delve`, `enhance`,
 `fostering`, `highlight` as a verb, `interplay`, `intricate`, `key` as an

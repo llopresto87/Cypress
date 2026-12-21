@@ -69,8 +69,9 @@ vuln-scan-aggregate.py --expect <n targets> --since <out-dir>/.scan-started \
   `@` mapped to `_`), `<out-dir>/manifests.json` when `MANIFEST_DIR` is set,
   `<out-dir>/misconfig/config.json` when `CONFIG_DIR` is set, this run's
   stderr in `<out-dir>/scan.err`, and a `.scan-started` marker. Exit 0 when
-  every target produced a non-empty report; 2 for a failed target, a missing
-  argument or an unset `SCANNER_IMAGE`.
+  every target produced a non-empty report; 2 for a missing argument or an
+  unset `SCANNER_IMAGE` (the invocation is invalid); 3 for a target that
+  produced no report (the scan could not answer for it).
 - **Aggregator inputs:** a quoted glob of reports; optional `--top N`
   (default 10), `--expect N`, `--since <marker>`, `--baseline '<glob>'`,
   `--fail-on <severities>`. `--expect` counts every report the glob matches,
@@ -83,9 +84,12 @@ vuln-scan-aggregate.py --expect <n targets> --since <out-dir>/.scan-started \
   keyed by target, advisory id and package.
 - **Aggregator exit codes:** 0 report written and no `--fail-on` severity
   present; 1 a `--fail-on` severity is present, or `--baseline` found new
-  findings while `--fail-on` is set; 2 usage error, no file matched, a file
-  that does not parse, a count that differs from `--expect`, or a report older
-  than `--since`.
+  findings while `--fail-on` is set; 2 usage error; 3 the reports cannot
+  answer: no file matched, a file that does not parse, a count that differs
+  from `--expect`, or a report older than `--since`. Both halves speak the
+  durable-gate exit grammar (0 clean, 1 finding, 2 declaration or usage
+  invalid, 3 could not run or could not answer, 130 cancelled), so a caller
+  never reads "did not run" as "found something".
 - **Preconditions:** a container engine; the images present locally (built or
   pulled first); network access to the scanner's databases unless an
   up-to-date cache is supplied.
@@ -95,8 +99,14 @@ vuln-scan-aggregate.py --expect <n targets> --since <out-dir>/.scan-started \
 ### 3.1 The scan driver (blueprint)
 
 1. **Fix the target list before scanning.** Build or pull the deploy set,
-   then pass exactly those references. A scan of every local image includes
-   leftovers and misses anything not yet built.
+   then pass exactly the references that deploy. A scan of every local image
+   includes leftovers and misses anything not yet built, and a base image
+   scanned apart is a false target: what ships is the image built on it.
+   Enumerate the targets after the override pass that names them: a list taken
+   from services with an `image:` key silently drops every build-only service
+   that has none. Ship a coverage assertion with the list (the expected target
+   count, checked by `--expect`) so an unmeasured run never reads as fully
+   covered.
 2. **Pin the scanner.** A `latest` scanner tag changes the rules between two
    runs that are meant to be compared. The scanner's results are outside its
    own compatibility policy (`library-corpus/cli/trivy.md`, "Major lines"), so
@@ -108,9 +118,16 @@ vuln-scan-aggregate.py --expect <n targets> --since <out-dir>/.scan-started \
    the output directory and touches `.scan-started` before the first scan; the
    aggregator's `--since` refuses any report older than that marker.
 5. **Count failures, do not swallow them.** A target whose scan exits non-zero
-   or leaves no report is a failure of the run. The driver exits 2 and names
+   or leaves no report is a failure of the run. The driver exits 3 and names
    it; it never writes a zero for it.
-6. **Scan the configuration too, apart.** With `CONFIG_DIR` set, the driver
+6. **Verify coverage per image class.** A report proves the scanner saw what it
+   lists, not what it missed. For each class of image, check that the report
+   shows both the OS packages and the application dependency tree (embedded
+   libraries, the lockfile); an image whose report holds OS packages only was
+   scanned without its application. A static-assets image with no manifest
+   yields no application findings by expectation: record that as expected, so
+   it is not mistaken for the gap.
+7. **Scan the configuration too, apart.** With `CONFIG_DIR` set, the driver
    runs the scanner's `config` target over that directory, mounted read-only,
    for Dockerfile and IaC misconfigurations (`library-corpus/cli/trivy.md`,
    "Core API / usage shape" and "Misconfiguration in images"). It writes its own JSON under `misconfig/`, outside the
@@ -183,16 +200,16 @@ if [ -n "${CONFIG_DIR:-}" ]; then        # misconfigurations, not vulnerabilitie
     echo "ok     config"
   fi
 fi
-[ "$failed" -eq 0 ] || { echo "$failed target(s) failed: see $OUT/scan.err" >&2; exit 2; }
+[ "$failed" -eq 0 ] || { echo "$failed target(s) failed: see $OUT/scan.err" >&2; exit 3; }
 ```
 
 ### 3.2 The aggregator (portable)
 
-1. Expand the quoted glob; no match is exit 2. With `--since`, any report
-   older than the marker is exit 2. With `--expect`, a different count is
-   exit 2: a missing target is a failed run, not a clean one.
+1. Expand the quoted glob; no match is exit 3. With `--since`, any report
+   older than the marker is exit 3. With `--expect`, a different count is
+   exit 3: a missing target is a run that could not answer, not a clean one.
 2. Parse each file as JSON and require `ArtifactName`; anything else is
-   exit 2 with the file named.
+   exit 3 with the file named.
 3. For each vulnerability, count it under its severity (any value outside
    CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN counts as UNKNOWN), and take the best
    CVSS score across every source in its `CVSS` object, reading `V40Score`,
@@ -223,9 +240,9 @@ Usage:
 
 Quote the glob: the script expands it. Exit 0: report written (and no
 --fail-on severity found). Exit 1: a --fail-on severity was found, or
---baseline found new findings while --fail-on is set. Exit 2: usage error,
-no file matched, a file that does not parse, a count that differs from
---expect, or a report older than --since.
+--baseline found new findings while --fail-on is set. Exit 2: usage error.
+Exit 3: the reports cannot answer: no file matched, a file that does not
+parse, a count that differs from --expect, or a report older than --since.
 """
 import argparse
 import glob
@@ -292,7 +309,10 @@ def load_all(pattern, since):
     if not paths:
         raise ReportError(f"no file matched {pattern!r} (quote the glob)")
     if since:
-        floor = os.path.getmtime(since)
+        try:
+            floor = os.path.getmtime(since)
+        except OSError as exc:
+            raise ReportError(f"cannot read --since marker {since}: {exc}")
         old = [p for p in paths if os.path.getmtime(p) < floor]
         if old:
             raise ReportError("report(s) older than --since, left by an earlier run: "
@@ -314,7 +334,7 @@ def run(a, out=sys.stdout):
         base = load_all(a.baseline, None)[1] if a.baseline else None
     except ReportError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return 3
     grand = {s: 0 for s in RANK}
     for p, r in zip(paths, reports):
         for s in RANK:
@@ -402,15 +422,15 @@ def self_test():
         checks.append((rc == 1 and "FAIL: findings at CRITICAL" in text, "--fail-on fails"))
         rc, text = go("--baseline", os.path.join(old, "*.json"), g)
         checks.append(("BASELINE new=2 resolved=1" in text, "baseline diff by finding key"))
-        checks.append((go("--expect", "3", g)[0] == 2, "--expect mismatch exits 2"))
-        checks.append((go(os.path.join(tmp, "none", "*.json"))[0] == 2, "no match exits 2"))
+        checks.append((go("--expect", "3", g)[0] == 3, "--expect mismatch exits 3"))
+        checks.append((go(os.path.join(tmp, "none", "*.json"))[0] == 3, "no match exits 3"))
         open(os.path.join(new, "broken.json"), "w").write("{")
-        checks.append((go(g)[0] == 2, "an unparseable report exits 2"))
+        checks.append((go(g)[0] == 3, "an unparseable report exits 3"))
         os.remove(os.path.join(new, "broken.json"))
         marker = os.path.join(tmp, "marker")
         open(marker, "w").write("")
         os.utime(os.path.join(new, "app.json"), (0, 0))
-        checks.append((go("--since", marker, g)[0] == 2, "a stale report exits 2"))
+        checks.append((go("--since", marker, g)[0] == 3, "a stale report exits 3"))
     failed = [n for ok, n in checks if not ok]
     for n in failed:
         print(f"FAIL {n}", file=sys.stderr)
@@ -444,6 +464,83 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 ```
+
+### 3.3 The parity verifier (two scan paths)
+
+A project that scans the same estate by two paths (a pipeline job and a local
+run, an old driver and its replacement) needs a verifier that says whether
+they agree. Agreement is easy to fake by accident:
+
+- **Validate both sides and fail closed.** A malformed index read as empty
+  gives an empty symmetric difference, and an empty difference passes:
+  agreement by vacuity. Parse each side's index strictly, and refuse a side
+  that does not parse or names no target.
+- **Compare as lists before sets.** Duplicates collapse in a set, so a target
+  scanned twice on one side and once on the other compares equal. Count first.
+- **Compare per-target disposition, not only the target set.** Equal target
+  sets with unequal dispositions (scanned on one side, failed or skipped on
+  the other) pass a naive comparison.
+- **A one-sided verifier writes no pass-shaped report.** When only one side
+  ran, the output says so and carries no PASS line.
+- **Refuse a cross-revision pair unless it is declared.** Two scans of
+  different source revisions differ for honest reasons; compare them only when
+  the caller names the pair as such.
+- **The digest is the scanner's identity, not its version string.** Equal
+  version strings prove nothing about which bytes ran: a shim or an older
+  binary earlier on `PATH` passes a `require_command` check and prints the
+  expected version. Record and compare the scanner image digest.
+- **Summaries come from the index, never from a directory listing.** A stray
+  file in the output directory is not a target.
+
+### 3.4 The evidence-run outcome model and the client-facing publish
+
+When a scan run is release evidence (it is published to a client or a
+reviewer rather than read by the team), its verdict needs a vocabulary a
+reader cannot misread, and its publication needs a scrub.
+
+- **Outcome set.** The verdict is a non-empty set drawn only from `CLEAN`,
+  `FINDINGS`, `INCOMPLETE`, `MIXED_PROVENANCE` and `NOT_PUBLISHED`. `CLEAN`
+  never appears with another label, and the run exits 0 only for exactly
+  `{CLEAN}`. Every applicable label is printed, in a fixed order, and each
+  label's headline is distinct from every other, in words, never by colour or
+  icon alone.
+- **A step fails only when it could not write its observation.** A measuring
+  tool's non-zero exit is data, recorded in the observation. A domain the run
+  never reached reads `not_measured_failed: step_not_reached`; it is never
+  omitted, because an omitted domain reads as a measured one.
+- **Seal after consolidation.** Once the consolidation observation exists, any
+  further measurement refuses to write.
+- **The verdict travels by file.** Read it from the highest job attempt's
+  artifact, never through a pipeline log-command variable; a re-run publishes
+  under a new attempt suffix and never overwrites the earlier attempt.
+- **Counts say why they are missing.** `unavailable` (the run tried and could
+  not count) is distinct from `not_declared` (the domain is not in scope). A
+  by-design gap is listed apart and never makes the run `INCOMPLETE`. A stale
+  vulnerability database keeps its counts but loses release-evidence status:
+  `counts_available: partial` with the reasons.
+- **Provenance failures are worded by result.** "differs: `<record>` vs
+  `<measured>`" when the check ran and disagreed; "could not be established:
+  `<check>` `<reason>`" when it could not run.
+- **A value a co-tenant can set is never printed unchecked.** A container
+  label is written by whoever built the image: print a placeholder and its
+  length unless it passes a strict shape check.
+- **Findings do not block publishing.** `NOT_PUBLISHED` names the blocker, its
+  owner, and whether the artifact is still downloadable.
+- **Scrub host identifiers at the client-facing stage.** On a self-hosted
+  runner whose OS user, hostname and runner name are one word, every absolute
+  path in a report is a host identifier. Scrub at the publish stage only (the
+  internal artifact keeps the original): replace the longest identifier first,
+  with ASCII placeholders (angle brackets vanish when the Markdown renders);
+  rewrite archive members in place, keeping each member's name, order, date,
+  compression method, attributes and comment; touch text files only (no NUL
+  byte, strict UTF-8); refuse an identifier short enough to occur inside
+  ordinary words (require a minimum length or a word boundary); and print how
+  many files and archive members were rewritten.
+- **Rehearse the publish.** Run the publishing pipeline once with publishing
+  off, on the same inputs, before the run that publishes.
+- **Non-blocking mode still writes everything.** A run configured not to block
+  writes every artifact, marked `enforced: false`, so the evidence exists when
+  the gate is later switched on.
 
 ## 4. Portable vs blueprint
 
@@ -491,8 +588,15 @@ if __name__ == "__main__":
   them. `--expect` catches this.
 - **Exit 0 with findings is the scanner's default**, and a scanner crash and a
   scanner finding can share exit code 1 (`library-corpus/cli/trivy.md`,
-  "General pitfalls"). Gate on the aggregated report, which separates "did not
-  run" (exit 2) from "found something" (exit 1).
+  "General pitfalls"). Gate on the aggregated report, which separates "could
+  not answer" (exit 3) from "found something" (exit 1).
+- **A digest-pinned scanner image's own CVE count only grows.** Pinning the
+  scanner by digest is right (§3.1), but the pinned image ages: a HIGH or
+  CRITICAL gate applied to the scanner image itself stops every run on a date
+  nobody chose. Pair the pin with a named bump procedure and an owner.
+- **An SBOM generated from the upstream reference is worse than none.** It
+  describes an image that does not ship. Generate it from the resolved
+  reference the deploy uses.
 - **A best-available score is not a source-pinned score.** Two sources can
   score the same advisory differently. Order by it, cite the advisory id.
 - **A manifest scan can report a transitive version that does not ship.**
@@ -516,7 +620,7 @@ is read; a missing fixed version renders as `-`; the top table is
 deduplicated; a report with no `Results` says nothing was inventoried;
 `--fail-on` exits 1; the baseline diff finds new and resolved findings by
 key; an `--expect` mismatch, a glob with no match, an unparseable file and a
-report older than `--since` each exit 2; an end-of-life OS is flagged.
+report older than `--since` each exit 3; an end-of-life OS is flagged.
 
 Recorded when the page was written:
 
@@ -592,3 +696,9 @@ carries it, which is why the aggregator reads it.
   2. The scanner's `--exit-on-eol` is named, the baseline needs a separate
   directory, the Compose profile form is described in prose, and two
   restated rules became pointers.
+- 2026-11-20: exit codes moved to the durable-gate grammar: a target or a
+  report set that cannot answer exits 3, usage stays 2 (the self-test and §6
+  follow). Added the deployed-target and coverage rules (§3.1), the parity
+  verifier (§3.3), the evidence-run outcome model with the client-facing
+  scrub (§3.4), and the scanner-pin and SBOM pitfalls, from a harvest across
+  several plants.

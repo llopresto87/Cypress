@@ -17,7 +17,7 @@ load_when:
   - "create records from these card photos"
   - "put these people on the system"
 prevents: A misread digit from a photo provisions the wrong physical credential, a secret lands in the contract or carries a trailing newline, and an exit code is taken as proof that nothing else changed.
-est_tokens: 3021
+est_tokens: 3313
 ---
 
 # Suggested skill: provision-records-from-unstructured-input
@@ -79,12 +79,15 @@ set of formats (one vendor documents JPEG, PNG, GIF and WebP), and a phone's
 default photo format is often not in that set. Convert to one that is, in a
 scratch folder. When the converter can apply the stored orientation flag (one
 widely used tool calls the step auto-orient), apply it while converting, so
-the converted pixels match what a viewer shows.
+the converted pixels match what a viewer shows. Observed in practice on
+macOS, for a phone's HEIC photo:
+`sips -s format jpeg -Z 2400 <in> --out <scratch>/<name>.jpg`, which converts
+and scales the longest side to 2400 pixels in one call.
 
 **Render the whole image once, at a legible size. Do not crop.** Observed in
 practice: a command-line image tool that crops by stored pixel coordinates
-ignores the EXIF orientation flag that a viewer applies, so crop boxes chosen
-from the rotated view land on the wrong region. One full render, scaled so the
+(`sips -c` is one) ignores the EXIF orientation flag that a viewer applies, so
+crop boxes chosen from the rotated view land on the wrong region. One full render, scaled so the
 longest side is a couple of thousand pixels, was enough to read a printed
 number of seven digits. If the number is still not legible, ask for a retake or for
 the number typed out. Never guess a digit.
@@ -136,8 +139,28 @@ Watch the trailing newline. A generator piped through `echo` or a
 `printf '%s\n'` adds a newline, and some secret-store commands encrypt it as
 part of the value, so the target receives one character too many. Use a
 writer that emits no newline (`printf '%s'`, or a language call that writes
-the bare string). `<OFFLINE_CHECK>` should assert each secret's exact length,
-so this fault fails before any session opens.
+the bare string). A stored secret one character longer than its format is the
+signature of a baked-in newline. `<OFFLINE_CHECK>` should assert each secret's
+exact length, so this fault fails before any session opens.
+
+For a batch of N records, generate in one loop: a generator bounded to the
+secret's alphabet and length, a bare-string writer appending each value
+straight into the encrypted store under a fixed naming scheme (one variable
+name per record key), and the store command's stderr discarded so nothing
+echoes a value. The terminal sees the names written, never a value. Where
+`<SECRET_STORE>` is an Ansible vault file, one form of that loop, observed in
+practice for a six-digit secret:
+
+```
+for n in <names>; do
+  python3 -c "import secrets,sys;sys.stdout.write(f'{secrets.randbelow(900000)+100000}')" \
+    | ansible-vault encrypt_string --stdin-name "vault_<kind>_$n" >> <vault-file> 2>/dev/null
+done
+```
+
+The range is bounded so every value has six digits, and `sys.stdout.write`
+adds no newline (`encrypt_string --stdin-name`:
+`library-corpus/pypi/ansible-core.md`).
 
 ## 5. Declare the records in the contract
 

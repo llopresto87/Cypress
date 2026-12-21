@@ -2269,6 +2269,9 @@ this section must carry with it.
 - `eu-us-dpf-adequacy.md` — an adequacy decision under Chapter V, and its
   pending appeal.
 - `../case-law/index.md` — Breyer (IP addresses as personal data) and the rest.
+- `edpb-wp248-dpia.md` — the supervisory guidance on `gdpr-art-35-1-3` and
+  `gdpr-art-36`.
+- `ai-act.md` — the AI Act, whose deployer duties cross-refer to Article 35.
 - `edpb-guidelines-03-2026.md` — a consultation draft that reads `gdpr-art-14-5`(b).
 - `a29wp-opinion-05-2014-anonymisation.md` — the supervisory opinion on
   anonymisation that reads the identifiability test `gdpr-recital-26` states.

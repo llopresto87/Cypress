@@ -18,7 +18,7 @@ load_when:
   - "which value is correct, work a URL or port out from its consumer"
   - "put options to the owner, which option do I recommend"
 prevents: Reads, searches and spawns that serve no decision, investigation that never stops, and questions asked that the repository already answers.
-est_tokens: 1564
+est_tokens: 1891
 ---
 
 ## Every operation serves a decision
@@ -133,6 +133,32 @@ owner closes it, and the record that closes it names the question it
 resolves. The plan of record's open-questions table is the home
 (`protocol.grill`); the lifecycle vocabulary is the graph schema's, and
 `status-register.py --open` surfaces what is still waiting.
+
+## Corroboration, batched instructions and owner rulings, in depth
+<!-- reference-only -->
+
+- **Corroboration counts only when it is independent.** A second
+  verification, review or aggregation pass is independent only if it
+  re-derives its conclusion from primary sources. Re-reading the artifact
+  trail that produced the thing it checks (approvals, summaries, the
+  narrative record) is a second vote from a reader fed the same evidence.
+- A blanket instruction ("bump everything") does not cover an item a record
+  marked decision-required: drop it from the batch and ask item by item, and
+  plan a target for a hazardous item only as a proposal marked
+  confirmation-required, never as a row a script will apply.
+- Split a question so that the role able to measure rules the measurable
+  parts and only naming or taste reaches the owner; settle a spelling now
+  when it is "reversible until <increment>, expensive after". Recommend
+  outright only the half that needs no domain answer: a change that is
+  semantic rather than textual, such as a re-key that could re-parent data
+  to the wrong subject, waits on the owner.
+- A blocker inherited from a cited upstream ticket is re-verified against
+  that source before it gates a plan; plan from the support end date, and
+  re-test before the window closes.
+- When a new owner statement contradicts a standing owner ruling in the
+  graph, record both verbatim side by side, act on neither, and ask for a
+  ruling that names the standing one: a later statement is not an implicit
+  repeal.
 
 ## Neighbours
 

@@ -28,7 +28,7 @@ load_when:
   - "commit trailer, co-authored-by line, who signs the commit"
   - "which language for code comments or the deliverable"
 prevents: Work published without the owner's authorization, several working trees drifting apart, and commit identity decided per session.
-est_tokens: 2257
+est_tokens: 2452
 ---
 
 # VCS posture
@@ -48,23 +48,29 @@ state, a handoff points at a sha, and nothing has left the machine.
 Green work left uncommitted at session end is a lapse; a red tree left
 uncommitted is a lapse with no known-good state to return to.
 
-Parking work is the same discipline seen sideways: record the pin
-commit, keep the patch outside the tree, verify the tree is
-byte-identical to the pin afterwards, and say where the work went.
+Parking work is the same discipline seen sideways: record the pin commit, keep
+the patch outside the tree, verify the tree is byte-identical to the pin
+afterwards, and say where the work went. A commit made only to steer one run
+(retarget an environment, narrow a step) is recorded when it is made, as an open
+thread "revert before any PR" with its sha, and the PR checklist reads that
+thread; otherwise it lands in the main line with the feature.
 
-Splitting one uncommitted tree into two commits is the same rule under
-load. An uncommitted tree is a shared mutable surface: two unrelated
-workstreams left in it couple silently, and every day they stay there
-widens the entanglement. So a large rework never starts in a tree that
-already holds pending edits: checkpoint them first, as their own commit
-or parked patch, so the rework's diff shows only the rework. The split
-is a method, not a guess. Back up the shared files first. Strip the
-other workstream's blocks by exact content match, never by line number,
-because in interleaved work the first removed block moves every line
-number after it. Commit the first half, restore the shared files from
-the backup, and commit the second half. Then **prove every shared file
-byte-identical to its backup** before anything is published. Without
-that proof the two commits are a claim; with it they are a measurement.
+Splitting one uncommitted tree into two commits is the same rule under load.
+Split a mixed tree when each half must build or bisect on its own, as code
+must. A documentation-only tree whose shared append-only records interleave
+several workstreams may land as one commit whose message lists what it carries:
+splitting it costs surgery and yields no commit that works on its own. An
+uncommitted tree is a shared mutable surface: two unrelated workstreams left in
+it couple silently, and every day they stay there widens the entanglement. So a
+large rework never starts in a tree that already holds pending edits:
+checkpoint them first, as their own commit or parked patch, so the rework's
+diff shows only the rework. The split is a method, not a guess. Back up the
+shared files first. Strip the other workstream's blocks by exact content match,
+never by line number, because in interleaved work the first removed block moves
+every line number after it. Commit the first half, restore the shared files
+from the backup, and commit the second half. Then **prove every shared file
+byte-identical to its backup** before anything is published. Without that proof
+the two commits are a claim; with it they are a measurement.
 
 ## 2. Publishing is a separate authorization
 
@@ -89,22 +95,20 @@ the commit, not the deploy). Writing a fix and shipping it are two
 authorizations; when only the first is granted, the work rests as a
 local commit and the delivery says so (`protocol.deliver`).
 
-The one authorization that names more than a single act is a **scoped
-standing grant**, asked for once at plan approval
-(`grill.plan-approval`). It names the acts and their targets for one
-unit of work on the non-production side: push this feature branch,
-queue runs of this named test pipeline, make these named provisioning
-moves on the test host. Inside those names the work repeats the act
-without asking again. The grant is recorded, dated, in the plan's §4,
-so it holds in every session of that unit of work and ends with it; it
-is the one approval that carries over from an earlier session.
-Production, the default branch, any repository other people also work
-in, and the kernel §4 destructive acts stay outside every grant: each
-act there is asked for when it comes. The grant exists because an ask
-per repeated test-side act leaves workers idle for as long as the owner
-takes to answer. It stays narrow because a grant that named "the test
-side" in general would leave nobody able to check whether a given act
-fell inside it.
+The one authorization that names more than a single act is a **scoped standing
+grant**, asked for once at plan approval (`grill.plan-approval`). It names the
+acts and their targets for one unit of work on the non-production side: push
+this feature branch, queue runs of this named test pipeline, make these named
+provisioning moves on the test host. Inside those names the work repeats the
+act without asking again. The grant is recorded, dated, in the plan's §4, so it
+holds in every session of that unit of work and ends with it; it is the one
+approval that carries over from an earlier session. Production, the default
+branch, any repository other people also work in, and the kernel §4 destructive
+acts stay outside every grant: each act there is asked for when it comes. The
+grant exists because an ask per repeated test-side act leaves workers idle for
+as long as the owner takes to answer. It stays narrow because a grant that
+named "the test side" in general would leave nobody able to check whether a
+given act fell inside it.
 
 The kernel §4 names the destructive cases — delete, force-push, drop,
 rotate — each needing a confirmation that names the resource. Publishing
@@ -113,38 +117,35 @@ un-see as a dropped table is to un-drop.
 
 ## 3. One working tree, one compounding branch
 
-Work in one tree, on one branch that compounds through local commits: no
-git worktrees, no parallel checkouts of the same repository for the same
-task, no second clone "to try something". State diverges silently
-between trees: each looks clean and passes its own gates, and the
-divergence surfaces only at merge, where the recovery cost exceeds any
-parallelism the second tree bought. Parallel work that a task genuinely
-needs is serialized at the commit boundary inside the one tree
-(`method.delegation-bounds` bounds the workers).
+Work in one tree, on one branch that compounds through local commits: no git
+worktrees, no parallel checkouts of the same repository for the same task, no
+second clone "to try something". State diverges silently between trees: each
+looks clean and passes its own gates, and the divergence surfaces only at
+merge, where the recovery cost exceeds any parallelism the second tree bought.
+Parallel work that a task genuinely needs is serialized at the commit boundary
+inside the one tree (`method.delegation-bounds` bounds the workers).
 
-The ban also has a measurement rationale, and it is the sharper one. A
-second tree does not only diverge in state, it *measures differently*: a
-test that depends on a sibling checkout skips where that sibling is absent
-instead of running, so a count taken in a worktree is not comparable to
-one taken in the working directory, and comparing the two manufactures a
-regression that does not exist. A worktree created *just to measure* is
-therefore the case the ban most needs to cover, because a merge never
-happens, so nothing ever forces the divergence into the open. When a
-before/after comparison is genuinely needed, compare the identities of the
-failing checks in one tree, never counts across two (`protocol.verify`
-owns the names-not-counts rule).
+The ban also has a measurement rationale, and it is the sharper one. A second
+tree does not only diverge in state, it *measures differently*: a test that
+depends on a sibling checkout skips where that sibling is absent instead of
+running, so a count taken in a worktree is not comparable to one taken in the
+working directory, and comparing the two manufactures a regression that does
+not exist. A worktree created *just to measure* is therefore the case the ban
+most needs to cover, because a merge never happens, so nothing ever forces the
+divergence into the open. When a before/after comparison is genuinely needed,
+compare the identities of the failing checks in one tree, never counts across
+two (`protocol.verify` owns the names-not-counts rule).
 
-When work is re-derived onto a new branch instead of compounding on the
-old one, the old branch is swept before it is left behind. A scope filter
-drawn on the list of findings or tasks does not filter the branch: a fix
-committed there and never merged is lost silently, and nothing in the
-new round's process will notice. The sweep is mechanical. For every
-commit on the old branch that the new one lacks, check ancestry against
-the new tip (`git merge-base --is-ancestor <sha> HEAD`), then check
-whether the change it made, or an independent twin of it, was
-re-implemented on the new branch. What remains is the list of work
-actually still open, and it is usually far shorter than the count of
-unmerged commits suggests. Record it rather than infer it.
+When work is re-derived onto a new branch instead of compounding on the old
+one, the old branch is swept before it is left behind. A scope filter drawn on
+the list of findings or tasks does not filter the branch: a fix committed there
+and never merged is lost silently, and nothing in the new round's process will
+notice. The sweep is mechanical. For every commit on the old branch that the
+new one lacks, check ancestry against the new tip (`git merge-base
+--is-ancestor <sha> HEAD`), then check whether the change it made, or an
+independent twin of it, was re-implemented on the new branch. What remains is
+the list of work actually still open, and it is usually far shorter than the
+count of unmerged commits suggests. Record it rather than infer it.
 
 ## 4. Attribution and language are plant facts
 

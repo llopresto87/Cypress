@@ -10,7 +10,7 @@
 maintained by PyCQA. It parses each file into an abstract syntax tree, runs a set
 of security checks (plugins, each with a test ID such as `B602`) over it, and
 reports every finding with a severity and a confidence rating. It reads code; it
-never runs it.
+never runs it. Licence: Apache-2.0.
 
 ## Install, setup and configuration
 - Install it as a tool, outside the application's dependencies, at an exact
@@ -18,7 +18,7 @@ never runs it.
   depends on `PyYAML`, `stevedore` and `rich`.
 - Configuration comes from the command line, from an INI file named `.bandit`
   in the project, or from a YAML or TOML file passed explicitly with `-c`
-  (`[tool.bandit]` in `pyproject.toml` needs `bandit[toml]`).
+  (`[tool.bandit]` in `pyproject.toml`; see the `toml` extra below).
 
 ## Core API / usage shape
 - It is used as a command-line tool, typically installed into a tool
@@ -27,8 +27,13 @@ never runs it.
 - `bandit -r <path>` scans a tree recursively. `-f` selects the report format
   (for example `json`) and `-o` writes the report to a file.
 - Optional features ship as pip extras, and each one gates a capability:
-  - `bandit[toml]` lets it read a `[tool.bandit]` section from `pyproject.toml`.
-    The file is not discovered on its own; pass it with `-c pyproject.toml`.
+  - `bandit[toml]` lets it read a `[tool.bandit]` section from `pyproject.toml`
+    on Python before 3.11: the extra adds `tomli` only under
+    `python_version < "3.11"`, and 3.11 and later read TOML with the standard
+    library, so there `bandit[toml]` installs nothing extra (requesting it
+    stays harmless). The file is not discovered on its own; pass it with
+    `-c pyproject.toml`. A `yaml` extra also exists; it adds PyYAML, already a
+    core dependency.
   - `bandit[sarif]` adds the SARIF output format consumed by code-scanning
     dashboards.
   - `bandit[baseline]` installs the separate `bandit-baseline` command. The
@@ -57,11 +62,16 @@ never runs it.
   comparable.
 - Installing it into a Debian-family image's system Python meets PEP 668; the
   `pypi/pyyaml.md` page owns that trap and the correct install patterns.
-- A `--require-hashes` lock must hold the full closure of every extra you
-  install. `bandit[sarif]` pulls in `sarif-om` and `jschema-to-python`, and
-  through them `attrs`, `pbr` and `jsonpickle`; `bandit[baseline]` pulls in
-  `GitPython`, and through it `gitdb` and `smmap`; core bandit needs `PyYAML`,
-  `stevedore` and `rich`.
+- A `--require-hashes` lock must hold the full transitive closure of core
+  bandit and every extra you install. Core bandit declares `PyYAML`,
+  `stevedore`, `rich` and, on Windows only, `colorama`; `rich` brings
+  `markdown-it-py` (which brings `mdurl`) and `pygments`. `bandit[sarif]`
+  pulls in `sarif-om` and `jschema-to-python`, and through them `attrs`, `pbr`
+  and `jsonpickle`, and `pbr` brings `setuptools`; recent `stevedore` releases
+  declare no runtime dependencies, so `pbr` enters only through `[sarif]`.
+  `bandit[baseline]` pulls in `GitPython`, and through it `gitdb` and `smmap`.
+  A lock that omits `markdown-it-py`, `mdurl`, `pygments` or `setuptools`
+  fails the install.
 - Observed in practice: the hashes of a dependency without a universal wheel
   (PyYAML, for example) depend on interpreter and platform. Build the hashed
   lock against the target image's Python and architecture, not on a

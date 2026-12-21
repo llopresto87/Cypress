@@ -1560,7 +1560,7 @@ def read_target(plant, entry):
     return []
 
 
-def empty_reads(plant, reads, templates):
+def empty_reads(plant, reads, templates, content_only=False):
     """Which of the things an agent declares it must read hold nothing this
     plant wrote. All-of, never any-of: pooling them let one `best-practices/`
     page written for the implementer mark the ui-ux-designer covered with an
@@ -1574,6 +1574,8 @@ def empty_reads(plant, reads, templates):
     out = []
     for entry in reads:
         live = read_target(plant, entry)
+        if content_only:    # a collection's own index states an absence
+            live = [q for q in live if not _is_collection_descriptor(entry, q)]
         if not any(is_substantive(
                 plant, q.relative_to(plant / GRAPH_HOME).as_posix(),
                 templates)[0] for q in live):
@@ -1625,7 +1627,7 @@ def absent_by_design(plant, label, row, reads, templates, findings):
                                     f"records {entry!r} absent by design with "
                                     f"a reason but no searched paths — name "
                                     f"where you looked"))
-        if not empty_reads(plant, [entry], templates):
+        if not empty_reads(plant, [entry], templates, content_only=True):
             findings.append(Finding("CONTRADICTED", label,
                                     f"records {entry!r} absent by design, and "
                                     f"it holds a filled leaf of this plant's "

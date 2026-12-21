@@ -103,7 +103,13 @@ page treats each as a major line.
 - **Weak keys throw from the 0.10 line** (`WeakKeyException`): HS256 needs at
   least 32 bytes, HS384 48, HS512 64; RSA needs at least 2048 bits. The 0.9
   line had no strength check, so a secret that worked there can fail after an
-  upgrade.
+  upgrade. On 0.9 a `String` key is also read as Base64, not as the secret's bytes
+  (see Major lines, 0.9).
+- **On 0.9, padding a `String` key adds no strength.** Its Base64 decoder drops
+  characters outside the alphabet, so `_` filler changes nothing: a token signed
+  with the unpadded value verifies against the padded one. The same parser
+  accepts whichever HMAC algorithm the token's header names; it does not pin
+  one (observed in practice).
 - **JAXB on the 0.9 line.** Its `Base64Codec` calls
   `javax.xml.bind.DatatypeConverter`, which left the JDK with JAXB at Java 11,
   so signing or parsing with a Base64 secret throws `NoClassDefFoundError`
@@ -171,6 +177,14 @@ page treats each as a major line.
 ### 0.9
 - One jar, `io.jsonwebtoken:jjwt`; `Jwts.parser()` is a mutable parser;
   `setSigningKey`, `parseClaimsJws`; no key-strength checks; JAXB Base64.
+- **The `String` key overload is Base64, not the secret's bytes.**
+  `signWith(SignatureAlgorithm, String)` and `setSigningKey(String)` take a
+  "BASE64-encoded algorithm-specific signing key": the string "is first
+  BASE64-decoded to a byte array". A plain passphrase passed there is decoded
+  as Base64, so the effective key is not the text configured (and, by
+  inference, can carry far less entropy than it appears to). Configure a real
+  Base64-encoded key of the algorithm's length, and from 0.10 build the key
+  explicitly (`Keys.hmacShaKeyFor(Decoders.BASE64.decode(..))`).
 
 ### 0.10
 - Modular jars (`jjwt-api` compile; `jjwt-impl`, `jjwt-jackson` runtime); every

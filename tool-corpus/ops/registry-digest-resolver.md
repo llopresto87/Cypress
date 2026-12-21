@@ -56,8 +56,11 @@ registry-digest-resolve \
   `os`/`architecture`; a cross-check verdict when `--cross-check` is given.
 - **Exit codes:** 0 every hop verified and any cross-check agreed; 1 a hop's
   computed hash did not match its own claimed digest, or a cross-check
-  disagreed; 2 usage error or a network/auth failure that prevented
-  resolution (never conflated with 1; see §5).
+  disagreed; 2 usage error, or a platform request the index cannot satisfy
+  (no entry matches, or a bare `os/arch` matches several); 3 a network or
+  auth failure, or a manifest media type the tool does not recognize, that
+  prevented resolution (never conflated with 1; see §5). These are the
+  durable-gate exit grammar's classes (130 is an operator cancel).
 - **Preconditions:** network reach to the registry's token and manifest
   endpoints; no daemon, no pull, no local disk image cache required.
 
@@ -97,6 +100,45 @@ previously recorded observation from a real pull) is the natural
 cross-check (`--cross-check`), never a substitute for verifying each hop
 against its own address first.
 
+### Scan-time pin refresh
+
+The same resolution serves a gate that checks a tool image (a scanner, a
+linter run as a container) against a committed pin at the moment it runs. A
+strict local-id pin depends on each host's pull history: once the tag moves,
+one host reads `tool_image_mismatch` while another, which pulled earlier,
+passes. Taking the expected value from the registry at scan time removes that
+dependence, provided the lookup cannot be steered:
+
+- **Ask the publisher's registry over verified TLS, never the shared daemon.**
+  A co-tenant on the daemon can retag an image, and a value read from the
+  daemon is then compared with itself.
+- **Verify against the trust paths compiled into the client**, not
+  `SSL_CERT_FILE` or `SSL_CERT_DIR`: on a pipeline runner, pipeline variables
+  become environment variables, so anyone who can set a variable can swap the
+  trust store. HTTPS only; redirects are refused.
+- **One overall deadline.** Run the lookup in a worker thread, wait at most N
+  seconds, and discard a late result. A socket timeout applies per read, and
+  the name lookup has none, so a per-socket timeout bounds nothing.
+- **The lookup never raises.** Every unnamed exception maps to
+  `registry_unreachable`; no response header, exception text or token reaches
+  a log.
+- **Check the all-zero sentinel pin first**, and never pull for it.
+- **Keep the strict local guard for a local reference**: a reference on
+  `localhost`, an IP literal, or a private or link-local name has no publisher
+  to ask.
+- **No cache and no file read back.** A step that holds the engine socket can
+  rewrite any file the gate would trust on the next run.
+- **Fall back to the committed pin, labelled.** When the registry cannot
+  answer, compare against the committed pin and report `pin_unconfirmed`: the
+  verdict is the old one or a stricter one, never a different id.
+- **Drift is a human's edit.** A pin that differs from the registry shows on
+  every run until someone edits the pin; the tool never writes it. A release
+  holds on drift and on a misshapen pin record.
+- **Pulling on drift is not a repair.** It moves the host's shared tag under
+  every co-tenant.
+- **A TLS-intercepting proxy defeats both sides** of this comparison; where
+  one sits between the runner and the registry, the refresh proves nothing.
+
 ## 4. Portable vs blueprint
 
 - **Portable (adopt verbatim):** the four-hop sequence and what each hop
@@ -105,7 +147,8 @@ against its own address first.
   selection rule (an exact variant match when a variant is given, the
   unique `os`/`architecture` entry when it is not, and a refusal when that
   entry is ambiguous); the closed distinction between a
-  verification failure (exit 1) and a resolution failure (exit 2).
+  verification failure (exit 1), a refused request (exit 2) and a
+  resolution that could not complete (exit 3).
 - **Blueprint (write per registry):** the token endpoint's exact host and
   scope-parameter shape; the manifest media types the registry serves
   (`application/vnd.oci.image.index.v1+json` and kin, which can differ by
@@ -188,3 +231,6 @@ layer resolves through the collapsed two-hop path.
 - 2026-09-26 — created by
   docs-librarian.
 - 2026-09-26 — corrected after review: platform selection takes an optional variant (exact match when given; the unique os/arch entry, or a refusal when ambiguous, when not); OCI spec URLs and the `Docker-Content-Digest` header named.
+- 2026-11-20: exit codes aligned with the durable-gate grammar (a network,
+  auth or media-type failure exits 3, a refused request stays 2) and the
+  scan-time pin refresh added (§3), from a harvest.

@@ -55,12 +55,15 @@ Italian employment-relations statute).
   introduced by **D.Lgs. 14 settembre 2015, n. 151** (the "Jobs Act"
   modernisation), and the double-parenthesised third period of comma 1 — the
   **Ispettorato nazionale del lavoro authorisation** route — is marked by
-  Normattiva's `((…))` convention as amendment-added text. **The specific act
-  that produced the 8-10-2016 in-force marker is `not recorded`**: Normattiva's
-  amendment list for the article is JS-loaded and was not present in the
-  fetched rendering (the detail endpoint returns HTTP 404 without a session
-  cookie). The original 1970 wording of Art. 4 is **not separately recorded**
-  — the fetched page carries only the consolidated text.
+  Normattiva's `((…))` convention as amendment-added text. **The act behind the
+  8-10-2016 in-force marker is D.Lgs. 24 settembre 2016, n. 185, art. 5(2)**
+  (G.U. 07/10/2016, n. 235), which replaced the third period of comma 1; the
+  structure it amended comes from D.Lgs. 14 settembre 2015, n. 151, art. 23(1)
+  (G.U. 23/09/2015, n. 221), which replaced the article. Read on **2026-12-21**
+  from Normattiva's per-article amendment list (those two acts and no other) and
+  the two amending articles, `primary-fetched`; the method is in `../_schema.md`,
+  amendment rule 4. The original 1970 wording of Art. 4 is **not separately
+  recorded** — the fetched page carries only the consolidated text.
 - **verified:** 2026-08-05
 - **legal_status:** `in force`
 - **notes — the structure, which is what any worker-surveillance finding runs
@@ -94,9 +97,6 @@ Italian employment-relations statute).
 
 ## Recorded gaps
 
-- **The 8-10-2016 amending act identification** — Normattiva's JS-loaded
-  amendment list for Art. 4; the fetched rendering does not carry it. A
-  browser-rendering pass or Normattiva's Akoma-Ntoso export would close it.
 - **The original 1970 wording** of Art. 4 — not in the consolidated rendering;
   only the in-force text is recorded here.
 

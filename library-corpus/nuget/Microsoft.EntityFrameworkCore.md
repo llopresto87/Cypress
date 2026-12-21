@@ -127,6 +127,18 @@ release and support schedule; each major line has a stated end of support.
   nor the source), `dotnet ef database update`, or `Database.MigrateAsync()` at
   run time. `dotnet ef migrations has-pending-model-changes` reports whether
   the model has moved past the last migration.
+- `dotnet ef migrations remove` removes only the latest migration; `--force`
+  reverts it in the database first. Never remove a migration already applied
+  to a shared or production database (add a corrective migration instead), and
+  never delete one from the middle and hand-edit the model snapshot.
+- `GetPendingMigrationsAsync()` compares the assembly's migrations with the
+  history table; it does not detect model changes not yet captured in a
+  migration. `HasPendingModelChanges()` does.
+- Data operations inside a migration: `InsertData`, `UpdateData` and
+  `DeleteData` for fixed values with explicit keys (translated per provider,
+  so they work in scripts and bundles); `Sql(...)` when values derive from
+  existing data, branching on `MigrationBuilder.ActiveProvider` and throwing
+  for an unknown provider.
 
 ## Idioms & best practices
 - Treat the `DbContext` as a short-lived unit of work, scoped to a request or
@@ -144,6 +156,22 @@ release and support schedule; each major line has a stated end of support.
   `dotnet ef database update` is for local development.
 - Run `dotnet ef migrations has-pending-model-changes` in CI, so a model change
   without its migration fails the build instead of the deploy.
+- Never use the current `DbContext` or the entity CLR types inside a
+  migration: a historical migration must compile and behave the same after
+  those types change. Use the data operations or `Sql` (Core API above).
+- Bound lock waits inside a migration (PostgreSQL). EF wraps each migration in
+  a transaction (`migrationBuilder.Sql` defaults to
+  `suppressTransaction: false`), so `migrationBuilder.Sql("SET LOCAL
+  lock_timeout = '3s'")` as the first statement of `Up` and `Down` bounds how
+  long an `ALTER` waits for a table lock and resets at commit (the setting's
+  semantics are on `../container/postgres.md`). Observed in practice: without
+  it, a column-type change behind long reads queued every later query behind
+  it, and with migrate-on-startup and an unconditional restart policy the
+  service crash-looped. Verify a widening (`varchar(n)` to `text`) in
+  `information_schema.columns` (`character_maximum_length IS NULL`). On the
+  9.x line the setting spans the whole batch (Major lines).
+- Record per migration whether rolling it back is safe (Operational
+  behaviour, rolling back).
 - Apply migrations with a deployment identity that may change the schema, and
   run the application with an identity that can only read and write data.
 - Record the exact `dotnet ef` invocation for the solution (both project flags
@@ -196,6 +224,24 @@ release and support schedule; each major line has a stated end of support.
 - `EnableSensitiveDataLogging()` puts entity and parameter values into logs and
   exception messages. It is a local debugging aid; keep it out of every deployed
   configuration.
+- **A migration class without `[Migration]` is never applied, and the deploy
+  reports success.** EF discovers migrations by reflection: a type must derive
+  from `Migration`, carry `[DbContext]` naming the context being migrated, and
+  carry `[Migration("<id>")]`. A subclass with no `[Migration]` is skipped with
+  only the `MigrationAttributeMissingWarning` log event; one without a
+  matching `[DbContext]` is filtered out. `dotnet ef migrations add` writes
+  both attributes onto the generated `*.Designer.cs`, so the trap is a
+  hand-written migration (an index, a raw-SQL fixup) or one whose Designer
+  file was deleted. Observed in practice: such a migration compiled and
+  shipped, and `Migrate` reported "No migrations were applied. The database is
+  already up to date." with the index absent. Scaffold even a raw-SQL
+  migration with `migrations add` (with no model change it generates an empty
+  migration plus its Designer) and fill `Up`/`Down`, or write both attributes
+  by hand.
+- Migration data operations do not read database state. Observed in
+  practice: `UpdateData` keyed on a seed id matches zero rows, silently, on a
+  database whose row carries a different id. Where that can happen, key on
+  business columns in a `Sql` step, or check the affected rows.
 - A singleton interceptor (one that implements `ISingletonInterceptor`) built
   as a new instance each time a context is configured makes EF build a new
   internal service provider each time. EF raises
@@ -263,7 +309,12 @@ release and support schedule; each major line has a stated end of support.
   every replica's entrypoint.
 - Rolling back: `efbundle <Migration>` or `dotnet ef database update
   <Migration>` runs the `Down` methods of every newer migration; `0` reverts
-  everything. That can lose data.
+  everything. That can lose data. A correct `Down` can also be an unsafe
+  rollback: for a data migration that revoked a privilege, `Down` re-grants
+  it, so a routine rollback for an unrelated reason silently reverses a
+  security fix. Upstream: implement `Down` only when the original values can
+  be reconstructed safely, otherwise fail explicitly and require a restore
+  from backup. A no-op `Down` misleads the tooling.
 
 ## Interop
 - PostgreSQL goes through `Npgsql.EntityFrameworkCore.PostgreSQL`, which the
@@ -315,8 +366,9 @@ release and support schedule; each major line has a stated end of support.
   (`MigrationsUserTransactionWarning`): EF now manages the transaction and the
   execution strategy, and takes the migration lock. Remove the outer
   transaction.
-- All pending migrations run in one transaction. The 10.x line goes back to
-  one transaction per migration.
+- All pending migrations run in one transaction, so a `SET LOCAL` issued in
+  one migration spans the whole batch. The 10.x line goes back to one
+  transaction per migration.
 - With newer .NET SDKs the tools can fail to find
   `Microsoft.EntityFrameworkCore.Design`. The documented workaround adds
   `<Publish>true</Publish>` to that package reference; the 10.x line fixes it.
@@ -336,6 +388,12 @@ release and support schedule; each major line has a stated end of support.
   columns to the `json` type, and the next migration converts existing
   `nvarchar(max)` JSON columns.
 
+### 11.x line
+- `dotnet ef database update <Name> --add` scaffolds, compiles (with Roslyn)
+  and applies a migration in one step, for hosts that cannot be stopped and
+  rebuilt; with no pending model changes it applies the existing pending
+  migrations only.
+
 ## Upstream docs
 - https://learn.microsoft.com/en-us/ef/core/
 - https://learn.microsoft.com/en-us/ef/core/dbcontext-configuration/
@@ -343,6 +401,7 @@ release and support schedule; each major line has a stated end of support.
 - https://learn.microsoft.com/en-us/ef/core/cli/dotnet
 - https://learn.microsoft.com/en-us/ef/core/cli/dbcontext-creation
 - https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying
+- https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/managing
 - https://learn.microsoft.com/en-us/ef/core/what-is-new/ (releases, support and
   the breaking-changes page of each major line)
 - https://github.com/dotnet/efcore

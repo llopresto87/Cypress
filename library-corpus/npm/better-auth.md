@@ -169,6 +169,12 @@ The packages of one release train (`better-auth` and the official
   or `autoSignIn: false`.
 - **`name`, `email` and `image` cannot be removed** from the user table.
 - **TypeScript inference needs `strict`** (or at least `strictNullChecks`).
+- **A body-less sign-out keeps the session.** Observed in practice (version not
+  recorded): `fetch(url, {method: 'POST'})` to sign-out answers 415, and a
+  caller that ignores the response shows the login page while still signed in.
+  Send a JSON content type, a `{}` body and credentials, and treat non-2xx as
+  an error. A test that builds `new Request` in process with a null body gets
+  200 and hides it.
 
 ## Testing
 - The `testUtils()` plugin (`better-auth/plugins`) adds factories

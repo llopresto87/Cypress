@@ -36,7 +36,7 @@ plant_knowledge:
   - decisions/
   - runbooks/
 prevents: Auth, secrets, uploads, supply chain and model-call abuse handled by whoever happens to touch them, with the threat model written after the incident.
-est_tokens: 2805
+est_tokens: 3469
 ---
 
 # Security
@@ -66,6 +66,15 @@ findings produced. Leave your probe and control files in the tree: a
 probe that fails for the right reason is that finding's RED, and the
 tester writes RED only for a finding that owes a test no probe pins,
 starting from your files (`test-first.security-path`).
+
+Before round one of any security review, name the actor the round must
+defeat (an outsider, a server operator, ...); "clean" means nothing that
+actor can use. An in-process control cannot stop an actor who can change
+the code, so a route open only to a committer is recorded as a named
+limit with a review step at each dependency change, never a reason for
+another round: without a named actor every round finds one more bypass
+and none comes back clean. Do not offer "fix these and stop" before the
+actor is named.
 
 ## Threat-model template
 
@@ -143,6 +152,10 @@ config, because model behavior ("the LLM will handle it") is not a
 control:
 - Validate model output before executing it as a command, query, file
   path, URL, or shell argument.
+- Run model-written code in an OS sandbox that fails closed (read-only
+  system, one writable directory, no home, no network, no capabilities, its
+  own PID namespace that dies with the parent), never behind a name denylist, with a sandbox that
+  did not start reported by the parent under its own exit code.
 - Treat retrieved documents and user-supplied files as adversarial.
 - Separate instructions from data.
 - Scope tools per task; minimum permissions.
@@ -197,6 +210,13 @@ The posture a component ships with is the posture most deployments run.
   security-relevant code (auth filters, key validation, permission checks)
   across all N rather than assuming uniformity: duplicated security code
   multiplies the patch and rotation surface and tends to diverge silently.
+  Check each documented restriction against the rule's matchers too: a port
+  list with no port matcher restricts nothing.
+- **Authority values carry a format constraint.** A composite authority
+  string built by concatenation and split on the first separator, with no
+  constraint on what its parts may contain, mis-splits silently and fails
+  as an invisible 403 that reads as a correct denial. A role stored as
+  free text means a typo silently authorises nothing.
 - **The token's algorithm is verified, not just its signature.** A verifier
   that trusts the algorithm named inside the token is forgeable: an attacker
   downgrades it to `none`, or swaps an asymmetric scheme for a symmetric one
@@ -267,6 +287,16 @@ relief never covers:
 - message-level authenticity on a path whose transport is
   unauthenticated: with no transport authenticity to fall back on, the
   message signature is the only control left, so the need for it rises.
+
+A relief scoped to audit burden says nothing about authenticity: a third
+party's ledger records that a call happened, never that it was
+legitimate. A ruling on how derived data is treated is not a ruling on
+what that data is. A component whose existence in production depends on
+a condition is recorded as "not in the stack; existence in production
+not recorded", never as absent.
+
+Before rating a broad access list, check who can hold a session:
+it is latent until a restricted principal exists.
 
 This test decides what is filed, never which control may be removed.
 

@@ -57,9 +57,8 @@ lock-closure-check \
   it); 1 the two resolutions disagree by name (either a lock pin the
   top-level set no longer needs, or a top-level dependency the lock is
   missing a pin for), or, under `--fail-on-drift`, a pin would change; 2
-  usage error or
-  the resolver itself could not run (never conflated with 1: a tool failure
-  is not a closure finding).
+  usage error; 3 the resolver itself could not run (never conflated with 1:
+  a tool failure is not a closure finding).
 - **Preconditions:** a disposable, empty environment for the target
   platform, never the environment used to generate the lock, and never the
   invoking host's own environment (see §3, and §5's central pitfall).
@@ -219,3 +218,5 @@ index) exits with the tool-failure code, never the drift code.
 - 2026-09-26 — created by
   docs-librarian.
 - 2026-09-26 — corrected after review: the stripped lock keeps its `==` pins; the closure verdict is by package name, and version differences are reported separately as "a pin would change".
+- 2026-11-20: exit codes aligned with the durable-gate grammar: a resolver
+  that could not run exits 3, usage stays 2.

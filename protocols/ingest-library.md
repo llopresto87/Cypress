@@ -160,8 +160,7 @@ own-package list (SPEC-0001 §6) names the library is its page in both lookups
 above. It is adopted when the lockfile declares any listed package: the pin
 names only those, its parts on the rest are not this project's, and the scout
 runs for none of them. With no page in either place, ingest from upstream as usual; the fresh page's
-version-durable surface becomes a harvest candidate for the next plant. Reuse
-the corpus, re-download only the version-specific delta.
+version-durable surface becomes a harvest candidate for the next plant.
 
 ## Refresh (`ingest-library.refresh`)
 
@@ -189,8 +188,9 @@ refresh is due.
 - A smoke test verified the pinned version of the library works, run
   by `tester` and recorded in its handback.
 - grill.md §5 names the page (grill-lint checks it against §9).
-- `docs/graph/libraries/index.md` has the row, written in the close-out;
-  `python3 docs/graph/graph-lint.py` exits 0.
+- `docs/graph/libraries/index.md` has the row (written in the close-out), an
+  expertise or subsystem node names the page in `libraries:` so `--plan` loads
+  it, and `python3 docs/graph/graph-lint.py` exits 0.
 
 ## Scope
 

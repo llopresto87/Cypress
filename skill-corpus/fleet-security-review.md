@@ -18,7 +18,7 @@ load_when:
   - "first security assessment of the fleet"
   - "rank the security remediation plan"
 prevents: A checklist sweep misses the findings that sit at a boundary, remembered advisory ids override the scanner, and an untraced exploit-chain claim drives a plan that fixes the wrong thing.
-est_tokens: 2896
+est_tokens: 3052
 ---
 
 # Suggested skill: fleet-security-review
@@ -82,6 +82,14 @@ Dispatch independent audits concurrently, one per real boundary in
 - one **research pass** that builds a nearest-secure-version matrix from
   **live sources** (the upstream advisories and release notes, not memory),
   with OWASP and CIS references.
+
+Enumerate the units inside each boundary by content (search every repository
+for the class, annotation or configuration that makes a unit one), never by a
+conventional path: an outlier that keeps its configuration elsewhere is
+skipped with no error. Each audit reports units scanned against units
+existing. A fix found necessary in one unit is not extended to the others on
+a theory: confirm the same symptom in each before it spreads. Observed in
+practice across a multi-repository estate.
 
 Consolidate everything into **one ledger file** before any later phase
 starts: one row per finding with its id, boundary, evidence, severity,
@@ -227,6 +235,8 @@ states why.
 - `agents/05-security.md`, `agents/11-pentest.md`, `agents/01-architect.md`
 - `skill-corpus/adversarial-pentest-passes.md` (the adversarial evidence
   discipline of phase 4)
+- `skill-corpus/close-a-cross-owner-exposure.md` (the remediation for a proven
+  cross-owner authorization finding the review surfaces)
 - `skill-corpus/vulnerability-reduction-by-version-bumps.md` (the bump
   campaign of phase 8's second bucket, and the residual triage after it)
 - `tool-corpus/ops/container-vuln-scan-and-aggregate.md` (the scan driver and

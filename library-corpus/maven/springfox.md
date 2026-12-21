@@ -45,7 +45,12 @@ existing Springfox setup, never to start one.
   `PathSelectors`) and name groups; `ApiKey`, `SecurityContext` and
   `SecurityReference` describe authentication; Swagger-2 annotations
   (`@Api`, `@ApiOperation`, `@ApiParam`, `@ApiModel`, `@ApiModelProperty`)
-  describe operations and models.
+  describe operations and models. A controller outside every `Docket`'s
+  selectors is silently missing from the documents: the predicates decide
+  membership and nothing warns about an unmatched handler. Where the `Docket`
+  set is the project's API taxonomy, place a new controller under a selector
+  deliberately and read the generated groups after adding one (observed in
+  practice).
 - `SwaggerResourcesProvider` is the extension point that lists the documents
   the UI offers; a gateway can implement it to list each routed service's
   document, including OpenAPI-3 documents served by springdoc.
@@ -81,8 +86,11 @@ existing Springfox setup, never to start one.
   practice, the failure is a `NullPointerException` in
   `documentationPluginsBootstrapper`, and the workaround
   `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` does not cover
-  Actuator endpoints, so an application with Actuator can still fail. The Boot
-  release notes document the matcher change, not the springfox failure.
+  Actuator endpoints, so an application with Actuator can still fail. Under
+  later Boot 2 releases the start-up failure has also been met as a
+  `NullPointerException` in `Orderings$8.compare`, again with the matcher
+  property set (observed in practice). The Boot release notes document the
+  matcher change, not the springfox failure.
 - **Half-staged retirement is the common state.** A frequent transitional shape
   is the dependency being present but unwired, or both generators sitting on the
   classpath at once. Verify which generator is actually active before assuming
@@ -92,7 +100,10 @@ existing Springfox setup, never to start one.
 - **Reflective fixes.** A plugin that reaches into springfox's private fields
   with `setAccessible` to survive a framework upgrade signals a version
   mismatch, and breaks under the JDK's strong encapsulation (observed in
-  practice; see [`java`](../language/java.md)).
+  practice; see [`java`](../language/java.md)). The usual case: the 2.x scan
+  documents Actuator `GET`/`HEAD` operations with a spurious `body` parameter,
+  which projects patch with a reflective `OperationBuilderPlugin` that rewrites
+  `OperationBuilder`'s private `parameters` field (observed in practice).
 - **An old bundled UI.** Old springfox lines bundle an old swagger-ui webjar
   with known client-side advisories; removing springfox closes that surface
   and springdoc keeps the UI feature (observed in practice).

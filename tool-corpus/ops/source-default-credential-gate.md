@@ -294,6 +294,35 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
+### Runtime twin: the published-placeholder guard
+
+The gate stops a credential from entering source. Its twin runs in the
+application at startup and stops a deploy from going live with a value the
+repository itself published: the example env file's `change-me`, a default in
+the shipped configuration. It is per-stack application code, so this page
+carries its contract only:
+
+- **Two orthogonal checks**, outside development: "is this value a published
+  placeholder" (one of the exact values the repository ships in its example
+  env files and defaults, compared case-insensitively after trimming) and "is
+  it configured at all". An absent value is the second check's business, so
+  the placeholder check ignores absence. An optional secret still gets the
+  placeholder check: optional means it may be unset, not that a published
+  value is acceptable.
+- **Read the raw configuration, not the bound options object.** Binding can
+  default, coerce or validate the value away before the guard sees it; a guard
+  that depends on the thing it guards stops running without a sign.
+- **Development is exempt by design**, and the exemption names the one
+  environment the stack uses for development; every other environment,
+  including an unnamed one, is checked.
+- **The error text tells the operator what to do**: generate a unique value
+  for this installation, and which key needs it. It never prints the value.
+- **The rejected list follows the shipped examples.** When a new example value
+  ships, it joins the list in the same change. Build the list by scanning
+  every source that declares a secret, in every form (example env files,
+  configuration defaults, Compose fallbacks, documentation snippets), not one
+  file.
+
 ## 4. Portable vs blueprint
 
 - **Portable (use as-is):** the whole script: the balanced placeholder parser
@@ -398,3 +427,5 @@ SUMMARY: 2 finding(s) in 2 file(s)
   detected, and Compose's unbraced `$NAME` counts as a placeholder with no
   default. §5 names the credential shapes the gate does not cover. `stack:`
   added.
+- 2026-11-20: added the runtime twin, the published-placeholder guard, as an
+  interface (§3), from a harvest.

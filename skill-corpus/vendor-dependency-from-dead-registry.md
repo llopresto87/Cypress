@@ -17,7 +17,7 @@ load_when:
   - "rebuild an in-house package from source"
   - "dependency install fails on a dead registry host"
 prevents: A build against a retired private registry is revived by vendoring the wrong tip, leaves the dead host in the lockfile, and lets regenerated transitives float to an unusable major.
-est_tokens: 4154
+est_tokens: 4310
 ---
 
 # Suggested skill: vendor-dependency-from-dead-registry
@@ -95,6 +95,11 @@ commit, or `git log -S'"version": "<v>"' -- <path>/package.json`.
 **Gate:** at the checked-out commit, the manifest's version equals the pinned
 version exactly.
 
+When the vendoring is part of a framework bump, a newer release of the
+in-house library does not help if it still targets the old framework line:
+read the framework line its own manifest declares before choosing it over
+the pinned version (observed in practice).
+
 ## 3. Build it with its own toolchain, and pack it
 
 - Build with the package's own build command, on a toolchain that commit can
@@ -147,6 +152,11 @@ version exactly.
   cache-mounted repository too, the built artifacts exist only in the mount:
   copy them out of it, to a path outside the mount, in the same `RUN` that
   built them. Otherwise `COPY --from=<stage>` finds nothing to copy.
+  When the image copies vendored artifacts into a persistent cache mount with
+  no-clobber (`cp -rn`), an artifact re-vendored under **unchanged**
+  coordinates is silently ignored on a warm host, because the old copy
+  already sits in the mount: bump the version, never re-vendor the same
+  coordinates (reasoned in a recorded spec, not an observed incident).
 - **The dead registry's credential** (an auth token in `.npmrc`, a server
   entry in `settings.xml`) leaves the build with the registry lines; whether
   it must be revoked is `core/method/secrets-posture.md`'s question.

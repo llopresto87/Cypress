@@ -40,7 +40,16 @@ Collections used with ansible-core have their own pages under
   Each entry has `name:` and `version:` (and optionally signature URLs). With
   no `version:` the newest release is installed, so a name-only list drifts at
   every fresh install. Pin with a range such as `">=1.0.0,<2.0.0"`; quote
-  operators on the command line.
+  operators on the command line. Collections resolve from several places:
+  `COLLECTIONS_PATHS` (default
+  `{{ ANSIBLE_HOME }}/collections:/usr/share/ansible/collections`; ini
+  `collections_path`, env `ANSIBLE_COLLECTIONS_PATH`) plus Python's
+  `sys.path` (`COLLECTIONS_SCAN_SYS_PATH`, default true, which is where the
+  `ansible` package's bundled collections live). `ansible-galaxy collection
+  install` without `-p` writes to the first configured path. Observed in
+  practice: two control nodes installing the same `requirements.yml` can load
+  different copies when a repository-local path and a user path are both
+  configured; record the effective path set beside the manifest.
 - Output format: from ansible-core 2.13 the default stdout callback takes
   `result_format = yaml` (`[defaults] callback_result_format`, or
   `ANSIBLE_CALLBACK_RESULT_FORMAT`); `json` is the default. That option
@@ -69,7 +78,17 @@ Collections used with ansible-core have their own pages under
   calls. Together they drive HTTP APIs and agentless appliances.
 - Hosts without Python: `gather_facts: false` and `ansible.builtin.raw` (which
   needs no interpreter on the target) to install Python or talk to the device;
-  normal modules after that.
+  normal modules after that. `raw` has no check-mode support, so `--check`
+  skips every `raw` task, the Python bootstrap included, and later tasks that
+  need the interpreter fail or are skipped: a check run of a bootstrap play
+  proves nothing.
+- Jinja filters and tests: there is no `skip` (or `drop`) filter; take a tail
+  with slicing, `{{ items[n:] }}`. `selectattr` and `rejectattr` take an
+  attribute and a **test** name (`defined`, `equalto`, `in`, `none`, ...);
+  `default` is a filter, not a test, so `selectattr('x', 'default', ...)`
+  fails with no such test. Keep items whose optional flag is not false with
+  `rejectattr('x', 'equalto', false)`, and items that carry the key at all
+  with `selectattr('x', 'defined')`.
 - Role inputs: `meta/argument_specs.yml` makes Ansible insert a validation task
   at the start of the role. The alternative is an `ansible.builtin.assert`
   (`that:`, `fail_msg:`) at the top of `tasks/main.yml`.
@@ -125,6 +144,17 @@ Collections used with ansible-core have their own pages under
   non-interactive runs supply `--vault-password-file` or
   `ANSIBLE_VAULT_PASSWORD_FILE`. Observed in practice: fail fast when the vault
   context is missing rather than retrying.
+- `ansible-vault encrypt` refuses input that already carries the
+  `$ANSIBLE_VAULT` header ("input is already encrypted") and `decrypt` refuses
+  plaintext ("Input is not vault encrypted data"), so it never
+  double-encrypts. Given several files it processes them in order and the
+  first refusal aborts the command, leaving earlier files changed and later
+  ones untouched. A bulk encrypt or decrypt loop therefore tests each file's
+  first line for `$ANSIBLE_VAULT`, acts only on files in the wrong state, and
+  runs under `set -e` (or checks each exit status).
+- Merge records several hosts publish with
+  `list | reverse | unique(attribute=k) | reverse` when the later source wins
+  and order must be kept (the `unique` pitfall below).
 - Quote file modes: `mode: "0644"`. The `file` module docs say modes are octal
   and should be quoted. Observed in practice: an unquoted `644` is read as
   decimal and sets wrong permissions, and an unquoted `0644` works only through
@@ -137,6 +167,21 @@ Collections used with ansible-core have their own pages under
   that changes a remote system still shows `ok`. Give write tasks a
   `changed_when` on the status or response body, and read the state back
   afterwards: a play recap is not evidence of state.
+- `uri` returns the body in `content` only with `return_content: true`
+  (default false), or when the status is not in `status_code`. Separately,
+  when the response `Content-Type` is `application/json`, the parsed body is
+  always loaded into `json`, whatever `return_content` says. A JSON API
+  therefore needs no `return_content`; a non-JSON body (text, HTML, a JSON API
+  that mislabels its type) does. There is no `body` result key.
+- Relative paths in module arguments are resolved by whatever runs the
+  module: on a remote host, normally the login shell's directory; for local
+  actions upstream says the working directory "is either the directory you
+  executed Ansible from or in some cases the playbook directory". Ansible does
+  not search the current directory for local files. Anchor artifacts written
+  on the control node (backups, exports, rendered files) to
+  `{{ playbook_dir }}`, `{{ inventory_dir }}` or a declared variable, never a
+  bare relative path. Observed in practice: a relative `dest` under a local
+  connection landed beside the playbook, not in the launch directory.
 - `uri` with `body_format: form-multipart`: a part given as a mapping with
   `filename:` and no (or empty) `content:` is read from a file on the host where
   the module runs, which is the control node under `connection: local`. A
@@ -161,10 +206,13 @@ Collections used with ansible-core have their own pages under
   (`DEFAULT_UNDEFINED_VAR_BEHAVIOR`, `error_on_undefined_vars`, is true), but
   `{{ x | default('') }}` or an `{% if x is defined %}` block renders empty
   instead. A variable rename that misses a template therefore ships an empty
-  value rather than an error. Observed in practice: a bulk rename driven by a
-  lint rule rewrote the task and vars files but not the `.j2` templates, and
-  the hosts received empty renders (the causal link was inferred, not proven).
-  A rename sweeps every consumer (templates, handlers, scripts, docs), and a
+  value rather than an error. Observed in practice: a rename tool driven by a
+  lint rule's messages globbed only `**/*.yml` and `**/*.yaml`, so it
+  rewrote role defaults and tasks but no `.j2`. The templates kept the old
+  names, and a guard such as `{% if old_parent.field is defined %}` is false
+  for an undefined parent, so each template rendered valid but empty output (a
+  cloud-init user-data with no users and no keys; a unit file missing a device
+  id), with no error raised anywhere. A rename sweeps every consumer (templates, handlers, scripts, docs), and a
   test renders each template against a representative set of variables.
 - An unquoted space in a `key=value` extra var splits the value: `-e
   'path=ip dns'` sets `path` to `ip` and leaves `dns` as a stray free-form
@@ -186,6 +234,33 @@ Collections used with ansible-core have their own pages under
   (reproduced); build fleet invariants on the inventory groups and
   `hostvars`, or run them in a play with no limit. `ansible_limit` holds the
   `--limit` value, so such a check can refuse to run under one.
+- A session login, its logout and every read between them carry
+  `check_mode: false`, or a check run reads nothing: the read fails without a
+  session, or is skipped. So a dry run still authenticates to and reads from
+  the target; check mode is not an offline proof, and is unsafe against a
+  device that rate-limits or locks out logins (observed in practice).
+  Mutating calls keep the normal check-mode skip, or a
+  `when: not ansible_check_mode` guard on modules that would otherwise run.
+- `unique(attribute=k)` keeps the **first** item for each key and drops the
+  others with no warning, even when they differ in other fields;
+  ansible-core's `unique` delegates to Jinja's (`attribute` and
+  `case_sensitive` are Jinja parameters; items come "in the same order as
+  their first occurrence"). Comparison is case-insensitive by default, so
+  `Web` and `web` collapse too. When merging records published by several
+  hosts, assert the duplicates are equal or state a precedence (Idioms has the
+  later-source-wins form).
+- Editing `sshd_config` with `lineinfile`: the module replaces only the
+  **last** line its `regexp` matches (or appends when none matches), while
+  sshd uses the **first** value it obtains for a keyword, and an `Include`
+  (glob, read in sorted order, relative paths under `/etc/ssh`) placed before
+  the main settings makes the included files' values come first. A
+  `PasswordAuthentication no` written that way can be ignored. Which
+  distributions ship a leading `Include` varies, so put the setting in a
+  drop-in that sorts first, or edit the first occurrence; confirm the
+  effective value with `sshd -T`; give the task
+  `validate: /usr/sbin/sshd -t -f %s` (`%s` required; it runs without a
+  shell); guard on the key of the account the automation connects as; after the restart, prove a fresh key-based session opens before closing
+  the old one.
 - A `group_vars` file whose name matches no inventory group (and is not
   `all`) is never loaded; `group_vars/vault.yml` with no `vault` group is
   silently ignored unless a play names it in `vars_files`.
@@ -234,6 +309,23 @@ Collections used with ansible-core have their own pages under
 ## Security defaults
 - Secrets belong in vault-encrypted files or values, and the tasks that handle
   them carry `no_log: true`.
+- Values interpolated into `shell`, `command` or `raw` strings go through
+  `| quote` (a passthrough to Python's `shlex.quote`). `raw` runs its argument
+  "directly through the configured remote shell", so an unquoted value
+  containing a quote character breaks the command or injects into it;
+  `no_log` hides the value but does not quote it.
+- A vault-encrypted private key file cannot be the connection identity:
+  `private_key_file` (`ansible_ssh_private_key_file`) is passed to ssh as a
+  path (`-o IdentityFile="<path>"`) and is not decrypted, so ssh reports an
+  invalid key format. Vault decrypts files automatically only as the `src` of
+  `copy`, `template`, `unarchive`, `script` and `assemble`. From ansible-core
+  2.19 the ssh connection's `private_key` option (`ansible_private_key`,
+  `ansible_ssh_private_key`, `ANSIBLE_PRIVATE_KEY`) takes PEM key content,
+  which can come from a vaulted variable, and loads it into an agent (it needs
+  the `SSH_AGENT` setting; `private_key_passphrase` applies only to it);
+  before 2.19, use an ssh-agent or a decrypt-run-re-encrypt step that leaves
+  no plaintext behind. `ssh-keygen -y -f <key>` tells a usable key from
+  ciphertext.
 - `ansible-inventory` given a vault password prints secrets. `--host <h>`
   and `--list` print each host's merged variables, and every value that came
   from a vault-encrypted *file* appears there in plaintext; a value encrypted

@@ -1615,6 +1615,17 @@ has "role adaptations: 1 candidate(s) checked" "$n: the expert's adaptation was 
 echo "  $n — OK"
 }
 
+# A collection's own index states the absence; it does not contradict an
+# `absent` entry for that collection on an agent row.
+scn_absent_index() {
+local p="$TMP/absidx"
+fixture renamed "$p"
+patch_record "$p" 'write("legal/index.md", "# Legal" + body("This project has no legal obligation; the owner said so."))
+by("agents", "legal")["absent"] = {"legal/": {"reason": "no regulated subject", "searched": ["src/"]}}'
+ga "$p" --agents
+lacks "it holds a filled leaf" "an authored collection index contradicted the absence it records"
+}
+
 # --- dispatch: `__case scn_<name>` runs ONE scenario; bases come from the parent ---
 if [ -z "${GA_BASES:-}" ]; then
   export GA_BASES="$TMP/bases"
@@ -1631,7 +1642,7 @@ for s in scn_shared scn_handoff scn_s9 scn_absent scn_staff scn_nostaff scn_dflt
          scn_copy scn_x28 scn_x31 scn_x32 scn_x33 scn_x34 scn_x35 scn_x38 \
          scn_x39 scn_x40 scn_x41 scn_x42 scn_x43 scn_x44 scn_x45 scn_rawbase \
          scn_x58 scn_x61 scn_x62x63 scn_x64 scn_x65 scn_x68 scn_x382 scn_walk \
-         scn_model_map_disclosed scn_x69 scn_x70 scn_x468 scn_x665 scn_x671 \
+         scn_model_map_disclosed scn_absent_index scn_x69 scn_x70 scn_x468 scn_x665 scn_x671 \
          scn_x720 scn_x723 scn_x724 scn_role_adaptation; do
   printf '%s\t%s\n' "$s" "bash \"$SELF\" __case $s" >> "$SCN"
 done

@@ -107,6 +107,12 @@ automatic OpenAPI docs.
 - An SSE change that keeps the generator but drops the no-buffering headers
   still passes a status-code assertion, and the stream silently buffers behind
   the proxy. Assert the headers, not only the status.
+- **A relaying `StreamingResponse` can skip the source's cleanup.** Observed in
+  practice: when the client disconnects and the outer generator does not
+  `aclose()` the inner async generator, the inner `finally` does not run until
+  the generator is garbage-collected, if then; a lease or slot leaks and can
+  deadlock every client. Wrap the relay in `try`/`finally` with
+  `await inner.aclose()`.
 
 ## Testing
 - `fastapi.testclient.TestClient` drives the app in-process and requires the

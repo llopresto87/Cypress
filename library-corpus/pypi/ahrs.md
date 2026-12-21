@@ -16,9 +16,13 @@ the main goal, and its docs say it is in no way recommended for commercial
 use (a project statement, not a licence term).
 
 ## Install, setup and configuration
-- `pip install ahrs`. The runtime dependencies are NumPy and docutils. The
+- `pip install ahrs`. The declared dependencies differ by line: 0.3.x
+  declares only `numpy` (no bound) and publishes no `Requires-Python`; 0.4.0
+  declares `numpy>=1.17`, `docutils>=0.18.1` and `Requires-Python >=3.9`. The
   registry metadata and the installation page disagree on the minimum Python
-  version; the registry metadata is what pip enforces.
+  version; the registry metadata is what pip enforces, and an empty
+  `Requires-Python` means pip enforces no floor, not that every interpreter
+  works.
 - There is no global configuration. Each estimator is configured through its
   constructor: sampling `frequency` (default 100.0 Hz) or step `Dt` (default
   `1/frequency`), the filter gains, and an optional initial orientation `q0`.
@@ -34,8 +38,11 @@ use (a project statement, not a licence term).
 - Batch: `Madgwick(gyr=gyr, acc=acc[, mag=mag], frequency=..., gain=...)`
   computes every orientation at construction and stores them in `.Q`, an
   N-by-4 array. With `mag` it uses the MARG update; without it, the IMU update.
-  `gain_imu` (default 0.033) and `gain_marg` (default 0.041) set the two gains
-  separately.
+  The gain arguments differ by line (Major lines): the 0.4 line has
+  `gain_imu` (default 0.033) and `gain_marg` (default 0.041); the 0.3 line has
+  one `gain`, whose default is chosen by whether `mag` was given (0.033
+  without, 0.041 with), and no mode argument. On both lines `beta` is accepted
+  as an alias for `gain` and the source marks it for removal; write `gain`.
 - Streaming: `f.updateIMU(q, gyr, acc, dt=None)` returns the next quaternion
   from the previous one and one sample; `f.updateMARG(q, gyr, acc, mag,
   dt=None)` adds a magnetometer sample. Seed the loop with `[1.0, 0.0, 0.0,
@@ -88,8 +95,8 @@ use (a project statement, not a licence term).
 
 ## Interop
 - Inputs and outputs are NumPy arrays; `.Q` feeds straight into NumPy code.
-- SciPy `Rotation` needs scalar-last quaternions; reorder (or use SciPy's
-  scalar-first option where your SciPy line has it), as described on
+- SciPy `Rotation` takes scalar-last quaternions by default; reorder (or use
+  SciPy's `scalar_first` option, from SciPy 1.14.0), as described on
   `library-corpus/pypi/scipy.md`.
 
 ## Major lines
@@ -98,10 +105,17 @@ on a 0.x line admits only that line.
 
 ### 0.3 line
 - The estimator catalogue above without FKF and UKF.
+- `Madgwick` takes a single `gain`, defaulted by the presence of `mag`.
+- Declares only `numpy` and no `Requires-Python`.
 
 ### 0.4 line
 - Adds the FKF and UKF filters and the `sensors` and `geodesy` submodules.
+- `Madgwick` takes `gain_imu` and `gain_marg`.
+- Declares `numpy>=1.17`, `docutils>=0.18.1` and `Requires-Python >=3.9`
+  (0.4.0).
 
 ## Upstream docs
-- Docs: https://ahrs.readthedocs.io/
+- Docs: https://ahrs.readthedocs.io/ (observed in practice: no 0.3.x build
+  is served, and `stable` is a later line; for 0.3 behaviour read the module
+  docstrings at the `v0.3.x` git tag)
 - Repo: https://github.com/Mayitzin/ahrs

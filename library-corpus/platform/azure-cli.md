@@ -5,7 +5,8 @@
 > the client is installed from a package manager, but what is durable here is
 > the shape of the platform it drives, which has no version to pin. It is pinned
 > by **retrieval date** instead: last confirmed against the upstream reference
-> documentation and the DevOps extension's source **2026-10-05**. Re-read a
+> documentation and the DevOps extension's source **2026-10-05** (the variable commands on
+> **2026-12-21**). Re-read a
 > command's own `--help` before depending on a flag.
 
 ## What it is
@@ -227,6 +228,11 @@ az <group> --help                       # the authoritative surface, at every le
 - **An unauthenticated command fails with a message naming the fix.** That makes
   an expired session easy to paper over with a re-login mid-procedure instead of
   noticing it.
+- **Four sharp edges** (observed in practice): `pipelines list` omits
+  `process`, so use `show`; `pipelines variable-group create` requires
+  `--variables`; `devops invoke` with a `-preview.N` `api-version` can fail on
+  the client with "could not convert string to float"; and `boards query`
+  returns nothing for fields the WIQL does not `SELECT`.
 - **Only Azure DevOps Services is supported.** An on-premises server URL fails.
 - **A client version is not a platform version.** Observed in practice: new
   platform capability reaches REST before the client, and the extension lags
@@ -235,6 +241,15 @@ az <group> --help                       # the authoritative surface, at every le
 - **It is an operator tool, so it appears in no manifest.** Observed in
   practice: no dependency tooling reports its drift and no test fails when it
   moves.
+- **A one-variable command still writes the whole group.**
+  `az pipelines variable-group variable create`, `update` and `delete` each
+  read the group and send the whole group back with a `PUT`, the other secrets
+  as the read returned them, which is without values
+  ([azure-devops-rest](azure-devops-rest.md)). One-variable commands spare the
+  hand-built read-modify-write, not the `PUT`. Upstream does not document that
+  the service keeps a secret sent back empty. Observed in practice: secret
+  names and counts survived; prove value survival with a later run that reads
+  them (source of `azure-devops` extension 1.0.12).
 
 ## Testing
 - Upstream documents no test harness for scripts that drive the client. What
@@ -315,3 +330,4 @@ az <group> --help                       # the authoritative surface, at every le
   https://learn.microsoft.com/cli/azure/query-azure-cli
 - Azure DevOps CLI: https://learn.microsoft.com/azure/devops/cli/
 - Extension source: https://github.com/Azure/azure-devops-cli-extension
+- https://github.com/Azure/azure-devops-cli-extension/blob/20261117.1/azure-devops/azext_devops/dev/pipelines/variable_group.py

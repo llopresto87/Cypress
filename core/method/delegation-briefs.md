@@ -22,7 +22,7 @@ load_when:
   - "what the worker reads beyond the files it writes, callers and consumers"
   - "brief for interface work, which design files and visual identity to name"
 prevents: Briefs that drop the embedded graph discipline, carry stale environment claims, paraphrase owner words, harden preferences into bans, or paste long handbacks through context, and workers that continue past their own compaction without the graph they loaded.
-est_tokens: 1748
+est_tokens: 2089
 ---
 
 ## Every brief carries the graph discipline
@@ -53,6 +53,13 @@ words: it is the string the worker hands to `--plan`, so the terms it
 names are what compose the worker's expertise closure, and a task line
 vaguer than the work loads a graph vaguer than the work. Parameterized
 briefs live in `docs/graph/templates/prompts/`; use them.
+
+Never pipe the composer into a reader that exits early (`head`): with `2>&1` a
+notice can break the pipe before the brief is written, so check the file exists
+before the spawn. Write brief text with the file tool, never an unquoted heredoc
+(backticks run), and never put a raw control, format or U+2028/U+2029 character in
+a tool input: name it as U+XXXX in prose, and generate it in code (`chr()`,
+`printf`) when the bytes are needed.
 
 **Every worker routes itself.** The owner decided on 2026-10-14 that every
 agent, the product and design roles and a plant's own agents included, can use
@@ -98,6 +105,13 @@ checked: check it before writing it, and re-state it in the next brief once a
 later wave has changed it. When a worker's finding contradicts the caller's
 claim, the caller checks the finding against the artifact before dismissing it,
 because the caller's belief carries no more weight than the worker's evidence.
+
+**A brief's write scope stays proportional to the fix.** A specialist asked for
+a ruling on a small fix returns the ruling in its report and writes no files; a
+record the fix truly needs comes back as proposed text plus a path, for the
+owner to authorize. A fix can plant a new stale fact, such as a node re-pointed
+at a file the previous increment emptied, so a re-pointing claim is checked
+against the current tree.
 
 **Name every concurrent writer.** A brief issued while other lanes are live
 (`delegation.lanes`) carries the worker's row of the wave's lane table

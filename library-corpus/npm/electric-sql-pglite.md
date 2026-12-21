@@ -128,6 +128,9 @@ Companion packages are cited, not covered here: `@electric-sql/pglite-socket`
   cannot be exercised; background workers are disabled (from 0.4.3, per the
   changelog); extensions are limited to the builds listed above. A test that
   passes on PGlite says nothing about these on a server.
+- **A dumped data directory does not carry extension code.** Observed in
+  practice: the tarball holds the extension's catalog rows, not its library, so
+  pass `extensions` at every construction site, `loadDataDir` ones included.
 - **Minor releases can break the data directory.** Upstream: unlike patch
   releases, minor version upgrades "might introduce breaking changes", and
   the upgrade path for persisted data is `pg_dump` from the old version and

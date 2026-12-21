@@ -46,7 +46,15 @@ the authorization-server module are cited in later sections, not covered.
   lambda DSL; method security with `@EnableMethodSecurity`.
 - `spring.security.filter.dispatcher-types` (Boot) and
   `dispatcherTypeMatchers` (DSL) control which servlet dispatches the chain
-  sees.
+  sees. Boot registers the security filter for every dispatch type by default
+  (the property starts as all of `DispatcherType`), so the chain sees the ERROR
+  dispatch too. Observed in practice (Tomcat bytecode read): Tomcat forwards to
+  the error page keeping the client's query string when the error path has none
+  of its own, so `/error` arrives with the failed request's query. A filter that
+  must hide or strip something from the chain therefore declares `REQUEST` and
+  `ERROR`, and a `OncePerRequestFilter` doing that work overrides
+  `shouldNotFilterErrorDispatch()` to return `false`: its default (`true`) skips
+  the error dispatch.
 - **OAuth2 / OIDC login** (`spring-security-oauth2-client`). A provider is a
   `ClientRegistration`, from Boot properties under
   `spring.security.oauth2.client.registration.<id>` and `.provider.<id>` or
@@ -104,10 +112,18 @@ the authorization-server module are cited in later sections, not covered.
   wrapping `OAuth2AuthorizationRequestResolver` sees the `HttpServletRequest`
   and can apply a customizer to one path only, such as a re-authentication
   step.
-- **ID-token validation.** `OidcIdTokenValidator` checks the required claims,
-  `iss` against the registration's issuer, `aud` containing the client id, the
+- **ID-token validation.** `OidcIdTokenValidator` always requires `iss`,
+  `sub`, `aud`, `exp` and `iat`, checks `aud` containing the client id, the
   `azp` rules, and `exp` and `iat` with a 60-second default clock skew; the
-  login provider checks the `nonce`. Nothing else: tenant, authentication
+  login provider checks the `nonce`. It compares `iss` with the provider's
+  issuer only when both are non-null, so a registration built with explicit
+  endpoint URIs and no `issuer-uri` accepts any `iss`: set the issuer on every
+  hand-built registration. Observed in practice (library source read): the
+  default claim converters map `iss` to a URL and drop a value that does not
+  parse, so a non-URL `iss` reaches the validator as missing; and the login
+  provider wraps only a `JwtException` from the decoder into an
+  `invalid_id_token` error, so any other exception a custom validator throws
+  escapes that wrapping. Nothing else is checked: tenant, authentication
   method (`amr`) or `auth_time` checks are the application's. Add them with a
   `JwtDecoderFactory<ClientRegistration>` bean whose decoder runs
   `JwtValidators.createDefaultWithValidators(new OidcIdTokenValidator(registration), extra...)`,
@@ -163,7 +179,14 @@ the authorization-server module are cited in later sections, not covered.
   or pre-flight requests can be blocked by the security filters first. The
   reason: a pre-flight request carries no cookies or credentials, so with
   security first it is rejected as unauthenticated. Use
-  `http.cors(withDefaults())` with a `CorsConfigurationSource` bean.
+  `http.cors(withDefaults())` with a `CorsConfigurationSource` bean. Spring
+  Security configures CORS on its own only when a
+  `UrlBasedCorsConfigurationSource` is present; `cors(withDefaults())` with
+  Spring MVC on the class path and no source bean reuses MVC's CORS mappings.
+  `cors(CorsConfigurer::disable)` opens nothing: CORS is enforced by the
+  browser, so disabling Spring Security's support makes cross-origin browser
+  clients stop working, it does not let them in. The fix for a CORS error is to
+  enable support and supply a configuration source.
 - Prefer `permitAll()` over `WebSecurityCustomizer.ignoring()`: an ignored
   request bypasses the whole chain, including security headers and CORS.
 - Strip a bearer prefix with an anchored, case-exact check
@@ -187,6 +210,24 @@ the authorization-server module are cited in later sections, not covered.
   Observed in practice: a flag that turns the whole chain into `permitAll`,
   left `true` in a default or production profile, is a classic self-inflicted
   exposure.
+- **Deny actuator endpoints by endpoint, before any path rule.** Match
+  `EndpointRequest.toAnyEndpoint().excluding("health")` (from Boot's security
+  module) and `denyAll()` it ahead of the application's path rules, so an
+  endpoint reached under an application path prefix or a moved
+  `management.endpoints.web.base-path` stays closed; a path rule such as
+  `/actuator/**` misses both. Boot backs off from actuator security once any
+  `SecurityFilterChain` exists (see [`spring-boot`](./spring-boot.md), which
+  also has the access and exposure switches). Observed in practice: an
+  anonymous client changed a logger level through the `loggers` endpoint
+  exposed under an application path that a path rule had opened.
+- **A shared chain-builder module moves the DSL, not the annotations.**
+  Extracting the `SecurityFilterChain` body into a shared library that each
+  service calls with its own allow-list makes a DSL migration one edit, and
+  makes each service's security generation a function of that library's version
+  in its build file, not of the service's code. What stays per service does not
+  migrate with it: `@EnableGlobalMethodSecurity` on the service's own
+  configuration class, and each allow-list, which still needs re-verifying
+  against the new matcher (the rename pitfall below). Observed in practice.
 
 ## General pitfalls
 - A URL allow-list entry must match the **computed** request mapping — the
@@ -254,6 +295,42 @@ the authorization-server module are cited in later sections, not covered.
   declares none, so an owner-only rule written for the base type can deny
   every role on a subclass. Check the hierarchy for inherited annotations, and
   redeclare the rule on the override.
+- **Self-invocation skips method security.** Method security is proxy advice,
+  so a call through `this` (an inherited `delete(id)` that calls
+  `this.read(id)` on the same bean, say) runs with no authorization check: the
+  check runs only on calls that enter through the proxy ("self invocation via
+  an explicit or implicit `this` reference will bypass the advice"). Put the
+  rule on the method the caller enters, call through an injected self
+  reference, or use AspectJ weaving mode. The general proxy rule is on
+  [`spring-framework`](./spring-framework.md).
+- **Non-public methods.** With class-based (CGLIB) proxies, a `@PreAuthorize` on
+  a package-private class and its package-private handler methods is enforced
+  when the method is called through the bean, a reflective call from another
+  package included (observed in practice). Upstream's proxying rules exclude
+  only `final` and `private` methods and package-private methods inherited
+  from a parent in another package; JDK interface proxies cover interface
+  methods only.
+- **A constant post-check is not a rule.** `@PostAuthorize("true")`, or any
+  expression that never reads `returnObject`, matches the real permission
+  expression only while a `@PreAuthorize` beside it still runs; remove or
+  weaken the pre-check later and the method fails open with nothing flagging
+  it. Write the explicit permission expression in the annotation meant to hold
+  (observed in practice).
+- **A sentinel id in a custom `PermissionEvaluator` is a wildcard for the
+  caller.** An evaluator that treats a target id such as `0` as "any" (a
+  superuser or all-groups shortcut) lets any client pass every
+  `hasPermission(#id, …)`-guarded route by sending that id, and matching the
+  caller's grants with a `findAny()` over a stream makes the decision depend
+  on iteration order. Keep wildcards out of target ids the client controls and
+  match grants deterministically (observed in practice).
+- **Owner checks and records created without a principal.** An owner-only rule
+  keyed on an audited creator field fails for records created by a call with no
+  authenticated principal (a first-start bootstrap endpoint, a seeding job):
+  their creator is whatever the auditor returns for no principal, so the first
+  administrator, and anything seeded the same way, is refused while later users
+  pass, and the bug looks intermittent. Run such creation under an explicit
+  system principal, or exclude those records from owner rules by design
+  (observed in practice).
 - **PKCE for a confidential client** is on by default from 7 (Major lines). A
   provider that does not support PKCE for confidential clients needs
   `ClientSettings.requireProofKey(false)` on that registration, which the
@@ -298,7 +375,21 @@ the authorization-server module are cited in later sections, not covered.
   max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`,
   `X-Content-Type-Options: nosniff`, `Strict-Transport-Security` (on HTTPS),
   `X-Frame-Options: DENY`, `X-XSS-Protection: 0`.
+- **What a REST API adds beyond those.** OWASP's REST Security Cheat Sheet
+  also lists `Content-Security-Policy: frame-ancestors 'none'` on every
+  response a browser may consume (and `default-src 'none'` and
+  `Referrer-Policy: no-referrer` where HTML is never served), a `Content-Type`
+  that matches the body, a 406 when no acceptable type exists (never copy
+  `Accept` into `Content-Type`), and a 415 for an unsupported request body type.
+  Add the CSP through `headers(h -> h.contentSecurityPolicy(...))`.
 - CSRF protection is on by default.
+- **Session fixation protection** is on by default: `changeSessionId` (the
+  container's `HttpServletRequest#changeSessionId()`) on Servlet 3.1 and later,
+  with `newSession`, `migrateSession` and `none` (not recommended) as the
+  alternatives, set through `sessionManagement(s -> s.sessionFixation(...))`.
+  The OAuth2 login callback filter extends
+  `AbstractAuthenticationProcessingFilter` and runs the same strategy, so the
+  session id changes across the callback.
 - `AuthorizationFilter` covers every dispatch type on 6 and later.
 - Requests excluded with `ignoring()` get none of the above.
 - OIDC login sends `state` and a `nonce` and checks both on the callback; from
@@ -312,7 +403,14 @@ the authorization-server module are cited in later sections, not covered.
 - The chain runs on every request, so a slow `AuthenticationManager` or a remote
   token check is paid per request; the reference does not give numbers.
 - Session and `SecurityContext` persistence follow the configured session
-  policy; this page does not cover session management in depth.
+  policy; session fixation is under Security defaults.
+- **`FilterChainProxy` logs the full request line at DEBUG**, query included:
+  "Securing " plus the method and `UrlUtils.buildRequestUrl` (which appends `?`
+  and the query string), "Secured …" on the way out, and "No security for …"
+  at TRACE. A query that carries personal or secret values reaches the log as
+  soon as `org.springframework.security` is at DEBUG, on the ERROR dispatch
+  too (Install, dispatcher types). Pin that category at INFO where queries can
+  carry such data; a per-category override in a profile beats the pin.
 - **The context survives onto the error page.** From 6.0 the default
   `SecurityContextRepository` is a `DelegatingSecurityContextRepository` over
   a request-attribute repository and the session repository. The
@@ -323,7 +421,12 @@ the authorization-server module are cited in later sections, not covered.
   the default was the session repository alone.
 - **Where the OAuth2 client keeps state.** The pending authorization request
   lives in the HTTP session (`HttpSessionOAuth2AuthorizationRequestRepository`),
-  so the callback must reach an instance that can read that session. Authorized
+  so the callback must reach an instance that can read that session. It holds
+  one pending request per session under a single attribute: a second login
+  started in the same session (another tab, a re-authentication step)
+  overwrites the first, and the first callback then fails the `state` match
+  (`loadAuthorizationRequest` returns null). Design step-up and parallel-tab
+  flows around that, or supply a repository of your own. Authorized
   clients default to `InMemoryOAuth2AuthorizedClientService`, held in the
   process memory and lost on restart.
 
@@ -403,6 +506,8 @@ converter.
 - https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html
 - https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html
 - https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html
+- https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html
+- https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html
 - https://docs.spring.io/spring-security/reference/servlet/oauth2/login/core.html and .../login/advanced.html
 - https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorization-grants.html
 - https://docs.spring.io/spring-security/reference/servlet/oauth2/client/client-authentication.html

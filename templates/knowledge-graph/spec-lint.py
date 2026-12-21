@@ -561,8 +561,11 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
     for ln in secs.get(9, "").splitlines():
         if "maps to" not in ln:
             continue
-        for slug in SLUG_RE.findall(ln.split("maps to", 1)[1]):
-            if slug.startswith("AC_"):
+        mapped = ln.split("maps to", 1)[1]
+        for m in SLUG_RE.finditer(mapped):
+            slug = m.group()
+            # `AC-P23` is a criterion's label, not the contract `P23`.
+            if slug.startswith("AC_") or mapped[:m.start()].endswith("-"):
                 continue
             if slug not in declared:
                 fails.append(f"{spec.name}: §9 maps to {slug}, which is not a `### Contract:` of this spec")
@@ -884,11 +887,16 @@ def main() -> int:
                 specs = chosen
             else:
                 root = chosen
-    if specs is not SPECS and not specs.is_dir():
+    if specs is SPECS and root is not ROOT:
+        specs = root / "docs" / "graph" / "specs"     # `--root` alone moves the specs with it
+    if "--specs" in sys.argv and not specs.is_dir():
         # An override naming a directory that is not there must FAIL. Reusing
         # the SKIP below would turn a typo into a pass, which is the shape of
         # the defect this flag exists to close.
         print(f"spec lint: FAIL — --specs {specs} is not a directory", file=sys.stderr)
+        return 1
+    if "--root" in sys.argv and not root.is_dir():
+        print(f"spec lint: FAIL — --root {root} is not a directory", file=sys.stderr)
         return 1
     globals()["SPECS"], globals()["ROOT"] = specs, root
 
@@ -902,7 +910,7 @@ def main() -> int:
         return slice_specs(slugs, "--refs" in sys.argv, "--lines" in sys.argv, "--body" in sys.argv)
 
     if not SPECS.is_dir():
-        print("spec lint: SKIP — no docs/graph/specs/ directory")
+        print(f"spec lint: SKIP — no {SPECS} directory")
         return 0
 
     fails: list[str] = []

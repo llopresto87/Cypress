@@ -13,26 +13,45 @@ How to get back to a known-good state, how fast, and what data is preserved.
 - **Reversible before destructive.** A config/artifact rollback (no data loss)
   is a different, lower gate than a data restore (destructive, lossy). Take
   the reversible path whenever it recovers the fault; the destructive path is
-  the last resort.
+  the last resort. A change that touched no data is never fixed by a data
+  restore.
 
 ## Recorded before each release
 
 What the pre-release record must hold is set by `method.release-posture`
 §2; these are its fields, filled per release before deploying.
 
-- Previous build identifiers: `<artifact@digest per component>`
+- Previous build identifiers: `<artifact@digest per component; a locally
+  built image with no registry digest takes its image ID>`
 - Defect in the previous artifact: `<per component: whether its previous
   artifact still carries the defect this release fixes: yes, no or
   unknown>`. A component whose answer is yes has no good anchor to
   return to, and reverting it brings the defect back.
 - Migration compatibility: `<reversible | irreversible, and whether
-  deployment auto-applies it>`
+  deployment auto-applies it>`. A schema generated at boot with no
+  migration tool makes every entity change a migration that reverting the
+  artifact does not revert: a rename executed forward adds a column and
+  abandons the old one, so reverted code reads the old column and every
+  row written in between is invisible to it (silent divergence that looks
+  like a restore); a narrowed constraint never reached existing rows; and
+  services sharing one database cannot be reversed separately, because
+  boot order decides the schema.
+- Init-only settings: `<none | statements the datastore image runs only on
+  an empty data directory; apply them by hand to existing volumes before
+  the first start of the new artifact, with their reset statement>`
+- Backup coverage: `<every volume, including the key material for
+  protected values: a backup without its key ring restores unreadable
+  data>`
 - Message-schema compatibility: `<can the previous artifact read what the
   new one writes>`
 - Derived state: `<caches, search or vector indexes, materialized views;
   can the previous artifact use what the new one built>`. Reverting code
   over a derived store the newer version built is a mixed-version state
   too, and Path A below does not undo it.
+
+Not a rollback, though each looks like one: a teardown stage; an immutable
+tag (identity, only the necessary half); data volumes; a backup nobody has
+restored from; a pipeline that pulls a mutable tag.
 
 ## Path A — config / artifact rollback (reversible, no data migration)
 
@@ -55,8 +74,15 @@ What the pre-release record must hold is set by `method.release-posture`
 ## Path B — data restore (destructive — separate, explicit approval)
 
 1. Human go-ahead recorded (who, when, naming the datastore): `<...>`
-2. Restore from the captured rollback point: `<cmd>`
-3. Verify integrity + re-run the smoke gate: `<cmd>`
+2. Capture the current, damaged state first, so the restore is reversible
+   and the forensics survive; check that capture's completion marker
+   before relying on it: `<cmd>`
+3. Restore from the captured rollback point: `<cmd>`
+4. Before any application or proxy comes back, re-apply every erasure
+   recorded outside this datastore, because a restore brings erased rows back
+   (skill `erase-a-subject-across-stores`): `<cmd | no erasure duty>`
+5. Restart the services that depend on the restored store: `<cmd>`
+6. Verify integrity + re-run the smoke gate: `<cmd>`
 - How fast: `<target>`
 - Data preserved / lost: `<exactly what the restore window drops>`
 

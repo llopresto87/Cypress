@@ -44,6 +44,22 @@ in `adoptium/containers`.
   `-Xlog:os+container=trace` shows what it read). `MaxRAMPercentage` defaults
   to 25, so with no flags the maximum heap is about a quarter of the memory
   limit, or of host memory when the container has no limit.
+- **What the JVM reads on cgroup v2.** HotSpot reads the memory limit from the
+  cgroup's `memory.max` (the literal `max` means unlimited) and swap separately
+  from `memory.swap.max`; a limit at or above host memory is ignored (logged at
+  debug). `MaxRAM`, the base `MaxRAMPercentage` is a percentage of, defaults to
+  the lower of the memory available to the process (physical memory or the
+  container limit) and 128 GB. `InitialRAMPercentage` defaults to 1.5625.
+  `-XX:+PrintFlagsFinal -version`, run with the container's limits, shows the
+  resulting `MaxHeapSize` and the chosen collector.
+- **A small container gets SerialGC.** With no collector flag the JVM picks G1
+  only on a "server-class machine": at least 2 active processors and at least
+  1792 MB (2 GB less 256 MB), both read container-aware. Below either threshold
+  it selects SerialGC. Name the collector (`-XX:+UseG1GC`) when a small
+  container must not fall back; `-XX:+AlwaysActAsServerClassMachine` and
+  `-XX:+NeverActAsServerClassMachine` override the test. Observed in practice:
+  a container limited to 2 CPUs and less than 1792 MB ran SerialGC
+  (`PrintFlagsFinal`: `UseSerialGC true`).
 
 ## Core API / usage shape
 - As a base image in a Dockerfile:
@@ -97,6 +113,18 @@ in `adoptium/containers`.
   `-Xmx` on many containers with no limit over-commits the host into the
   out-of-memory killer. "No flags" is a deliberate choice of a quarter-of-limit
   heap, not a neutral default.
+- **Budget non-heap memory on top of the heap percentage.** Direct memory,
+  metaspace, thread stacks and code cache all sit outside the heap.
+  `MaxDirectMemorySize`, when unset, defaults to the maximum heap size
+  (`Runtime.maxMemory()`), not to a share of RAM, so heap plus direct buffers
+  can reach twice the heap before the rest is counted. A high
+  `MaxRAMPercentage` at a small limit leaves too little room: observed in
+  practice, a service with a couple of hundred MiB of non-heap use was killed by
+  the kernel (exit 137, no Java `OutOfMemoryError`) at 75% of a 1 GiB limit,
+  and ran at 60% of a larger limit. Measure the non-heap footprint before
+  choosing the percentage, and cap direct memory where buffers are unbounded.
+  The container-side ceiling (`mem_limit`, `memswap_limit`) is on
+  [`docker-compose.md`](docker-compose.md).
 - **Move the JVM major, the language level and the framework's supported
   Java range together**, in one change.
 - **Cite the Adoptium lifecycle**, not another vendor's: LTS releases are
@@ -127,8 +155,21 @@ in `adoptium/containers`.
   rebuilding on a newer base or re-pinning.
 - **"Pullable" is not "supported".** A tag can stay pullable after it leaves
   the supported-tags list; that risk is separate from a floating tag.
-- **No memory limit means host-sized heaps.** `MaxRAMPercentage` tracks only
-  a real cgroup limit.
+- **No memory limit means host-sized heaps.** `MaxRAMPercentage` tracks only a
+  real cgroup limit. Observed in practice: in an unlimited container inside an
+  LXC guest the JVM sized its heap from the physical node's memory and was
+  killed (exit 137). Set `-Xmx` and `-XX:MaxMetaspaceSize`, set `--memory` and
+  `--memory-swap` to the same value, and diagnose from `oom_kill` in
+  `memory.events`.
+- **`-XX:+ExitOnOutOfMemoryError` does not cover every `OutOfMemoryError`.**
+  The flag's help text scopes it to errors "thrown from JVM": it fires on the
+  VM's allocation paths (Java heap, metaspace) and exits with status 3. A
+  direct-buffer exhaustion ("Cannot reserve ... bytes of direct buffer
+  memory") is constructed and thrown by `java.nio.Bits.reserveMemory` in
+  library code, never reaches the VM's report path, and leaves the process
+  running degraded (observed in practice by measurement and matched in the JDK
+  source; the `java` man page does not document the flag). A liveness check,
+  not the exit flag, has to catch that case.
 - **The musl-based variants are a different libc.** Anything with native
   dependencies (JNI libraries, native database drivers, some profilers) can
   fail or behave differently there, and the failure surfaces at run time in the
@@ -161,7 +202,11 @@ in `adoptium/containers`.
   shrinks the attack surface and the debugging surface alike.
 
 ## Operational behaviour
-- Heap and CPU count follow the container limits the JVM detects at start.
+- Heap, CPU count and the default collector follow the container limits the
+  JVM detects at start (see Install, "A small container gets SerialGC").
+- An `OutOfMemoryError` raised by the VM can end the process with
+  `-XX:+ExitOnOutOfMemoryError`; a direct-buffer one cannot (General
+  pitfalls), and a kernel OOM kill (exit 137) leaves no Java error at all.
 - The JVM is PID 1 when started in exec form, so it receives SIGTERM and runs
   shutdown hooks.
 

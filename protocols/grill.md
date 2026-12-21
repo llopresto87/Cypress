@@ -120,7 +120,10 @@ What the table cannot hold:
   investigation-class worker briefed from
   `docs/graph/templates/prompts/investigation-brief.md`. Every §1 line
   cites a path or reads `none — <reason>`; a blank line fails the
-  pass.
+  pass. Test the request's premise against the repository here: a false
+  premise is the plan's headline, the plan shrinks to the real work
+  instead of being padded to the request's shape, and deliberate
+  exclusions are listed as excluded.
 - **§5 is derived, not judged.** Its required set is every
   `docs/graph/libraries/` page an increment's `Depends on:` row names
   (increment shape below), plus any library, spec, or API a decision in
@@ -132,7 +135,11 @@ What the table cannot hold:
   dependency §5 did not, phase 3 runs again for it before the pass
   exits.
 - **§6/§7** make explicit choices, record the discarded options and
-  why, cite evidence, tag reversibility. Anything non-obvious gets an
+  why, cite evidence, tag reversibility. A "do nothing now" row
+  (`skill.adr-writer`) licenses its first increment only once the named
+  preconditions hold. A decision that overrides a specialist
+  records its grounds, calls itself a live tradeoff, and names the
+  condition under which the specialist's position wins. Anything non-obvious gets an
   ADR; an ADR that implicates externally-authored rules (licenses,
   regulation, data protection, standards, third-party terms) clears
   the architect's `legal` checkpoint before it is accepted
@@ -170,10 +177,16 @@ and send phase 4 round again. Record what changed in §15.
 2. Cross out completed §9 rows (never delete); add rows the increment
    revealed, in the shape below.
 3. A changed decision is a new §6 row with the date; the superseded
-   row is struck, not edited.
+   row is struck, not edited, and keeps a "read row N before acting on
+   this" pointer at its old place.
 4. A new risk is a §11 row; a resolved §12 row moves to §6 or §11 in
    place (strike-through, dated, with evidence).
 5. §14 names the next highest-leverage action.
+6. After skipped revisions, reconcile §9 and §15 against
+   `git log <last covered commit>..HEAD` so every commit has a row or an
+   entry, re-check the claims the plan makes about the repository, and
+   append dated corrections (strike the old claim, write the replacement
+   beside it); a closed question stays, marked closed.
 
 A revision that adds a dependency, moves a boundary, or breaks an
 assumption re-enters the creation phase that owns what moved: phase 3 for
@@ -188,7 +201,8 @@ The judgment it cannot make:
 
 - every active spec in `docs/graph/specs/` is referenced from §3 or §9;
 - every ADR in `docs/graph/decisions/` matches a §6 row, and no §6 row that
-  moved a boundary lacks its ADR (the lint checks the reverse);
+  moved a boundary lacks its ADR (the lint checks the reverse): a full set
+  difference in both directions, not a spot check;
 - every gate in §10 is a real divergence from
   `docs/graph/runbooks/verification.md`, not a copy of it;
 - every §11 row has a verification that would detect the risk and an owner
@@ -366,8 +380,8 @@ for the owner (`vcs-posture.publish-authorization`).
 `expensive`, now or after a milestone (`architect` reversibility class), and
 the top risk by probability × impact go to
 `devils-advocate` as a finished, claim-bearing deliverable for its
-bounded refutation pass. A `refuted` verdict reopens the phase that
-owns the claim. The verdict goes in the §6 row's `Refutation` cell (the
+bounded refutation pass. Every verdict that defeats the claim is recorded
+as `refuted` and reopens the phase that owns the claim. The verdict goes in the §6 row's `Refutation` cell (the
 top risk's beside its §11 row); a pass the owner declines is recorded
 there as `waived by owner <date>`. A revision that adds or regrades such a
 decision runs the press for it too: `grill-lint.py` fails a `one-way` or

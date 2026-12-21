@@ -54,7 +54,15 @@ would be the tool and take the card, with this file as its input format.
 - English is the default. Set `<html lang>` and translate the labels, the
   legend and the screen-reader prefixes into the plant's deliverable language,
   which the `plant:` block in `docs/graph/index.md` declares. Keep the class
-  names as they are: they are the contract.
+  names as they are: they are the contract. Class names are English
+  identifiers, so no label text goes into CSS `content:`; labels live in
+  markup. Leave room for languages with longer words (in practice 15–25%
+  more length) rather than an inline `style=`, and put `lang` on every run
+  of text in another language.
+- "Considered and excluded" shows its count even at zero, so an empty
+  list reads as a census rather than an omission.
+- A table that scrolls on its own gets `tabindex="0"`, `role="region"` and
+  a label, so a keyboard user can reach and name it.
 - Every sample card, repository, path and quotation in the form is a synthetic
   placeholder. A real report replaces all of them.
 
@@ -89,7 +97,11 @@ template's declared conventions, not a standard. When the project fixes other
 bands, change them in the legend **and** in every badge's `title`. A new
 severity level or status needs all four channels before it ships: colour
 tokens in every theme and in print, a glyph no other badge uses, a label, and
-a bar pattern.
+a bar pattern. A token exists only for a level that can appear. Every text
+colour meets the WCAG text-contrast floor and every boundary that carries
+information meets the non-text-contrast floor, computed with the
+relative-luminance formula; a decorative boundary may fall below only when
+it never carries information alone.
 
 ## The report-kind switch and the other markers
 

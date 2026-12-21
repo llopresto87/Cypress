@@ -203,6 +203,15 @@ class CorpusMatch(unittest.TestCase):
         self.assertEqual(got, {"library-corpus/language/nodejs": "package.json: (present)",
                                "library-corpus/npm/ripple": "package.json: ripple"}, got)
 
+    def test_a_plain_tmp_directory_is_not_read(self):
+        """A plant's `tmp/` is scratch: its manifests propose nothing."""
+        project = self.tmp / "project"
+        self.write("package.json", '{"dependencies": {"ripple": "1"}}')
+        self.write("tmp/verify-1/package.json", '{"dependencies": {"@orbit/forms": "1"}}')
+        got = self.proposal(project)
+        self.assertEqual(got, {"library-corpus/language/nodejs": "package.json: (present)",
+                               "library-corpus/npm/ripple": "package.json: ripple"}, got)
+
     def test_manifest_rules_propose_their_pages(self):
         """EXPERTISE_PROPOSAL_WRITES_NOTHING, the manifest rules in one small
         project built here, each rule's manifest proposing pages no other one

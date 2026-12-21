@@ -33,7 +33,7 @@ plant_knowledge:
   - runbooks/
   - tools/
 prevents: Systems that work only on the machine that built them — no bring-up from scratch, no runbook, no rollback, and cost discovered on the invoice.
-est_tokens: 2057
+est_tokens: 2134
 ---
 
 # Reliability
@@ -112,7 +112,13 @@ needs them, and keep each one current once it exists.
 - Circuit breaker on every dependency that can stay down. Its fallback
   returns a value distinguishable from a genuine answer (a tri-state such
   as "unknown" or "unreachable"), never the negative case of the real
-  answer's type, or an outage silently becomes a wrong decision.
+  answer's type, or an outage silently becomes a wrong decision. Before
+  turning a fallback's swallowed value into a throw, enumerate everything
+  that value currently translates: a plain rethrow breaks the flows that
+  relied on the old mapping (an outage read as "not active"). The
+  fallback throws a degraded marker, the result type gains
+  `indeterminate`, and each caller maps every case and refuses to proceed
+  on `indeterminate`.
 - Durable storage of work-in-progress; in-memory state is recoverable.
 - Backup and restore procedure; tested at least once.
 - Rollback path that does not require manual data fixes.

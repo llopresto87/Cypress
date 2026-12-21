@@ -115,6 +115,10 @@ STATUS_EXT = {
     "spec": {"draft", "active", "implemented", "back-written"},
     "deviation": {"standing"},
 }
+# A deviation stands until its `ends_when` fires, then is retired as `closed`
+# (the base word, whose `status_evidence` names what fired it); no other
+# status describes a departure.
+DEVIATION_STATUSES = ("standing", "closed")
 STATUS_COMPANIONS = {
     "open": ("owner",), "hotfix": ("owner",), "deferred": ("owner", "reopen_when"),
     "superseded": ("superseded_by",), "closed": ("status_evidence",),
@@ -410,11 +414,13 @@ def check_status(n: Node, errs: list) -> None:
 
 
 def check_deviation(n: Node, errs: list) -> None:
-    """Rule 13: a deviation is a standing departure with reason, scope, end."""
+    """Rule 13: a deviation is a standing departure with reason, scope, end,
+    or a closed one whose end has fired."""
     if n.meta.get("kind") != "deviation":
         return
-    if n.meta.get("status") != "standing":
-        errs.append(f"{n.id}: deviation status must be 'standing' (got {n.meta.get('status')!r})")
+    if n.meta.get("status") not in DEVIATION_STATUSES:
+        errs.append(f"{n.id}: deviation status must be 'standing' or 'closed' "
+                    f"(got {n.meta.get('status')!r})")
     missing = DEVIATION_KEYS - {k for k, v in n.meta.items() if v not in (None, "", [])}
     if missing:
         errs.append(f"{n.id}: deviation missing {', '.join(sorted(missing))}")
@@ -488,7 +494,13 @@ def check_plant_block(errs: list, warns: list) -> None:
     at_docs_graph = HERE.name == "graph" and HERE.parent.name == "docs"
     record = HERE.parent.parent / ".cypress" / "coverage.json"
     flag = str(meta.get("grown", "")).strip().lower()
-    grown = flag in ("true", "yes", "1") or (at_docs_graph and record.exists())
+    has_record = at_docs_graph and record.exists()
+    grown = flag in ("true", "yes", "1") or has_record
+    # The record still decides; a flag left `false` beside it is stale, and
+    # said so, because nothing else reconciles the two.
+    if has_record and flag.split("#", 1)[0].strip() in ("false", "no", "0"):
+        warns.append("index.md: coverage record present but index.md reads grown: false; "
+                     "set it, or say why it stays")
     sink = errs if grown else warns
     block = plant_block(text)
     if not block:
@@ -1648,8 +1660,18 @@ def resolve(nodes: list, task: str):
             skills = held_phrases(sorted(
                 (n for n in nodes if n.id not in owned and n.meta.get("kind") == "skill"
                  and n.meta.get("origin") == "seed"), key=lambda n: n.id))
+            # A file pattern is weak evidence of the owner: when every path
+            # hit is inferred, the other phrase-held nodes load beside it.
+            weak = all(h.kind == "inferred" for h in owned.values())
             if len(skills) <= PATH_TIER_SKILL_CAP:
                 owned.update(skills)
+            if weak:
+                others = held_phrases(sorted(
+                    (n for n in nodes if n.id not in owned and not (
+                        n.meta.get("kind") == "skill" and n.meta.get("origin") == "seed")),
+                    key=lambda n: n.id))
+                if len(others) <= STRONG_TIER_CAP:
+                    owned.update(others)
             return owned
         held = held_phrases(nodes)
         if held:

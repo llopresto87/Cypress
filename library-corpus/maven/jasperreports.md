@@ -106,6 +106,28 @@ https://jasperreports.sourceforge.net.
   parameter-only pages.
 - **Missing fonts throw** `JRFontNotFoundException` by default, and test and
   production hosts often have different fonts installed.
+- **A minimal Alpine JRE has no fontconfig and no fonts** (observed in
+  practice). The engine needs AWT font metrics to lay out text even when the
+  PDF export uses the base-14 fonts, so add `fontconfig` and a font package
+  (for example `apk add fontconfig ttf-dejavu`); a font extension jar alone
+  does not supply the native configuration.
+- **Every declared field is read for every record, used or not.** On each
+  `next()` the fill engine reads every `<field>` declaration of the dataset
+  (the main one and each sub-dataset) through `JRDataSource.getFieldValue`
+  (read from the 6 line's fill engine). With a JavaBean data source each read
+  is a bean-property lookup, so one declared field with no getter fails the
+  whole fill before the first band, even when no expression uses it:
+  `JRException` with key `data.bean.field.value.not.retrieved`, caused by
+  `NoSuchMethodException: Unknown property '<name>'`. Delete dead
+  declarations, and add a getter and its template field in the same change.
+- **An image that cannot load fails the document by default.** `onErrorType`
+  defaults to `Error` ("An exception is thrown if the engine cannot load the
+  image. This is the default behavior."); `Blank` leaves nothing and `Icon`
+  draws a small missing-image icon. Under the default, an image expression
+  that fetches a remote URL makes that host's outage an outage of every
+  document: ship the image on the class path and set `onErrorType="Blank"`
+  (or `Icon`) on optional images. `lazy="true"` defers loading the image from
+  fill to export (default `false`).
 - **6 line optionals.** Optional dependencies (batik, POI, ...) must be
   declared by the consumer. Observed in practice: pinning one below the version
   Jasper declares brings back defects fixed in between, and nothing else in the
@@ -157,6 +179,8 @@ https://jasperreports.sourceforge.net.
   in fat-jar or custom class-loader deployments the compile class path may need
   setting (an inference from the defaults).
 - PDF fonts are not embedded by default (`default.pdf.embedded` false).
+- Images load at fill time unless `lazy`, and a failed load fails the
+  document under the default `onErrorType` (see General pitfalls).
 
 ## Interop
 - OpenPDF (PDF export, in `jasperreports-pdf` on 7), Eclipse JDT `ecj`
@@ -164,6 +188,8 @@ https://jasperreports.sourceforge.net.
   on 7; transitive on both lines), Apache Batik (SVG), Apache POI (Excel),
   JFreeChart (charts), and the Spring Boot BOM, which overrides Jackson but
   does not manage Jasper.
+- Container base images: a minimal JRE image may lack the fontconfig and fonts
+  the layout needs (see General pitfalls).
 - The 6 line targets `javax.*` APIs (servlet and persistence as optional
   dependencies); the 7 line is the Jakarta-migration line.
 

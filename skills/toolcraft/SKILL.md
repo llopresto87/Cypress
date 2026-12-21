@@ -1,6 +1,6 @@
 ---
 name: toolcraft
-description: Doctrine (kernel §3.8) — when an operation will recur across independent sessions, the unit of work is a durable, tested, cataloged tool, not a throwaway script. Defines what counts as a durable tool, what stays disposable, the procedure sibling (a project skill), and the fail-closed rule that a task is incomplete until a durable tool is cataloged or recorded absent. authoring a tool is agent.tool-smith; cataloging one happens inside the single canonize close-out spawn. This node is the rule both of them answer to, and every session reads it.
+description: Doctrine (kernel §3.8). When an operation will recur across independent sessions, the unit of work is a durable, tested, cataloged tool, not a throwaway script. Defines what counts as a durable tool, what stays disposable, the procedure sibling (a project skill), and the fail-closed rule that a task is incomplete until a durable tool is cataloged or recorded absent. agent.tool-smith authors a tool and the canonize close-out catalogs it; both answer to this rule.
 id: skill.toolcraft
 tier: 2
 kind: skill
@@ -91,6 +91,39 @@ Catalog a piece of real code that:
 - anything embedding secrets, credentials, or production/personal data;
 - project-specific tooling aimed at the seed: that is `harvest`'s
   agnosticism gate.
+
+## Exit grammar of a durable gate
+
+A durable tool that gates (a lint, an audit, a drift or scan check) speaks
+one closed exit vocabulary, so a caller branches without reading prose:
+
+| Exit | Means |
+|---|---|
+| 0 | clean |
+| 1 | finding: the declaration is well-formed and the subject disagrees (drift) |
+| 2 | declaration or command line invalid, raised before any drift check |
+| 3 | could not run or could not answer (environment, access, missing tool) |
+| 130 | cancelled by the operator |
+
+- Exit 3 never becomes SKIPPED or "0 findings": that fail-open makes every
+  gate optional on an under-provisioned machine.
+- A distinction a caller wants to branch on is a tag, never a new exit
+  code. Exit 3 splits its remedies by tag: `[access]` (grant or reach),
+  `[environment]` (install or provision). An environment or access failure
+  never names a repository file as its remedy, and a first-existing-wins
+  candidate list with no resolving entry is an environment fact.
+- A malformed declaration is exit 2, never reported as staleness: that
+  sends the maintainer to regenerate when the fix is the declaration.
+- Multi-step gate: record each step's class and run on through the
+  independent checks; an EXIT trap prints a census of the classes present
+  and exits with the most blocking one (2 > 3 > 1 > 0). A step that dies
+  under `set -e` still counts, as INCOMPLETE.
+- Record shape: the child's output relayed first, then
+  `ERROR [<tag>] <subject> <what> (exit N): <consequence>`, then exactly
+  one `fix:` line. The record names the declared artifact and never
+  composes its path from a template.
+- Streams: diagnosis to stderr, banners to stdout, so a clean run writes
+  nothing to stderr; a `2>&1` capture loses the child's exit code.
 
 ## The procedure sibling — durable skills
 

@@ -97,6 +97,15 @@ https://docs.spring.io/spring-cloud-openfeign/reference/, source on GitHub
 - Centralize error translation in an `ErrorDecoder` so callers see typed
   exceptions.
 - Use `fallbackFactory` when the degraded path must see the cause.
+- **Before turning a swallowing fallback into a throw, list what its value
+  currently means.** A fallback that returns `false` may be doing two jobs:
+  translating the producer's decoded 404 ("not there yet") and swallowing a
+  transport outage into the same value. A plain rethrow then turns every
+  legitimate "not yet" into a 500 and breaks the flows that proceed on it.
+  Separate the cases: the fallback signals degradation with a distinct marker
+  exception, the caller maps true, false, decoded 404 and degraded separately
+  and refuses to proceed on an indeterminate result, and the producer's
+  contract stays untouched. Observed in practice.
 - Use the alphanumeric breaker ids as `resilience4j.circuitbreaker.instances.<id>`
   keys.
 - Keep client interfaces thin and share DTOs deliberately; read
@@ -134,6 +143,22 @@ https://docs.spring.io/spring-cloud-openfeign/reference/, source on GitHub
   returns a plausible default (false, an empty list) or throws the wrong
   exception is a correctness bug, not degradation. Read each fallback's
   behaviour.
+- **A fallback factory that rethrows is isolation, not degradation.** A
+  fallback is "a default code path that is executed when the circuit is open or
+  there is an error"; when the `fallbackFactory` only rethrows the cause (or a
+  translated exception), the breaker still stops threads piling up on a dead
+  dependency, but every feature that needs that dependency fails. Decide per
+  client whether a degraded answer exists; if none does, say so, and do not
+  count the breaker as resilience. A caller that depends on one service for
+  nearly all its master data is down whenever that service is. Observed in
+  practice.
+- **A local write followed by a Feign call has no compensation.** Observed in
+  practice: a flow that wrote locally and then created a dependent record in
+  another service through Feign left the two services disagreeing about whether
+  the entity exists when either step failed (the breaker's rethrow included).
+  Order the steps so the side that can be retried safely goes last, or record
+  the intent locally and deliver it asynchronously (outbox, idempotent retry,
+  compensating call).
 - **Mapper mismatch across services.** The encoder and decoder use the
   application's message converters, so its JSON mapper. Observed in practice:
   a caller and a callee configured differently (one on Jackson 3, Boot 4's

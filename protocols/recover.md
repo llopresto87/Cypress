@@ -22,7 +22,7 @@ load_when:
   - "failure cause unknown, cheapest probe first"
   - "same error every retry, is it impossible, refused or never reached"
 prevents: Unclassified reaction to failure — identical retries of a deterministic error, unbounded fallback chains, and a red gate quietly swallowed to keep momentum.
-est_tokens: 1948
+est_tokens: 2163
 command: true
 ---
 
@@ -81,6 +81,18 @@ an empty result counts.
 | **Systemic**   | The harness or the system itself: wedged delegation, depth cap hit, missing tool, broken gate infrastructure. A permission guard that refuses an action the owner directed belongs here too, because neither a worker nor the session can clear it. | Stop the line. Record in grill.md §12 and report to the human with the exact evidence, visible rather than worked around. Permission refusals: see below. |
 | **Unregistered** | The specialist exists on disk but the host has no such type: the session predates the projection (install, graft roster delta, freshly commissioned expert), or it is rooted at the seed rather than the plant. Reads like Systemic: it is not. | Apply `delegation.harness-registration` (`docs/graph/method/delegation-bounds.md`): preflight, re-enter rooted at the plant, or role-emulate **and record it**. Keep the line running and use the existing definition, because a second definition would be a second home for the same charter. |
 
+**A dead turn.** A backend that rejects content already in a worker's context
+(an image, a payload type) rejects every later turn: neither retry nor continue
+that worker; dispatch a fresh one with the input removed from its brief (text or
+numeric proof, not viewing), and probe an input type before briefing a model to
+read it. A turn that ends with no output is neither handback nor stop: order
+delivery once in the same session, and if it is empty again, re-dispatch. No
+writes, no process and no handback do not prove death across a host restart:
+before replacing a presumed-dead worker, order it to write no more and commit
+accepted work only, never its unverified files; if it surfaces, redirect it to
+verify only. After an owner stop, a fresh worker verifies the partial edits, and
+the stopped run's report is read before any re-run.
+
 **Permission refusals.** After a permission refusal, a retry claims the
 refusal was transient and a re-route claims it was the worker's; before
 either, show that something the guard reads has changed, since otherwise
@@ -90,7 +102,9 @@ stable path run by one command, with any credential read from the
 environment and no secret printed, and nothing the shell reinterprets (a
 long line that wraps, a leading `!`). A prompt the owner denied is a
 different case: if the denial contradicts what they just asked for, say so
-in one line and ask once.
+in one line and ask once. When specialist spawns are refused and the
+session does the work in-session, it records a deviation, never a passed
+review, and keeps the owed review by its id.
 
 An intermittent or probabilistic failure is confirmed **fixed** only on
 mechanism-level evidence (a trace or observation proving the causal
@@ -101,6 +115,12 @@ while fixing nothing. Corollary: sequence any change that would merely
 reduce exposure to an open intermittent defect **after** the diagnostic
 evidence is captured, never before, because doing it first makes the
 defect invisible rather than fixed.
+
+Before a proof run, clear the residue of the old mode: residue that
+mimics the condition under test routes the plan to a fallback for the
+wrong reason. A recovery path never depends on state the fault corrupts.
+Refuse, never repair silently: an unconditional `chown` in a recovery
+step hides the next root writer.
 
 ## Review findings: correct the cause
 

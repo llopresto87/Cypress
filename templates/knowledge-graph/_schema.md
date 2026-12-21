@@ -124,7 +124,8 @@ kind:
 
 Kind extensions, only where the base cannot express a real state: ADR adds
 `proposed | accepted`; spec adds `draft | active | implemented | back-written`;
-`deviation` adds `standing` (permanently open by design; requires `ends_when`).
+`deviation` adds `standing` (open by design until `ends_when` fires; it is then
+retired as `closed` with `status_evidence`, and takes no other status).
 A `back-written` spec was written after the behaviour it describes, so no RED
 landed with it and no promotion was signed; it may still be fully tested, and
 its §10 rows are held to the same standard as any other live spec.
@@ -175,7 +176,7 @@ joints. A common starting set:
 - `domain`: the problem-domain vocabulary and workflows.
 - `deviation`: a **deliberate, standing departure from a known standard**,
   with the reason, its scope, and the condition that ends it. Lives in
-  `nodes/` as `deviation.<slug>.md` with `status: standing`, `departs_from`
+  `nodes/` as `deviation.<slug>.md` with `status: standing` while it holds, `departs_from`
   (the fact key or standard it departs from), `reason`, `scope`, `ends_when`,
   `recorded_in` (the ADR that holds the history). The ADR is the record;
   the deviation node is the standing truth the router surfaces exactly when
@@ -439,8 +440,8 @@ back to an earlier seed is the coordinated recovery in `graft.reversibility`
 12. `status`, where present, is a vocabulary value for the node's kind and
     carries its required companions (`owner`, `reopen_when`, `superseded_by`,
     `status_evidence`, `ends_when`); a body `## Status` value never disagrees.
-13. A `deviation` node has `status: standing`, `departs_from`, `reason`,
-    `scope`, `ends_when`, `recorded_in`.
+13. A `deviation` node has `status: standing` (or `closed`, once `ends_when`
+    has fired), `departs_from`, `reason`, `scope`, `ends_when`, `recorded_in`.
 14. `index.md` carries a complete `plant:` block; a missing one is a failure
     on a grown plant and a warning on an adopted one.
 15. Every id in `composes` resolves, and both ends are `kind: expertise`.

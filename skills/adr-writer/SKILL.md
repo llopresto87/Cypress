@@ -1,6 +1,6 @@
 ---
 name: adr-writer
-description: Author an Architecture Decision Record that captures a non-obvious technical choice — its context, the decision, the consequences, the rejected alternatives, and the reversibility cost. Use whenever a non-trivial dependency is picked, a framework is chosen, a one-way door is opened, two specialists disagree and the orchestrator must pick, or anyone in a future session would ask "why did we do this?" An ADR exists so the answer is on disk, not in someone's head. Its lifecycle status lives in frontmatter in the schema's one vocabulary (proposed, accepted, open, deferred, hotfix, rejected, superseded, closed); superseding is a new ADR plus a status flip on the old — never an edit of its body.
+description: Author an Architecture Decision Record that captures a non-obvious technical choice — its context, the decision, the consequences, the rejected alternatives, and the reversibility cost. Use whenever a non-trivial dependency is picked, a framework is chosen, a one-way door is opened, two specialists disagree and the orchestrator must pick, or anyone in a future session would ask "why did we do this?" Its status lives in frontmatter in the schema's one vocabulary; superseding is a new ADR plus a status flip on the old, never an edit of its body.
 id: skill.adr-writer
 tier: 2
 kind: skill
@@ -89,7 +89,9 @@ the register exists to catch. An ADR is born `proposed` and becomes
 values apply as the schema defines them: a "do nothing now" decision
 parked behind a named trigger is `deferred` with `reopen_when`, a choice
 taken under pressure that owes a proper decision is `hotfix` with an
-`owner`.
+`owner`. A draft or unsigned ADR whose recipe is already running is a
+governance defect: raise it as an open question with a named signer,
+never file it as `accepted`.
 
 To replace a decision, write a new ADR with a new number and
 `status: accepted`, and set the old ADR's frontmatter to
@@ -101,7 +103,11 @@ reasons proves false, or execution reached the decision by a route the
 body does not describe, a dated `## Correction` is appended after the
 body, stating the corrected fact with its evidence and a pointer, and
 the text above it stays as written. When the decision itself moves,
-supersede it. To see what is still owed:
+supersede it. A superseding ADR lists the predecessor's stated costs as
+follow-ups and closes each one with a pointer. When the target needs a
+change not yet made, the ADR records the interim path as part of the
+decision, with the condition that ends it. A forward reference to a
+later ADR names its cause, never "the next free number". To see what is still owed:
 `python3 docs/graph/status-register.py --by-kind adr --open --hotfix`
 (add `--deferred` for parked decisions). The register is the query
 surface; the index at `docs/graph/decisions/README.md` is the human
@@ -189,7 +195,13 @@ reconstructed from source is an **observation**: record it where
 observations live (a node, a runbook) with its rationale marked "not
 recorded". A survey that turns up no genuine decisions leaves the index
 empty and says so, because the next agent trusts every ADR it finds, and
-a fabricated one is worse than a missing one.
+a fabricated one is worse than a missing one. A real decision recorded
+after the fact marks each reason owner-stated or reconstructed from
+evidence ("the owner's wording is not recorded; what follows is what the
+source shows"), and an Alternatives or Reversibility field nobody
+witnessed reads `not recorded`, never an invented history. A premise
+recorded as unmeasurable gets a trigger to re-measure it at the first
+live access.
 
 Four decisions people forget to record, because they feel like inaction:
 
@@ -216,7 +228,14 @@ Four decisions people forget to record, because they feel like inaction:
   control does not cover, and quotes the owner's constraints and the
   attesting person. It states the revisit trigger, or states that there
   is none; a qualifier like "for now" in the acceptance is kept, because
-  it makes the standing expire. What a declined fix is in the register,
+  it makes the standing expire. The reason on file decides what the
+  record generalizes to, so name its shape: "deferred, no verification
+  environment" (work owed behind a trigger), "won't fix, cost not
+  justified" (covers every future finding of the class), or "accepted
+  residual, no revisit". "Nice to have" is neither rejected nor
+  accepted risk: it is deferred work whose case was made. Coupled
+  controls are one decision, so name the combination advised against.
+  What a declined fix is in the register,
   and when a standing acceptance becomes a `deviation` node, is
   `method.incident-posture` §6, its one home; link it.
 - **A declared no-go area is a decision.** When the owner puts a
@@ -227,7 +246,9 @@ Four decisions people forget to record, because they feel like inaction:
   before it closed is recorded `not recorded`; the owner's boundary
   outranks settling it with a probe. The consequences say that the
   graph's facts about the area are frozen at their last pin and must be
-  presented as historical. Its standing form is a `deviation` node
+  presented as historical. A loop over "every repository" crosses the
+  boundary: iterate over an explicit allowlist built from it, never over
+  a directory glob. Its standing form is a `deviation` node
   (`docs/graph/nodes/_deviation.template.md`).
 
 ## Workflow
@@ -246,7 +267,8 @@ Four decisions people forget to record, because they feel like inaction:
 5. Fill **Consequences** concretely, with file paths and budget impacts
    where applicable.
 6. Fill **Alternatives considered**: at least one alternative, usually
-   two or three, each with a concrete rejection reason.
+   two or three, each with a concrete rejection reason, and the insight
+   of a rejected option that survives into the decision, named.
 7. Fill **Reversibility** and, if `expensive` or `one-way`, name the
    cost in concrete terms.
 8. Cross-link: spec, grill.md, wiki pages, external sources.

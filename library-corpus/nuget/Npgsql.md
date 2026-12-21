@@ -27,6 +27,10 @@ extension.
   the versions stay compatible.
 - Keep error-detail and parameter-logging switches out of every deployed
   configuration. They are for local debugging only (see General pitfalls).
+- "Next number" columns: the `MAX(n)+1` retry is on
+  [`postgres`](../container/postgres.md). With Npgsql, catch a
+  `PostgresException` whose `SqlState` is `"23505"` (`unique_violation`; under
+  EF Core it is the inner exception of `DbUpdateException`).
 
 ## General pitfalls
 - The connection-string keyword `Include Error Detail=true` puts the server's
@@ -38,9 +42,27 @@ extension.
   carries the keyword is inherited by anyone who runs the service without
   overriding it. The general rule for client-side error-detail switches lives
   in `../container/postgres.md`.
+- A `DateTime` bound from a query string or from JSON without an offset
+  arrives with `Kind` `Unspecified`, and from 6.0 sending it as `timestamptz`
+  throws (Major lines), so a range filter on a `timestamptz` column fails at
+  execution. Observed in practice. Normalize with
+  `DateTime.SpecifyKind(value, DateTimeKind.Utc)` (or convert) into locals
+  before the LINQ expression; `SpecifyKind` inside the lambda is not
+  translatable.
+
+## Major lines
+
+### 6.0 and later
+- `DateTime.Kind` decides the PostgreSQL type: UTC maps to
+  `timestamp with time zone`, Local and Unspecified map to
+  `timestamp without time zone`, and sending a non-UTC `DateTime` as
+  `timestamptz` throws.
+  `AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true)`, set
+  before any Npgsql use, restores the pre-6.0 behaviour.
 
 ## Upstream docs
 - https://www.npgsql.org/doc/index.html
 - https://www.npgsql.org/doc/connection-string-parameters.html
+- https://www.npgsql.org/doc/types/datetime.html
 - https://github.com/npgsql/npgsql
 - https://www.nuget.org/packages/Npgsql

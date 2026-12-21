@@ -125,7 +125,26 @@ def publish(changes):
             print(f"adopted {path.name}, plant config retained", flush=True)
 
 
-def inspect(plant, seed, ref=None):
+# --- reviewed companion: one removable unit (with main()'s flag and inspect()'s
+# `companion` argument) ---
+COMPANION_PROMPT = "templates/prompts/graph-session-bootstrap.md"
+
+
+def reviewed_companion(template, listing):
+    """`template` with exactly the list items of `listing` appended at the end of
+    its COMPANION block. Nothing else about the file may differ."""
+    items = listing.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    if (not items[0].startswith("- ")
+            or any(not line.startswith(("- ", "  ")) or not line.strip("- ") or "```" in line
+                   for line in items)):
+        raise ValueError(f"{listing}: want list items only (`- ` lines, indented continuations)")
+    text = template.decode("utf-8")
+    end = text.index("\n```\n", text.index("\n```\nCOMPANION:\n") + 5) + 1
+    return (text[:end] + "\n".join(items) + "\n" + text[end:]).encode("utf-8")
+# --- end reviewed companion ---
+
+
+def inspect(plant, seed, ref=None, companion=None):
     if seed != HERE.parent or plant == seed:
         raise ValueError("use this tool's own seed checkout and a separate plant")
     graph = plant / "docs/graph"
@@ -140,8 +159,11 @@ def inspect(plant, seed, ref=None):
     hosts = tools.split() if isinstance(tools, str) else []
     if not hosts or set(hosts) - HOSTS:
         raise ValueError("confirm the installed hosts in .cypress/seed.json")
-    drift = [f"docs/graph/{name}" for name, src in workflow_files()
-             if not (graph / name).is_file() or (graph / name).read_bytes() != (seed / src).read_bytes()]
+    wanted = {name: (seed / src).read_bytes() for name, src in workflow_files()}
+    if companion:
+        wanted[COMPANION_PROMPT] = reviewed_companion(wanted[COMPANION_PROMPT], companion)
+    drift = [f"docs/graph/{name}" for name, body in wanted.items()
+             if not (graph / name).is_file() or (graph / name).read_bytes() != body]
     prompt = plant / "EXPERT_SEED_INSTALL_PROMPT.md"
     if not prompt.is_file() or prompt.read_bytes() != (seed / "INSTALL_PROMPT.md").read_bytes():
         drift.append(prompt.name)
@@ -169,16 +191,18 @@ def main():
     parser.add_argument("seed", type=Path)
     parser.add_argument("--adopt-engines-from", metavar="REF",
                         help="write only after ratification, using the original graft-ledger base")
+    parser.add_argument("--reviewed-companion", metavar="FILE", type=Path,
+                        help="the ratified list items appended to the brief's COMPANION block")
     args = parser.parse_args()
     if args.adopt_engines_from == "":
         parser.error("supply the original ledger base")
     plant, seed = args.plant.resolve(), args.seed.resolve()
     try:
-        hosts, changes = inspect(plant, seed, args.adopt_engines_from)
+        hosts, changes = inspect(plant, seed, args.adopt_engines_from, args.reviewed_companion)
         shapes["check"](plant)
         if args.adopt_engines_from:
             publish(changes)
-            inspect(plant, seed)
+            inspect(plant, seed, companion=args.reviewed_companion)
             subprocess.run([sys.executable, "-I", "-B", "docs/graph/source-index.py", "build"],
                            cwd=plant, check=True, timeout=120, stdin=subprocess.DEVNULL)
         for host in hosts:
