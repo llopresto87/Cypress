@@ -67,7 +67,8 @@ What one shard does (inventory §8.2, bounded):
   reached any console's probe between the Shift's press and its release. A
   point is in a grid when it is a printed token's cell or, below the top bar,
   shows in the state's parked frame the consoles' background colour learned
-  at setup; elsewhere I9 is undecided with that reason. A Ctrl or Alt click's
+  at setup; elsewhere I9 is undecided with that reason. A tree walk reads the
+  grid from the dump instead (below). A Ctrl or Alt click's
   effects (bytes to a program, a new window, a panel, the inspector's state)
   are listed as informational under `modifier`, never a pass or a finding
   (the guide is silent on them, inventory U-031).
@@ -157,11 +158,19 @@ What one shard does (inventory §8.2, bounded):
   representative and one seeded random member of each control class, with the
   shard's buttons and the modifier twins; `--part K/N` slices those points.
   I6 judges a changed key against `SAVED_KEYS` of the named control, and I8
-  knows the inspector's controls by name, not by its column. At the shard's
+  knows the inspector's controls by name, not by its column. A click is in a
+  console's grid when its point lies inside the `grid` rectangle of any shown
+  `console:N` entry (the app's own `grid_rect`), whatever its target; the plan
+  marks it so, and I9 judges every Shift click so marked from the probe logs
+  and does not judge an unmarked one (its point is outside I9's Given). A
+  tree-walk part whose slice holds no grid Shift click reports I9 not
+  applicable in this part, decided from the plan; a grid Shift click sent or
+  an I9 click judged beside that claim makes the part incomplete (the opt-in
+  plant `part-exemption` forces the claim to show it does). At the shard's
   first setup the dump is also read with Settings open, which must list its
   rows (kept as `dump-settings-open.json` beside `dump-state-0.json`).
-  A binary without the dumper, a dump not answered within 2 s or one
-  answering another request stops the shard at setup, incomplete and
+  A binary without the dumper, a dump not answered within 2 s, one
+  answering another request or a shown `console:N` with no `grid` stops the shard at setup, incomplete and
   non-zero (§7.7 CRAWL_TREE_WALK_WITHOUT_THE_DUMP), never a grid sweep under
   the tree walk's name.
 
@@ -261,8 +270,8 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "(not G14 to G20, G23 to G29, the drill, the launch card; not macOS, Windows or the "
             "accessibility mode). The tree walk (--tree-walk, a --features geometry-dump build) "
             "clicks 9 points of one representative and one seeded member of each dumped control "
-            "class instead of the grid; in a tree-walk part whose slice holds no Shift click on a "
-            "console:N target, I9 is not applicable in that part and the other parts judge it. "
+            "class instead of the grid; in a tree-walk part whose slice holds no Shift click in a "
+            "dumped console grid, I9 is not applicable in that part and the other parts judge it. "
             "\"Every possible click\" is not claimed.")
 
 # The planted gate (§6.11 crawl_plants): plant -> (the invariant that must report it, what it does).
@@ -285,6 +294,9 @@ PLANTS = {
 # Not in `all`: G01's declaration applied to the shard asked, which must stop a
 # shard that shows a console (§7.7 CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE).
 EXCLUSION_PLANT = "exclusion"
+# Not in `all` either: I9's "not applicable in this part" claimed whatever the
+# plan holds, which the report's guard must refuse (§6.11 crawl_plants).
+PART_EXEMPTION_PLANT = "part-exemption"
 # R72.2: per shard, the invariants whose Given the state itself excludes, with
 # the reason; the state's reading must agree at every entry.
 # Each reason here is "no console shows", the reading `entered` checks.
@@ -368,8 +380,8 @@ SHARDS: dict[str, tuple[Variant, ...]] = {
 # ------------------------------------------------------------------ pixels
 
 def console_shift(click: Click) -> bool:
-    """A Shift click on a console pane's dumped target (I9's tree-walk plan)."""
-    return click.modifier == "shift" and (click.target or "").startswith("console:")
+    """A Shift click marked in a console's grid (I9's tree-walk plan)."""
+    return click.modifier == "shift" and click.grid
 
 
 def blocks(frame: bytes, width: int, colour: tuple[int, int, int]) -> list[tuple[int, int, int, int]]:
@@ -515,6 +527,7 @@ class Click:
     plant: str | None = None            # a key of PLANTS, for a planted click
     modifier: str | None = None         # one of MODIFIERS, held around an L click
     target: str | None = None           # tree walk: the dumped control the click names
+    grid: bool = False                  # tree walk: the point lies in a shown console's grid
 
     def label(self) -> str:
         button = f"{self.modifier}+{self.button}" if self.modifier else self.button
@@ -594,10 +607,12 @@ class Crawl:
         self.tree_walk = bool(request.get("tree_walk"))
         self.dump: dict | None = None           # the state's geometry dump (tree walk)
         self.dumps = 0                          # requests sent this session
-        # I9's plan-side decision in a tree-walk part (R78.4): Shift clicks on
-        # a console:N target in the shard's whole plan and in this part's
-        # slice, Shift clicks on no known target, and whether a console showed.
-        self.console_shifts = {"shard": 0, "part": 0, "unknown": 0}
+        # I9's plan-side decision in a tree-walk part: Shift clicks marked in
+        # a console's grid in the shard's whole plan and in this part's slice,
+        # and whether a console showed. `grid_shifts_sent` counts those the
+        # part actually sent, apart from the plan, for the report's guard.
+        self.console_shifts = {"shard": 0, "part": 0}
+        self.grid_shifts_sent = 0
         self.console_shown = False
 
     # -- the plan
@@ -631,10 +646,10 @@ class Crawl:
 
     @staticmethod
     def twins(variant: str, x: int, y: int, buttons: tuple[str, ...], kind: str = "grid",
-              target: str | None = None) -> list[Click]:
+              target: str | None = None, grid: bool = False) -> list[Click]:
         """The clicks at one point: each button, and after an L its Shift,
         Ctrl and Alt twins (§6.11 crawl_modifiers); indexes are the caller's."""
-        return [Click(0, variant, x, y, button, kind, modifier=modifier, target=target)
+        return [Click(0, variant, x, y, button, kind, modifier=modifier, target=target, grid=grid)
                 for button in buttons
                 for modifier in ((None, *MODIFIERS) if button == "L" else (None,))]
 
@@ -668,19 +683,19 @@ class Crawl:
                 "invariant": "I9", "click": "the shard's plan", "state": self.shard,
                 "variant": None, "plant": None, "consoles": [c.pid for c in self.consoles],
                 "detail": "a console shows at rest but the shard's tree plan holds no Shift "
-                          "click on a console:N target (SPEC-0002 §6.11 crawl_verdicts)"})
+                          "click in a console's grid (SPEC-0002 §6.11 crawl_verdicts)"})
         return self.report()
 
     def i9_in_part(self) -> dict[str, str]:
         """I9 not applicable in this tree-walk part, decided from the plan
-        before any click (R78.4): the part's slice holds no Shift click on a
-        console:N target, none on an unknown target, and the shard's plan
-        holds some."""
+        before any click: the part's slice holds no Shift click in a console's
+        grid and the shard's plan holds some. The `part-exemption` plant
+        claims it whatever the plan holds, for the report's guard to refuse."""
         n = self.console_shifts
-        if (self.tree_walk and self.request["part"][1] > 1 and n["shard"]
-                and not n["part"] and not n["unknown"]):
+        if PART_EXEMPTION_PLANT in self.request["plants"] or (
+                self.tree_walk and self.request["part"][1] > 1 and n["shard"] and not n["part"]):
             return {"I9": f"not applicable in this part: its slice of the tree plan holds no "
-                          f"Shift click on a console:N target; the shard's plan holds "
+                          f"Shift click in a console's grid; the shard's plan holds "
                           f"{n['shard']}, in the other parts"}
         return {}
 
@@ -690,8 +705,21 @@ class Crawl:
         modifier twins, for one representative per control class plus one
         seeded random member; then this part's slice. A target is a visible
         control with no children, clipped to the window; a module's widget is
-        none, its controls are."""
+        none, its controls are. A click is marked `grid` when its point lies in
+        the `grid` of any shown console, whatever its target; a shown console
+        with no `grid` is a dumper without it (CRAWL_TREE_WALK_WITHOUT_THE_DUMP)."""
         width, height = self.size or WINDOW[2:]
+        consoles = [c for c in self.dump["controls"]
+                    if c["id"].startswith("console:") and c["visible"]]
+        if any("grid" not in c for c in consoles):
+            raise AssertionError("tree walk: the geometry dump lists a shown console:N with no "
+                                 "grid rectangle; the binary's dumper predates it "
+                                 "(CRAWL_TREE_WALK_WITHOUT_THE_DUMP); stopping")
+        grids = [c["grid"] for c in consoles]
+
+        def in_a_grid(px: int, py: int) -> bool:
+            return any(x <= px < x + w and y <= py < y + h for x, y, w, h in grids)
+
         classes: dict[str, list[tuple[str, tuple[int, int, int, int]]]] = {}
         for control in self.dump["controls"]:
             x, y, w, h = control["rect"]
@@ -715,7 +743,7 @@ class Crawl:
         self.learned.notes.append(f"tree walk of {variant}: {len(chosen)} targets of "
                                   f"{len(classes)} classes, {len(points)} points before the "
                                   f"part's slice")
-        whole = [[click for click in self.twins(variant, x, y, buttons, "tree", target)]
+        whole = [self.twins(variant, x, y, buttons, "tree", target, in_a_grid(x, y))
                  for target, x, y in points]
         self.console_shifts["shard"] += sum(map(console_shift, (c for p in whole for c in p)))
         return [click for point in whole[part - 1::parts] for click in point]
@@ -803,14 +831,13 @@ class Crawl:
                 for token, cells in learned.tokens:
                     for x, y in cells:
                         target = self.control_at(x, y) if self.tree_walk else None
-                        for click in self.twins(variant.name, x, y, ("L",), "token", target):
+                        for click in self.twins(variant.name, x, y, ("L",), "token", target,
+                                                self.tree_walk):
                             self.planned += 1
                             click.index = self.planned
                             clicks.append(click)
             if self.tree_walk:
                 self.console_shifts["part"] += sum(map(console_shift, clicks))
-                self.console_shifts["unknown"] += sum(c.modifier == "shift" and c.target is None
-                                                      for c in clicks)
             state = self.entered()
             self.console_shown |= bool(blocks(state["frame"], self.geometry[2], BLOCK_RGB))
             for click in clicks:
@@ -1290,6 +1317,7 @@ class Crawl:
         what the Escapes may legitimately return to."""
         s, rest = self.session, self.rest
         self.clicks += 1
+        self.grid_shifts_sent += console_shift(click)
         for counts in self.tallies(click):
             counts["clicks"] += 1
         destructive = variant.card and self.inside_card(click)
@@ -1365,16 +1393,17 @@ class Crawl:
 
     def modified(self, click: Click, state: dict, now: dict, bytes_in: list[int]) -> None:
         """I9 for a Shift click: no byte reached a console's program while it
-        was held, judged in a console grid only. A Ctrl or Alt click's
-        effects are listed as informational, never judged (U-031)."""
+        was held, judged in a console grid only. In a tree walk a Shift click
+        off the dumped grids is outside the Given and not judged. A Ctrl or
+        Alt click's effects are listed as informational, never judged (U-031)."""
         if click.modifier == "shift":
-            if not self.in_grid(click, state):
-                self.check("I9", click, Undecided("the point is not known to lie in a console's "
-                                                  "grid"))
-            else:
+            if self.in_grid(click, state):
                 reached = [(c.pid, n) for c, n in zip(self.consoles, bytes_in) if n]
                 self.check("I9", click, f"the Shift click sent bytes to console(s) (pid, bytes) "
                                         f"{reached}" if reached else None)
+            elif not self.tree_walk:
+                self.check("I9", click, Undecided("the point is not known to lie in a console's "
+                                                  "grid"))
         elif click.modifier:
             effects = [f"{n} byte(s) to console {c.pid}" for c, n in zip(self.consoles, bytes_in) if n]
             if len(now["windows"]) != len(state["windows"]):
@@ -1390,9 +1419,14 @@ class Crawl:
                                       "variant": click.variant, "detail": "; ".join(effects)})
 
     def in_grid(self, click: Click, state: dict) -> bool:
-        """A printed token's cell, or a point below the top bar showing the
+        """A printed token's cell, a point the tree walk's plan marked in a
+        dumped grid, or in a grid sweep a point below the top bar showing the
         consoles' learned background colour in the state's parked frame."""
-        if click.kind == "token" or click.plant == "shift-byte" or self.on_token(click):
+        if click.kind == "token" or click.plant == "shift-byte" or click.grid:
+            return True
+        if self.tree_walk:
+            return False
+        if self.on_token(click):
             return True
         rgb = self.learned.grid_rgb
         return (rgb is not None and click.y >= TOP_BAR
@@ -1701,9 +1735,11 @@ class Crawl:
             for name in self.request["plants"] if name in PLANTS}
         na = self.excluded if self.agreed else {}   # never on a reading that disagreed (§7.7)
         na = {**na, **self.i9_in_part()}
-        claimed_wrongly = ["I9: claimed not applicable while this part's slice holds "
-                           f"{self.console_shifts['part']} Shift click(s) on a console:N target"]\
-            if "I9" in na and self.console_shifts["part"] else []
+        # Counted apart from the plan the claim was decided on.
+        claimed_wrongly = ["I9: claimed not applicable in this part while it sent "
+                           f"{self.grid_shifts_sent} Shift click(s) in a console's grid and "
+                           f"judged {totals['judged']['I9']} I9 click(s)"]\
+            if "I9" in na and (self.grid_shifts_sent or totals["judged"]["I9"]) else []
         complete = self.stopped_by is None and not self.errors and not claimed_wrongly
         return {
             "shard": self.shard, "variants": [v.name for v in self.variants],
@@ -1730,8 +1766,9 @@ class Crawl:
                 *(["(b) grid sweep: a tree walk clicks the dumped rectangles instead"]
                   if self.tree_walk else
                   ["(a) tree walk: run with --tree-walk on a --features geometry-dump build"]),
-                "I9: a console grid is known by a printed token or the consoles' background "
-                "colour at the point; a grid point showing other pixels is undecided",
+                *(["I9 (grid sweep): a console grid is known by a printed token or the "
+                   "consoles' background colour at the point; a grid point showing other "
+                   "pixels is undecided"] if not self.tree_walk else []),
                 "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
                 "destructive targets masked by window, not by the confirm buttons' rectangles",
                 "cursor-shape hover changes and slow tooltips: not observable by pixels",
@@ -1826,7 +1863,9 @@ class CrawlCase(unittest.TestCase):
             write_report(out, crawl.report())
             raise
         write_report(out, report)
-        if self.request["plants"]:
+        # A plant of PLANTS passes when its invariant reports it; the opt-in
+        # plants (`exclusion`, `part-exemption`) must fail the shard as below.
+        if report["plants"]:
             missed = [name for name, plant in report["plants"].items() if not plant["reported"]]
             self.assertEqual(missed, [], f"plants not reported by their invariant; see "
                                          f"{out / 'report.txt'}")
@@ -1861,9 +1900,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--max-clicks", type=int, default=5000)
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, *PLANTS), default=None,
+    parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, PART_EXEMPTION_PLANT, *PLANTS),
+                        default=None,
                         help="the planted gate: `all` runs every plant, in order; "
-                             f"`{EXCLUSION_PLANT}` the planted exclusion disagreement")
+                             f"`{EXCLUSION_PLANT}` the planted exclusion disagreement; "
+                             f"`{PART_EXEMPTION_PLANT}` I9 claimed not applicable in the part")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)

@@ -44,8 +44,9 @@ pub(super) struct Sources<'a> {
     /// name and its controls: the walk names the widget by the module.
     pub(super) modules: Vec<(&'static str, Widget, Vec<Placed>)>,
     /// Other widgets the walk names by an app identity (the inspector's panel,
-    /// each console pane's frame).
-    pub(super) named: Vec<(String, Widget)>,
+    /// each console pane's frame), each console frame with its terminal grid's
+    /// rectangle from the app's own `grid_rect`, in the frame's coordinates.
+    pub(super) named: Vec<(String, Widget, Option<[i32; 4]>)>,
 }
 
 pub(super) struct Dumper {
@@ -196,15 +197,14 @@ impl Walk<'_> {
             .modules
             .iter()
             .find(|(_, host, _)| host.as_widget_ptr() == pointer);
-        let name = self
+        let named = self
             .sources
             .named
             .iter()
-            .find(|(_, candidate)| candidate.as_widget_ptr() == pointer)
-            .map(|(name, _)| name.clone());
+            .find(|(_, candidate, _)| candidate.as_widget_ptr() == pointer);
         let id = module
             .map(|(name, _, _)| name.to_string())
-            .or(name)
+            .or(named.map(|(name, _, _)| name.clone()))
             .unwrap_or(fallback);
         let private = private || id.starts_with("console:");
         let group = widget.as_group();
@@ -213,7 +213,7 @@ impl Walk<'_> {
         if focused {
             self.focused = Some(id.clone());
         }
-        self.controls.push(json!({
+        let mut entry = json!({
             "id": id,
             "kind": if group.is_some() { "fltk-group" } else { "fltk" },
             "label": if private { String::new() } else { widget.label() },
@@ -222,7 +222,12 @@ impl Walk<'_> {
             "active": widget.active_r(),
             "focused": focused,
             "inside": inside,
-        }));
+        });
+        // A console's grid, in the same window px as its `rect`.
+        if let Some([x, y, w, h]) = named.and_then(|(_, _, grid)| *grid) {
+            entry["grid"] = json!([origin.0 + x, origin.1 + y, w, h]);
+        }
+        self.controls.push(entry);
         if let Some((kind, _, placed)) = module {
             for control in placed {
                 self.controls.push(json!({

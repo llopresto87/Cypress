@@ -11725,10 +11725,11 @@ pub(crate) fn run(
                 .collect(),
                 named: inspector
                     .as_ref()
-                    .map(|inspector| ("inspector".to_string(), inspector.panel.as_base_widget()))
+                    .map(|inspector| ("inspector".to_string(), inspector.panel.as_base_widget(), None))
                     .into_iter()
                     .chain(panes.iter().map(|(id, pane)| {
-                        (format!("console:{}", id.serial()), pane.frame.as_base_widget())
+                        let (x, y, w, h) = grid_rect(&pane.frame);
+                        (format!("console:{}", id.serial()), pane.frame.as_base_widget(), Some([x, y, w, h]))
                     }))
                     .collect(),
             });
