@@ -1,5 +1,5 @@
 //! A program's OSC 52 copy, from the engine to the session (SPEC-0002 §6.6,
-//! trust path; increments 63, 66 and 79).
+//! trust path; increments 63, 66, 79 and 81).
 //!
 //! The fed-`Session` rows open a real PTY session whose program prints
 //! nothing (`sleep`) and replace its output channel with one the test feeds,
@@ -541,4 +541,119 @@ fn a_copy_received_after_the_reveal_found_the_queue_empty_is_seen() {
     check("after a held buffer was replayed", &mut fed);
 
     assert!(wrong.is_empty(), "a copy from a pane shown and past its reveal was not seen: {wrong:?}");
+}
+
+/// The pane hidden, `while_hidden` received, then the reveal receive finds the
+/// queue empty: the next turn on screen is seen (§6.6 `seen`).
+fn received_while_hidden_then_revealed(fed: &mut Fed, while_hidden: &[u8]) {
+    fed.turn(false, false);
+    fed.queue(while_hidden);
+    fed.turn(false, true);
+    fed.turn(true, false);
+}
+
+/// The carrying program's own next output after a pass-through: a newline,
+/// an SGR reset and a prompt. Its ESC ends an open OSC string.
+const PROMPT: &[u8] = b"\r\n\x1b[0m$ ";
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_copy_begun_while_hidden_is_unseen_when_a_later_receive_ends_it() {
+    // security.spec0002-g79 finding (1), probes T10, T1, T5; R80.1 (§6.6
+    // `osc_unseen`, §8 "an OSC string left open while hidden"). An unterminated
+    // `ESC ] 52 ; c ; <base64>` waits in the parser across receives; ended after
+    // the reveal, whatever ends it, it is still a copy begun unseen. Red at
+    // 7bae2f1: the terminator decides, so each store after the reveal is seen.
+    let parked = osc52("c", &base64(b"PARKED"), "");
+    let mut wrong = Vec::new();
+    let unseen = |case: &str, store: Option<(String, bool)>| {
+        (store != Some(("PARKED".into(), false))).then(|| format!("{case}: the store is {store:?}"))
+    };
+
+    // T10, and T1 with BEL; class 5: every byte that ends an OSC string.
+    for (end_name, end) in [
+        ("the carrying program's next escape (T10)", PROMPT),
+        ("BEL (T1)", BEL.as_bytes()),
+        ("ST", ST.as_bytes()),
+        ("CAN", CAN.as_bytes()),
+        ("SUB", SUB.as_bytes()),
+    ] {
+        let mut fed = Fed::new();
+        received_while_hidden_then_revealed(&mut fed, &parked);
+        if let Some(store) = fed.store() {
+            wrong.push(format!("ended by {end_name}: a store before its end: {store:?}"));
+        }
+        fed.queue(end);
+        fed.turn(true, true);
+        wrong.extend(unseen(&format!("opened while hidden, ended by {end_name} after the reveal"), fed.store()));
+    }
+
+    // Opened while hidden, continued by a seen receive, ended by the next.
+    let mut fed = Fed::new();
+    let payload = base64(b"PARKED");
+    received_while_hidden_then_revealed(&mut fed, &osc52("c", &payload[..4], ""));
+    fed.queue(&payload.as_bytes()[4..]);
+    fed.turn(true, true);
+    fed.queue(BEL.as_bytes());
+    fed.turn(true, true);
+    wrong.extend(unseen("opened while hidden, continued and ended by BEL after the reveal", fed.store()));
+
+    // T5: held by synchronized output while hidden, replayed by its timeout in a
+    // seen receive (the buffer's mark clears with the buffer, the OSC string
+    // stays open), then ended by BEL.
+    let mut fed = Fed::new();
+    received_while_hidden_then_revealed(&mut fed, &[SYNC_BEGIN, &parked].concat());
+    fed.turn_at(true, true, Instant::now() + Duration::from_millis(200));
+    if let Some(store) = fed.store() {
+        wrong.push(format!("T5: a store at the replay: {store:?}"));
+    }
+    fed.queue(BEL.as_bytes());
+    fed.turn(true, true);
+    wrong.extend(unseen("held by synchronized output while hidden, replayed by its timeout, ended by BEL (T5)", fed.store()));
+
+    // Control, green at 7bae2f1: the T10 bytes ended while still hidden.
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    fed.queue(&parked);
+    fed.turn(false, true);
+    fed.queue(PROMPT);
+    fed.turn(false, true);
+    wrong.extend(unseen("control: ended by the carrying program's next escape while still hidden", fed.store()));
+
+    assert!(wrong.is_empty(), "a copy begun while the pane was hidden was marked seen:\n{}", wrong.join("\n"));
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn an_osc_string_opened_in_a_seen_parse_is_seen_and_the_mark_ends_with_its_string() {
+    // Guard, the other side of R80.1 (PROGRAM_COPY_REACHES_THE_CLIPBOARD, §8
+    // "a copy split across seen receives"): a mark set whenever the parser is
+    // inside a string refuses a shown program's split copy, and a mark that
+    // never clears refuses every later copy of the pane.
+    let mut wrong = Vec::new();
+
+    let mut fed = Fed::new();
+    received_while_hidden_then_revealed(&mut fed, b"filler\r\n");
+    fed.queue(&osc52("c", &base64(b"SHOWN"), ""));
+    fed.turn(true, true);
+    fed.queue(BEL.as_bytes());
+    fed.turn(true, true);
+    let store = fed.store();
+    if store != Some(("SHOWN".into(), true)) {
+        wrong.push(format!("a copy split across two seen receives: the store is {store:?}"));
+    }
+
+    let mut fed = Fed::new();
+    received_while_hidden_then_revealed(&mut fed, &osc52("c", &base64(b"PARKED"), ""));
+    fed.queue(PROMPT);
+    fed.turn(true, true);
+    fed.store();
+    fed.queue(&osc52("c", &base64(b"LATER"), BEL));
+    fed.turn(true, true);
+    let store = fed.store();
+    if store != Some(("LATER".into(), true)) {
+        wrong.push(format!("a whole copy in the receive after a parked string ended: the store is {store:?}"));
+    }
+
+    assert!(wrong.is_empty(), "a copy opened and ended in seen parses was not seen:\n{}", wrong.join("\n"));
 }
