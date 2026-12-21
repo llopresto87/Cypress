@@ -7,9 +7,11 @@ driver of §6.11.
         [--max-seconds S] [--seed N] [--plant all|exclusion|two-panels|...]
         [--tree-walk]
 
-A 20 px shard runs as slices (`SLICES`, SPEC-0002 §5 Cost): G04, G06 and G12
-as four, G13 as eight, each within the 3600 s budget; the command line refuses
-one of them without a `--part K/N` naming that many slices.
+A 20 px shard runs as slices (`SLICES`, SPEC-0002 §5 Cost): G04 and G06 as
+four, G13 as eight, G12 as twelve, each the smallest count that brings the
+shard's slowest measured part within 3060 s (85% of the 3600 s budget, the
+margin for a host running every slice at once); the command line refuses one
+of them without a `--part K/N` naming that many slices.
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -50,6 +52,14 @@ What one shard does (inventory §8.2, bounded):
   of reference tokens, located by a calibration block printed in a pure
   colour, and the crawl clicks each token's first, middle and last cell and the
   cell past its end (the wrapped token's both rows and its cell before too).
+  The token cells are the ones the state shows (§6.11 `crawl_tokens`): at a
+  variant's first entry, after its steps, the first console's block and the
+  one-cell mark before the wrapped token are read in the entered frame; shown,
+  they place the tokens; covered by a surface, the variant plans no token
+  clicks. Every later entry must read the same placement from its own frame,
+  or the shard stops, incomplete and non-zero (§7.7
+  CRAWL_TOKENS_DISAGREE_WITH_THE_STATE). The report names each variant's
+  placement.
 - the per-click invariant probe. After the click: I1 (the process lives and
   repaints an Expose within 2 s: an override-redirect `xmessage` the driver
   started is mapped over a chrome pixel and unmapped), I3 (each panel's title
@@ -226,7 +236,7 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
-SLICES = {"G04": 4, "G06": 4, "G12": 4, "G13": 8}   # §5 Cost: each slice within 3600 s
+SLICES = {"G04": 4, "G06": 4, "G12": 12, "G13": 8}  # §5 Cost: slowest slice within 3060 s
 # The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
 MODIFIERS = ("shift", "ctrl", "alt")
 HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
@@ -272,6 +282,8 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "clicks 9 points of one representative and one seeded member of each dumped control "
             "class instead of the grid; in a tree-walk part whose slice holds no Shift click in a "
             "dumped console grid, I9 is not applicable in that part and the other parts judge it. "
+            "A 20 px shard runs as disjoint slices (G04 4, G06 4, G12 12, G13 8); token clicks "
+            "only where the entered state shows the token grid. "
             "\"Every possible click\" is not claimed.")
 
 # The planted gate (§6.11 crawl_plants): plant -> (the invariant that must report it, what it does).
@@ -345,6 +357,10 @@ class Variant:
     steps: tuple                            # ("key", chord) | ("click", (x, y)) | ("token", text)
     projects: tuple[str, ...] = (PROJECT,)
     card: bool = False                      # a confirmation card is the state
+    workspace: dict | None = None           # the session's settings (`Session(workspace=...)`)
+
+
+SPLIT_RIGHT = "ctrl+shift+j"                # G06's session binds console.split-vertical to it
 
 
 def _v(name, consoles=("project",), steps=(), **kw) -> Variant:
@@ -363,8 +379,12 @@ SHARDS: dict[str, tuple[Variant, ...]] = {
     "G04": (_v("one project console"),),
     "G05": (_v("one plain terminal", consoles=("ctrl+shift+t",), projects=()),),
     "G04S": (_v("project console split", consoles=("project", "ctrl+shift+h")),),
-    "G06": (_v("six panes nested", consoles=("project", "ctrl+shift+h", "ctrl+shift+v",
-                                             "ctrl+shift+h", "ctrl+shift+v", "ctrl+shift+h")),),
+    # Split right has no Linux chord (Ctrl+Shift+V pastes there, `shortcuts.rs`
+    # SPECS): the session binds it to Ctrl+Shift+J, which no default binds,
+    # and the command is the one the pane's Split and move menu sends.
+    "G06": (_v("six panes nested", consoles=("project", "ctrl+shift+h", SPLIT_RIGHT,
+                                             "ctrl+shift+h", SPLIT_RIGHT, "ctrl+shift+h"),
+               workspace={"shortcuts": {"console.split-vertical": "Ctrl+Shift+J"}}),),
     "G08": (_v("zoomed pane", consoles=("project", "ctrl+shift+h"),
                steps=(("key", "ctrl+shift+z"),)),),
     "G12": tuple(_v(f"{panel} open", steps=(("key", chord),)) for panel, chord in
@@ -411,6 +431,51 @@ def blocks(frame: bytes, width: int, colour: tuple[int, int, int]) -> list[tuple
             else:
                 boxes.append([x0, y, x1, y + 1])
     return [(b[0], b[1], b[2] - b[0], b[3] - b[1]) for b in boxes if b[2] - b[0] > 2]
+
+
+def token_mark(found: list[tuple[int, int, int, int]]) -> tuple | None:
+    """Where the first console's token grid shows in a frame's calibration
+    blocks: its block (8 cells wide, row 2) and the one-cell mark four rows
+    below it, before the wrapped token; None when no block has its mark (a
+    surface covers it, or no console prints it)."""
+    wide = sorted((b for b in found if b[2] > b[3]), key=lambda b: (b[1], b[0]))
+    marks = [b for b in found if b[2] <= b[3]]
+    for x, y, w, h in wide:
+        mark = next((m for m in marks if abs(m[1] - (y + 6 * h)) <= 2), None)
+        if mark is not None:
+            return (x, y, w, h), mark
+    return None
+
+
+def token_cells(block: tuple[int, int, int, int], mark: tuple[int, int, int, int]) -> tuple[
+        list[tuple[str, list[tuple[int, int]]]], list[tuple[int, int, int, int]]]:
+    """Click points of the printed tokens, and the boxes they cover: each
+    token's first, middle and last cell and the cell past its end. Tokens sit
+    at column 0 of rows 4 to 7 (the block is row 2), so the cell before them is
+    the grid margin; the wrapped one starts after the mark on row 8, which is
+    its cell before, and continues at column 0 of row 9, so its last cell on
+    row 8 and first on row 9 are clicked too."""
+    x0, y0, w, cell_h = block
+    cell_w = w / BLOCK_CELLS
+    tokens, boxes = [], []
+
+    def at(col: float, row: int) -> tuple[int, int]:
+        return int(x0 + (col + 0.5) * cell_w), int(y0 + (row - 2) * cell_h + cell_h / 2)
+    for row, token in enumerate(TOKENS, start=4):
+        n = len(token)
+        tokens.append((token, [at(c, row) for c in (0, n // 2, n - 1, n)]))
+        boxes.append((x0, y0 + (row - 2) * cell_h, int(n * cell_w), cell_h))
+    mx, my, mw, _ = mark
+    first = (mx + mw - x0) / cell_w                # the column after the mark
+    n, head = len(WRAPPED), 6
+
+    def wrapped(i: int) -> tuple[int, int]:
+        return at(first + i, 8) if i < head else at(i - head, 9)
+    tokens.append((WRAPPED, [at(first - 1, 8)] + [wrapped(i) for i in
+                                                  (0, head - 1, head, n // 2, n - 1, n)]))
+    boxes += [(mx + mw, my, int(head * cell_w), cell_h),
+              (x0, my + cell_h, int((n - head) * cell_w), cell_h)]
+    return tokens, boxes
 
 
 def changed_box(a: bytes, b: bytes, width: int) -> tuple[int, int, int, int] | None:
@@ -554,8 +619,14 @@ class Learned:
     """What a variant's setup measured once: signatures and the token cells."""
     inspector: dict[str, bytes] = field(default_factory=dict)      # "now"/"toggled" -> button face
     panels: dict[str, tuple[tuple[int, int, int, int], bytes]] = field(default_factory=dict)
+    # The token cells as the entered state shows them (`placement`, read at
+    # the variant's first entry: None when covered), and as they show at rest,
+    # where a state's own step clicks one.
     tokens: list[tuple[str, list[tuple[int, int]]]] = field(default_factory=list)
     token_boxes: list[tuple[int, int, int, int]] = field(default_factory=list)
+    rest_tokens: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    placed: bool = False
+    placement: tuple | None = None
     grid_rgb: bytes | None = None       # the consoles' background colour (I9's "in a grid")
     i3_readable: str | None = None      # None when two non-overlapping title strips were learned
     notes: list[str] = field(default_factory=list)
@@ -614,6 +685,7 @@ class Crawl:
         self.console_shifts = {"shard": 0, "part": 0}
         self.grid_shifts_sent = 0
         self.console_shown = False
+        self.placements: dict[str, str] = {}    # per variant: where its token clicks land
 
     # -- the plan
 
@@ -806,7 +878,9 @@ class Crawl:
         self.learned.notes.append(f"Settings open: the dump lists {len(rows)} rows")
 
     def crawl_variant(self, variant: Variant, clicks: list[Click]) -> None:
-        self.session = (DumpSession if self.tree_walk else Session)(projects=variant.projects)
+        self.variant = variant
+        self.session = (DumpSession if self.tree_walk else Session)(
+            projects=variant.projects, workspace=variant.workspace)
         with self.session:
             self.saved = self.session.root / "config-saved"
             shutil.copytree(self.session.dirs["config"], self.saved)
@@ -826,6 +900,7 @@ class Crawl:
                     click.index = n
                 self.planned += len(tree)
                 clicks += tree
+            state = self.entered()      # places the token cells the state shows
             # The token clicks join part 1 only, so the parts of a shard stay disjoint.
             if self.request["part"][0] == 1 and variant.consoles[:1] == ("project",):
                 for token, cells in learned.tokens:
@@ -838,7 +913,6 @@ class Crawl:
                             clicks.append(click)
             if self.tree_walk:
                 self.console_shifts["part"] += sum(map(console_shift, clicks))
-            state = self.entered()
             self.console_shown |= bool(blocks(state["frame"], self.geometry[2], BLOCK_RGB))
             for click in clicks:
                 if self.clicks >= self.request["max_clicks"]:
@@ -865,16 +939,43 @@ class Crawl:
     def entered(self) -> dict:
         """The reading at a state entry, checked against the shard's declared
         exclusions (R72.2): their "no console shows" must hold, or the shard
-        stops before a click is judged on it."""
+        stops before a click is judged on it. Its frame places the token cells
+        (`place_tokens`)."""
         state = self.reading()
-        self.agreed = not (self.excluded and blocks(state["frame"], self.geometry[2], BLOCK_RGB))
+        found = blocks(state["frame"], self.geometry[2], BLOCK_RGB)
+        self.agreed = not (self.excluded and found)
         if not self.agreed:
             raise AssertionError(
                 f"{self.shard}: {sorted(self.excluded)} are declared not applicable "
                 f"({'; '.join(self.excluded.values())}), but a console's calibration block "
                 "shows in the state's reading (CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE); "
                 "stopping")
+        self.place_tokens(found)
         return state
+
+    def place_tokens(self, found: list[tuple[int, int, int, int]]) -> None:
+        """The token cells are the cells the state shows (R82.6): the first
+        entry of a variant places them from the first console's block and mark
+        in the entered frame, or plans none where a surface covers them; every
+        later entry must read the same, or the shard stops."""
+        if not self.consoles:
+            return
+        learned, variant = self.learned, self.variant
+        mark = token_mark(found)
+        if not learned.placed:
+            learned.placed, learned.placement = True, mark
+            if mark is None:
+                self.placements[variant.name] = "covered: none planned"
+                return
+            (x, y, _, _), _ = mark
+            learned.tokens, learned.token_boxes = token_cells(*mark)
+            self.placements[variant.name] = f"after entry at ({x}, {y})"
+            return
+        if mark != learned.placement:
+            raise AssertionError(
+                f"{variant.name}: the first console's token mark reads {mark or 'covered'} at "
+                f"this entry and {learned.placement or 'covered'} at the variant's first entry "
+                "(CRAWL_TOKENS_DISAGREE_WITH_THE_STATE); stopping")
 
     # -- setup
 
@@ -914,7 +1015,7 @@ class Crawl:
             elif kind == "click":
                 s.click(*value)
             elif kind == "token":
-                cells = dict(self.learned.tokens)
+                cells = self.learned.rest_tokens
                 if value not in cells:
                     raise AssertionError(f"setup of {variant.name}: token {value} not located")
                 s.click(*cells[value][0])
@@ -956,12 +1057,12 @@ class Crawl:
 
     def locate_sentinels(self, learned: Learned | None) -> None:
         """Find each console's calibration block (8 cells, row 2): the strip
-        above it is its sentinel line. On the first setup, the first console's
-        block and the one-cell mark before the wrapped token place the tokens."""
+        above it is its sentinel line. On the first setup, the token cells at
+        rest, which a state's own step may click (the clicked cells are placed
+        in the entered state, `place_tokens`)."""
         frame, width = self.window_frame()
-        found = sorted(blocks(frame, width, BLOCK_RGB), key=lambda b: (b[1], b[0]))
-        wide = [b for b in found if b[2] > b[3]]
-        marks = [b for b in found if b[2] <= b[3]]
+        found = blocks(frame, width, BLOCK_RGB)
+        wide = sorted((b for b in found if b[2] > b[3]), key=lambda b: (b[1], b[0]))
         if len(wide) < len(self.consoles) and learned is not None:
             # A minimized or hidden pane shows no block: its sentinel is not checked.
             learned.notes.append(f"{len(wide)} of {len(self.consoles)} calibration blocks "
@@ -979,40 +1080,12 @@ class Crawl:
         else:
             learned.notes.append("no calibration block shows: the console background is not "
                                  "learned, so I9 judges token clicks only")
-        for x, y, w, h in wide:
-            mark = next((m for m in marks if abs(m[1] - (y + 6 * h)) <= 2), None)
-            if mark is not None:
-                self.token_cells(learned, (x, y), w / BLOCK_CELLS, h, mark)
-                return
-        learned.notes.append("the token grid was not located: no token clicks")
-
-    @staticmethod
-    def token_cells(learned: Learned, block: tuple[int, int], cell_w: float, cell_h: int,
-                    mark: tuple[int, int, int, int]) -> None:
-        """Click points of the printed tokens: each token's first, middle and
-        last cell and the cell past its end. Tokens sit at column 0 of rows 4
-        to 7 (the block is row 2), so the cell before them is the grid margin;
-        the wrapped one starts after the mark on row 8, which is its cell
-        before, and continues at column 0 of row 9, so its last cell on row 8
-        and first on row 9 are clicked too."""
-        x0, y0 = block
-
-        def at(col: float, row: int) -> tuple[int, int]:
-            return int(x0 + (col + 0.5) * cell_w), int(y0 + (row - 2) * cell_h + cell_h / 2)
-        for row, token in enumerate(TOKENS, start=4):
-            n = len(token)
-            learned.tokens.append((token, [at(c, row) for c in (0, n // 2, n - 1, n)]))
-            learned.token_boxes.append((x0, y0 + (row - 2) * cell_h, int(n * cell_w), cell_h))
-        mx, my, mw, _ = mark
-        first = (mx + mw - x0) / cell_w            # the column after the mark
-        n, head = len(WRAPPED), 6
-
-        def wrapped(i: int) -> tuple[int, int]:
-            return at(first + i, 8) if i < head else at(i - head, 9)
-        learned.tokens.append((WRAPPED, [at(first - 1, 8)] + [wrapped(i) for i in
-                                                               (0, head - 1, head, n // 2, n - 1, n)]))
-        learned.token_boxes += [(mx + mw, my, int(head * cell_w), cell_h),
-                                (x0, my + cell_h, int((n - head) * cell_w), cell_h)]
+        rest = token_mark(found)
+        if rest is None:
+            learned.notes.append("the token grid was not located at rest: no state step can "
+                                 "click a token")
+        else:
+            learned.rest_tokens = dict(token_cells(*rest)[0])
 
     def learn(self, learned: Learned) -> None:
         """The inspector toggle's face in both states (toggled by that button,
@@ -1733,13 +1806,15 @@ class Crawl:
         plants = {name: {"invariant": PLANTS[name][0], "how": PLANTS[name][1], "reported": any(
             f["plant"] == name and f["invariant"] == PLANTS[name][0] for f in self.findings)}
             for name in self.request["plants"] if name in PLANTS}
+        part_claim = self.i9_in_part()
         na = self.excluded if self.agreed else {}   # never on a reading that disagreed (§7.7)
-        na = {**na, **self.i9_in_part()}
-        # Counted apart from the plan the claim was decided on.
+        na = {**na, **part_claim}
+        # The part's own claim (R78.4), counted apart from the plan it was
+        # decided on; a shard's R72.2 exclusion still counts what it judges.
         claimed_wrongly = ["I9: claimed not applicable in this part while it sent "
                            f"{self.grid_shifts_sent} Shift click(s) in a console's grid and "
                            f"judged {totals['judged']['I9']} I9 click(s)"]\
-            if "I9" in na and (self.grid_shifts_sent or totals["judged"]["I9"]) else []
+            if part_claim and (self.grid_shifts_sent or totals["judged"]["I9"]) else []
         complete = self.stopped_by is None and not self.errors and not claimed_wrongly
         return {
             "shard": self.shard, "variants": [v.name for v in self.variants],
@@ -1755,6 +1830,7 @@ class Crawl:
             "by_modifier": {m: table([c]) for m, c in self.by_modifier.items()},
             "modifier_effects": self.effects,
             "not_applicable": na,
+            "token_placement": self.placements,
             "judged_on_no_click": [i for i in self.INVARIANTS
                                    if not totals["judged"][i] and i not in na],
             "findings": self.findings,
@@ -1820,6 +1896,8 @@ def write_report(out: Path, report: dict) -> None:
                      f"({plant['how']})")
     lines.append(f"hover-reactive points {len(report['hover_points'])}; "
                  f"press-only points {len(report['press_only_points'])}")
+    for name, placement in report["token_placement"].items():
+        lines.append(f"token clicks of {name}: {placement}")
     for note in report["learned"]:
         lines.append(f"setup: {note}")
     for f in report["findings"]:
