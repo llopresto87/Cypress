@@ -39,7 +39,7 @@ fn a_paste_anyway_no_longer_current_says_it_was_not_sent() {
     // (current, input_held, session_running)
     assert_eq!(paste_anyway_notice(false, false, true), Some(WITHDRAWN_NOTICE), "no longer current");
     assert_eq!(paste_anyway_notice(false, true, false), None, "session ended");
-    assert_eq!(paste_anyway_notice(true, true, true), Some(crate::PASTE_RETRY_NOTICE), "input held");
+    assert_eq!(paste_anyway_notice(true, true, true), Some(PASTE_INPUT_HELD_NOTICE), "input held");
     assert_eq!(paste_anyway_notice(true, false, true), None, "sent");
 }
 
