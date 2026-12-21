@@ -19,7 +19,7 @@ use super::launcher::{
     EMPTY_LIST_H, LIST_TOP, MARGIN, MIN_PANEL_H, PAD, PANEL_H, PANEL_W, PLACEMENT_Y, ROW_H,
     SEGMENT_H, FOOTER_AREA,
 };
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{self, BookmarkRecord};
 use super::sidebar::ellipsise_middle;
 use super::*;
@@ -1163,7 +1163,7 @@ impl Bookmarks {
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
         });
-        let overlay = Overlay::new(window, dismiss);
+        let overlay = Overlay::new(window, dismiss, OutsidePress::PassesAdmitted);
         overlay.panel.begin();
         let mut canvas = Widget::new(0, 0, PANEL_W, PANEL_H, None);
         let mut search = Input::new(0, 0, 100, 24, None);

@@ -35,7 +35,7 @@ pub(super) use topology::{
     MAX_SAVED_CONSOLES, MAX_TITLE_CHARS,
 };
 
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::{theme, Action, Focus};
 use harness::HarnessKind;
 use accesskit::{Action as AxAction, ActionData, ActionRequest, Node, NodeId, Rect, Role};
@@ -779,14 +779,15 @@ impl Form {
     }
 
     /// Move the card into an overlay over `window`'s work area: it keeps the
-    /// sidebar and top bar in view, dismisses on an outside click or Escape,
+    /// sidebar and top bar in view, dismisses on any outside click (a Search
+    /// project row included) or Escape,
     /// and is hidden until `open`. Call once, after the window is built.
     pub(super) fn attach(&mut self, window: &mut fltk::window::Window, send: app::Sender<Action>) {
         if self.overlay.is_some() {
             return;
         }
         let dismiss: Rc<dyn Fn()> = Rc::new(move || send.send(Action::CancelLaunch));
-        let mut overlay = Overlay::new(window, dismiss);
+        let mut overlay = Overlay::new(window, dismiss, OutsidePress::Dismisses);
         overlay.panel.add(&self.panel);
         self.overlay = Some(overlay);
     }

@@ -18,7 +18,7 @@
 //! field is being edited. Nothing here performs an action: a click or key sends
 //! an [`Event`], and `run()` carries it out through the same ownership and launch
 //! gates as every other appearance control, and persists it.
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::scrollback::Limit;
 use super::*;
 use crate::icons::{self, Icon};
@@ -2815,7 +2815,7 @@ impl Settings {
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
         });
-        let overlay = Overlay::new(window, dismiss);
+        let overlay = Overlay::new(window, dismiss, OutsidePress::PassesAdmitted);
         overlay.panel.begin();
         let mut canvas = Widget::new(0, 0, PANEL_W, PANEL_H, None);
         let mut editor = Input::new(0, 0, 90, 28, None);

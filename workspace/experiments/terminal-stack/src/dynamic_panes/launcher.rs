@@ -10,7 +10,7 @@
 //!
 //! Only workspace preferences are touched here: pin, harness and "remove from
 //! history" never reach a project folder or a running process.
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{harness::HarnessKind, LauncherRecord};
 use super::sidebar::ellipsise_middle;
 use super::*;
@@ -1774,7 +1774,7 @@ impl Launcher {
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
         });
-        let overlay = Overlay::new(window, dismiss);
+        let overlay = Overlay::new(window, dismiss, OutsidePress::PassesAdmitted);
         overlay.panel.begin();
         let mut canvas = Widget::new(0, 0, PANEL_W, PANEL_H, None);
         let mut search = Input::new(0, 0, 100, 24, None);

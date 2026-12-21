@@ -7816,8 +7816,10 @@ pub(crate) fn run(
                                     // A section opened over a panel replaces it, as
                                     // one panel replaces another, and takes the
                                     // keyboard the panel held even when the pointer
-                                    // asked; with no console shown nothing opens and
-                                    // the panel stays (SPEC-0002
+                                    // asked. With no console shown the panel stays,
+                                    // and `open_section` opens nothing: its project
+                                    // guard sees no project, as `frame_context`
+                                    // gives none without a console (SPEC-0002
                                     // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
                                     let mut replaced = false;
                                     if layout.visible().root().is_some() {

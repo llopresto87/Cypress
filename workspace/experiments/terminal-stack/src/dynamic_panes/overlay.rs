@@ -5,8 +5,9 @@
 //! a panel group inside it. It gives every anchored panel the same behaviour:
 //!
 //! * a click outside the panel dismisses it and goes no further, so it can never
-//!   reach a terminal underneath; the one exception is a press `run()` admits
-//!   (the sidebar's Search project row), which goes on to its own control,
+//!   reach a terminal underneath; the one exception, on the panels a Search
+//!   project request replaces (Projects, Bookmarks, Settings), is a press
+//!   `run()` admits (a Search project row), which goes on to its own control,
 //!   whose request closes the panel;
 //! * Escape dismisses it;
 //! * it remembers which widget had the keyboard and hands it back on close, so a
@@ -61,6 +62,22 @@ pub(super) fn admit_presses(admits: impl Fn(i32, i32) -> bool + 'static) {
     ADMITTED.with(|admitted| *admitted.borrow_mut() = Some(Box::new(admits)));
 }
 
+/// What an overlay does with a press outside its panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OutsidePress {
+    /// Every outside press dismisses the panel.
+    Dismisses,
+    /// A press `admit_presses` accepts goes on to the widget beneath; every
+    /// other outside press dismisses the panel.
+    PassesAdmitted,
+}
+
+impl OutsidePress {
+    fn passes(self, x: i32, y: i32) -> bool {
+        self == Self::PassesAdmitted && admitted(x, y)
+    }
+}
+
 fn admitted(x: i32, y: i32) -> bool {
     ADMITTED.with(|admitted| {
         admitted
@@ -82,9 +99,14 @@ pub(super) struct Overlay {
 
 impl Overlay {
     /// Create the overlay as the last (topmost) child of `window`. `dismiss` is
-    /// called for an outside click or Escape. Add the panel's own widgets with
-    /// `overlay.panel.begin()` ... `overlay.panel.end()`.
-    pub(super) fn new(window: &mut fltk::window::Window, dismiss: Rc<dyn Fn()>) -> Self {
+    /// called for Escape and for an outside click `outside` does not pass on.
+    /// Add the panel's own widgets with `overlay.panel.begin()` ...
+    /// `overlay.panel.end()`.
+    pub(super) fn new(
+        window: &mut fltk::window::Window,
+        dismiss: Rc<dyn Fn()>,
+        outside: OutsidePress,
+    ) -> Self {
         window.begin();
         let mut root = Group::new(0, 0, 10, 10, None);
         root.set_frame(fltk::enums::FrameType::NoBox);
@@ -136,7 +158,7 @@ impl Overlay {
                 // An outside press is consumed here and dismisses the panel,
                 // unless it is admitted to the control beneath.
                 Event::Push if !bounds.get().contains(app::event_x(), app::event_y()) => {
-                    if admitted(app::event_x(), app::event_y()) {
+                    if outside.passes(app::event_x(), app::event_y()) {
                         return false;
                     }
                     dismiss();
@@ -246,6 +268,16 @@ mod tests {
         assert_eq!((b.y, b.h), (60, 228));
         let b = place_panel((1000, 40), 100, 60, (700, 765), 12);
         assert_eq!(b.h, 1);
+    }
+
+    #[test]
+    fn only_an_opted_in_overlay_passes_an_admitted_press() {
+        // The registration card dismisses on every outside press, a Search
+        // project row included; the panels the search replaces pass it on.
+        admit_presses(|x, _| x < 100);
+        assert!(!OutsidePress::Dismisses.passes(50, 50));
+        assert!(OutsidePress::PassesAdmitted.passes(50, 50));
+        assert!(!OutsidePress::PassesAdmitted.passes(150, 50));
     }
 
     #[test]
