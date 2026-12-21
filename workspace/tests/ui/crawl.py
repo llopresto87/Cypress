@@ -28,11 +28,20 @@ margin, which the script's own trap turns into the driver's teardown. A run
 cut by a failure, that SIGTERM or an interrupt still writes its report, marked
 INTERRUPTED where a signal or an exit cut it.
 
-The setup stops the run, rather than crawling a state it cannot read, when the
-app's client is not at `WINDOW` (a smaller client puts clicks on the Openbox
-frame, whose root menu starts programs outside the driver's ledger) or when a
-console's PID is not among the sessions the crawl reads from `/proc` (the
-driver's private helpers it relies on have changed).
+The app's client at `WINDOW` is the harness's precondition (§6.11
+`crawl_placement`, R82.3): a client placed elsewhere at a setup (a smaller one
+puts clicks on the Openbox frame, whose root menu starts programs outside the
+driver's ledger) is first recorded (a screenshot, `xprop` of
+`_NET_WM_STATE`, `_NET_FRAME_EXTENTS` and `WM_NORMAL_HINTS` on the app window
+and its frame, and the click before the reset), then repaired: the maximized
+states removed, the window sized and moved to the expected client, the
+frame's offset measured, within 15 s. Each repair is counted in
+`placement_repairs` with its reading, never a finding and never folded into a
+pass; past the 15 s the run stops (§7.7 CRAWL_WINDOW_PLACED_ELSEWHERE). The
+opt-in plant `placement` moves the crawl's own window to (0, 5) at width 1440
+before the first setup reads it, to show the repair. The setup also stops the
+run when a console's PID is not among the sessions the crawl reads from
+`/proc` (the driver's private helpers it relies on have changed).
 
 What one shard does (inventory §8.2, bounded):
 
@@ -330,6 +339,10 @@ EXCLUSION_PLANT = "exclusion"
 # Not in `all` either: the Close console card answered by its Escape before
 # G13's entry reading, which must stop the shard (§7.7 CRAWL_CARD_STATE_UNREAD).
 CARD_GONE_PLANT = "card-gone"
+# Nor: the crawl's own window placed elsewhere before the first setup reads
+# it, which the placement repair must put back and report (§6.11 crawl_plants).
+PLACEMENT_PLANT = "placement"
+PLACED_AT = (0, 5, 1440)            # the plant's place: x, y and width on the root
 # Nor: I9's "not applicable in this part" claimed whatever the
 # plan holds, which the report's guard must refuse (§6.11 crawl_plants).
 PART_EXEMPTION_PLANT = "part-exemption"
@@ -690,6 +703,8 @@ class Crawl:
         self.reentries = 0
         self.replays = 0                        # I7's replays (R82.1), outside `clicks`
         self.drifts: list[dict] = []
+        self.placement_repairs: list[dict] = []     # R82.3: each with its reading
+        self.last_click = "none: the variant's first setup"     # the click before a reset
         self.setup_seconds = 0.0
         self.shots = 0
         self.planned = 0
@@ -972,6 +987,7 @@ class Crawl:
                 return state
         self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
             state["config"], after["config"]) if "config_sha256" in drift else []})
+        self.last_click = click.label()
         self.reset(variant)
         return self.entered()
 
@@ -1054,6 +1070,10 @@ class Crawl:
         s = self.session
         if self.size:
             s.xdotool("windowsize", "--sync", s.window, *self.size, settle=0.5)
+        if first and PLACEMENT_PLANT in self.request["plants"]:
+            x, y, width = PLACED_AT
+            s.xdotool("windowmove", s.window, x, y, settle=0.3)
+            s.xdotool("windowsize", s.window, width, s.origin()[3], settle=0.5)
         self.locate()
         self.consoles = []
         for i, how in enumerate(variant.consoles):
@@ -1215,23 +1235,59 @@ class Crawl:
     def locate(self) -> None:
         """Read the window's root origin and size once per setup: every
         capture and click of the state is relative to it. A client other than
-        `WINDOW` (at `--size`) stops the run: the grid and the layout points
-        would put clicks on the Openbox frame, whose root menu starts programs
-        outside the driver's ledger. Openbox sometimes maps an app restarted by
-        a reset maximized (seen under load): the window is taken out of the
-        maximized state and read again, for up to 15 s, before it stops."""
+        `WINDOW` (at `--size`) would put the grid and the layout points on the
+        Openbox frame, whose root menu starts programs outside the driver's
+        ledger, so it is repaired (R82.3): the reading recorded first, then
+        the maximized states removed and the window sized and moved to the
+        expected client, the frame's offset measured from where each move
+        lands, and read again, for up to 15 s; the repair is counted in
+        `placement_repairs` with its reading. Past the 15 s the run stops."""
+        s = self.session
         expected = (*WINDOW[:2], *(self.size or WINDOW[2:]))
+        self.geometry = s.origin()
+        if self.geometry == expected:
+            return
+        found = self.geometry
+        shot = self.out / f"locate-{len(self.placement_repairs)}-{self.resets}.png"
+        s.screenshot(shot)
+        reading = {"found": found, "expected": expected, "click": self.last_click,
+                   "screenshot": str(shot), "xprop": self.placement_reading()}
         deadline = time.monotonic() + 15
-        self.geometry = self.session.origin()
+        target = list(expected[:2])     # where the move is asked, the frame's offset taken off
         while self.geometry != expected and time.monotonic() < deadline:
-            self.session.xdotool("windowstate", "--remove", "MAXIMIZED_VERT", "--remove",
-                                 "MAXIMIZED_HORZ", self.session.window, settle=0.5)
-            self.geometry = self.session.origin()
+            s.xdotool("windowstate", "--remove", "MAXIMIZED_VERT", "--remove", "MAXIMIZED_HORZ",
+                      s.window, settle=0.3)
+            s.xdotool("windowsize", s.window, *expected[2:], settle=0.3)
+            s.xdotool("windowmove", s.window, *target, settle=0.5)
+            self.geometry = s.origin()
+            target = [t - (g - e) for t, g, e in zip(target, self.geometry[:2], expected[:2])]
         if self.geometry != expected:
-            self.session.screenshot(self.out / f"locate-{self.resets}.png")
             raise AssertionError(f"the app's client is at {self.geometry}, not {expected} "
-                                 "(x, y, width, height): the crawl's points would miss it; "
-                                 "stopping")
+                                 "(x, y, width, height), and the placement repair did not put "
+                                 f"it back within 15 s (CRAWL_WINDOW_PLACED_ELSEWHERE; reading "
+                                 f"{reading}): the crawl's points would miss it; stopping")
+        self.placement_repairs.append(reading)
+
+    def placement_reading(self) -> dict[str, str]:
+        """`xprop` of the states, frame extents and size hints on the app
+        window and on its frame, the root's child that holds it: the reading
+        that can tell the cause of a misplaced window."""
+        s, out = self.session, {}
+        window, frame = s.window, s.window
+        while True:
+            tree = s._x(["xwininfo", "-tree", "-id", frame], check=False).stdout.decode(
+                errors="replace")
+            parent = next((line.split()[3] for line in tree.splitlines()
+                           if line.strip().startswith("Parent window id:")), None)
+            if parent is None or "(the root window)" in tree.split("Parent window id:")[1] \
+                    .splitlines()[0]:
+                break
+            frame = parent
+        for name, wid in (("window", window), ("frame", frame)):
+            got = s._x(["xprop", "-id", str(wid), "_NET_WM_STATE", "_NET_FRAME_EXTENTS",
+                        "WM_NORMAL_HINTS"], check=False)
+            out[f"{name} {wid}"] = (got.stdout + got.stderr).decode(errors="replace").strip()
+        return out
 
     def capture(self, box: tuple[int, int, int, int]) -> bytes:
         """8-bit RGB of a window-relative (x, y, width, height) region."""
@@ -1924,6 +1980,7 @@ class Crawl:
             "interrupted": self.interrupted,
             "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
             "replays": self.replays,
+            "placement_repairs": self.placement_repairs,
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
             "counts": {name: table([c]) for name, c in self.counts.items()}, "totals": totals,
@@ -1968,7 +2025,8 @@ def write_report(out: Path, report: dict) -> None:
              f"binary {report['binary']}",
              f"clicks {report['clicks']} of {report['planned']} planned; {status}; "
              f"{report['resets']} drift resets, {report['reentries']} state re-entries, "
-             f"{report['replays']} I7 replays; "
+             f"{report['replays']} I7 replays, {len(report['placement_repairs'])} "
+             "placement repairs; "
              f"{report['seconds']} s, of which setup and "
              f"resets {report['setup_seconds']} s",
              "judged = passed + violated; not judged = the invariant did not apply to the click"]
@@ -1997,6 +2055,10 @@ def write_report(out: Path, report: dict) -> None:
                      f"({plant['how']})")
     lines.append(f"hover-reactive points {len(report['hover_points'])}; "
                  f"press-only points {len(report['press_only_points'])}")
+    for repair in report["placement_repairs"]:
+        lines.append(f"placement repaired: client at {tuple(repair['found'])}, put back to "
+                     f"{tuple(repair['expected'])}; the click before the reset: "
+                     f"{repair['click']}; {repair['screenshot']}; xprop {repair['xprop']}")
     for name, placement in report["token_placement"].items():
         lines.append(f"token clicks of {name}: {placement}")
     for note in report["learned"]:
@@ -2080,13 +2142,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, PART_EXEMPTION_PLANT,
-                                            CARD_GONE_PLANT, *PLANTS),
+                                            CARD_GONE_PLANT, PLACEMENT_PLANT, *PLANTS),
                         default=None,
                         help="the planted gate: `all` runs every plant, in order; "
                              f"`{EXCLUSION_PLANT}` the planted exclusion disagreement; "
                              f"`{PART_EXEMPTION_PLANT}` I9 claimed not applicable in the part; "
                              f"`{CARD_GONE_PLANT}` the card answered before a card state's "
-                             "entry reading")
+                             f"entry reading; `{PLACEMENT_PLANT}` the window placed elsewhere "
+                             "before the first setup")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
