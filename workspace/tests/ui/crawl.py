@@ -7,11 +7,12 @@ driver of §6.11.
         [--max-seconds S] [--seed N] [--plant all|exclusion|two-panels|...]
         [--tree-walk]
 
-A 20 px shard runs as slices (`SLICES`, SPEC-0002 §5 Cost): G04 and G06 as
-four, G13 as eight, G12 as twelve, each the smallest count that brings the
-shard's slowest measured part within 3060 s (85% of the 3600 s budget, the
-margin for a host running every slice at once); the command line refuses one
-of them without a `--part K/N` naming that many slices.
+A shard whose whole run passes the budget runs as slices (`SLICES`, SPEC-0002
+§5 Cost): G04S as two, G04 as four, G13 as eight, G06 and G12 as twelve,
+each the smallest count that brings the shard's slowest measured part within
+3060 s (85% of the 3600 s budget, the margin for a host running every slice
+at once); the command line refuses one of them without a `--part K/N` naming
+that many slices.
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -64,16 +65,26 @@ What one shard does (inventory §8.2, bounded):
   repaints an Expose within 2 s: an override-redirect `xmessage` the driver
   started is mapped over a chrome pixel and unmapped), I3 (each panel's title
   strip, learned at setup inside the panel's own body, below the top bar all
-  panels share), I8 (the inspector toggle's face), I6's session PIDs and
-  I7 (a printable key typed while the click left a surface open reaches no
-  probe log). Then two Escapes, and I4 (the app's visible window count is no
+  panels share), I8 (the inspector toggle's face), I6's session PIDs and the
+  surface the click opened, with no key typed (§7.7
+  CRAWL_PROBE_KEY_CHANGES_A_LATER_READING: a probe key typed before a later
+  reading can change it, as the GTK file chooser's type-ahead ate an Escape).
+  Then two Escapes, and I4 (the app's visible window count is no
   more than the state's without its own surface), I5 (the Escapes ended no
   session and kept the window), I6's sentinel lines (read with every surface
   closed, so a panel over a pane is no loss, and found above their calibration
   block wherever a reflow moved it) and `workspace.json` (after the click or
   the Escapes, since the app saves after the event) and, every tenth click, I2
   (a one-character sentinel lands in exactly one place: a probe log or a
-  repainted field). I9, for a Shift click in a console grid only: no byte
+  repainted field). Then, when the click opened a surface, I7 on a replay
+  (R82.1): from a state whose reading is the state's (after the Escapes, or
+  after the re-entry or reset the drift path runs), the same click with the
+  same modifier again; the same surface must read open, a printable key is
+  typed and must reach no probe log, then two Escapes and the drift path as
+  for any click. A replay that opens no surface or another one leaves I7
+  undecided with that reason. The replay judges I7 alone, is not counted in
+  `clicks`, and is reported as `replays`; its time is in the shard's seconds.
+  I9, for a Shift click in a console grid only: no byte
   reached any console's probe between the Shift's press and its release. A
   point is in a grid when it is a printed token's cell or, below the top bar,
   shows in the state's parked frame the consoles' background colour learned
@@ -131,7 +142,8 @@ What one shard does (inventory §8.2, bounded):
   column is the bound), I6 for a changed config key, a hidden sentinel line,
   an inspector state matching neither baseline and every click inside the
   confirmation card (a destructive target), I2 while no console shows (the
-  keyboard's home is then a card button, where a typed key shows nowhere). Not
+  keyboard's home is then a card button, where a typed key shows nowhere), I7
+  when its replay opened no surface or another one. Not
   judged means the invariant does not apply to the click: I2 off the tenth
   click and on destructive targets, I7 when no surface opened, every check
   after the app exited. An invariant judged on no click fails a complete run
@@ -236,7 +248,7 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
-SLICES = {"G04": 4, "G06": 4, "G12": 12, "G13": 8}  # §5 Cost: slowest slice within 3060 s
+SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 8}  # §5 Cost: slowest slice within 3060 s
 # The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
 MODIFIERS = ("shift", "ctrl", "alt")
 HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
@@ -282,7 +294,8 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "clicks 9 points of one representative and one seeded member of each dumped control "
             "class instead of the grid; in a tree-walk part whose slice holds no Shift click in a "
             "dumped console grid, I9 is not applicable in that part and the other parts judge it. "
-            "A 20 px shard runs as disjoint slices (G04 4, G06 4, G12 12, G13 8); token clicks "
+            "A shard past the budget runs as disjoint slices (G04 4, G04S 2, G06 12, G12 12, "
+            "G13 8); token clicks "
             "only where the entered state shows the token grid. "
             "\"Every possible click\" is not claimed.")
 
@@ -664,6 +677,7 @@ class Crawl:
         self.clicks = 0
         self.resets = 0
         self.reentries = 0
+        self.replays = 0                        # I7's replays (R82.1), outside `clicks`
         self.drifts: list[dict] = []
         self.setup_seconds = 0.0
         self.shots = 0
@@ -921,20 +935,30 @@ class Crawl:
                 if time.monotonic() >= self.deadline:
                     self.stopped_by = f"wall-clock budget {self.request['max_seconds']} s"
                     return
-                after = self.one_click(variant, click, state)
-                drift = self.drifted(after, state)
-                if not drift:
-                    continue
-                if variant.steps and not self.drifted(after, self.rest):
-                    # The Escapes closed the state's own surface: enter it again.
-                    self.reentries += 1
-                    self.enter(variant)
-                    if not self.drifted(self.entered(), state):
-                        continue
-                self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
-                    state["config"], after["config"]) if "config_sha256" in drift else []})
-                self.reset(variant)
-                state = self.entered()
+                after, opened = self.one_click(variant, click, state)
+                state = self.back_to(variant, click, after, state)
+                if opened:
+                    # I7 on a replay from the state's own reading (R82.1 step 3).
+                    state = self.back_to(variant, click, self.replay(click, state, opened), state)
+
+    def back_to(self, variant: Variant, click: Click, after: dict, state: dict) -> dict:
+        """The drift path after a click or its replay: a reading equal to the
+        state's goes on; one equal to `rest` re-enters the state by its steps;
+        anything else is drift, recorded, and resets the app. Returns the
+        state's reading to go on from."""
+        drift = self.drifted(after, state)
+        if not drift:
+            return state
+        if variant.steps and not self.drifted(after, self.rest):
+            # The Escapes closed the state's own surface: enter it again.
+            self.reentries += 1
+            self.enter(variant)
+            if not self.drifted(self.entered(), state):
+                return state
+        self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
+            state["config"], after["config"]) if "config_sha256" in drift else []})
+        self.reset(variant)
+        return self.entered()
 
     def entered(self) -> dict:
         """The reading at a state entry, checked against the shard's declared
@@ -1301,13 +1325,14 @@ class Crawl:
 
     # -- one click
 
-    def press(self, click: Click, frame: bytes, inside=None) -> None:
+    def press(self, click: Click, frame: bytes, inside=None, mapped: bool = True) -> None:
         """The click itself; an L click is split into hover, press and
         release, with a frame of the region under the pointer after the
         hover and after the press (inventory §8.2 (c)). A modified L holds
         its modifier from before the press to after the release, then the
         keyboard state must show every modifier up (`modifiers_up`);
-        `inside` runs while the modifier is held (the I9 plant's byte)."""
+        `inside` runs while the modifier is held (the I9 plant's byte). A
+        replay (`mapped` false) adds nothing to the hover and press maps."""
         s = self.session
         x, y = self.root(click.x, click.y)
         if click.button != "L":
@@ -1350,6 +1375,8 @@ class Crawl:
         s.xdotool("mousedown", "1", settle=0.05)
         pressed = self.capture(box)
         s.xdotool("mouseup", "1", settle=SETTLE)
+        if not mapped:
+            return
         if hovered != crop(frame, width, box):
             self.hover.append((click.x, click.y))
         elif pressed != hovered:
@@ -1383,11 +1410,13 @@ class Crawl:
                                  "down; every later click would be modified "
                                  "(CRAWL_MODIFIER_LEFT_HELD); stopping")
 
-    def one_click(self, variant: Variant, click: Click, state: dict) -> dict:
-        """Click, probe, two Escapes, probe; returns the reading after the
-        Escapes. `state` is the reading of the state set up; `self.rest` the
-        reading before its own steps (the same where it has none), which is
-        what the Escapes may legitimately return to."""
+    def one_click(self, variant: Variant, click: Click, state: dict) -> tuple[dict, str | None]:
+        """Click, probe, two Escapes, probe, with no key typed before the
+        Escapes (R82.1: I4 reads the click and its Escapes alone); returns the
+        reading after the Escapes and the surface the click opened, which I7
+        judges on a replay (`replay`). `state` is the reading of the state set
+        up; `self.rest` the reading before its own steps (the same where it
+        has none), which is what the Escapes may legitimately return to."""
         s, rest = self.session, self.rest
         self.clicks += 1
         self.grid_shifts_sent += console_shift(click)
@@ -1400,7 +1429,7 @@ class Crawl:
         else:
             self.press(click, state["frame"])
         bytes_in = [len(a) - len(b) for b, a in zip(before, self.logs())]
-        # After the click: I1, I3, I8, I6 (sessions), I7.
+        # After the click: I1, I3, I8, I6 (sessions), and the surface it opened.
         try:
             verdict = self.hang()
         finally:
@@ -1409,7 +1438,7 @@ class Crawl:
                 time.sleep(0.5)
         self.check("I1", click, verdict)
         if s.app.poll() is not None:
-            return {**state, "session_pids": set(), "windows": []}
+            return {**state, "session_pids": set(), "windows": []}, None
         now = self.reading()
         self.modified(click, state, now, bytes_in)
         self.check("I3", click, Undecided(self.learned.i3_readable) if self.learned.i3_readable
@@ -1419,15 +1448,7 @@ class Crawl:
             s.xdotool("windowunmap", "--sync", self.overlay, settle=0.1)
             self.overlay = None
         self.check("I8", click, self.inspector_verdict(click, state, now))
-        surface = (len(now["windows"]) > len(state["windows"])
-                   or [p for p in now["panels"] if p not in state["panels"]])
-        if surface:
-            before = self.logs()
-            s.type("k")
-            time.sleep(0.25)
-            reached = [c.pid for c, b, a in zip(self.consoles, before, self.logs()) if a != b]
-            self.check("I7", click, f"a key typed on the open surface reached console(s) {reached}"
-                       if reached else None)
+        opened = None if click.plant else self.opened(now, state)
         if not click.plant:             # a plant skips its Escapes
             s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
         # After the Escapes: I4, I5, I6 (config, sentinel lines), I2.
@@ -1462,7 +1483,43 @@ class Crawl:
                     s.xdotool("windowactivate", "--sync", s.window, settle=0.2)
             else:
                 self.check("I2", click, self.sentinel_key())
-        return after
+        return after, opened
+
+    def opened(self, now: dict, state: dict) -> str | None:
+        """The surface the click left open, as I7 recognises one: new app
+        windows or learned panels not in the state; None when there is none."""
+        new = len(now["windows"]) - len(state["windows"])
+        panels = [p for p in now["panels"] if p not in state["panels"]]
+        found = ([f"{new} new app window(s)"] if new > 0 else []) + \
+            ([f"panel(s) {panels}"] if panels else [])
+        return " and ".join(found) or None
+
+    def replay(self, click: Click, state: dict, opened: str) -> dict:
+        """I7 on a replay of the click (R82.1 step 3), from a state whose
+        reading is the state's: the same click with the same modifier, the
+        same surface read open, a printable key typed, I7 judged, then the two
+        Escapes; returns the reading after them for the drift path. The
+        replay is no click of the plan: it judges I7 only and is counted in
+        `replays`."""
+        s = self.session
+        self.replays += 1
+        self.press(click, state["frame"], mapped=False)
+        if s.app.poll() is not None:
+            self.check("I7", click, Undecided("the app exited on the replay"))
+            return {**state, "session_pids": set(), "windows": []}
+        again = self.opened(self.reading(), state)
+        if again != opened:
+            self.check("I7", click, Undecided(f"the replay opened {again or 'nothing'}, not the "
+                                              f"surface the click opened ({opened})"))
+        else:
+            before = self.logs()
+            s.type("k")
+            time.sleep(0.25)
+            reached = [c.pid for c, b, a in zip(self.consoles, before, self.logs()) if a != b]
+            self.check("I7", click, f"a key typed on the open surface ({opened}) reached "
+                                    f"console(s) {reached}" if reached else None)
+        s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
+        return self.reading()
 
     def modified(self, click: Click, state: dict, now: dict, bytes_in: list[int]) -> None:
         """I9 for a Shift click: no byte reached a console's program while it
@@ -1824,6 +1881,7 @@ class Crawl:
             "clicks": self.clicks, "planned": self.planned, "complete": complete,
             "interrupted": self.interrupted,
             "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
+            "replays": self.replays,
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
             "counts": {name: table([c]) for name, c in self.counts.items()}, "totals": totals,
@@ -1867,7 +1925,8 @@ def write_report(out: Path, report: dict) -> None:
              f"part {report['part']} seed {report['seed']}",
              f"binary {report['binary']}",
              f"clicks {report['clicks']} of {report['planned']} planned; {status}; "
-             f"{report['resets']} drift resets, {report['reentries']} state re-entries; "
+             f"{report['resets']} drift resets, {report['reentries']} state re-entries, "
+             f"{report['replays']} I7 replays; "
              f"{report['seconds']} s, of which setup and "
              f"resets {report['setup_seconds']} s",
              "judged = passed + violated; not judged = the invariant did not apply to the click"]
