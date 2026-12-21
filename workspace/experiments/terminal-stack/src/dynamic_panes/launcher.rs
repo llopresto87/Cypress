@@ -494,15 +494,6 @@ pub(super) struct Frame_ {
     pub(super) caption: R,
 }
 
-/// Panel-local geometry for a panel of `w` by `h` with a one-line banner, or
-/// none. Both panels size their banner by its wrapped lines
-/// (`frame_with_banner`); only `the_banner_shrinks_the_list_not_the_footer`
-/// still reads the one-line form.
-#[cfg(test)]
-fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
-    frame_with_banner(w, h, if banner { BANNER_H } else { 0 })
-}
-
 /// Panel-local geometry for a panel of `w` by `h` whose banner is `banner_h`
 /// tall (0 for none). The banner takes its height from the list, never from
 /// the footer.
@@ -2757,8 +2748,8 @@ mod tests {
 
     #[test]
     fn the_banner_shrinks_the_list_not_the_footer() {
-        let plain = frame(PANEL_W, PANEL_H, false);
-        let with = frame(PANEL_W, PANEL_H, true);
+        let plain = frame_with_banner(PANEL_W, PANEL_H, 0);
+        let with = frame_with_banner(PANEL_W, PANEL_H, BANNER_H);
         assert_eq!(plain.footer, with.footer);
         assert_eq!(plain.list.h - with.list.h, BANNER_H);
         assert!(with.banner.is_some() && plain.banner.is_none());
