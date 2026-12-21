@@ -8,7 +8,7 @@ driver of §6.11.
         [--tree-walk]
 
 A shard whose whole run passes the budget runs as slices (`SLICES`, SPEC-0002
-§5 Cost): G04S as two, G04 as four, G13 as eight, G06 and G12 as twelve,
+§5 Cost): G04S as two, G04 as four, G13 as nine, G06 and G12 as twelve,
 each the smallest count that brings the shard's slowest measured part within
 3060 s (85% of the 3600 s budget, the margin for a host running every slice
 at once); the command line refuses one of them without a `--part K/N` naming
@@ -141,7 +141,8 @@ What one shard does (inventory §8.2, bounded):
   a printed reference (an inspector control by design; without the dumper the
   column is the bound), I6 for a changed config key, a hidden sentinel line,
   an inspector state matching neither baseline and every click inside the
-  confirmation card (a destructive target), I2 while no console shows (the
+  confirmation card's own window (a destructive target; a click on its scrim
+  is judged), I2 while no console shows (the
   keyboard's home is then a card button, where a typed key shows nowhere), I7
   when its replay opened no surface or another one. Not
   judged means the invariant does not apply to the click: I2 off the tenth
@@ -200,9 +201,16 @@ What is not here, and fails closed rather than passing:
 
 - The hover and press maps are reported as found points for review, never
   matched to catalog rows (CLK-*) or read as "no missing target", and the
-  destructive targets of §6.11 are masked by window (every click inside the
-  confirmation card in G13 is treated as destructive), not by the confirm
-  buttons' rectangles.
+  destructive targets of §6.11 are masked by the card's own window (R82.2):
+  in G13 a click inside the confirmation card's window is destructive and
+  undecided for I6, its buttons not told apart without the dumper; a click on
+  the scrim, the child window covering the main window's client, is judged as
+  any click. The state's entry reading must show exactly one scrim and one
+  card window, or the shard stops, incomplete and non-zero (§7.7
+  CRAWL_CARD_STATE_UNREAD); the opt-in plant `card-gone` sends the card's
+  Escape before that reading to show the stop fires. In a card state a click
+  that leaves the card open gets I7 on a replay every tenth click
+  (`SENTINEL_EVERY`), the surface being the card.
 - Hover diff sees pixels only: a cursor-shape change (no XFixes from the
   stdlib) and a tooltip slower than the hover settle are not seen.
 - I3 knows the three panels it learned by their title strips: a panel opened
@@ -248,7 +256,7 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
-SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 8}  # §5 Cost: slowest slice within 3060 s
+SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 9}  # §5 Cost: slowest slice within 3060 s
 # The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
 MODIFIERS = ("shift", "ctrl", "alt")
 HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
@@ -295,7 +303,7 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "class instead of the grid; in a tree-walk part whose slice holds no Shift click in a "
             "dumped console grid, I9 is not applicable in that part and the other parts judge it. "
             "A shard past the budget runs as disjoint slices (G04 4, G04S 2, G06 12, G12 12, "
-            "G13 8); token clicks "
+            "G13 9); token clicks "
             "only where the entered state shows the token grid. "
             "\"Every possible click\" is not claimed.")
 
@@ -319,7 +327,10 @@ PLANTS = {
 # Not in `all`: G01's declaration applied to the shard asked, which must stop a
 # shard that shows a console (§7.7 CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE).
 EXCLUSION_PLANT = "exclusion"
-# Not in `all` either: I9's "not applicable in this part" claimed whatever the
+# Not in `all` either: the Close console card answered by its Escape before
+# G13's entry reading, which must stop the shard (§7.7 CRAWL_CARD_STATE_UNREAD).
+CARD_GONE_PLANT = "card-gone"
+# Nor: I9's "not applicable in this part" claimed whatever the
 # plan holds, which the report's guard must refuse (§6.11 crawl_plants).
 PART_EXEMPTION_PLANT = "part-exemption"
 # R72.2: per shard, the invariants whose Given the state itself excludes, with
@@ -700,6 +711,10 @@ class Crawl:
         self.grid_shifts_sent = 0
         self.console_shown = False
         self.placements: dict[str, str] = {}    # per variant: where its token clicks land
+        # A card state's card, read at each entry (R82.2): its window and its
+        # window-relative rectangle, the destructive mask.
+        self.card_window: str | None = None
+        self.card: tuple[int, int, int, int] | None = None
 
     # -- the plan
 
@@ -963,8 +978,14 @@ class Crawl:
     def entered(self) -> dict:
         """The reading at a state entry, checked against the shard's declared
         exclusions (R72.2): their "no console shows" must hold, or the shard
-        stops before a click is judged on it. Its frame places the token cells
+        stops before a click is judged on it. In a card state it reads the
+        card (`read_card`). Its frame places the token cells
         (`place_tokens`)."""
+        if self.variant.card:
+            if CARD_GONE_PLANT in self.request["plants"]:
+                self.session.key("Escape")      # the plant: the card answered before the reading
+                time.sleep(0.6)
+            self.read_card()
         state = self.reading()
         found = blocks(state["frame"], self.geometry[2], BLOCK_RGB)
         self.agreed = not (self.excluded and found)
@@ -976,6 +997,29 @@ class Crawl:
                 "stopping")
         self.place_tokens(found)
         return state
+
+    def read_card(self) -> None:
+        """A card state shows exactly one scrim, the app window whose
+        geometry is the main window's client, and one card, the other app
+        window (`confirm.rs` opens both), or the shard stops: the destructive
+        mask never rests on a reading that did not find the card."""
+        s = self.session
+        scrims, cards = [], []
+        for window in self.app_windows():
+            if window == s.window:
+                continue
+            v = dict(line.split("=", 1) for line in
+                     s.xdotool("getwindowgeometry", "--shell", window, settle=0).split())
+            rect = (int(v["X"]), int(v["Y"]), int(v["WIDTH"]), int(v["HEIGHT"]))
+            (scrims if rect == self.geometry else cards).append((window, rect))
+        if len(scrims) != 1 or len(cards) != 1:
+            raise AssertionError(
+                f"{self.variant.name}: the entry reading shows {len(scrims)} scrim(s) and "
+                f"{len(cards)} card window(s) {[r for _, r in cards]}, not one of each "
+                "(CRAWL_CARD_STATE_UNREAD); stopping")
+        (self.card_window, (x, y, w, h)), = cards
+        ox, oy, _, _ = self.geometry
+        self.card = (x - ox, y - oy, w, h)
 
     def place_tokens(self, found: list[tuple[int, int, int, int]]) -> None:
         """The token cells are the cells the state shows (R82.6): the first
@@ -1448,7 +1492,7 @@ class Crawl:
             s.xdotool("windowunmap", "--sync", self.overlay, settle=0.1)
             self.overlay = None
         self.check("I8", click, self.inspector_verdict(click, state, now))
-        opened = None if click.plant else self.opened(now, state)
+        opened = None if click.plant else self.opened(click, now, state)
         if not click.plant:             # a plant skips its Escapes
             s.xdotool("key", "--clearmodifiers", "Escape", "Escape", settle=0.2)
         # After the Escapes: I4, I5, I6 (config, sentinel lines), I2.
@@ -1485,13 +1529,17 @@ class Crawl:
                 self.check("I2", click, self.sentinel_key())
         return after, opened
 
-    def opened(self, now: dict, state: dict) -> str | None:
+    def opened(self, click: Click, now: dict, state: dict) -> str | None:
         """The surface the click left open, as I7 recognises one: new app
-        windows or learned panels not in the state; None when there is none."""
+        windows or learned panels not in the state, and in a card state, on
+        every tenth click, the state's own card still open (R82.2); None when
+        there is none."""
         new = len(now["windows"]) - len(state["windows"])
         panels = [p for p in now["panels"] if p not in state["panels"]]
+        card = (self.variant.card and click.index % SENTINEL_EVERY == 0
+                and self.card_window in now["windows"])
         found = ([f"{new} new app window(s)"] if new > 0 else []) + \
-            ([f"panel(s) {panels}"] if panels else [])
+            ([f"panel(s) {panels}"] if panels else []) + (["the confirmation card"] if card else [])
         return " and ".join(found) or None
 
     def replay(self, click: Click, state: dict, opened: str) -> dict:
@@ -1507,7 +1555,7 @@ class Crawl:
         if s.app.poll() is not None:
             self.check("I7", click, Undecided("the app exited on the replay"))
             return {**state, "session_pids": set(), "windows": []}
-        again = self.opened(self.reading(), state)
+        again = self.opened(click, self.reading(), state)
         if again != opened:
             self.check("I7", click, Undecided(f"the replay opened {again or 'nothing'}, not the "
                                               f"surface the click opened ({opened})"))
@@ -1672,8 +1720,9 @@ class Crawl:
                 if click.target else ""))
         detail = "; ".join(details)
         if destructive:
-            # Masked by window: a confirm button may end a session by design.
-            self.check("I6", click, Undecided("destructive target (inside the confirmation card)"
+            # Masked by the card's window: a confirm button may end a session by design.
+            self.check("I6", click, Undecided("inside the confirmation card (its buttons are not "
+                                              "told apart without the dumper)"
                                               + (": " + detail if detail else "")))
         elif ended or (sentinel == "lost" and not added) or stray:
             self.check("I6", click, detail)
@@ -1767,17 +1816,10 @@ class Crawl:
                 f"({consoles} console(s), window region {field})")
 
     def inside_card(self, click: Click) -> bool:
-        s = self.session
-        ox, oy, _, _ = self.geometry
-        for window in self.app_windows():
-            if window == s.window:
-                continue
-            v = dict(line.split("=", 1) for line in
-                     s.xdotool("getwindowgeometry", "--shell", window, settle=0).split())
-            x, y = int(v["X"]) - ox, int(v["Y"]) - oy
-            if x <= click.x < x + int(v["WIDTH"]) and y <= click.y < y + int(v["HEIGHT"]):
-                return True
-        return False
+        """The destructive mask: the click lies in the card's own window, as
+        the state's entry reading found it (`read_card`), never its scrim."""
+        x, y, w, h = self.card
+        return x <= click.x < x + w and y <= click.y < y + h
 
     # -- results
 
@@ -1904,7 +1946,7 @@ class Crawl:
                    "consoles' background colour at the point; a grid point showing other "
                    "pixels is undecided"] if not self.tree_walk else []),
                 "hover/press maps not matched to catalog rows: needs the dumper's rectangles",
-                "destructive targets masked by window, not by the confirm buttons' rectangles",
+                "destructive targets masked by the card's window, not its buttons' rectangles",
                 "cursor-shape hover changes and slow tooltips: not observable by pixels",
                 "I3: only the three learned panels, by their title strips; a panel under "
                 "another's title is not seen",
@@ -2001,7 +2043,7 @@ class CrawlCase(unittest.TestCase):
             raise
         write_report(out, report)
         # A plant of PLANTS passes when its invariant reports it; the opt-in
-        # plants (`exclusion`, `part-exemption`) must fail the shard as below.
+        # plants (`exclusion`, `part-exemption`, `card-gone`) must fail the shard as below.
         if report["plants"]:
             missed = [name for name, plant in report["plants"].items() if not plant["reported"]]
             self.assertEqual(missed, [], f"plants not reported by their invariant; see "
@@ -2037,11 +2079,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--max-clicks", type=int, default=5000)
     parser.add_argument("--max-seconds", type=int, default=3600)
     parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, PART_EXEMPTION_PLANT, *PLANTS),
+    parser.add_argument("--plant", choices=("all", EXCLUSION_PLANT, PART_EXEMPTION_PLANT,
+                                            CARD_GONE_PLANT, *PLANTS),
                         default=None,
                         help="the planted gate: `all` runs every plant, in order; "
                              f"`{EXCLUSION_PLANT}` the planted exclusion disagreement; "
-                             f"`{PART_EXEMPTION_PLANT}` I9 claimed not applicable in the part")
+                             f"`{PART_EXEMPTION_PLANT}` I9 claimed not applicable in the part; "
+                             f"`{CARD_GONE_PLANT}` the card answered before a card state's "
+                             "entry reading")
     parser.add_argument("--tree-walk", action="store_true")
     args = parser.parse_args(argv)
     driver.refuse_desktop(os.environ)
