@@ -695,6 +695,46 @@ class Surfaces(unittest.TestCase):
                     with self.subTest(panel=panel, asked_by=way, outcome="Escape, then the console"):
                         probe_receives(self, session, log, "NSRCH")
 
+        # Nothing to search, a plain terminal carrying no project (no project
+        # console opened before it): the request does nothing, so the panel
+        # stays open, the sidebar is drawn as before (no page, no focus ring)
+        # and the letters act on the panel: Projects' and Bookmarks' find
+        # field, nowhere on Settings, which has no field focused; then its
+        # Escape returns the keyboard to the terminal. Measured at 433914f:
+        # Ctrl+Shift+K does all of it; the search field closes the panel,
+        # opens no page and moves the keyboard to the sidebar's first row,
+        # where the letters land nowhere.
+        for panel, chord, strip in PANELS:
+            for way in ("search field", "Ctrl+Shift+K"):
+                with Session(projects=("orchard-demo",)) as session:
+                    session.open_console()
+                    log = session.start_probe("unsearched")
+                    session.key(chord)
+                    time.sleep(0.8)
+                    shown = settled(session, strip)
+                    sidebar = settled(session, SIDEBAR)
+                    if way == "search field":
+                        session.click(*POINTS["search"])
+                    else:
+                        session.key("ctrl+shift+k")
+                    time.sleep(0.8)
+                    case = {"panel": panel, "asked_by": way, "terminal": "no project"}
+                    with self.subTest(**case, outcome="the panel stayed open"):
+                        self.assertEqual(settled(session, strip), shown,
+                                         f"{panel} closed though there is nothing to search")
+                    with self.subTest(**case, outcome="the sidebar as before"):
+                        self.assertEqual(settled(session, SIDEBAR), sidebar,
+                                         "the sidebar changed: a page opened or the keyboard moved to it")
+                    text, received = typed_into_field(session, log, "qz", settle=0)
+                    with self.subTest(**case, outcome="the letters on the panel"):
+                        self.assertEqual(received, b"", f"the letters typed reached the program: {received!r}")
+                        if panel != "Settings":
+                            self.assertEqual(text, "qz", f"the {panel} field does not hold the letters: {text!r}")
+                    session.key("Escape")
+                    time.sleep(0.4)
+                    with self.subTest(**case, outcome="Escape, then the terminal"):
+                        probe_receives(self, session, log, "NSRCH")
+
         # No console shown: the request does nothing and Projects, opened from
         # the empty-workspace card, keeps the keyboard. Correct at 543777c.
         panel, _, strip = PANELS[0]
