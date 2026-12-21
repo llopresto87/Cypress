@@ -43,6 +43,8 @@ DOCUMENT_CLOSE = (1403, 208)             # the document chip's x
 SOURCE_TAB = (1125, 372)
 SIDEBAR_TOGGLE = (253, 85)               # the sidebar's own collapse button
 SIDEBAR_OVERVIEW = (82, 238)             # the sidebar's first destination
+SIDEBAR_ALL_DOCUMENTS = (97, 668)        # its last destination: Document list and Search project
+SEARCH_PROJECT_ROW = (94, 237)           # that page's own Search project row
 SIDEBAR_SPECIFICATIONS = (96, 324)
 FILTER_BY_PATH = (99, 239)               # a drill page's filter field, Specifications
 CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button
@@ -54,6 +56,11 @@ STATUS_PROJECT = (0, 841, 280, 30)       # the status bar's project name, left o
 INSPECTOR = (990, 63, 446, 775)          # the inspector column, when open
 PROJECTS_PANEL = (288, 63, 700, 383)
 BOOKMARKS_PANEL = (420, 190, 698, 235)   # below its find field, above the empty card's buttons
+# Each panel's title strip, above its field (no caret blinks in it), and the
+# chord that opens it from a console.
+PANELS = (("Projects", "ctrl+shift+p", (300, 70, 680, 50)),
+          ("Bookmarks", "ctrl+shift+b", (430, 70, 680, 50)),
+          ("Settings", "ctrl+shift+s", (860, 70, 560, 50)))
 # Panes: one console fills the work area; two sit side by side; with the
 # inspector open, two sit left of it.
 ONE = (860, 400)
@@ -395,8 +402,9 @@ class Surfaces(unittest.TestCase):
     LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE,
     CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE,
     WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD,
-    RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP and
-    RENAME_CONSOLE_FROM_THE_PANE_MENU_EDITS_THE_TITLE."""
+    RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP,
+    RENAME_CONSOLE_FROM_THE_PANE_MENU_EDITS_THE_TITLE and
+    SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL."""
 
     SENTINEL = "zq"
     longMessage = False
@@ -641,6 +649,69 @@ class Surfaces(unittest.TestCase):
                 time.sleep(0.5)
                 self.assertEqual(log.read_bytes()[len(before):], b"",
                                  "keys typed after Keep on Reset all shortcuts reached the program")
+
+    def test_search_over_an_open_panel_closes_the_panel(self):
+        # SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL, its Escape
+        # LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE. Each panel
+        # opened by its chord from a project console turned probe, then search
+        # asked for by each of its three ways; one fresh start per case, so no
+        # query text or claim carries over. Measured at Cypress 543777c: the
+        # search field opens Search project beside the panel and the Escape
+        # strands the keyboard; Ctrl+Shift+K never reaches the search (the
+        # panel keeps the keyboard and stays open); the click on the Search
+        # project row only closes the panel, Search project does not open and
+        # the letters reach the program.
+        for panel, chord, strip in PANELS:
+            for way in ("search field", "Ctrl+Shift+K", "Search project row"):
+                with Session(projects=("orchard-demo",)) as session:
+                    project_console(session)
+                    log = session.start_probe("searched")
+                    if way == "Search project row":
+                        session.click(*SIDEBAR_ALL_DOCUMENTS)
+                        time.sleep(0.6)
+                        session.click(*ONE)
+                    session.key(chord)
+                    time.sleep(0.8)
+                    shown = settled(session, strip)
+                    if way == "search field":
+                        session.click(*POINTS["search"])
+                    elif way == "Ctrl+Shift+K":
+                        session.key("ctrl+shift+k")
+                    else:
+                        session.click(*SEARCH_PROJECT_ROW)
+                    time.sleep(0.8)
+                    with self.subTest(panel=panel, asked_by=way, outcome="the panel closed"):
+                        self.assertNotEqual(settled(session, strip), shown,
+                                            f"{panel} is still open after search was asked for")
+                    query = session.frame(REGIONS["sidebar query"])
+                    text, received = typed_into_field(session, log, "qz", settle=0)
+                    with self.subTest(panel=panel, asked_by=way, outcome="the letters in the query"):
+                        self.assertEqual(received, b"", f"the letters typed reached the program: {received!r}")
+                        self.assertNotEqual(session.frame(REGIONS["sidebar query"]), query,
+                                            "the Search project query did not change as the letters were typed")
+                        self.assertEqual(text, "qz", f"the field holding the keyboard has {text!r}, not 'qz'")
+                    session.key("Escape")
+                    time.sleep(0.4)
+                    with self.subTest(panel=panel, asked_by=way, outcome="Escape, then the console"):
+                        probe_receives(self, session, log, "NSRCH")
+
+        # No console shown: the request does nothing and Projects, opened from
+        # the empty-workspace card, keeps the keyboard. Correct at 543777c.
+        panel, _, strip = PANELS[0]
+        with Session(projects=("orchard-demo",)) as session:
+            session.key("space")                            # the card's first button: Projects
+            time.sleep(0.8)
+            shown = settled(session, strip)
+            for way, ask in (("search field", lambda: session.click(*POINTS["search"])),
+                             ("Ctrl+Shift+K", lambda: session.key("ctrl+shift+k"))):
+                ask()
+                time.sleep(0.8)
+                with self.subTest(workspace="empty", asked_by=way):
+                    self.assertEqual(settled(session, strip), shown, "Projects did not stay open")
+            with self.subTest(workspace="empty", outcome="Projects keeps the keyboard"):
+                session.type("qz")
+                time.sleep(0.4)
+                self.assertEqual(field_text(session), "qz", "the letters did not reach Projects' field")
 
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
