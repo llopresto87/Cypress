@@ -31,6 +31,8 @@ PANE_TITLE = (290, 72, 870, 34)  # its header left of the harness label: the tit
 RIGHT_BAR = (1409, 29)           # the Document inspector's top-bar button
 BOOKMARKS = (488, 29)            # the top bar's Bookmarks button
 NEW_WORKSPACE = (675, 29)        # "+" beside a single chip
+CHIP = (570, 29)                 # the single chip, "Workspace 1"
+CHIP_FACE = (551, 14, 190, 30)   # its whole face
 # Top bar, two workspaces, the first shown (the search field folds to an icon).
 CHIP_2_FROM_1 = (674, 29)
 CHIP_1_FROM_2 = (562, 29)
@@ -68,6 +70,7 @@ LEFT = (560, 400)
 RIGHT = (1150, 400)
 LEFT_BESIDE_INSPECTOR = (457, 450)
 RIGHT_BESIDE_INSPECTOR = (811, 450)
+BELOW_PANELS = (500, 600)                # in the one console, clear of an open panel
 FIRST_ROW_OF_ONE = (330, 127)            # the first grid row's first word, one console
 # Fields a click can claim.
 QUERY = (99, 341)                        # the sidebar's Search project query
@@ -403,8 +406,9 @@ class Surfaces(unittest.TestCase):
     CLICKING_INTO_AN_OPEN_FIELD_KEEPS_THE_KEYBOARD_THERE,
     WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD,
     RENAME_WORKSPACE_FROM_THE_MENU_EDITS_THE_CHIP,
-    RENAME_CONSOLE_FROM_THE_PANE_MENU_EDITS_THE_TITLE and
-    SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL."""
+    RENAME_CONSOLE_FROM_THE_PANE_MENU_EDITS_THE_TITLE,
+    SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL and
+    RENAME_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL."""
 
     SENTINEL = "zq"
     longMessage = False
@@ -752,6 +756,82 @@ class Surfaces(unittest.TestCase):
                 session.type("qz")
                 time.sleep(0.4)
                 self.assertEqual(field_text(session), "qz", "the letters did not reach Projects' field")
+
+    def test_rename_over_an_open_panel_closes_the_panel(self):
+        # RENAME_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL, its Escape and Enter
+        # LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE. Each panel
+        # opened by its chord from a project console turned probe, then the
+        # shown workspace renamed by its chip (plain, Shift or Ctrl held, one
+        # each) and by the overflow menu; one start per pair, left by Escape
+        # first, so the Enter round starts from the first name. No Alt: the
+        # window manager takes that click. "Closed" is the panel's strip drawn
+        # as before the panel opened.
+        def rename(session, way):
+            if way == "overflow menu":
+                session.click(*OVERFLOW)
+                session.click(*RENAME_WORKSPACE)
+            elif way == "chip":
+                session.click(*CHIP)
+            else:
+                held = way.partition("+")[0]
+                session.xdotool("mousemove", *session.at(*CHIP), "keydown", held,
+                                "click", "1", "keyup", held, settle=0.25)
+            time.sleep(0.6)
+
+        for (panel, chord, strip), chip in zip(PANELS, ("chip", "shift+chip", "ctrl+chip")):
+            for way in (chip, "overflow menu"):
+                with Session(projects=("orchard-demo",)) as session:
+                    project_console(session)
+                    log = session.start_probe("renamed")
+                    closed, name = settled(session, strip), settled(session, CHIP_FACE)
+                    for leave in ("Escape", "Return"):
+                        case = {"panel": panel, "asked_by": way, "left_by": leave}
+                        session.click(*BELOW_PANELS)    # closes a panel the last round left open
+                        time.sleep(0.4)
+                        session.key(chord)
+                        time.sleep(0.8)
+                        self.assertNotEqual(settled(session, strip), closed, f"{panel} did not open")
+                        rename(session, way)
+                        with self.subTest(**case, outcome="the panel closed"):
+                            self.assertEqual(settled(session, strip), closed,
+                                             f"{panel} is still open after the rename was asked for")
+                        text, received = typed_into_field(session, log, "qz", settle=0)
+                        with self.subTest(**case, outcome="the letters are the name"):
+                            self.assertEqual(received, b"", f"the letters typed reached the program: {received!r}")
+                            self.assertEqual(text, "qz", f"the name editor has {text!r}, not 'qz'")
+                        session.key(leave)
+                        time.sleep(0.4)
+                        with self.subTest(**case, outcome="the name on the chip"):
+                            self.assertEqual(settled(session, CHIP_FACE) == name, leave == "Escape",
+                                             f"the chip after {leave} does not show the "
+                                             f"{'old' if leave == 'Escape' else 'new'} name")
+                        with self.subTest(**case, outcome="then the console"):
+                            probe_receives(self, session, log, "NRENM")
+
+        # No console shown (the one console minimized): the keyboard goes to
+        # the card's first button, Restore all, which Space presses, and the
+        # restored console takes the next command.
+        panel, chord, strip = PANELS[0]
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            log = session.start_probe("minimized")
+            session.key("ctrl+shift+d")
+            time.sleep(0.5)
+            closed = settled(session, strip)
+            session.key(chord)
+            time.sleep(0.8)
+            self.assertNotEqual(settled(session, strip), closed, f"{panel} did not open")
+            rename(session, "chip")
+            with self.subTest(workspace="empty", outcome="the panel closed"):
+                self.assertEqual(settled(session, strip), closed,
+                                 f"{panel} is still open after the rename was asked for")
+            session.type("qz")
+            session.key("Return")
+            time.sleep(0.4)
+            with self.subTest(workspace="empty", outcome="then the card's first button"):
+                session.key("space")
+                time.sleep(0.6)
+                probe_receives(self, session, log, "NRENM")
 
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
