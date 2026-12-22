@@ -7892,6 +7892,9 @@ pub(crate) fn run(
                                 width,
                             )
                             .reader_full;
+                            let reader_has_keyboard = reader.as_ref().is_some_and(|reader| {
+                                app::focus().is_some_and(|focused| focused.inside(&reader.panel))
+                            });
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
                             // A keyboard session is on the sidebar's list or on
@@ -7950,9 +7953,11 @@ pub(crate) fn run(
                                         sidebar.set(|state| state.toggle());
                                         sidebar_persist.set(true);
                                     }
-                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                    // The keyboard stays where it was: a
+                                    // document that holds it keeps its claim.
+                                    if reader_covers {
                                         restore_reader_focus = stamp;
-                                    } else {
+                                    } else if !reader_has_keyboard {
                                         restore_console_focus = stamp;
                                     }
                                 }

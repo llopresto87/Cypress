@@ -347,13 +347,22 @@ class KeyboardHandBack(unittest.TestCase):
             session.click(*RIGHT_BAR)
             time.sleep(0.4)
             document_opened(self, session)
-            for name, keys, marker in (("Escape from Search project", ("ctrl+shift+k", "Escape"), "DS"),):
+            for name, keys, marker in (("Escape from Search project", ("ctrl+shift+k", "Escape"), "DS"),
+                                       ("hiding the left sidebar", ("ctrl+shift+F9",), "DH"),
+                                       ("showing the left sidebar", ("ctrl+shift+F9",), "DW")):
                 with self.subTest(leave=name):
                     session.click(*LEFT_BESIDE_INSPECTOR)
                     for key in keys:
                         session.key(key)
                         time.sleep(0.6)
                     reaches(session, marker, console=console)
+            with self.subTest(keyboard="in the document"):
+                open_reference(session, (338, 128))
+                session.key("ctrl+shift+F9")
+                time.sleep(0.6)
+                session.type_line("touch ~/DD")
+                time.sleep(0.6)
+                self.assertIsNone(session.marker("DD"), "hiding the sidebar took the keyboard from the document")
 
     def test_plain_terminal_inspector_button_toggles_and_returns_the_keyboard(self):
         # PLAIN_TERMINAL_RIGHT_BAR_BUTTON_TOGGLES_THE_INSPECTOR as well.
