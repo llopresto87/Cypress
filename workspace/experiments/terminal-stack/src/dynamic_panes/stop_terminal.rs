@@ -539,7 +539,7 @@ impl Confirmation {
                 theme::outlined::style_strip(button, face, theme::outlined::Backdrop::Popover);
                 panel.fixed(&*button, 116);
             } else {
-                theme::outlined::style(button, face);
+                theme::outlined::style_default(button, face, theme::outlined::Backdrop::Sidebar);
                 panel.fixed(&*button, 112);
             }
             button.handle(|button, event| {

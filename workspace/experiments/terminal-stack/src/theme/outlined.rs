@@ -129,9 +129,18 @@ pub(crate) fn style_on(button: &mut Button, face: Face, backdrop: Backdrop) {
     button.draw(move |button| paint(button, face, backdrop, Ring::AfterKeyboard));
 }
 
-/// `style_on` for a button of a question strip that moves the keyboard onto
-/// its safe button by itself (design leaf workspace-paste-and-empty-states,
-/// Part 2): the label is 13 px, the face is the widget inset 3 px, and the
+/// `style_on` for a button the app moves the keyboard onto by itself: the empty
+/// workspace's card and the confirmations (design leaf
+/// workspace-paste-and-empty-states, "Focus ring, always"). The focused button
+/// always draws its ring, so the user sees what Enter presses however the
+/// button was reached.
+pub(crate) fn style_default(button: &mut Button, face: Face, backdrop: Backdrop) {
+    style_on(button, face, backdrop);
+    button.draw(move |button| paint(button, face, backdrop, Ring::Always));
+}
+
+/// `style_default` for a button of a caution strip (the same leaf, Part 2):
+/// the label is 13 px, the face is the widget inset 3 px, and the
 /// focused button always draws its ring outside the face, whatever the pointer
 /// did last, so a danger outline never hides it.
 pub(crate) fn style_strip(button: &mut Button, face: Face, backdrop: Backdrop) {
@@ -145,6 +154,8 @@ pub(crate) fn style_strip(button: &mut Button, face: Face, backdrop: Backdrop) {
 enum Ring {
     /// Over the outline, only while `focus_ring_visible`.
     AfterKeyboard,
+    /// Over the outline, always while focused.
+    Always,
     /// Outside a face inset 3 px, always while focused.
     Outside,
 }
@@ -245,7 +256,7 @@ fn paint(button: &Button, face: Face, backdrop: Backdrop, ring: Ring) {
     draw::draw_rounded_rect(x, y, w, h, RADIUS);
     let ringed = look != Look::Disabled
         && button.has_focus()
-        && (ring == Ring::Outside || super::focus_ring_visible());
+        && (ring != Ring::AfterKeyboard || super::focus_ring_visible());
     if ringed {
         let radius = RADIUS + inset.min(2);
         draw::set_draw_color(color(t.accent_bright));

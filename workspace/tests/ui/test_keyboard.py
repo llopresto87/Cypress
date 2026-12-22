@@ -1214,6 +1214,39 @@ class EmptyWorkspace(unittest.TestCase):
 
     longMessage = False
 
+    def test_a_default_button_rings_after_a_pointer_action(self):
+        # EMPTY_WORKSPACE_HANDS_THE_KEYBOARD_TO_ITS_CARD and
+        # CONSOLE_CONTROL_ASKS_WITH_KEEP_FOCUSED (design leaf
+        # workspace-paste-and-empty-states, "Focus ring, always"): the app puts
+        # the keyboard on the default button, so what Enter presses is ringed
+        # however it was reached. The frame on arrival equals the one after a
+        # full round of Tab, a key, which always draws the ring.
+        def ringed(region, buttons, way):
+            on_arrival = settled(session, region)
+            for _ in range(buttons):
+                session.key("Tab")
+                time.sleep(0.2)
+            with self.subTest(way=way):
+                self.assertEqual(settled(session, region), on_arrival, "no ring on arrival")
+
+        with Session() as session:
+            session.open_console()
+            session.click(*PANE_MENU)
+            time.sleep(0.4)
+            session.click(1299, 118)                       # Stop terminal
+            time.sleep(0.5)
+            ringed((1205, 810, 215, 16), 2, "Stop, the strip's Keep")
+            session.key("Escape")
+            time.sleep(0.4)
+            session.click(1406, 90)                        # the console's x
+            time.sleep(0.6)
+            ringed((640, 455, 340, 50), 2, "Close console, the card's Keep")
+            session.key("Escape")
+            time.sleep(0.4)
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.6)
+            ringed((610, 445, 510, 50), 3, "+, the empty card's first button")
+
     def test_empty_workspace_card_holds_the_keyboard(self):
         # Minimized form, reached by a chip and by a chord, and after each
         # rebuild: the card's first button restores every console and the

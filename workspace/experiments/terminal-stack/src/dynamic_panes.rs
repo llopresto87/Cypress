@@ -3711,7 +3711,7 @@ fn project(
         for (index, (label, action)) in starts.into_iter().enumerate() {
             let mut button = Button::new(row_left + index as i32 * 162, cy + 4, 150, 34, None);
             button.set_label(label);
-            theme::outlined::style(&mut button, theme::outlined::Face::Label);
+            theme::outlined::style_default(&mut button, theme::outlined::Face::Label, theme::outlined::Backdrop::Sidebar);
             button.handle(|button, event| {
                 theme::outlined::hover(button, event);
                 event == Event::KeyDown && empty_card_key(button)
