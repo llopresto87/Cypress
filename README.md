@@ -63,8 +63,8 @@ You ask for things as you normally would. The session first looks up which notes
 |---|---|---|
 | T0 | a question | it reads a few notes and answers, with sources |
 | T1 | a change it can already name, or a deploy or restart | it makes the change, applies it, checks it, and it is done |
-| T2 | a contained change that takes more than one obvious edit | one or two agents make it, and another reviews it |
-| T3 | something that needs designing, or that touches a shared contract, a new dependency, stored data or security | specification, plan, code, review |
+| T2 | a change or small feature you have already spelled out | one or two agents make it, and another reviews it |
+| T3 | something still to be designed, or that breaks a shared contract, adds a dependency, migrates data or changes who can access what | specification, plan, code, review |
 
 It picks the lowest tier that fits and moves up if the work turns out to be bigger. If you say "just do it" or "no spec for this", that settles it.
 
@@ -154,7 +154,7 @@ CYPRESS uses extra tokens. This is what we know:
 
 | Figure | What it means |
 |---|---|
-| 67 093 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
+| 67 083 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
 | 11% more tokens | on one small task, compared with no method: 131 583 tokens against 118 973, with 72 tool calls against 60, and 12 min 40 s of wall-clock time against 10 min 32 s. The run without CYPRESS also found a defect that the run with it missed. Measured once, on version 7.15.0 ([record](docs/plans/grill-7.29.0-front-door/method-overhead-evidence.md)) |
 
 Notes opened during the work, each agent started and the first growth session all come on top. The [comparison of supported tools](documentation/host-capability-matrix.md) has the loaded size for the others.

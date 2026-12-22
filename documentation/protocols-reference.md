@@ -68,8 +68,8 @@ The kernel defines four work tiers:
 |------|-----------|-------------|
 | T0 | a question — nothing changes | read minimal nodes, answer with citations |
 | T1 | a direct change: you can name the edit, one check shows it worked, undoing it is a revert; or an operation the owner asked for | in-session: change, rebuild or apply, check, done |
-| T2 | a contained change: more than one obvious edit, no open design question | minimal worker set + close-out |
-| T3 | new behavior that has to be designed, or a change to a contract others depend on, a dependency, a data migration or a security boundary | full funnel, all doing delegated |
+| T2 | a contained change: more than one obvious edit, new behavior included when the request already says what it does | minimal worker set + close-out |
+| T3 | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data or moves a security boundary | full funnel, all doing delegated |
 
 The session takes the lowest tier whose row fits and moves up when the work
 shows a reason; T3 names that reason, and size, unfamiliarity and doubt are not

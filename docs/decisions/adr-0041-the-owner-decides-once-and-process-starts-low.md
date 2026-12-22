@@ -88,7 +88,9 @@ would keep about 68% of that test code.
   than before. It is a revert away, by the definition of T1.
 - The always-loaded surface grows by a few bytes over its recorded ceiling. The
   owner accepted that on 2026-12-22.
-- Nothing here is measured yet. The next harvest repeats the count of stops and
+- Three small requests on a sample project were lighter than on 12.1.0. An
+  earlier wording listed money as a T3 reason and made one of them heavier, so a
+  topic is not a reason. Nothing larger is measured yet. The next harvest repeats the count of stops and
   tiers over sessions run on this release.
 
 ## Alternatives considered

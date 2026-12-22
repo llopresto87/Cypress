@@ -76,7 +76,7 @@ with the proposed test, and no method, template, role or lint owes one.
    | Background or internal behavior no workflow reaches | Focused automation, when nothing cheaper reaches it |
    | Bug exposed by an existing check | Fix it and re-run that check (`test-first.known-bug`) |
    | Escaped defect | The protection step 4 chooses, extending the check that should have caught it first |
-   | Trust surface (auth, permission, secret, money, data integrity) | Adversarial evidence at the enforcement point (`test-first.security-path`) |
+   | Trust surface (auth, permission, secret, moving money, data integrity; not arithmetic about them) | Adversarial evidence at the enforcement point (`test-first.security-path`) |
    | Existing behavior newly specified | The evidence that already shows it; never a manufactured RED |
 
 4. **Choose the cheapest evidence that would show the change wrong.** An

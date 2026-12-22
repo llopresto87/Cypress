@@ -25,8 +25,8 @@ when the work shows you a reason. See `method.tiers`.
 |------|--------------|------|
 | **T0** | a question — nothing changes | read minimal nodes, answer with citations |
 | **T1** | a direct change: you can name the edit, one check shows it worked, and undoing it is a revert (a value, a flag, an alias, a small fix, wording), or an operation the owner asked for (rebuild, deploy, restart) | do it in-session: change, rebuild or apply, check, done |
-| **T2** | a contained change: more than one obvious edit, no open design question | minimal worker set + close-out |
-| **T3** | new behavior that has to be designed, or a change to a contract others depend on, a dependency, a data migration or a security boundary | full funnel, all doing delegated |
+| **T2** | a contained change: more than one obvious edit, new behavior included when the request already says what it does | minimal worker set + close-out |
+| **T3** | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data or moves a security boundary | full funnel, all doing delegated |
 
 A spec that states the value you change does not raise the tier: edit its
 line in the same change. T3 needs one of its reasons, named out loud;

@@ -54,8 +54,8 @@ decision the owner did not write.
 |------|------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
 | **T0** | a question: nothing changes                                    | Resolve minimal nodes, read, answer with citations. No spawn. Compact delivery (`protocol.deliver`). |
 | **T1** | a direct change (`tiers.direct-change`): you can name the edit, one check shows it worked, and undoing it is a revert; or an operation the owner asked for (rebuild, deploy, restart, run) | The session does it: change, rebuild or apply as needed, check, done. No spawn, spec pass, plan line, sign-off or reviewer. Compact delivery with a one-line canonize self-record. |
-| **T2** | a contained change (bounded, local, reversible) that is more than one obvious edit and leaves no design question open, **and anything no other row clearly covers**; reached by either lane: the *covered lane*, already authorized by a signed spec contract and plan line; or the *contained lane*, small enough that the evidence for the change plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set, or execute a bounded mechanical change directly (`tiers.direct-execution`). One implementer, briefed with the contract text (covered lane) or the defect and its reproduction or the state, target and check (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split. The reviewer stays independent. Close-out at the depth the work decides (`canonize.depth`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
-| **T3** | work with one of these reasons, named out loud: new behavior that has to be designed; a change to a contract, interface or persisted format others depend on; a new dependency; a data migration or another one-way door; a change to auth, secrets, money or a security boundary; a goal the owner has to settle first | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All doing delegated to clean-context specialists. |
+| **T2** | a contained change (bounded, local, reversible) that is more than one obvious edit, new behavior included when the request already says what it does, **and anything no other row clearly covers**; reached by either lane: the *covered lane*, already authorized by a signed spec contract and plan line; or the *contained lane*, small enough that the evidence for the change plus a why-record are the proportional authorization (`tiers.contained-lane`) | Spawn the minimal worker set, or execute a bounded mechanical change directly (`tiers.direct-execution`). One implementer, briefed with the contract text (covered lane) or the defect and its reproduction or the state, target and check (contained lane), may own RED→GREEN when the increment covers one contract and the RED is mechanical; else split. The reviewer stays independent. Close-out at the depth the work decides (`canonize.depth`) + full delivery. No brainstorm, no specify pass, no grill refutation. |
+| **T3** | work with one of these reasons, named out loud: what the behavior should be is still open and has to be designed; a change that breaks a contract, interface or persisted format others depend on; a new dependency; a data migration or another one-way door; a change to who may sign in, see, pay or change something, or to a secret; a goal the owner has to settle first | Full funnel: brainstorm* → specify → grill → test-first → verify → close-out → deliver. All doing delegated to clean-context specialists. |
 
 **The merged path** (`tiers.execution-paths`), where a test is owed: one
 implementer sees it fail for the right reason, then writes the code, and
@@ -85,9 +85,7 @@ must agree.
 
 ## T2's contained lane — a small change no spec covers
 
-Routing every small fix to T3 buys a specify and a grill pass for three
-lines, so often that the funnel stops being believed. The contained lane is
-the proportional answer: the authorization for a small change is **the evidence that
+The authorization for a small change is **the evidence that
 tells success from failure** plus **a recorded why**, not a spec
 document: an existing check, a recorded run or review, or a test where
 `test-first.proportionate-checks` owes one. For a defect the evidence is a
@@ -124,7 +122,7 @@ What the lane produces, and what it does not:
 | The evidence that authorizes the change: for a defect a reproduction seen failing **before** the fix and passing after (the §3.4 obligation in full); for a non-defect the state read, the authorized target and the check run after | A spec document, its §0 sign-offs, or a `specify` pass |
 | A **why-record** at close-out: what was wrong or what changed, why this fix, which evidence pins it — an ADR when a real choice was made among options, otherwise the plant `changelog.md` entry (`protocol.canonize`) | A grill refutation spawn, an architect pass, a devil's-advocate pass |
 | A `grill.md` line added on entry — bookkeeping, so the plan-of-record stays a record of what happened | A full `grill` pass |
-| The independent reviewer audit and the gates the change's blast radius earns (`protocol.verify`) | Any discount on verification — depth follows blast radius, never the lane |
+| The independent reviewer audit and the gates the change earns (`protocol.verify`) | A discount on verification |
 
 ## Direct execution (`tiers.direct-execution`)
 
@@ -142,7 +140,8 @@ Three edges keep the tiers honest:
 
 - **T3 names its reason.** One of the reasons in its row is true and said out
   loud. Doubt, size, unfamiliar code, or a spec that merely mentions the
-  surface are not reasons.
+  surface are not reasons, and neither is the topic: code that computes a price
+  is ordinary code, code that charges a card is not.
 - **The covered lane requires existing spec authorization.** It opens when a
   signed spec contract covers the change; otherwise the contained
   lane. A missing grill.md line is bookkeeping: add it on entry and stay T2.

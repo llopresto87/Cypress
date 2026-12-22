@@ -87,8 +87,8 @@ Has this project been grown?  no → EXPERT_SEED_INSTALL_PROMPT.md → initializ
    A question, not a change                          → T0: read & answer
    You can name the edit and one check proves it,    → T1: change, apply, check, done
      or the owner asked for an operation
-   A T3 reason holds: design needed, a contract      → T3: specify → grill → test-first
-     others depend on, a dependency, a migration,      (brainstorm first when the goal
+   A T3 reason holds: what it should do is open, a   → T3: specify → grill → test-first
+     broken contract, a dependency, a migration,       (brainstorm first when the goal
      a security boundary                               is vague or contested)
    Anything else                                     → T2: covered lane under a spec,
                                                        else contained lane
@@ -250,8 +250,8 @@ reference. (3) holds on every lane.
 - Every T2/T3 task ends with a close-out at the depth `canonize.depth`
   gives: one docs-librarian spawn where the work needs one, which persists
   knowledge and catalogs tools together.
-- Every new dependency goes through `ingest-library`. New
-  behavior that has to be designed goes through `specify` before `grill`.
+- Every new dependency goes through `ingest-library`. Behavior
+  still to be designed goes through `specify` before `grill`.
   An architectural choice gets an ADR.
 - Every code change is authorized by its evidence, a failing test
   where one is owed (`rule.test-first`).

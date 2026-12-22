@@ -30,7 +30,7 @@ Use the graft prompt. Once, it accepts decision records you had already answered
 
 ### Not tested
 
-Two small requests were tried on a sample project and were done directly, with no workers. No full feature has been built on this release. A wrong small change now reaches you after it is made. The instructions loaded in every session are 28 bytes longer on Claude Code and OpenCode, 67 093 in all.
+Three small requests were tried on a sample project against 12.1.0. A changed setting and a new alias were done directly, in 17 and 13 seconds with no workers. A small, fully described feature took 21 and 72 seconds in two runs, against 115 on 12.1.0, with fewer test lines. No full feature has been built on this release. A wrong small change now reaches you after it is made. The instructions loaded in every session are 18 bytes longer on Claude Code and OpenCode, 67 083 in all.
 
 The notes for 9.2.1 to 12.1.0 below were rewritten on 2026-12-22, at the owner's request, to be readable. The original text remains at each version's tag.
 
