@@ -1,12 +1,12 @@
 CYPRESS Workspace committed binaries: provenance
 Written by workspace/scripts/ci-publish-binaries.sh; do not edit by hand.
-source commit: 8c3d0e142bc0d8b3b0b792c80e253ae2d068e415
-workflow run: 50923781557
-run url: https://github.com/llopresto87/Cypress/actions/runs/50923781557
-date (UTC): 2026-12-21T23:29:51Z
+source commit: ba84b1a01c34514e4090cb4c858ce7bd51995423
+workflow run: 50966250674
+run url: https://github.com/llopresto87/Cypress/actions/runs/50966250674
+date (UTC): 2026-12-22T04:09:00Z
 SHA-256 of each binary:
-e68d907c7bd4c437d54049b1b2e0af1a6ff1b7d9539b3c6c5dd963d5e9e9bfce  linux-x86_64/cypress-workspace
-4d35a4cebe91496861ce1fad299f62b524c4de57dc93434643425093914a2df1  linux-aarch64/cypress-workspace
-09d13c7511da1a13dc9a7daefd6856f233b2a289b4baa6ecc809bf2b77b1d321  macos-aarch64/cypress-workspace
-7f378bec8e2b40da0fcda948869a10a746c03314cd465fb59af7d279525efa2e  macos-x86_64/cypress-workspace
-e2e9de507fccd88b3858eac20573641b2c8cffe4e751f36eed5406b8b6ef787a  windows-x86_64/cypress-workspace.exe
+116528257ba20d1c2a27f188dd88631c5973fc64391a28e2e1549047134ff7f8  linux-x86_64/cypress-workspace
+f685ec5b418d5f0c3c090d86210f31a79f1c53665a078b9ee53ee61b0a3d49fc  linux-aarch64/cypress-workspace
+4e32caeb3afbb6bfada7d7d79768f916c1d643b270c3c0ba5c3e67413b350662  macos-aarch64/cypress-workspace
+e55f830716cf5ca8c000c867cb6c415c336dc053e91c9dd4d64bf00d13ba688b  macos-x86_64/cypress-workspace
+08bb5aa66d67fc6f48a3f533ffcdf2a47bf58f664ae48ea8b9b7515121825588  windows-x86_64/cypress-workspace.exe
