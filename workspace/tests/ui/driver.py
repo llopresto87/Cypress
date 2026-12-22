@@ -13,10 +13,13 @@ environment and removes the scratch on every exit path. Here:
   XDG_* and CYPRESS_WORKSPACE_CONFIG_DIR under the scratch directory. Its
   oracles, in the register's order: marker files, probe byte logs, `xsel`,
   `workspace.json`, `xwininfo`, pixels at points derived from the window
-  origin read at run time. What the app asks the system to open starts no
-  host program: the session's `bin`, first on the app's PATH, holds an
-  `xdg-open` that records the request in `logs/opened.log` and starts
-  nothing, and the app is not started when its PATH resolves another one.
+  origin read at run time. The app's two openers (the reader's
+  open-externally control and the About page's link) start no host program:
+  the session's `bin`, first on the app's PATH, holds an `xdg-open` that
+  records the request in `logs/opened.log` and starts nothing, and the app is
+  not started when its PATH resolves another one. The GTK file chooser's own
+  context menu ("Open With File Manager", "Visit File") does not go through
+  it: a scenario must not click there.
 - `KeyboardOracle` decides "the keyboard reached console C": the typed command
   writes a per-scenario nonce to a marker named by the writing shell's PID
   (`~/<marker>.$$`, every console sharing one HOME) and that marker must hold
