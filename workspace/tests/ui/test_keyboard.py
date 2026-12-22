@@ -1725,6 +1725,61 @@ class EmptyWorkspace(unittest.TestCase):
             self.assertEqual(plain[0], reference[0], "Source did not show the source")
             self.assertEqual(plain[1], reference[1], "the chip's x did not close the document")
 
+    def test_sidebar_page_keys_reach_its_controls_and_open_a_record(self):
+        # SIDEBAR_PAGE_KEYS_REACH_AND_WORK_ITS_CONTROLS, no pointer on the
+        # page. Each step's frame tells where the keyboard is by its ring.
+        with with_records(Session(projects=("orchard-demo",))) as session:
+            project_console(session)
+            logs = [session.start_probe("project")]
+            session.open_console()
+            logs.append(session.start_probe("plain"))
+
+            def after(*keys, wait=0.4) -> bytes:
+                for key in keys:
+                    session.key(key)
+                time.sleep(wait)
+                return settled(session, SIDEBAR)
+
+            # Specifications becomes the sidebar's destination.
+            after("ctrl+shift+e", "Down", "Down", "Return", "Escape", "Escape")
+            for selected, pane in (("plain", RIGHT), ("project", LEFT)):
+                session.click(*pane)
+                hidden = settled(session, INSPECTOR)
+                silent = [log.read_bytes() for log in logs]
+                destinations = after("ctrl+shift+e")
+                section = after("Return", wait=1.5)
+                refresh = after("Tab")
+                with self.subTest(selected=selected, control="Refresh"):
+                    self.assertTrue(len({destinations, section, refresh}) == 3, "Tab moved nothing")
+                    self.assertTrue(after("Return", wait=1.5) == refresh, "Refresh lost the keyboard")
+                with self.subTest(selected=selected, control="the wrap"):
+                    self.assertTrue(after("shift+Tab") == section, "Shift+Tab did not go back")
+                    self.assertTrue(after("shift+Tab") != section, "Shift+Tab did not wrap")
+                    self.assertTrue(after("Tab") == section, "Tab did not wrap")
+                with self.subTest(selected=selected, control="a record of the second page"):
+                    first = after("Tab", "Tab", "Tab")
+                    self.assertTrue(after("Down") != first, "Down did not move in the list")
+                    second = after("Tab", "Return")
+                    self.assertTrue(after("Return", wait=1) != second, "the list did not get the keyboard")
+                    self.assertTrue(settled(session, INSPECTOR) != hidden, "no document opened")
+                with self.subTest(selected=selected, control="the keyboard is in the document"):
+                    session.type("q")
+                    session.key("Escape")
+                    time.sleep(0.4)
+                    self.assertTrue(settled(session, INSPECTOR) == hidden, "Escape did not leave the document")
+                with self.subTest(selected=selected, control="Escape"):
+                    after("ctrl+shift+e", "Tab", "Tab", "Tab")
+                    self.assertTrue(after("Escape") == destinations, "Escape did not go to the destinations")
+                    self.assertEqual([log.read_bytes() for log in logs], silent, "a program got a key")
+                    session.key("Escape")
+                    self.assertEqual(gains(logs, lambda: session.type("N7")), {selected: b"N7"})
+            with self.subTest(selected="project", control="the section, on a page of several"):
+                pages = [after("ctrl+shift+e", "End", "Up", "Return", wait=1), after("Down")]
+                session.type("valve")          # Search project opens in its query
+                self.assertEqual(field_text(session), "valve")
+                self.assertTrue(after("shift+Tab", "shift+Tab", "shift+Tab", "Up") == pages[0],
+                                "Up on the section did not go back to the first")
+
     def test_the_last_projects_page_works_beside_a_plain_terminal(self):
         # CARRIED_PROJECT_PAGE_WORKS_BESIDE_A_PLAIN_TERMINAL: with the
         # project's console still open, then closed, the page gives the frames

@@ -134,8 +134,11 @@ documents) and the plant root. Choosing an entry opens a page whose rows show
 file names only; the page changes only when you choose **Back** and persists
 through a collapse. The sidebar collapses to a rail, its right edge is draggable
 (double-click it for the starting width), and its width and collapsed state are
-saved. **Ctrl+Shift+E** moves the keyboard into it. The sidebar and the status bar
-keep the last project when a plain terminal is selected.
+saved. **Ctrl+Shift+E** moves the keyboard into it: arrows and Enter choose a page, Up
+and Down change its section, Tab and Shift+Tab go through its controls, and Escape
+goes back to the list of pages, then to the console. The sidebar and the status bar
+keep the last project when a plain terminal is selected, and its page works there
+as beside that project's console.
 
 **Document inspector.** The right bar reads one document at a time (see
 [Inspector and reader](#inspector-and-reader)). It never appears or disappears on
@@ -995,8 +998,9 @@ the same project's Inspector. Rows show the last scan and are checked again
 when opened. Changes in folders already passed can
 require a refresh. Unreadable folders and paths beyond the supported depth
 are reported as incomplete.
-Tab to the list and press Enter on a record, or double-click it, to open the
-reader. Collections, search and document links stay inside
+On a page reached by Ctrl+Shift+E, Tab goes from the section to **Refresh**, the
+filter, the list, the paging buttons and the buttons below them, and wraps. Tab to
+the list and press Enter on a record, or double-click it, to open the reader. Collections, search and document links stay inside
 the selected plant. Nested folders with their own seed stamp and complete seed
 checkouts are outside its scope. Development documents include all Markdown under
 `docs/graph/plans/`, including nested session records and forms. Readiness,

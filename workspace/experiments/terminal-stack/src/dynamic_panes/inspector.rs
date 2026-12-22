@@ -16,6 +16,7 @@ mod document_structure;
 mod evidence_records;
 #[cfg(feature = "plant-link-check")]
 mod knowledge_graph;
+pub(super) mod page_keys;
 #[cfg(feature = "plant-link-check")]
 mod plan_decisions;
 #[cfg(feature = "plant-link-check")]
@@ -48,9 +49,10 @@ mod verification_gates;
 #[cfg(feature = "plant-link-check")]
 mod verification_records;
 
-use super::{reader::Context, ConsoleId, ProjectId};
+use super::{reader::Context, ConsoleId, PaneCommand, ProjectId};
 use crate::icons::Icon;
 use crate::theme;
+use page_keys::Stop;
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect, Role};
 use fltk::{
     app,
@@ -354,6 +356,10 @@ pub(super) enum CatalogDetail {
 pub(super) enum Event {
     Toggle,
     Close,
+    /// Tab (+1) or Shift+Tab (-1) on the sidebar's page: the next control.
+    Step(i32),
+    /// Enter or Space on the page's header: Resume Reader, when it is there.
+    Press,
     Select(Section),
     /// Open the collection browser on a section: the sidebar's destinations.
     Open(Section),
@@ -634,6 +640,9 @@ pub(super) struct Inspector {
     /// `carried_context.query`).
     query_owner: Option<(ConsoleId, ProjectId)>,
     selected_line: Rc<Cell<i32>>,
+    /// The control a keyboard session on the sidebar's page has the keyboard
+    /// on (see `page_keys`); none outside one, and on the page's section.
+    page_keys: Rc<Cell<Option<page_keys::Stop>>>,
 }
 
 impl Inspector {
@@ -648,12 +657,38 @@ impl Inspector {
                 send(context, event);
             }
         });
+        let watch_focus = Rc::new(watch_focus);
+        let page_keys = Rc::new(Cell::new(None));
+        let keys: Rc<dyn Fn(Stop) -> bool> = {
+            let (session, send) = (page_keys.clone(), send.clone());
+            Rc::new(move |stop| page_keys::page_key(stop, &session, &*send))
+        };
+        // A button's own part of a key: Enter presses it, as Space does.
+        let button_key = {
+            let keys = keys.clone();
+            move |button: &mut Button, stop: Stop| {
+                keys(stop)
+                    || (matches!(app::event_key(), Key::Enter | Key::KPEnter) && {
+                        button.do_callback();
+                        true
+                    })
+            }
+        };
         let palette = theme::selected();
         let mut panel = Flex::default().column();
         panel.set_frame(FrameType::FlatBox);
         panel.set_color(theme::Role::Sidebar.color());
         panel.set_margin(9);
         panel.set_pad(4);
+        // A press in the panel makes the keyboard's place the pointer's choice:
+        // Escape then closes the page for the console, as without a session.
+        let pointer_session = page_keys.clone();
+        panel.handle(move |_, event| {
+            if event == NativeEvent::Push {
+                pointer_session.set(None);
+            }
+            false
+        });
 
         let mut header = Flex::default().row();
         let mut title = Frame::default().with_label("Project inspector · Fixture");
@@ -666,9 +701,13 @@ impl Inspector {
             button.set_tooltip(REFRESH_TOOLTIP);
             header.fixed(&button, 30);
             button.hide();
-            button.handle(|button, event| {
+            let (press, watch) = (button_key.clone(), watch_focus.clone());
+            button.handle(move |button, event| {
                 theme::outlined::hover(button, event);
-                false
+                if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                    watch();
+                }
+                event == NativeEvent::KeyDown && press(button, Stop::Refresh)
             });
             let refresh = send.clone();
             button.set_callback(move |_| refresh(Event::Refresh));
@@ -725,7 +764,6 @@ impl Inspector {
         for (label, _) in NAVIGATION {
             navigation.add(label);
         }
-        let watch_focus = Rc::new(watch_focus);
         let resume_focus = watch_focus.clone();
         let close_inspector = send.clone();
         resume_reader.handle(move |button, event| {
@@ -806,7 +844,7 @@ impl Inspector {
             }
         });
         let scope_focus = watch_focus.clone();
-        let scope_keys = send.clone();
+        let scope_keys = keys.clone();
         search_scope_choice.handle(move |choice, event| {
             theme::outlined::hover(choice, event);
             if matches!(
@@ -815,11 +853,7 @@ impl Inspector {
             ) {
                 scope_focus();
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                scope_keys(Event::Close);
-                return true;
-            }
-            false
+            event == NativeEvent::KeyDown && scope_keys(Stop::Scope)
         });
         search_scope_controls.end();
         search_scope_controls.hide();
@@ -905,7 +939,7 @@ impl Inspector {
                 }
             });
         });
-        let input_keys = send.clone();
+        let input_keys = keys.clone();
         let input_submit = submit_query.clone();
         let input_focus = watch_focus.clone();
         super::text_edit_menu::install(&mut search_input, move |input, event| {
@@ -920,27 +954,20 @@ impl Inspector {
                     input_submit(input.value());
                     return true;
                 }
-                if app::event_key() == Key::Escape {
-                    input_keys(Event::Close);
-                    return true;
-                }
+                return input_keys(Stop::Query);
             }
             false
         });
         let query_widget = search_input.clone();
         search_submit.set_callback(move |_| submit_query(query_widget.value()));
-        let submit_keys = send.clone();
+        let submit_keys = button_key.clone();
         let submit_focus = watch_focus.clone();
         search_submit.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 submit_focus();
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                submit_keys(Event::Close);
-                return true;
-            }
-            false
+            event == NativeEvent::KeyDown && submit_keys(button, Stop::Submit)
         });
 
         let record_tooltips = Rc::new(RefCell::new(Vec::new()));
@@ -999,11 +1026,14 @@ impl Inspector {
         let open_record = send.clone();
         let record_presentation = catalog_presentation.clone();
         let watch_records = watch_focus.clone();
+        let list_keys = keys.clone();
         let hover_heights = row_heights.clone();
         let hover_state = hover_line.clone();
         records.handle(move |list, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 watch_records();
+                // The panel draws the list's ring over it.
+                list.redraw();
             }
             // Row hover: the line under the pointer, from the rows' own heights.
             if matches!(
@@ -1031,8 +1061,7 @@ impl Inspector {
                     list.redraw();
                 }
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                open_record(Event::Close);
+            if event == NativeEvent::KeyDown && list_keys(Stop::Records) {
                 return true;
             }
             if event == NativeEvent::KeyDown
@@ -1114,25 +1143,21 @@ impl Inspector {
                 mapping_send(Event::ContractMappings(index, mapping_revision.get()));
             }
         });
-        for button in [
-            &mut previous_page,
-            &mut graph_view,
-            &mut detail_supplement,
-            &mut contract_mappings,
-            &mut next_page,
+        for (button, stop) in [
+            (&mut previous_page, Stop::PreviousPage),
+            (&mut graph_view, Stop::GraphView),
+            (&mut detail_supplement, Stop::Supplement),
+            (&mut contract_mappings, Stop::Mappings),
+            (&mut next_page, Stop::NextPage),
         ] {
             let watch = watch_focus.clone();
-            let close = send.clone();
+            let press = button_key.clone();
             button.handle(move |button, event| {
                 theme::outlined::hover(button, event);
                 if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                     watch();
                 }
-                if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                    close(Event::Close);
-                    return true;
-                }
-                false
+                event == NativeEvent::KeyDown && press(button, stop)
             });
         }
         let mut details = Frame::default();
@@ -1149,6 +1174,21 @@ impl Inspector {
         panel.fixed(&record_buttons, 30);
         panel.end();
         panel.hide();
+        // The list's ring, over the rows (its own frame is drawn under them).
+        let ringed = records.clone();
+        panel.draw(move |_| {
+            if ringed.visible() && ringed.has_focus() && theme::focus_ring_visible() {
+                fltk::draw::set_draw_color(theme::color(theme::tokens().accent_bright));
+                for inset in 0..2 {
+                    fltk::draw::draw_rect(
+                        ringed.x() + inset,
+                        ringed.y() + inset,
+                        ringed.w() - 2 * inset,
+                        ringed.h() - 2 * inset,
+                    );
+                }
+            }
+        });
 
         let mut inspector = Self {
             panel,
@@ -1212,6 +1252,7 @@ impl Inspector {
             shown,
             query_owner: None,
             selected_line,
+            page_keys,
         };
         inspector.render();
         inspector
@@ -1425,21 +1466,7 @@ impl Inspector {
     }
 
     pub(super) fn has_focus(&self) -> bool {
-        #[cfg(feature = "plant-link-check")]
-        if self.refresh.has_focus() {
-            return true;
-        }
-        self.resume_reader.has_focus()
-            || self.navigation.has_focus()
-            || self.records.has_focus()
-            || self.previous_page.has_focus()
-            || self.graph_view.has_focus()
-            || self.detail_supplement.has_focus()
-            || self.contract_mappings.has_focus()
-            || self.next_page.has_focus()
-            || self.search_scope_choice.has_focus()
-            || self.search_input.has_focus()
-            || self.search_submit.has_focus()
+        self.resume_reader.has_focus() || self.navigation.has_focus() || self.focused_stop().is_some()
     }
 
     pub(super) fn sync_presentation(&mut self, width: i32, native_resize_epoch: u64) -> Placement {
@@ -1565,7 +1592,7 @@ impl Inspector {
             }
             self.state.revise();
             self.render_catalog();
-            let _ = self.records.take_focus();
+            self.keep_paging_keys(amount);
         }
     }
 

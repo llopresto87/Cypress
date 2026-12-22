@@ -1125,6 +1125,14 @@ impl Focus {
         self.claim.borrow_mut().take();
     }
 
+    /// Whether the last claim recorded is `root`'s, holding or not.
+    fn claimed_by(&self, root: &impl WidgetExt) -> bool {
+        self.claim
+            .borrow()
+            .as_ref()
+            .is_some_and(|claimed| claimed.as_widget_ptr() == root.as_widget_ptr())
+    }
+
     /// Whether this turn decides the keyboard's owner (SPEC-0002 §6.1
     /// `judged`): the window is active and no modal dialog runs.
     fn judges_turn(&self) -> bool {
@@ -4973,6 +4981,15 @@ pub(crate) fn run(
                 }
                 sidebar::Click::KeyboardExit => leave_session(),
                 sidebar::Click::DrillStep(delta) => send.send(Action::DrillStep(delta)),
+                sidebar::Click::PageStep(_) | sidebar::Click::PagePress => {
+                    if let Some(stamp) = stamp() {
+                        let event = match click {
+                            sidebar::Click::PageStep(delta) => inspector::Event::Step(delta),
+                            _ => inspector::Event::Press,
+                        };
+                        send.send(Action::Inspector(Some(stamp), None, event));
+                    }
+                }
                 sidebar::Click::DrillBack => match stamp() {
                     Some(stamp) => {
                         send.send(Action::Inspector(Some(stamp), None, inspector::Event::Close));
@@ -7734,13 +7751,21 @@ pub(crate) fn run(
                         if let Some(sidebar) = &mut sidebar {
                             if sidebar.begin_keyboard() {
                                 focus.claim(&sidebar.widget);
+                                if let Some(inspector) = &mut inspector {
+                                    inspector.end_key_session();
+                                }
                             }
                         }
                     }
                     continue;
                 }
                 Action::DrillStep(delta) => {
-                    if let (Some(drill), Some(_)) = (&drill, &inspector) {
+                    if let (Some(drill), Some(inspector)) = (&drill, &mut inspector) {
+                        // On Resume Reader the arrows go nowhere.
+                        if inspector.header_stop() != inspector::page_keys::Stop::Section {
+                            continue;
+                        }
+                        inspector.end_key_session();
                         let (destination, section) = {
                             let state = drill.state.borrow();
                             (state.destination, state.section)
@@ -7855,7 +7880,52 @@ pub(crate) fn run(
                             let width = window.w();
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
+                            // A keyboard session is on the sidebar's list or on
+                            // the header of its page (Ctrl+Shift+E).
+                            let session = !by_pointer
+                                && sidebar.as_ref().is_some_and(sidebar::Sidebar::in_session);
                             match event {
+                                inspector::Event::Step(delta) => {
+                                    let stop = inspector.step_keys(session, delta);
+                                    if matches!(
+                                        stop,
+                                        inspector::page_keys::Stop::Section
+                                            | inspector::page_keys::Stop::Resume
+                                    ) {
+                                        if let Some(sidebar) = &mut sidebar {
+                                            if sidebar.begin_keyboard() {
+                                                focus.claim(&sidebar.widget);
+                                            }
+                                        }
+                                    } else {
+                                        focus.claim(&inspector.panel);
+                                    }
+                                }
+                                inspector::Event::Press => {
+                                    if inspector.header_stop() == inspector::page_keys::Stop::Resume {
+                                        if let Some(serial) = inspector.resume_serial() {
+                                            send.send(Action::Inspector(
+                                                stamp,
+                                                None,
+                                                inspector::Event::ResumeReader(serial),
+                                            ));
+                                        }
+                                    }
+                                }
+                                // Escape in a session goes to the destinations;
+                                // a second one, there, to the console.
+                                inspector::Event::Close
+                                    if session || (!by_pointer && inspector.in_key_session()) =>
+                                {
+                                    inspector.end_key_session();
+                                    inspector.set_open(width, false);
+                                    focus_inspector = None;
+                                    if let Some(sidebar) = &mut sidebar {
+                                        if sidebar.begin_keyboard() {
+                                            focus.claim(&sidebar.widget);
+                                        }
+                                    }
+                                }
                                 inspector::Event::Toggle
                                     if sidebar.is_some()
                                         && placement != inspector::Placement::WorkArea =>
@@ -7886,6 +7956,10 @@ pub(crate) fn run(
                                             &mut settings_panel,
                                         );
                                     inspector.open_section(width, section);
+                                    inspector.end_key_session();
+                                    if session && section == inspector::Section::Search {
+                                        inspector.key_session_to_query();
+                                    }
                                     if !by_pointer || replaced {
                                         focus_inspector = Some(stamp);
                                     }
@@ -7913,7 +7987,14 @@ pub(crate) fn run(
                                     if placement != inspector::Placement::Hidden =>
                                 {
                                     inspector.select(section);
-                                    if !by_pointer {
+                                    // A session stays on the section it steps
+                                    // through; a Search project page opens in
+                                    // its query.
+                                    let search = section == inspector::Section::Search;
+                                    if session && search {
+                                        inspector.key_session_to_query();
+                                    }
+                                    if !by_pointer && (search || !session) {
                                         focus_inspector = Some(stamp);
                                     }
                                     restore_console_focus = None;
@@ -7923,7 +8004,10 @@ pub(crate) fn run(
                                 #[cfg(feature = "plant-link-check")]
                                 inspector::Event::Refresh => {
                                     inspector.refresh_catalog();
-                                    focus_inspector = Some(stamp);
+                                    // Pressed by key, the button keeps the keyboard.
+                                    if !inspector.in_key_session() {
+                                        focus_inspector = Some(stamp);
+                                    }
                                     if let Some(ProjectId::Registered(id)) =
                                         current.map(|context| context.project)
                                     {
@@ -10349,7 +10433,12 @@ pub(crate) fn run(
                 );
                 let width = sidebar::clamp_width(sidebar.state.borrow().width, window.w());
                 let resume_serial = inspector.resume_serial();
+                let keyboard = sidebar.in_session().then(|| match inspector.header_stop() {
+                    inspector::page_keys::Stop::Resume => drill::Hit::Resume,
+                    _ => drill::Hit::Section(view.section),
+                });
                 drill.set(|state| {
+                    state.keyboard = keyboard;
                     state.destination = view.active;
                     state.section = view.section;
                     state.plant.clone_from(&view.plant);
@@ -10606,6 +10695,24 @@ pub(crate) fn run(
             } else if let Some(sidebar) = &mut sidebar {
                 if sidebar.begin_keyboard() {
                     focus.claim(&sidebar.widget);
+                }
+            }
+        }
+        // The sidebar page's keyboard session: it ends with a hand-back, and a
+        // control that went away under it gives the keyboard to the section.
+        if let (Some(inspector), Some(sidebar)) = (&mut inspector, &mut sidebar) {
+            if restore_console_focus.is_some() || restore_reader_focus.is_some() {
+                inspector.end_key_session();
+            } else if focus.judges_turn() {
+                match inspector.settle_keys(sidebar.in_session(), focus.claimed_by(&inspector.panel)) {
+                    inspector::page_keys::Settled::Keep => {}
+                    inspector::page_keys::Settled::Panel => focus.claim(&inspector.panel),
+                    inspector::page_keys::Settled::Section => {
+                        if sidebar.begin_keyboard() {
+                            focus.claim(&sidebar.widget);
+                            app::awake();
+                        }
+                    }
                 }
             }
         }

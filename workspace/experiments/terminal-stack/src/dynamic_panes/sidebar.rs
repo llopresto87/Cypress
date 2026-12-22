@@ -538,6 +538,10 @@ pub(super) enum Click {
     KeyboardExit,
     /// Up/Down on a drill-in page: select the next (+1) or previous (-1) section.
     DrillStep(i32),
+    /// Tab or Shift+Tab on a drill-in page: the page's next control.
+    PageStep(i32),
+    /// Enter or Space on a drill-in page's header.
+    PagePress,
     /// Escape or Left on a drill-in page: back to the destination list. Where
     /// Back cannot act (no console to go back to) Escape ends the session.
     DrillBack,
@@ -619,13 +623,16 @@ enum KeyOutcome {
     /// Leave the sidebar: focus goes back to the terminal.
     Exit,
     DrillStep(i32),
+    PageStep(i32),
+    PagePress,
     DrillBack,
     Ignore,
 }
 
 /// Pure: the key table. On the destination list Up/Down/Tab move, Enter or Space
-/// opens, Escape returns to the terminal. On a drill-in page Up/Down/Tab select
-/// sections and Escape or Left goes back to the list.
+/// opens, Escape returns to the terminal. On a drill-in page Up/Down select
+/// sections, Tab goes to the page's next control, Enter or Space presses the
+/// control of its header and Escape or Left goes back to the list.
 fn key_outcome(key: Key, shift: bool, drill: bool) -> KeyOutcome {
     let forward = if shift { -1 } else { 1 };
     match (key, drill) {
@@ -638,9 +645,11 @@ fn key_outcome(key: Key, shift: bool, drill: bool) -> KeyOutcome {
         (Key::End, false) => KeyOutcome::Edge(true),
         (Key::Up, true) => KeyOutcome::DrillStep(-1),
         (Key::Down, true) => KeyOutcome::DrillStep(1),
-        (Key::Tab, true) => KeyOutcome::DrillStep(forward),
+        (Key::Tab, true) => KeyOutcome::PageStep(forward),
         (Key::Enter | Key::KPEnter, false) => KeyOutcome::Activate,
         (_, false) if key == Key::from_char(' ') => KeyOutcome::Activate,
+        (Key::Enter | Key::KPEnter, true) => KeyOutcome::PagePress,
+        (_, true) if key == Key::from_char(' ') => KeyOutcome::PagePress,
         _ => KeyOutcome::Ignore,
     }
 }
@@ -836,6 +845,11 @@ impl Sidebar {
 
     pub(super) fn width(&self) -> i32 {
         self.state.borrow().current_width()
+    }
+
+    /// Whether a keyboard session holds the keyboard here.
+    pub(super) fn in_session(&self) -> bool {
+        self.state.borrow().keyboard.is_some()
     }
 
     /// Starts a keyboard session (Ctrl+Shift+E): the keyboard goes to the
@@ -1181,6 +1195,8 @@ fn session_key(
             (links.borrow_mut().activate)(Click::KeyboardExit);
         }
         KeyOutcome::DrillStep(delta) => (links.borrow_mut().activate)(Click::DrillStep(delta)),
+        KeyOutcome::PageStep(delta) => (links.borrow_mut().activate)(Click::PageStep(delta)),
+        KeyOutcome::PagePress => (links.borrow_mut().activate)(Click::PagePress),
         KeyOutcome::DrillBack => (links.borrow_mut().activate)(Click::DrillBack),
         KeyOutcome::Ignore => {}
     }
@@ -1459,18 +1475,29 @@ fn paint(widget: &Widget, state: &State) {
             draw::draw_rectf(x0 + grip.x + grip.w - 3, y0, 3, h);
         }
     }
-    // The keyboard ring, only during a keyboard session: a two-tone outline so it
-    // reads on both polarities and is not colour alone.
-    if let Some(ring) = state.keyboard.and_then(|hit| layout.rect_of(hit)) {
-        let (rx, ry) = (x0 + ring.x, y0 + ring.y);
-        draw::set_draw_color(colour(t.text_strong));
-        draw::draw_rounded_rect(rx - 1, ry - 1, ring.w + 2, ring.h + 2, 7);
-        draw::set_draw_color(colour(t.link));
-        draw::set_line_style(draw::LineStyle::Solid, 2);
-        draw::draw_rounded_rect(rx + 1, ry + 1, ring.w - 2, ring.h - 2, 5);
-        draw::set_line_style(draw::LineStyle::Solid, 0);
+    // The keyboard ring, only during a keyboard session; on an open page the
+    // page draws it (`drill`).
+    if let Some(ring) = state
+        .keyboard
+        .filter(|_| !state.browser_open)
+        .and_then(|hit| layout.rect_of(hit))
+    {
+        paint_ring(x0, y0, ring);
     }
     draw::pop_clip();
+}
+
+/// The keyboard session's ring: a two-tone outline, so it reads on both
+/// polarities and is not colour alone.
+pub(super) fn paint_ring(x0: i32, y0: i32, ring: Rect) {
+    let t = tokens();
+    let (rx, ry) = (x0 + ring.x, y0 + ring.y);
+    draw::set_draw_color(colour(t.text_strong));
+    draw::draw_rounded_rect(rx - 1, ry - 1, ring.w + 2, ring.h + 2, 7);
+    draw::set_draw_color(colour(t.link));
+    draw::set_line_style(draw::LineStyle::Solid, 2);
+    draw::draw_rounded_rect(rx + 1, ry + 1, ring.w - 2, ring.h - 2, 5);
+    draw::set_line_style(draw::LineStyle::Solid, 0);
 }
 
 /// The Settings row at the bottom of the expanded sidebar (a divider, the gear and
@@ -1715,7 +1742,8 @@ mod tests {
 
     /// The key table of a keyboard session: Up/Down/Tab move along the destination
     /// list, Enter or Space opens one, Escape returns to the terminal; on a
-    /// drill-in page Up/Down/Tab select sections and Escape or Left goes back.
+    /// drill-in page Up/Down select sections, Tab goes to the page's controls and
+    /// Escape or Left goes back.
     #[test]
     fn the_keyboard_session_key_table() {
         let nav = |key, shift| key_outcome(key, shift, false);
@@ -1732,10 +1760,10 @@ mod tests {
         let drill = |key, shift| key_outcome(key, shift, true);
         assert_eq!(drill(Key::Down, false), KeyOutcome::DrillStep(1));
         assert_eq!(drill(Key::Up, false), KeyOutcome::DrillStep(-1));
-        assert_eq!(drill(Key::Tab, true), KeyOutcome::DrillStep(-1));
+        assert_eq!(drill(Key::Tab, true), KeyOutcome::PageStep(-1));
         assert_eq!(drill(Key::Escape, false), KeyOutcome::DrillBack);
         assert_eq!(drill(Key::Left, false), KeyOutcome::DrillBack);
-        assert_eq!(drill(Key::Enter, false), KeyOutcome::Ignore, "the section is already shown");
+        assert_eq!(drill(Key::Enter, false), KeyOutcome::PagePress);
     }
 
     #[test]
