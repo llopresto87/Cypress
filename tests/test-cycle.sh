@@ -215,12 +215,12 @@ SPECEOF
 x=0; out="$(C "$P" --unit u)"
 grep -qx 'held: increment 1 — design readiness: no reconciled design recorded' <<<"$out" || x=1
 grep -qx 'held: increment 3 — design readiness: name `Design: routine — basis` or `consequential — basis` in §9' <<<"$out" || x=1
-! grep -q '^ready RED' <<<"$out" || x=1
-grep -q '^ruling pass: not owed — no unruled question entry; increment(s) 1, 2, .* held for design readiness (record-design)$' <<<"$out" || x=1
+grep -q '^ready RED tester: increment 2 ' <<<"$out" || x=1     # routine: its own line is the record
+grep -q '^ruling pass: not owed — no unruled question entry; increment(s) 1, 3, .* held for design readiness (record-design)$' <<<"$out" || x=1
 cp "$PLAN" "$T/governed.md"; edit "$PLAN" "- Design readiness: from 1" ""
 grep -q '^ready RED tester: increments 1, 2, 8' <<<"$(C "$P" --unit u)" || x=1   # no floor: the plan is not governed
 cp "$T/governed.md" "$PLAN"
-[[ $x == 0 ]] && ok "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN: from the floor, an increment with no recorded design, or no Design line, is held and named; without the floor nothing is held" \
+[[ $x == 0 ]] && ok "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN: from the floor, a consequential increment with no recorded design, or one with no Design line, is held and named; a routine one is ready; without the floor nothing is held" \
   || bad "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN" "$out"
 
 # X969 CYCLE_DRIVER_RECORDS_DESIGN_READINESS
@@ -665,6 +665,26 @@ grep -q '^pass: ' <<<"$o" && grep -q '^scope: 1 changed file(s) outside the row.
 [[ $x == 0 ]] && ok "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: the gate, the changed files the row does not name, and the sheet's acceptance items in one call" \
   || bad "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK" "$o"
 
+# X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: the author's check fails when one worker's
+# tests outgrow the code, says so without failing where a tester wrote them, and a
+# stated reason or a smaller test clears it.
+x=0; P="$T/p993"; cp -R "$T/p983" "$P"; rm -f "$P/docs/graph/plans/spawns.jsonl"; G "$P" add -A; G "$P" commit -qm base
+PL="$P/docs/graph/plans/grill.md"; h="$(G "$P" rev-parse HEAD)"; tf="$(sed -n '/^### Increment 1 /,/^### Increment 2 /p' "$PL" | grep -m1 -oE 'tests/[A-Za-z_./]+')"
+spawn() { printf '{"spawn_id":"i.1","role":"implementer","unit":"u","increments":["1"],"base_head":"%s","base_dirty":[]%s}\n' "$h" "$1" > "$P/docs/graph/plans/spawns.jsonl"; }
+seq 1 90 >> "$P/$tf"; spawn ',"merged":["1"]'
+rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
+[[ $rc -eq 1 ]] && grep -q '^test size: +90 test lines, +0 code lines$' <<<"$o" && grep -q 'over budget: .*cut before handback' <<<"$o" || x=1
+spawn ''; rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
+[[ $rc -eq 0 ]] && grep -q 'over budget: .*the review decides' <<<"$o" || x=1
+spawn ',"merged":["1"]'; "$PY" - "$PL" <<'PYE'
+import re,sys
+p=sys.argv[1];t=open(p).read();open(p,"w").write(re.sub(r"(### Increment 1 .*?\n)(- )",r"\1- Test budget: a protocol table no smaller case covers\n\2",t,count=1,flags=re.S))
+PYE
+rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
+[[ $rc -eq 0 ]] && ! grep -q 'over budget' <<<"$o" || x=1
+[[ $x == 0 ]] && ok "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: one worker's oversized tests fail its own check, a tester's are named for the review, a stated reason clears it" \
+  || bad "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET" "file $tf rc $rc; $o"
+
 # X985 One logged implementer assignment can use one invocation. Change the
 # last row or fail the first and no subsequent gate may run.
 (
@@ -796,7 +816,11 @@ GATE
 x=0; P="$T/split"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
 cp "$T/governed.md" "$PL"; mkdir -p "$P/docs/graph/specs"; cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
 edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
-grep -q '^held: increment 2 — design readiness: build sheet: no build sheet' <<<"$(C "$P" --unit u)" || x=1   # no trust map: a tester is owed
+SP="$P/docs/graph/specs/SPEC-0001-design.md"
+! grep -q '^held: increment 2 — design readiness: build sheet' <<<"$(C "$P" --unit u)" || x=1                  # no trust map, and the spec says no: merged
+edit "$SP" "- **Trust path:** no" "- **Owner:** team"
+grep -q '^held: increment 2 — design readiness: build sheet: no build sheet' <<<"$(C "$P" --unit u)" || x=1   # neither says: a tester is owed
+edit "$SP" "- **Owner:** team" "- **Trust path:** no"
 printf -- '---\nid: crosscut.gate\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: gate\nowns:\n  - gate.menu\nload_when:\n  - "app/trusted/**"\nest_tokens: 100\n---\n\nGate.\n' > "$P/docs/graph/nodes/crosscut.gate.md"
 ! grep -q '^held: increment 2 — design readiness: build sheet' <<<"$(C "$P" --unit u)" || x=1                  # merged: none owed
 C "$P" record-design 2 --unit u --evidence e >/dev/null || x=1
@@ -937,7 +961,9 @@ x=0; rm "$log" "$P/$REC"
 cp "$T/base/docs/graph/source-index.py" "$P/docs/graph/source-index.py"
 edit "$PL" "Increment 3 —" "Increment 3d4 —"
 edit "$PL" "increment 3," "increment 3d4,"
+edit "$PL" "- Design: routine — existing behavior" "- Design: consequential — existing behavior"   # increment 2 stays held, so nothing else is ready
 mv "$S" "$P/docs/graph/plans/u/build/increment-3d4.md"
+sed -i.bak "s/^- \*\*Trust path:\*\* no$/- **Owner:** team/" "$P"/docs/graph/specs/SPEC-0001-*.md; rm -f "$P"/docs/graph/specs/*.bak   # nobody answers for trust: a sheet is owed
 C "$P" record-design 1 3d4 --unit u --evidence settled --challenge c >/dev/null
 C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
 cue early --increments 3d4 --task "after increment 7" >/dev/null 2>"$T/cue.err"

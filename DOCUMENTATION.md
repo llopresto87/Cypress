@@ -755,7 +755,7 @@ any implementation, even a throwaway one that proves the test can pass, is the
 implementer's GREEN (`tester.spawn-scope`).
 
 The merged path is the exception (`tiers.execution-paths`), and it applies only
-where a test is owed. An increment in the low-risk band (`low` or `medium-low`, `delegation.effort-scale`) off trust paths,
+where a test is owed. An increment in the low-risk band (every label but `hard`, `delegation.effort-scale`) off trust paths,
 not stateful or concurrent and not a bug reproduction in a spec'd increment,
 goes to one implementer (`brief.py --kind merged`), which sees its test fail for
 the right reason before it writes the code and records both runs in its
@@ -767,6 +767,11 @@ increment`) before it weighs any tester reason, whatever its label. A bug
 reproduction owes a tester only where a §10 row of origin `bug` names it. A defect fix on the contained lane stays with one worker (the owner's
 decision of 2026-11-11): the implementer sees the reproduction fail before the
 fix, keeps the test when one was owed, and a separate reviewer spawn follows.
+
+Tests stay smaller than the code they test (`test-first.budget`). `cycle.py precheck`
+prints the test and code lines an increment added. Where one worker wrote both and
+the tests are bigger, the check fails until they are cut or the plan row gives a
+`Test budget:` reason. Where a tester wrote them, the review decides what goes.
 
 #### The full suite runs once, when the batch is done
 
@@ -1627,7 +1632,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 964 lines (`protocols/graft.md`) and the median is 169 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 970 lines (`protocols/graft.md`) and the median is 169 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>

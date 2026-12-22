@@ -38,8 +38,19 @@ sessions with 4,334 worker runs) and classified every point where a session of
 - Extra rounds also caught real defects in 138 of the 315 planning and review
   rounds read, so independent review stays.
 
-The share of avoidable stops did not visibly start at one release. The one
-plant with sessions on both sides of 13 December showed no rise.
+Seeds 8.0 to 8.6 were read afterwards. In the one plant that can be followed
+from 8.0 on, the share of owner turns that answered a question rose from about
+27% to 50% by 8.6, then settled near a third. 163 of 330 real stops on those
+seeds were avoidable. The rules that produce them entered between 7.30 and 8.0,
+and the design, sheet and review records between 8.8 and 9.2.
+
+The owner also asked why a project built entirely with CYPRESS held 2.3 lines of
+test Java per line of code. The ratio stood near 2.5 from its first week. Most
+test lines came from testers who wrote before the code existed, one of them
+5,705 lines for one fix. The rule that a test is cheaper than its subject was
+already there, but that worker could not see the subject, two of 534 large
+briefs set a limit, and no tool measured it. Two reviewers of 100 random points
+would keep about 68% of that test code.
 
 ## Decision
 
@@ -62,6 +73,12 @@ plant with sessions on both sides of 13 December showed no rise.
 6. **A worker runs the smallest check that answers its question.** One owner
    runs the full suite once, when the batch is done. The owner ruled this on
    2026-12-22.
+
+7. **Tests stay smaller than the code they test.** Off trust paths and below
+   `hard`, the worker who writes the code writes its test, `precheck` measures
+   both, and more test than code needs a reason on the plan row. A finding or a
+   surviving mutant is not a new test. This supersedes two owner defaults: one
+   RED wave for a whole spec (2026-10-14) and the two-label band (2026-11-10).
 
 ## Consequences
 

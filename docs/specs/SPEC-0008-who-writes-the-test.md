@@ -397,3 +397,4 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
   increments that owe no tester is refused unless `--tester-reason` says why;
   before, it composed with a notice. TESTER_BRIEF_NAMES_THE_MERGED_PATH amended,
   X575 extended, X730's tester case now expects the refusal.
+- 2026-12-22 — The low-risk band is `low` to `medium-hard`, and a plant that marks no trust path takes each cited spec's own `Trust path: no` as the answer (X571, X572). A tester who wrote before the code existed could not size a test against it: in one project built from scratch, 838 tester runs wrote most of 2.5 lines of test per line of code, and two of 534 large briefs set a limit. This supersedes the owner's default of 2026-11-10 at the owner's request.

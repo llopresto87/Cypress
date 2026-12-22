@@ -744,6 +744,10 @@ RUN_LINES = {
     "": "Do not run the full suite or the whole gate: cite the recorded run. When a claim needs a check of its own, "
         "run the smallest one that settles it.",
 }
+# The size a test may have, said to whoever writes one (test-first.budget).
+SIZE_LINE = ("Keep the tests smaller than the code they test. One case per way it can really fail and hurt someone; one "
+             "example stands for its class. No exact wording, line numbers or markup unless a caller depends on them, and no "
+             "inputs only a developer could type. If it cannot be done smaller, hand back with that finding.")
 HANDBACK_LINES = {
     "Run": "- increment {n} runs {value}: put that command and its result under `gates:` executed",
     "Review": "- increment {n} is reviewed for {value}: confirm it, or name what fails it, in the report body",
@@ -807,6 +811,21 @@ def low_band() -> tuple[list[str], str]:
     return labels, ""
 
 
+UNMARKED = "the plant marks no trust path, so the doubt is read as one"
+
+
+def spec_says_no_trust(sid: str) -> bool:
+    """The one spec `sid` names states `Trust path: no` in its §0."""
+    found = sorted((GRAPH / "specs").glob(f"{sid}-*.md"))
+    if len(found) != 1:
+        return False
+    try:
+        text = found[0].read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(re.search(r"^\s*-\s*\*\*Trust path:\*\*\s*no\b", text.split("\n## 1", 1)[0], re.M | re.I))
+
+
 def path_like(piece: str) -> bool:
     """A `Files touched:` piece that names a file or a directory, not prose."""
     return "/" in piece or bool(re.search(r"\.\w+$|[*?]", piece))
@@ -852,7 +871,7 @@ def _read_trust(files: list[str]) -> tuple[list[str], dict]:
     if out:
         return out, {}
     if not marked:
-        return ["the plant marks no trust path, so the doubt is read as one"], {}
+        return [UNMARKED], {}
     if not files:
         return [], {}
     r = None
@@ -984,8 +1003,14 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
         owed.append("on a trust path (--security-path)")
     else:
         # `Files touched:` is free text: its paths come through grill-lint.py's own reader
-        owed += trust_reasons({n: [p for p in gl.path_pieces(rows[n][1].get("Files touched", "")) if path_like(p)]
-                               for n in wanted}, cycle=cycle)
+        reasons = trust_reasons({n: [p for p in gl.path_pieces(rows[n][1].get("Files touched", "")) if path_like(p)]
+                                 for n in wanted}, cycle=cycle)
+        # a plant that marks no trust path still answers per spec: every cited spec saying
+        # `Trust path: no` is a statement, not a doubt
+        sids = {s.split("/")[0] for n in wanted for s in slugs(n)}
+        if reasons == [UNMARKED] and sids and all(spec_says_no_trust(s) for s in sids):
+            reasons = []
+        owed += reasons
     words = " ".join(rows[n][0] + " " + " ".join(rows[n][1].values()) for n in wanted)
     if alone or re.search(r"\b(stateful|concurren\w*)\b", words, re.I):
         owed.append(f"stateful or concurrent ({alone or 'the increment says so'})")
@@ -1150,7 +1175,7 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
             risk, digest, basis = c.design_basis(n)
             if consequential and risk != "consequential":
                 raise ValueError(f"increment {n}: trust/concurrency work needs consequential design and an independent challenge")
-            row = c.design[n]
+            row = c.design.get(n) or {"evidence": "its §9 row (routine)", "challenge": ""}
             leaves = ", ".join(c.rel(p) for p in c.visual_design(n))
             out.append((n, risk, digest, basis, row["evidence"], row["challenge"], leaves))
         if first_case is not None:
@@ -1401,6 +1426,8 @@ def main() -> int:
                        + (f"; independent challenge: {challenge}" if challenge else ""))
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     out += ["", "## Running checks (delegation.tip-cadence)", "", RUN_LINES.get(a.role, RUN_LINES[""])]
+    if a.role in ("tester", "implementer"):
+        out += ["", "## Test size (test-first.budget)", "", SIZE_LINE]
     if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
         out += ["", "## Check reuse", "",
                 "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "

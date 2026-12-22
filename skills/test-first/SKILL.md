@@ -10,6 +10,7 @@ owns:
   - test-first.shaping
   - test-first.level-selection
   - test-first.proportionate-checks
+  - test-first.budget
   - test-first.no-lint-only-tests
 requires:
 peers:
@@ -51,8 +52,7 @@ The one home for whether a check exists (a test, a gate, a run, a review,
 a guard in delivered code), which evidence suffices, and what it may cost.
 Other nodes link here. Correctness is mandatory; a test is one instrument
 for showing it. **The default is no new test.** The burden of proof sits
-with the proposed test, never with its absence, and no method, template,
-role or lint owes one by itself.
+with the proposed test, and no method, template, role or lint owes one.
 
 1. **Name the victim.** A check exists for what breaks, and for whom, if
    it is absent, and the failure must be realistic. No name, no check. A
@@ -98,13 +98,20 @@ role or lint owes one by itself.
    evidence misses it, and why its level is the right one. A test with no
    such row is not written.
 
-Two limits hold for every check the procedure keeps:
+Three limits hold for every check the procedure keeps:
 
-- **A test is cheaper than its subject.** It asserts one behavior and
-  never re-implements the code under test. A long setup, a helper of its
-  own, or a comment naming the load-bearing line marks it over budget:
-  write a smaller test or none, and hand back what would need more code
-  than its subject, unwritten, as a level or design finding.
+- **A test is smaller than what it tests (`test-first.budget`).** An
+  increment adds no more lines of test than of code, setup and fixtures
+  included. `cycle.py precheck` measures it and fails the author's check past
+  that; a row whose test truly needs more says why in `Test budget:`. Write one
+  case for each way the behavior can really fail and hurt someone, and let one
+  example stand for its class: the twelfth malformed value proves what the
+  first did. Do not pin exact wording, line or column numbers, markup, log text
+  or order unless a caller depends on it. Do not attack a file only the team
+  writes. A test never re-implements the code under test.
+- **A finding or a surviving mutant is not a new test.** Fix the cause and
+  re-run what exposed it. When it must stay guarded, tighten the assertion that
+  should have caught it; a new case needs its own victim and fits the budget.
 - **Rigor follows blast radius.** Mutation proof and planted violations
   belong to the classes `delegation.mutation-at-end` names. Elsewhere a
   test seen failing for the right reason, or a run seen discriminating,
@@ -172,18 +179,14 @@ for a workflow it does not run.
   trust boundary. Use one generic, synthetic fixture consumer, never
   production data (kernel §4), and assert generic values: a test that
   pins a real consumer's literals ties the shared code to one customer.
-- **A test holds its evidence.** Each path to an effect is tested, not
-  one entry point; an assertion fails when its evidence is missing;
-  assertions target the component under test, not a neighbour; stateful
-  behaviour is tested again after rebuilding the component that holds
-  the state.
-- **A test joins the class that owns its contract.** A RED born from a
-  review finding extends the test class (file, fixture group, suite)
-  that already asserts the contract the finding is about, so the
-  contract's tests stay in one place and share their setup. Starting a
-  new class, fixture hierarchy or harness is a choice with a stated
-  reason, written in the handback and in the spec's §10 beside the
-  setup-sharing lines.
+- **A test holds its evidence.** An assertion fails when its evidence is
+  missing and targets the component under test, not a neighbour. On a trust
+  surface each path to the effect is tested; elsewhere the point they share
+  is. Stateful behaviour is tested again after rebuilding the component
+  that holds the state.
+- **A test joins the class that owns its contract** and shares its setup.
+  A new class, fixture hierarchy or harness is a choice with a stated
+  reason, in the handback and the spec's §10.
 
 ## Answer a coverage lint with evidence (`test-first.no-lint-only-tests`)
 
@@ -200,9 +203,7 @@ green, and a lint that demands one is fixed instead.
   drives.
 - `docs/graph/templates/spec.template.md` : where contracts live (§4)
   and the test design is recorded (§10).
-- `docs/graph/agents/04-tester.md` : the agent that designs the tests and
-  writes the REDs.
-- `docs/graph/agents/02-implementer.md` : the agent that writes GREEN and
-  produces the run evidence.
+- `docs/graph/agents/04-tester.md` : the agent that designs the tests.
+- `docs/graph/agents/02-implementer.md` : the agent that writes GREEN.
 - `docs/graph/skills/suite-design.md` : designing a spec's whole test set
   once, and shrinking a suite no design produced.

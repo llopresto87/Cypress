@@ -67,7 +67,7 @@ skill frontmatter carries:
 | source-index | `skill.source-index` | `source-index.usage`, `source-index.limit`, `source-index.report` | (none) | `protocol.verify`, `protocol.canonize`, `protocol.grow`, `protocol.graft`, `skill.adopt-existing` | 1900 |
 | spec-author | `skill.spec-author` | `spec-author.method`, `spec-author.contract-kind`, `spec-author.sign-off` | `protocol.specify` | `skill.test-first`, `protocol.grill` | 1640 |
 | suite-design | `skill.suite-design` | `suite-design.set`, `suite-design.shrink` | `skill.test-first` | `protocol.test-first`, `protocol.specify`, `skill.spec-author` | 1000 |
-| test-first | `skill.test-first` | `test-first.shaping`, `test-first.level-selection`, `test-first.proportionate-checks`, `test-first.no-lint-only-tests` | (none) | `protocol.test-first`, `skill.spec-author`, `skill.suite-design` | 2509 |
+| test-first | `skill.test-first` | `test-first.shaping`, `test-first.level-selection`, `test-first.proportionate-checks`, `test-first.budget`, `test-first.no-lint-only-tests` | (none) | `protocol.test-first`, `skill.spec-author`, `skill.suite-design` | 2509 |
 | toolcraft | `skill.toolcraft` | `rule.toolcraft`, `toolcraft.durability-criteria` | (none) | `agent.tool-smith`, `protocol.canonize`, `protocol.grill`, `protocol.harvest`, `method.bounded-execution` | 1490 |
 | validate-knowledge | `skill.validate-knowledge` | `validate-knowledge.method`, `validate-knowledge.adversarial-questions` | (none) | `skill.knowledge-graph`, `skill.context-router` | 1290 |
 
@@ -999,9 +999,9 @@ or merge a designed case that, on contact with the code, only reads back a
 value or duplicates another, with one line of reason in its §10 row (the
 owner's decision of 2026-11-10); a case that looks missing goes back to the
 design as a question. No plan schedules a pass to shrink what the design
-produced (the owner's decision of 2026-11-02), and a spec's failing tests are
-written in one RED wave, with its mutation pass batched at the end (the
-owner's decision of 2026-10-14).
+produced (the owner's decision of 2026-11-02). The worker who writes the code
+writes its tests; only tests a separate tester owes are written ahead, in one RED
+wave. The mutation pass is batched at the end.
 
 **Shrinking (`suite-design.shrink`).** An inherited suite, or one written
 before the design existed, is cut by its own increment after a read-only
@@ -1061,8 +1061,10 @@ enforcement point); chooses the cheapest evidence that would show the change
 wrong, an existing check, then a named run, then a review; and justifies any
 new test in one line of its spec §10 row: the defect it catches, who is hurt,
 why the existing evidence misses it, and why its level is right. A test with no
-such row is not written. A test is cheaper than its subject and never
-re-implements it, and mutation proof and planted violations belong only to the
+such row is not written. An increment adds no more lines of test than of code
+(`test-first.budget`, measured by `cycle.py precheck`): one example stands for its
+class, and wording, positions and markup nobody depends on are not pinned. A review
+finding is not a new test by itself. Mutation proof and planted violations belong only to the
 classes `delegation.mutation-at-end` names.
 
 **Test level selection.** Pick the lowest, cheapest stable level that detects

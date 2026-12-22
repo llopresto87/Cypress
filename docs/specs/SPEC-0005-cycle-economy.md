@@ -1963,6 +1963,15 @@ the line, and no row is refused for omitting it.
   row's own holds nothing, and neither does a tick; a block naming the row's own
   contract, or naming none, holds it as stale
 
+### Contract: CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** an increment whose tests and code were written since its first brief
+- **When:** `precheck` runs
+- **Then:** it prints the net test and code lines over the files the row and its
+  own RED name; past more test than code, and past 60 lines, it says `over
+  budget` and exits 1 where one worker wrote both, and says so without failing
+  where a tester wrote the test; a `Test budget:` reason on the row clears it
+
 ### Contract: CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a governed row recorded under a plan whose §6 holds a decisions
@@ -3807,6 +3816,7 @@ gives.
 | CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN | X976 a row recorded with the 8.8.1 digest (a literal taken with that release's `cycle.py`) stays ready and a new record carries the design-v2 digest; owed because a moved digest would hold every governed increment of every upgraded plant; killed a mutant that accepts only the new digest | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES | X978 a missing leaf (bare and backticked), a `..` path and an absolute path to an existing spec, and a symlink out are refused naming increment and path, writing nothing; a leaf under a symlinked `docs/graph/design/` is recorded (the backticked and symlinked-directory cases seen red first, 2026-12-03); owed because a path out of the design leaves would silently fingerprint an unrelated file; seen red first; killed a mutant without the containment check | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES | X992 a decision naming only another contract holds nothing; one naming this contract, or none, holds it; owed because every ruling otherwise held every governed increment, 30 architect passes on one plant's spec | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET | X993 one worker's oversized tests fail its own check, a tester's are named for the review, a stated reason clears it; owed because the written rule alone was never applied: 4 of 534 large hand-backs mentioned size | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS | X979 a refutation verdict and a date in a §6 table keep the design, a changed rationale holds it; owed because every verdict landing in a shared table otherwise held every governed increment; seen red against the whole-table digest | tests/test-cycle.sh | integration (installed plant) | green |
 | TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL | X951 one call records the spawn a transcript names once, names the one with several transcripts and the one with none, and a second call adds nothing; owed because the per-spawn call was a model turn per spawn | tests/test-brief.sh | fixture | green |
 | BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION | X952 `--direct` logs role `session`, `--log` prints it as `produced_by: session`, the Spawns line counts it apart, an empty condition is refused | tests/test-brief.sh | fixture | green |
@@ -4690,3 +4700,4 @@ kept outside the seed.
   CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES (X992). `brief.py`
   prints what each role may run and takes `--owner-order`, which X952 covers.
   X517's snapshot was taken again because every brief gained that line.
+- 2026-12-22 (version 0.37). Added CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET (X993). A routine increment needs no `record-design`: its own `Design:` line is the record (X968).

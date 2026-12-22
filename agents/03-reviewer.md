@@ -221,6 +221,9 @@ over-work is a finding exactly as a gap is)
   would not catch is a finding; it re-opens the contract's kind.
 - Each bug the diff fixes re-runs the check that exposed it or, if it
   escaped, carries the protection `test-first.known-bug` chose?
+- Tests bigger than the code they test, with no `Test budget:` reason
+  (`test-first.budget`), are a major finding that names what to cut. Never ask
+  for a case without naming who is hurt if it is missing.
 - A new test the decision did not owe (no §10 justification, a second
   test for a bug an existing check already catches, an assertion of
   existence, wording or a declared constant) is over-work, a finding.

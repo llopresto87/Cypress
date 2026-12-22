@@ -252,6 +252,11 @@ def own_blocks(text: str, own: set[str], every: set[str], n: str) -> str:
     return "\n".join(out)
 
 
+TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|androidTest)(/|$)|(^|/)test_[^/]*$"
+                          r"|[._-](test|spec)\.[^/]+$|(Tests?|IT)\.\w+$")
+TEST_FLOOR = 60   # added test lines under which size is not a question
+
+
 def design_floor(gl, sections: dict) -> str | None:
     """Absent is a legacy plan; malformed is not a waiver."""
     values = DESIGN_RE.findall(gl.mask_fences(sections.get(0, "")))
@@ -717,8 +722,8 @@ class Cycle:
             if probs:
                 return "build sheet: " + probs[0]
         row = self.design.get(n)
-        if not row:
-            return "no reconciled design recorded"
+        if not row:   # a routine row has nothing to reconcile: its own `Design:` line is the record
+            return "" if risk == "routine" else "no reconciled design recorded"
         # design-v2 read every shared section whole: a row recorded under it stays ready
         # until its inputs change, so an upgrade holds nothing.
         # design-v1 never hashed the sheet: it stays valid for a row that owes and holds no
@@ -1615,6 +1620,61 @@ class Cycle:
             out.append(f"  limit: {note}")
         return not note or bool(base), out
 
+    def test_size(self, n: str) -> tuple[int, int, bool] | None:
+        """(test lines, code lines, whether one worker wrote both) this increment and its
+        own RED add, net, over the files their rows name (`test-first.budget`), from the
+        first brief that names them. None where git cannot say."""
+        f = self.gl.fields(self.inc_blocks[n][1])
+        own = set(self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", "")))
+        names = {n}
+        for m, (_t, block) in self.inc_blocks.items():
+            g = self.gl.fields(block)
+            if g.get("Phase", "").strip() == "RED" and re.search(rf"\bincrements? [^;]*\b{re.escape(m)}\b", f.get("Depends on", "")) \
+                    and own & set(self.gl.CONTRACT_REF_RE.findall(g.get("Spec contracts", ""))):
+                names.add(m)
+        rows = [r for r in self.spawns if r.get("unit") == self.unit_dir.name and r.get("base_head")
+                and isinstance(r.get("increments"), list) and names & set(map(str, r["increments"]))]
+        base = rows[0]["base_head"] if rows else "HEAD"
+        diff = git(self.top, "diff", "--numstat", "--no-renames", "-z", base)
+        new = git(self.top, "ls-files", "--others", "--exclude-standard", "-z")
+        if diff.returncode or new.returncode:
+            return None
+        counts = {}
+        for rec in diff.stdout.split("\0"):
+            part = rec.split("\t", 2)
+            if len(part) == 3 and part[0].isdigit():
+                counts[part[2]] = int(part[0]) - int(part[1])
+        for p in filter(None, new.stdout.split("\0")):
+            try:
+                counts[p] = (self.top / p).read_bytes().count(b"\n")
+            except OSError:
+                continue
+        tokens = {t for m in names for t in self.tokens.get(m, [])}
+        test = code = 0
+        for p, lines in counts.items():
+            if p.startswith("docs/graph/") or not any(self.gl.shared_file(p, t) for t in tokens):
+                continue
+            if TEST_PATH_RE.search(p):
+                test += lines
+            else:
+                code += lines
+        return test, code, any(set(map(str, r.get("merged") or [])) & names for r in rows)
+
+    def test_budget(self, n: str) -> tuple[bool, list[str]]:
+        """(the author must cut it, lines) for `test-first.budget`."""
+        size = self.test_size(n)
+        if size is None:
+            return False, ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
+        test, code, merged = size
+        out = [f"test size: {test:+d} test lines, {code:+d} code lines"]
+        if test <= max(TEST_FLOOR, code) or meaningful(self.gl.fields(self.inc_blocks[n][1]).get("Test budget", "")):
+            return False, out
+        out.append("  over budget: the tests are bigger than what they test. Keep one case per way it can really fail, "
+                   "share setup, drop exact wording, positions and inputs nobody can send (test-first.budget)"
+                   + ("; cut before handback, or give the row `Test budget: <why this one needs more>`" if merged
+                      else "; name it in the handback, and the review decides what goes"))
+        return merged, out
+
     def precheck(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
         """The author's own check before handback, in one call: the gate (reused when the
         ledger holds a valid pass), the diff attributable to this worker against the
@@ -1638,6 +1698,9 @@ class Cycle:
         out += lines
         if lines and lines[0].startswith("scope: NOT ESTABLISHED"):
             rc = max(rc, 1)
+        cut, lines = self.test_budget(n)
+        out += lines
+        rc = max(rc, int(cut))
         p = self.sheet_path(n)
         if p.is_file():
             items = self.sheet_items(self.sheet_text(n), "Acceptance")

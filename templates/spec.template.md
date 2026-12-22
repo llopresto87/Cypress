@@ -180,7 +180,9 @@ submission_record:
 (Authored by `architect`. Security adds adversarial cases; both are
 reconciled before sign-off, `specify.implementation-readiness`.)
 
-For each failure that matters: trigger, the boundary that enforces it,
+Name a failure only when it can really happen and somebody is hurt by it. One
+entry stands for a class of bad input; do not list variants, exact messages or
+positions, because each one listed becomes a test. For each: trigger, the boundary that enforces it,
 response shape, side effects, recovery path. A consequential invariant is
 traced through the paths that actually reach it. Rank each failure as visible
 or silent: the silent one is the dangerous one. An idempotent action may
@@ -245,7 +247,8 @@ existing suite: `specify.flow`. Updated when tests are written.)
 
 One row per risk: what breaks, and for whom, if the test is absent, and,
 for a new test, in a few words why the existing evidence does not catch
-it. That cell is the test's whole justification. The
+it. That cell is the test's whole justification. The table stays short: the
+tests it plans are smaller than the code they cover (`test-first.budget`). The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a
 contract may sit in several rows; every `test` contract is in the Covers

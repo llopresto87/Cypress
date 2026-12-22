@@ -656,6 +656,9 @@ extra = (inc(9, "RED vault", "SPEC-0001/VAULT", "tests/test_vault.sh", "vault.ca
                "suffix.case_one", "low", "RED", "none")
          + inc(14, "flip the stateful cache flag", "SPEC-0001/CACHE_FLAG", "app/cache.py",
                "none — run contract; proved by `make check`", "medium", "GREEN", "none"))
+import re as _r
+for k in (5, 6):      # above the band, whatever the band is moved to below `hard`
+    t = _r.sub(rf"(### Increment {k} .*?- Effort: )[\w-]+", r"\1hard", t, count=1, flags=_r.S)
 assert "### Increment 8" in t
 open(sys.argv[2], "w").write(t.replace("## 15. Changelog", extra + "## 15. Changelog"))
 PY
@@ -672,6 +675,9 @@ WV="$T/docs/graph/nodes/crosscut.vault.md"
 x571=0; got="$(mg 1 implementer merged 1,3)"
 [[ "${got%%|*}" == 2 ]] && grep -q "increments 1,3 owe a tester RED spawn: the plant marks no trust path, so the doubt is read as one" <<<"$got" \
   || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "no marking: $got"; x571=1; }
+printf '# SPEC-0001\n\n## 0. Metadata\n- **Trust path:** no\n\n## 1. Summary\n' > "$T/docs/graph/specs/SPEC-0001-said.md"
+[[ "$(rc_of 1b implementer merged 1,3)" == 0 ]] || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "an unmarked plant ignores the spec's own Trust path: no"; x571=1; }
+rm "$T/docs/graph/specs/SPEC-0001-said.md"
 printf -- '---\nid: crosscut.vault\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: vault\nowns:\n  - vault.menu\nload_when:\n  - "app/vault/**"\nest_tokens: 100\n---\n\nVault.\n' > "$WV"
 x570=0; got="$(mg 2 implementer merged 1,3)"
 [[ "${got%%|*}" == 0 ]] && grep -qF "effort: low (implementer merged, label low)" <<<"$got" \
@@ -698,9 +704,9 @@ got="$(mg 4 tester red 9 --label low)"
 [[ "${got%%|*}" == 0 ]] && ! grep -q "one implementer spawn" <<<"$got" || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "tester brief: $got"; x571=1; }
 [[ $x571 == 0 ]] && ok "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER: a trust-path increment, or any in a plant that marks no trust path, is refused the merged brief and composes a tester RED brief"
 x572=0; got="$(mg 5 implementer merged 5,6)"
-[[ "${got%%|*}" == 2 ]] && grep -q "increments 5,6 owe a tester RED spawn: label medium is above the low-risk band (low, medium-low)" <<<"$got" \
+[[ "${got%%|*}" == 2 ]] && grep -q "increments 5,6 owe a tester RED spawn: label hard is above the low-risk band (low, medium-low, medium, medium-hard)" <<<"$got" \
   || { bad "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER" "medium: $got"; x572=1; }
-[[ "$(rc_of 6 tester red 5 --label medium)" == 0 ]] || { bad "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER" "tester brief refused"; x572=1; }
+[[ "$(rc_of 6 tester red 5 --label hard)" == 0 ]] || { bad "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER" "tester brief refused"; x572=1; }
 [[ $x572 == 0 ]] && ok "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER: an increment above the low-risk band is refused the merged brief and composes a tester RED brief"
 x573=0; got="$(mg 7 implementer merged 11)"
 [[ "${got%%|*}" == 2 ]] && grep -q "increment 11 owes a tester RED spawn: its test reproduces a bug (SPEC-0009 §10 origin bug)" <<<"$got" \
@@ -714,7 +720,7 @@ x574=0; EN="$T/docs/graph/method/delegation-cycle-economy.md"; cp "$EN" "$T/econ
 [[ "$(rc_of 10 implementer merged 8)" == 0 ]] || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "medium-low refused under the default"; x574=1; }
 "$PY" - "$EN" <<'PY' || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "no band line in the node"; x574=1; }
 import sys
-p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low` and `medium-low` ("
+p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low`, `medium-low`, `medium` and `medium-hard` ("
 assert t.count(old) == 1, "band line"
 open(p, "w").write(t.replace(old, "**The low-risk band** is `low` ("))
 PY
@@ -796,7 +802,7 @@ refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line removed" 20 1
 "$PY" - "$T/economy.bak" "$EN" <<'PY'
 import sys
 t = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low` and `medium-low` (", "**The low-risk band** is the owner's to set (", 1))
+open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low`, `medium-low`, `medium` and `medium-hard` (", "**The low-risk band** is the owner's to set (", 1))
 PY
 refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line naming no label" 21 1,3 "the low-risk band cannot be read" "names no label" || x740=1
 rm -f "$EN"

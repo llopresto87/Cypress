@@ -102,7 +102,7 @@ order. Each phase has an owner, and **the table is the spawn order**
 next increment's RED waits for this increment's COMMIT unless §9's
 `Depends on:` rows say the two are independent. How independent REDs run
 ahead in a RED wave, and which GREENs follow them, is `delegation.waves`
-there; a spec's REDs are planned to share one wave
+there; the REDs a separate tester owes share one wave
 (`test-first.proportionate-checks`). One spawn carries a batch of
 increments: the session spawns the batches `python3 docs/graph/grill-lint.py
 --batches` prints (`delegation.effort-scale`); the rest of the cycle's

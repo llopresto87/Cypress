@@ -55,13 +55,12 @@ decisions produce and shrinks a suite no design produced.
   decided on 2026-11-02 that tests are planned with intelligence before
   they are written, not deduped after, and on 2026-11-10 that the RED
   writer may drop or merge, never add. Planned whole, the set is written
-  whole: the owner decided on 2026-10-14 that a spec's failing tests are
-  written in one RED wave and its mutation pass runs once, batched at the
-  end. The plan gives a spec's RED increments no `Depends on:` among one
-  another, so `grill-lint.py --waves` puts them in one wave
-  (`delegation.waves`); a RED that cannot fail for the right reason until
-  another increment's behaviour exists is the exception, named with its
-  reason in the plan.
+  beside its code: the worker who writes an increment writes its cited tests
+  (`tiers.execution-paths`). Only tests a separate `tester` owes, on trust paths
+  and `hard` work, are written ahead, and those REDs carry no `Depends on:`
+  among one another so they share one wave (`delegation.waves`). The mutation
+  pass runs once, at the end. The set as a whole stays smaller than the code it
+  covers (`test-first.budget`).
 
 - **Keep the conditions that matter together.** At the decision that
   consumes the data, name a plausible mistake the proposed check would

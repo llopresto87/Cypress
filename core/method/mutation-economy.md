@@ -40,7 +40,8 @@ The pass's result carries one line per test of the spec it covers, `killed
 `protocol.test-first`, Removing a test that catches nothing. Each surviving
 mutant is classified before anything is written: a reachable violation that
 matters gets protection (the existing check corrected or extended first, a
-structural guarantee, a fix, or, failing those, one focused test); a harness
+structural guarantee, a fix, or, failing those, one focused test inside
+`test-first.budget`); a harness
 fault or an invalid run is fixed or discarded; an equivalent mutant, an
 unreachable condition (its reachability constraint stated) or one that
 changes no required outcome is recorded and owes nothing. After a fix only

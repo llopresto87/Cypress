@@ -670,7 +670,7 @@ Nothing about it is recorded as red, and nothing about it is an
 exception.
 
 The merged path (`tiers.execution-paths`): a Path C increment in the
-low-risk band (`low` or `medium-low`) off trust paths, not stateful or
+low-risk band (every label but `hard`) off trust paths, not stateful or
 concurrent and not a bug reproduction in a spec'd increment, or a T2
 increment whose RED is mechanical over one contract (or, on the
 contained lane, one defect), is briefed whole to `implementer`
