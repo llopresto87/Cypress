@@ -238,10 +238,13 @@ impl Table {
             .is_some_and(|binding| SPECS.iter().any(|spec| self.holds(spec, binding)))
     }
 
-    /// The built-in row a key event is exactly, if any.
+    /// The built-in row a key event is exactly, if any. A paste chord no row
+    /// holds (Linux's Ctrl+Shift+V) is the Paste row's too, as on a running pane.
     fn builtin_row(&self, key: Key, state: Shortcut) -> Option<&'static Spec> {
-        let binding = Binding::from_event(key, state)?;
-        SPECS.iter().find(|spec| spec.target == Target::Builtin && self.holds(spec, binding))
+        match self.owner(Binding::from_event(key, state)?, "") {
+            None if crate::clipboard_paste_shortcut(key, state) => spec("clipboard.paste"),
+            row => row.filter(|spec| spec.target == Target::Builtin),
+        }
     }
 
     /// The command a key event runs, if it is exactly a registered chord.

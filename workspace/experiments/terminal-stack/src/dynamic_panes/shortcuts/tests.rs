@@ -46,6 +46,16 @@ fn every_group_has_rows_and_every_command_row_resolves_to_its_command() {
     }
 }
 
+#[test]
+fn ctrl_shift_v_is_the_paste_row_on_linux_unless_a_command_holds_it() {
+    // STOPPED_PANE_ANSWERS_BUILT_IN_CHORDS: a stopped pane says why from this row.
+    let v = chord('v', Mods::CTRL_SHIFT);
+    let row = |table: &Table| table.builtin_row(v.key(), v.mods.to_state()).map(|spec| spec.id);
+    assert_eq!(row(&Table::default()), LINUX.then_some("clipboard.paste"));
+    let bound = Table { overrides: vec![("console.split-vertical", Some(v))] };
+    assert_eq!(row(&bound), None);
+}
+
 /// Every class the rules refuse, one test each, on both platforms where the
 /// rule differs.
 mod validation {
