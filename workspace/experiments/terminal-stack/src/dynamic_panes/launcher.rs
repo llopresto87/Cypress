@@ -438,9 +438,12 @@ pub(super) fn plain_terminal_restart_folder(
 
 /// What a row says when its folder is gone.
 pub(super) fn unavailable_message(path: &Path) -> String {
+    unavailable_hint(&folder_name(path))
+}
+
+fn unavailable_hint(name: &str) -> String {
     format!(
-        "{} is unavailable: its folder is missing or was replaced. Use … › Relocate to find it.",
-        folder_name(path)
+        "{name} is unavailable: its folder is missing or was replaced. Use … (Shift+F10) › Relocate to find it."
     )
 }
 
@@ -1597,10 +1600,7 @@ impl Shared {
     fn open_row(&self, row: &Row, canvas: &Widget) {
         if !row.available {
             // An unavailable folder is never opened or replaced silently.
-            self.state.borrow_mut().banner = Banner::Error(format!(
-                "{} is unavailable: its folder is missing or was replaced. Use … › Relocate to find it.",
-                row.name
-            ));
+            self.state.borrow_mut().banner = Banner::Error(unavailable_hint(&row.name));
             canvas.clone().redraw();
             return;
         }
@@ -1624,6 +1624,19 @@ impl Shared {
         };
         if let Some(row) = row {
             self.open_row(&row, canvas);
+        }
+    }
+
+    /// Shift+F10: the highlighted row's "..." menu, as a click on it opens it.
+    fn selected_menu(&self, canvas: &Widget) {
+        let selected = {
+            let state = self.state.borrow();
+            state.shown().get(state.selected).copied()
+        };
+        if let Some(index) = selected {
+            let hit = Hit::More(index);
+            let anchor = popup_anchor(&self.state.borrow(), canvas.w(), canvas.h(), hit);
+            self.activate(hit, canvas, anchor);
         }
     }
 }
@@ -1852,6 +1865,14 @@ impl Launcher {
                         Key::PageDown => step(5),
                         Key::Enter | Key::KPEnter => {
                             shared.open_selected(&canvas);
+                            true
+                        }
+                        Key::F10
+                            if app::event_state()
+                                & (Shortcut::Shift | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta)
+                                == Shortcut::Shift =>
+                        {
+                            shared.selected_menu(&canvas);
                             true
                         }
                         // Tab would move focus out of the panel.

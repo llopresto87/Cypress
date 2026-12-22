@@ -162,7 +162,7 @@ unpinned one makes room and a pinned one is never dropped.
 pinned and recent projects, a placement choice (**Automatic**, **Split right**,
 **Split below**), and per row the harness to start (Claude Code, OpenCode, Shell,
 or **Other executable...**), **Open**, a pin and a **...** menu (**Remove from
-history**, **Relocate...**). **Open project directory...** registers another
+history**, **Relocate...**; Shift+F10 opens the highlighted row's). **Open project directory...** registers another
 folder. Only one of Projects, Bookmarks and Settings is open at a time, and each
 closes with Escape.
 
@@ -205,6 +205,7 @@ Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings
 | Ctrl+Shift+F10 | Open Settings |
 | Ctrl+Shift+F11 | Find terminal output (from a focused console) |
 | Ctrl+Shift+F12 | Show / hide the Document inspector |
+| Shift+F10 | In Projects, open the highlighted row's **...** menu |
 | Ctrl+Shift+1 to 9 | Show workspace 1 to 9 |
 | Ctrl+Shift+. / , | Next / previous workspace |
 
