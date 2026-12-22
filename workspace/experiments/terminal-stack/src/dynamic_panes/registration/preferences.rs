@@ -634,7 +634,6 @@ impl Preferences {
             }
             AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
             AppearanceEdit::ConfirmMultilinePaste(on) => saved.appearance.confirm_multiline_paste = on,
-            // RED stub (SPEC-0002 §6.10): the GREEN of increment 74.
             AppearanceEdit::PaneBarHalf(half) => saved.appearance.pane_bar_half = half,
         }
         self.write(&saved)
