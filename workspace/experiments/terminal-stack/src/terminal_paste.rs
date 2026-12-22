@@ -348,7 +348,8 @@ fn toolkit_selection_text() -> Result<Option<String>, PasteError> {
 /// to it (xsel sends one more SelectionNotify after the zero-length chunk, and
 /// an owner that answers after the deadline sends everything late), and Xlib
 /// ends a program whose write meets a destroyed window (BadWindow), taking the
-/// clipboard with it. A read costs the server one unmapped 1x1 window.
+/// clipboard with it. A read costs the server one unmapped 1x1 window, and an
+/// abandoned one at most the one value its owner still writes there.
 ///
 /// A legacy owner that refuses UTF8_STRING is asked for STRING. Only ASCII
 /// STRING is read, as itself; any other byte (Latin-1) is refused as invalid
@@ -608,7 +609,7 @@ mod x11 {
                 ptr::null(),
                 0,
             );
-            let time = next_event(display, window, deadline, new_value)?.property.time;
+            let time = next_event(display, deadline, new_value)?.property.time;
             // An owner that answers on another property then finds nothing
             // here, which reads as invalid text rather than an empty paste.
             XDeleteProperty(display, window, property);
@@ -617,7 +618,7 @@ mod x11 {
                 XConvertSelection(display, selection, target, property, window, time);
                 // The answer to this request: a late refusal of the previous
                 // target is not it.
-                let reply = next_event(display, window, deadline, |event| {
+                let reply = next_event(display, deadline, |event| {
                     event.kind == SELECTION_NOTIFY
                         && event.selection.requestor == window
                         && event.selection.selection == selection
@@ -656,7 +657,7 @@ mod x11 {
             // behind it, which must not end the text early.
             let mut bytes = Vec::new();
             loop {
-                next_event(display, window, deadline, new_value)?;
+                next_event(display, deadline, new_value)?;
                 let chunk = take(display, window, property);
                 if chunk.kind == NONE {
                     continue;
@@ -727,13 +728,13 @@ mod x11 {
     }
 
     /// The next event `wanted` takes, waiting on the connection until the
-    /// deadline; every other event is dropped. A value that arrived late on an
-    /// earlier read's window is deleted, so the server does not keep it.
+    /// deadline; every other event is dropped. A late value on an earlier
+    /// read's window stays there: deleting it makes `xsel` go on with that
+    /// transfer, and this read then gets 4 000 bytes as the whole text.
     ///
-    /// SAFETY: `display` is open and `window` was created on it.
+    /// SAFETY: `display` is open.
     unsafe fn next_event(
         display: *mut Display,
-        window: Window,
         deadline: Instant,
         wanted: impl Fn(&Event) -> bool,
     ) -> Result<Event, PasteError> {
@@ -744,12 +745,6 @@ mod x11 {
                 XNextEvent(display, &mut event);
                 if wanted(&event) {
                     return Ok(event);
-                }
-                if event.kind == PROPERTY_NOTIFY
-                    && event.property.window != window
-                    && event.property.state == PROPERTY_NEW_VALUE
-                {
-                    XDeleteProperty(display, event.property.window, event.property.atom);
                 }
             }
             let remaining = deadline.saturating_duration_since(Instant::now());

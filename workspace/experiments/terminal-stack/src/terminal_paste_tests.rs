@@ -247,6 +247,42 @@ fn a_finished_transfer_leaves_the_owner_a_window_to_write_to() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 #[ignore = "requires a display: run under xvfb-run"]
+fn a_clipboard_over_the_limit_is_too_large_on_every_read() {
+    // OVER_LIMIT_PASTE_SAYS_IT_EXCEEDS_THE_LIMIT: each read stops part-way
+    // through INCR, and the next one must not take a chunk for the whole text.
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _owner = Owner::new(&"x".repeat(3_000_000));
+    for read in 1..=3 {
+        let result = on_toolkit(clipboard_text).map(|text| text.map(|text| text.len()));
+        assert_eq!(result, Err(PasteError::TooLarge), "read {read}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn a_read_after_one_that_timed_out_part_way_is_whole() {
+    // CLIPBOARD_WITHIN_THE_LIMIT_PASTES_EVERY_TIME, the same owner both times.
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Deadlines that end the first read before, during and after its transfer.
+    let _owner = Owner::new(&"y".repeat(60_000));
+    let mut abandoned = 0;
+    let mut cut = Vec::new();
+    for deadline in (100..=3_000).step_by(100).map(Duration::from_micros) {
+        let first = on_toolkit(move || x11::selection_text(x11::Selection::Clipboard, deadline));
+        abandoned += usize::from(first == Some(Err(PasteError::TimedOut)));
+        let next = on_toolkit(clipboard_text).map(|text| text.map(|text| text.len()));
+        if next != Ok(Some(60_000)) {
+            cut.push((deadline, next));
+        }
+    }
+    assert!(abandoned > 0, "no first read was abandoned");
+    assert!(cut.is_empty(), "reads after an abandoned one: {cut:?}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
 fn a_copy_made_by_the_app_itself_reads_back_as_that_copy() {
     let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     on_toolkit(|| copy("own copy"));
