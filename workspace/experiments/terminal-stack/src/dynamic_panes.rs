@@ -1110,15 +1110,20 @@ impl Focus {
         self.claim.borrow_mut().take();
     }
 
+    /// Whether this turn decides the keyboard's owner (SPEC-0002 §6.1
+    /// `judged`): the window is active and no modal dialog runs.
+    fn judges_turn(&self) -> bool {
+        !self.modal_dialog.get() && self.observe_window()
+    }
+
     /// Whether the claim still holds: the root is shown and the keyboard is on
-    /// it or inside it. It is judged only on a turn whose window is active with
-    /// no modal dialog running (SPEC-0002 §6.1 `judged`): on any other turn it
-    /// is kept as it is and reads false, because FLTK refocuses the field on
+    /// it or inside it. It is decided only on a judged turn: on any other it is
+    /// kept as it is and reads false, because FLTK refocuses the field on
     /// return with no key that could record a new claim. On a judged turn, one
     /// that does not hold is dropped, so a later fallback onto the same widget
     /// never revives it.
     fn claim_holds(&self) -> bool {
-        if self.modal_dialog.get() || !self.observe_window() {
+        if !self.judges_turn() {
             return false;
         }
         let holds = self.claim.borrow().as_ref().is_some_and(|root| {
@@ -1144,7 +1149,7 @@ impl Focus {
     /// wins. `run()` applies it once per event-loop turn; no hand-back stamp
     /// and no FLTK fallback decides it.
     fn end_turn(&self, surface_claimed: bool, console_shown: bool) -> KeyboardOwner {
-        if !self.observe_window() || self.modal_dialog.get() {
+        if !self.judges_turn() {
             return KeyboardOwner::Unchanged;
         }
         // The launch card, the confirmation cards and the terminal review hold
@@ -3534,6 +3539,24 @@ fn close_open_panel(
         closed = true;
     }
     closed
+}
+
+/// Puts the keyboard back in whichever of Projects, Bookmarks and Settings is
+/// open, where its opener puts it, its typed text kept.
+fn refocus_open_panel(
+    launcher: &mut Option<launcher::Launcher>,
+    bookmarks: &mut Option<bookmarks::Bookmarks>,
+    settings: &mut Option<settings::Settings>,
+) {
+    if let Some(panel) = launcher {
+        panel.focus_search();
+    }
+    if let Some(panel) = bookmarks {
+        panel.focus_search();
+    }
+    if let Some(panel) = settings {
+        panel.focus_canvas();
+    }
 }
 
 /// The opener of a panel or a name editor claims the keyboard for the overlay
@@ -6871,9 +6894,8 @@ pub(crate) fn run(
                         send.send(Action::OpenLauncher);
                         continue;
                     };
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
+                    // An open panel closes when the console opens (the launch
+                    // result below); a launch that fails leaves it.
                     // No "starting" notice on success: a strip that appears and
                     // goes again would re-lay out the work area under the new
                     // console and take its keyboard focus with it.
@@ -6914,9 +6936,6 @@ pub(crate) fn run(
                     else {
                         continue;
                     };
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
                     if let Err(message) = begin_project_console!(key, project, harness, placement) {
                         console_notice = Some((message, Instant::now()));
                     }
@@ -8136,6 +8155,16 @@ pub(crate) fn run(
                                         .map_or_else(Default::default, |pane| {
                                             pane_references(pane, document_reader)
                                         });
+                                    // The list replaces an open panel. A hidden
+                                    // inspector shows no list, so the panel stays
+                                    // and keeps the keyboard.
+                                    if reader.panel_visible() {
+                                        close_open_panel(
+                                            &mut launcher,
+                                            &mut bookmarks_panel,
+                                            &mut settings_panel,
+                                        );
+                                    }
                                     reader.pick(choices)
                                 }
                                 reader::Event::OpenChoice => {
@@ -9135,6 +9164,7 @@ pub(crate) fn run(
                         }
                     }
                     if let Some(id) = here {
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                         // A minimized console that wants attention comes back.
                         let revealed = layout.unminimize(id);
                         if revealed {
@@ -9169,6 +9199,9 @@ pub(crate) fn run(
                                     }
                                 });
                         let id = consoles[next];
+                        if Some(id) != selected {
+                            close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
+                        }
                         focus.select(id);
                         if layout.zoomed().is_some() {
                             layout.zoom(id);
@@ -9270,6 +9303,7 @@ pub(crate) fn run(
                 }
                 Action::ToggleArrange => {
                     if arrangement_enabled && layout.visible_consoles().len() > 1 {
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                         clear_console_input(&focus, &mut panes);
                         let arranging = !focus.arranging.get();
                         focus.arranging.set(arranging);
@@ -9416,6 +9450,7 @@ pub(crate) fn run(
                     let Some(closed) = workspaces.close(index, &mut layout, selected) else {
                         continue;
                     };
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     // Each console ends as Close console ends it.
                     for id in closed.consoles {
                         if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
@@ -9725,10 +9760,10 @@ pub(crate) fn run(
                 }
             }
         }
-        // Carry the result of a launch the Projects launcher started into the
-        // panel: on success record the opening and dismiss it (the new console
-        // already has the keyboard); on failure keep it open with the reason and
-        // release the input gate, with the user's selection untouched.
+        // Carry the result of a launch that Projects or New console started into
+        // the open panel: on success record the opening and close it, so the new
+        // console takes the keyboard; on failure keep it open and release the
+        // input gate, with the user's selection untouched.
         if let Some(result) = launcher_result.take() {
             if let (Some(key), Ok(())) = (form_launch.take(), &result) {
                 // A console the registration form started: only the opening is
@@ -9754,19 +9789,17 @@ pub(crate) fn run(
                         });
                         let saved =
                             queue_launcher_record(&mut preferences, &mut preference_request, record);
-                        if let Some(panel) = &mut launcher {
-                            if let Err(message) = saved {
-                                // The console opened; only the history write failed.
-                                eprintln!("{message}");
-                            }
-                            let _ = panel.close();
+                        if let Err(message) = saved {
+                            // The console opened; only the history write failed.
+                            eprintln!("{message}");
                         }
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     }
                     Err(message) => {
                         focus.launch.set(None);
                         console_notice = None;
-                        // The panel is closed when the launch came from the top
-                        // bar's New console: the strip carries the reason then.
+                        // Projects shows the reason itself; with it closed (New
+                        // console over another panel or none) the strip does.
                         match launcher.as_mut().filter(|panel| panel.is_open()) {
                             Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
                             None => console_notice = Some((message, Instant::now())),
@@ -10577,8 +10610,14 @@ pub(crate) fn run(
         // asked for this turn is a leave: it ends the surface's claim. The
         // newest field a press or a navigation key reached then claims, and
         // whatever claim still holds keeps the keyboard; otherwise the selected
-        // console, or the empty-workspace card, takes it.
-        let handed_back = restore_console_focus.is_some();
+        // console, or the empty-workspace card, takes it. While Projects,
+        // Bookmarks or Settings is still open a console refuses input, so a
+        // hand-back is no leave of the panel. `terminal_drop::panel_open` is
+        // refreshed only below, so the panels themselves are read here.
+        let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open)
+            || bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open)
+            || settings_panel.as_ref().is_some_and(settings::Settings::is_open);
+        let handed_back = restore_console_focus.is_some() && !panel_open;
         if handed_back {
             focus.hand_back();
         }
@@ -10598,6 +10637,22 @@ pub(crate) fn run(
                 Some(surface) => focus.claim(&surface),
                 None => focus.claim(&field),
             }
+        }
+        // A panel still open keeps the keyboard, whatever branch gave it away
+        // this turn (SPEC-0002 A_PANEL_LEFT_OPEN_KEEPS_THE_KEYBOARD): with no
+        // claim held outside the main layout, which the panel covers, it takes
+        // the keyboard back. A launch form, a question and the terminal review
+        // hold it by their own state.
+        if panel_open
+            && focus.judges_turn()
+            && !choosing
+            && !focus.confirming_dialog.get()
+            && !focus.review_blocks_input.get()
+            && !(focus.claim_holds()
+                && app::focus().is_some_and(|focused| !focused.inside(&root)))
+        {
+            refocus_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
+            claim_focused_overlay(&focus, &window, &root);
         }
         // The selected console itself placed by `project`, or with none
         // selected any console shown (see `Focus::end_turn`).

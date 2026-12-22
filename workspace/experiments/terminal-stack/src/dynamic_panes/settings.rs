@@ -3034,6 +3034,14 @@ impl Settings {
         self.canvas.redraw();
     }
 
+    /// Give the keyboard back to the panel. A hex field being edited ended when
+    /// it lost the keyboard, so the canvas is always the one that takes it.
+    pub(super) fn focus_canvas(&mut self) {
+        if self.is_open() {
+            let _ = self.canvas.take_focus();
+        }
+    }
+
     /// Hide the panel. The caller gives the keyboard back to the console.
     pub(super) fn close(&mut self) {
         {
@@ -3075,9 +3083,7 @@ impl Settings {
             let content = content_height(&state.rows());
             state.scroll = clamp_scroll(state.scroll, content, viewport_height(self.canvas.h()));
         }
-        if self.is_open() {
-            let _ = self.canvas.take_focus();
-        }
+        self.focus_canvas();
         self.canvas.redraw();
     }
 
