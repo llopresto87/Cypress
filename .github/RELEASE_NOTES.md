@@ -28,6 +28,6 @@ Use the graft prompt. Once, it accepts decision records you had already answered
 
 ### Not tested
 
-Three small requests were tried on a sample project against 12.1.0. A changed setting and a new alias were done directly, in 17 and 13 seconds with no workers. A small, fully described feature took 21 and 72 seconds in two runs, against 115 on 12.1.0, with fewer test lines. No full feature has been built on this release. A wrong small change now reaches you after it is made. The instructions loaded in every session are 11 bytes shorter on Claude Code and OpenCode, 67 054 in all.
+Three small requests were tried on a sample project against 12.1.0. A changed setting and a new alias were done directly, in 17 and 13 seconds with no workers. A small, fully described feature took 21 and 72 seconds in two runs, against 115 on 12.1.0, with fewer test lines. A room-booking feature built from specification to tests, once on each version by a single agent, had 5 tests instead of 11 and cost $0.68 instead of $1.14; its test code was still about as long as its product code. A large feature with separate agents and review rounds has not been built on this release. A wrong small change now reaches you after it is made. The instructions loaded in every session are 11 bytes shorter on Claude Code and OpenCode, 67 054 in all.
 
 The notes for 9.2.1 to 12.1.0 below were rewritten on 2026-12-22, at the owner's request, to be readable. The original text remains at each version's tag.
