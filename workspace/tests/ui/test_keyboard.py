@@ -24,6 +24,9 @@ from driver import POINTS, REGIONS, Session, wait_for
 # Top bar, one workspace.
 OVERFLOW = (1208, 29)            # the "..." overflow button
 RENAME_WORKSPACE = (1193, 279)   # its "Rename workspace" item
+# Its other items, at the same x: one row, 24 px, each.
+NEXT_CONSOLE, NEXT_ATTENTION, ARRANGE_PANES, TERMINAL_REFERENCES = (
+    (1193, y) for y in (135, 159, 183, 207))
 # One console filling the work area, a plain terminal or a project console.
 PANE_MENU = (1278, 90)           # its header's "..." button
 PANE_MENU_RENAME = (1299, 238)   # that menu's "Rename" item
@@ -37,6 +40,8 @@ CHIP_FACE = (551, 14, 190, 30)   # its whole face
 CHIP_2_FROM_1 = (674, 29)
 CHIP_1_FROM_2 = (562, 29)
 SEARCH_ICON_OF_2 = (800, 29)
+NEW_CONSOLE = (1129, 29)         # the "+" right of the console count
+SIDEBAR_BUTTON = (1368, 29)
 # Bars, cards and panels.
 DONE_ARRANGING = (1372, 79)
 INSPECTOR_COLLAPSE = (1413, 89)          # the inspector header's own control, no document
@@ -49,7 +54,8 @@ SIDEBAR_ALL_DOCUMENTS = (97, 668)        # its last destination: Document list a
 SEARCH_PROJECT_ROW = (94, 237)           # that page's own Search project row
 SIDEBAR_SPECIFICATIONS = (96, 324)
 FILTER_BY_PATH = (99, 239)               # a drill page's filter field, Specifications
-CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button
+CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button, and Close workspace's
+KEEP_WORKSPACE = (740, 479)              # the Close workspace card's Keep
 RESTORE_ALL = (697, 468)                 # the empty-workspace card's first button, minimized form
 RESTORE_ALL_BESIDE_INSPECTOR = (473, 468)  # the same button, the inspector open
 # Regions (x, y, width, height).
@@ -83,6 +89,16 @@ GO_TO_BYTE = (1299, 386)                 # Source of a non-Markdown file
 SETTINGS_SHORTCUTS = (1234, 90)
 SETTINGS_BODY = (1100, 600)
 RESET_ALL_SHORTCUTS = (976, 774)         # the page scrolled to its end
+
+
+def new_workspace(count: int) -> tuple[int, int]:
+    """The "+" beside `count` chips, the first shown."""
+    return 643 + 32 * count, 29
+
+
+def close_workspace(count: int) -> tuple[int, int]:
+    """The close-workspace x beside `count` chips, the first shown."""
+    return 690 + 32 * count, 29
 
 
 def project_console(session: Session) -> int:
@@ -832,6 +848,212 @@ class Surfaces(unittest.TestCase):
                 session.key("space")
                 time.sleep(0.6)
                 probe_receives(self, session, log, "NRENM")
+
+    def test_top_bar_controls_over_an_open_panel(self):
+        # SHOWING_A_WORKSPACE_OR_CONSOLE_CLOSES_THE_PANEL (`closes`),
+        # ARRANGE_OR_REFERENCES_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL (its two
+        # sessions) and A_PANEL_LEFT_OPEN_KEEPS_THE_KEYBOARD (`stays`): only
+        # the ways measured failing at Cypress b429500; the ways that passed
+        # are a run in the §10 row. Each panel is opened by its chord from a
+        # console turned probe. "Closed" is the panel's strip no longer drawn
+        # as it was with the panel open.
+        panels = {name: (chord, strip) for name, chord, strip in PANELS}
+
+        def gains(session, logs, act) -> dict[str, bytes]:
+            """What each probe received while `act` ran, the silent ones left out."""
+            before = [log.read_bytes() for log in logs]
+            act()
+            time.sleep(0.5)
+            return {log.stem: log.read_bytes()[len(old):] for log, old in zip(logs, before)
+                    if log.read_bytes() != old}
+
+        def asked(session, panel, ask) -> bytes:
+            """Open `panel`, then `ask`; returns the open panel's strip."""
+            chord, strip = panels[panel]
+            closed = settled(session, strip)
+            session.key(chord)
+            time.sleep(0.8)
+            opened = settled(session, strip)
+            self.assertNotEqual(opened, closed, f"{panel} did not open")
+            ask()
+            time.sleep(0.8)
+            return opened
+
+        def closed_now(session, panel, way, opened):
+            with self.subTest(panel=panel, asked_by=way, outcome="the panel closed"):
+                self.assertNotEqual(settled(session, panels[panel][1]), opened,
+                                    f"{panel} is still open after {way}")
+
+        def closes(session, logs, panel, way, ask, console):
+            closed_now(session, panel, way, asked(session, panel, ask))
+            with self.subTest(panel=panel, asked_by=way, outcome="the keys in the console"):
+                self.assertEqual(gains(session, logs, lambda: session.type("qz")), {console: b"qz"})
+
+        def stays(session, logs, panel, way, ask, console):
+            opened = asked(session, panel, ask)
+            strip = panels[panel][1]
+            with self.subTest(panel=panel, asked_by=way, outcome="the panel keeps the keyboard"):
+                self.assertEqual(settled(session, strip), opened, f"{panel} closed after {way}")
+                self.assertEqual(gains(session, logs, lambda: session.type("qz")), {},
+                                 "the letters typed reached a program")
+                if panel != "Settings":     # it has no field focused
+                    self.assertEqual(field_text(session), "qz", f"the {panel} field does not hold the letters")
+            with self.subTest(panel=panel, asked_by=way, outcome="Escape, then the console"):
+                self.assertEqual(gains(session, logs, lambda: session.key("Escape")), {})
+                self.assertNotEqual(settled(session, strip), opened, f"Escape did not close {panel}")
+                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {console: b"NTOPB"})
+
+        def more(session, row):
+            session.click(*OVERFLOW)
+            time.sleep(0.4)
+            session.click(*row)
+
+        def two_probes(session):
+            """Two project consoles side by side, the right one selected."""
+            logs = []
+            for name in ("left", "right"):
+                project_console(session)
+                logs.append(session.start_probe(name, "--emit", str(session.home / f"{name}.emit")))
+            return logs
+
+        def ring(session, name):
+            plan = session.home / f"{name}.plan"
+            plan.write_text(json.dumps({"on": "now", "steps": [[0, "Bw=="]]}))      # BEL
+            plan.rename(session.home / f"{name}.emit")
+            time.sleep(1)
+
+        # Two workspaces, the first shown.
+        with Session(projects=("orchard-demo",)) as session:
+            logs = two_probes(session)
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.6)
+            session.key("ctrl+shift+1")
+            time.sleep(0.6)
+
+            def keep():
+                session.click(*close_workspace(2))
+                time.sleep(0.8)
+                session.click(*KEEP_WORKSPACE)
+
+            def left_selected():        # closes a panel a failed way left open
+                session.click(*BELOW_PANELS)
+                time.sleep(0.4)
+
+            def right_selected():
+                left_selected()
+                session.click(*RIGHT)
+                time.sleep(0.4)
+
+            for panel in panels:
+                stays(session, logs, panel, "Keep workspace", keep, "right")
+                right_selected()
+            stays(session, logs, "Projects", "the sidebar button",
+                  lambda: session.click(*SIDEBAR_BUTTON), "right")
+            right_selected()
+            closes(session, logs, "Projects", "Next console", lambda: more(session, NEXT_CONSOLE), "left")
+            right_selected()
+            ring(session, "left")
+            closes(session, logs, "Bookmarks", "Next console needing attention",
+                   lambda: more(session, NEXT_ATTENTION), "left")
+            left_selected()
+            session.key("ctrl+shift+d")
+            time.sleep(0.6)
+            ring(session, "left")
+            closes(session, logs, "Settings", "Next console needing attention, minimized",
+                   lambda: more(session, NEXT_ATTENTION), "left")
+
+        # The Arrange bar takes the keys (Escape is its own), then gives them back.
+        with Session(projects=("orchard-demo",)) as session:
+            logs = two_probes(session)
+            strip = panels["Settings"][1]
+            plain = settled(session, strip)
+            way = "Arrange panes"
+            closed_now(session, "Settings", way,
+                       asked(session, "Settings", lambda: more(session, ARRANGE_PANES)))
+            with self.subTest(asked_by=way, outcome="the keys on the bar"):
+                self.assertNotEqual(settled(session, strip), plain, "no Arrange bar")
+                self.assertEqual(gains(session, logs, lambda: (session.type("qz"), session.key("Escape"))), {})
+                self.assertEqual(settled(session, strip), plain, "Escape did not close the bar")
+            with self.subTest(asked_by=way, outcome="Escape, then the console"):
+                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
+        with Session(projects=("orchard-demo",)) as session:
+            logs = two_probes(session)
+            session.key("ctrl+shift+F6")
+            time.sleep(0.5)
+            closes(session, logs, "Bookmarks", "Arrange panes, its bar open",
+                   lambda: more(session, ARRANGE_PANES), "right")
+
+        # The list of references, in the inspector's column, shown before the
+        # panel opens (hidden, the list is not drawn with or without a panel:
+        # Q93.1).
+        with Session(projects=("orchard-demo",)) as session:
+            logs = two_probes(session)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.8)
+            way = "Terminal references"
+            closed_now(session, "Projects", way,
+                       asked(session, "Projects", lambda: more(session, TERMINAL_REFERENCES)))
+            listed = settled(session, INSPECTOR)
+            with self.subTest(asked_by=way, outcome="the keys in the list"):
+                self.assertEqual(gains(session, logs, lambda: (session.type("qz"), session.key("Escape"))), {})
+                self.assertNotEqual(settled(session, INSPECTOR), listed, "Escape did not close the list")
+            with self.subTest(asked_by=way, outcome="Escape, then the console"):
+                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
+
+        # New console from a project console: refused, its folder gone, the
+        # panel stays; then opened, the panel closes and the new console, the
+        # host's login shell, runs the command. The first is Projects' alone:
+        # the other two panels stayed, and Projects closes when it opens.
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            logs = [session.start_probe("first")]
+            folder = session.plants[0]
+            away = folder.with_name("away")
+            folder.rename(away)
+            stays(session, logs, "Projects", "New console, refused",
+                  lambda: session.click(*NEW_CONSOLE), "first")
+            away.rename(folder)
+            for panel in ("Bookmarks", "Settings"):
+                session.click(*BELOW_PANELS)
+                time.sleep(0.4)
+
+                def new_console():
+                    session.click(*NEW_CONSOLE)
+                    time.sleep(2)
+                closed_now(session, panel, "New console", asked(session, panel, new_console))
+                with self.subTest(panel=panel, asked_by="New console", outcome="the keys in the console"):
+                    reaches(session, f"NEWC{panel}", others=tuple(logs))
+
+        # The shown workspace closed, the next one shown, three times; the
+        # last is empty, where Space presses the card's first button: Projects.
+        with Session() as session:
+            logs = []
+            for name in ("one", "two", "three"):
+                session.open_console()
+                logs.append(session.start_probe(name))
+                session.key("ctrl+shift+1")
+                session.click(*new_workspace(len(logs)))
+                time.sleep(0.6)
+            session.key("ctrl+shift+1")
+            time.sleep(0.6)
+            for count, panel, shown in ((4, "Projects", "two"), (3, "Bookmarks", "three"),
+                                        (2, "Settings", None)):
+                def close():
+                    session.click(*close_workspace(count))
+                    time.sleep(0.8)
+                    session.click(*CLOSE_CONSOLE_CONFIRM)
+                if shown:
+                    closes(session, logs, panel, "Close workspace", close, shown)
+                    session.click(*BELOW_PANELS)
+                    time.sleep(0.4)
+                    continue
+                closed_now(session, panel, "Close workspace", asked(session, panel, close))
+                with self.subTest(panel=panel, asked_by="Close workspace", outcome="the keys on the empty card"):
+                    strip = panels["Projects"][1]
+                    card = settled(session, strip)
+                    session.key("space")
+                    time.sleep(0.8)
+                    self.assertNotEqual(settled(session, strip), card, "Space did not press Open a project")
 
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
