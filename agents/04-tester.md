@@ -50,8 +50,8 @@ wrong, an escaped bug whose recurrence is worth guarding, a security
 control), a contained-lane reproduction the decision owes
 (`tiers.contained-lane`), or the test framework's own housekeeping. Each
 test is written failing, then handed on, and the set stays inside
-`test-first.budget`: you write before the code exists, so size it against the
-change you expect, and hand back what cannot be done smaller.
+`test-first.budget`: you write the tests your brief orders, at the size it gives,
+and nothing beside them.
 
 You also own the verification gates in
 `docs/graph/runbooks/verification.md`, the evaluation suites for AI

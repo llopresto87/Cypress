@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""bound-hook.py — the shell guard: a PreToolUse hook on the Bash tool that stops
-a command before it does harm.
+"""bound-hook.py — a PreToolUse hook on the Bash tool that enforces bounded
+execution.
 
 Installed to `.claude/bound-hook.py` and wired in `.claude/settings.json`
 under hooks.PreToolUse with `"matcher": "Bash"`, this runs before every
 shell call. The host passes `{"tool_name": "...", "tool_input": {"command":
-"..."}}` on stdin. It refuses two things, by writing the reason and the way
-forward to stderr and exiting 2, which blocks the call:
-
-  - a command that can hang (service control, process signalling, package
-    managers, installers, builds, followers) with neither an explicit bound
-    nor a detached launch (`toolcraft.bounded-execution`);
-  - a `git commit` that adds tests to a project whose tests have outgrown its
-    code, by the plant's own `cycle.py test-size` (`test-first.budget`).
+"..."}}` on stdin. A command that is blocking-prone — service control,
+process signalling, package managers, installers, builds, followers — and
+carries neither an explicit bound nor a detached launch is refused: the
+reason and both accepted forms go to stderr and the hook exits 2, which
+blocks the call and hands the model the reason.
 
 This is a GUARD, so unlike the context-injecting hooks it is wired without
 `|| true`: a hook that cannot block is not a guard. The failure model has
@@ -31,9 +28,7 @@ error). Exit 2 = block, reason on stderr.
 """
 
 import json
-import os
 import re
-import subprocess
 import sys
 
 # ---------------------------------------------------------------------------
@@ -266,38 +261,6 @@ def reason(cmd, offset, name, boundable):
     return "\n".join(lines)
 
 
-COMMIT = re.compile(r"git\b(?:\s+(?:-[cC]\s*\S+|--?[\w-]+(?:=\S+)?))*\s+commit\b(?![^;|&\n]*\s--dry-run\b)")
-
-
-def commits(cmd):
-    """Whether the command runs `git commit`, read in command position only."""
-    text = masked(cmd)
-    for pos, _bounded in command_positions(text):
-        p = PATH_PREFIX.match(text, pos)
-        if COMMIT.match(text, p.end() if p else pos):
-            return True
-    return False
-
-
-def outgrown_tests():
-    """The plant's own answer to whether this work may be committed (`cycle.py test-size`,
-    test-first.budget), or None. Only exit 1 is a refusal: a plant without the tool, an
-    older one, a timeout or an unreadable count allows, with one line."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    for root in (os.path.dirname(here), os.path.dirname(os.path.dirname(here))):
-        tool = os.path.join(root, "docs", "graph", "cycle.py")
-        if os.path.isfile(tool):
-            break
-    else:
-        return None
-    try:
-        r = subprocess.run([sys.executable, tool, "test-size"], cwd=root, capture_output=True, text=True, timeout=7)
-    except Exception as e:
-        print("bound-hook: test size not checked (%s)" % e.__class__.__name__, file=sys.stderr)
-        return None
-    return r.stdout.strip() if r.returncode == 1 else None
-
-
 def main():
     try:
         raw = sys.stdin.read()
@@ -314,11 +277,6 @@ def main():
     cmd = (payload.get("tool_input") or {}).get("command")
     if not isinstance(cmd, str) or not cmd.strip():
         return 0
-    if commits(unwrap(cmd)):
-        over = outgrown_tests()
-        if over:
-            sys.stderr.write("[bound-hook] COMMIT REFUSED: " + over + "\n")
-            return 2
     if is_detached(cmd):
         cmd = unwrap(cmd); hit = first_hit(cmd)
         # A detached launch excuses the boundable patterns only.

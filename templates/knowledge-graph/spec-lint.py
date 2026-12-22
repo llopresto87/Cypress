@@ -433,6 +433,9 @@ def check_evidence(value: str, live: bool) -> tuple[str, str | None, str]:
     return kind, None, ""
 
 
+ORDER_CHARS = 300   # a §10 row orders one example; a longer one orders many (`suite-design.set`)
+
+
 def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
     """The rows of every §10 table headed `| Risk ... | Covers | ...`."""
     out: list[dict] = []
@@ -452,7 +455,7 @@ def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
             cells = row_cells(lines10[i][1])
             get = lambda k: (cells[col[k]] if col[k] is not None and col[k] < len(cells)
                              else "").strip()
-            out.append({"line": lines10[i][0], "test": get("test").strip("`").strip(),
+            out.append({"line": lines10[i][0], "risk": cells[0].strip(), "test": get("test").strip("`").strip(),
                         "covers": get("covers"), "origin": get("origin"),
                         "status": get("status")})
             i += 1
@@ -530,6 +533,10 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
         if st not in ROW_STATUSES:
             fails.append(f"{where}: §10 Status {row['status']!r} is not one of "
                          f"{', '.join(ROW_STATUSES)}")
+        if st == "pending" and len(row["risk"]) > ORDER_CHARS:
+            fails.append(f"{where}: §10 orders a test in {len(row['risk'])} characters, over {ORDER_CHARS}: everything listed "
+                         f"gets built. Say in one sentence what breaks and for whom; leave inputs, limits, methods and "
+                         f"setup to the test's writer, and drop what hurts nobody (suite-design.set)")
         if not covers:
             fails.append(f"{where}: §10 row covers nothing; name the contracts "
                          f"it tests in its Covers cell")

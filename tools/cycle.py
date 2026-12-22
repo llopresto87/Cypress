@@ -32,7 +32,7 @@ Usage:
       [--result pass|fail] [--by ROLE] [--fresh-for SECONDS | --external] [--not-by ROLE]...
   python3 docs/graph/cycle.py record-red N --unit UNIT --file PATH... --test ID... [--ruling RID]
   python3 docs/graph/cycle.py record-red N --unit UNIT --wrong "REASON"
-  python3 docs/graph/cycle.py test-size [--allow LINES --owner WORDS]
+  python3 docs/graph/cycle.py test-size [--largest N]
   python3 docs/graph/cycle.py record-tip --unit UNIT [--not-run ID]... [--fail N ID]...
 
 `--next` adds, per ready batch, the spawn it authorizes with every parameter the
@@ -82,7 +82,6 @@ the design was reconciled; the tool does not judge whether it is right.
 """
 
 import argparse
-import datetime
 import hashlib
 import importlib.util
 import json
@@ -117,8 +116,8 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|android
 NOT_OURS_RE = re.compile(r"^(docs/graph|\.[\w-]+)/|(^|/)(node_modules|vendor|third_party|dist|build|target|generated)/|\.min\.")
 CODE_EXT = frozenset("c cc cpp cs cu css dart ex go groovy h hpp java js jsx kt kts lua m mjs php pl py rb rs scala scss "
                      "sh sql svelte swift ts tsx vue".split())
-TEST_FLOOR = 60   # added test lines under which size is not a question (`test-first.budget`)
-SIZE_RECORD = Path(".cypress") / "test-size.json"
+TEST_LINES = 40   # what one ordered test may take, setup included (`test-first.budget`)
+TEST_CASE_RE = r"^\s*(@(Test|ParameterizedTest|RepeatedTest)\b|(async )?def test_|func Test|#\[(tokio::)?test\]|(it|test|testWidgets)(\.[a-z]+)?\()"
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
 
 
@@ -1643,10 +1642,10 @@ class Cycle:
             out.append(f"  limit: {note}")
         return not note or bool(base), out
 
-    def test_size(self, n: str) -> tuple[int, int, bool] | None:
-        """(test lines, code lines, whether one worker wrote both) this increment and its
-        own RED add, net, over the files their rows name (`test-first.budget`), from the
-        first brief that names them. None where git cannot say."""
+    def test_size(self, n: str) -> tuple[int, int, int] | None:
+        """(test lines, code lines, tests ordered) of this increment and its own RED: net
+        lines over the files their rows name (`test-first.budget`), from the first brief
+        that names them. None where git cannot say."""
         f = self.gl.fields(self.inc_blocks[n][1])
         own = set(self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", "")))
         names = {n}
@@ -1671,22 +1670,19 @@ class Cycle:
                 test += lines
             else:
                 code += lines
-        return test, code, any(set(map(str, r.get("merged") or [])) & names for r in rows)
+        return test, code, max(ordered_tests(self.gl.fields(self.inc_blocks[m][1]).get("Tests to write (RED)", "")) for m in names)
 
-    def test_budget(self, n: str) -> tuple[bool, list[str]]:
-        """(the author must cut it, lines) for `test-first.budget`."""
+    def test_budget(self, n: str) -> list[str]:
+        """What the increment's tests took against what was ordered. It informs, and never fails."""
         size = self.test_size(n)
         if size is None:
-            return False, ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
-        test, code, merged = size
-        out = [f"test size: {test:+d} test lines, {code:+d} code lines"]
-        if test <= max(TEST_FLOOR, code) or meaningful(self.gl.fields(self.inc_blocks[n][1]).get("Test budget", "")):
-            return False, out
-        out.append("  over budget: the tests are bigger than what they test. Keep one case per way it can really fail, "
-                   "share setup, drop exact wording, positions and inputs nobody can send (test-first.budget)"
-                   + ("; cut before handback, or give the row `Test budget: <why this one needs more>`" if merged
-                      else "; name it in the handback, and the review decides what goes"))
-        return merged, out
+            return ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
+        test, code, ordered = size
+        out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered, about {ordered * TEST_LINES} lines"]
+        if test > max(1, ordered) * TEST_LINES * 3 // 2:
+            out.append("  larger than ordered: take out the cases, inputs and setup the order does not name, or say in the "
+                       "handback why this test cannot be smaller")
+        return out
 
     def precheck(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
         """The author's own check before handback, in one call: the gate (reused when the
@@ -1711,9 +1707,7 @@ class Cycle:
         out += lines
         if lines and lines[0].startswith("scope: NOT ESTABLISHED"):
             rc = max(rc, 1)
-        cut, lines = self.test_budget(n)
-        out += lines
-        rc = max(rc, int(cut))
+        out += self.test_budget(n)
         p = self.sheet_path(n)
         if p.is_file():
             items = self.sheet_items(self.sheet_text(n), "Acceptance")
@@ -2370,77 +2364,46 @@ def known_roles() -> set[str]:
     return roles
 
 
-def project_size(top: Path) -> tuple[list[int], list[int]]:
-    """([test lines, code lines], the net lines of each not committed yet) of the plant and
-    of each repository directly under it. The graph, tool folders, vendored and generated
-    code do not count."""
-    def kind(path: str) -> int | None:
-        if NOT_OURS_RE.search(path) or path.rsplit(".", 1)[-1].lower() not in CODE_EXT:
-            return None
-        return 0 if TEST_PATH_RE.search(path) else 1
-    total, pending = [0, 0], [0, 0]
-    for repo in [top] + sorted(d for d in top.iterdir() if d.is_dir()):
-        if not (repo / ".git").exists():
-            continue
-        r = git(repo, "grep", "--untracked", "-I", "-c", "-z", "", "--", *(f"*.{e}" for e in sorted(CODE_EXT)))
-        if r.returncode > 1:
-            raise Refusal(f"git cannot count {repo.name}: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
-        for path, n in (line.split("\0") for line in r.stdout.splitlines() if line.count("\0") == 1):
-            if (k := kind(path)) is not None:
-                total[k] += int(n)
-        for path, n in line_changes(repo, "HEAD").items():
-            if (k := kind(path)) is not None:
-                pending[k] += n
-    return total, pending
+def ordered_tests(field: str) -> int:
+    """How many tests a §9 `Tests to write (RED)` field orders (`grill.increment-shape`)."""
+    if not field.strip() or field.strip().lower().startswith("none"):
+        return 0
+    named = re.findall(r"[\w./$-]+(?:::|#)\w+", field) or re.findall(r"[\w.]*[a-z0-9]_\w+", field)
+    return max(1, len(set(named)))
 
 
 def test_size_main(argv: list[str]) -> int:
-    """The project's own limit on test code (`test-first.budget`). It may hold as many test
-    lines as code lines, plus a slack. One committed past that keeps the excess as its limit,
-    in .cypress/test-size.json: it falls as tests are cut and never rises, and the owner's
-    words add room beside it. Exit 1 when work not committed yet adds tests past the limit;
-    the shell guard asks this before a commit. Exit 2 when it cannot count."""
-    ap = argparse.ArgumentParser(prog="cycle.py test-size", description=test_size_main.__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--allow", type=int, metavar="LINES", help="room for LINES more; needs --owner")
-    ap.add_argument("--owner", default="", metavar="WORDS", help="the owner's own words asking for more tests")
+    """The size of the project's tests (`test-first.budget`): test and code lines, and the
+    lines one test takes, over the plant and each repository directly under it. The graph,
+    tool folders, vendored and generated code do not count. A report: it blocks nothing."""
+    ap = argparse.ArgumentParser(prog="cycle.py test-size", description=test_size_main.__doc__)
+    ap.add_argument("--largest", type=int, default=0, metavar="N", help="also name the N largest test files")
     a = ap.parse_args(argv)
-    top = HERE.parent.parent
-    path = top / SIZE_RECORD
-    try:
-        if a.allow is not None and (a.allow <= 0 or not a.owner.strip()):
-            raise Refusal("--allow needs a positive number and --owner \"<the owner's words>\"")
-        (test, code), (new_test, new_code) = project_size(top)
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-            recorded, raised = rec.get("limit"), rec.setdefault("raised", [])
-            room = sum(x["lines"] for x in raised)
-            if recorded is not None and (type(recorded) is not int or recorded < 0):
-                raise ValueError("limit is not a count")
-        except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
-            raise Refusal(f"{SIZE_RECORD}: {e}; restore it from git") from e
-        slack = max(300, code // 20)
-        committed = (test - new_test) - (code - new_code)
-        limit = max(slack, committed if recorded is None else min(recorded, committed))
-        if a.allow is not None:
-            raised.append({"date": datetime.date.today().isoformat(), "lines": a.allow, "owner": a.owner.strip()})
-            room += a.allow
-        # a project inside its slack needs no record
-        if a.allow is not None or limit != recorded and (path.is_file() or limit > slack):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(dict(rec, limit=limit), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    except Refusal as e:
-        print(f"cycle: {e}", file=sys.stderr)
-        return 2
-    allowed = code + limit + room
-    print(f"test size: {test} test lines, {code} code lines ({test / max(1, code):.2f} to 1); limit {allowed} test lines")
-    if test <= allowed + TEST_FLOOR or new_test <= 0:
-        return 0
-    print(f"over by {test - allowed}: this work adds {new_test} test lines to a project whose tests have outgrown its code. "
-          f"Cut tests before committing: keep one case per way the behavior can really fail, share setup, drop exact "
-          f"wording, positions, repeated variants and inputs nobody can send (test-first.budget). Only the owner raises the "
-          f"limit: cycle.py test-size --allow LINES --owner \"<their words>\"")
-    return 1
+    top, files, code, cases = HERE.parent.parent, {}, 0, 0
+    for repo in [top] + sorted(d for d in top.iterdir() if d.is_dir()):
+        if not (repo / ".git").exists():
+            continue
+        for pattern in ("", TEST_CASE_RE):
+            r = git(repo, "grep", "--untracked", "-I", "-c", "-z", "-E", pattern, "--",
+                    *(f"*.{e}" for e in sorted(CODE_EXT)))
+            if r.returncode > 1:
+                print(f"cycle: git cannot count {repo.name}: {(r.stderr.strip().splitlines() or ['?'])[-1]}", file=sys.stderr)
+                return 2
+            for path, n in (line.split("\0") for line in r.stdout.splitlines() if line.count("\0") == 1):
+                if NOT_OURS_RE.search(path):
+                    continue
+                if not TEST_PATH_RE.search(path):
+                    code += 0 if pattern else int(n)
+                elif pattern:
+                    cases += int(n)
+                else:
+                    files[(repo / path).relative_to(top).as_posix()] = int(n)
+    test = sum(files.values())
+    print(f"test size: {test} test lines, {code} code lines ({test / max(1, code):.2f} to 1); {cases} tests, "
+          f"{test / max(1, cases):.0f} lines each (about {TEST_LINES} is what one is given)")
+    for path, n in sorted(files.items(), key=lambda x: -x[1])[:a.largest]:
+        print(f"  {n:6} {path}")
+    return 0
 
 
 def evidence_main(argv: list[str]) -> int:

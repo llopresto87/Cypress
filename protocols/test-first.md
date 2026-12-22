@@ -152,8 +152,8 @@ green then means the threat model holds, beyond the controls the spec plants.
 After REVIEW the session spawns `security` once (`brief.py --role security`,
 which embeds the same block) with why the pass is required and every reviewer
 finding on the covered files whatever its rating; it confirms the controls,
-runs each class against the diff, and leaves each attempt's probe or control
-file in the tree. Each finding is classified before it is fixed (reachable,
+runs each class against the diff, and leaves in the tree only a probe that failed
+and a control no existing test holds; the rest it deletes and names. Each finding is classified before it is fixed (reachable,
 what it would permit, and the owner of its cause, `protocol.recover`). A probe the security spawn left that fails for the
 right reason is that finding's RED: the session names it with its failing
 run in the pass record, and no tester rewrites it. Its findings and

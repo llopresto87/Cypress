@@ -114,8 +114,7 @@ again until another such edit.
 
 Nobody else runs the full suite: a tester, reviewer, security, architect, product or
 librarian spawn cites the recorded run. A full run that fails is fixed against the
-failing tests, then repeated once. With no shell guard, run `cycle.py test-size`
-before a commit. An increment that changes something every module uses may name the
+failing tests, then repeated once.  An increment that changes something every module uses may name the
 full suite in its `Gate:` field, with the reason. Failures are compared by test id;
 the expected-red list, the `not run` ids of a step that aborts, and the rule that
 nothing leaves the branch until a tip carries neither are `delegation.waves`. Until

@@ -92,7 +92,8 @@ new test):
 
 When the architect cannot tell, it names the failure it fears: one with
 a victim that no existing check or run would show makes the kind
-`test`, and on a trust path doubt makes the kind `test`. A spec with the
+`test`, and on a trust path doubt makes the kind `test`, once, at the point
+that enforces the rule and not in every contract that passes through it. A spec with the
 `Contract form: kinds` line in §0 gives every contract a `Check` line. A
 legacy spec (no `Contract form` line) may label single contracts with a
 `Check` line; its unlabelled contracts read as kind `test`, mapped in the
@@ -247,7 +248,8 @@ existing suite: `specify.flow`. Updated when tests are written.)
 
 One row per risk: what breaks, and for whom, if the test is absent, and,
 for a new test, in a few words why the existing evidence does not catch
-it. That cell is the test's whole justification. The table stays short: the
+it. That cell is the test's whole justification: one sentence, at most 300
+characters, with no list of inputs, limits or methods (`suite-design.set`). The table stays short: the
 tests it plans are smaller than the code they cover (`test-first.budget`). The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a

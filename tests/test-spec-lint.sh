@@ -650,6 +650,11 @@ case_contract_form_is_read() {
   run_rc 1 klint
   has -F "contract ERROR_COPY_READS_CLEARLY has kind 'maybe'"
   has -F 'test|run|review|covered'
+  # a test not written yet is ordered in one sentence (suite-design.set)
+  long="$(printf 'the %.0s' $(seq 80))"
+  kinds_reset; kedit '| A valid form is refused and the customer cannot submit |' "| $long |"; run_rc 0 klint
+  hasnt 'orders a test in'; kedit '| design | green |' '| design | pending |'
+  run_rc 1 klint; has -F 'orders a test in 319 characters, over 300'
   # the same spec without the form line and without Check lines is legacy:
   # every contract owes a §10 row of its own, as before
   kinds_reset; kedit '- **Contract form:** kinds' ''

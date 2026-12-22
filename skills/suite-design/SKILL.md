@@ -62,6 +62,13 @@ decisions produce and shrinks one that is inherited or has outgrown its code.
   pass runs once, at the end. The set as a whole stays smaller than the code it
   covers (`test-first.budget`).
 
+- **A row orders one example, in one sentence.** It says what breaks and for
+  whom, in at most 300 characters, and `spec-lint.py` refuses a longer row while
+  its test is unwritten. Whatever a row lists gets built: rows that spelled out
+  every limit, input and method have produced tests of 160 lines where 35 is
+  usual. The writer picks the input. A later finding or ruling never adds a
+  sub-case to a row; it fixes the code, or it names a new victim and is a row.
+
 - **Keep the conditions that matter together.** At the decision that
   consumes the data, name a plausible mistake the proposed check would
   miss. If the contract distinguishes two sources even when their values
@@ -74,8 +81,7 @@ decisions produce and shrinks one that is inherited or has outgrown its code.
 
 - **Shrink on purpose, and only what needs it.** An inherited suite, one
   written before this design existed, or one that has outgrown its code
-  (`cycle.py test-size`), is cut by its own
-  increment (`protocol.grill`) after a read-only survey; a routine cycle
+  (`cycle.py test-size --largest 10`), is cut by its own increment (`protocol.grill`) after a read-only survey; a routine cycle
   does not re-survey the whole suite. Every deleted test names its
   survivor, the test or stronger guarantee that still fails when it
   would have; similar names or setup are not equivalence, and where

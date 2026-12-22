@@ -261,15 +261,6 @@ activity, and no lifetime configured (300 seconds).
   reaches the core whole and is refused for its `make test`
 - **Check:** covered — `tests/test-bound-hook.sh::oc_expect` (the five `opencode:` cases)
 
-### Contract: SHELL_GUARD_REFUSES_A_COMMIT_THAT_OUTGROWS_ITS_CODE
-- **Given:** a plant whose `cycle.py test-size` exits 1
-- **When:** the guard reads `git commit`, with git's own options, after `cd`, or
-  inside `bash -c`
-- **Then:** it exits 2 with `[bound-hook] COMMIT REFUSED: ` and the tool's reason;
-  a quoted mention, a dry run and any other git command are allowed, and so is a
-  commit where the tool is missing, older, slow or cannot count
-- **Check:** covered — `tests/test-cycle.sh::X995` (one case with X994)
-
 ### Contract: NESTED_PLANT_ROUTE_NEVER_SELECTS_THE_ANCESTOR_ROSTER
 - **Given:** the nested plant, with no roster of its own, and the ancestor's
   agent `ancestor-owned` whose trigger is the routed phrase
@@ -503,6 +494,3 @@ session directory of worker transcripts aged once with `os.utime`.
   `PreToolUse` Bash payload to it under ADR-0040. The guard keeps its
   exit-2 refusal contract. Codex wiring and hook trust are separate from
   the core's decision.
-- 2026-12-22 — SHELL_GUARD_REFUSES_A_COMMIT_THAT_OUTGROWS_ITS_CODE: the size of
-  a project's tests is held at the commit, because a rule read by the worker who
-  writes them had held nothing (ADR-0041).

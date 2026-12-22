@@ -744,21 +744,40 @@ RUN_LINES = {
     "": "Do not run the full suite or the whole gate: cite the recorded run. When a claim needs a check of its own, "
         "run the smallest one that settles it.",
 }
-# The size a test may have, said to whoever writes one (test-first.budget).
-SIZE_LINE = ("Keep the tests smaller than the code they test. One case per way it can really fail and hurt someone; one "
-             "example stands for its class. No exact wording, line numbers or markup unless a caller depends on them, and no "
-             "inputs only a developer could type. If it cannot be done smaller, hand back with that finding.")
+# How a worker writes the tests its brief orders (test-first.budget).
+SIZE_LINE = ("Each takes about {lines} lines, its setup included, and shows one example of the behavior. Add no second input, edge value, "
+             "exact wording, position or internal check the order does not name. If one cannot be done at that size, "
+             "write the smallest that works and say so in the handback.")
+
+
+def test_order(plan: Path, a, merged: list, cycle=None) -> str:
+    """Which tests this spawn writes, and how large: said before they exist."""
+    if a.role == "implementer" and a.increments and not merged:
+        return ("Write no new test. Fix the cause and re-run the check that showed it; where that check should have caught "
+                "more, tighten its assertion." if "fix" in a.kind else
+                "Write no new test: the ones this work owes exist or are not owed.")
+    mod = _load("cypress_cycle", "cycle.py")
+    size = SIZE_LINE.format(lines=mod.TEST_LINES)
+    if a.kind == "findings":
+        return ("Write one test for a finding only where no existing test or probe would catch it again, in the test file "
+                "that owns the behavior. " + size)
+    fields = [(n, f["Tests to write"]) for n, f in plan_fields(plan, a.increments, cycle) if f.get("Tests to write")]
+    n = sum(mod.ordered_tests(v) for _n, v in fields)
+    if not n:
+        return "Write a test only where the task orders one. " + size
+    return (f"Write the {n} test{'s' if n > 1 else ''} the plan orders for increment {', '.join(x for x, _v in fields)} and no "
+            f"others, about {n * mod.TEST_LINES} lines in all. " + size)
+
+
 HANDBACK_LINES = {
     "Run": "- increment {n} runs {value}: put that command and its result under `gates:` executed",
     "Review": "- increment {n} is reviewed for {value}: confirm it, or name what fails it, in the report body",
 }
 
 
-def evidence_owed(plan: Path, increments: str, cycle=None) -> list[tuple[str, str, str]]:
-    """The evidence the briefed increments' hand-back owes, from their §9 `Run:`
-    and `Review:` fields (`grill.increment-shape`): (increment, field, value), read
-    through grill-lint.py's own field reader. An increment with neither, or a
-    plan it cannot read, owes nothing here; the brief is composed either way."""
+def plan_fields(plan: Path, increments: str, cycle=None) -> list[tuple[str, dict]]:
+    """The §9 fields of the briefed increments; empty for a plan it cannot read, because
+    what a brief adds from them never blocks it."""
     try:
         if cycle is not None and cycle.gl.ENGINE_PATH == GRAPH / "grill-lint.py":
             gl = cycle.gl
@@ -768,15 +787,18 @@ def evidence_owed(plan: Path, increments: str, cycle=None) -> list[tuple[str, st
             text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
             rows = gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())
         wanted = {x.strip() for x in increments.split(",") if x.strip()}
-        out = []
-        for n, _title, block in rows:
-            if n not in wanted:
-                continue
-            f = {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()}
-            out.extend((n, k, f[k]) for k in HANDBACK_LINES if f.get(k))
-        return out
-    except Exception:  # evidence lines never block the brief
+        return [(n, {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()})
+                for n, _title, block in rows if n in wanted]
+    except Exception:
         return []
+
+
+def evidence_owed(plan: Path, increments: str, cycle=None) -> list[tuple[str, str, str]]:
+    """The evidence the briefed increments' hand-back owes, from their §9 `Run:`
+    and `Review:` fields (`grill.increment-shape`): (increment, field, value), read
+    through grill-lint.py's own field reader. An increment with neither, or a
+    plan it cannot read, owes nothing here; the brief is composed either way."""
+    return [(n, k, f[k]) for n, f in plan_fields(plan, increments, cycle) for k in HANDBACK_LINES if f.get(k)]
 
 
 def _load(name: str, file: str):
@@ -1427,7 +1449,7 @@ def main() -> int:
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
     out += ["", "## Running checks (delegation.tip-cadence)", "", RUN_LINES.get(a.role, RUN_LINES[""])]
     if a.role in ("tester", "implementer"):
-        out += ["", "## Test size (test-first.budget)", "", SIZE_LINE]
+        out += ["", "## Tests to write (test-first.budget)", "", test_order(Path(a.plan), a, merged, cycle)]
     if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
         out += ["", "## Check reuse", "",
                 "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "

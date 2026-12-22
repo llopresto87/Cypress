@@ -114,7 +114,8 @@ existing test (`covered`), a named run (`run`), a reading (`review`), and
 only when none of those would show it, a new test (`test`). The
 template's §4 defines the kinds; when you cannot tell, name the failure
 you fear: one with a victim no existing check or run would show is
-`test`, and on a trust path doubt makes the kind `test`. A declared value with nothing
+`test`, and on a trust path doubt makes the kind `test` where the rule is
+enforced, once. Several contracts share one test. A declared value with nothing
 to get wrong (a label, a route, a flag, a key) is a row of the Declared
 values table, not a contract. The tester's challenge and your answer go
 on the contract's `Challenge` line; a kind you keep against it
