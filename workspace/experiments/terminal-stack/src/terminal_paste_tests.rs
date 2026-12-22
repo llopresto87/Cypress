@@ -288,7 +288,7 @@ fn a_clipboard_over_the_limit_is_too_large_on_every_read() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a display: run under xvfb-run"]
 fn a_read_after_one_that_timed_out_part_way_is_whole() {
