@@ -275,6 +275,15 @@ Every failure path allows. The test is
 plan, by default in `docs/graph/plans/spawns.jsonl`. Delivery reads that log
 for attribution (`delegation.tracing`).
 
+`ask-hook.py` (Stop, and PreToolUse on `AskUserQuestion`) sends a question for the owner
+back to the session once per owner message, with four checks: already settled, can be
+found out, bookkeeping, a recommendation that can be undone. The session goes on with
+what that frees and sends only what is left. A message is already on screen when Stop
+runs, so the owner sees the first version; the question dialog is held back before it
+opens. It reads the end of the message, judges no question and permits nothing. Workers,
+plan mode and every failure path pass. Remove its two entries from
+`.claude/settings.json` to turn it off.
+
 A hook or loop you add yourself exits when every open step is the owner's;
 `docs/graph/protocols/deliver.md` ("When every open step is the owner's") owns
 that rule.

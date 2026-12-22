@@ -1408,7 +1408,8 @@ install before it publishes anything, and the remedy is the steward's decision
 from Phase 3. The install also wires `.claude/resume-hook.py` on `SendMessage`: a
 message to a worker idle past its prompt cache is refused unless it starts
 `continuation: <reason>` (`delegation.continuation`), and `--check` does not
-run it. The plant's spawn log, `docs/graph/plans/spawns.jsonl`, is the plant's
+run it. `.claude/ask-hook.py` on `Stop` and `AskUserQuestion` sends a question for
+the owner back once. The plant's spawn log, `docs/graph/plans/spawns.jsonl`, is the plant's
 record (`delegation.tracing`): the graft keeps it, and Phase 8 attributes the
 graft's own spawns from it.
 

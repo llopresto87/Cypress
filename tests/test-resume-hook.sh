@@ -159,4 +159,18 @@ padded after; x507 "configured 1h, 1h write inside the last 1 MiB of a long tran
 padded before; x507 "configured 1h, 1h write before the last 1 MiB is not seen" 4
 XENV=""
 [[ $x == 0 ]] && echo "  X507 RESUME_GUARD_FOLLOWS_THE_CONFIGURED_CACHE_LIFETIME: 5m, 1h, invalid and unset from each source against 4, 30 and 90 min idle — OK"
+# X995 ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE: a turn ending on a question goes back once per owner message
+A="$W/ask.jsonl"; : > "$A"; x=0
+askenv() { "$PY" -c 'import json, sys
+print(json.dumps({"hook_event_name": "Stop", "prompt_id": "abcdef0123", "transcript_path": sys.argv[1], "last_assistant_message": sys.argv[2], **json.loads(sys.argv[3])}))' "$@"; }
+ask() { askenv "$@" | "$PY" -S "$ROOT/integrations/claude-code/ask-hook.py" >"$W/out" 2>"$W/err"; }
+for m in 'Done. Should I commit it?' 'All set. I am waiting for your decision on item 2.' 'Say "go" and I start.'; do
+  ask "$A" "$m" '{}' && grep -q '"decision": "block"' "$W/out" && grep -q 'ask-hook abcdef01' "$W/out" || { x=1; echo "not sent back: $m"; }; done
+rc=0; ask "$A" '' '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}' || rc=$?; [[ $rc == 2 ]] && grep -q 'permits nothing' "$W/err" || x=1
+quiet() { ask "$@" && [[ ! -s "$W/out" && ! -s "$W/err" ]] || { x=1; echo "held: $2 $3"; }; }
+quiet "$A" 'Done. The build passes and the change is committed.' '{}'
+quiet "$A" 'Fixed the `a ? b : c` branch, see https://x.test/?q=1.' '{}'
+quiet "$A" 'Should I?' '{"stop_hook_active":true}'; quiet "$A" 'Should I?' '{"agent_id":"w1"}'; quiet "$A" 'Should I?' '{"permission_mode":"plan"}'; quiet "$W/none" 'Should I?' '{}'
+echo '[ask-hook abcdef01]' > "$A"; quiet "$A" 'Should I?' '{}'; quiet "$A" '' '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}'
+[[ $x == 0 ]] && echo "  X995 ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE: a question goes back once with the checks; a report, a worker, plan mode and unreadable input pass — OK" || { echo "  X995 ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE — FAIL"; fail=1; }
 if [[ "$fail" == 0 ]]; then echo "test-resume-hook: PASS"; else echo "test-resume-hook: FAIL"; exit 1; fi

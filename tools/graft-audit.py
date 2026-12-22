@@ -369,6 +369,7 @@ ADAPTER_MACHINERY = {
     ".claude/bound-hook.py": "integrations/claude-code/bound-hook.py",
     ".claude/durable-hook.py": "integrations/claude-code/durable-hook.py",
     ".claude/resume-hook.py": "integrations/claude-code/resume-hook.py",
+    ".claude/ask-hook.py": "integrations/claude-code/ask-hook.py",
     ".claude/agent-lint.py": "integrations/claude-code/agent-lint.py",
     ".claude/frontmatter.py": "templates/knowledge-graph/frontmatter.py",
     ".claude/settings.json": "integrations/claude-code/settings.json",

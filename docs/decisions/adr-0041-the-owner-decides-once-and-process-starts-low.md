@@ -63,7 +63,9 @@ would keep about 68% of that test code.
 3. **Ask, tell or just do.** A first version let agents ask only for what the owner
    alone can give; the owner found on 2026-12-22 that it corrected too hard. The
    test is now whether the owner would be unhappy to find out afterwards, and
-   large work starts with one checkpoint on scope. What is asked is asked once, while
+   large work starts with one checkpoint on scope. On Claude Code a hook sends a
+   question back once before the session waits on it, because wording alone left
+   questions already answered or findable. What is asked is asked once, while
    everything the answer does not touch goes on. ADR and spec statuses are the
    session's bookkeeping.
 4. **An authorization covers the steps its act needs and lasts for the unit of

@@ -2806,6 +2806,9 @@ install_claude_code() {
     # Cold-resume guard (PreToolUse on SendMessage; referenced by settings.json).
     place_file "$SEED_ROOT/integrations/claude-code/resume-hook.py" \
                "$PROJECT_DIR/.claude/resume-hook.py"
+    # Question check (Stop, and PreToolUse on AskUserQuestion; referenced by settings.json).
+    place_file "$SEED_ROOT/integrations/claude-code/ask-hook.py" \
+               "$PROJECT_DIR/.claude/ask-hook.py"
     # Mechanical agent-router / roster linter / eval gate, invoked as
     # `python3 .claude/agent-lint.py` by 00-orchestrator.md, the brief
     # templates, and the deliver assertion. Scores .claude/agents/.

@@ -542,6 +542,8 @@ interception is claimed for Prime Agent or Copilot.
 Claude Code wires the execution and continuation guards through `PreToolUse`, on `Bash` → `bound-hook.py` and
 `PreToolUse` on `SendMessage` → `resume-hook.py` (`.claude/settings.json`,
 the cold-resume guard: [row](../DOCUMENTATION.md#enf-cold-resume-guard)).
+It also runs `ask-hook.py` on `Stop` and on `AskUserQuestion`, which sends a question for
+the owner back once ([row](../DOCUMENTATION.md#enf-ask-check)). No other adapter wires it.
 `bound-hook.py` is wired, like `resume-hook.py`, without the
 `|| true` the context hooks carry, so that its exit 2 can turn away a matched
 command that may hang the session. Every failure path inside the script exits 0,

@@ -16,6 +16,7 @@ Projects running CYPRESS had become slow and needy. Small edits went through ful
 
 ### Added
 
+- **A check before you are asked, on Claude Code.** When a session is about to stop on a question for you, it is sent back once to check: did you already answer, can it find out, is it only bookkeeping, can it take its own recommendation? It goes on with what that frees and sends only what is left. You still see the first message. It costs one extra turn, once for each message you send, and permits nothing by itself. Codex, OpenCode, Prime Agent and Copilot do not have it.
 - `brief.py --direct ... --owner-order "<your words>"` records work you told the session to do itself. No tool checks that the words are yours.
 
 ### Fixed

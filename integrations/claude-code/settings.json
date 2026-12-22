@@ -66,11 +66,30 @@
         ]
       },
       {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-$PWD}/.claude/ask-hook.py\"; if [ -f \"$f\" ]; then python3 -S \"$f\"; else printf '%s\\n' \"cypress: hook script missing: $f; the guard is off. Re-run install.sh to restore it.\" >&2; fi"
+          }
+        ]
+      },
+      {
         "matcher": "^(Bash|Write|Edit|MultiEdit|NotebookEdit)$",
         "hooks": [
           {
             "type": "command",
             "command": "f=\"${CLAUDE_PROJECT_DIR:-$PWD}/.claude/durable-hook.py\"; if [ -f \"$f\" ]; then python3 -I -B \"$f\" || exit 2; else echo \"CYPRESS project write guard missing. Restore durable-hook.py before writing.\" >&2; exit 2; fi"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-$PWD}/.claude/ask-hook.py\"; if [ -f \"$f\" ]; then python3 -S \"$f\"; else printf '%s\\n' \"cypress: hook script missing: $f; the guard is off. Re-run install.sh to restore it.\" >&2; fi"
           }
         ]
       }
@@ -112,5 +131,6 @@
   "_bound_hook_comment": "PreToolUse runs bound-hook.py before every Bash call and refuses (exit 2) a blocking-prone command — service control, process signalling, package managers, installers, builds, log followers — that carries neither an explicit bound nor a detached launch. It is a guard, wired without '|| true' on purpose so exit 2 blocks; an existence test around the command lets a missing script allow the call with one stderr line, and install.sh --check names it. Its exit-code contract is in integrations/claude-code/README.md (Hooks).",
   "_status_hook_comment": "SessionStart runs status-hook.py once per session and injects `status-register.py --summary` (open / hotfix / deferred counts and the oldest items) so lifecycle debt is in front of the model before it plans. Not per prompt: the register is a frontmatter scan, and a session sees it once. Fail-open like route-hook, with the same missing-script line.",
   "_resume_hook_comment": "PreToolUse runs resume-hook.py before every SendMessage and refuses (exit 2) a message to a worker idle past its configured worker prompt-cache lifetime unless its first line starts `continuation:` (delegation.continuation). A guard like bound-hook.py, wired without '|| true' and behind the same existence test; every failure path inside it allows.",
+  "_ask_hook_comment": "Stop and PreToolUse on AskUserQuestion run ask-hook.py. A turn about to end on a question for the owner is sent back once per owner message with four checks: already settled, can be found, bookkeeping, a recommendation that can be undone. It grants nothing, and every failure path allows.",
   "_compact_hook_comment": "The main session keeps a bounded file list across compactions. PreCompact requests a handoff, SessionStart compact refreshes the role and rules, and clear discards the list."
 }

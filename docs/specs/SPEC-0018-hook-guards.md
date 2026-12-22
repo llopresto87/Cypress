@@ -261,6 +261,16 @@ activity, and no lifetime configured (300 seconds).
   reaches the core whole and is refused for its `make test`
 - **Check:** covered — `tests/test-bound-hook.sh::oc_expect` (the five `opencode:` cases)
 
+### Contract: ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE
+- **Given:** a Claude Code session about to end its turn on a question for the
+  owner, or to open the `AskUserQuestion` dialog
+- **When:** `ask-hook.py` reads the Stop or PreToolUse payload
+- **Then:** Stop answers `{"decision": "block"}` and the dialog exits 2, each with
+  the four checks and the mark `[ask-hook <prompt id>]`; a transcript already
+  holding that mark, a turn another Stop hook continued, a worker, plan mode, a
+  message whose end asks nothing, and unreadable input are let through
+- **Check:** covered — `tests/test-resume-hook.sh::X995`
+
 ### Contract: NESTED_PLANT_ROUTE_NEVER_SELECTS_THE_ANCESTOR_ROSTER
 - **Given:** the nested plant, with no roster of its own, and the ancestor's
   agent `ancestor-owned` whose trigger is the routed phrase
@@ -494,3 +504,6 @@ session directory of worker transcripts aged once with `os.utime`.
   `PreToolUse` Bash payload to it under ADR-0040. The guard keeps its
   exit-2 refusal contract. Codex wiring and hook trust are separate from
   the core's decision.
+- 2026-12-22 — ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE: rereading past stops showed that
+  wording alone leaves about a third of the needless questions, most already answered
+  or findable, so the check runs at the moment of asking (ADR-0041).
