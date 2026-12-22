@@ -11,6 +11,9 @@ tooltip lands in a compared frame.
 """
 from __future__ import annotations
 
+import json
+import os
+import signal
 import subprocess
 import time
 import unittest
@@ -149,6 +152,22 @@ class SearchAndSidebars(unittest.TestCase):
 
 
 class Window(unittest.TestCase):
+
+    def test_a_terminated_app_saves_its_layout(self):
+        """UIB-S03: a logout's or `kill`'s SIGTERM and SIGHUP save what the
+        window close saves, also with a confirmation card open."""
+        for name, signum, keys in (("SIGTERM", signal.SIGTERM, ()), ("SIGHUP", signal.SIGHUP, ()),
+                                   ("SIGTERM, a card open", signal.SIGTERM, ("ctrl+shift+w",))):
+            with self.subTest(ended_by=name), Session() as session:
+                session.open_console()
+                session.open_console()
+                for key in keys:
+                    session.key(key)
+                    time.sleep(0.5)
+                os.kill(session.app.pid, signum)
+                wait_for(lambda: session.app.poll() is not None, timeout=10, what="the app to exit")
+                nodes = json.loads(session.workspace_json()).get("layout", {}).get("nodes", [])
+                self.assertEqual(len(nodes), 3, "a split of two consoles is not in the saved layout")
 
     def test_window_opens_with_its_top_bar_on_screen_at_2x(self):
         """WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN (UIB-006): Xft.dpi 192, a

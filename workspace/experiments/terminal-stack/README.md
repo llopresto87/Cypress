@@ -645,7 +645,8 @@ panes past 64. A build that does not know the keys opens the first workspace
 alone, and if it saves the layout the other workspaces are gone.
 
 Preference writes queue in the background. Window geometry and changed pane
-layouts save on clean close. A newer layout saved by another window takes
+layouts save on clean close; on Linux and macOS a logout's or `kill`'s SIGTERM or
+SIGHUP closes the window the same way (an open menu has to be dismissed first). A newer layout saved by another window takes
 precedence over a stale edit. Closing before a stalled preferences operation
 returns may leave the last queued change unsaved.
 

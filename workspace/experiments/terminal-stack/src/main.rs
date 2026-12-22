@@ -74,6 +74,8 @@ mod terminal_palette;
 mod terminal_paste;
 mod terminal_pointer;
 mod terminal_selection;
+#[cfg(unix)]
+mod termination;
 mod theme;
 #[cfg(windows)]
 mod winsys;

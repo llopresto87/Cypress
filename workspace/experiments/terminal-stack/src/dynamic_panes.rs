@@ -5198,6 +5198,10 @@ pub(crate) fn run(
         }
         window.hide();
     });
+    #[cfg(unix)]
+    if let Err(error) = crate::termination::close_on_signal(&window) {
+        eprintln!("A logout or kill will not save the layout: {error}");
+    }
     window.handle(move |_, event| {
         if pane_drag::swallow_key(&shortcut_focus.pane_drag, event) {
             return true;
