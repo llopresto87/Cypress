@@ -10,7 +10,7 @@ that a gate instead of an aspiration:
   SHAPE — every spec on disk, whatever its status:
   - contract slugs are unique within the spec;
   - a §9 acceptance criterion that "maps to" a slug maps to a declared one;
-  - a SIGNED spec (product, architect, tester ticked in §0) or a LIVE one
+  - a SIGNED spec (required signers ticked in §0) or a LIVE one
     has a §10 test-mapping row per contract — the specify exit condition,
     checked rather than promised;
   - a live spec carries its sign-offs, EXCEPT a back-written one, which had no promotion to sign and is refused if it carries them (a promotion nobody signed);
@@ -149,7 +149,7 @@ BLOCK_END_RE = re.compile(r"^#{1,3}\s", re.M)
 KINDS = ("test", "run", "review", "covered")
 # What creates a test (`test-first.proportionate-checks`). `design`, a test planned because a
 # contract exists, is read on a row already written and refused on one that is not.
-ORIGINS = ("flow", "bug", "security control", "design")
+ORIGINS = ("flow", "bug", "security control", "invariant", "characterization", "design")
 ROW_STATUSES = ("red", "green", "pending", "skipped")
 # A §10 Test cell is `path::name`, the name running to the end of the cell: a
 # Python function, `Class::method`, or a TypeScript or JavaScript test's title
@@ -279,6 +279,12 @@ def sections(text: str) -> dict[int, str]:
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         out[int(m.group(1))] = text[m.end():end]
     return out
+
+
+def trust_declarations(metadata: str) -> list[str]:
+    """The §0 trust declarations, ignoring the template's explanatory comment."""
+    return [v.split("#", 1)[0].strip().lower() for v in re.findall(
+        r"^[ \t]*-[ \t]*\*\*Trust path:\*\*([^\n]*)", metadata, re.M | re.I)]
 
 
 def signed(text: str) -> tuple[bool, list[str]]:
@@ -453,7 +459,7 @@ def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
             cells = row_cells(lines10[i][1])
             get = lambda k: (cells[col[k]] if col[k] is not None and col[k] < len(cells)
                              else "").strip()
-            out.append({"line": lines10[i][0], "test": get("test").strip("`").strip(),
+            out.append({"line": lines10[i][0], "risk": cells[0], "test": get("test").strip("`").strip(),
                         "covers": get("covers"), "origin": get("origin"),
                         "status": get("status")})
             i += 1
@@ -532,9 +538,8 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
             fails.append(f"{where}: §10 Status {row['status']!r} is not one of "
                          f"{', '.join(ROW_STATUSES)}")
         if st == "pending" and row["origin"].lower() == "design":
-            fails.append(f"{where}: §10 plans a test because a contract exists; a contract is proved by running the "
-                         f"feature (`Check: run`). Drop the row, or name what creates the test: `flow` (a user flow, "
-                         f"finished), `bug` (it broke), `security control` (someone must be refused) (suite-design.set)")
+            fails.append(f"{where}: §10 plans a test because a contract exists; name a concrete risk "
+                         f"and its origin ({', '.join(ORIGINS[:-1])}), or use a run or review where enough")
         if not covers:
             fails.append(f"{where}: §10 row covers nothing; name the contracts "
                          f"it tests in its Covers cell")
@@ -570,13 +575,15 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
                 continue
             if slug not in declared:
                 fails.append(f"{spec.name}: §9 maps to {slug}, which is not a `### Contract:` of this spec")
-    is_signed, missing = signed(text)
+    metadata = re.sub(r"<!--.*?-->", "", secs.get(0, ""), flags=re.S)
+    is_signed, missing = signed(metadata)
     if status not in KNOWN_STATUSES:
         fails.append(f"{spec.name}: unknown status {status!r} — a status outside "
                      f"{sorted(KNOWN_STATUSES)} exempts the spec from every check "
                      f"below, so it is refused rather than honoured")
     live = status in LIVE_STATUSES
-    if form["kinds_spec"] and "tester" in missing:      # no tester designs a new-form spec
+    if (form["kinds_spec"] and "tester" in missing and "test" not in kind.values()
+            and trust_declarations(metadata) in ([], ["no"])):
         missing.remove("tester")
         is_signed = not missing
     # `back-written` means the spec was written AFTER the behaviour, so there

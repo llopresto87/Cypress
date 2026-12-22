@@ -87,6 +87,10 @@ upgrade. Save the original ledger base, rehearse on a copy, and show the
 diff before seeking ratification. Survey project records with
 `tools/graft-shapes.py` even on a recent plant. Follow `graft.migration` for
 dated status moves, optional conversions and questions for the owner.
+Include the [test and decision migration](protocols/graft.md#decision-flow-migration-and-test-ownership)
+even for a v13 plant. Check pending spec and plan rows, dependencies and
+worker assignments together. Preserve completed history and require the
+original decision before recording historical acceptance.
 After authorized placement follow Phase 7's
 engine adoption and run `tools/graft-ready.py` against the applied plant.
 Keep the results separate. For a plant with the former Codex adapter, include

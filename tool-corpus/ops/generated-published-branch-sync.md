@@ -17,8 +17,9 @@
   generated was the one other people worked on. This copy ran a smoke in a
   scratch repository (an export, an idempotent re-run, an operator import
   inside the allowlist, one refused outside it, the pre-commit and pre-push
-  refusals). No regression suite ships with it: build the cases in §6 before
-  trusting an adoption.
+  refusals). The seed's `tests/test-tool-corpus.sh` exercises bootstrap,
+  refusal of unmarked branches and idempotent import. Build the remaining
+  cases in §6 when adopting.
 
 ## 1. What it does
 
@@ -76,14 +77,15 @@ tools/published-sync.sh install-hooks    # copy the three hooks into this clone
 
 ## 3. Approach / algorithm
 
-**Step 0, follow the remote.** `git fetch -q`. If the local published ref is
-an ancestor of the remote one, fast-forward it; if the remote is an ancestor
-of the local one, keep local; if they diverged, stop with "diverged; reconcile
-by hand". The tool never auto-resolves.
+**Step 0, follow the remote.** Query the published ref explicitly, even
+in a single-branch clone. Use the newer of the local and remote tips if
+one descends from the other. Stop on divergence. Validate the selected tip
+before moving the local branch.
 
 **Step 1, import (published to maintainer).** The last export is the newest
-`<published>` commit carrying a `Published-From: <sha>` trailer
-(`git log -1 --grep='^Published-From: '`). For each commit of
+first-parent commit carrying a single `Published-From: <sha>` trailer.
+Reserve this trailer for the exporter. It identifies a full commit ID in
+maintainer history and relies on a trusted publication history. For each commit of
 `git rev-list --reverse --no-merges <last>..<published>`:
 
 A merge commit in that range stops the run first: `--no-merges` would drop
@@ -106,7 +108,12 @@ again.
   trailer, `--allow-empty` so a change the maintainer already has still
   records that it was seen.
 
-The first run finds no `Published-From:` trailer and imports nothing.
+Bootstrap only if the published branch is absent both locally and remotely.
+An existing branch without a usable export marker needs reconciliation.
+Fetch missing history first. If it was never managed by this tool, preserve
+its tip, reconcile operator changes into the maintainer branch, and verify
+the projected tree against the preserved branch before establishing a
+reviewed export baseline. Never invent a marker to silence the refusal.
 
 **Step 2, export without touching the worktree or the index.** Point
 `GIT_INDEX_FILE` at a path inside a fresh temporary directory (an empty file
@@ -302,27 +309,35 @@ git cat-file -e "$MAINT:$EXCLUDE" 2>/dev/null || die 2 "no $EXCLUDE on $MAINT"
 export PUBSYNC_RUNNING=1        # our own commits must not re-trigger the hook
 
 # --- step 0: follow the remote's published branch, never auto-resolve ---
-git fetch -q "$REMOTE" || die 3 "fetch from $REMOTE failed"
-if r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$PUB"); then
-  if l=$(git rev-parse -q --verify "refs/heads/$PUB"); then
-    if [ "$l" != "$r" ]; then
-      if git merge-base --is-ancestor "$l" "$r"; then
-        git update-ref "refs/heads/$PUB" "$r" "$l" || die 3 "cannot move $PUB"
-      elif ! git merge-base --is-ancestor "$r" "$l"; then
-        die 1 "$PUB and $REMOTE/$PUB diverged; reconcile by hand, then re-run"
-      fi
-    fi
-  else
-    git update-ref "refs/heads/$PUB" "$r" || die 3 "cannot create $PUB"
+ref="refs/heads/$PUB"
+l=$(git rev-parse -q --verify "$ref") || [ $? -eq 1 ] || die 3 "cannot inspect $ref"
+old=$l
+remote_tip=$(git ls-remote --refs "$REMOTE" "$ref") || die 3 "cannot inspect $REMOTE/$PUB"
+if [ -n "$remote_tip" ]; then
+  git fetch -q "$REMOTE" "$ref" || die 3 "fetch from $REMOTE failed"
+  r=$(git rev-parse --verify FETCH_HEAD) || die 3 "cannot read fetched tip"
+  if [ -z "$l" ] || git merge-base --is-ancestor "$l" "$r"; then
+    old=$r
+  elif ! git merge-base --is-ancestor "$r" "$l"; then
+    die 1 "$PUB and $REMOTE/$PUB diverged; reconcile by hand, then re-run"
   fi
 fi
 
 # --- step 1: import operator commits made on PUB since the last export ---
-last=""
-git rev-parse -q --verify "refs/heads/$PUB" >/dev/null &&
-  last=$(git log -1 --format=%H --grep='^Published-From: ' "$PUB")
-if [ -n "$last" ]; then
-  merges=$(git rev-list --merges "$last..$PUB") || die 3 "cannot list $last..$PUB"
+last="" prev=""
+if [ -n "$old" ]; then
+  last=$(git log --first-parent -1 --format=%H --grep='^Published-From:' "$old") ||
+    die 3 "cannot read $PUB history"
+  [ -n "$last" ] || die 1 "$PUB exists without a Published-From: trailer; reconcile by hand"
+  prev=$(git log -1 --format='%(trailers:key=Published-From,valueonly)' "$last") ||
+    die 3 "cannot read the export trailer"
+  case "$prev" in ''|*[!0-9a-f]*) die 1 "invalid Published-From: on $last; reconcile by hand";; esac
+  [ "${#prev}" -eq "${#old}" ] && git merge-base --is-ancestor "$prev" "$MAINT" ||
+    die 1 "unknown Published-From: on $last; fetch history or reconcile by hand"
+  if [ "$old" != "$l" ]; then
+    git update-ref "$ref" "$old" "$l" || die 3 "$PUB moved during fetch; re-run"
+  fi
+  merges=$(git rev-list --merges "$last..$old") || die 3 "cannot list $last..$old"
   brought=""
   for m in $merges; do
     b=$(git rev-list "$m^1..$m") || die 3 "cannot list what $m merged"
@@ -332,7 +347,8 @@ $b"
       die 1 "$PUB carries merge commit $m; bring what it changes against its first
 parent into $MAINT by hand, in a commit that carries 'Imported-From: $m', then re-run"
   done
-  for c in $(git rev-list --reverse --no-merges "$last..$PUB"); do
+  commits=$(git rev-list --reverse --no-merges "$last..$old") || die 3 "cannot list $last..$old"
+  for c in $commits; do
     printf '%s\n' "$brought" | grep -qx "$c" && continue
     [ -n "$(git log -1 --format=%H --grep="^Imported-From: $c\$" "$MAINT")" ] && continue
     paths=$(git diff-tree --no-commit-id --name-only -r "$c") || die 3 "cannot list the paths of $c"
@@ -375,13 +391,10 @@ put "$({ git show "$MAINT:.gitignore" 2>/dev/null || true
          printf '\n# maintainer-local paths: never committed on this branch\n'
          git show "$MAINT:$EXCLUDE"; } | blob)" .gitignore
 tree=$(GIT_INDEX_FILE=$idx git write-tree) || die 3 "cannot write the tree; nothing published"
-old=$(git rev-parse -q --verify "refs/heads/$PUB" || true)
 head_sha=$(git rev-parse "$MAINT")
 if [ -n "$old" ] && [ "$tree" = "$(git rev-parse "$old^{tree}")" ]; then
   echo "published-sync: nothing to publish"
 else
-  prev=""
-  [ -z "$last" ] || prev=$(git log -1 --format=%B "$last" | sed -n 's/^Published-From: //p' | tail -1)
   {
     git log -1 --format=%s "$MAINT"
     echo
@@ -399,7 +412,7 @@ else
       die 3 "$PUB moved while publishing; re-run"
   else
     new=$(git commit-tree "$tree" -F "$work/msg") || die 3 "cannot commit; nothing published"
-    git update-ref "refs/heads/$PUB" "$new" || die 3 "cannot create $PUB"
+    git update-ref "$ref" "$new" "" || die 3 "$PUB appeared while publishing; re-run"
   fi
   echo "published-sync: $PUB now $new (from $head_sha)"
 fi
@@ -484,6 +497,8 @@ bare remote:
 - the first export from a maintainer branch with excluded files, nested
   excluded directories and a `!` re-include; the published tree holds exactly
   the expected paths plus the injected files;
+- an existing local or remote published branch without a valid export
+  trailer exits 1 and preserves the operator's tree and both tips;
 - an immediate re-run prints `nothing to publish` and creates no commit;
 - an operator commit inside the allowlist is imported once, with its author
   and an `Imported-From:` trailer, and a second run does not import it again;

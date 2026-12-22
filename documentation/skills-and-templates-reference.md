@@ -257,7 +257,7 @@ work, the newest record and every owner message since its last block);
 sort the uncommitted paths into this session's, a running spawn's, and
 leftovers; diff against the record and write nothing when nothing changed
 (the idempotency rule); write the block (at most 60 lines and 900 words,
-every item a pointer); verify; commit by explicit path; report; stop.
+every item a pointer); verify staged and unstaged hunks, commit wholly owned paths with `git commit --only`, defer shared paths, report and stop.
 Scratch that a later step cites goes to a durable home first.
 
 **When to use.** The context nears its limit, a compaction is coming, or
@@ -917,7 +917,7 @@ tester's challenge) and that kind's evidence.
 
 **Size follows the job.** A spec holds only outcomes somebody can observe. A
 new scope is a new spec or a slice, a finding an existing contract covers is a
-code fix, and past about 40 contracts the author splits or drops.
+code fix, and about 40 contracts triggers a cohesion review. Split only if separate outcomes justify it.
 
 **How to write each section.** A spec is behavior, stated as contracts;
 implementation detail belongs in grill.md §8. §1 Summary (one paragraph); §2
@@ -928,14 +928,14 @@ observable from outside, each with a `Check` kind, plus a declared-values
 table); §5 non-functional (only binding constraints); §6
 data shapes; §7 failure modes (architect + security adversarial cases); §8
 examples (happy, edge, failure, with real values); §9 acceptance criteria
-(product, measurable, mapped to contracts); §10 tests (architect; one
-per user flow and per refusal, its Covers cell naming the contracts; statuses
+(product, measurable, mapped to contracts); §10 tests (the architect proposes one row per selected risk, with
+the contracts named in Covers and the tester reviewing where required. Statuses
 `pending`/`red`/`green`/`skipped`); §11 open questions (a spec with
 open questions stays `draft`).
 
 **The sign-off rule.** A sign-off is a specialist's check of its own
 sections, given in the same visit and ticked by the session; the owner signs
-nothing. A spec is signed with product ✓, architect ✓ and security ✓ (when it touches auth, secrets, payments, uploads,
+nothing. A spec is signed with product ✓, architect ✓, tester ✓ (test kinds, trust paths or legacy specs) and security ✓ (when it touches auth, secrets, payments, uploads,
 external integrations, or AI behaviors). Sign-off goes in §0, the signed spec
 stays `draft` and is enough to implement against, and `active` lands with the
 first evidence its contracts declare. An edit re-opens only the tick whose
@@ -957,9 +957,8 @@ both partial → back up to brainstorm/specify).
 **The kind (`spec-author.contract-kind`).** Each contract's `Check` line names
 what shows it holds: running the feature (`run`, the usual kind), an existing test
 (`covered`), or a reading (`review`). A contract never creates a test; it is `test`
-when the test of its user flow passes through it. When the architect cannot tell, it
-is `run`; on a trust path doubt makes the kind `test`, once, where the rule is
-enforced.
+when a risk justifies a new test. Uncertainty on a trust path requires
+a test at the enforcement point.
 
 **When to use.** Whenever a feature, endpoint, job, function, or AI
 interaction needs a contract the implementer can satisfy and a run can show.
@@ -978,17 +977,14 @@ cover it · design the §10 test set before any increment · consolidate or
 shrink a test suite, duplicate or expensive tests · delete or merge a test,
 which survivor still catches it.
 
-**What it does.** Lists a spec's tests from its user flows, and shrinks a suite that
+**What it does.** Selects tests by risk, and shrinks a suite that
 is inherited or has outgrown its code. Whether a single test is owed, and its shape,
 stay with `skill.test-first`.
 
-**The set (`suite-design.set`).** The architect lists what a user comes to do. Each
-flow leaves one test, which covers the contracts it passes through, written last by
-whoever built the flow. Each point that enforces access, money or the safety of data
-leaves one refusal, written ahead by a separate tester on a trust path. A shipped
-defect later adds its reproduction. A contract no flow test reaches is proved by a
-run. `spec-lint.py` refuses an unwritten row whose origin is only that a contract
-exists. A ruling or a finding adds no row and no case.
+**The set (`suite-design.set`).** The architect proposes tests by risk and
+the tester challenges missing or redundant cases. Share tests across
+contracts when they catch the same failure. A pending §10 row justified
+solely by a requirement fails validation. Independent RED is the default.
 
 **Shrinking (`suite-design.shrink`).** An inherited suite, or one written
 before the design existed, is cut by its own increment after a read-only
@@ -1034,12 +1030,11 @@ test.", reaches all four.
 **The evidence decision (`test-first.proportionate-checks`).** This is the one
 decision procedure for whether a check exists and which evidence suffices.
 Correctness is mandatory and is shown by running the feature the way its user does.
-**The default is no new test.** Three events create a test and nothing else does: a user flow is finished, a shipped defect is fixed, or someone must be refused access, money or data. No
-contract, failure mode, edge case, finding, mutant, template or lint owes one.
-Everything else is run with inputs that tell right from wrong and the result
-reported, or cited to an existing check, or read. A worry is a reason to run
-something now, not to automate it. Wording, positions and markup nobody depends on
-are not pinned (`test-first.budget`). Mutation proof and planted violations belong only to the
+Reuse adequate evidence. Choose new tests for flows, shipped defects,
+security controls, consequential invariants and characterization. Require
+independent regression coverage for shipped defects, concurrency, stateful
+behavior and migrations. Judge test size against detection and maintenance.
+Mutation proof and planted violations belong only to the
 classes `delegation.mutation-at-end` names.
 
 **Test level selection.** Pick the lowest, cheapest stable level that detects
@@ -1401,8 +1396,8 @@ move); "Reference files".
 ## B.8 spec.template.md
 Source: `templates/spec.template.md`
 
-Produces `docs/graph/specs/SPEC-NNNN-<slug>.md`, authored jointly by product +
-architect + tester. Sections: §0 Metadata (identifier; status
+Produces `docs/graph/specs/SPEC-NNNN-<slug>.md`, authored by product and architect
+with tester and security review where applicable. Sections: §0 Metadata (identifier; status
 `draft`/`active`/`implemented`/`superseded`/`back-written`; owner, dates,
 related grill/ADRs/wiki, supersedes/superseded-by, `Contract form: kinds`,
 `Trust path: yes|no`, and the sign-off line
@@ -1417,7 +1412,7 @@ shapes (language-agnostic YAML, cross-link native schemas); §7 Failure modes
 real values); §9 Acceptance criteria (product, measurable, mapped to
 contracts or to a declared value as `DV:<value>`);
 §10 Test design (architect; risk → test `file::name` → Covers → origin → status,
-one row per user flow and per refusal; a legacy spec keeps contract → test name → file → level → status); §11
+one row per chosen risk, sharing coverage where appropriate; a legacy spec keeps contract → test name → file → level → status); §11
 Open questions (a spec with open questions is still `draft`); §12 Changelog.
 In a spec of the earlier form the contract slugs in §4 are what `spec-lint.py`
 scans for in tests; in the kinds form the §10 Covers cell is the link, and
@@ -1676,7 +1671,8 @@ outranks a morphological fold; never a substring), with a floor of two
 distinct confident terms. A strong tier that hits more than three nodes falls
 through. A path route also adds, after the owning node, each seed skill whose
 phrase the task holds, at most `PATH_TIER_SKILL_CAP` (2); a task that holds
-the phrases of more adds none. A task with no signal, or over `LONG_TASK_TERMS` distinct words,
+the phrases of more adds none. When every path hit is inferred, other
+phrase matches can also join the route up to the strong-tier cap. A task with no signal, or over `LONG_TASK_TERMS` distinct words,
 loads nothing and prints a `!` notice naming the next step; root is never
 forced. It expands the `requires` closure eagerly and composed children
 lazily, and prints the loaded set (with summed `est_tokens`) in compact lines,
@@ -1714,7 +1710,7 @@ directory exits 1.
 **Shape — every spec on disk, whatever its status.** Contract slugs are
 unique; a §9 criterion that "maps to" a slug maps to a declared one (a
 hyphenated label such as `AC-P23` is not read as a slug); a
-*signed* spec (product, architect, tester ticked in §0) or a live one has a
+*signed* spec (required signers ticked in §0) or a live one has a
 `Check: run` line or a §10 row per contract; a live spec
 carries its sign-offs, except a back-written one, which had no promotion to
 sign and is refused if it carries them anyway (a promotion nobody signed); an
@@ -1749,7 +1745,7 @@ after; `covered`, the `path::name` of an existing test. A §10 row marked
 `dropped:`, `merged into` or `removed:` covers nothing. The declared-values
 table takes one `run` or `review` Check line for the whole table. An unwritten §10
 row of origin `design` fails: a contract alone creates no test. A spec of the
-kinds form owes no tester sign-off. A spec in the earlier form may label single
+kinds form needs a tester signature when it includes test-kind contracts or guards a trust path. A spec in the earlier form may label single
 contracts; its unlabelled ones keep the slug-in-test link, and a converted spec
 keeps that link until it has a risk table. When any spec uses the form, the run
 prints `contracts by kind:` with counts.
@@ -1798,6 +1794,9 @@ template's own lines, so the form never counts as the plan):
   `not applicable — <reason>`; a template label with nothing after it is
   neither.
 - Every §1 line cites what was read or reads `none — <reason>`.
+- Use one value per execution field. A duplicate `Gate:` line is an error
+  even if the second command passes. Plan checks, execution and export
+  treat `01` and `1` as the same increment and preserve letter suffixes.
 - Every §9 increment names spec contracts, the RED tests it writes (or
   `none — <why>`), a rollback and
   `Depends on:`; a row that depends on a later row, on itself, or on a row
@@ -1809,7 +1808,8 @@ template's own lines, so the form never counts as the plan):
   spec on disk, and every contract of those specs appears in some increment.
 - Kinds: for a contract whose spec gives it a `Check:` line, a `test`
   contract's increment cites a §10 row covering it (its risk text in quotes or
-  its test name), a `run` contract's increment has a `Run:` field and a
+  its test name). A split GREEN can inherit the citation from its RED
+  dependency for the same spec and contract. A `run` contract's increment has a `Run:` field and a
   `review` contract's a `Review:` field, and an increment with no `test`
   contract schedules no RED spawn and has no `Phase: RED`. A contract in the
   earlier form counts as `test` and adds no check, so a plan in today's form

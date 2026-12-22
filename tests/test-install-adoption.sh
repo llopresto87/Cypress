@@ -194,6 +194,7 @@ check_backups() {  # the installer's own backups are not drift
   [[ "$n" -ge 1 ]] || fail "the re-install left no backup under .github/, so this case asserts nothing"
   out="$("$ROOT/install.sh" github-copilot --check --project-dir "$B" 2>&1)" && rc=0 || rc=$?
   [[ $rc -eq 0 ]] || fail "--check must exit 0 over its own backups; got $rc: $out"
+  grep -q "workflow readiness run tools/graft-ready.py" <<<"$out" || fail "--check omitted its scope: $out"
   grep -q "up to date" <<<"$out" || fail "--check reported drift over backups it wrote itself: $out"
 }
 case_check() {

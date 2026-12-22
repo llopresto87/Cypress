@@ -746,7 +746,9 @@ and `tests/helpers/opencode-recovery.ts` for the event cases.
   Bash or an apply_patch command, or OpenCode supplies shell or edit resources
 - **Then:** the guard refuses detected temporary destinations before execution.
   Return exit 2 with project recovery guidance, or deny at permission evaluation.
-  Keep safe reads and recovery copies possible. Preserve earlier denials.
+  Keep safe reads and recovery copies possible, including Git status, show
+  and diff in temporary worktrees and comparisons with a temporary input.
+  Refuse volatile output options and redirections even on read commands.
 - **And:** a missing write guard blocks matched actions. On Claude Code keep
   direct edit denies in project permissions as well. The installer checks
   the required entries. The check never executes project-supplied guard code.

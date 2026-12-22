@@ -105,7 +105,7 @@ ready, in flight, held and why, the expected-red list) is one read, `python3 doc
 of the plan, the spawn log, the batch record, the question files and the commits, each naming its increments. A RED and
 its GREEN are separate §9 increments, and the GREEN names the RED in `Depends
 on:`, so the RED falls in an earlier wave with no rule needed to put it there.
-On the merged path (`tiers.execution-paths`) a low-band RED off trust paths and
+On the merged path (`tiers.execution-paths`) an explicitly mechanical, eligible single-contract RED and
 its own GREEN go to one implementer spawn together, once the RED is ready and
 the GREEN's other dependencies are satisfied; the RED counts as observed when
 the hand-back records it failing for the right reason before the code.
@@ -127,7 +127,7 @@ file and the shapes of an entry and a ruling are `delegation.question-file`, in
 
 **When a dependency is satisfied.** A RED's own GREEN is the increment that
 turns it green: the GREEN or prose increment whose `Depends on:` names the RED
-and whose `Spec contracts:` include one of the RED's. For its own GREEN, a RED
+and whose `Spec contracts:` include one of the RED's exact spec ID and contract pairs. For its own GREEN, a RED
 is satisfied once the orchestrator has observed it red for the right reason
 and recorded its hashes (`delegation.green-self-test`). For every other
 dependent, a RED is satisfied only when its own GREEN has committed, because

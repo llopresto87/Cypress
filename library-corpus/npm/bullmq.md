@@ -181,11 +181,15 @@ default is `ioredis`, which this page cites but does not own.
 - **Failures leak and go unrecorded** (read from the 5.81 source). Failed jobs
   keep stack traces in Redis unless `stackTraceLimit: 0`. A job past
   `maxStalledCount` is failed on a worker's next fetch without the processor
-  being run again, so the handler's terminal write never happens: repeat it in a
-  `failed` listener, idempotent and conditional on the record still being in
-  progress.
+  being run again. A worker's `failed` listener can also observe a failed
+  attempt with a retry pending. Check the persisted job state before writing
+  a terminal outcome. Only finalize a confirmed terminal failure, once,
+  while the matching application record is still in progress. Reconcile
+  missing jobs or lost notifications separately.
 
 ## Testing
+- Exercise a failed attempt followed by success and a job that exhausts
+  its retries. Only the latter should write a terminal failure.
 - Upstream ships no in-memory queue. Tests of real queue behaviour run
   against a real Redis (a disposable container) or, on the 6 line, the
   PostgreSQL backend; the backend factory argument also lets a test inject a

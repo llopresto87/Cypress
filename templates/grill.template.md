@@ -59,8 +59,9 @@ belongs outside the current scope.
     plant's doctrine defines, or "none defined"): <lever: the owner's
     answer, or "default: <value>">
   - Owner-only prerequisites: <step, the increment that needs it, status>
-  - Scoped standing grant: <the named non-production acts and targets
-    the owner granted for this unit of work, or "none asked">
+  - Scoped standing grant: <none asked, or actor, permitted non-production
+    actions, precise targets, grant date and source, expiry (unit completion
+    by default), revocation status and date if revoked>
 - Latency constraints:
 - Compliance constraints:
 - Maintenance constraints:
@@ -134,7 +135,11 @@ Why and how: `grill.increment-shape` in protocols/grill.md.
 - Files touched:
 - Design: <routine or consequential> — <references to reconciled decisions, relevant paths and verification basis; RED/GREEN from the readiness floor only>
 - Visual design: <the docs/graph/design/ leaves that govern this increment's interface experience, e.g. `design/checkout.md`; optional, present only when one does: a change to a named leaf holds the increment until record-design runs again>
-- Tests to write (RED): <the §10 rows this increment turns red: the test of the user flow it completes, or a refusal; else `none — <why>`, the usual value>
+- Tests to write (RED): <cite the §10 risks, or `none — <why>` including the preceding RED if applicable>
+<!-- Independent tester by default. Only for a qualifying single-contract RED
+under delegation.effort-scale add the following line outside this comment.
+- Test authorship: mechanical
+-->
 - Run: <the command that proves a `run`-kind contract; present only when the increment has one>
 - Review: <what the reviewer confirms for a `review`-kind contract; present only when the increment has one>
 - Behavior added:

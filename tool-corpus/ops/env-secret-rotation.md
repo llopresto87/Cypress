@@ -57,15 +57,16 @@ rotate.sh [--env-file <path>] --check         # report which keys still hold pla
   secret.
 - **`all`:** generated keys first, then the supplied keys in a fixed,
   documented stdin order (one value per line), so a caller can pipe them. A
-  class with no key configured is skipped; the explicit per-class subcommand
-  with no key still fails.
+  class with no key configured is skipped. Stage all values in memory and
+  reject invalid or duplicate names and missing values before rewriting.
+  An empty batch leaves the file alone.
 - **Argument rails:** `--env-file` with no value, or a value starting with
   `--`, dies "requires a path value" instead of falling through to the default
   path; an unknown `--flag` dies; a bare positional after the key is ignored
   and never taken as a secret value.
 - **Atomic in-place rewrite:** write the new file to a **temp file** in the same
-  directory, rewrite the single `KEY=value` line while copying **every other
-  line byte-for-byte** (preserve comments, blanks, ordering), then `mv` the
+  directory, replace every requested `KEY=value` while copying other lines
+  (preserve comments, blanks, ordering), append missing keys, then `mv` the
   temp over the original. A crash mid-write never leaves a half-written secret
   file. The temp file and its cleanup `trap` live in a **subshell**: a global
   `trap … EXIT` / `trap - EXIT` clobbers the caller's EXIT trap when the code is
@@ -141,17 +142,33 @@ refuse_if_tracked() {                  # asked from the file's own directory
   fi
 }
 
-rewrite_key() (                        # subshell: the trap never touches the caller's
-  key="$1" val="$2"
+keys=() values=() count=0
+queue_key() {
+  local i
+  [[ $1 =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || die "invalid key name (nothing written)"
+  for ((i=0; i<count; i++)); do
+    [[ ${keys[i]} != "$1" ]] || die "duplicate key $1 (nothing written)"
+  done
+  keys[count]=$1; values[count]=$2; count=$((count + 1))
+}
+
+rewrite_batch() (                      # subshell: the trap never touches the caller's
+  trap 'exit 3' ERR
   mode="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%Lp' "$ENV_FILE")"
   safe="$(printf '%o' $(( 8#$mode & 8#600 )))"   # intersect: never widen a 400 file
   tmp="$(umask 077; mktemp "${ENV_FILE}.XXXXXX")"; trap 'rm -f "$tmp"' EXIT
-  found=
+  found=()
   while IFS= read -r line || [ -n "$line" ]; do
-    if [[ "$line" == "$key="* ]]; then printf '%s=%s\n' "$key" "$val" >> "$tmp"; found=1
-    else printf '%s\n' "$line" >> "$tmp"; fi
-  done < "$ENV_FILE"
-  [ -n "$found" ] || printf '%s=%s\n' "$key" "$val" >> "$tmp"
+    for ((i=0; i<count; i++)); do
+      if [[ "$line" == "${keys[i]}="* ]]; then
+        line="${keys[i]}=${values[i]}"; found[i]=1; break
+      fi
+    done
+    printf '%s\n' "$line"
+  done < "$ENV_FILE" > "$tmp"
+  for ((i=0; i<count; i++)); do
+    [ -n "${found[i]:-}" ] || printf '%s=%s\n' "${keys[i]}" "${values[i]}" >> "$tmp"
+  done
   chmod "$safe" "$tmp"; mv "$tmp" "$ENV_FILE"
 )
 
@@ -160,13 +177,13 @@ generate_key() {
   local val                             # errexit ignores a failed $( ) in an argument
   val="$(openssl rand -base64 "${BYTES:-32}" | tr -d '\n')" && [ -n "$val" ] ||
     die "openssl failed (nothing written)" 3
-  rewrite_key "$1" "$val"
+  queue_key "$1" "$val"
 }
 
 set_key() {                            # one value from stdin, never empty
   local val; IFS= read -rs val || true; echo >&2
   [ -n "$val" ] || die "no $1 provided on stdin (nothing written)"
-  rewrite_key "$1" "$val"; warn_if_init_once "$1"
+  queue_key "$1" "$val"
 }
 
 args=()
@@ -189,7 +206,7 @@ case "${1:-}" in
             refuse_if_tracked; generate_key "$2";;
   set)      [ -n "${2:-}" ] || die "usage: rotate.sh set <KEY>"
             refuse_if_tracked; set_key "$2";;
-  all)      refuse_if_tracked
+  all)      refuse_if_tracked; set -f  # no pathname expansion of configured key lists
             for k in $GENERATE_KEYS; do generate_key "$k"; done   # generated first
             for k in $SUPPLY_KEYS; do set_key "$k"; done;;        # then stdin, in order
   --check)  [ -r "$ENV_FILE" ] || die "cannot read $ENV_FILE" 3
@@ -197,9 +214,13 @@ case "${1:-}" in
             while IFS='=' read -r k v || [ -n "$k" ]; do
               case "$k" in ''|'#'*) continue;; esac   # blank and comment lines
               case "$v" in changeme|REPLACE_ME|""|CHANGE_ME) echo "placeholder: $k"; bad=1;; esac
-            done < "$ENV_FILE"; [ "$bad" -eq 0 ];;
+            done < "$ENV_FILE"; exit "$bad";;
   *) die "usage: rotate.sh [--env-file <path>] {generate <KEY>|set <KEY>|all|--check}";;
 esac
+if [ "$count" -gt 0 ]; then
+  rewrite_batch
+  for k in "${keys[@]}"; do warn_if_init_once "$k"; done
+fi
 ```
 
 ## 5. Pitfalls and sharp edges
@@ -252,6 +273,10 @@ esac
   a leak (logs, CI output).
 
 ## 6. Tests that cover it
+
+For `all`, omit the last supplied value after staging earlier values and
+verify that the original bytes and mode survive. Repeat with a duplicate
+key, then check a successful batch replaces and appends keys together.
 
 Cover: `generate` produces a high-entropy value and preserves all other lines
 byte-for-byte; `generate` on a key listed in `INIT_ONCE_KEYS` refuses and

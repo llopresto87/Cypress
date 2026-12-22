@@ -288,11 +288,11 @@ following value-search hits; each store's erasure key exists on every
 historical record, older points and renamed collections included, or
 the gap becomes a register row; erasure status and each store's purge
 outcome are separate visible fields; one lock serializes the purge job
-and erasure against writers. Persisted operator error text is personal
-data, because driver detail lines carry row values: store the first
-line only, capped, and include it in erasure. Evidence is redacted, not
-deleted, so its hash stays verifiable;
-where a statutory retention duty overrides erasure, redact the personal
+and erasure against writers. Use an allowlisted error code and a correlation ID.
+Even the first driver error line can expose personal data. Include retained
+diagnostics in erasure. Audit redaction as a new version with its own digest.
+A prior digest describes only the original bytes. Retain it only if permitted.
+Where a statutory retention duty overrides erasure, redact the personal
 fields and stamp the record, citing the provision. Retention is set per
 record class by accountability value, not one global window, and
 retention periods are data changed only by migrations; a rotation

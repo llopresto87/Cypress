@@ -14,9 +14,13 @@ otherwise, and each proof happens at a fixed stage:
   from the bytes' own signature, an empty upload is refused, and the size cap
   applies. The type the server detected is the only type trusted; the
   client's declared type and file name are not.
-- **The heavy decode runs off the request path,** as a job in an isolated
-  worker. A post-decode stage enforces the pixel and dimension caps, guards
-  against decompression bombs, and records a reason when decoding fails.
+- **Limit resources before decoding.** Use an isolated worker off the request
+  path. Set worker memory, CPU and wall-time limits and configure decoder
+  limits before opening the input. Reject excessive dimensions, total pixels
+  across frames or frame counts before allocating output buffers. Treat
+  headers as untrusted, enforce limits during expansion and validate the
+  actual decoded result. Test a tiny compressed input advertising enormous
+  dimensions and record a stable failure reason even if the worker dies.
 - **Delivered variants never keep the original's metadata.**
 - **Failures are explicit:** an invalid upload is a 422, an asset that is not
   ready yet is a 409, a job that cannot succeed ends in a terminal failed

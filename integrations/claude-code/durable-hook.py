@@ -53,6 +53,32 @@ def program(text, cwd):
         volatile(m[1], cwd) for m in LITERAL.finditer(text))
 
 
+def git_read(args):
+    """Recognize inspection commands, including a repository under a temp root.
+    Allow only known read options. Git accepts abbreviated option names.
+    Redirections are checked separately, before this classification.
+    """
+    while args:
+        if args[0] == "-C" and len(args) > 1:
+            args = args[2:]
+        elif args[0] in ("--no-pager", "--no-optional-locks"):
+            args = args[1:]
+        else:
+            break
+    if not args or args[0] not in ("status", "diff", "show", "log", "ls-files", "ls-tree"):
+        return False
+    for arg in args[1:]:
+        if arg == "--":
+            break
+        if arg.startswith("-") and not re.fullmatch(
+                r"-(?:[sbpuazrltv]+|n?\d+|U\d+)|--(?:short|branch|porcelain(?:=v[12])?|"
+                r"untracked-files(?:=all|=normal|=no)?|no-index|name-only|name-status|stat|"
+                r"cached|staged|check|quiet|exit-code|no-color|no-ext-diff|no-textconv|"
+                r"oneline|patch|no-patch|all|pretty(?:=.*)?|format=.*|max-count=\d+)", arg):
+            return False
+    return True
+
+
 def shell(command, cwd):
     values = {"PWD": cwd, "HOME": os.path.expanduser("~")}
     command = DATA.sub(r"\1", command)
@@ -104,6 +130,8 @@ def shell(command, cwd):
             cwd = values["PWD"] = os.path.join(cwd, os.path.expanduser(rest[-1]))
             continue
         simple = not any("`" in x or "$(" in x for x in part)
+        if simple and name == "git" and git_read(rest):
+            continue
         if simple and name in READ:
             if name in ("printf", "echo") and word == "|" and program(" ".join(rest), cwd):
                 return True  # piped text can become the destination of xargs or a shell

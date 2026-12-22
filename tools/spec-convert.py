@@ -94,7 +94,7 @@ DEFAULT_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__",
                      "dist", "build", "target", ".next"}
 
 # the plan lint's own patterns (templates/knowledge-graph/grill-lint.py)
-INCREMENT_RE = re.compile(r"^###\s+Increment\s+(\d+(?:[a-z][a-z0-9]*)?)\b", re.M)
+INCREMENT_RE = re.compile(r"^###\s+Increment\s+0*([0-9]+(?:[a-z][a-z0-9]*)?)\b", re.M)
 CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
 ENGINES = ("spec-lint.py", "grill-lint.py")
 

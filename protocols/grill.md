@@ -308,6 +308,11 @@ later increments that rely on it cite it as already written. The planner
 cites a flow's test in the increment that completes the flow, and `none` in
 the ones before it, which run what they built. Slicing creates no test.
 
+The tester owns RED by default. A GREEN depending on that RED names
+`none — increment N wrote it` and inherits the citation for the same contract.
+Only the mechanical exception in `delegation.effort-scale` may opt in with
+`- Test authorship: mechanical` on RED. Leave the field out otherwise.
+
 An increment is ready when it names its spec contracts, its cited §10 tests
 (or its `none`), the `Run:` or `Review:` its kinds call for, its rollback, and its
 dependencies. An increment missing any of them is re-sliced, and so is one

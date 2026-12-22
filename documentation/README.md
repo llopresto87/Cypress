@@ -1,6 +1,6 @@
 # CYPRESS Documentation
 
-Human-readable documentation for the CYPRESS seed system (version 13.0.0).
+Human-readable documentation for the CYPRESS seed system (version 14.0.0).
 
 ## Start here
 
@@ -8,6 +8,11 @@ Human-readable documentation for the CYPRESS seed system (version 13.0.0).
   first. It explains what CYPRESS is, the core mental model, the eight rules, the
   tiers, the knowledge graph, delegation, the reverse loop, install/grow, tests,
   and a glossary.
+
+- [Upgrading to v14](../INSTALL.md#upgrading-to-v14) covers pending tests,
+  review assignments, permissions and the checks to run before resuming.
+- [Who writes and runs tests](../DOCUMENTATION.md#green-runs-its-own-tests)
+  explains when an implementer may take a mechanical test and its fix.
 
 ## Feature guides
 

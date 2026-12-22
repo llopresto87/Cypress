@@ -58,11 +58,10 @@ would give the next agent on the team before they implement it.
 **Size follows the job.** A spec holds the outcomes somebody can observe, and
 only those. A regex, a command line, a file layout or a message text belongs to
 the code unless a caller depends on it, because every one written here turns a
-code fix into a spec amendment. New scope is a new spec (or a slice,
-`specify.flow`), never another block on the nearest existing one: when a spec
-passes about 40 contracts, or a finding would add a contract nobody asked for,
-stop and split or drop. A finding that an existing contract already covers is a
-code fix, not a new contract. A disposable or internal tool gets a handful of
+code fix into a spec amendment. Review cohesion at about 40 contracts. Split when
+outcomes or lifecycles diverge, keep a coherent spec together, and drop
+unrequested scope. A finding already covered by a contract is a code fix.
+A disposable or internal tool gets a handful of
 contracts.
 
 ### §2 Scope
@@ -110,11 +109,11 @@ returned value, a queried record, an emitted event).
 line as you write the contract: what running the feature would show if it held
 (`run`, the usual kind), an existing test (`covered`), or a reading (`review`).
 A contract never creates a test (`test-first.proportionate-checks`; the default
-is no new test); it is `test` when the one test of its user flow passes through
-it. When you cannot tell, it is `run`; on a trust path doubt makes the kind
-`test`, once, where the rule is enforced. A declared value with nothing
+is no new test). Use `test` for a risk that needs lasting detection beyond
+existing evidence. On a trust path doubt makes the kind `test` at the
+enforcement point. A declared value with nothing
 to get wrong (a label, a route, a flag, a key) is a row of the Declared
-values table, not a contract. A challenge from a reviewer or security, and your answer, go
+values table, not a contract. A challenge from the tester, reviewer or security, and your answer, go
 on the contract's `Challenge` line.
 
 ### §5 Non-functional requirements
@@ -173,7 +172,7 @@ worker can run them.
 
 ### §10 Test design (architect)
 
-One row per user flow, and one per point that must refuse someone
+One row per chosen risk, sharing tests across contracts
 (`suite-design.set`). The template's §10 holds the columns and values.
 
 ### §11 Open questions
@@ -191,8 +190,10 @@ when every sign-off below that applies is recorded, and a signed `draft` is
 enough to plan against, test and implement:
 - **product ✓** confirms §3 and §9 reflect the user outcome.
 - **architect ✓** confirms §4, §6, §7 are coherent.
-- **tester ✓** only in a spec of the earlier form. No tester designs or signs a
-  spec of the kinds form.
+- **tester ✓** for a test-kind contract, a trust path or a legacy spec.
+  Challenge the evidence and §10 coverage independently, including weak
+  `run` decisions, before signing. No tester tick for a kinds spec limited
+  to `covered`, `run` and `review` off trust paths.
 - **security ✓** if the spec touches auth, secrets, payments, uploads,
   external integrations, or AI behaviors that act on data.
 

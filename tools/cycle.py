@@ -10,10 +10,10 @@ and why, what the tip may see red, and whether the RED hashes still hold
   - the spawn log, `spawns.jsonl` beside the plan (`brief.py` writes it);
   - the batch record, `docs/graph/plans/<unit>/batch-record.txt`;
   - the question files, `docs/graph/plans/<unit>/questions/batch-<N>.md`;
-  - git: an increment has landed when every contract slug its §9 row names
-    appears in the slug of a GREEN commit subject on the current branch of
-    the plant or of any git repository directly under the plant root, in
-    the format `test-first.cycle` defines (`feat(<scope>): <slug> — implements
+  - git: every §9 contract needs a GREEN subject with the same spec ID
+    and slug on the current branch. An explicit child repository path
+    restricts the search to that checkout. Unqualified rows search the
+    plant and its immediate repositories. Subjects follow `test-first.cycle` (`feat(<scope>): <slug> — implements
     SPEC-NNNN`, `fix(<scope>): <slug> — fixes SPEC-NNNN`, or the earlier
     `fix(<scope>): <slug> — adds regression for SPEC-NNNN`); a
     RED, spec or plan commit naming the slug lands nothing. The result is an
@@ -45,13 +45,14 @@ a result is reused only when the command, the stated environment and the bytes o
 every named input are the same, it is within its freshness, it did not depend on
 external state, and it was not made by a role the check excludes (`verify.reuse`).
 
-The plan is read by the nearest grill-lint.py that carries `plan_graph` and
-`pack`: the plant's own, else the seed template placed beside it under
+The nearest grill-lint.py with plan parsing, packing and canonical increment
+references reads the plan. The plant's copy precedes the seed template under
 docs/graph/templates/; a report read through the template names it on an
 `engine:` line after the header. A plan whose §9 holds no increments is
-refused with one line that says so, never reported as an empty cycle.
+refused, as are duplicate live fields and IDs that differ only by leading zeros.
 
-The report (stdout), in this order: the `cycle:` header; `ready RED tester:`,
+The report (stdout), in this order: the `cycle:` header; `ready RED tester:`
+(or `ready RED implementer:` for a single authorized mechanical pair),
 `ready prose writer:`, `ready GREEN implementer:` per batch, or `ready: nothing
 is ready to spawn`; `in flight:`; `waits:`; `held:` with the one condition of
 `delegation.waves` that holds it; `expected-red:`; `not run:`; `mismatch:`;
@@ -61,7 +62,8 @@ matches its hash (the GREEN is re-briefed from the recorded RED); 2 with one
 stderr line `cycle: <file>[:<line>]: <reason>` on malformed input or a
 refused write, and no report.
 
-`gate N` and `precheck N` run through that ledger: a recorded pass for the same command, tree, authored sheet and
+`gate N` and `precheck N` check the associated live RED files before running
+or reusing evidence and again before handback. They run through that ledger: a recorded pass for the same command, tree, authored sheet and
 environment also needs recorded execution proof for a behavioral gate. An interpreted run is recorded (a timeout, an interruption or an uninterpretable
 result never is), and a run that cannot show a test executed has not passed; a non-test gate says
 `non-test` in its `Gate:` line. `precheck` sorts the files changed since the worker's brief was
@@ -72,8 +74,8 @@ attribute them, and weighs the row's tests against its code. `test-size` weighs 
 writes, each atomic (a temporary file and a rename). The record's line format
 has one home, `delegation.green-self-test` in method/delegation-cycle-economy.md.
 A plan whose §0 carries `Design readiness: from N` governs its RED and GREEN
-increments from N (`specify.implementation-readiness`): each needs a recorded,
-current design before it is ready. A row's optional `Visual design:` line
+increments from N (`specify.implementation-readiness`). A routine design line
+suffices until a causal hold needs an explicit resolution. A row's optional `Visual design:` line
 names docs/graph/design/ leaves whose bytes join that design, so a changed leaf
 holds the increment; a path outside that directory is refused. The record says
 the design was reconciled; the tool does not judge whether it is right.
@@ -105,10 +107,9 @@ REVISION_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 UPSTREAM = {"requirement", "design", "specialist", "context", "plan", "capability"}
 # An id is grill-lint.py's INC_ID: a number, optionally lettered (`35d4`).
 POSITIVE_INC_ID = r"[1-9][0-9]*(?:[a-z][a-z0-9]*)?"
-NAMED_RE = re.compile(r"\bincrements?\s+(\d+(?:[a-z][a-z0-9]*)?(?:\s*(?:,|and|to|-|–)\s*\d+(?:[a-z][a-z0-9]*)?)*)\b", re.I)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SLUG_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
-GREEN_SUBJECT = re.compile(r"^(?:feat|fix)\([^)]*\): (.+?) — (?:implements|fixes|adds regression for) SPEC-\d+\s*$")
+GREEN_SUBJECT = re.compile(r"^(?:feat|fix)\([^)]*\): (.+?) — (?:implements|fixes|adds regression for) (SPEC-\d+)\s*$")
 # Children of the plant root never searched for a nested code repository.
 NOT_CODE = {"tmp", "build", "dist", "out", "target", "node_modules"}
 TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|androidTest)(/|$)|(^|/)test_[^/]*$"
@@ -146,7 +147,7 @@ def grill_lint(rel=str, engines=None):
             spec = importlib.util.spec_from_file_location("cypress_grill_lint", path)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key", "ordered_tests")):
+            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key", "ordered_tests", "canonical_inc", "increment_refs")):
                 mod.ENGINE_PATH = path
                 return mod, older
             older = older or path
@@ -154,20 +155,6 @@ def grill_lint(rel=str, engines=None):
         raise Refusal(f"{rel(older)}: predates cycle.py (no plan_graph or pack), and so does every "
                       f"engine beside it; graft the plant")
     raise Refusal(f"{HERE / 'grill-lint.py'}: not found beside cycle.py")
-
-
-def named(text: str) -> set[str]:
-    """Increment ids a text names: `increment 7`, `increments 3, 4`, `1-8`, `35d4`."""
-    out: set[str] = set()
-    for m in NAMED_RE.finditer(text or ""):
-        parts = re.split(r"\s*(?:,|and)\s*", m.group(1))
-        for p in parts:
-            r = re.split(r"\s*(?:to|-|–)\s*", p)
-            if len(r) == 2 and r[0].isdigit() and r[1].isdigit() and 0 <= int(r[1]) - int(r[0]) <= 1000:
-                out.update(map(str, range(int(r[0]), int(r[1]) + 1)))
-            else:  # a lettered endpoint (`35d4`) names itself; no expansion
-                out.update(x for x in r if x)
-    return out
 
 
 def git(top: Path, *args: str) -> subprocess.CompletedProcess:
@@ -244,11 +231,12 @@ def design_section(text: str) -> str:
     return "\n".join(out)
 
 
-def own_blocks(text: str, own: set[str], every: set[str], n: str) -> str:
+def own_blocks(text: str, own: set[str], every: set[str], n: str, gl=None) -> str:
     """A shared section as one increment's design reads it (design-v3): a block
     (a table row, a list item, a fenced block or a paragraph) that names other
     contracts or increments, and none of this one's, belongs to them and is left
     out. A block that names none is shared and stays, so a doubt holds."""
+    gl = gl or grill_lint()[0]
     blocks, cur, fence = [], [], False
     for line in text.splitlines():
         s = line.strip()
@@ -271,10 +259,9 @@ def own_blocks(text: str, own: set[str], every: set[str], n: str) -> str:
     out = []
     for b in blocks:
         body = "\n".join(b)
-        named = {w for w in re.findall(r"\b[A-Z][A-Z0-9_]*\b", body) if w in every}
-        incs = {x for m in re.finditer(r"\bincrements?\s+((?:\d+[a-z]?\d*(?:\s*(?:,|and|to|–|-)\s*)?)+)", body, re.I)
-                for x in re.findall(r"\d+[a-z]?\d*", m.group(1))}
-        if body.strip() and (not (named or incs) or named & own or str(n) in incs):
+        contracts = {w for w in re.findall(r"\b[A-Z][A-Z0-9_]*\b", body) if w in every}
+        incs = gl.increment_refs(body)
+        if body.strip() and (not (contracts or incs) or contracts & own or str(n) in incs):
             out.append(body)
     return "\n".join(out)
 
@@ -284,9 +271,9 @@ def design_floor(gl, sections: dict) -> str | None:
     values = DESIGN_RE.findall(gl.mask_fences(sections.get(0, "")))
     if not values:
         return None
-    if len(values) != 1 or not re.fullmatch(rf"from {POSITIVE_INC_ID}", values[0]):
+    if len(values) != 1 or not re.fullmatch(rf"from 0*{POSITIVE_INC_ID}", values[0]):
         raise Refusal("§0 Design readiness must occur once as `from N` (positive increment number)")
-    return values[0].split()[1]
+    return gl.canonical_inc(values[0].split()[1])
 
 
 def meaningful(value: str) -> bool:
@@ -339,7 +326,7 @@ def spec_design(gl, path: Path, slugs: set[str], *, cycle=None, own: str = "") -
         index = cycle.design_specs[path]
     common, selected, trust, shared, sections = index
     if own:
-        common = shared + [f"§{k}: {v if k == 5 else own_blocks(v, slugs, set(selected), own)}"
+        common = shared + [f"§{k}: {v if k == 5 else own_blocks(v, slugs, set(selected), own, gl)}"
                            for k, v in sections.items()]
     for slug, block in selected.items():
         if block is None and slug in slugs:
@@ -400,9 +387,9 @@ class Cycle:
         self.plan_sections = gl.sections(text)
         self.design_floor = design_floor(gl, self.plan_sections)
         sheets = SHEET_RE.findall(gl.mask_fences(self.plan_sections.get(0, "")))
-        if sheets and (len(sheets) != 1 or not re.fullmatch(rf"from {POSITIVE_INC_ID}", sheets[0])):
+        if sheets and (len(sheets) != 1 or not re.fullmatch(rf"from 0*{POSITIVE_INC_ID}", sheets[0])):
             raise Refusal("§0 Build sheets must occur once as `from N` (positive increment number)")
-        self.sheet_floor = sheets[0].split()[1] if sheets else None
+        self.sheet_floor = gl.canonical_inc(sheets[0].split()[1]) if sheets else None
         fails: list[str] = []
         incs = gl.increments(self.plan_sections.get(9, ""), fails, self.plan)
         self.inc_blocks = {n: (title, block) for n, title, block in incs}
@@ -415,20 +402,25 @@ class Cycle:
         graph, efforts, defect, _libs, _refs = gl.plan_graph(incs, fails)
         numbers = [n for n, *_ in graph]
         if defect or len(set(numbers)) < len(numbers):
+            for reason in fails:
+                if "is written twice" in reason:
+                    raise Refusal(f"{self.rel(self.plan)}: {reason}")
             raise Refusal(f"{self.rel(self.plan)}: §9 has dependency defects or duplicate increment "
                           f"numbers; grill-lint.py names them")
         self.graph = graph
         self.order = {n: i for i, n in enumerate(numbers)}
         self.deps = {n: list(dict.fromkeys(d)) for n, _t, d, *_ in graph}
         self.phase = {n: (ph.split()[0] if ph else "") for n, *_, ph, _f in graph}
+        self.qualified = {n: set(refs) for n, _t, _d, _l, refs, *_ in graph}
         self.contracts = {n: {c.split("/", 1)[1] for c in refs} for n, _t, _d, _l, refs, *_ in graph}
         self.tokens = gl.file_tokens(graph)
         self.label = gl.effort_labels(graph, efforts)
         self.own_greens = {r: [g for g in numbers if self.phase[g] in ("GREEN", "prose")
-                               and r in self.deps[g] and self.contracts[g] & self.contracts[r]]
+                               and r in self.deps[g] and self.qualified[g] & self.qualified[r]]
                            for r in numbers if self.phase[r] == "RED"}
 
     def _known(self, n: str, where: str) -> str:
+        n = self.gl.canonical_inc(n)
         if n not in self.order:
             raise Refusal(f"{where}: increment {n} is not in §9 of {self.rel(self.plan)}")
         return n
@@ -552,7 +544,7 @@ class Cycle:
                 raise Refusal(f"{shown}:{i}: not a JSON object")
             # Compare numeric, legacy string and lettered log entries as plan IDs.
             if isinstance(row.get("increments"), list):
-                row["increments"] = [str(n) for n in row["increments"]]
+                row["increments"] = [self.gl.canonical_inc(str(n)) for n in row["increments"]]
             self.spawns.append(row)
 
     def _read_questions(self):
@@ -592,25 +584,33 @@ class Cycle:
                 yield child
 
     def _read_commits(self):
-        named_slugs = set()
-        has_history = False
-        for root in self._commit_roots():
+        roots = list(self._commit_roots())
+        children = {p.name: p for p in roots[1:]}
+        histories = {}
+        for root in roots:
             marker = root / ".git"
             if marker.is_symlink() or not (marker.is_dir() or marker.is_file()):
                 continue
             log = git(root, "log", "--format=%s", "HEAD")
             if log.returncode:
                 continue
-            has_history = True
+            refs = histories[root] = set()
             for line in log.stdout.splitlines():
                 if match := GREEN_SUBJECT.match(line):
-                    named_slugs.update(SLUG_RE.findall(match.group(1)))
+                    refs.update(f"{match[2]}/{slug}" for slug in SLUG_RE.findall(match[1]))
+        # A child-qualified path binds the evidence to that checkout. A RED
+        # naming only a local test follows its GREEN's repository. Older plans
+        # with no repository paths keep the umbrella-wide search.
+        scopes = {n: {children[d] for p in paths if (d := p.partition("/")[0]) in children}
+                  for n, paths in self.tokens.items()}
+        combined = set().union(*histories.values())
         self.committed: set[str] = set()
         self.unknown: list[str] = []
         for n in self.order:
-            if not has_history or not self.contracts[n]:
+            targets = scopes[n] or set().union(*(scopes[g] for g in self.own_greens.get(n, [])))
+            if not histories or not self.qualified[n] or targets - histories.keys():
                 self.unknown.append(n)
-            elif self.contracts[n] <= named_slugs:
+            elif self.qualified[n] <= (set().union(*(histories[p] for p in targets)) if targets else combined):
                 self.committed.add(n)
 
     # ---- derived state ---------------------------------------------------------
@@ -636,7 +636,7 @@ class Cycle:
         text = e["text"]
         if any(p in text for p in self.red.get(n, {})):
             return 2
-        if n in named(text) or any(t in text for t in self.tokens[n]) \
+        if n in self.gl.increment_refs(text) or any(t in text for t in self.tokens[n]) \
                 or self.contracts[n] & set(SLUG_RE.findall(text)):
             return 1
         return 0
@@ -695,7 +695,7 @@ class Cycle:
             own = set().union(*refs.values()) if refs else set()
             every = {slug for b in self.inc_blocks.values()
                      for _sid, slug in self.gl.CONTRACT_REF_RE.findall(self.gl.fields(b[1]).get("Spec contracts", ""))}
-            shared.update({s: own_blocks(shared[s], own, every, n) for s in (6, 8, 11)})
+            shared.update({s: own_blocks(shared[s], own, every, n, self.gl) for s in (6, 8, 11)})
         parts += [f"§{s}: {v}" for s, v in shared.items()]
         consequential = self.label[n] in ("medium-hard", "hard")
         for sid, slugs in sorted(refs.items()):
@@ -744,13 +744,14 @@ class Cycle:
             if probs:
                 return "build sheet: " + probs[0]
         row = self.design.get(n)
-        if not row:   # a routine row has nothing to reconcile: its own `Design:` line is the record
-            return "" if risk == "routine" else "no reconciled design recorded"
+        if not row and risk != "routine":
+            return "no reconciled design recorded"
+        # A routine line can stand for a design record, never for a resolution.
         # design-v2 read every shared section whole: a row recorded under it stays ready
         # until its inputs change, so an upgrade holds nothing.
         # design-v1 never hashed the sheet: it stays valid for a row that owes and holds no
         # sheet, and for no row whose sheet is required or has been written since
-        if row["digest"] not in (digest, self._design_basis(n, 2)[1]) and (self.sheet_required(n) or self.sheet_path(n).is_file()
+        if row and row["digest"] not in (digest, self._design_basis(n, 2)[1]) and (self.sheet_required(n) or self.sheet_path(n).is_file()
                                         or row["digest"] != self.legacy_digest(n)):
             return "approved design is stale; reconcile affected changes and record-design again"
         if risk == "consequential" and not meaningful(row["challenge"]):
@@ -793,12 +794,14 @@ class Cycle:
         if not (cue or group):
             # Legacy rows carry no checked grant. Preserve their task fallback
             # and never let a malformed historical entry disable other units.
-            if author and isinstance(unit, str) and unit:
+            assigned = author or row.get("role") == "tester" or (
+                row.get("role") == "implementer" and row.get("kind") == "merged")
+            if assigned and isinstance(unit, str) and unit:
                 if unit != local:
                     return set()
                 if isinstance(ids, list) and ids and all(re.fullmatch(POSITIVE_INC_ID, n) for n in ids):
                     return set(ids)
-            return named(str(row.get("task", ""))) & self.order.keys()
+            return set(self.gl.increment_refs(str(row.get("task", "")))) & self.order.keys()
         valid_unit = isinstance(unit, str) and unit.strip() and "/" not in unit and unit not in (".", "..")
         if valid_unit and unit != local:
             return set()   # assignment validation is local to the selected unit
@@ -852,7 +855,8 @@ class Cycle:
                         flight[n] = ("was assigned as GREEN, reconcile the old lane before dispatch. "
                                      "Use a fresh unit for replacement work")
                     continue
-                fits = (role == "tester") if ph == "RED" else (role == "implementer") if ph == "GREEN" \
+                red_writer = role == "tester" or (role == "implementer" and row.get("kind") == "merged")
+                fits = red_writer if ph == "RED" else (role == "implementer") if ph == "GREEN" \
                     else role not in NOT_PROSE_WORKERS
                 done = (n in self.red or n in self.wrong) if ph == "RED" else n in self.committed
                 if fits and not done:
@@ -873,8 +877,16 @@ class Cycle:
                 continue
             if not all(self.satisfied(d, n) for d in self.deps[n]):
                 continue
-            clash = next(((m, f) for m, f, admits in lanes if n not in admits
-                          for t in self.tokens[n] if self.gl.shared_file(t, f)), None)
+            targets = [n]
+            if ph == "RED" and self.test_owner(n) == "merged":
+                g, = self.own_greens[n]
+                if g in held or g in flight or g in self.committed or not all(
+                        d == n or self.satisfied(d, g) for d in self.deps[g]):
+                    waits.append(f"waits: increment {n} — its merged GREEN {g} is not available")
+                    continue
+                targets.append(g)
+            clash = next(((m, f) for m, f, admits in lanes for target in targets if target not in admits
+                          for t in self.tokens[target] if self.gl.shared_file(t, f)), None)
             if clash:
                 waits.append(f"waits: increment {n} — shares {clash[1]} with the live lane of increment {clash[0]}")
                 continue
@@ -887,9 +899,9 @@ class Cycle:
                 continue
             for p, want in sorted(self.red[r].items()):
                 f = self.top / p
-                now = sha256(f)[:12] if f.is_file() else "missing"
-                if now != want[:12]:
-                    mismatches.append(f"mismatch: {p} — increment {r} recorded {want[:12]}, now {now}")
+                now = sha256(f) if f.is_file() else "missing"
+                if now != want:
+                    mismatches.append(f"mismatch: {p} — increment {r} recorded {want[:12]}, now {now[:12]}")
         return held, unruled, unattributed, flight, waits, ready, expected, mismatches
 
     # ---- the report --------------------------------------------------------------
@@ -904,8 +916,9 @@ class Cycle:
         worker = self.gl.WORKER
         for ph in ("RED", "prose", "GREEN"):
             if ready[ph]:
-                for _b, describe in self.pack_ready(ready[ph], ph):
-                    out.append(f"ready {ph} {worker[ph]}: {describe}")
+                for batch, describe in self.pack_ready(ready[ph], ph):
+                    role = "implementer" if ph == "RED" and self.test_owner(batch[0]) == "merged" else worker[ph]
+                    out.append(f"ready {ph} {role}: {describe}")
         if not any(ready.values()):
             out.append("ready: nothing is ready to spawn")
         out += [f"in flight: increment {n} — {flight[n]}" for n in sorted(flight, key=self.gl.inc_key)]
@@ -989,7 +1002,22 @@ class Cycle:
         if os.environ.get("CYCLE_PACK_AFFINITY") == "1" \
                 and "specs" in inspect.signature(self.gl.pack).parameters:
             kw["specs"] = {n: {c.split("/")[0] for c in self._refs_of(n)} for n in members}
-        return self.gl.pack(members, ph, self.tokens, self.label, self.order, [], **kw)
+        def pack(rows):
+            return self.gl.pack(rows, ph, self.tokens, self.label, self.order, [], **kw)
+
+        if ph != "RED":
+            return pack(members)
+        # A mechanical exception authorizes just one pair. Keep independent
+        # REDs batched, in plan order, on each side of the exception.
+        batches, pending = [], []
+        for n in members:
+            if self.test_owner(n) == "merged":
+                batches.extend(pack(pending))
+                pending = []
+                batches.extend(pack([n]))
+            else:
+                pending.append(n)
+        return batches + pack(pending)
 
     def plan_flag(self) -> str:
         """Commands run at the plant root. Preserve a non-default plan across the handoff."""
@@ -1024,7 +1052,7 @@ class Cycle:
         return f"candidate: one file ({files[0]}), no spec contract, no trust claim; the lead confirms the change is mechanical"
 
     def _refs_of(self, n: str) -> set[str]:
-        return {f"{sid}/{slug}" for sid, slug in self.contract_refs(n)}
+        return self.qualified[n]
 
     def next_actions(self, ready=None) -> list[str]:
         """`--next`: for each batch the report names ready, the one spawn it
@@ -1056,7 +1084,11 @@ class Cycle:
                 if ph == "RED" and brief is not None:
                     if {self.test_owner(m) for m in members} == {"merged"}:   # the one determination (test_owner)
                         role, kind = "implementer", "merged"
-                        merged_note = " (no tester owed: one implementer writes the test, sees it fail, then the code)"
+                        members = members + self.own_greens[members[0]]
+                        nums = ",".join(members)
+                        if any(self.label[n] == "medium-low" for n in members):
+                            label = "medium-low"
+                        merged_note = " (mechanical pair: one implementer sees the test fail before writing the code)"
                 extra = ""
                 files = sorted({f for n in members for f in self.tokens.get(n, [])})
                 reasons = None
@@ -1100,8 +1132,12 @@ class Cycle:
                            + (f" --kind {kind}" if kind else "")
                            + (f" --label {label}" if label and label != "unlabelled" else "")
                            + f" --increments {nums} --unit {self.unit_dir.name}{self.plan_flag()} --spawn-id <mint> --task <task line> --route <route> --part <file>")
-                out.append(f"  after the handback: {then[ph]}")
-                out.append(f"  transitions: {moves[ph]}")
+                if kind == "merged":
+                    out.append(f"  after the handback: record both observations, then {then['GREEN']}")
+                    out.append(f"  transitions: observed RED → {moves['GREEN']}")
+                else:
+                    out.append(f"  after the handback: {then[ph]}")
+                    out.append(f"  transitions: {moves[ph]}")
                 out.append(f"  direct execution: {self.direct_eligibility(members, brief, reasons)}")
         if out:
             out.append("judgment left to the lead: the task line, the routing rationale, the task part, a security-path flag, "
@@ -1132,15 +1168,17 @@ class Cycle:
         authorship is owed) or `unread` (brief.py or the plan could not be read, which
         every consumer treats as `tester`). Scheduling, the brief's authorization and
         the build sheet's eligibility all read it, so they cannot disagree."""
-        r = n if self.phase[n] == "RED" else next((x for x, gs in self.own_greens.items() if n in gs), None)
-        if r is None:
-            return "none"
+        if self.phase[n] != "RED":
+            owners = {self.test_owner(r) for r, gs in self.own_greens.items() if n in gs}
+            return next((o for o in ("tester", "unread", "merged") if o in owners), "none")
+        r = n
         cache = self.__dict__.setdefault("_owner", {})
         if r not in cache:
             brief = self._brief()
             try:
                 owed, _h, cites = brief.who_writes_the_test(self.plan, str(r), False, cycle=self)
-                cache[r] = "none" if not cites else "tester" if owed else "merged"
+                cache[r] = ("none" if not cites else "tester" if owed or len(self.own_greens[r]) != 1
+                            else "merged")
             except (Exception, SystemExit):
                 cache[r] = "unread"
         return cache[r]
@@ -1187,7 +1225,7 @@ class Cycle:
 
     def check_red_inputs(self, n: str) -> None:
         for red, greens in self.own_greens.items():
-            if n in greens:
+            if (n in greens or n == red) and self.lane_live(red):
                 for path, want in self.red.get(red, {}).items():
                     f = self.top / path
                     if not f.is_file() or sha256(f) != want:
@@ -1488,6 +1526,7 @@ class Cycle:
         passed (a non-test gate says `non-test` in its `Gate:` line)."""
         o = dict(timeout=1800, rerun=False, by="session", fresh_for=900, not_by=[]) | (opts or {})
         cmds, nontest = self.gate_commands(n)
+        self.check_red_inputs(n)
         for cmd in cmds:   # all of them, before the first one runs
             word = self.unrunnable(cmd)
             if word:
@@ -1531,6 +1570,7 @@ class Cycle:
                     lines.append(f"reused: `{cmd}` — {why}")
                     continue
             res = run_logged(cmd, self.top, log_dir, f"increment-{n}-{i}", o["timeout"])
+            self.check_red_inputs(n)  # a command cannot rewrite the recorded check and claim a pass
             status, summary = gate_status(res, nontest)
             ok = status == "pass"
             lines.append(f"{'pass' if ok else 'FAIL' if status in ('fail', 'timeout') else 'NOT ESTABLISHED'}: "
@@ -1562,6 +1602,7 @@ class Cycle:
                 ident, env, inputs = before
                 record_evidence(ledger, ident, cmd, env, inputs,
                                 status, o["by"], o["fresh_for"], proof=required_proof if ok else "", gate_scope=scope)
+        self.check_red_inputs(n)  # includes reuse before handback
         return worst, lines
 
     def spawn_row(self, n: str, spawn: str = "") -> dict | None:
@@ -1646,14 +1687,7 @@ class Cycle:
         """(test lines, code lines, tests ordered) of this increment and its own RED: net
         lines over the files their rows name (`test-first.budget`), from the first brief
         that names them. None where git cannot say."""
-        f = self.gl.fields(self.inc_blocks[n][1])
-        own = set(self.gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", "")))
-        names = {n}
-        for m, (_t, block) in self.inc_blocks.items():
-            g = self.gl.fields(block)
-            if g.get("Phase", "").strip() == "RED" and re.search(rf"\bincrements? [^;]*\b{re.escape(m)}\b", f.get("Depends on", "")) \
-                    and own & set(self.gl.CONTRACT_REF_RE.findall(g.get("Spec contracts", ""))):
-                names.add(m)
+        names = {n} | {r for r, greens in self.own_greens.items() if n in greens}
         rows = [r for r in self.spawns if r.get("unit") == self.unit_dir.name and r.get("base_head")
                 and isinstance(r.get("increments"), list) and names & set(map(str, r["increments"]))]
         base = rows[0]["base_head"] if rows else "HEAD"
@@ -2533,6 +2567,8 @@ def main(argv: list[str]) -> int:
         if "/" in args.unit or args.unit in ("", ".", ".."):
             raise Refusal(f"--unit {args.unit!r}: one directory name under the plan's directory")
         cyc = Cycle(Path(args.plan), args.unit)
+        if hasattr(args, "increment"):
+            args.increment = ",".join(cyc.gl.canonical_inc(i) for i in args.increment.split(","))
         if cmd == "record-red":
             print(cyc.record_red(args.increment, args.file, args.test, args.wrong, args.ruling))
             return 0
@@ -2540,7 +2576,7 @@ def main(argv: list[str]) -> int:
             print(cyc.record_tip(args.not_run, args.fail))
             return 0
         if cmd == "record-design":
-            print(cyc.record_design(args.increments, args.evidence, args.challenge, args.resolution))
+            print(cyc.record_design([cyc.gl.canonical_inc(i) for i in args.increments], args.evidence, args.challenge, args.resolution))
             return 0
         if cmd in ("sheet", "gate", "precheck"):
             grouped = cmd == "precheck" and "," in args.increment

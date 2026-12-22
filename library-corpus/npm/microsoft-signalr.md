@@ -84,7 +84,14 @@ Upstream documents no testing guidance for the JavaScript client, and none was o
 - Do not expose the connection id to other users. Upstream treats it as sensitive, because on the ASP.NET Core 2 line and earlier (server or client) it lets a caller impersonate a connection.
 - By default the server sends the client a generic error message, not the exception detail, when a hub method throws. Detailed errors are a server option for development only.
 - Message size is capped by default (32 KB per message on the server). Raising or removing the cap lets a client make the server allocate large buffers.
-- The server checks the user when the connection starts and keeps that principal for the life of the connection. A token that expires mid-connection does not close it unless the server sets `CloseOnAuthenticationExpiration` (the JwtBearer page owns that option), and role changes do not reach an open connection. For revocation this means a session revoked at the identity provider does not reach a connection already open, and introspecting the token at the handshake adds nothing for those connections. Closing connections at token expiry (`CloseOnAuthenticationExpiration`) bounds every revocation by the access-token lifespan without an introspection call, so pair it with a short access-token lifespan. This is design guidance derived from the documented behaviour, not a measured result.
+- For a bearer-authenticated connection, validation at the handshake alone
+  cannot detect a later revocation. `CloseOnAuthenticationExpiration` can
+  close that connection at its known authentication expiry. The actual
+  revocation window depends on the transport, authentication mode, refresh
+  settings and whether new credentials or reconnects are still allowed.
+  Check refresh and issuance policy as well as expiry. Test an open
+  WebSocket, a later HTTP request and a reconnect after revocation.
+  See [SignalR authentication](https://learn.microsoft.com/en-us/aspnet/core/signalr/authn-and-authz).
 
 ## Operational behaviour
 - Startup: `start()` runs the negotiate request (unless skipped), connects over an enabled transport, and resolves when connected. It does not retry on its own.

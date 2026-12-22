@@ -166,8 +166,8 @@ class Reader:
         finally:
             os.close(fd)
 
-    def hash12(self, rel: str) -> str:
-        """`<12 hex>`, or `missing`, `refused` (not a clean path, a link, not regular) or
+    def file_hash(self, rel: str) -> str:
+        """`<64 hex>`, or `missing`, `refused` (not a clean path, a link, not regular) or
         `unreadable`/`too-large`: the state of a file the record hashed, never its content."""
         import hashlib
         try:
@@ -196,7 +196,7 @@ class Reader:
                     break
                 h.update(chunk)
                 left -= len(chunk)
-            return h.hexdigest()[:12]
+            return h.hexdigest()
         except OSError:
             return "unreadable"
         finally:
@@ -316,11 +316,12 @@ def build(root: Path, plan_rel: str, unit: str) -> dict:
 
     incs = []
     for n in sorted(cyc.order, key=cyc.order.get):
-        reds = [{"path": clip(p, 300), "recorded": h[:12], "now": reader.hash12(p)}
-                for p, h in sorted(cyc.red.get(n, {}).items())]
-        for r in reds:
-            r["state"] = "match" if r["now"] == r["recorded"] else (
-                r["now"] if r["now"] in ("missing", "refused", "too-large", "unreadable") else "mismatch")
+        reds = []
+        for path, want in sorted(cyc.red.get(n, {}).items()):
+            now = reader.file_hash(path)
+            state = "match" if now == want else (
+                now if now in ("missing", "refused", "too-large", "unreadable") else "mismatch")
+            reds.append({"path": clip(path, 300), "recorded": want[:12], "now": now[:12], "state": state})
         design = cyc.design.get(n)
         incs.append({
             "number": public_id(n), "title": clip(cyc.inc_blocks[n][0]), "phase": cyc.phase[n],

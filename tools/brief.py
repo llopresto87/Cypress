@@ -52,7 +52,9 @@ waits:` (issue groups: compositions more than ISSUE_GAP seconds apart are two
 issues) and `- Tokens:` (the ledger's sums, a count any record lacks `not
 recorded`, or `not recorded: <reason>`). It exits 1 with no spawn logged, and
 1 with a BLOCK line for each logged review of trust-path files that no later
-`security` spawn follows (`test-first.security-path`).
+`security` spawn follows (`test-first.security-path`). For planned direct
+edits the reviewer supplies `--reviews-direct direct.1,direct.2`. A missing
+review blocks delivery even when `--owner-order` assigned the edit.
 
 `--increments N[,N] --unit U` names the §9 increments the brief batches; when
 they are fewer than the batch table gives their phase and hardest label and
@@ -71,21 +73,11 @@ flags nothing changes.
 dispatch for one ready GREEN to a settled check in its required build sheet.
 ITEM counts Acceptance bullets from one. The caller chooses the case.
 
-`--role implementer --kind merged --increments N[,N] --unit U` composes the one
-implementer brief of the merged path (`tiers.execution-paths`): the briefed
-increments, with each cited RED's own GREEN, must sit inside the low-risk band
-the `delegation.effort-scale` line names, off every trust path the plant
-marks. Otherwise exit 2 with one line naming every reason a tester RED
-spawn is owed; a plant that marks no trust path reads the doubt as one. Every
-reading fails closed: a band line, a trust-path claim (the nodes directory, a
-node that does not open or parse, a crosscut below `nodes/`, an increment
-naming no path in `Files touched:`, read through grill-lint.py's own path
-reader, or graph-lint.py not answering) that cannot be read is
-a reason of its own, naming what could not be read and what fixes it. The
-brief gains a section asking for the test seen failing before the code and
-both runs recorded, the effort is the `increment` row's, and the spawn record
-gains `merged`. A tester brief for an increment that qualifies names the
-merged path on stderr and composes as before.
+`--role implementer --kind merged --increments RED,GREEN --unit U` is the
+mechanical exception to independent test authorship. The RED must explicitly
+say `Test authorship: mechanical`; both rows must cite the same single contract,
+be in the low-risk band, and clear the trust, risk and §10 checks. Uncertainty
+keeps the tester. A merged handback records the failing and passing runs.
 
 `--tokens SPAWN_ID --usage FILE|-` appends the spawn's host-reported token
 counts to `tokens.jsonl` beside the spawn log, one record per logged spawn_id
@@ -621,6 +613,7 @@ def record_direct(argv: list) -> int:
     rec = {"spawn_id": f"direct.{n}", "role": "session", "direct": True, "task": a.direct, "file": a.file,
            "route": f"direct: {a.why}" + (f" — owner order: {order}" if order else ""), "effort": "",
            **({"owner_order": order} if order else {}),
+           "requires_security": bool(reasons), "named_review": True,
            "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     log = spawn_log(plan)
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -744,17 +737,18 @@ RUN_LINES = {
 def test_order(plan: Path, a, merged: list, cycle=None) -> str:
     """Which tests this spawn writes, said before they exist (test-first.proportionate-checks)."""
     if a.role == "implementer" and not merged:
-        if "fix" in a.kind:
-            return ("Write no test for a finding: fix the cause and re-run what showed it. Only a defect that had already "
-                    "shipped keeps one test, its reproduction.")
-        return "Write no new test. Prove the work by running the feature as its user would, and report what you saw."
+        return ("Write no test for a finding: fix the cause and re-run what showed it. " if "fix" in a.kind else
+                "Write no new test. Run the cited checks and report what you saw. ") + (
+                    "Leave independent tests and fixtures unchanged. Return corrections and shipped-defect "
+                    "reproductions to the tester before proceeding.")
     fields = [(n, f["Tests to write"]) for n, f in plan_fields(plan, a.increments, cycle)
               if f.get("Tests to write") and not f["Tests to write"].lower().startswith("none")]
+    challenge = (" Challenge a missing risk or weak check before coding. Settle it in the plan first."
+                 if a.role == "tester" else "")
     if not fields:
-        return "Write a test only where the task names one. A contract, a finding or an edge case is no reason for another."
+        return "Write only the tests the task names." + challenge
     return (f"Write what the plan cites for increment {', '.join(n for n, _f in fields)} and nothing else: "
-            f"{'; '.join(f for _n, f in fields)}. Everything beside it is proved by running the feature. A contract, a "
-            f"finding or an edge case is no reason for another test.")
+            f"{'; '.join(f for _n, f in fields)}. One test can cover several contracts." + challenge)
 
 
 HANDBACK_LINES = {
@@ -824,16 +818,43 @@ def low_band() -> tuple[list[str], str]:
 UNMARKED = "the plant marks no trust path, so the doubt is read as one"
 
 
-def spec_says_no_trust(sid: str) -> bool:
-    """The one spec `sid` names states `Trust path: no` in its §0."""
+def mechanical_spec(gl, ref: str, tests: str, *, cycle=None) -> list[str]:
+    """The exception needs affirmative evidence from the named spec and its §10."""
+    sid, slug = ref.split("/")
     found = sorted((GRAPH / "specs").glob(f"{sid}-*.md"))
     if len(found) != 1:
-        return False
+        return [f"{sid} must name one readable spec"]
     try:
-        text = found[0].read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return False
-    return bool(re.search(r"^\s*-\s*\*\*Trust path:\*\*\s*no\b", text.split("\n## 1", 1)[0], re.M | re.I))
+        sl = _load("cypress_spec_lint", "spec-lint.py")
+        raw = cycle.spec_text(found[0]) if cycle else found[0].read_text(encoding="utf-8")
+        text = gl.mask_fences(gl.strip_comments(raw))
+        numbers = [n for n, *_ in gl.section_spans(text)]
+        if numbers.count(0) != 1 or sl.trust_declarations(gl.sections(text)[0]) != ["no"]:
+            return [f"{sid} must say Trust path: no once in §0"]
+        if sl.CONTRACT_RE.findall(text).count(slug) != 1 or numbers.count(10) != 1:
+            return [f"{ref} needs a single contract declaration and §10"]
+        declaration = next(m for m in sl.CONTRACT_RE.finditer(text) if m.group(1) == slug)
+        if risky_work(sl.block_after(text, declaration.end())):
+            return [f"{ref} describes stateful, concurrent, migration or regression work"]
+        kinds, _ = gl.spec_kinds(text)
+        if kinds is not None and kinds.get(slug) != "test":
+            return [f"{ref} is not a test contract"]
+        rows = [r for r in sl.risk_rows(sl.section_lines(text, 10)) if slug in gl.SLUG_RE.findall(r["covers"])]
+        if any(r["origin"].lower() == "bug" for r in rows):
+            return [f"its test reproduces a bug ({sid} §10 origin bug)"]
+        if (any(r["origin"].lower() not in ("flow", "invariant") or not sl.test_ref(r["test"])
+                or risky_work(r["risk"] + " " + r["test"]) for r in rows)
+                or not any(gl.cites_row(tests, r["risk"], r["test"]) for r in rows)):
+            return [f"{ref} needs a matching low-risk §10 test"]
+    except Exception as e:
+        return [f"{sid} §10 cannot be read ({e.__class__.__name__}); check the spec and spec-lint.py"]
+    return []
+
+
+def risky_work(words: str) -> bool:
+    return bool(re.search(r"\b(stateful|concurren\w*|migrat\w*|regression\w*|bug\w*|reproduc\w*|"
+                          r"race|locking|deadlock|shipped|state transition|shared state)\b",
+                          words.replace("_", " ").replace("-", " "), re.I))
 
 
 def path_like(piece: str) -> bool:
@@ -936,7 +957,7 @@ def trust_reasons(paths: dict, *, cycle=None) -> list[str]:
     return out
 
 
-def who_writes_the_test(plan: Path, increments: str, security_path: bool, *, cycle=None):
+def who_writes_the_test(plan: Path, increments: str, security_path: bool, *, cycle=None, alone=""):
     """(reasons a tester RED spawn is owed, hardest label, increments citing a §10 test)
     for the briefed increments (`delegation.effort-scale`); no reasons means one
     implementer writes the test and the code (`tiers.execution-paths`)."""
@@ -948,19 +969,34 @@ def who_writes_the_test(plan: Path, increments: str, security_path: bool, *, cyc
         else:
             text = gl.strip_comments(plan.read_text(encoding="utf-8", errors="replace"))
             entries = gl.increments(gl.sections(text).get(9, ""), None, plan.resolve())
-        observed["rows"] = {n: (title, {k.split("(")[0].strip(): v.strip() for k, v in gl.fields(block).items()})
-                            for n, title, block in entries}
+        observed["rows"], observed["ambiguous"] = {}, set()
+        for n, title, block in entries:
+            repeated = []
+            fields = gl.fields(block, repeated)
+            if repeated or n in observed["rows"]:
+                observed["ambiguous"].add(n)
+            # A struck-out example must never activate the opt-in.
+            if fields.get("Test authorship") == "mechanical" and not re.search(
+                    r"(?m)^[ \t]*- Test authorship: mechanical[ \t]*$", gl.mask_fences(block)):
+                observed["ambiguous"].add(n)
+            observed["rows"][n] = title, fields
     rows = observed["rows"]
     wanted = [x.strip() for x in increments.split(",") if x.strip()]
     unknown = [n for n in wanted if n not in rows]
     if unknown:
         raise SystemExit(f"brief: increment {', '.join(map(str, unknown))} is not in §9 of {plan}")
-    cites = [n for n in wanted if rows[n][1].get("Tests to write") and
-             not rows[n][1]["Tests to write"].lower().startswith("none")]
-    slugs = lambda n: set(re.findall(r"SPEC-\d+/[A-Z][A-Z0-9_]+", rows[n][1].get("Spec contracts", "")))
-    # each cited RED's own GREEN joins the reading: its code is what the test judges
-    wanted += [g for g in rows for n in cites if g not in wanted and slugs(g) & slugs(n)
-               and re.search(rf"\bincrement {n}\b", rows[g][1].get("Depends on", ""))]
+    cites = [n for n in wanted if gl.ordered_tests(rows[n][1].get("Tests to write (RED)", ""))]
+    if not cites:
+        return [], "", []
+    red = cites[0]
+    if "contracts" not in observed:
+        observed["contracts"] = {n: [f"{s}/{c}" for s, c in gl.CONTRACT_REF_RE.findall(f.get("Spec contracts", ""))]
+                                 for n, (_, f) in rows.items()}
+        observed["deps"] = {n: gl.increment_refs(f.get("Depends on", "")) for n, (_, f) in rows.items()}
+    refs, deps = observed["contracts"], observed["deps"]
+    greens = [g for g, (_, f) in rows.items() if f.get("Phase") == "GREEN"
+              and red in deps[g] and set(refs[g]) & set(refs[red])]
+    wanted += [g for g in greens if g not in wanted]
     if "band" not in observed:
         observed["band"] = low_band()
     band, band_unread = observed["band"]
@@ -968,21 +1004,30 @@ def who_writes_the_test(plan: Path, increments: str, security_path: bool, *, cyc
     labels = [rows[n][1].get("Effort", "").split()[0] if rows[n][1].get("Effort") else "" for n in wanted]
     hardest = max(labels, key=lambda x: order.index(x) if x in order else len(order))
     owed = [band_unread] if band_unread else []
-    above = [x for x in labels if x not in band]
+    above = [x for x in labels if x not in band or x not in ("low", "medium-low")]
     if above and not band_unread:
         owed.append(f"label {above[0] or 'none'} is above the low-risk band ({', '.join(band)})")
     if security_path:
         owed.append("on a trust path (--security-path)")
     else:
-        # `Files touched:` is free text: its paths come through grill-lint.py's own reader
-        reasons = trust_reasons({n: [p for p in gl.path_pieces(rows[n][1].get("Files touched", "")) if path_like(p)]
-                                 for n in wanted}, cycle=cycle)
-        # a plant that marks no trust path still answers per spec: every cited spec saying
-        # `Trust path: no` is a statement, not a doubt
-        sids = {s.split("/")[0] for n in wanted for s in slugs(n)}
-        if reasons == [UNMARKED] and sids and all(spec_says_no_trust(s) for s in sids):
+        paths = {n: [p for p in gl.path_pieces(rows[n][1].get("Files touched", "")) if path_like(p)]
+                 for n in wanted}
+        reasons = trust_reasons(paths, cycle=cycle)
+        if reasons == [UNMARKED] and all(paths.values()):
+            # An unmarked plant may rely on the explicit §0 declaration checked below.
             reasons = []
         owed += reasons
+    if alone or risky_work(" ".join(rows[n][0] + " " + " ".join(rows[n][1].values()) for n in wanted)):
+        owed.append("stateful, concurrent, migration or regression work needs independent tests")
+    f = rows[red][1]
+    if f.get("Test authorship") != "mechanical" or f.get("Phase") != "RED":
+        owed.append("independent by default; only a RED marked Test authorship: mechanical can merge")
+    if (len(cites) != 1 or len(greens) != 1 or wanted != [red, *greens] or len(refs[red]) != 1
+            or any(d not in rows or (d != red and rows[d][1].get("Phase") == "RED") for d in deps[greens[0]])
+            or any(refs[n] != refs[red] or n in observed["ambiguous"] for n in wanted)):
+        owed.append("the exception requires one unambiguous RED/GREEN pair for one contract")
+    elif f.get("Test authorship") == "mechanical":
+        owed += mechanical_spec(gl, refs[red][0], f["Tests to write (RED)"], cycle=cycle)
     return owed, hardest, cites
 
 
@@ -1176,11 +1221,16 @@ def main() -> int:
             print("\n".join(per_increment_lines(Path(lp.parse_args().plan), rows)))
         owed = [r for i, r in enumerate(rows) if r.get("role") == "reviewer" and r.get("trust")
                 and not any(x.get("role") == "security" for x in rows[i + 1:])]
-        unreviewed = [r for i, r in enumerate(rows) if r.get("direct") and not r.get("owner_order")
-                      and not any(x.get("role") == "reviewer" for x in rows[i + 1:])]
+        # Older ordinary rows predate explicit review IDs. Never grandfather an
+        # owner order as a review waiver, including on an upgraded plant.
+        unreviewed = [r for i, r in enumerate(rows) if r.get("direct")
+                      and not any(x.get("role") == "reviewer" and (
+                          r["spawn_id"] in x.get("reviews_direct", []) or
+                          not (r.get("named_review") or r.get("owner_order")))
+                          for x in rows[i + 1:])]
         for r in unreviewed:
             print(f"BLOCK: {r['spawn_id']} is a direct edit of {r.get('file', 'a file')} and no reviewer spawn "
-                  f"follows it in the spawn log (tiers.direct-execution)", file=sys.stderr)
+                  f"follows it with --reviews-direct {r['spawn_id']} (tiers.direct-execution)", file=sys.stderr)
         for r in owed:
             print(f"BLOCK: {r['spawn_id']} reviewed trust-path files ({', '.join(r['trust'])}) and no "
                   f"security spawn follows it in the spawn log (test-first.security-path)", file=sys.stderr)
@@ -1208,11 +1258,15 @@ def main() -> int:
     ap.add_argument("--no-increment", default="",
                     help="this brief belongs to no single increment of the governed plan: the reason")
     ap.add_argument("--tester-reason", default="",
-                    help="why a tester spawn is briefed for increments that owe none (the merged path is the default)")
+                    help="why a tester is needed on an increment with no planned RED")
+    ap.add_argument("--reviews-direct", default="", metavar="ID[,ID]",
+                    help="reviewer only: direct edit IDs covered by this review")
     ap.add_argument("--revision", default="", help="exact reviewed commit or tree fingerprint; post-implementation review")
     ap.add_argument("--first-case", type=int, metavar="ITEM",
                     help="before editing, trace this settled Acceptance bullet (1-based) on one ready GREEN")
     a = ap.parse_args()
+    if a.increments:
+        a.increments = ",".join(re.sub(r"^0+(?=\d)", "", n.strip()) for n in a.increments.split(","))
     if a.first_case is not None and (a.role != "implementer" or a.kind != "increment"
                                      or not re.fullmatch(r"[1-9][0-9]*(?:[a-z][a-z0-9]*)?", a.increments) or a.no_increment):
         ap.error("--first-case needs --role implementer --kind increment and one --increments N --unit U")
@@ -1269,7 +1323,20 @@ def main() -> int:
               f"mint a new one (delegation.tracing)", file=sys.stderr)
         return 2
     reviewed = changed_paths(plant, part) if a.role == "reviewer" else []
+    direct = {}
+    if a.reviews_direct:
+        logged = {r["spawn_id"]: r for r in read_log(Path(a.plan)) if r.get("direct")}
+        for key in a.reviews_direct.split(","):
+            key = key.strip()
+            if a.role != "reviewer" or key not in logged or key in direct:
+                print("brief: --reviews-direct requires a reviewer and distinct logged direct IDs", file=sys.stderr)
+                return 2
+            direct[key] = logged[key]
+        reviewed = sorted(set(reviewed).union(r["file"] for r in direct.values()))
     trust = trust_claims(reviewed) if a.role == "reviewer" else []
+    for r in direct.values():
+        if r.get("requires_security", bool(r.get("owner_order"))) and r["file"] not in trust:
+            trust.append(r["file"])
     if trust:
         print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(trust)}", file=sys.stderr)
     merged = []
@@ -1286,7 +1353,7 @@ def main() -> int:
                 raise SystemExit("brief: --kind merged reads --increments and --unit, for --role implementer "
                                  "(tiers.execution-paths)")
             try:
-                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle)
+                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle, alone=a.alone)
             except (OSError, ValueError, ImportError) as e:
                 raise SystemExit(f"brief: --kind merged cannot read the plan {a.plan}: {e}")
             # an increment that cites no §10 test owes no test, so no tester, whatever
@@ -1303,11 +1370,11 @@ def main() -> int:
                 a.effort = derive_effort(a.role, "increment", a.label or hardest, False, [], header) \
                     .replace(f"{a.role} increment", f"{a.role} merged", 1)
         elif a.role == "tester" and a.kind == "findings":
-            raise SystemExit("brief: a finding creates no test: brief its fix (--role implementer --kind fix, or trust,fix "
+            raise SystemExit("brief: a finding alone creates no test: brief its fix (--role implementer --kind fix, or trust,fix "
                              "with --security-path); a probe the security pass left failing is its proof")
         elif a.role == "tester" and a.increments:
             try:
-                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle)
+                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle, alone=a.alone)
             except (Exception, SystemExit):  # a notice never blocks a tester brief
                 owed, cites = ["unread"], []
             if not cites and owed != ["unread"] and a.kind in ("", "red", "red-trust") and not a.tester_reason.strip():
@@ -1316,12 +1383,8 @@ def main() -> int:
                                  f"--tester-reason for a tester duty that is not RED writing")
             if cites and not owed:
                 s = "s" if "," in a.increments else ""
-                msg = (f"increment{s} {a.increments} {'are' if s else 'is'} in the low-risk band off trust "
-                       f"paths: one implementer spawn writes its test and code (--role implementer --kind merged; "
-                       f"tiers.execution-paths)")
-                if not a.tester_reason.strip():   # a separate tester here is a spawn no rule owes
-                    raise SystemExit(f"brief: {msg}; to brief a tester anyway, give --tester-reason")
-                print(f"brief: {msg}; tester briefed because: {a.tester_reason.strip()}", file=sys.stderr)
+                print(f"brief: increment{s} {a.increments} permits --kind merged for mechanical work; "
+                      "independent tester selected", file=sys.stderr)
         if not a.effort:
             a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust, header)
         if consequential and a.role == "implementer":
@@ -1373,6 +1436,9 @@ def main() -> int:
     out += ["", "## Task", "", part.rstrip("\n"), "",
             "## Handback (fill these fields; the rules are in docs/graph/templates/prompts/handback-payload.md)",
             "", "```", payload.rstrip("\n"), "```"]
+    if direct:
+        out.append("Review each direct edit independently. Return a verdict and evidence per ID.")
+        out.extend(f"- {key}: {r['file']} — {r['task']}" for key, r in direct.items())
     if merged:
         out += ["", "## One spawn: the test first, then the code", "",
                 f"- write the test increment {', '.join(map(str, cites))} cites and see it fail for the right "
@@ -1425,6 +1491,8 @@ def main() -> int:
     rec = {"spawn_id": a.spawn_id, "role": a.role, "task": a.task, "route": a.route,
            "effort": a.effort, "emulated": a.emulated, "trust": trust,
            "brief": a.out, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    if direct:
+        rec["reviews_direct"] = list(direct)
     if a.increments:
         # Keep the numeric JSON contract while preserving lettered IDs verbatim.
         ids = (x.strip() for x in a.increments.split(","))

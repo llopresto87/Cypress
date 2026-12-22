@@ -105,7 +105,7 @@ hosts and targets no frozen host.
 | Per-session injection dedup | mechanically enforced | unsupported⁸ | projected¹⁰ | degraded³ | mechanically enforced⁵ |
 | Pre-tool guard | mechanically enforced | mechanically enforced | projected¹⁰ | unsupported | unsupported |
 | Protocol commands | mechanically enforced | mechanically enforced | projected¹¹ | mechanically enforced | mechanically enforced |
-| Always-applied instructions | mechanically enforced (67 896 B, recorded exemption) | mechanically enforced (67 896 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (31 023 B) | mechanically enforced (19 604 B) |
+| Always-applied instructions | mechanically enforced (66 740 B, recorded exemption) | mechanically enforced (66 740 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (30 342 B) | mechanically enforced (19 034 B) |
 
 ¹ The leaf/coordinator split (who holds the spawn tool at all: `Agent` on Claude Code, `Task` accepted) is read by the
 harness from each agent's `tools:` line, and ADR-0003 classes that read
@@ -542,8 +542,9 @@ interception is claimed for Prime Agent or Copilot.
 Claude Code wires the execution and continuation guards through `PreToolUse`, on `Bash` → `bound-hook.py` and
 `PreToolUse` on `SendMessage` → `resume-hook.py` (`.claude/settings.json`,
 the cold-resume guard: [row](../DOCUMENTATION.md#enf-cold-resume-guard)).
-It also runs `ask-hook.py` on `Stop` and on `AskUserQuestion`, which sends a question for
-the owner back once ([row](../DOCUMENTATION.md#enf-ask-check)). No other adapter wires it.
+The optional `ask-hook.py` on `Stop` and `AskUserQuestion` is inert by default.
+Set `CYPRESS_ASK_CHECK=1` to try its [question reminder](../DOCUMENTATION.md#enf-ask-check).
+It can misread punctuation or miss a prior reminder. It grants no permissions.
 `bound-hook.py` is wired, like `resume-hook.py`, without the
 `|| true` the context hooks carry, so that its exit 2 can turn away a matched
 command that may hang the session. Every failure path inside the script exits 0,
@@ -645,11 +646,11 @@ function's own computation against current sources:
 
 | Harness | Formula | Measured |
 |---|---|---|
-| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 896 B (recorded exemption) |
-| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 896 B (recorded exemption) |
-| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 25 379 B |
-| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 19 604 B |
-| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 31 023 B |
+| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 66 740 B (recorded exemption) |
+| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 66 740 B (recorded exemption) |
+| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 24 698 B |
+| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 19 034 B |
+| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 30 342 B |
 
 The component figures live in `check_eager_surface()` in `tests/seed-lint.py`,
 their one home, and `check_published_figures()` beside it holds this table to

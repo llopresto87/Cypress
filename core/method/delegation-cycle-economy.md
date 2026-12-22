@@ -27,19 +27,15 @@ est_tokens: 1700
 
 ## One step per spawn
 
-A funnel worker (`tester`, `implementer`, `reviewer`) brief names **one**
-well-defined step and its inputs (the contract slugs, the test paths, the
-diff). Each worker reads its assigned contracts together with
-`python3 docs/graph/spec-lint.py --slice --refs --body SLUG...` (step 5). The brief maps rows to slugs without copying spec text. Reviewers read
-independently. Read the blocks, matching §10 tests, named
-§9 criteria and cited §6/§7 sections, following pointers beyond the cap.
+A funnel brief (`tester`, `implementer`, `reviewer`) names one step and its
+inputs (slugs, test paths, diff). Read the assigned contracts together with
+`python3 docs/graph/spec-lint.py --slice --refs --body SLUG...` (step 5).
+Map rows to slugs without copying spec text. Reviewers read independently.
+Read matching §10 tests, §9 criteria and cited §6/§7 sections beyond the cap.
 Refresh on changes, wider scope or lost context.
 
-**At the boundary, stop.** A step may be a batch of increments, sized by
-the tables in `delegation.effort-scale`; oversized ones are re-sliced before
-spawning (`grill.increment-shape`). A worker that finds the step bigger
-than briefed finishes the coherent part it can, then hands back naming the
-remainder; the caller re-slices and re-spawns.
+**At the boundary, stop.** Size batches before spawning (`grill.increment-shape`).
+If a step grows, finish its coherent part and name the remainder for re-slicing.
 
 **The batch is fixed at spawn** (owner ruling): the caller takes the
 batches `python3 docs/graph/cycle.py --unit U` prints as ready, packed by the table below
@@ -73,31 +69,33 @@ using the owner's values below:
   the ruled reading of the two gaps the owner's scale left, so only the owner
   changes the table.
 - Security and concurrency code is a GREEN batch of one, whatever its label.
-- **The low-risk band** is `low`, `medium-low`, `medium`, `medium-hard` and `hard` (the owner moves it, on this line only, which `brief.py --kind merged` reads). It was the two lowest labels until 2026-12-22, when the owner asked for the cause of oversized suites to be fixed: separate testers had taken a third of all agent effort, half again what building the product took. An increment that cites a §10 test owes a `tester` RED spawn when it is on a trust path or its label is above the band (the plant's `trust: true` crosscut; a plant that marks none is told so, and each spec's own `Trust path: no` answers for it). Otherwise one `implementer` writes the test and the code, the merged path of `tiers.execution-paths`; the owner decided on 2026-11-11 that a contained-lane defect fix (`tiers.contained-lane`) stays on it, its reproduction test seen failing before the fix and kept, the reviewer a separate spawn. Trust paths keep their independent tester, adversarial controls, security pass and mutation pass.
+- **The low-risk band** is `low` and `medium-low` (the owner may narrow it here).
+  When a test is owed the `tester` writes RED and the `implementer` writes GREEN.
+  Only an explicit `Test authorship: mechanical` on RED permits a merged brief.
+  It takes one RED/GREEN pair for one contract, both in band, outside trust
+  paths, with a matching low-risk §10 row and an explicit `Trust path: no`.
+  Unclear evidence, shipped defects (including contained fixes), concurrency,
+  stateful behavior and migrations keep independent authorship at every effort.
 - Dependent increments share a spawn only in dependency order, one commit each.
-  Outside the band or on a trust path a RED and its own GREEN run in separate
-  spawns, so the code is judged by a test its author did not write.
 
 ## GREEN runs its own tests (`delegation.green-self-test`)
 
-The implementer runs the RED tests itself, and the declared runs and covered
-checks its increment cites, so GREEN needs no separate tester spawn and no
-worker is spawned only to re-run a check the implementer can run. Off the merged path it writes production files alone, because a test
-its implementer can edit no longer authorizes the code. A test that looks wrong is an entry in the
-question file (`delegation.question-file`), and the implementer moves on to
-work the question does not touch. A failing test judged wrong goes straight
-to a fresh `tester` with the failure and the reason, ahead of any implementer
-fix round: only a fix to the test makes a wrong test right. The rule covers
-REFACTOR too: test cleanup the implementer finds is an entry in the question
-file for the next tester spawn, which does it with the suite green. The merged path
-(`tiers.execution-paths`), where one implementer also writes the test it saw fail first, is the one exception: a low-band increment off trust paths, or a mechanical single-contract T2 RED; the implementer sees the test fail for the right reason before the code, its hand-back records both runs, and the orchestrator records the RED from it.
+The implementer runs RED tests and declared or covered checks. No extra worker
+re-runs them. Edit production files only, including during REFACTOR. Return
+a wrong test through the question file (`delegation.question-file`) with
+its failure and reason. A fresh tester corrects it before any GREEN fix.
+Keep moving on unaffected work. Test cleanup goes to the next tester with
+the suite green. In the mechanical exception (`tiers.execution-paths`), the
+implementer observes RED before coding and records both runs. The session
+records that RED. The reviewer stays independent.
 
 When the orchestrator observes a RED, it records a `sha256sum` of every test and fixture file the RED spawn
 wrote, and its test ids, in the batch record (`python3 docs/graph/cycle.py record-red N --unit U --file PATH...
 --test ID...`, or `--wrong REASON`). It re-checks those hashes before it commits a GREEN file set and before the
 batch-tip run (`cycle.py --unit U` prints `mismatch:`, exit 1). A GREEN writer's pathspec commit lists only production
-paths. A mismatch, or a GREEN handback that lists a test path, is a block: the GREEN is re-briefed from the recorded RED.
-The batch record is `docs/graph/plans/<unit of work>/batch-record.txt`, written only by `cycle.py`, one fact per line: `red N <sha256> <path>`, `test N <id>`, `wrong N <reason>`, `ruled <ruling> N <old sha256> <path>`, the tip's `expected-red <id>`, `not-run <id>`, `fail N <id>` (`record-tip`), and, in a plan with a readiness floor (`specify.implementation-readiness`), `design N <sha256> <evidence>`, `challenge N <ref>`, `resolution N <ref>`, `resolved N <spawn>` (`record-design`) and `review N <spawn> <role> <revision> <verdict> [<cause>...]` (`record-review`). An increment has landed once every contract slug of its §9 row appears in a `feat`/`fix` GREEN subject of `test-first.cycle`, printed `landed (inferred from commit subjects)`; with none to match, `landed: unknown`.
+paths. An independent test path in a GREEN handback or a hash mismatch blocks the work.
+Return changes to the tester, re-observe and record any amended RED before resuming GREEN.
+The batch record is `docs/graph/plans/<unit of work>/batch-record.txt`, written only by `cycle.py`, one fact per line: `red N <sha256> <path>`, `test N <id>`, `wrong N <reason>`, `ruled <ruling> N <old sha256> <path>`, the tip's `expected-red <id>`, `not-run <id>`, `fail N <id>` (`record-tip`), and, in a plan with a readiness floor (`specify.implementation-readiness`), `design N <sha256> <evidence>`, `challenge N <ref>`, `resolution N <ref>`, `resolved N <spawn>` (`record-design`) and `review N <spawn> <role> <revision> <verdict> [<cause>...]` (`record-review`). An increment has landed once every spec ID and slug pair of its §9 row appears in a matching repository’s `feat`/`fix` GREEN subject of `test-first.cycle`, printed `landed (inferred from commit subjects)`; with none to match, `landed: unknown`.
 
 ## Tip cadence (`delegation.tip-cadence`)
 
@@ -114,8 +112,7 @@ again until another such edit.
 
 Nobody else runs the full suite: a tester, reviewer, security, architect, product or
 librarian spawn cites the recorded run. A full run that fails is fixed against the
-failing tests, then repeated once.  An increment that changes something every module uses may name the
-full suite in its `Gate:` field, with the reason. Failures are compared by test id;
+failing tests, then repeated once. Failures are compared by test id;
 the expected-red list, the `not run` ids of a step that aborts, and the rule that
 nothing leaves the branch until a tip carries neither are `delegation.waves`. Until
 that one run passes, a landed increment is "landed, tip pending".

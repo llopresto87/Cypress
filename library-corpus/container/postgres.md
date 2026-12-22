@@ -296,13 +296,13 @@ authentication method, and a target database.
   ahead of its first write (at startup and on a schedule), or every write fails
   at the period boundary. A `DEFAULT` partition catches such rows instead, but
   attaching a later partition then scans it under `ACCESS EXCLUSIVE`.
-- **A hash or signature over a value stored as `jsonb` will not verify.**
+- **A `jsonb` round trip can invalidate a hash or signature.**
   `json` "stores an exact copy of the input text"; `jsonb` "does not preserve
   white space, does not preserve the order of object keys, and does not keep
   duplicate object keys", and prints numbers through `numeric` (`1.230e-5`
-  reads back as `0.00001230`). Text read back from `jsonb` is not the text that
-  was hashed, so a verifier reports tampering on every row with a JSON field.
-  Store hashed or signed content as `text` (or `json`, or `bytea`).
+  reads back as `0.00001230`). Already normalized text can round-trip unchanged.
+  For byte-level verification preserve the exact input bytes in `bytea` or
+  define and test the same canonical serialization on both sides.
 - **A dump and restore is not catalog-faithful.** Observed in practice: a
   `CHECK` with nested `AND`s came back flattened, so anything that fingerprints
   the catalog refused the restored database. `ALTER ROLE ... SET` is

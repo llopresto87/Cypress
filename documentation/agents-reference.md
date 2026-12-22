@@ -67,7 +67,7 @@ Role emulation is the fallback. When neither remedy (re-enter from the plant roo
 
 Source: `core/method/delegation.md`.
 
-Spec authoring is split across three agents: `product` writes the user-facing layer, `architect` the functional contracts, and `tester` the executable encoding. A spec is finished when all three have signed off on the same document.
+Product writes the user-facing layer. The architect proposes contracts and checks. The tester challenges the evidence and signs test-kind, trust-path and legacy specs. All applicable signers review the same document.
 
 ## 6. Summary table — all 20 agents
 
@@ -133,7 +133,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "classify the request and pick the next step"
   - "classify this into a covered or contained lane and name the expertise it needs"
 
-**Charter.** The orchestrator answers the door and ends every session in a known state. On turn 0 it bounds context from the graph router, then classifies the task tier (T0–T3) and picks the matching protocol. A T1 change it makes itself. For T2/T3 work it delegates the doing that needs expertise or independence to clean-context specialists with a written, mandatory brief (it executes deterministic operations, a one-file mechanical contained edit and whatever the owner tells it to do itself, `tiers.direct-execution`), routes mechanically first with `agent-lint --route`, and commissions a new expert when no specialist fits. It enforces the eight rules of `AGENTS.md` §3 in dependency order, requires a close-out on every T2/T3 task at the depth `canonize.depth` gives, and ends every session with a `deliver`.
+**Charter.** The orchestrator answers the door and ends every session in a known state. On turn 0 it bounds context from the graph router, then classifies the task tier (T0–T3) and picks the matching protocol. It tests mandatory T3 reasons before taking a reversible T1 change itself. Choosing the executor leaves independent review intact. For T2/T3 work it delegates the doing that needs expertise or independence to clean-context specialists with a written, mandatory brief (it executes deterministic operations, a one-file mechanical contained edit and whatever the owner tells it to do itself, `tiers.direct-execution`), routes mechanically first with `agent-lint --route`, and commissions a new expert when no specialist fits. It enforces the eight rules of `AGENTS.md` §3 in dependency order, requires a close-out on every T2/T3 task at the depth `canonize.depth` gives, and ends every session with a `deliver`.
 
 ### 7.2 `architect`
 
@@ -194,7 +194,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "the model evaluation harness has a race condition" — `adversarial`
   - "fix the misaligned button styling on the existing settings screen" — `adversarial`
 
-**Charter.** The implementer makes the change its evidence asks for: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist (a failing test for a `test` contract, the plan's `Run:` or `Review:` for a `run` or `review` one, the named check for a `covered` one), turns the RED tests green or produces the run its §9 row names, and runs the declared runs and covered checks itself. With none of these it hands back naming `tester` or `architect`. It loads the evidence rule (`test-first.proportionate-checks`), whose default is no new test, and characterizes untested code first only where the behavior it depends on is uncertain and unprotected. On the merged path (`tiers.execution-paths`), for a low-band increment off trust paths or a mechanical single-contract T2 RED, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size and not the quality a required interface owes: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. On a production-facing interface it realizes the intended design rather than a functional equivalent, settles the reversible visual details the design leaves open, looks at the render where its tools allow and says so where they do not. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
+**Charter.** The implementer makes the change its evidence asks for: it writes the minimum new behavior the spec asked for once the spec, its contracts and each contract's declared evidence exist (a failing test for a `test` contract, the plan's `Run:` or `Review:` for a `run` or `review` one, the named check for a `covered` one), turns the RED tests green or produces the run its §9 row names, and runs the declared runs and covered checks itself. With none of these it hands back naming `tester` or `architect`. It loads the evidence rule (`test-first.proportionate-checks`), whose default is no new test, and characterizes untested code first only where the behavior it depends on is uncertain and unprotected. On the merged path (`tiers.execution-paths`), only for an explicitly mechanical low-band, single-contract RED/GREEN pair with clear evidence off trust paths, it writes the test, sees it fail for the right reason, then writes the code, records both runs in its hand-back, and removes before delivery any test of its own that catches nothing. "Minimum" governs behavior, not diff size and not the quality a required interface owes: the code is woven into the file's existing design, and it adds abstraction only where the spec's variation demands it. On a production-facing interface it realizes the intended design rather than a functional equivalent, settles the reversible visual details the design leaves open, looks at the render where its tools allow and says so where they do not. It loads context through the graph context-router before editing. It is a Task-less leaf and stops at any out-of-domain boundary.
 
 ### 7.4 `reviewer`
 
@@ -230,7 +230,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
 *Source file: `agents/04-tester.md`*
 
 - **id:** `agent.tester`
-- **Role:** Senior test engineer. Writes the refusal tests of trust paths and the reproduction of shipped defects, keeps the gates honest, owns AI evaluation suites and the regression corpus.
+- **Role:** Senior test engineer. Challenges evidence decisions, signs test-bearing and trust-path specs, writes independent RED tests and shipped-defect reproductions, maintains verification gates, AI evaluation suites and the regression corpus.
 - **model class:** `opus`
 - **effort (default):** `medium`
 - **Delegation:** Task-less leaf with `can_delegate: false` and no `Task` tool; stops and hands back at any out-of-domain boundary
@@ -252,7 +252,7 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "there is no way to prove this bug is fixed; write something that fails today" — `paraphrase`
   - "the test for the authorization rule is flaky and times out" — `adversarial`
 
-**Charter.** The tester writes a test only where the evidence decision creates one: the refusal at a point that guards access, money or data, written before its code on a trust path, or the reproduction of a shipped defect. The default is no new test. The builder of a user flow writes that flow's test, and nobody is spawned to design tests or to turn findings into tests. It owns the verification gates, the AI-behavior evaluation suites, and the regression corpus; who runs each gate is `protocol.verify`'s Actor, and the session runs the deterministic ones itself. In a RED spawn it only writes the test, confirms it fails for the right reason and hands back; any implementation, even a throwaway one, is the implementer's GREEN (`tester.spawn-scope`). In an operations or verification pass it lists each bug it finds, root-caused, with the fix it would make, and the fix waits for the owner's go-ahead (`tester.bug-fix-loop`). It is a Task-less leaf.
+**Charter.** The tester independently writes RED by default and challenges missing or redundant evidence. Shipped defects, concurrency, stateful changes and migrations require independent regression coverage at every effort. Test choices can cover multiple contracts, including internal invariants and characterization. It owns the verification gates, the AI-behavior evaluation suites, and the regression corpus; who runs each gate is `protocol.verify`'s Actor, and the session runs the deterministic ones itself. In a RED spawn it only writes the test, confirms it fails for the right reason and hands back; any implementation, even a throwaway one, is the implementer's GREEN (`tester.spawn-scope`). In an operations or verification pass it lists each bug it finds, root-caused, with the fix it would make, and the fix waits for the owner's go-ahead (`tester.bug-fix-loop`). It is a Task-less leaf.
 
 ### 7.6 `security`
 
@@ -669,7 +669,20 @@ Each subsection below documents one agent. All frontmatter fields are taken verb
   - "prepare an impact assessment and map the compliance obligations" — `contract`
   - "can we keep European customer records on a server in Virginia" — `paraphrase`
 
-**Charter.** Ships in every install; it works only when the plant has installed the legal corpus (`install.sh --legal-corpus yes`), and until then it declines the work. It finds which instruments govern a question in the plant's corpus router, and it can return a sign-off view that never states compliance. Every legal claim in its output traces to a corpus entry (instrument, article, verbatim text, official URL, language/version, verification date, legal status) or is written as one of three explicit non-claim forms (`not recorded`, `unverified`, `stale`). Separates every finding into four parts — verified technical fact, cited obligation, assessment, qualification boundary — and appends a citation ledger that fail-closed-blocks the deliverable if any claim lacks a row. Distinct from `security`, which owns the technical posture; `legal` owns only the regulatory obligation and compliance posture that attaches to it. Its shell runs the plant's routing and lookup tools and nothing else: it never reaches the network and never reads law from anywhere but the corpus. It is a Task-less leaf.
+**Charter.** The legal agent ships in every install. It declines legal work
+until the plant installs the legal corpus with `install.sh --legal-corpus yes`.
+It works only from that corpus, never from memory or a live search. Every
+claim cites the instrument and provision, source URL, language and version,
+verification date, legal status and the text or text form the entry provides.
+A gap is marked `not recorded`, `unverified` or `stale`. The agent distinguishes
+legislation from adopted guidance and consultation drafts.
+
+Each finding separates the verified technical fact, cited obligation,
+assessment and limits on that assessment. A missing row in the citation
+ledger blocks delivery. The agent can prepare evidence for sign-off but
+never declares compliance. Security owns the technical assessment.
+Legal owns the interpretation of external obligations. This agent cannot
+delegate. Its shell runs only the plant's routing and lookup tools.
 
 ### 7.20 `tool-smith`
 

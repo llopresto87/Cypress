@@ -55,20 +55,30 @@ the feature the way its user does**. **The default is no new test.** No
 contract, requirement, failure mode, edge case, review finding, mutant,
 template or lint owes one.
 
-**A test is created by one of three events, and by nothing else:**
+**Choose tests by risk.** Ask what could break, who would notice and whether
+a cheaper check would catch it. One test can cover several contracts. Use
+the lowest level that exposes the failure. Record the reason in §10.
 
-| Event | The test it leaves |
+| Origin | Protection worth keeping |
 |---|---|
-| **A user flow is finished** (origin `flow`) | One test that walks the flow end to end and checks the result the user came for. It covers every contract on its way. Whoever built the flow writes it, in the flow's last increment |
-| **Something broke for real** (origin `bug`): a defect that had shipped, not one met while building | Its reproduction, seen failing before the fix, in the flow's test where that reaches it |
-| **Someone must be refused** (origin `security control`): access, money, or data that would be lost | One test at the point that enforces the rule, showing the refusal (`test-first.security-path`) |
+| `flow` | An important user journey, checked at its observable outcome |
+| `bug` | A shipped defect or difficult reproduction, seen failing before the fix |
+| `security control` | A refusal at the enforcement point for access, money or data (`test-first.security-path`) |
+| `invariant` | Consequential internal logic, ordering, state transitions or migration properties that ordinary runs can miss |
+| `characterization` | Existing behavior that is uncertain, consequential and likely to change again (`test-first.characterize-first`) |
+
+The tester can challenge a missing risk or weak check, even where the architect
+chose a run. Reconcile the decision before the affected code. The tester writes
+new tests by default (`delegation.effort-scale`). Shipped defects, concurrency,
+stateful behavior and migrations require independent regression coverage
+at every effort. Reuse an existing test only when it detects the same failure.
 
 For everything else:
 
 1. **Run it.** Start the feature with inputs that tell right from wrong,
    including the ones you worry about, and look at the result. A computed value,
    a condition or an order is shown right by running it on a case whose answer
-   you know. The run is reported, not turned into a test.
+   you know. Report the result. Automate only where recurrence warrants it.
 2. **Use what exists.** An existing test, gate or type check that would have
    gone red is evidence; judge it by what it asserts, never by its name. When it
    covers the change, cite it (kind `covered`).
@@ -76,8 +86,8 @@ For everything else:
    Nothing to get wrong, no new test. A dry run against live infrastructure is
    structural evidence only (`method.host-parity`), and a hidden button does not
    show that the operation refuses: check where the guarantee is held.
-4. **A worry is a reason to run something now**, not to automate it. If the run
-   shows a defect, fix it and run again.
+4. **Investigate an uncertainty first.** If the run shows a defect, fix it
+   and run again. Revisit the evidence decision for a consequential gap.
 
 Three limits hold for every check the procedure keeps:
 
@@ -85,10 +95,12 @@ Three limits hold for every check the procedure keeps:
   shares the flow's setup and shows one example. It does not pin exact wording,
   positions, markup, log text or order unless a caller depends on it, and never
   re-implements the code under test. `cycle.py precheck` and `cycle.py test-size`
-  print test against product code.
+  compare test and product lines as advice. Judge behavioral coverage,
+  defect detection, runtime and maintenance cost together. A line ratio alone
+  never blocks delivery or authorizes deletion.
 - **A finding or a surviving mutant is not a new test.** Fix the cause and
   re-run what exposed it. If an existing test should have caught it, correct its
-  assertion.
+  assertion through its author. Revisit uncovered risk with the tester.
 - **Rigor follows blast radius.** Mutation proof and planted violations
   belong to the classes `delegation.mutation-at-end` names. Elsewhere a
   test seen failing for the right reason, or a run seen discriminating,

@@ -94,9 +94,9 @@ inference servers) by setting `base_url`.
   - `chat_template_kwargs`, a request field sent through `extra_body`, passes
     keyword arguments to the chat-template renderer, for example a model's
     thinking switch.
-  - Message roles are rendered by the model's chat template, so the role
-    precedence an OpenAI model documents (`developer` over `system`) does not
-    carry over, and `system` against `user` is not an enforced trust boundary.
+  - The model's chat template renders message roles. Check how the backend
+    handles each role. Do not assume OpenAI role semantics carry over or
+    rely on the template to enforce a trust boundary.
   - Structured outputs go in
     `extra_body={"structured_outputs": {"choice": [...]}}` (also `json`,
     `regex`, `grammar`). A constraint is a control, not a proof: check that the

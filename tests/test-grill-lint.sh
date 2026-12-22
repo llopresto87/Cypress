@@ -619,6 +619,11 @@ case_x540_test_kind_cites_a_risk_row() {
   set -e; trap 'rm -f "$G/specs/SPEC-0002-kinds.md"' RETURN
   kinds_plan; wrun; rc 0
   kinds_plan T3="test_valid_submit_accepted"; wrun; rc 0
+  kinds_plan T3=$'test_valid_submit_accepted\n- Test authorship: mechanical'; wrun; rc 0
+  kinds_plan T3=$'test_valid_submit_accepted\n- Test authorship: combined'; wrun; rc 1
+  has_re 'use .Test authorship: mechanical. only on a RED'
+  kinds_plan T4=$'none\n- Test authorship: mechanical'; wrun; rc 1
+  has_re 'use .Test authorship: mechanical. only on a RED'
   kinds_plan T3="the happy path"; wrun; rc 1
   has_re 'grill\.md §9 increment 3: contract SPEC-0002/SUBMIT_RETURNS_2XX has kind test but `Tests to write \(RED\):` cites no SPEC-0002 §10 row covering it; cite the row.s risk text in quotes or its test name \(rows covering it: tests/submit_test\.py::test_valid_submit_accepted\)'
   kinds_plan T3="none — trivial"; wrun; rc 1; has_re 'increment 3: contract SPEC-0002/SUBMIT_RETURNS_2XX has kind test'

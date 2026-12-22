@@ -4320,6 +4320,7 @@ if [[ ${RECOMPOSE_AGENTS:-0} -eq 1 ]]; then
 fi
 
 if [[ ${CHECK:-0} -eq 1 ]]; then
+    log "--check covers installation and selected host wiring only. For workflow readiness run tools/graft-ready.py and the Phase 7 gates."
     hooks_rc=0
     check_wired_hooks || hooks_rc=1
     if [[ "$KERNEL_MODE" == compose ]]; then

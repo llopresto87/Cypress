@@ -92,18 +92,19 @@ check, and another attempt after a failed one. "Open the PR" authorizes the
 push of its branch. What it does not reach is a different target or a
 different kind of act: "go ahead with the fix" is not a push, and a deploy to
 the test host is not a deploy to production. Green tests authorize nothing by
-themselves. Local commits never need asking (§1), whatever a harness default
-says; when only the fix was asked for, the work rests as a local commit and the
+themselves. Local commits never need asking (§1), within project and host authority; when only the fix was asked for, the work rests as a local commit and the
 delivery says so in one line (`protocol.deliver`).
 
-An authorization lasts for the unit of work it was given in, across sessions
-and compactions, until the work ends or the owner withdraws it. Write it in the
-plan's §4 the moment it is given, with the owner's words and the date, and read
-that row before asking. An act already covered there is done, not asked again.
-A repeated act on the non-production side (push this feature branch, queue this
-test pipeline, restart this test service, take this device for a run) is asked
-for once, the first time it is needed, as a **scoped standing grant** naming
-the acts and targets.
+Record each authorization in the plan's §4 when given, across sessions
+and compactions. Quote the owner, date and source. Name who may act,
+the actions, exact repository, branch or service and environment, limits,
+and expiry (unit completion unless explicitly extended). A scoped standing
+grant may cover repeated named non-production actions within those bounds.
+Read §4 and later owner instructions before acting or asking again. Record
+revocation or replacement with date and source, preserving the old record.
+A withdrawal takes effect immediately. Recheck scope and conditions on every
+retry. If expired, superseded or unclear, stop the affected act until settled.
+Stricter project and host controls still apply.
 
 Three things stay outside every grant and are asked for when they come unless
 the owner's order names them: production, a repository other people also work

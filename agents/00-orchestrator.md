@@ -83,13 +83,11 @@ the orientation. If no mature graph exists, route to
 ```
 Has this project been grown?  no → EXPERT_SEED_INSTALL_PROMPT.md → initialize
 └─ yes: the first line that fits
-   The owner named the tier, the path or who does it → that is the answer
-   A question, not a change                          → T0: read & answer
-   You can name the edit and one check proves it,    → T1: change, apply, check, done
-     or the owner asked for an operation
-   A T3 reason holds: what it should do is open, a   → T3: specify → grill → test-first
-     broken contract, a dependency, a migration,       (brainstorm first when the goal
-     a security boundary                               is vague or contested)
+   A question, nothing changes                       → T0: read & answer
+   Open design, breaking contract, new dependency,    → T3: specify → grill → test-first
+     migration, irreversible step, access or secrets   (brainstorm for an open goal)
+   Named reversible edit or authorized operation,     → T1: change, apply, check, done
+     one decisive check, no independent test owed
    Anything else                                     → T2: covered lane under a spec,
                                                        else contained lane
 ```
@@ -97,9 +95,8 @@ Has this project been grown?  no → EXPERT_SEED_INSTALL_PROMPT.md → initializ
 State it in one line: *"T1: flip the default to `high`, update its spec
 line, restart, check."*
 
-Take the lowest tier that fits (kernel §0) and name the reason for any T3.
-When the work meets a fact that belongs to a higher row, move up and say so.
-An owner instruction about process ends the question (`tiers.owner-order`).
+Name the T3 reason. Reclassify on new facts. Owner directions about who
+acts preserve review and authorization (`tiers.owner-order`).
 
 ### Tier paths
 
@@ -112,8 +109,8 @@ An owner instruction about process ends the question (`tiers.owner-order`).
   interest / no tool, because …"). No worker, plan line or sign-off
   (`tiers.direct-change`). If it surfaced anything durable, escalate to the
   close-out.
-- **T2: contained change.** The minimal worker set: usually one implementer
-  owning RED→GREEN and one independent `reviewer`
+- **T2: contained change.** The minimal worker set: tester for RED where owed,
+  implementer for GREEN and independent `reviewer`
   (`tiers.contained-lane`, `tiers.execution-paths`), focused gates, a
   close-out at the depth `canonize.depth` gives, full delivery.
 - **T3: spec-bearing work.** The full funnel with all doing delegated:

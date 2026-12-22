@@ -42,13 +42,18 @@ extension.
   carries the keyword is inherited by anyone who runs the service without
   overriding it. The general rule for client-side error-detail switches lives
   in `../container/postgres.md`.
-- A `DateTime` bound from a query string or from JSON without an offset
-  arrives with `Kind` `Unspecified`, and from 6.0 sending it as `timestamptz`
-  throws (Major lines), so a range filter on a `timestamptz` column fails at
-  execution. Observed in practice. Normalize with
-  `DateTime.SpecifyKind(value, DateTimeKind.Utc)` (or convert) into locals
-  before the LINQ expression; `SpecifyKind` inside the lambda is not
-  translatable.
+- An offset-free input can bind to a `DateTime` with `Kind.Unspecified`.
+  Sending that value as `timestamptz` fails under the default 6.0+ mapping.
+  Require an explicit offset and use the resulting `DateTimeOffset.UtcDateTime`,
+  or convert from a known zone with a defined policy for invalid and ambiguous
+  local times. Reject an unknown zone. Use
+  [`SpecifyKind`](https://learn.microsoft.com/en-us/dotnet/api/system.datetime.specifykind)
+  only if the input contract already defines the clock reading as UTC. It
+  changes the label and preserves the ticks. Normalize input parameters
+  before building the query. For column expressions the
+  [EF provider](https://www.npgsql.org/efcore/mapping/translations.html)
+  documents `SpecifyKind` translations to UTC for `timestamp` and to
+  Unspecified for `timestamptz`. Check the installed provider and mapping.
 
 ## Major lines
 

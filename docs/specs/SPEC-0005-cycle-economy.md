@@ -869,8 +869,11 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **Given:** the surfaces that decide, plan, order and write tests
 - **When:** seed-lint reads them, `spec-lint.py` reads a §10 row, `brief.py`
   composes a brief
-- **Then:** each says a test comes from a finished user flow, a shipped defect or a
-  refusal; an unwritten row of origin `design` fails; a tester brief of kind
+- **Then:** each selects tests by risk. A user flow, shipped defect,
+  security control, consequential invariant or characterization can justify a
+  test. Several contracts can share one. Size is advisory. The tester can
+  challenge inadequate evidence and signs test-kind or trust specs. For legacy data,
+  an unwritten row of origin `design` fails; a tester brief of kind
   `findings` exits 2 and names the implementer; a worker's brief names the cited
   tests and nothing else, and a fix brief says to write none
 
@@ -919,7 +922,8 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **And:** an `accepted, untested — <why>` row and a row recorded `dropped:`
   or `merged into` cover nothing; a Covers name that is no contract or
   failure of the spec, a Test cell that is not `file::name`, an Origin outside
-  design, bug and security control, and a Status outside red, green, pending
+  flow, bug, security control, invariant, characterization and compatible
+  historical design rows, and a Status outside red, green, pending
   and skipped each fail; an implemented spec has no row still red or pending;
   live contracts and no test file at all still fail as a green lie (the owner
   decided on 2026-11-10 that the Covers cell is the link)
@@ -1359,9 +1363,10 @@ live state of a build cycle in one read, so the lead stops working
 through `grill-lint.py`'s own `plan_graph` and `pack`, the spawn log
 (`spawns.jsonl` beside the plan), the batch record and the question files
 (`docs/graph/plans/<unit>/batch-record.txt` and `questions/batch-<N>.md`), and
-git: an increment is committed (landed) when every contract slug its §9 row
-names appears in a GREEN commit subject on the current branch of the umbrella
-or one of its immediate project repositories, in
+git: an increment is committed (landed) when every spec ID and slug pair on its §9 row
+appears in a matching GREEN commit subject. Child paths scope the search
+to the named repositories. A local RED can inherit its GREEN's scope.
+Unqualified plans search the umbrella and its immediate repositories. Use
 the `feat(<scope>): <slug> — implements SPEC-NNNN`, `fix(<scope>): <slug> —
 fixes SPEC-NNNN` or `fix(<scope>): <slug> — adds regression for SPEC-NNNN`
 format `test-first.cycle` defines, and the report
@@ -1416,9 +1421,9 @@ GREEN wave has handed back.
   held; a RED's other dependents only once its own GREEN is committed
 - **And:** when no increment is ready the ready lines are one line, `ready:
   nothing is ready to spawn`, and the exit is 0
-- **And:** an increment is committed once every contract slug of its §9 row
-  appears in the slug of a GREEN `feat`/`fix` commit subject on the current
-  branch of the root or an immediate child repository. Each history counts
+- **And:** an increment is committed once every spec and contract pair of its §9 row
+  appears in a GREEN `feat`/`fix` subject on a current branch in scope.
+  An unrelated spec or a different named child cannot satisfy it. Histories count
   independently, including when the umbrella has no Git history. An unrelated
   commit and a RED, spec or plan commit naming the slug
   land nothing; with no git history, or no contract, it is `landed: unknown`
@@ -1505,10 +1510,14 @@ planning pass adds it. The batch record gains the lines `design N <sha256>
 and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
 `delegation.green-self-test` gives every record line.
 
+Routine designs can rely on a clear §9 basis alone until a recorded review
+cause requires resolution. This hold applies even without a prior design record.
+A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
+
 ### Contract: CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a plan whose §0 carries `Design readiness: from 1`, an increment
-  with a `Design:` line and no recorded design, and one with no `Design:` line
+  with a consequential `Design:` line and no recorded design, and one with no `Design:` line
 - **When:** `cycle.py --unit u` runs
 - **Then:** each prints `held: increment N — design readiness: <reason>`
   (`no reconciled design recorded`, or ``name `Design: routine — basis` or
@@ -1598,10 +1607,11 @@ and `review N <spawn> <role> <revision> <verdict> [<cause>...]`, in the form
   `--direct` prints `direct.N — produced_by: session — route: direct:
   CONDITION`; `--log` prints it as an attribution line; the Spawns line
   counts spawns without it and adds `session×K direct, no spawn`
-- **And:** an empty unit or condition, and a file the trust reading claims or
-  cannot clear (a claim, a plant that marks no trust path, an unreadable
-  marking), are refused (exit 2); `--log` prints a BLOCK and exits 1 for a direct
-  row no later reviewer spawn follows; no specialist role is credited
+- **And:** an empty unit or condition is refused. A claimed or uncleared file
+  requires `--owner-order` to assign the edit to the session. A later reviewer
+  must name each new direct ID via `--reviews-direct`, including owner orders.
+  Without it `--log` exits 1. Trust work still requires a subsequent security pass.
+  A reviewer brief may cover several edits with a verdict per ID.
 
 ### Contract: BRIEF_BINDS_A_PRECOMPUTED_ROUTE
 - **Test file:** `tests/test-brief.sh`

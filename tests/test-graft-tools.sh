@@ -1655,8 +1655,11 @@ case_run_lists_unsettled_trust_markers() {
   gr_need || return 1; gr_fixture || return 1
   xr_run own || return 1
   out="$GR/xr-own/run.out"
-  grep -q '^Judgment items (2;.*numbered decision' "$out" \
-    || { echo "no judgment items header naming two items as numbered decisions: $(flat "$out")"; return 1; }
+  # Uncommitted template changes add one independent migration review.
+  local count=2
+  if grep -q '^  Review applicability to existing records before handoff' "$out"; then count=3; fi
+  grep -q "^Judgment items ($count;.*numbered decision" "$out" \
+    || { echo "wrong numbered decision count for two trust items and any template review: $(flat "$out")"; return 1; }
   grep -q '^  trust: crosscut.privacy has no `trust:` field' "$out" \
     || { echo "the unset crosscut is not listed: $(flat "$out")"; return 1; }
   grep -q '^  trust: crosscut.gate is `trust: true` and claims no path' "$out" \
@@ -2003,6 +2006,10 @@ case_graft_adopts_workflow() {
   bash "$ROOT/install.sh" claude-code --project-dir "$p" >"$TMP/first.log" 2>&1
   grep -q 'GROW IN FULL' "$TMP/first.log"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  cp "$g/protocols/test-first.md" "$TMP/test-first.saved"
+  rm "$g/protocols/test-first.md"
+  expect_rc 1 'protocols/test-first.md' -- python3 "$ready" "$p" "$ROOT"
+  cp "$TMP/test-first.saved" "$g/protocols/test-first.md"
   # A new stamp does not make a status in prose visible to the register.
   mkdir -p "$g/decisions"
   printf '# ADR-0001\n## Status\naccepted\n## Date\n2026-03-21\n' >"$g/decisions/adr-0001-legacy.md"

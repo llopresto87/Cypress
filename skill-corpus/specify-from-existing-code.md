@@ -77,8 +77,13 @@ may only narrow the options; it never picks the stack for the owner.
   rationale marked "not recorded", its evidence cited by `file:line`.
 - **Recommended target**: what the rebuild should do instead, and why.
 
-Every ADR of both kinds is `proposed` until the owner accepts it. Reserving a
-block of ADR numbers per spec keeps parallel authors from colliding.
+Follow `skills/adr-writer/SKILL.md`. Record a settled decision as `accepted`
+with evidence of who made it. Running code establishes behaviour alone.
+If the original rationale is missing, record that gap. If a decision needs
+owner authority and remains unanswered, mark it `proposed`, ask about the
+choice once and hold only dependent work. Record reversible choices made
+within the session's authority as `accepted`. Reserve ADR numbers per spec
+when authors work in parallel.
 
 ## 5. Put legacy defects in a table, never into a requirement
 

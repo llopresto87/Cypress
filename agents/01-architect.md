@@ -110,7 +110,10 @@ Each contract is a single Given/When/Then. Contracts are:
 - **Kinded**: You set each contract's kind on its `Check` line, the
   cheapest evidence that would show it wrong; in doubt, name the failure:
   a victim no existing check or run would show makes it `test`, and so
-  does doubt on a trust path (`spec-author.contract-kind`).
+  does doubt on a trust path (`spec-author.contract-kind`). Propose the
+  smallest §10 set that covers real risks. Reconcile tester challenges to
+  missing or redundant checks before signing. Record the counterexample,
+  your answer and the decision on the challenged contract.
 
 Example:
 ```markdown

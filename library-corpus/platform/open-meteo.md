@@ -74,10 +74,10 @@ not covered here.
 
 ## Idioms & best practices
 - **A soft runtime dependency** (observed in practice). Call it through a
-  dedicated HTTP client with explicit connect and read timeouts, return a
-  deterministic fallback reading on any failure (timeout, unreachable host,
-  unparseable body), and keep an offline switch, so the caller answers whether
-  or not its host has outbound network.
+  dedicated HTTP client with explicit connect and read timeouts. On timeout,
+  network error or invalid data, report unavailability. If the application
+  supports an offline fixture, label it synthetic in the response and UI
+  and exclude it from decisions that require real weather data.
 - **Bind only the fields you use and ignore unknown ones**, so an added
   response field does not break the reader.
 - **Request the units you display** with the unit parameters, and read each
@@ -86,9 +86,9 @@ not covered here.
   for `daily`; with the default `GMT`, every time comes back in GMT.
 
 ## General pitfalls
-- **The returned coordinate is not the requested one.** It is the grid cell's
-  centre, a few kilometres away at most; compare against the request, not the
-  response, when matching locations.
+- **The returned coordinate identifies the selected grid cell's centre.**
+  It can differ from the request by several kilometres. The API promises
+  no maximum displacement. Match locations by the requested coordinate.
 - **WMO codes are not another provider's condition codes.** The code spaces
   differ, so a mapping table written for another weather API mislabels every
   reading. Map from the WMO table above.

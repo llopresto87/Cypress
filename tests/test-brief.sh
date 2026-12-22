@@ -355,17 +355,24 @@ rc=0; log="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>"$T/err952")" || rc=$?
 grep -q '^- direct.1 — produced_by: session — route: direct: one declarative' <<<"$log" || x952=1
 grep -q "^- Spawns: $sp0 (.*session×1 direct, no spawn)" <<<"$log" || x952=1
 [[ $rc -eq 1 ]] && grep -q '^BLOCK: direct.1 is a direct edit of ci.yml and no reviewer spawn follows it' "$T/err952" || x952=1
-(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.52 --task t --route r --part rev-ui.txt >/dev/null 2>&1) || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.52 --reviews-direct direct.1 --task t --route r --part rev-ui.txt >/dev/null 2>&1) || x952=1
 (cd "$T" && "$PY" docs/graph/brief.py --log 2>&1 >/dev/null) | grep -q '^BLOCK: direct.1' && x952=1
 rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --direct "edit the session" --why "w" --file app/trusted/session.py 2>&1)" || rc=$?
 [[ $rc -eq 2 ]] && grep -q '^brief: --direct refused for app/trusted/session.py' <<<"$err" || x952=1
 (cd "$T" && "$PY" docs/graph/brief.py --direct "x" --why " " --file ci.yml >/dev/null 2>&1) && x952=1
-# the owner's own order opens a surface the session may not take by itself, and owes no reviewer
+# the owner's own order opens a surface the session may not take by itself, retaining independent review and security
 cp "$T/docs/graph/plans/spawns.jsonl" "$T/spawns.pre-order"
 out="$(cd "$T" && "$PY" docs/graph/brief.py --direct "edit the session" --why "the owner said so" --file app/trusted/session.py \
        --owner-order "do it yourself" 2>&1)" || x952=1
 grep -q 'owner order: do it yourself' <<<"$out" || x952=1
-(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1) | grep -q 'BLOCK: direct.[0-9]* is a direct edit of app/trusted/session.py' && x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.53 --task t --route r --part rev-ui.txt >/dev/null 2>&1) || x952=1
+rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1)" || rc=$?
+[[ $rc == 1 && "$err" == *"BLOCK: direct.2 is a direct edit of app/trusted/session.py"* ]] || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --role reviewer --kind recheck --spawn-id o.9.reviewer.54 --reviews-direct direct.2 --task t --route r --part rev-ui.txt >rev-direct.txt 2>/dev/null) || x952=1
+grep -q 'direct.2: app/trusted/session.py' "$T/rev-direct.txt" || x952=1
+rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1)" || rc=$?
+[[ $rc == 1 && "$err" != *"BLOCK: direct.2"* && "$err" == *"BLOCK: o.9.reviewer.54 reviewed trust-path files"* ]] || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --role security --effort high --spawn-id o.9.security.55 --task t --route r --part rev-ui.txt >/dev/null 2>&1 && "$PY" docs/graph/brief.py --log >/dev/null 2>&1) || x952=1
 cp "$T/spawns.pre-order" "$T/docs/graph/plans/spawns.jsonl"
 rm -f "$T/docs/graph/nodes/crosscut.gate.md"
 [[ $x952 == 0 ]] && ok "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: in-session work is logged under role session with its file and not counted as a spawn; a trust-path file is refused; --log blocks until a reviewer follows" \
@@ -631,7 +638,7 @@ err="$(cd "$T2" && "$PY" docs/graph/brief.py --role implementer --kind fix --spa
 cp "$T2/node.bak" "$N"
 [[ $x517 == 0 ]] && ok "X517 BRIEF_DERIVES_THE_MODEL_CLASS: every role and kind composes its prior brief byte for byte; a changed class row adds one Model line" \
   || bad "X517 BRIEF_DERIVES_THE_MODEL_CLASS" "see above"
-# X570 to X575 (SPEC-0008): who writes the test. A low-band increment off trust
+# X570 to X575 (SPEC-0008): who writes the test. An explicitly mechanical low-band increment off trust
 # paths composes one implementer brief (`--kind merged`); a trust path, a label
 # above the band, stateful or concurrent code and a bug reproduction owe a tester
 d="$T/docs/graph/plans/e8"; mkdir -p "$d" "$T/docs/graph/specs"
@@ -658,10 +665,17 @@ extra = (inc(9, "RED vault", "SPEC-0001/VAULT", "tests/test_vault.sh", "vault.ca
 import re as _r
 for k in (5, 6):      # above the band, whatever the band is moved to below `hard`
     t = _r.sub(rf"(### Increment {k} .*?- Effort: )[\w-]+", r"\1hard", t, count=1, flags=_r.S)
+t = t.replace("- Tests to write (RED): alpha.case_one", "- Test authorship: mechanical\n- Tests to write (RED): alpha.case_one")
+t = t.replace("- Tests to write (RED): delta.case_one", "- Test authorship: mechanical\n- Tests to write (RED): delta.case_one")
+extra += inc(17, "GREEN delta", "SPEC-0001/DELTA", "app/delta.py", "none", "low", "GREEN", "increment 8")
+extra += inc(18, "GREEN suffix", "SPEC-0001/ALPHA", "app/suffix.py", "none", "low", "GREEN", "increment 12b3")
+extra += inc(19, "GREEN retry", "SPEC-0009/RETRY_IS_IDEMPOTENT", "app/retry.py", "none", "low", "GREEN", "increment 11")
+for test in ("suffix.case_one", "SPEC-0009 §10 rows"):
+    extra = extra.replace("- Tests to write (RED): " + test, "- Test authorship: mechanical\n- Tests to write (RED): " + test)
 assert "### Increment 8" in t
 open(sys.argv[2], "w").write(t.replace("## 15. Changelog", extra + "## 15. Changelog"))
 PY
-printf '# SPEC-0009\n\n## 10. Test mapping\n\n| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |\n|---|---|---|---|---|\n| Retry after timeout double-charges | tests/test_retry.sh::retry_is_idempotent | RETRY_IS_IDEMPOTENT | bug | pending |\n' \
+printf '# SPEC-0009\n\n## 0. Metadata\n- **Trust path:** no\n## 4. Contracts\n### Contract: RETRY_IS_IDEMPOTENT\n## 10. Test mapping\n\n| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |\n|---|---|---|---|---|\n| Retry after timeout double-charges | tests/test_retry.sh::retry_is_idempotent | RETRY_IS_IDEMPOTENT | bug | pending |\n' \
   > "$T/docs/graph/specs/SPEC-0009-retry.md"
 mg() {  # mg ID ROLE KIND INCREMENTS [extra] -> "rc|stderr" and the brief in $T/mg.out
   local rc=0 err
@@ -672,11 +686,34 @@ mg() {  # mg ID ROLE KIND INCREMENTS [extra] -> "rc|stderr" and the brief in $T/
 rc_of() { local g; g="$(mg "$@")"; printf '%s' "${g%%|*}"; }
 WV="$T/docs/graph/nodes/crosscut.vault.md"
 x571=0; got="$(mg 1 implementer merged 1,3)"
-[[ "${got%%|*}" == 2 ]] && grep -q "increments 1,3 owe a tester RED spawn: the plant marks no trust path, so the doubt is read as one" <<<"$got" \
-  || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "no marking: $got"; x571=1; }
-printf '# SPEC-0001\n\n## 0. Metadata\n- **Trust path:** no\n\n## 1. Summary\n' > "$T/docs/graph/specs/SPEC-0001-said.md"
-[[ "$(rc_of 1b implementer merged 1,3)" == 0 ]] || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "an unmarked plant ignores the spec's own Trust path: no"; x571=1; }
-rm "$T/docs/graph/specs/SPEC-0001-said.md"
+[[ "${got%%|*}" == 2 ]] && grep -q 'SPEC-0001 must name one readable spec' <<<"$got" \
+  || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "missing spec: $got"; x571=1; }
+ss="$T/docs/graph/specs/SPEC-0001-said.md"
+cat > "$ss" <<'SPEC'
+## 0. Metadata
+- **Trust path:** no
+
+## 4. Contracts
+### Contract: ALPHA
+### Contract: DELTA
+
+## 10. Risk mapping
+| Risk | Test | Covers | Origin | Status |
+|---|---|---|---|---|
+| One | tests/test_alpha.sh::alpha.case_one | ALPHA | flow | pending |
+| Two | tests/test_delta.sh::delta.case_one | DELTA | flow | pending |
+| Three | tests/test_suffix.sh::suffix.case_one | ALPHA | flow | pending |
+SPEC
+[[ "$(rc_of 1b implementer merged 01,03)" == 0 ]] || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "unmarked plant with explicit no"; x571=1; }
+cp "$ss" "$T/spec.bak"
+for risk in 'yes' 'yes\n<!-- - **Trust path:** no -->' 'yes\n- **Trust path:** no' 'unknown' 'no or yes'; do
+  "$PY" - "$T/spec.bak" "$risk" > "$ss" <<'PY'
+import sys
+print(open(sys.argv[1]).read().replace("path:** no", "path:** " + sys.argv[2].replace(r"\n", "\n")))
+PY
+  [[ "$(rc_of 1c implementer merged 1,3)" == 2 ]] || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "$risk"; x571=1; }
+done
+cp "$T/spec.bak" "$ss"
 printf -- '---\nid: crosscut.vault\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: vault\nowns:\n  - vault.menu\nload_when:\n  - "app/vault/**"\nest_tokens: 100\n---\n\nVault.\n' > "$WV"
 x570=0; got="$(mg 2 implementer merged 1,3)"
 [[ "${got%%|*}" == 0 ]] && grep -qF "effort: low (implementer merged, label low)" <<<"$got" \
@@ -701,14 +738,26 @@ got="$(mg 3 implementer merged 9,10)"
   || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "trust path: $got"; x571=1; }
 got="$(mg 4 tester red 9 --label low)"
 [[ "${got%%|*}" == 0 ]] && ! grep -q "one implementer spawn" <<<"$got" || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "tester brief: $got"; x571=1; }
-[[ $x571 == 0 ]] && ok "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER: a trust-path increment, or any in a plant that marks no trust path, is refused the merged brief and composes a tester RED brief"
-x=0; for q in "5,6" "11" "1,3 --alone"; do set -- $q; got="$(mg 5 implementer merged "$1" ${2:+"$2" "a shared counter"})"; [[ "${got%%|*}" == 0 ]] || { x=1; bad "X573 HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER" "$q: $got"; }; done
-[[ $x == 0 ]] && ok "X573 HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER: off trust paths a hard, a concurrent and a bug-reproducing increment each compose one implementer brief"
+[[ $x571 == 0 ]] && ok "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER: a trust-path increment, or one with unclear trust status, is refused the merged brief and composes a tester RED brief"
+x=0
+for q in "5,6 above" "11 bug" "1,3 --alone" "2,4 default" "1,3,8 pair"; do
+  set -- $q
+  if [[ "$2" == --alone ]]; then got="$(mg 5 implementer merged "$1" --alone 'a shared counter')"; want=concurrent
+  else got="$(mg 5 implementer merged "$1")"; want="$2"; fi
+  [[ "${got%%|*}" == 2 && "$got" == *"$want"* ]] || { x=1; bad "X573 HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER" "$q: $got"; }
+done
+cp "$d/grill.md" "$T/ordinary"
+for term in 'stateful' 'migration' 'concurrent' 'shipped regression'; do
+  sed "s/GREEN alpha/GREEN $term/" "$T/ordinary" > "$d/grill.md"
+  [[ "$(rc_of 5 implementer merged 1)" == 2 ]] || { x=1; bad "X573" "$term merged"; }
+done
+cp "$T/ordinary" "$d/grill.md"
+[[ $x == 0 ]] && ok "X573 HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER: only an explicit mechanical pair can merge, both rows checked"
 x574=0; EN="$T/docs/graph/method/delegation-cycle-economy.md"; cp "$EN" "$T/economy.bak"
 [[ "$(rc_of 10 implementer merged 8)" == 0 ]] || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "medium-low refused under the default"; x574=1; }
 "$PY" - "$EN" <<'PY' || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "no band line in the node"; x574=1; }
 import sys
-p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low`, `medium-low`, `medium`, `medium-hard` and `hard` ("
+p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low` and `medium-low` ("
 assert t.count(old) == 1, "band line"
 open(p, "w").write(t.replace(old, "**The low-risk band** is `low` ("))
 PY
@@ -728,39 +777,26 @@ got="$(mg 12c tester red 14 --label low)"      # the tester path reads the same 
 [[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
 # X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS: said before a test exists
 x=0; body() { "$PY" docs/graph/brief.py --role implementer --unit e8 --plan "$d/grill.md" --task t --route r --part part.txt "$@" 2>/dev/null; }
-o="$(cd "$T" && body --kind merged --increments 1,12b3 --spawn-id e8.94)"; grep -q 'Write what the plan cites for increment 1, 12b3 and nothing else: .*suffix.case_one' <<<"$o" || x=1
+o="$(cd "$T" && body --kind merged --increments 1,3 --spawn-id e8.94)"; grep -q 'Write what the plan cites for increment 1 and nothing else: .*alpha.case_one' <<<"$o" || x=1
 f="$(cd "$T" && body --kind fix --increments 1 --label low --spawn-id e8.95)"; grep -q 'Write no test for a finding: fix the cause' <<<"$f" || x=1
-g="$(mg 96 tester findings 1)"; [[ "${g%%|*}" == 2 ]] && grep -q 'a finding creates no test: brief its fix' <<<"$g" || x=1
+g="$(mg 96 tester findings 1)"; [[ "${g%%|*}" == 2 ]] && grep -q 'a finding alone creates no test: brief its fix' <<<"$g" || x=1
 [[ $x == 0 ]] && ok "X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS: the brief names the cited tests, a fix writes none, a findings tester is refused" \
   || bad "X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS" "$(grep -A3 'Tests to write (test' <<<"$o$f")"
 
 x575=0; got="$(mg 12 tester red 1 --label low)"
-[[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason" <<<"$got" \
+[[ "${got%%|*}" == 0 && "$got" == *"permits --kind merged"* ]] && grep -q "Challenge a missing risk" "$T/mg.out" \
   || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "eligible: $got"; x575=1; }
-got="$(mg 12b tester red 1 --label low --tester-reason "the fixture is shared with two other suites")"
-[[ "${got%%|*}" == 0 ]] && grep -qF "tester briefed because: the fixture is shared with two other suites" <<<"$got" \
-  || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "with a reason: $got"; x575=1; }
-[[ $x575 == 0 ]] && ok "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH: a tester brief for a low-band increment off trust paths is refused, naming the merged path, unless a reason is given; a trust-path one composes"
-# X730 to X731 (SPEC-0008): a contained-lane defect (no spec contract over it)
-# keeps one worker writing its reproduction test and the fix; a bug-origin §10
-# row in a spec'd increment still owes a tester (X573)
-x730=0; got="$(mg 13 implementer merged 12)"
-[[ "${got%%|*}" == 0 ]] && grep -qF "write the test increment 12 cites and see it fail for the right reason before any code" "$T/mg.out" \
-  || { bad "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF" "contained defect: $got"; x730=1; }
-"$PY" - "$d/spawns.jsonl" <<'PY' || { bad "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF" "merged not logged"; x730=1; }
-import json, sys
-r = [json.loads(l) for l in open(sys.argv[1])][-1]
-assert r["spawn_id"] == "e8.13" and r["merged"] == [12], r
-PY
-got="$(mg 14 tester red 12 --label low)"
-[[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 12 is in the low-risk band off trust paths" <<<"$got" \
-  || { bad "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF" "tester notice: $got"; x730=1; }
-[[ $x730 == 0 ]] && ok "X730 CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF: a contained-lane defect composes one implementer brief that writes the reproduction test, sees it fail, then fixes"
+[[ "$(rc_of 12b tester red 2 --label low)" == 0 ]] || { bad "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH" "default tester refused"; x575=1; }
+[[ $x575 == 0 ]] && ok "X575 TESTER_BRIEF_NAMES_THE_MERGED_PATH: independent tester is always allowed for a planned RED"
+got="$(mg 13 implementer merged 12)"
+[[ "${got%%|*}" == 2 && "$got" == *"regression"* && "$(rc_of 14 tester red 12 --label low)" == 0 ]] \
+  && ok "X730 CONTAINED_LANE_DEFECT_NEEDS_A_TESTER: independent reproduction before a contained fix" \
+  || bad "X730 CONTAINED_LANE_DEFECT_NEEDS_A_TESTER" "$got"
 x731=0; got="$(mg 15 implementer merged 13)"
 [[ "${got%%|*}" == 2 ]] && grep -qF "increment 13 owes a tester RED spawn: on a trust path (app/vault/lock.py: crosscut.vault);" <<<"$got" \
-  && ! grep -q "reproduces a bug" <<<"$got" \
+  && grep -q "regression" <<<"$got" \
   || { bad "X731 CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS" "trust path: $got"; x731=1; }
-[[ $x731 == 0 ]] && ok "X731 CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS: a contained-lane defect on a trust path owes a tester for the trust path, never for the reproduction"
+[[ $x731 == 0 ]] && ok "X731 CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS: a contained-lane defect on a trust path owes a tester for both trust and regression"
 # X740 to X746 (SPEC-0008): the merged brief fails closed. A band or a trust-path
 # claim that cannot be read refuses it, naming what could not be
 # read and what fixes it, and the tester brief still composes. Increments 1,3 (low, off the trust path crosscut.vault claims)
@@ -771,8 +807,8 @@ p = sys.argv[1]; t = open(p).read()
 inc = lambda n, title, slug, files, tests, phase, dep: (
     f"### Increment {n} — {title}\n- Spec contracts: {slug}\n- Files touched: {files}\n- Tests to write (RED): {tests}\n"
     f"- Rollback path: revert\n- Effort: low\n- Phase: {phase}\n- Depends on: {dep}\n\n")
-extra = (inc(14, "RED ledger", "SPEC-0001/LEDGER", "`tests/test_ledger.sh`", "ledger.case_one", "RED", "none")
-         + inc(15, "GREEN ledger", "SPEC-0001/LEDGER", "app/vault/ledger.py", "none — increment 14 wrote them", "GREEN", "increment 14")
+extra = (inc(20, "RED ledger", "SPEC-0001/LEDGER", "`tests/test_ledger.sh`", "ledger.case_one", "RED", "none")
+         + inc(15, "GREEN ledger", "SPEC-0001/LEDGER", "app/vault/ledger.py", "none — increment 20 wrote them", "GREEN", "increment 20")
          + inc(16, "RED tally", "SPEC-0001/TALLY", "the tally tests", "tally.case_one", "RED", "none"))
 open(p, "w").write(t.replace("## 15. Changelog", extra + "## 15. Changelog"))
 PY
@@ -795,7 +831,7 @@ refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line removed" 20 1
 "$PY" - "$T/economy.bak" "$EN" <<'PY'
 import sys
 t = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low`, `medium-low`, `medium`, `medium-hard` and `hard` (", "**The low-risk band** is the owner's to set (", 1))
+open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low` and `medium-low` (", "**The low-risk band** is the owner's to set (", 1))
 PY
 refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line naming no label" 21 1,3 "the low-risk band cannot be read" "names no label" || x740=1
 rm -f "$EN"
@@ -832,7 +868,7 @@ refused "X745 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "graph-lint.py n
 mv "$T/graph-lint.away" "$GL"
 [[ $x745 == 0 ]] && ok "X745 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF: graph-lint.py --trust-claims not answering refuses the merged brief, naming the fix"
 x746=0
-refused "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "an unquoted trust path" 29 14,15 "on a trust path (app/vault/ledger.py: crosscut.vault)" || x746=1
+refused "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "an unquoted trust path" 29 20,15 "on a trust path (app/vault/ledger.py: crosscut.vault)" || x746=1
 refused "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "no path named" 30 16 "increment 16 names no path under Files touched" "name the files it touches" || x746=1
 [[ $x746 == 0 ]] && ok "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF: Files touched is read through grill-lint.py's path reader, and an increment naming no path refuses the merged brief"
 rm -f "$WV"

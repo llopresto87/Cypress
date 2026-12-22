@@ -130,7 +130,8 @@ the unruled and unattributed questions and the tests recorded as not run.
 - **Then:** every file and directory entry of the plant is the same afterwards
 
 ### Contract: CYCLE_EXPORT_REFUSES_AS_THE_REPORT_DOES
-- **Given:** a batch record line the report refuses (`red 1 nothex <path>`)
+- **Given:** a batch record line the report refuses (`red 1 nothex <path>`),
+  a plan with duplicate live fields, or two increments with the same canonical ID
 - **When:** both run
 - **Then:** both exit 2 and print the same reason after their own prefix
 
@@ -160,7 +161,11 @@ plan defaults to `docs/graph/plans/grill.md` and must have that shape.
 `questions` (`unruled` with `id`, `file`, `provisional`; `unattributed` ids),
 `not_run`, `unavailable` (reason per status), `truncated` (null, or `reason`,
 `kept`, `omitted`, `detail`) and `limits`. Numeric increment IDs remain JSON numbers. Lettered IDs such as `12b3` are
-strings in the increment, dependencies and design floor. Each increment: `number`, `title`,
+strings in the increment, dependencies and design floor. The numeric stem loses
+leading zeros on input. A historical record for `1` belongs to a plan row headed
+`01`. A plan containing both rows is ambiguous and both commands refuse it.
+Suffixes stay intact, including `12ab` and `12a2b`. The export compares the full
+RED file hash and displays the first 12 hex digits. Each increment: `number`, `title`,
 `phase`, `depends_on`, `contracts`, `red` (`recorded`, `wrong_reason`, `tests`,
 `files` of `path`, `recorded`, `now`, `state` one of `match`, `mismatch`, `missing`,
 `refused`, `too-large`, `unreadable`), `ruling_hold` (the `delegation.waves`
@@ -249,3 +254,6 @@ $ python3 -I tools/cycle-export.py --plant ~/proj --unit wave-3
   about locating the tool and about reading a null hold as ready are answered
   there; the independent tester's read stays open.
 - 2026-12-07 — §5 states the measured Python floor (3.10 or newer for this export) instead of the seed's 3.14; the changelog entry above recorded the measurement but the requirement text had not followed it.
+- 2026-12-22 — Clarified the shared refusal rules for duplicate live fields and
+  canonical IDs, the handling of historical zero padding and the distinction
+  between full hash comparison and abbreviated display.

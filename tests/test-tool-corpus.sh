@@ -10,8 +10,7 @@
 # own.
 #
 # So: every embedded implementation on a page that claims portability must at
-# least PARSE, and the two whose behaviour is the reason the page exists must
-# actually demonstrate it.
+# least PARSE, and selected examples must demonstrate their documented behaviour.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -577,5 +576,120 @@ if failures:
     sys.exit("self-test step: %d of %d row(s) RED\n" % (len(failures), len(ROWS))
              + "\n".join("  " + f for f in failures))
 PY
+
+# 7. Run the actual ops examples in an isolated worktree. No external
+# remote, service, production credential or generated random value is needed.
+mkdir "$TMP/ops"
+python3 - "$ROOT/tool-corpus/ops" "$TMP/ops" <<'PY'
+import pathlib, re, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+for page, target in [("env-secret-rotation", "rotate"),
+                     ("aggregating-gate-runner", "run-gates"),
+                     ("generated-published-branch-sync", "sync")]:
+    text = (source / (page + ".md")).read_text()
+    script = re.search(r"```(?:bash|sh)\n(#!.*?\n)```", text, re.S)
+    if not script:
+        sys.exit(f"no executable example in {page}")
+    (dest / target).write_text(script[1])
+PY
+(
+  cd "$TMP/ops"
+  expect_exit() {
+    local expected=$1 actual=0
+    shift
+    "$@" >output 2>&1 || actual=$?
+    if [[ $actual != "$expected" ]]; then
+      cat output >&2
+      echo "$*: expected exit $expected, got $actual" >&2
+      exit 1
+    fi
+  }
+  unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  git init -q
+  git symbolic-ref HEAD refs/heads/main
+  git config user.name test
+  git config user.email test@example.invalid
+  printf '# fixture\nA=one\n\nB=two\n' >original
+  cp original .env
+  chmod 400 .env
+  export ENV_FILE=.env GENERATE_KEYS="" SUPPLY_KEYS="A B" INIT_ONCE_KEYS=""
+  expect_exit 2 bash rotate all <<<"dummy"
+  cmp original .env
+  # Stage a generated key before the missing stdin value, with a stub CSPRNG.
+  mkdir bin
+  printf '#!/bin/sh\necho dummy-generated\n' >bin/openssl
+  chmod +x bin/openssl
+  PATH="$PWD/bin:$PATH" GENERATE_KEYS=A SUPPLY_KEYS=B expect_exit 2 bash rotate all </dev/null
+  cmp original .env
+  SUPPLY_KEYS="A A" expect_exit 2 bash rotate all <<<$'dummy\nduplicate'
+  cmp original .env
+  SUPPLY_KEYS="A B C" expect_exit 0 bash rotate all <<<$'dummy=value\nsecond\nthird'
+  printf '# fixture\nA=dummy=value\n\nB=second\nC=third\n' | cmp - .env
+  python3 -c 'from pathlib import Path; assert Path(".env").stat().st_mode & 0o777 == 0o400'
+  if grep -q dummy output; then echo "rotation leaked a value" >&2; exit 1; fi
+  expect_exit 0 bash rotate --check
+  echo "  rotation rejects incomplete batches and preserves restrictive modes — OK"
+
+  export GATE_STATE_DIR=state GATE_TIMEOUT=5
+  printf 'first fail touch launched\nmissing/subpath warn true\n' >gates
+  expect_exit 2 bash run-gates gates
+  [[ ! -e launched ]]
+  printf 'same fail touch launched\nsame warn true\n' >gates
+  expect_exit 2 bash run-gates gates
+  [[ ! -e launched ]]
+  printf 'advice warn echo finding && exit 1\n' >gates
+  expect_exit 0 bash run-gates gates
+  grep -q '^WARN' output
+  # The first command deliberately obstructs the next log in the fresh run directory.
+  printf 'first fail for d in state/gate-logs/run.*; do mkdir "$d/blocked.log"; done\nblocked warn touch launched\n' >gates
+  expect_exit 3 bash run-gates gates
+  [[ ! -e launched ]]
+  if grep -q 'RESULT: PASS' output; then cat output >&2; exit 1; fi
+  printf 'cancel fail exit 130\nafter fail touch launched\n' >gates
+  expect_exit 130 bash run-gates gates
+  grep -q 'RESULT: CANCELLED' output
+  [[ ! -e launched ]]
+  echo "  runner validates names, records log failures and stops on cancellation — OK"
+
+  git init --bare -q upstream.git
+  git remote add origin "$PWD/upstream.git"
+  echo .publish-exclude >.publish-exclude
+  git add .publish-exclude
+  git commit -qm initial
+  main=$(git rev-parse HEAD)
+  export PUBSYNC_NO_PUSH=1 PUBSYNC_ALLOW='^operator$'
+  git checkout -qb published
+  echo preserve >operator
+  git add operator
+  git commit -qm unmarked
+  tip=$(git rev-parse HEAD)
+  git checkout -q main
+  expect_exit 1 sh sync
+  [[ $(git rev-parse published) == "$tip" && $(git rev-parse main) == "$main" ]]
+  malformed=$(git commit-tree "$tip^{tree}" -p "$tip" -m 'invalid' -m 'Published-From: main')
+  git update-ref refs/heads/published "$malformed" "$tip"
+  expect_exit 1 sh sync
+  [[ $(git rev-parse published) == "$malformed" && $(git rev-parse main) == "$main" ]]
+  git update-ref refs/heads/published "$tip" "$malformed"
+  git push -q origin published
+  git branch -D published >/dev/null
+  expect_exit 1 sh sync
+  if git show-ref --verify --quiet refs/heads/published; then exit 1; fi
+  [[ $(git --git-dir=upstream.git rev-parse published) == "$tip" ]]
+  git --git-dir=upstream.git update-ref -d refs/heads/published "$tip"
+  expect_exit 0 sh sync
+  git checkout -q published
+  echo import >operator
+  git add operator
+  git commit -qm editable
+  git checkout -q main
+  expect_exit 0 sh sync
+  [[ $(git show main:operator) == import && $(git show published:operator) == import ]]
+  imported=$(git rev-parse main)
+  expect_exit 0 sh sync
+  [[ $(git rev-parse main) == "$imported" ]]
+  echo "  published sync protects unmarked tips and imports operator work once — OK"
+)
 
 printf 'tool-corpus portability: PASS\n'

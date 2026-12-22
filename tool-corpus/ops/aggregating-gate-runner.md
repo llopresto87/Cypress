@@ -17,15 +17,16 @@
   in a multi-step delivery gate. This copy ran a smoke in a
   scratch directory (two passing gates, one failing, one warning-level, one
   timing out under `timeout` and under the `perl` fallback, a grammar gate
-  with a census, the prose ratchet in its three states). No regression suite
-  ships with it: build the cases in §6 before trusting an adoption.
+  with a census, the prose ratchet in its three states). The seed's
+  `tests/test-tool-corpus.sh` exercises declaration checks, log failures
+  and cancellation. Build the remaining cases in §6 when adopting.
 
 ## 1. What it does
 
 **Layer A, the runner.** Runs a list of independent gates, each under a hard
 time bound, and prints one verdict line per gate, at most `MAX_IDS` failing-id
 lines under a failure, and the path of its log. Every gate's full output goes
-to an ignored directory, `<state>/gate-logs/<UTC stamp>/<gate>.log`. A failure
+to a fresh ignored directory, `<state>/gate-logs/<run>/<gate>.log`. A failure
 is read from the log, never re-run to see it. The last line is
 `RESULT: PASS|FAIL (<gates>)`.
 
@@ -55,7 +56,10 @@ run-gates.sh <gates-file>              # one line per gate: <name> <fail|warn|sl
 run-gates.sh --prose-ratchet <base>    # the prose ratchet, usable as one gate line
 ```
 
-- **Gates file:** `fail` gates decide the result; `warn` gates (the
+- **Gates file:** Check every declaration before starting work. Names must
+  be unique and match `[A-Za-z0-9_][A-Za-z0-9_.-]*`. A log that cannot be
+  opened is class 3, including for a warning or detached gate.
+  `fail` gates decide the result; `warn` gates (the
   `WARN_ONLY=1` of a single-gate wrapper) print `WARN` with their first line
   on exit 1 and never change the exit, because a warning asks for an owner
   decision and is not a fault (a `warn` gate that could not run is class 3,
@@ -77,7 +81,8 @@ run-gates.sh --prose-ratchet <base>    # the prose ratchet, usable as one gate l
   `end_gate`: an exit that never reached it is a death, counted as class 3.
 - **Exit codes:** the table in §1. The runner maps a gate's own exit: 0, 1, 2
   and 3 pass through, a timeout (124) is class 3, any other code is class 3
-  ("could not run (exit N)"), 130 is a cancel. The most blocking wins,
+  ("could not run (exit N)"). A foreground exit 130 cancels the run
+  immediately. No further gates start. Otherwise the most blocking wins,
   2 > 3 > 1 > 0.
 
 ## 3. Approach / algorithm
@@ -233,26 +238,40 @@ if [ "${1:-}" = --prose-ratchet ]; then
 fi
 [ "$#" -ge 1 ] || { echo "usage: run-gates.sh <gates-file> | --prose-ratchet <base>" >&2; exit 2; }
 GATES_FILE=$1
-[ -r "$GATES_FILE" ] || { echo "run-gates: cannot read $GATES_FILE" >&2; exit 2; }
+[ -f "$GATES_FILE" ] && [ -r "$GATES_FILE" ] || { echo "run-gates: cannot read $GATES_FILE" >&2; exit 2; }
 
-logdir="$STATE/gate-logs/$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$logdir" || { echo "run-gates: cannot create $logdir" >&2; exit 3; }
-trap 'echo "RESULT: CANCELLED"; exit 130' INT TERM
+cancel() { echo "RESULT: CANCELLED"; exit 130; }
+trap cancel INT TERM
 seen="" names="" declared=""
+gate_names=() kinds=() commands=()
 while read -r name kind cmd || [ -n "$name" ]; do
   case "$name" in ''|'#'*) continue ;; esac
+  [[ $name =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] ||
+    { echo "run-gates: invalid gate name '$name'" >&2; exit 2; }
+  case " $declared " in *" $name "*) echo "run-gates: duplicate gate '$name'" >&2; exit 2 ;; esac
   case "$kind" in fail|warn|slow) ;; *)
     echo "run-gates: $GATES_FILE: gate '$name' has kind '$kind' (fail|warn|slow)" >&2; exit 2 ;; esac
   [ -n "$cmd" ] || { echo "run-gates: gate '$name' has no command" >&2; exit 2; }
-  log="$logdir/$name.log"; declared=1
+  declared="$declared $name"
+  gate_names+=("$name"); kinds+=("$kind"); commands+=("$cmd")
+done < "$GATES_FILE"
+[ -n "$declared" ] || { echo "run-gates: $GATES_FILE declares no gate" >&2; exit 2; }
+mkdir -p "$STATE/gate-logs" && logdir=$(mktemp -d "$STATE/gate-logs/run.XXXXXXXX") ||
+  { echo "run-gates: cannot create log directory" >&2; exit 3; }
+for i in "${!gate_names[@]}"; do
+  name=${gate_names[i]}; kind=${kinds[i]}; cmd=${commands[i]}
+  log="$logdir/$name.log"
+  exec 3>"$log" || { echo "run-gates: cannot open $log" >&2; exit 3; }
   if [ "$kind" = slow ]; then        # a whole-tree check runs outside the bound
-    nohup bash -c "$cmd" > "$log" 2>&1 < /dev/null &
+    nohup bash -c "$cmd" >&3 2>&1 3>&- < /dev/null &
+    exec 3>&-
     printf '%-6s %-20s started detached; log: %s\n' "BG" "$name" "$log"
     continue
   fi
   names="$names $name"
-  bounded "$BOUND" bash -c "$cmd" > "$log" 2>&1 < /dev/null
+  bounded "$BOUND" bash -c "$cmd" >&3 2>&1 3>&- < /dev/null
   rc=$?
+  exec 3>&-
   if [ "$rc" -eq 0 ]; then
     printf '%-6s %-20s %s\n' PASS "$name" "$(summary "$log")"; continue
   fi
@@ -263,19 +282,18 @@ while read -r name kind cmd || [ -n "$name" ]; do
   case "$rc" in
     124|137) class=3; verdict="timed out after ${BOUND}s" ;;
     1|2|3) class=$rc; verdict=$(summary "$log") ;;
-    130) class=130; verdict="cancelled" ;;
+    130) cancel ;;
     *) class=3; verdict="could not run (exit $rc): $(summary "$log")" ;;
   esac
   seen="$seen $class"
   printf '%-6s %-20s %s\n' FAIL "$name" "$verdict"
   grep -Eo "$ID_RE" "$log" | sort -u | head -n "$MAX_IDS" | sed 's/^/         /'
   printf '         log: %s\n' "$log"
-done < "$GATES_FILE"
-[ -n "$declared" ] || { echo "run-gates: $GATES_FILE declares no gate" >&2; exit 2; }
+done
 [ -n "$names" ] || echo "run-gates: only slow gates; nothing is in RESULT" >&2
 
 worst=0
-for c in 130 2 3 1; do case " $seen " in *" $c "*) worst=$c; break ;; esac; done
+for c in 2 3 1; do case " $seen " in *" $c "*) worst=$c; break ;; esac; done
 [ "$worst" -eq 0 ] && echo "RESULT: PASS ($names )" || echo "RESULT: FAIL ($names )"
 exit "$worst"
 ```
@@ -405,7 +423,9 @@ The cases to build before adopting:
   capped ids, log path), a `warn` gate that fails (WARN, exit unchanged), a
   gate that sleeps past the bound under `timeout` and with only `perl` on
   `PATH` (both "timed out", class 3), a gate exiting 127 (class 3), a gates
-  file with an unknown kind (exit 2), a cancel (130);
+  file with an unknown kind or an unsafe or duplicate name (exit 2 before
+  any launch), an unwritable log (exit 3 even for a warning), and a child
+  exiting 130 (no subsequent gate starts);
 - ratchet: no changed Markdown (`armed, not satisfied`, exit 0), a tracked
   file keeping its base count (pass), gaining one tell (fail), a new file
   with one tell (fail), a file under a verbatim directory (not read);

@@ -62,13 +62,13 @@ You ask for things as you normally would. The session first looks up which notes
 | Tier | What you asked for | What happens |
 |---|---|---|
 | T0 | a question | it reads a few notes and answers, with sources |
-| T1 | a change it can already name, or a deploy or restart | it makes the change, applies it, checks it, and it is done |
+| T1 | a reversible edit or authorized operation with one decisive check | it makes the change, applies it, checks it, and it is done |
 | T2 | a change or small feature you have already spelled out | one or two agents make it, and another reviews it |
 | T3 | something still to be designed, or that breaks a shared contract, adds a dependency, migrates data or changes who can access what | specification, plan, code, review |
 
-It picks the lowest tier that fits and moves up if the work turns out to be bigger. If you say "just do it" or "no spec for this", that settles it.
+For changes it checks T3 first, including irreversible actions and changes to secrets. T1 also requires that no independent regression test is owed. “Do it yourself” assigns the work to the session. Planned work keeps its independent review and security checks.
 
-Before large work it tells you in a few lines what it understood and what it will build, and waits for your yes. After that it stops only when you would be unhappy to find out later: your request could mean two things, the job has grown, a wrong guess is expensive, your users would notice, or it involves money, production or something that cannot be undone. Smaller choices it makes and lists at the end.
+Before T3 work, unless you already confirmed its scope, it tells you in a few lines what it understood and what it will build, and waits for your yes. After that it stops only when you would be unhappy to find out later: your request could mean two things, the job has grown, a wrong guess is expensive, your users would notice, or it involves money, production or something that cannot be undone. Smaller choices it makes and lists at the end.
 
 ### A small change
 
@@ -80,7 +80,7 @@ The session changes the value. If a specification mentions the old one, it updat
 
 > The invoice total crashes when the discount is empty.
 
-If the cause is obvious, the session fixes it, shows that the crash is gone and stops. If the fix needs several edits, one agent reproduces the crash and fixes it, and another reviews the change. The reason goes into the project's changelog.
+Suppose customers have already hit this bug. The tester checks whether an existing test catches it. If none does, the tester reproduces the crash with an empty discount and shows the failing test to the implementer. The implementer fixes the calculation, runs the test and checks the affected totals. A reviewer checks the fix independently. This still applies if the fix is one line.
 
 ### A new feature
 
@@ -89,7 +89,7 @@ If the cause is obvious, the session fixes it, shows that the crash is gone and 
 1. If the request is vague, the session narrows it down with you.
 2. It writes a specification: what the user sees, what the system must do, and how each part will be checked.
 3. It adds the work to the project's plan, in small steps.
-4. For each step an agent writes the code, with a failing test first where one is worth having, and another agent reviews it. Security joins in when the code is sensitive.
+4. When a new test is needed, a tester sees it fail before the implementer writes the code. Only an explicitly marked, low-risk mechanical change to one contract can combine those jobs. A separate reviewer checks each change. Security joins in for sensitive work.
 5. The full test suite runs once, when the batch is finished.
 6. What was learned goes into the notes, and you get a summary with one suggested next step.
 
@@ -136,6 +136,8 @@ Your source code, git history, `.gitignore` and CI are not touched.
 
 **Upgrade** by pasting [`GRAFT_PROMPT.md`](GRAFT_PROMPT.md) from the new version into a session. It commits first, backs up what it replaces, keeps everything your project wrote, and shows you the result to approve. A few steps cannot be fully undone, and it lists them.
 
+When [upgrading to v14](INSTALL.md#upgrading-to-v14), check who owns the unfinished tests in your plan before resuming work. A tester now writes them by default.
+
 **Remove** it with the [uninstall steps](INSTALL.md#uninstalling). Your notes stay unless you delete them.
 
 There is also [`HARVEST_PROMPT.md`](HARVEST_PROMPT.md), which the maintainer uses to bring lessons from projects back into CYPRESS. You will not need it.
@@ -154,7 +156,7 @@ CYPRESS uses extra tokens. This is what we know:
 
 | Figure | What it means |
 |---|---|
-| 67 896 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
+| 66 740 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
 | 11% more tokens | on one small task, compared with no method: 131 583 tokens against 118 973, with 72 tool calls against 60, and 12 min 40 s of wall-clock time against 10 min 32 s. The run without CYPRESS also found a defect that the run with it missed. Measured once, on version 7.15.0 ([record](docs/plans/grill-7.29.0-front-door/method-overhead-evidence.md)) |
 
 Notes opened during the work, each agent started and the first growth session all come on top. The [comparison of supported tools](documentation/host-capability-matrix.md) has the loaded size for the others.

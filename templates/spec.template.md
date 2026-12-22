@@ -8,7 +8,7 @@ owner: <agent or person>
 
 <!--
 Template: spec.template.md
-Authored by: product + architect + tester (joint)
+Authored by: product + architect, with applicable tester and security review
 Lives at: docs/graph/specs/SPEC-NNNN-<slug>.md
 Used: on every new behavior or behavior change
 Filled by copying this template into the target path and replacing
@@ -31,7 +31,7 @@ index into them.
 - **Supersedes:** <SPEC-NNNN-*>
 - **Superseded by:** <SPEC-NNNN-*>
 - **Contract form:** kinds
-- **Trust path:** no   # `yes` when a contract guards access, secrets, stored data or a payment (not a calculation); a trust-path spec always gets its tester sign-off
+- **Trust path:** no   # `yes` when a contract guards access, secrets, stored data or a payment (not a calculation); tester signs for any test-kind contract or trust path, and for legacy specs
 - **Sign-offs:** product [ ] · architect [ ] · tester [ ] · security [ ]
 
 ## 1. Summary
@@ -82,8 +82,8 @@ never creates a test.
   reviewer spawn <id> (<date>)` once it is.
 - `covered`: an existing named test already asserts it, read for what it
   actually asserts: `covered — <path>::<name>`.
-- `test`: a §10 test covers it: the test of the user flow it belongs to, or,
-  on a trust path, the refusal at the point that enforces it.
+- `test`: a named §10 risk needs lasting protection. Use the same test for
+  several contracts when the behavior it checks would expose each failure.
 
 When the architect cannot tell, the kind is `run`; on a trust path doubt makes
 the kind `test`, once, at the enforcement point. A spec with the
@@ -112,7 +112,7 @@ kind.
 The values the change declares, each with nothing to get wrong (a label,
 a route, a flag, a key). One `Check` line of kind `run` or `review`
 proves the table whole, with the evidence rules above. A value that
-holds logic is a contract of kind `test`, not a row here.
+holds logic needs its own contract and evidence chosen by risk.
 
 | Value | Kind | Where |
 |---|---|---|
@@ -175,7 +175,7 @@ reconciled before sign-off, `specify.implementation-readiness`.)
 
 Name a failure only when it can really happen and somebody is hurt by it. One
 entry stands for a class of bad input; do not list variants, exact messages or
-positions, because each one listed becomes a test. For each: trigger, the boundary that enforces it,
+positions unless they matter to the outcome. State the trigger, enforcing boundary,
 response shape, side effects, recovery path. A consequential invariant is
 traced through the paths that actually reach it. Rank each failure as visible
 or silent: the silent one is the dangerous one. An idempotent action may
@@ -235,13 +235,11 @@ implements them passes its gates.
 
 ## 10. Test design
 
-(Written by `architect` with the contracts, from the user flows in §3 and §9.
-Updated when tests are written.)
+(The architect proposes risks. The tester challenges missing or redundant
+checks before signing where required.)
 
-One row per user flow, and one per point that must refuse someone
-(`suite-design.set`). A real defect adds its reproduction later. Nothing else
-adds a row: not a contract, a failure mode, an edge case or a finding. The
-first cell says in one sentence what breaks and for whom. The
+Give each selected risk one row (`suite-design.set`). The first cell says
+what breaks and for whom. Reuse an existing check where adequate. The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a
 contract may sit in several rows; every `test` contract is in the Covers
@@ -254,7 +252,8 @@ cell of at least one.
 | An upload named with a path traversal writes outside the root | tests/up/sec_test.py::test_traversal_refused | UPLOAD_NAME_IS_CONFINED | security control | green |
 | Log wording differs in an error path | accepted, untested — nobody is hurt, a log line is not a contract | FAIL_LOG_WORDING | | |
 
-Origin: `flow`, `bug` or `security control`, the event that creates the test. Status: `red` (test
+Origin is `flow`, `bug`, `security control`, `invariant` (consequential logic)
+or `characterization` (uncertain existing behavior). Status: `red` (test
 exists, fails), `green` (passes), `pending` (not yet written),
 `skipped` (with reason); an accepted, untested row has none. A §7
 failure mode with no named victim is an `accepted, untested — <why>`
@@ -290,7 +289,7 @@ flagged assumption in grill.md §12. Sign-off keeps the status `draft`;
 ## 12. Changelog
 
 - YYYY-MM-DD — created in `draft`.
-- YYYY-MM-DD — signed off by product, architect, tester (§0); still `draft`.
+- YYYY-MM-DD — signed off by product, architect and applicable specialists (§0); still `draft`.
 - YYYY-MM-DD — clarified §4 contract SUBMIT_…: the earlier text claimed …; it missed because …
 - YYYY-MM-DD — promoted to `active` with the RED tests of increment N.
 - YYYY-MM-DD — marked `implemented` after increment M in grill.md.

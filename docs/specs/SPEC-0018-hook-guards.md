@@ -264,11 +264,12 @@ activity, and no lifetime configured (300 seconds).
 ### Contract: ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE
 - **Given:** a Claude Code session about to end its turn on a question for the
   owner, or to open the `AskUserQuestion` dialog
-- **When:** `ask-hook.py` reads the Stop or PreToolUse payload
+- **When:** `CYPRESS_ASK_CHECK=1` and `ask-hook.py` reads the Stop or PreToolUse payload
 - **Then:** Stop answers `{"decision": "block"}` and the dialog exits 2, each with
   the four checks and the mark `[ask-hook <prompt id>]`; a transcript already
   holding that mark, a turn another Stop hook continued, a worker, plan mode, a
   message whose end asks nothing, and unreadable input are let through
+- **And:** by default both events pass silently without reading the transcript
 - **Check:** covered — `tests/test-resume-hook.sh::X995`
 
 ### Contract: NESTED_PLANT_ROUTE_NEVER_SELECTS_THE_ANCESTOR_ROSTER

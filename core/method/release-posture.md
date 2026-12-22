@@ -108,11 +108,11 @@ and why, and keep the old anchors until the gate passes. Refuse a
 generic rollback across an irreversible migration; where deployments
 auto-apply migrations, record that reverting the artifact does not
 revert the schema; removing a migration's reverse path is a recorded
-decision in the rollback runbook. After a column widening the app-only
-rollback comes first, because code expecting the narrow column has no
-failure mode reading a wider one; the schema rollback runs only after a
-read-only gate query returns zero rows longer than the old limit, with
-writers quiesced, and shortening stored values is an owner decision. A
+decision in the rollback runbook. After a column widening verify that old readers, validators
+and writers can handle current values before reverting the app. Hold rollback
+if incompatible. Quiesce writers before checking for values beyond the old
+limit and keep them quiesced through narrowing. Require zero offending rows.
+Shortening stored values requires the owner's decision. A
 release checklist covers both sides of every contract change, migration
 and rollback compatibility, the absence of secrets or real data in
 fixtures (`method.stewardship-posture`), and what the release

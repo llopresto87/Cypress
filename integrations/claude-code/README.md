@@ -275,14 +275,16 @@ Every failure path allows. The test is
 plan, by default in `docs/graph/plans/spawns.jsonl`. Delivery reads that log
 for attribution (`delegation.tracing`).
 
-`ask-hook.py` (Stop, and PreToolUse on `AskUserQuestion`) sends a question for the owner
-back to the session once per owner message, with four checks: already settled, can be
-found out, bookkeeping, a recommendation that can be undone. The session goes on with
-what that frees and sends only what is left. A message is already on screen when Stop
-runs, so the owner sees the first version; the question dialog is held back before it
-opens. It reads the end of the message, judges no question and permits nothing. Workers,
-plan mode and every failure path pass. Remove its two entries from
-`.claude/settings.json` to turn it off.
+`ask-hook.py` is disabled by default. To try the question reminder, set
+`CYPRESS_ASK_CHECK=1` in the environment that starts Claude Code. Unset the
+variable and restart to disable it. Keep both entries in `.claude/settings.json`.
+
+On Stop, the owner can already see the message. Before `AskUserQuestion`,
+the hook can delay the dialog. It asks the session to check whether the
+owner already answered, the project holds the answer, or the choice is
+routine and reversible. It can misread punctuation or miss a previous
+reminder. It grants no permission. Workers, plan mode and unreadable events
+pass through.
 
 A hook or loop you add yourself exits when every open step is the owner's;
 `docs/graph/protocols/deliver.md` ("When every open step is the owner's") owns
