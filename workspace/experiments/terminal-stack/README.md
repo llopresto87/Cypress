@@ -688,7 +688,8 @@ mouse report when it has mouse tracking on, so a click may act in both;
 clicks off a reference, the wheel and the right and middle buttons belong to the
 program. The status bar says so while the pointer is over a reference under mouse
 tracking. **Terminal references** (Ctrl+Shift+F8, or the overflow menu) lists up
-to 32 distinct references visible in the selected console.
+to 32 distinct references visible in the selected console. It shows the document
+inspector when it is hidden, and leaving the list hides it again.
 
 The **Inspector** follows the selected console. For a registered CYPRESS
 project, it offers read-only collections and Markdown search, and

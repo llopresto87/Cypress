@@ -8155,16 +8155,12 @@ pub(crate) fn run(
                                         .map_or_else(Default::default, |pane| {
                                             pane_references(pane, document_reader)
                                         });
-                                    // The list replaces an open panel. A hidden
-                                    // inspector shows no list, so the panel stays
-                                    // and keeps the keyboard.
-                                    if reader.panel_visible() {
-                                        close_open_panel(
-                                            &mut launcher,
-                                            &mut bookmarks_panel,
-                                            &mut settings_panel,
-                                        );
-                                    }
+                                    // The list replaces an open panel.
+                                    close_open_panel(
+                                        &mut launcher,
+                                        &mut bookmarks_panel,
+                                        &mut settings_panel,
+                                    );
                                     reader.pick(choices)
                                 }
                                 reader::Event::OpenChoice => {

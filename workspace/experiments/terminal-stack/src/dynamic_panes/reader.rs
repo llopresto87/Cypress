@@ -382,10 +382,12 @@ pub(super) struct Reader {
     /// presented and the empty state says to open a console.
     console_shown: bool,
     /// The user's choice to hide the inspector. The inspector starts hidden, as
-    /// in the reference, and a click on a terminal reference reveals it.
+    /// in the reference; a click on a terminal reference, or a request for the
+    /// list of them, reveals it.
     collapsed: bool,
-    /// The inspector was revealed by a reference click, not by the user, so
-    /// closing the document hides it again.
+    /// The inspector was revealed by a reference click or a request for the
+    /// list of references, not by the user, so closing what it shows hides it
+    /// again.
     auto_revealed: bool,
     width: i32,
     /// The user changed the collapsed state or the width and it has not been saved.
@@ -2766,6 +2768,7 @@ impl Reader {
         let Some(ticket) = self.state.new_ticket() else {
             return FocusChange::Keep;
         };
+        self.reveal();
         self.clear_read();
         self.state.page = Page::Picking;
         self.shown.set(Some(ticket));
@@ -2895,9 +2898,10 @@ impl Reader {
         true
     }
 
-    /// A click on a terminal reference or a sidebar choice reveals the
-    /// inspector when it was hidden. This is not the user's own choice to show
-    /// it, so it is not saved, and closing the document hides it again.
+    /// A click on a terminal reference, a request for the list of references or
+    /// a sidebar choice reveals the inspector when it was hidden. This is not
+    /// the user's own choice to show it, so it is not saved, and closing the
+    /// document or the list hides it again.
     fn reveal(&mut self) {
         if self.collapsed {
             self.collapsed = false;
@@ -3355,7 +3359,7 @@ impl Reader {
         }
         let result = self.handle_document(event);
         if closing && !self.is_open() && std::mem::take(&mut self.auto_revealed) {
-            // The document was only revealed by a click, so it goes away again.
+            // The user did not show the inspector, so it goes away again.
             self.collapsed = true;
         }
         self.refresh_doc_header();
