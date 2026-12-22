@@ -145,7 +145,15 @@ What one shard does (inventory §8.2, bounded):
   before setup (stop by recorded PIDs, restore, start, set up again), to
   which the first setup adds the `appearance.reader` the app wrote while the
   inspector's faces were learned, so that a reader closed by the Escapes
-  reads as `rest` after a reset as before it (R84.2).
+  reads as `rest` after a reset as before it (R84.2). No reading shows which
+  widget holds the keyboard, so an I2 finding (a plant's excepted) is drift
+  too, `keyboard`: the app is reset and no later click is judged from a
+  stranded keyboard (R92.3, §7.7 CRAWL_STRANDED_KEYBOARD_CARRIED_INTO_LATER_CLICKS).
+- what a finding followed (R92.3): every finding lists in `report.json` the
+  clicks sent since the state was last entered, replays included, its own the
+  last (`clicks_since_entry`), and an I2 finding also those since the last I2
+  pass, entry or reset (`suspects`): any of them may have stranded the
+  keyboard. `report.txt` prints the count and the last ten.
 - not applicable (R72.2): `EXCLUDED` declares per shard the invariants whose
   Given the state itself excludes (I2 and I9 in G01, G02 and G03: no console
   shown).
@@ -766,6 +774,9 @@ class Crawl:
         self.replays = 0                        # I7's replays (R82.1), outside `clicks`
         self.replay_i1 = {"judged": 0, "violated": 0, "undecided": 0}   # I1 on them (R84.6)
         self.highlighted: list[str] = []        # clicks whose lost line was proved selected (R84.4)
+        self.stranded = False                   # an I2 finding no reset has followed yet (R92.3)
+        self.since_entry: list[str] = []        # clicks and replays since the state was entered
+        self.since_keyboard: list[str] = []     # and since the keyboard was last known good
         self.latest: dict = {}                  # the last reading: what the next click meets
         self.drifts: list[dict] = []
         self.failed_reentries: list[dict] = []  # R84.2: each with its click, keys and screenshot
@@ -1047,12 +1058,12 @@ class Crawl:
         """The drift path after a click or its replay: a reading equal to the
         state's goes on; one equal to `rest` re-enters the state by its steps,
         and an entry that never reads as the state is listed and resets the
-        app; anything else is drift, recorded, and resets it. Returns the
-        state's reading to go on from."""
-        drift = self.drifted(after, state)
+        app; anything else is drift, a stranded keyboard included, recorded,
+        and resets it. Returns the state's reading to go on from."""
+        drift = self.drifted(after, state) + (["keyboard"] if self.stranded else [])
         if not drift:
             return state
-        if variant.steps and not self.drifted(after, self.rest):
+        if variant.steps and not self.stranded and not self.drifted(after, self.rest):
             # The Escapes closed the state's own surface: enter it again.
             self.reentries += 1
             self.enter(variant)
@@ -1215,6 +1226,7 @@ class Crawl:
     def enter(self, variant: Variant) -> None:
         """The state's own steps, from the consoles' rest state."""
         s = self.session
+        self.stranded, self.since_entry, self.since_keyboard = False, [], []
         for kind, value in variant.steps:
             if kind == "key":
                 s.key(value)
@@ -1710,6 +1722,7 @@ class Crawl:
         has none), which is what the Escapes may legitimately return to."""
         s, rest, met = self.session, self.rest, self.latest
         self.clicks += 1
+        self.sent(click.label())
         self.grid_shifts_sent += console_shift(click)
         for counts in self.tallies(click):
             counts["clicks"] += 1
@@ -1776,8 +1789,17 @@ class Crawl:
                     s.xdotool("windowunmap", "--sync", self.expose_window, settle=0.05)
                     s.xdotool("windowactivate", "--sync", s.window, settle=0.2)
             else:
-                self.check("I2", click, self.sentinel_key())
+                stray = self.sentinel_key()
+                self.check("I2", click, stray)
+                self.stranded = stray is not None
+                if not self.stranded:
+                    self.since_keyboard = []
         return after, opened
+
+    def sent(self, label: str) -> None:
+        """A click or a replay about to go out, for the findings it may lead to."""
+        self.since_entry.append(label)
+        self.since_keyboard.append(label)
 
     def opened(self, click: Click, now: dict, state: dict) -> str | None:
         """The surface the click left open, as I7 recognises one: new app
@@ -1801,6 +1823,7 @@ class Crawl:
         clicks' totals (`replay_alive`), and is counted in `replays`."""
         s = self.session
         self.replays += 1
+        self.sent(f"replay of {click.label()}")
         self.press(click, state["frame"], mapped=False)
         alive = self.hang()
         if s.app.poll() is not None:
@@ -2202,10 +2225,14 @@ class Crawl:
         self.finding(invariant, click, verdict)
 
     def finding(self, invariant: str, click: Click, verdict: str) -> None:
-        """A violation, listed with its click and its screenshot."""
+        """A violation, listed with its click, its screenshot and the clicks it
+        followed (R92.3)."""
         finding = {"invariant": invariant, "click": click.label(), "detail": verdict,
                    "state": self.shard, "variant": click.variant, "plant": click.plant,
-                   "consoles": [c.pid for c in self.consoles]}
+                   "consoles": [c.pid for c in self.consoles],
+                   "clicks_since_entry": list(self.since_entry)}
+        if invariant == "I2":
+            finding["suspects"] = list(self.since_keyboard)
         if self.shots < MAX_SHOTS:
             self.shots += 1
             path = self.out / f"{len(self.findings) + 1:04d}-{invariant}-{click.index}.png"
@@ -2398,6 +2425,11 @@ def write_report(out: Path, report: dict) -> None:
     for f in report["findings"]:
         lines.append(f"{f['invariant']}: {f['click']}: {f['detail']}"
                      + (f" [{f['screenshot']}]" if f.get("screenshot") else ""))
+        for key, since in (("suspects", "the keyboard was last known good"),
+                           ("clicks_since_entry", "the state was last entered")):
+            if key in f:
+                lines.append(f"  {len(f[key])} click(s) since {since}, the last ten: "
+                             + "; ".join(f[key][-10:]))
     for r in report["reported"]:
         lines.append(f"{r['invariant']} {r['verdict']}: {r['click']}: {r['detail']}")
     for item in report["absent"]:
