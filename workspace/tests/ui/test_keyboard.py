@@ -13,6 +13,7 @@ beside it. A project console runs the host's login shell, so `project_console`
 """
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import time
@@ -47,6 +48,7 @@ DONE_ARRANGING = (1372, 79)
 INSPECTOR_COLLAPSE = (1413, 89)          # the inspector header's own control, no document
 INSPECTOR_COLLAPSE_WITH_DOCUMENT = (1413, 96)
 DOCUMENT_CLOSE = (1403, 208)             # the document chip's x
+BACK_TO_CONSOLE = (1370, 141)            # the list of terminal references' own button
 SOURCE_TAB = (1125, 372)
 SIDEBAR_TOGGLE = (253, 85)               # the sidebar's own collapse button
 SIDEBAR_OVERVIEW = (82, 238)             # the sidebar's first destination
@@ -137,6 +139,41 @@ def probe_receives(test: unittest.TestCase, session: Session, log, text: str) ->
     time.sleep(0.5)
     test.assertEqual(log.read_bytes()[len(before):], text.encode(),
                      f"the probe pane did not receive exactly {text!r}")
+
+
+def gains(logs, act) -> dict[str, bytes]:
+    """What each probe received while `act` ran, the silent ones left out."""
+    before = [log.read_bytes() for log in logs]
+    act()
+    time.sleep(0.5)
+    return {log.stem: log.read_bytes()[len(old):] for log, old in zip(logs, before)
+            if log.read_bytes() != old}
+
+
+def more(session: Session, row: tuple[int, int]) -> None:
+    """Choose the overflow menu's item at `row`."""
+    session.click(*OVERFLOW)
+    time.sleep(0.4)
+    session.click(*row)
+
+
+def two_probes(session: Session) -> list:
+    """Two project consoles side by side, each a probe `prints` can write
+    through, the right one selected."""
+    logs = []
+    for name in ("left", "right"):
+        project_console(session)
+        logs.append(session.start_probe(name, "--emit", str(session.home / f"{name}.emit")))
+    return logs
+
+
+def prints(session: Session, name: str, text: str) -> None:
+    """The probe `name` of `two_probes` writes `text` to its console."""
+    plan = session.home / f"{name}.plan"
+    step = [0, base64.b64encode(text.encode()).decode()]
+    plan.write_text(json.dumps({"on": "now", "steps": [step]}))
+    plan.rename(session.home / f"{name}.emit")
+    time.sleep(1)
 
 
 def own_selection(session: Session, text: str, which: str = "clipboard") -> None:
@@ -859,14 +896,6 @@ class Surfaces(unittest.TestCase):
         # as it was with the panel open.
         panels = {name: (chord, strip) for name, chord, strip in PANELS}
 
-        def gains(session, logs, act) -> dict[str, bytes]:
-            """What each probe received while `act` ran, the silent ones left out."""
-            before = [log.read_bytes() for log in logs]
-            act()
-            time.sleep(0.5)
-            return {log.stem: log.read_bytes()[len(old):] for log, old in zip(logs, before)
-                    if log.read_bytes() != old}
-
         def asked(session, panel, ask) -> bytes:
             """Open `panel`, then `ask`; returns the open panel's strip."""
             chord, strip = panels[panel]
@@ -887,40 +916,21 @@ class Surfaces(unittest.TestCase):
         def closes(session, logs, panel, way, ask, console):
             closed_now(session, panel, way, asked(session, panel, ask))
             with self.subTest(panel=panel, asked_by=way, outcome="the keys in the console"):
-                self.assertEqual(gains(session, logs, lambda: session.type("qz")), {console: b"qz"})
+                self.assertEqual(gains(logs, lambda: session.type("qz")), {console: b"qz"})
 
         def stays(session, logs, panel, way, ask, console):
             opened = asked(session, panel, ask)
             strip = panels[panel][1]
             with self.subTest(panel=panel, asked_by=way, outcome="the panel keeps the keyboard"):
                 self.assertEqual(settled(session, strip), opened, f"{panel} closed after {way}")
-                self.assertEqual(gains(session, logs, lambda: session.type("qz")), {},
+                self.assertEqual(gains(logs, lambda: session.type("qz")), {},
                                  "the letters typed reached a program")
                 if panel != "Settings":     # it has no field focused
                     self.assertEqual(field_text(session), "qz", f"the {panel} field does not hold the letters")
             with self.subTest(panel=panel, asked_by=way, outcome="Escape, then the console"):
-                self.assertEqual(gains(session, logs, lambda: session.key("Escape")), {})
+                self.assertEqual(gains(logs, lambda: session.key("Escape")), {})
                 self.assertNotEqual(settled(session, strip), opened, f"Escape did not close {panel}")
-                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {console: b"NTOPB"})
-
-        def more(session, row):
-            session.click(*OVERFLOW)
-            time.sleep(0.4)
-            session.click(*row)
-
-        def two_probes(session):
-            """Two project consoles side by side, the right one selected."""
-            logs = []
-            for name in ("left", "right"):
-                project_console(session)
-                logs.append(session.start_probe(name, "--emit", str(session.home / f"{name}.emit")))
-            return logs
-
-        def ring(session, name):
-            plan = session.home / f"{name}.plan"
-            plan.write_text(json.dumps({"on": "now", "steps": [[0, "Bw=="]]}))      # BEL
-            plan.rename(session.home / f"{name}.emit")
-            time.sleep(1)
+                self.assertEqual(gains(logs, lambda: session.type("NTOPB")), {console: b"NTOPB"})
 
         # Two workspaces, the first shown.
         with Session(projects=("orchard-demo",)) as session:
@@ -952,13 +962,13 @@ class Surfaces(unittest.TestCase):
             right_selected()
             closes(session, logs, "Projects", "Next console", lambda: more(session, NEXT_CONSOLE), "left")
             right_selected()
-            ring(session, "left")
+            prints(session, "left", "\a")
             closes(session, logs, "Bookmarks", "Next console needing attention",
                    lambda: more(session, NEXT_ATTENTION), "left")
             left_selected()
             session.key("ctrl+shift+d")
             time.sleep(0.6)
-            ring(session, "left")
+            prints(session, "left", "\a")
             closes(session, logs, "Settings", "Next console needing attention, minimized",
                    lambda: more(session, NEXT_ATTENTION), "left")
 
@@ -972,10 +982,10 @@ class Surfaces(unittest.TestCase):
                        asked(session, "Settings", lambda: more(session, ARRANGE_PANES)))
             with self.subTest(asked_by=way, outcome="the keys on the bar"):
                 self.assertNotEqual(settled(session, strip), plain, "no Arrange bar")
-                self.assertEqual(gains(session, logs, lambda: (session.type("qz"), session.key("Escape"))), {})
+                self.assertEqual(gains(logs, lambda: (session.type("qz"), session.key("Escape"))), {})
                 self.assertEqual(settled(session, strip), plain, "Escape did not close the bar")
             with self.subTest(asked_by=way, outcome="Escape, then the console"):
-                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
+                self.assertEqual(gains(logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
         with Session(projects=("orchard-demo",)) as session:
             logs = two_probes(session)
             session.key("ctrl+shift+F6")
@@ -984,8 +994,7 @@ class Surfaces(unittest.TestCase):
                    lambda: more(session, ARRANGE_PANES), "right")
 
         # The list of references, in the inspector's column, shown before the
-        # panel opens (hidden, the list is not drawn with or without a panel:
-        # Q93.1).
+        # panel opens (hidden: the next scenario).
         with Session(projects=("orchard-demo",)) as session:
             logs = two_probes(session)
             session.click(*RIGHT_BAR)
@@ -995,10 +1004,10 @@ class Surfaces(unittest.TestCase):
                        asked(session, "Projects", lambda: more(session, TERMINAL_REFERENCES)))
             listed = settled(session, INSPECTOR)
             with self.subTest(asked_by=way, outcome="the keys in the list"):
-                self.assertEqual(gains(session, logs, lambda: (session.type("qz"), session.key("Escape"))), {})
+                self.assertEqual(gains(logs, lambda: (session.type("qz"), session.key("Escape"))), {})
                 self.assertNotEqual(settled(session, INSPECTOR), listed, "Escape did not close the list")
             with self.subTest(asked_by=way, outcome="Escape, then the console"):
-                self.assertEqual(gains(session, logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
+                self.assertEqual(gains(logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
 
         # New console from a project console: refused, its folder gone, the
         # panel stays; then opened, the panel closes and the new console, the
@@ -1054,6 +1063,54 @@ class Surfaces(unittest.TestCase):
                     session.key("space")
                     time.sleep(0.8)
                     self.assertNotEqual(settled(session, strip), card, "Space did not press Open a project")
+
+    def test_terminal_references_shows_its_list_with_the_inspector_hidden(self):
+        # TERMINAL_REFERENCES_SHOWS_ITS_LIST_WITH_THE_INSPECTOR_HIDDEN, and
+        # its panel form in ARRANGE_OR_REFERENCES_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL.
+        # Each way starts the app, so the inspector was never shown. Down
+        # moving the list's mark is what tells a list with the keyboard from
+        # one drawn while the keys go nowhere.
+        _, projects_chord, projects_strip = PANELS[0]
+
+        def menu(session):
+            more(session, TERMINAL_REFERENCES)
+
+        def chord(session):
+            session.key("ctrl+shift+F8")
+
+        def escape(session):
+            session.key("Escape")
+
+        def back(session):          # hides only an inspector the request showed
+            session.click(*BACK_TO_CONSOLE)
+
+        for way, over_projects, ask, leave in (("the menu entry", False, menu, escape),
+                                               ("the chord", False, chord, back),
+                                               ("the menu entry over Projects", True, menu, escape)):
+            with Session(projects=("orchard-demo",)) as session:
+                logs = two_probes(session)
+                prints(session, "right", "\r\nSPEC-0001 ADR-0001\r\n")
+                hidden = settled(session, INSPECTOR)
+                if over_projects:
+                    closed = settled(session, projects_strip)
+                    session.key(projects_chord)
+                    time.sleep(0.8)
+                    opened = settled(session, projects_strip)
+                    self.assertNotEqual(opened, closed, "Projects did not open")
+                with self.subTest(asked_by=way, outcome="no program gets the letters"):
+                    self.assertEqual(gains(logs, lambda: (ask(session), session.type("qz"))), {})
+                if over_projects:
+                    with self.subTest(asked_by=way, outcome="the panel closed"):
+                        self.assertTrue(settled(session, projects_strip) != opened, "Projects is still open")
+                listed = settled(session, INSPECTOR)
+                with self.subTest(asked_by=way, outcome="the list holds the keyboard"):
+                    self.assertTrue(listed != hidden, "the inspector did not show")
+                    self.assertEqual(gains(logs, lambda: session.key("Down")), {})
+                    self.assertTrue(settled(session, INSPECTOR) != listed, "Down did not move in the list")
+                with self.subTest(asked_by=way, outcome="left, the inspector hides, then the console"):
+                    self.assertEqual(gains(logs, lambda: leave(session)), {})
+                    self.assertTrue(settled(session, INSPECTOR) == hidden, "the inspector did not hide again")
+                    self.assertEqual(gains(logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
 
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
