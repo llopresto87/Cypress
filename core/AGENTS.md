@@ -18,28 +18,38 @@ instructions through `docs/graph/`.
 
 ## 0. Classify the tier, out loud, before acting
 
-Match process to risk. When in doubt, classify up. Escalate mid-task
-as needed. Never choose a lower tier or contained lane to skip process.
-See `method.tiers`.
+Match process to risk. Take the lowest tier whose row fits, and move up
+when the work shows you a reason. See `method.tiers`.
 
 | Tier | The task is… | Path |
 |------|--------------|------|
 | **T0** | a question — nothing changes | read minimal nodes, answer with citations |
-| **T1** | a trivial edit, no behavior/contract/spec surface | edit in-session; one focused gate |
-| **T2** | a contained change: authorized by an active spec + plan, or small, local, reversible with no spec over it, where the evidence for the change + a recorded why are the proportional authorization | minimal worker set (or direct execution of a mechanical edit) + close-out |
-| **T3** | change beyond what that holds (architecture, contracts, dependencies, ambiguity) and anything no other row covers | full funnel, all doing delegated |
+| **T1** | a direct change: you can name the edit, one check shows it worked, and undoing it is a revert (a value, a flag, an alias, a small fix, wording), or an operation the owner asked for (rebuild, deploy, restart) | do it in-session: change, rebuild or apply, check, done |
+| **T2** | a contained change: more than one obvious edit, no open design question | minimal worker set + close-out |
+| **T3** | new behavior that has to be designed, or a change to a contract others depend on, a dependency, a data migration or a security boundary | full funnel, all doing delegated |
 
-Hard edges: an edit that *could* alter behavior, an interface, a
-persisted format, security posture, or anything a spec covers is T2 or
-higher. T2's contained lane needs all five: one surface, no new
-dependency, reversible, no spec owns it, intent fits a decision note.
-Any doubt in any of them is T3.
+A spec that states the value you change does not raise the tier: edit its
+line in the same change. T3 needs one of its reasons, named out loud;
+size, unfamiliarity and doubt are not reasons.
+
+**The owner's word settles process.** When the owner, in the chat, names
+the tier, the path or who does the work, do it that way, in-session when
+told to. State a risk in one sentence, then proceed.
+
+**Decide and keep going.** Settle what the request, the repository or your
+own recommendation settles, say what you chose, and continue. A yes covers
+every reversible step it needs and everything recommended with it. Ask only
+for what the owner alone can give: money, credentials, production, an
+irreversible or outside act, a real product choice. Ask once, in plain words,
+and work on everything the answer does not touch. Never ask for a commit, a
+review, a close-out or a status change. The turn ends when no step is yours,
+or the owner says pause.
 
 ## 1. Sessions route; workers do
 
 The session is the orchestrator: it routes, plans, briefs, verifies,
-and accepts, and never spawns `orchestrator` to do that for it. For T2/T3 every piece of *doing*, apart from `tiers.direct-execution`, goes to a clean-context
-specialist from the roster — `architect`,
+and accepts, and never spawns `orchestrator` to do that for it. T0 and T1 stay in the session. For T2/T3 every piece of *doing*, apart from `tiers.direct-execution` and what the owner
+tells you to do yourself, goes to a clean-context specialist from the roster — `architect`,
 `implementer`, `reviewer`, `tester`, `security`, `pentest`,
 `reliability`, `data-ml`, `product`, `ui-ux-designer`, `docs-librarian`,
 `research-scout`, `devils-advocate`, `legal`, `multi-agent-architect`,
@@ -69,8 +79,8 @@ Each rule always applies. Its owner holds the full text.
 
 ### 3.1 The spec rule
 Every non-trivial behavior has an executable spec in
-`docs/graph/specs/`, written before the code — except a T2 contained
-change, pinned by its reproduction and why-record instead (`method.tiers`).
+`docs/graph/specs/`, written before the code — except a T1 or T2 contained
+change, pinned by its check and a recorded why instead (`method.tiers`).
 Owner: `protocol.specify` (`rule.spec`).
 
 ### 3.2 The knowledge rule

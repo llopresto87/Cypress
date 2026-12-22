@@ -603,6 +603,8 @@ def record_direct(argv: list) -> int:
     dp.add_argument("--direct", required=True, metavar="UNIT")
     dp.add_argument("--why", required=True, help="the tiers.direct-execution condition that held")
     dp.add_argument("--file", required=True, help="the one plant-relative file the session edited")
+    dp.add_argument("--owner-order", default="", metavar="WORDS",
+                    help="the owner's own words telling the session to do it itself (tiers.owner-order)")
     dp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
     a = dp.parse_args(argv)
     if not a.direct.strip() or not a.why.strip():
@@ -612,20 +614,22 @@ def record_direct(argv: list) -> int:
         reasons = trust_reasons({0: [a.file]})
     except Exception as e:
         reasons = [f"the trust-path claims cannot be read ({e.__class__.__name__})"]
-    if reasons:
+    order = a.owner_order.strip()
+    if reasons and not order:
         print(f"brief: --direct refused for {a.file}: {reasons[0]}; spawn the worker it would have had "
               f"(tiers.direct-execution)", file=sys.stderr)
         return 2
     plan = Path(a.plan)
     n = 1 + sum(1 for r in read_log(plan) if r.get("direct"))
     rec = {"spawn_id": f"direct.{n}", "role": "session", "direct": True, "task": a.direct, "file": a.file,
-           "route": f"direct: {a.why}", "effort": "",
+           "route": f"direct: {a.why}" + (f" — owner order: {order}" if order else ""), "effort": "",
+           **({"owner_order": order} if order else {}),
            "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     log = spawn_log(plan)
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"direct.{n} — produced_by: session — route: direct: {a.why}")
+    print(f"direct.{n} — produced_by: session — route: {rec['route']}")
     return 0
 
 
@@ -729,6 +733,17 @@ def batch_notice(plan: Path, unit: str, increments: str, cycle=None) -> str:
         return f"batch notice skipped — {e}"
 
 
+# What a worker may run, said in the one text every worker reads.
+RUN_LINES = {
+    "implementer": "Run the smallest check that answers your question: the one test your edit should turn or could "
+                   "break, and not again until another such edit. When an increment is done, run its own tests and "
+                   "those covering the files you changed, once. Do not run the full suite or the whole gate between "
+                   "increments. Run it once, at the end of the batch, only when the task says nobody runs it after you.",
+    "tester": "Run only the tests you write or change, once, to see them fail for the right reason or pass. Do not run "
+              "the full suite or the whole gate unless the task names that run as your deliverable.",
+    "": "Do not run the full suite or the whole gate: cite the recorded run. When a claim needs a check of its own, "
+        "run the smallest one that settles it.",
+}
 HANDBACK_LINES = {
     "Run": "- increment {n} runs {value}: put that command and its result under `gates:` executed",
     "Review": "- increment {n} is reviewed for {value}: confirm it, or name what fails it, in the report body",
@@ -1175,7 +1190,7 @@ def main() -> int:
             print("\n".join(per_increment_lines(Path(lp.parse_args().plan), rows)))
         owed = [r for i, r in enumerate(rows) if r.get("role") == "reviewer" and r.get("trust")
                 and not any(x.get("role") == "security" for x in rows[i + 1:])]
-        unreviewed = [r for i, r in enumerate(rows) if r.get("direct")
+        unreviewed = [r for i, r in enumerate(rows) if r.get("direct") and not r.get("owner_order")
                       and not any(x.get("role") == "reviewer" for x in rows[i + 1:])]
         for r in unreviewed:
             print(f"BLOCK: {r['spawn_id']} is a direct edit of {r.get('file', 'a file')} and no reviewer spawn "
@@ -1385,6 +1400,7 @@ def main() -> int:
                        + (f" (visual design: {leaves})" if leaves else "") + f"; {basis}; reconciled: {evidence}"
                        + (f"; independent challenge: {challenge}" if challenge else ""))
         out.append("Apply the relevant acceptance standard before handback; hold a consequential contradiction, not unrelated work.")
+    out += ["", "## Running checks (delegation.tip-cadence)", "", RUN_LINES.get(a.role, RUN_LINES[""])]
     if a.unit and a.role in ("implementer", "tester") and (Path(a.plan).parent / a.unit / "evidence.jsonl").is_file():
         out += ["", "## Check reuse", "",
                 "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "

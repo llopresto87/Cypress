@@ -67,20 +67,20 @@ The kernel defines four work tiers:
 | Tier | What it is | How it runs |
 |------|-----------|-------------|
 | T0 | a question — nothing changes | read minimal nodes, answer with citations |
-| T1 | a trivial edit, no behavior/contract/spec surface | edit in-session; one focused gate |
-| T2 | a contained change: authorized by an active spec + plan (*covered lane*), or small, local and reversible with no spec over it (*contained lane*) | minimal worker set + close-out |
-| T3 | change beyond what that holds (architecture, contracts, dependencies, ambiguity) and anything no other row covers | full funnel, all doing delegated |
+| T1 | a direct change: you can name the edit, one check shows it worked, undoing it is a revert; or an operation the owner asked for | in-session: change, rebuild or apply, check, done |
+| T2 | a contained change: more than one obvious edit, no open design question | minimal worker set + close-out |
+| T3 | new behavior that has to be designed, or a change to a contract others depend on, a dependency, a data migration or a security boundary | full funnel, all doing delegated |
 
-Hard edges (kernel): an edit that *could* alter behavior, an interface, a
-persisted format, security posture, or anything a spec covers is T2 or
-higher. The covered lane needs an active spec contract. The contained lane
-needs all five: one surface, no new dependency, reversible, no spec owns it,
-intent fits a decision note. Any doubt in any of them is T3. On the contained lane the
-evidence for the change is the contract (for a defect, a reproduction seen
-failing before the fix; for a change that is no defect, the state, the target
-and a check seen telling them apart) and the close-out's why-record is the
-history; depth in
-`method.tiers` (`tiers.contained-lane`).
+The session takes the lowest tier whose row fits and moves up when the work
+shows a reason; T3 names that reason, and size, unfamiliarity and doubt are not
+reasons. A spec that states the value being changed does not raise the tier:
+its line is edited in the same change. When the owner, in the chat, names the
+tier, the path or who does the work, that settles it. T2's covered lane opens
+under a signed spec contract; otherwise the contained lane, where the evidence
+for the change is the contract (for a defect, a reproduction seen failing
+before the fix; for a change that is no defect, the state, the target and a
+check seen telling them apart) and the close-out's why-record is the history.
+Depth in `method.tiers` (`tiers.direct-change`, `tiers.contained-lane`).
 
 The **default T3 sequence** (kernel §2), verbatim:
 
@@ -106,8 +106,7 @@ How the protocols chain:
    grill and from-scratch call it.
 5. **test-first** closes each increment with the evidence its contracts
    owe (an existing check, a named run or review, or a new test through
-   RED → GREEN → REFACTOR → COMMIT where one is owed), calling **verify**
-   at the end of each increment.
+   RED → GREEN → REFACTOR → COMMIT where one is owed), calling **verify** when the batch is done.
 6. **verify** runs the risk-proportional gates.
 7. **canonize** is the close-out, one spawn where the work needs a librarian;
    it executes the **toolcraft** doctrine in the same pass.
@@ -232,12 +231,12 @@ This node owns **the spec rule** (`rule.spec`): specs are the source of
 truth for *behavior*. Every non-trivial behavior has a spec, written
 before the code, with stable section numbers; every functional contract
 names what proves it by its kind (`test`, `run`, `review`, `covered`); superseded specs stay on disk with a link
-forward. The one exception is the **T2 contained lane**: a change whose
-contract is the reproduction that pins it, seen failing before the fix,
-and whose why is the close-out's why-record. It enters `specify` only if it leaves the lane, and it holds
-only while every one of the lane's conditions holds (`tiers.contained-lane`
-owns them). A change that needs prose to be explicable is spec-bearing
-work, and size alone never qualifies a change for the lane. If wiki and spec disagree about how a library *can* be used,
+forward. Two kinds of change stay out. A T1 change edits the line of the spec that
+states the value, if one does. A **T2 contained-lane** change carries its
+behavior in the evidence that pins it and its why in the close-out's
+why-record, while the lane's conditions hold (`tiers.contained-lane` owns
+them). It belongs in `specify` when the behavior is contested or has to be
+designed, not because of its size. If wiki and spec disagree about how a library *can* be used,
 the wiki is right; if product and spec disagree about what to build,
 fix the spec.
 
@@ -273,9 +272,11 @@ written beside §3 maps to nothing. §10 is a risk-based test design made
 after a survey of the existing suite: one row per risk, its Covers cell
 naming the `test` contracts it covers, and a contract an existing test
 already asserts is `covered`. A spec with no `test` or `covered` contract
-and no trust path gets no test-design spawn and no tester sign-off. A
+and no trust path gets no test-design spawn and no tester sign-off. Whoever writes or amends a §4 contract also
+corrects the §3, §7, §8 and §9 lines that restate it, in the same visit. A
 contract that fails the tester's review returns to `architect` as an attempt under `recover`'s three-attempt
-boundary. **Sign-off is not promotion**: the ticks land in §0 while the
+boundary. The owner signs nothing; a sign-off stands until an edit changes what
+it confirmed, and no worker is spawned only to tick a box. **Sign-off is not promotion**: the ticks land in §0 while the
 spec is `draft`; `active` lands with the first evidence its contracts
 declare, the first RED or, for a spec that owes no new test, the first
 recorded run, review or covered check (`test-first` COMMIT, owned by
@@ -292,11 +293,12 @@ either, the spec and the plan come from one joint pass
 ### Revising an existing spec
 
 Decide clarification vs change. Clarifications edit in place with a §12
-row, which says what the earlier text claimed and why it missed; changes
-copy to a new identifier, mark the old `superseded` with a
-link forward, and update everything that depended on it. A behavior
-change always arrives as a new spec, so the catalog records what changed,
-when and why.
+row, which says what the earlier text claimed and why it missed. A change inside
+the same surface amends the contract in place, bumps the version and writes one
+§12 row: what it used to be, what it is now, when and why. A replacement, where
+most of the old behavior goes, copies to a new identifier, marks the old one
+`superseded` with a link forward and updates what depended on it. New scope
+beside the old behavior is a new spec.
 
 ### Exit conditions
 
@@ -481,6 +483,13 @@ verification runbook only. §12 rows carry an owner, a current
 assumption, and a resolution path; §13 aligns with the spec's §9; §14
 is one action.
 
+### Plan approval (`grill.plan-approval`)
+
+A plan for work the owner asked for starts as soon as it is pressed. It goes to
+the owner first only when the owner asked to see it, or when it holds something
+only the owner can give, and then only the increments that need the answer
+wait. That message asks once for everything only the owner can give.
+
 ### The revision pass (`grill.revise`)
 
 §15 entry first (increment, contracts, files, gates and outcomes,
@@ -606,8 +615,7 @@ recorded in grill.md §9.
 
 ### Entry conditions
 
-A spec covers the behavior, signed in its §0 (`draft` with the sign-offs
-it owes is enough to start; the T2 covered lane needs it `active`);
+A spec covers the behavior, signed in its §0 (`draft` with the sign-offs it owes is enough to start on either tier);
 grill.md §9 names the increments in dependency order, `grill-lint.py`
 green; the libraries are wikified. Missing one → back up to the
 protocol that produces it. The T2 **contained lane** substitutes rather
@@ -649,7 +657,7 @@ the mutation pass is `docs/graph/method/mutation-economy.md`.
 | Phase | Owner | Needs | Hands back |
 |---|---|---|---|
 | RED (Path C only) | `tester` | §9 row, contract text, target test paths | failing tests, right reason; §10 rows `red` |
-| GREEN → REFACTOR | `implementer` | the RED handback, or the §9 row's `Run:`/`Review:` and covered checks | green, integrated diff; the implementer runs the RED tests, the declared runs and the covered checks itself, edits no test or fixture, and writes a doubtful test up as a question (`delegation.green-self-test`); affected gates run; §10 rows `green`, `run` results recorded |
+| GREEN → REFACTOR | `implementer` | the RED handback, or the §9 row's `Run:`/`Review:` and covered checks | green, integrated diff; the implementer runs the RED tests, the declared runs and the covered checks itself, edits no test or fixture, and writes a doubtful test up as a question (`delegation.green-self-test`); its targeted tests run; §10 rows `green`, `run` results recorded |
 | REVIEW | `reviewer` | the diff, the §9 row | severity findings; Critical/Major → `implementer` once more, an attempt under `recover` |
 | SECURITY | `security`, once, after REVIEW, on the security path (`test-first.security-path`) | why the pass is required, the diff, every reviewer finding on the covered files | each attempt, blocked or bypass, with the probe or test that pins it, left in the tree |
 | COMMIT | the session | a clean review | grill.md §15 entry with the `spawn_id`s in order; the commit; the spec's status advanced |
@@ -701,11 +709,10 @@ probe pins.
   (`tester.spawn-scope`).
 - **GREEN**: the minimum new behavior (minimum in behavior, not diff
   size) integrated into the file's design; the RED tests pass, each
-  declared `Run:` gives its expected result, each covered check still
-  passes, and the surrounding tests stay green.
+  declared `Run:` gives its expected result, each covered check still passes, and when the increment is done the tests covering the changed files run once.
 - **REFACTOR**: remove the duplication the change introduced, delete the
   branch it made dead, fix the names; mandatory when existing code was
-  touched; the evidence stays green throughout.
+  touched; the test a refactor could break is run again.
 - **COMMIT**: review first (a Critical or Major returns to
   `implementer`; a third red on the increment reopens `grill`); run the
   increment's named gate; the session appends §15 with the cycle's
@@ -792,8 +799,7 @@ place.
 Every `test` contract of the increment has a passing test, every `run`
 or `review` contract its recorded run result or confirmation, and every
 `covered` contract its check still passing; its
-targeted tests and the cross-cutting gates its files hit pass, and the
-full suite runs once at the batch tip (`delegation.tip-cadence`); the
+targeted tests pass, and the cross-cutting gates and the full suite run once, when the batch is done (`delegation.tip-cadence`); the
 increment's gate ran and the full `verify` pass ran
 before close-out; the review is clean; grill.md §15 carries the
 increment with its `spawn_id`s, spec §10 carries the tests, the spec's
@@ -826,8 +832,7 @@ evidence); `spec-lint.py` and
 
 ### What it does
 
-Use verify at the end of every increment and before any merge or
-deploy. The deliverable is a list of gates run, their commands, and
+Use verify when a batch of increments is done and before any merge or deploy. The deliverable is a list of gates run, their commands, and
 their outcomes, recorded in `docs/graph/runbooks/verification.md`.
 
 This node owns **the verify rule** (`rule.verify`): gates pass, and
@@ -845,8 +850,7 @@ judgment, a host or a credential the session lacks: `tester` for
 evaluation suites and for a red it must triage, `reliability` for
 operational and deploy gates, each reporting outcomes in its handback.
 Whoever runs a gate writes its runbook entry. The session writes the
-grill.md §15 record (step 8; `rule.grill`). When each gate runs is
-`delegation.tip-cadence` and `delegation.mutation-at-end`, the second in
+grill.md §15 record (step 8; `rule.grill`). When each gate runs, and who runs it, is `delegation.tip-cadence` (the smallest check while working, the full suite once when the batch is done) and `delegation.mutation-at-end`, the second in
 `docs/graph/method/mutation-economy.md`.
 
 ### The gate menu
@@ -886,7 +890,7 @@ change class, not the gate list:
 
 | Change class | Minimum gate depth |
 |--------------|--------------------|
-| T1 trivial edit (no behavior/contract surface) | the one focused check that covers it (formatter/linter/build) |
+| T1 direct change | the one check that shows it worked, on the rebuilt or applied result |
 | Local logic change, contracts unchanged, path known | cheap static gates + focused unit/integration on that path |
 | Shared contract, public interface, or persisted format changed | full battery on the affected boundary: contract tests, integration, neighboring regression suites |
 | Central abstraction, dependency direction, concurrency, auth/security, data migration | broad system gates: full suite, security scan, e2e on critical flows, manual review |
@@ -1262,8 +1266,7 @@ close-out: the full flow below.
 - Whenever the work surfaced a fact the graph does not own,
   contradicted one it does, or produced a tool a future session will
   run again.
-- Tier 0/1 shortcut: a question answered or a trivial
-  non-behavioral edit needs no spawn. The session writes one line in
+- Tier 0/1 shortcut: a question answered or a direct change needs no spawn. The session writes one line in
   the delivery, "canonize: nothing of interest / no tool, because …",
   however minor the task, and that line satisfies the fail-closed
   doctrine. A T0/T1 task that surfaced something durable escalates:
@@ -1416,15 +1419,17 @@ paused, not finished, so every session runs this protocol.
 
 ### The two forms (`deliver.forms`)
 
-**Compact form (Tier 0/1 only).** A question answered or a trivial
-non-behavioral edit does not earn the full ceremony. Deliver in the
+**Compact form (Tier 0/1 only).** A question answered or a direct change does not earn the full ceremony. Deliver in the
 chat, in five lines or fewer: what changed (paths, or "nothing —
 question answered with citations"); gates (the one focused check, or
 "n/a (read-only)"); canonize ("nothing of interest / no tool, because
-…", or "escalated to close-out"); next (one step, or "none"). A T1 edit
-that turns out to touch behavior, a contract, or spec-covered code is
-not T1; reclassify and take the full path. The compact form appends to
+…", or "escalated to close-out"); next (one step, or "none"). A T1 change that grows past `tiers.direct-change` is reclassified and takes the full path. A T1 change that altered behavior adds one `changelog.md` line naming what changed and the check that showed it. The compact form appends to
 grill.md §15 only when it changed a file.
+
+A list of choices for the owner holds only what the owner alone can decide. A
+recommendation nobody else would weigh is taken and reported, each thing is
+named rather than cited by a bare id, and a question is asked in one message
+and not repeated at the end of the next ones.
 
 **Full form (Tier 2/3).** Runs after the `canonize` close-out spawn has
 confirmed (or record-emptied) knowledge and tools. Write the delivery
@@ -2499,6 +2504,19 @@ propose the conversion, `skill-corpus/evidence-first-conversion`, placed with
 `install.sh <host> --expertise`. The owner starts it as its own unit of work,
 because a graft leaves every test in place. A plant at 8.7.0 or later owes
 nothing, and no later graft repeats it.
+
+**Decision-flow migration (13.0.0).** A plant with a base older than 13.0.0
+owes it once, and the graft record lists each move. Each `proposed` ADR is
+settled from what the owner already said or built (`accepted`, with the ground
+quoted), accepted by the session where it is reversible and nobody but the team
+cares, or put to the owner in one numbered message as a question about the
+choice. Plant-owned text that asks the owner before a local commit, a review, a
+close-out or a status change, asks for a per-run approval on a non-production
+target, says "classify up" or says to run all gates per step is shown once with
+a replacement, and the owner strikes what they want to keep; approvals the
+owner wrote for production, live data, spending or an outside recipient stay.
+Standing permissions that still apply are written into the plan's §4 with the
+owner's words and dates. `graft.gate.decision-flow` checks the result.
 
 **Spec shape migration to the kinds form (8.5.0).** The earlier form reads
 each contract as one a test checks, linked by its §10 row and its name in

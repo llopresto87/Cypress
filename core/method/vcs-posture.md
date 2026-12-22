@@ -86,34 +86,33 @@ in the conversation, that names the act**:
 - lifting a standing no-change rule (a doc-only phase, a frozen module,
   a "do not touch X" instruction).
 
-Each authorization covers exactly the act it names, given in the current
-session: green tests authorize nothing, an earlier session's approval
-does not carry over (the scoped standing grant below is the one
-exception), and one approval never bundles another ("go ahead
-with the fix" authorizes the fix, not the push; "commit it" authorizes
-the commit, not the deploy). Writing a fix and shipping it are two
-authorizations; when only the first is granted, the work rests as a
-local commit and the delivery says so (`protocol.deliver`).
+An authorization covers the acts it names and the steps those acts plainly
+need. "Fix it and deploy" authorizes the build, the deploy, the restart, the
+check, and another attempt after a failed one. "Open the PR" authorizes the
+push of its branch. What it does not reach is a different target or a
+different kind of act: "go ahead with the fix" is not a push, and a deploy to
+the test host is not a deploy to production. Green tests authorize nothing by
+themselves. Local commits never need asking (§1), whatever a harness default
+says; when only the fix was asked for, the work rests as a local commit and the
+delivery says so in one line (`protocol.deliver`).
 
-The one authorization that names more than a single act is a **scoped standing
-grant**, asked for once at plan approval (`grill.plan-approval`). It names the
-acts and their targets for one unit of work on the non-production side: push
-this feature branch, queue runs of this named test pipeline, make these named
-provisioning moves on the test host. Inside those names the work repeats the
-act without asking again. The grant is recorded, dated, in the plan's §4, so it
-holds in every session of that unit of work and ends with it; it is the one
-approval that carries over from an earlier session. Production, the default
-branch, any repository other people also work in, and the kernel §4 destructive
-acts stay outside every grant: each act there is asked for when it comes. The
-grant exists because an ask per repeated test-side act leaves workers idle for
-as long as the owner takes to answer. It stays narrow because a grant that
-named "the test side" in general would leave nobody able to check whether a
-given act fell inside it.
+An authorization lasts for the unit of work it was given in, across sessions
+and compactions, until the work ends or the owner withdraws it. Write it in the
+plan's §4 the moment it is given, with the owner's words and the date, and read
+that row before asking. An act already covered there is done, not asked again.
+A repeated act on the non-production side (push this feature branch, queue this
+test pipeline, restart this test service, take this device for a run) is asked
+for once, the first time it is needed, as a **scoped standing grant** naming
+the acts and targets.
 
-The kernel §4 names the destructive cases — delete, force-push, drop,
-rotate — each needing a confirmation that names the resource. Publishing
-has the same shape and the same rule: a pushed commit is as hard to
-un-see as a dropped table is to un-drop.
+Three things stay outside every grant and are asked for when they come unless
+the owner's order names them: production, a repository other people also work
+in, and the kernel §4 destructive acts. A grant names its targets, because one
+that said "the test side" in general would leave nobody able to check whether
+an act fell inside it.
+
+Publishing has the shape of the kernel §4's destructive cases: a pushed commit
+is as hard to un-see as a dropped table is to un-drop.
 
 ## 3. One working tree, one compounding branch
 

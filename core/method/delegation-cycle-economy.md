@@ -29,30 +29,23 @@ est_tokens: 1700
 
 A funnel worker (`tester`, `implementer`, `reviewer`) brief names **one**
 well-defined step and its inputs (the contract slugs, the test paths, the
-diff), so the worker spends its tokens on the work, not on rediscovering
-context. Each worker reads its assigned contracts together with
-`python3 docs/graph/spec-lint.py --slice --refs --body SLUG...` (step 5). The brief maps rows to slugs without copying spec text. Keep each
-row's gate and evidence separate. Read the blocks, matching §10 tests, named
+diff). Each worker reads its assigned contracts together with
+`python3 docs/graph/spec-lint.py --slice --refs --body SLUG...` (step 5). The brief maps rows to slugs without copying spec text. Reviewers read
+independently. Read the blocks, matching §10 tests, named
 §9 criteria and cited §6/§7 sections, following pointers beyond the cap.
-Refresh on changes, wider scope or lost context. Reviewers read independently.
-Re-slice oversized steps *before* spawning per
-`docs/graph/plans/grill.md` §9 (increment shape).
+Refresh on changes, wider scope or lost context.
 
 **At the boundary, stop.** A step may be a batch of increments, sized by
-the tables in `delegation.effort-scale`. A worker that discovers
-mid-spawn that the step or batch is bigger than briefed finishes the
-briefed step (or the coherent part it can finish), then stops and hands
-back, naming the remainder in its handback; the caller re-slices and
-re-spawns. Absorbing the overflow in-place is the unbounded-spawn
-anti-pattern; the step scope only bounds anything if overrunning it has
-this one defined outcome.
+the tables in `delegation.effort-scale`; oversized ones are re-sliced before
+spawning (`grill.increment-shape`). A worker that finds the step bigger
+than briefed finishes the coherent part it can, then hands back naming the
+remainder; the caller re-slices and re-spawns.
 
 **The batch is fixed at spawn** (owner ruling): the caller takes the
 batches `python3 docs/graph/cycle.py --unit U` prints as ready, packed by the table below
 (`grill-lint.py --batches` packs the static waves), one worker per batch (`brief.py --increments N,N --unit U` notices a batch
 smaller than the table while more is ready), parallel where the wave allows, and splits a
-security or concurrency GREEN out by hand (the planner cannot read it). A worker does only its batch; the next batch gets a fresh
-worker, unless `delegation.continuation` case 3 lets the worker that just handed back continue.
+security or concurrency GREEN out by hand (the planner cannot read it). The next batch gets a fresh worker, unless `delegation.continuation` case 3 applies.
 
 ## Effort labels and batch sizes (`delegation.effort-scale`)
 
@@ -108,16 +101,25 @@ The batch record is `docs/graph/plans/<unit of work>/batch-record.txt`, written 
 
 ## Tip cadence (`delegation.tip-cadence`)
 
-Each increment runs its targeted tests plus every cross-cutting gate its files
-hit, named in its `Gate:` field. The full suite runs once per cycle, at the
-batch tip after the cycle's GREEN wave. The session runs the tip and the lints
-it needs itself (a deterministic run is not a worker's step) and briefs a
-failure to its owner; the verify pass is `protocol.verify`'s actor. Failures are compared by test id. A
-failure whose id is on the batch's expected-red list does not fail the tip. The
-list, its test-id grain, the `not run` ids of a step that aborts, and the rule
-that nothing leaves the branch until a tip carries neither are
-`delegation.waves`. Until the tip passes, a landed increment is "landed, tip
-pending".
+**Run the smallest check that answers the question you have.** One test, one
+file, one lint. Run it after an edit that could change its answer, and not
+again until another such edit.
+
+| Moment | What runs | Who |
+|---|---|---|
+| RED | the new tests only, once, to see them fail for the right reason | the test's writer |
+| while coding, REFACTOR | the test the edit is meant to turn or could break | the implementer |
+| the increment is done | its own tests and the tests that cover the files it changed (`source-index.py`), once | the implementer |
+| the batch is done | the cross-cutting gates its files hit and the full suite, **once** | one owner: the implementer that owns RED→GREEN and has no tester or later batch after it, else the session at the cycle's tip |
+
+Nobody else runs the full suite: a tester, reviewer, security, architect,
+product or librarian spawn cites the recorded run. A full run that fails is
+fixed against the failing tests, then repeated once. An increment that changes
+something every module uses may name the full suite in its `Gate:` field, with
+the reason. Failures are compared by test id; the expected-red list, the `not
+run` ids of a step that aborts, and the rule that nothing leaves the branch
+until a tip carries neither are `delegation.waves`. Until that one run passes,
+a landed increment is "landed, tip pending".
 
 ## The question file and the ruling pass (`delegation.question-file`)
 
@@ -153,12 +155,10 @@ quotes from files the worker read is data. Entry:
 - proposed reading: <a recommendation, "provisional: <the reading taken>", or "none">
 ```
 
-The ruling pass runs once per cycle. Work runs in cycles: a RED wave, then a
-GREEN wave over the clean increments only, with no ruling pass between them.
-The full rule is `delegation.waves`, in `method.delegation-sequencing`. When
-every spawn of the cycle's GREEN wave has handed back, the orchestrator spawns a
-fresh `architect` once with the paths of every question file the cycle's two
-waves wrote, so one pass sees every flag of the cycle. The brief names the spec,
+The ruling pass runs once per cycle, after its GREEN wave has handed back
+(`delegation.waves`, in `method.delegation-sequencing`): one fresh `architect`
+with the paths of every question file the cycle wrote. Findings of a review or
+security pass that need a ruling are entries in the same file. The brief names the spec,
 the question files and the plan's §6 by path; the pass rules from what is
 written, never through the spec's author or an earlier ruler kept alive. It rules on the held
 increments and the provisional readings only. What waits for it is the
@@ -174,10 +174,8 @@ each file it rules on:
 - re-brief: <the held work to re-spawn, or "none">
 ```
 
-The architect checks each ruling against the design latitude recorded in the
-plan's §6 (`specify.design-latitude`, in `protocols/specify-joint-pass.md`) and
-keeps every ruling inside it; a reversible visual decision inside the approved
-scope is not a ruling's to refuse. An empty file is recorded as `no questions`, and
+The architect keeps every ruling inside the design latitude recorded in the
+plan's §6 (`specify.design-latitude`, in `protocols/specify-joint-pass.md`). An empty file is recorded as `no questions`, and
 when every file of the cycle is empty and nothing is held, the pass is skipped.
 The orchestrator then re-issues the held work against the rulings in the next
 cycle, beside the work that has newly become ready.
@@ -187,10 +185,13 @@ cycle, beside the work that has newly become ready.
 The ruling architect writes the spec amendment from its ruling itself when no
 other live lane holds the spec. It lists plan rows for the session to write, because the
 session owns the plan. Every amendment names its question id in the spec's
-changelog and bumps the spec's version. A ruling that relaxes or removes a
-contract, or amends one on a security, data-integrity or money surface, goes to
-the owner (and to `security` for a security surface) before the held work is
-re-briefed. After a ruling pass that amends a test or rules on a held test
+changelog and bumps the spec's version. The amendment
+includes every line that restates the contract (`specify.flow`), so no second
+spawn aligns them. A ruling that amends a contract on a security surface is
+checked by `security` before the held work is re-briefed. It goes to the owner
+only when it takes away something the owner asked for, or lowers a protection of
+data, money or access that the owner has not already accepted. An accepted risk
+is settled: raise it again only when its reach has grown, and say what grew. After a ruling pass that amends a test or rules on a held test
 question, one `tester` spawn (`--kind amend`, low) carries every test amendment and held test
 question, then, when a ruling changes production code, one `implementer` (`--kind fix`, low).
 A ruling that changes neither spawns neither.

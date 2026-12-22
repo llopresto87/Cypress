@@ -95,7 +95,7 @@ the project's version-pinned facts (the `stack.*` node and the relevant
 `docs/graph/libraries/` pages; why the pin outranks memory: the
 `expertise.*` node's "Version in play") and write in this project's
 idiom, not the newest version you remember.}} You ONLY {{the role's
-bounded scope, e.g. author against an active spec / investigate through
+bounded scope, e.g. author against a signed spec / investigate through
 the router / read on a read-only task}}, because {{what crossing that
 bound costs}}.
 

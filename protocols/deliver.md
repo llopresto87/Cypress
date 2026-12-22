@@ -53,7 +53,7 @@ standard for done is §The cold-pickup test.
 
 ## Compact form (Tier 0/1 only — kernel §0)
 
-A T0 answer or a T1 trivial non-behavioral edit takes the compact form:
+A T0 answer or a T1 direct change takes the compact form:
 in the chat, in five lines or fewer:
 
 ```markdown
@@ -64,10 +64,9 @@ in the chat, in five lines or fewer:
 - Next: <one step, or "none">
 ```
 
-A T1 edit that turns out to touch behavior, a contract, or anything a
-spec covers is reclassified (`method.tiers` owns the edges; a small
-behavior change is T2's contained lane) and takes the full form after the
-close-out. The compact form appends to grill.md §15 only when it changed a
+A T1 change that grows past `tiers.direct-change` is reclassified and takes the
+full form after the close-out. A T1 change that altered behavior adds one
+`changelog.md` line: what changed, and the check that showed it. The compact form appends to grill.md §15 only when it changed a
 file.
 
 ## Full form (Tier 2/3)
@@ -155,8 +154,7 @@ and confirm the answer before building on it. The full form, opened only
 on the owner's request and never on the session's own initiative, is
 `skill.explain-simply`; numbering stays here. Wherever this summary, or
 any message in the session, puts a choice in the owner's hands (an
-option set, an open question, a conflict between specialists, a
-ratification), it arrives as a numbered list of individually approvable
+option set, an open question, a conflict between specialists), it arrives as a numbered list of individually approvable
 items, each with the session's recommendation and its reason
 (`method.decision-economy`), so the owner answers "1 and 3, not 2"
 instead of re-describing each. That holds for the Key decisions still
@@ -166,6 +164,10 @@ Every item names each branch, environment, or resource by its exact
 identifier (a branch by its branch name, never by the environment it
 deploys to), because an approval given against an ambiguous name can land
 on the wrong target. Default on; the owner may waive it.
+Only what the owner alone can decide belongs in such a list
+(`method.decision-economy`); a recommendation nobody but you would weigh is
+taken and reported. Name the thing, never a bare id ("row 514", "O3"). A
+question is asked in one message and not repeated at the end of the next ones.
 
 Each fact is recorded once, at the boundary that decides it, and the other
 records point at it: a spawn at `brief.py` (the spawn log), a batch fact at

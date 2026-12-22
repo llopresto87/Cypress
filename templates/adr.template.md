@@ -1,5 +1,5 @@
 ---
-status: proposed            # proposed | accepted | open | deferred | hotfix | rejected | superseded | closed
+status: accepted            # proposed only while a choice that is the owner's is unanswered | accepted | open | deferred | hotfix | rejected | superseded | closed
 status_date: YYYY-MM-DD
 owner: <agent or person>    # required while open | hotfix | deferred
 # superseded_by: ADR-NNNN   # required when superseded

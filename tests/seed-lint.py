@@ -84,10 +84,11 @@ EAGER_BUDGET = 41_600
 # Per-skill boilerplate in a Copilot instruction file, measured from an install.
 COPILOT_POINTER_OVERHEAD = 5_644
 # Harness -> (recorded bytes, reason). A debt that may only shrink.
+# 67_065 -> 67_093 on 2026-12-22: the owner accepted the difference for ADR-0041's kernel text.
 EAGER_EXEMPTIONS: dict[str, tuple[int, str]] = {
-    "claude-code": (67_065, "the main session plays the orchestrator: its charter and always_loads "
+    "claude-code": (67_093, "the main session plays the orchestrator: its charter and always_loads "
                             "ride in the output style (owner decision, 2026-11-09)"),
-    "opencode": (67_065, "the orchestrator is the default agent, so its charter and always_loads "
+    "opencode": (67_093, "the orchestrator is the default agent, so its charter and always_loads "
                          "are the main session's system prompt (owner decision, 2026-11-10)"),
 }
 

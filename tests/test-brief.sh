@@ -361,6 +361,13 @@ grep -q "^- Spawns: $sp0 (.*session×1 direct, no spawn)" <<<"$log" || x952=1
 rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --direct "edit the session" --why "w" --file app/trusted/session.py 2>&1)" || rc=$?
 [[ $rc -eq 2 ]] && grep -q '^brief: --direct refused for app/trusted/session.py' <<<"$err" || x952=1
 (cd "$T" && "$PY" docs/graph/brief.py --direct "x" --why " " --file ci.yml >/dev/null 2>&1) && x952=1
+# the owner's own order opens a surface the session may not take by itself, and owes no reviewer
+cp "$T/docs/graph/plans/spawns.jsonl" "$T/spawns.pre-order"
+out="$(cd "$T" && "$PY" docs/graph/brief.py --direct "edit the session" --why "the owner said so" --file app/trusted/session.py \
+       --owner-order "do it yourself" 2>&1)" || x952=1
+grep -q 'owner order: do it yourself' <<<"$out" || x952=1
+(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1) | grep -q 'BLOCK: direct.[0-9]* is a direct edit of app/trusted/session.py' && x952=1
+cp "$T/spawns.pre-order" "$T/docs/graph/plans/spawns.jsonl"
 rm -f "$T/docs/graph/nodes/crosscut.gate.md"
 [[ $x952 == 0 ]] && ok "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: in-session work is logged under role session with its file and not counted as a spawn; a trust-path file is refused; --log blocks until a reviewer follows" \
   || bad "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION" "$out / $(cat "$T/err952")"

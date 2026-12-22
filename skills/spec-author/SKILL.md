@@ -55,6 +55,16 @@ implementation detail belongs in grill.md §8.
 One paragraph: what this spec covers and why, in the two sentences you
 would give the next agent on the team before they implement it.
 
+**Size follows the job.** A spec holds the outcomes somebody can observe, and
+only those. A regex, a command line, a file layout or a message text belongs to
+the code unless a caller depends on it, because every one written here turns a
+code fix into a spec amendment. New scope is a new spec (or a slice,
+`specify.flow`), never another block on the nearest existing one: when a spec
+passes about 40 contracts, or a finding would add a contract nobody asked for,
+stop and split or drop. A finding that an existing contract already covers is a
+code fix, not a new contract. A disposable or internal tool gets a handful of
+contracts.
+
 ### §2 Scope
 
 Two bullet lists: "in scope" and "out of scope". The out-of-scope
@@ -177,8 +187,12 @@ open questions stays in `draft`.
 
 ## The sign-off rule
 
-A spec is signed when every sign-off below that applies is recorded;
-until then it is unsigned and nobody plans against it:
+A sign-off is a specialist's check that its own sections hold. The specialist
+who wrote or reviewed the section gives it in the same visit; the session ticks
+it. The owner signs nothing: what the owner asked for is the authorization, and
+no spec waits for the owner to approve, activate or move it. A spec is signed
+when every sign-off below that applies is recorded, and a signed `draft` is
+enough to plan against, test and implement:
 - **product ✓** confirms §3 and §9 reflect the user outcome.
 - **architect ✓** confirms §4, §6, §7 are coherent.
 - **tester ✓** reviews every contract's kind and may challenge one
@@ -187,6 +201,13 @@ until then it is unsigned and nobody plans against it:
   contract and no trust path takes no tester sign-off (`specify.flow`).
 - **security ✓** if the spec touches auth, secrets, payments, uploads,
   external integrations, or AI behaviors that act on data.
+
+**A tick stands until its own ground moves.** An edit re-opens only the
+sign-off whose confirmed content it changed, and the signer re-checks only that
+edit. Wording, a renumbering, an aligned criterion, a corrected value the owner
+gave or a result line re-opens none. No worker is spawned only to tick a box.
+A signer re-checks once after its findings are answered; what is left after
+that and is not a defect in behavior is recorded as a residual, and work starts.
 
 A sign-off may be conditional. Each numbered condition states the exact
 text or behaviour required and where it is encoded (a decision row, a
@@ -202,6 +223,7 @@ compensating gate. Before planning, re-derive severity with who is hurt,
 when, and why.
 
 Sign-off goes in §0 (Metadata), and the signed spec stays `draft`.
+The session moves every later status itself, as bookkeeping.
 Sign-off says the contract is authoritative; `active` says it is under
 verification. The signed spec moves to `active` in the change that lands
 the first evidence its contracts declare: its first RED for a `test`

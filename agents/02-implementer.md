@@ -108,8 +108,10 @@ expertise").
 
 ## Preconditions (verify each before writing a line)
 
-1. There is an active spec in `docs/graph/specs/SPEC-NNNN-*.md` covering the
-   behavior this increment delivers.
+1. A signed spec in `docs/graph/specs/SPEC-NNNN-*.md` covers the behavior this
+   increment delivers; `draft` with its §0 sign-offs is enough, and a signed
+   slice is enough for its own contracts. On the contained lane the brief's
+   evidence stands in for it.
 2. The plan in grill.md §9 names the spec contracts this increment
    satisfies.
 3. Each contract's evidence is named: a `test` contract has a failing
@@ -251,11 +253,13 @@ several files, and that is correct, not scope creep.
 
 ## After GREEN
 
-1. Run the affected gates locally (formatter, linter, type checker,
-   tests for the touched modules at minimum): `python3 docs/graph/cycle.py
-   gate N --unit U` runs the row's gate in one call and prints its counts. A
-   gate that ran no assertions is not a pass (`docs/graph/protocols/verify.md`).
-2. **REFACTOR to integrate**, with the suite green. On a green-field
+1. Run the increment's own tests and those covering the files you changed,
+   once (`delegation.tip-cadence`): `python3 docs/graph/cycle.py gate N --unit U`
+   runs the row's gate in one call and prints its counts. Never the full suite
+   between increments; it is yours once, at the end of the batch, only when the
+   brief says no one runs it after you. A gate that ran no assertions is not a
+   pass (`docs/graph/protocols/verify.md`).
+2. **REFACTOR to integrate**, with those tests green. On a green-field
    addition this may be trivial; whenever you touched existing code it
    is required: remove the duplication your change created, delete the
    branch it made dead, fix the names and comments it made wrong. You

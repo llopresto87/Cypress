@@ -341,7 +341,7 @@ printf '# Settings\n\nDense list.\n' > "$D/settings.md"
 
 # X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: the literal is the
 # digest 8.8.1's cycle.py recorded for this row (design-v1). A row recorded then
-# stays ready after the upgrade; a row recorded now carries the design-v2 digest.
+# stays ready after the upgrade; a row recorded now carries the current digest.
 x=0
 C "$P" record-design 1 2 --unit u --evidence "plan §8" --challenge "press of the plan" >/dev/null || x=1
 v2="$(sed -n 's/^design 2 \([0-9a-f]\{64\}\) plan §8$/\1/p' "$P/$REC")"
@@ -349,8 +349,24 @@ v2="$(sed -n 's/^design 2 \([0-9a-f]\{64\}\) plan §8$/\1/p' "$P/$REC")"
 sed -i.bak "s/^design 2 $v2 /design 2 066a040a0697c8c140c4a984a64fe8e8d7436ce2d84c0fb0c369fcb9d345b524 /" "$P/$REC"
 grep -q '^ready RED tester: increments 1, 2' <<<"$(C "$P" --unit u)" || x=1
 sed -i.bak "s/^design 2 066a040a[0-9a-f]* /design 2 $v2 /" "$P/$REC"; rm -f "$P/$REC.bak"
-[[ $x == 0 ]] && ok "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: a row recorded with the release before's digest stays ready; a new record carries the design-v2 digest" \
+[[ $x == 0 ]] && ok "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN: a row recorded with the release before's digest stays ready; a new record carries the current digest" \
   || bad "X976 CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN" "$(grep '^design 2 ' "$P/$REC")"
+
+# X992 CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES: a decision or a failure
+# that names only another increment's contract, and a sign-off tick, hold nothing; one
+# that names this increment's contract, or names none, still holds it.
+x=0; cp "$PLAN" "$T/plan.pre992"; cp "$P/$REC" "$T/rec.pre992"
+own=ALPHA oth=BETA
+C "$P" record-design 1 2 --unit u --evidence "base" --challenge "press" >/dev/null || x=1
+row() { cp "$T/plan.pre992" "$PLAN"; edit "$PLAN" "## 9. Implementation Plan" $'## 6. Decisions Made\n| Decision | Rationale |\n|---|---|\n| '"$1"$' | ruled |\n\n## 9. Implementation Plan'; C "$P" --unit u; }
+row "SPEC-0001/$oth drops the cap" >/dev/null
+C "$P" record-design 1 2 --unit u --evidence "base" --challenge "press" >/dev/null || x=1
+grep -q 'held: increment 1 ' <<<"$(row "SPEC-0001/$oth keeps the cap")" && x=1
+grep -q '^held: increment 1 — design readiness: approved design is stale' <<<"$(row "SPEC-0001/$own drops the cap")" || x=1
+grep -q '^held: increment 1 — design readiness: approved design is stale' <<<"$(row "every writer retries")" || x=1
+[[ $x == 0 ]] && ok "X992 CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES: a decision naming only another contract holds nothing; one naming this contract, or none, holds it" \
+  || bad "X992 CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES" "own $own oth $oth; $(row "SPEC-0001/$oth keeps the cap" | grep held)"
+cp "$T/plan.pre992" "$PLAN"; cp "$T/rec.pre992" "$P/$REC"
 
 # X979 CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS: a verdict landing in a shared
 # plan table's Refutation column, or a date, is progress and holds nothing; a

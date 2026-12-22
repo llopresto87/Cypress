@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.36 (decision fidelity and scoped verification, 2026-12-17), 0.35 (umbrella history and lettered increment IDs, 2026-12-13), 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.37 (one test run per question, rulings that wait on nobody, a design held only by its own inputs, 2026-12-22), 0.36 (decision fidelity and scoped verification, 2026-12-17), 0.35 (umbrella history and lettered increment IDs, 2026-12-13), 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -1947,10 +1947,21 @@ the line, and no row is refused for omitting it.
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a governed row with no `Visual design:` line
 - **When:** `record-design` records it
-- **Then:** the digest is the design-v2 digest (the plan's §6 and §11 read
-  without their Refutation and Date columns); a row recorded with the 8.8.1
+- **Then:** the digest is the design-v3 digest
+  (CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES); a row recorded with
+  the design-v2 digest (the plan's §6 and §11 read without their Refutation and
+  Date columns), or with the 8.8.1
   digest, the design-v1 hash of the same inputs, stays ready until its inputs
   change, so no design recorded before the upgrade goes stale because of it
+
+### Contract: CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** two governed rows with recorded designs over one plan and one spec
+- **When:** a block of the plan's §6, §8 or §11, or of the spec's shared sections
+  other than §5, changes, or a §0 sign-off is ticked
+- **Then:** a block that names other contracts or increments and none of the
+  row's own holds nothing, and neither does a tick; a block naming the row's own
+  contract, or naming none, holds it as stale
 
 ### Contract: CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS
 - **Test file:** `tests/test-cycle.sh`
@@ -2208,10 +2219,10 @@ is outside the set: the map names the model.
 | `delegation.step-scope` | the "One step per spawn" section, moved verbatim, then amended: a step may be a batch of increments sized by the table above; overrun still stops and hands back |
 | `delegation.effort-scale` | the two tables above |
 | `delegation.green-self-test` | GREEN needs no separate tester spawn. The implementer runs the RED tests itself and never edits a test or fixture file. A test that looks wrong is a question-file entry, and the implementer moves to work the question does not touch. When the orchestrator observes a RED, it records a `sha256sum` of every test and fixture file the RED spawn wrote, in the batch record. Before it commits a GREEN file set, and before the batch-tip run, it re-checks those hashes. A GREEN writer's pathspec commit never includes a test or fixture path. A mismatch, or a GREEN handback listing a test path, is a block: the GREEN is re-briefed from the recorded RED. The ban covers the implementer's REFACTOR too: test cleanup it finds is a question-file entry for the next tester spawn, which does it with the suite green. The merged T2 path (`tiers.execution-paths`), where one implementer writes the test and the code, is unchanged |
-| `delegation.tip-cadence` | per increment: its targeted tests plus every cross-cutting gate its files hit (named in its `Gate:`). The full suite runs once, at the batch tip, and must pass before anything leaves the branch. Failures are compared by test id. Until the tip passes, a landed increment is "landed, tip pending". (7.31.0, R0.15:) under waves the tip runs once per cycle, after its GREEN wave. (R0.1, R0.12:) a failure whose test id is on the batch's expected-red list does not fail the tip; the list, its test-id grain, the `not run` ids of an aborted step, and the rule that nothing leaves the branch until a tip with neither are `delegation.waves` (§6 "Waves") |
+| `delegation.tip-cadence` | the smallest check that answers the question while working; an increment's own tests and those covering its changed files once when it is done; the cross-cutting gates and the full suite once when the batch is done, by one owner (the implementer that owns RED→GREEN with nobody after it, else the session at the cycle's tip); every other role cites the recorded run. Failures are compared by test id. Until that run passes, a landed increment is "landed, tip pending" (the owner ruled this on 2026-12-22) |
 | `delegation.mutation-at-end` | one batched mutation pass per spec, after its last increment, on the investigation class, effort by the derivation rule. Mandatory for security, data-integrity and money contracts: the mutant plan is drawn from the commit log and the candidates design, review and security named, and every enforcement point those classes changed gets at least one plausible mutant; each survivor is classified before anything is written (`core/method/mutation-economy.md`). Sampled elsewhere; the owner may widen the sample, or skip it outside the mandatory classes, and the choice is recorded |
 | `delegation.question-file` | the shared question file and the ruling pass (shapes below) |
-| `delegation.ruling-amendment` | the architect writes its own spec amendment from a ruling when no other live lane holds the spec. Plan rows it lists for the session, which owns the plan. Every amendment names its question id in the spec's changelog and bumps the spec's version. A ruling that relaxes or removes a contract, or amends one on a security, data-integrity or money surface, is not self-amended: it goes to the owner, and to `security` for a security surface, before the held work is re-briefed. After a ruling pass, one tester `amend` spawn (low) carries all its test amendments and the test questions held meanwhile, then one implementer `fix` (low) |
+| `delegation.ruling-amendment` | the architect writes its own spec amendment from a ruling, with every line that restates the contract, when no other live lane holds the spec. It lists plan rows for the session, which owns the plan. Every amendment names its question id in the spec's changelog and bumps the version. `security` checks an amendment on a security surface before re-brief. The owner is asked only when a ruling takes away something the owner asked for, or lowers a protection the owner has not accepted (ADR-0041) |
 
 Question file. Path: `docs/graph/plans/<unit of work>/questions/batch-<N>.md`,
 beside the overflow notes. `<N>` is the batch number the brief names. Append
@@ -2913,12 +2924,11 @@ and those cases now hold SPEC-0002 `COMPOSED_CHILD_NEEDS_ITS_OWN_PHRASE`
 
 ### Failure: RULING_RELAXES_A_CONTRACT
 - **Contracts:** none (doctrine; fail closed at the ruling pass)
-- **Trigger:** a worker blocked by a RED writes a question, and a ruling would
-  relax or remove a contract, or amend one on a security, data-integrity or money
-  surface
+- **Trigger:** a ruling would take away something the owner asked for, or lower
+  a protection of data, money or access the owner has not accepted
 - **Response:** the architect does not self-amend; the ruling goes to the owner
-  (and `security` for a security surface) before re-brief
-- **Side effects:** the held work waits
+  before re-brief. Any other amendment on a security surface goes to `security`
+- **Side effects:** the held work waits; the rest goes on
 - **Recovery:** the owner decides; the amendment names its question id and bumps
   the version
 
@@ -3796,6 +3806,7 @@ gives.
 | CYCLE_DRIVER_KEEPS_A_VISUAL_DESIGN_UNTIL_ITS_LEAF_CHANGES | X977 an unnamed leaf's change holds nothing, a named leaf's change holds its increment alone, and record-design clears it; owed because a stale interface assumption reaches the implementer silently and no other check reads the leaf; seen red first; killed a mutant that hashes every leaf | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_KEEPS_A_DESIGN_WITHOUT_A_VISUAL_DESIGN | X976 a row recorded with the 8.8.1 digest (a literal taken with that release's `cycle.py`) stays ready and a new record carries the design-v2 digest; owed because a moved digest would hold every governed increment of every upgraded plant; killed a mutant that accepts only the new digest | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES | X978 a missing leaf (bare and backticked), a `..` path and an absolute path to an existing spec, and a symlink out are refused naming increment and path, writing nothing; a leaf under a symlinked `docs/graph/design/` is recorded (the backticked and symlinked-directory cases seen red first, 2026-12-03); owed because a path out of the design leaves would silently fingerprint an unrelated file; seen red first; killed a mutant without the containment check | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES | X992 a decision naming only another contract holds nothing; one naming this contract, or none, holds it; owed because every ruling otherwise held every governed increment, 30 architect passes on one plant's spec | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS | X979 a refutation verdict and a date in a §6 table keep the design, a changed rationale holds it; owed because every verdict landing in a shared table otherwise held every governed increment; seen red against the whole-table digest | tests/test-cycle.sh | integration (installed plant) | green |
 | TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL | X951 one call records the spawn a transcript names once, names the one with several transcripts and the one with none, and a second call adds nothing; owed because the per-spawn call was a model turn per spawn | tests/test-brief.sh | fixture | green |
 | BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION | X952 `--direct` logs role `session`, `--log` prints it as `produced_by: session`, the Spawns line counts it apart, an empty condition is refused | tests/test-brief.sh | fixture | green |
@@ -4673,3 +4684,9 @@ kept outside the seed.
   backticked word that is no command before any command runs, and
   CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION reads coloured
   output and Vitest summaries.
+- 2026-12-22 (version 0.37, ADR-0041). `delegation.tip-cadence` names one owner
+  and one full run per batch; `delegation.ruling-amendment` asks the owner only
+  for a loss the owner did not choose; added
+  CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES (X992). `brief.py`
+  prints what each role may run and takes `--owner-order`, which X952 covers.
+  X517's snapshot was taken again because every brief gained that line.

@@ -81,8 +81,8 @@ appends. The verification runbook belongs to whoever ran the gates
   a close-out, and its probes are recorded.
 - Whenever the work surfaced a fact the graph does not own, contradicted
   one it does, or produced a tool a future session will run again.
-- **Tier 0/1 shortcut:** a question answered or a trivial non-behavioral
-  edit needs no spawn. The session writes one line in the delivery,
+- **Tier 0/1 shortcut:** a question answered or a direct change needs no
+  spawn. The session writes one line in the delivery,
   "canonize: nothing of interest / no tool, because …", however minor the
   task, and that line satisfies the fail-closed doctrine. A T0/T1 task
   that surfaced something durable escalates: spawn the librarian.

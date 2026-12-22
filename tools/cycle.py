@@ -217,6 +217,41 @@ def design_section(text: str) -> str:
     return "\n".join(out)
 
 
+def own_blocks(text: str, own: set[str], every: set[str], n: str) -> str:
+    """A shared section as one increment's design reads it (design-v3): a block
+    (a table row, a list item, a fenced block or a paragraph) that names other
+    contracts or increments, and none of this one's, belongs to them and is left
+    out. A block that names none is shared and stays, so a doubt holds."""
+    blocks, cur, fence = [], [], False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            if not fence and cur and cur[-1].strip():
+                blocks.append(cur)
+                cur = []
+            cur.append(line)
+            fence = not fence
+            if not fence:
+                blocks.append(cur)
+                cur = []
+            continue
+        if not fence and (not s or s.startswith("|") or re.match(r"(?:[-*]|\d+\.)\s", line)):
+            blocks.append(cur)
+            cur = []
+        if s or fence:
+            cur.append(line)
+    blocks.append(cur)
+    out = []
+    for b in blocks:
+        body = "\n".join(b)
+        named = {w for w in re.findall(r"\b[A-Z][A-Z0-9_]*\b", body) if w in every}
+        incs = {x for m in re.finditer(r"\bincrements?\s+((?:\d+[a-z]?\d*(?:\s*(?:,|and|to|–|-)\s*)?)+)", body, re.I)
+                for x in re.findall(r"\d+[a-z]?\d*", m.group(1))}
+        if body.strip() and (not (named or incs) or named & own or str(n) in incs):
+            out.append(body)
+    return "\n".join(out)
+
+
 def design_floor(gl, sections: dict) -> str | None:
     """Absent is a legacy plan; malformed is not a waiver."""
     values = DESIGN_RE.findall(gl.mask_fences(sections.get(0, "")))
@@ -240,8 +275,10 @@ def _design_index(gl, path: Path, raw: str):
     secs = gl.sections(text)
     meta = gl.mask_fences(secs.get(0, ""))
     trust = bool(re.search(r"^\s*-\s*\*\*Trust path:\*\*\s*yes\b", meta, re.M | re.I))
+    # A tick in §0 records who checked, not what was designed: design-v3 leaves it out.
     common = [line.strip() for line in meta.splitlines()
               if re.match(r"^\s*-\s*\*\*(Trust path|Contract form|Sign-offs):\*\*", line, re.I)]
+    shared = [line for line in common if "sign-offs" not in line.lower()]
     body = secs.get(4, "")
     matches = list(gl.CONTRACT_DECL_RE.finditer(gl.mask_fences(body)))
     selected = {}
@@ -260,18 +297,23 @@ def _design_index(gl, path: Path, raw: str):
     # Ticking an acceptance criterion records progress, not a design change.
     secs[9] = re.sub(r"^(\s*-\s*)\[[xX]\]", r"\1[ ]", secs.get(9, ""), flags=re.M)
     common += [f"§{n}: {secs.get(n, '').strip()}" for n in (1, 2, 3, 5, 6, 7, 8, 9)]
-    return common, selected, trust
+    parts = {n: secs.get(n, "").strip() for n in (1, 2, 3, 5, 6, 7, 8, 9)}
+    return common, selected, trust, shared, parts
 
 
-def spec_design(gl, path: Path, slugs: set[str], *, cycle=None) -> tuple[list[str], bool]:
-    """A duplicate invalidates only a decision that needs that contract."""
+def spec_design(gl, path: Path, slugs: set[str], *, cycle=None, own: str = "") -> tuple[list[str], bool]:
+    """A duplicate invalidates only a decision that needs that contract. With `own`
+    (an increment id) the shared sections are read as design-v3 reads them."""
     if cycle is None:
         index = _design_index(gl, path, read_utf8(path, str(path)))
     else:
         if path not in cycle.design_specs:
             cycle.design_specs[path] = _design_index(gl, path, cycle.spec_text(path))
         index = cycle.design_specs[path]
-    common, selected, trust = index
+    common, selected, trust, shared, sections = index
+    if own:
+        common = shared + [f"§{k}: {v if k == 5 else own_blocks(v, slugs, set(selected), own)}"
+                           for k, v in sections.items()]
     for slug, block in selected.items():
         if block is None and slug in slugs:
             raise Refusal(f"{path.name}: duplicate contract {slug}")
@@ -597,15 +639,16 @@ class Cycle:
         return sorted(leaves)
 
     def design_basis(self, n: str) -> tuple[str, str, str]:
-        return self._design_basis(n, True)
+        return self._design_basis(n, 3)
 
     def legacy_digest(self, n: str | int) -> str:
         """The digest design-v1 recorded: a row recorded before design-v2 stays
         ready until its inputs change, so no plant's recorded design goes stale
         by upgrading."""
-        return self._design_basis(str(n), False)[1]
+        return self._design_basis(str(n), 1)[1]
 
-    def _design_basis(self, n: str, narrow: bool) -> tuple[str, str, str]:
+    def _design_basis(self, n: str, version: int) -> tuple[str, str, str]:
+        narrow = version > 1
         title, block = self.inc_blocks[n]
         f = self.gl.fields(block)
         value = f.get("Design", "")
@@ -618,15 +661,22 @@ class Cycle:
             refs.setdefault(sid, set()).add(slug)
         # RED/GREEN may contain an authorized contained reproduction instead of a spec;
         # its plan basis and evidence are the governing artifacts in that lane.
-        parts = ["design-v2" if narrow else "design-v1", str(n), title, block.strip()]
-        parts += [f"§{s}: {(design_section if narrow and s in (6, 11) else str.strip)(self.plan_sections.get(s, ''))}"
-                  for s in (4, 6, 8, 11)]
+        parts = [f"design-v{version}", str(n), title, block.strip()]
+        shared = {s: (design_section if narrow and s in (6, 11) else str.strip)(self.plan_sections.get(s, ""))
+                  for s in (4, 6, 8, 11)}
+        if version > 2:
+            own = set().union(*refs.values()) if refs else set()
+            every = {slug for b in self.inc_blocks.values()
+                     for _sid, slug in self.gl.CONTRACT_REF_RE.findall(self.gl.fields(b[1]).get("Spec contracts", ""))}
+            shared.update({s: own_blocks(shared[s], own, every, n) for s in (6, 8, 11)})
+        parts += [f"§{s}: {v}" for s, v in shared.items()]
         consequential = self.label[n] in ("medium-hard", "hard")
         for sid, slugs in sorted(refs.items()):
             candidates = sorted((self.plan.parent.parent / "specs").glob(sid + "-*.md"))
             if len(candidates) != 1:
                 raise Refusal(f"increment {n}: expected one spec {sid} in {self.plan.parent.parent / 'specs'}")
-            content, trust = spec_design(self.gl, candidates[0], slugs, cycle=self)
+            content, trust = spec_design(self.gl, candidates[0], slugs, cycle=self,
+                                         own=str(n) if version > 2 else "")
             consequential = consequential or trust
             parts += [sid] + content
         if consequential and risk != "consequential":
@@ -669,9 +719,11 @@ class Cycle:
         row = self.design.get(n)
         if not row:
             return "no reconciled design recorded"
+        # design-v2 read every shared section whole: a row recorded under it stays ready
+        # until its inputs change, so an upgrade holds nothing.
         # design-v1 never hashed the sheet: it stays valid for a row that owes and holds no
         # sheet, and for no row whose sheet is required or has been written since
-        if row["digest"] != digest and (self.sheet_required(n) or self.sheet_path(n).is_file()
+        if row["digest"] not in (digest, self._design_basis(n, 2)[1]) and (self.sheet_required(n) or self.sheet_path(n).is_file()
                                         or row["digest"] != self.legacy_digest(n)):
             return "approved design is stale; reconcile affected changes and record-design again"
         if risk == "consequential" and not meaningful(row["challenge"]):

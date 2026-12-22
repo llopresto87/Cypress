@@ -84,14 +84,22 @@ always with `status_date`, plus the companion the value requires:
 body's `## Status` section is a pointer to the frontmatter; a body value
 that disagrees is a lint failure
 (`python3 docs/graph/status-register.py --root docs/graph`), the drift
-the register exists to catch. An ADR is born `proposed` and becomes
-`accepted` when the owner ratifies it (the grill.md §6 row); the base
-values apply as the schema defines them: a "do nothing now" decision
+the register exists to catch. An ADR records a decision, so it is born
+`accepted` when the decision has been made: the owner chose it, asked for work
+that needs it, or accepted a recommendation that contained it, or the choice is
+reversible and the session or the architect made it (`method.decision-economy`).
+Quote the owner's words where they are the ground, and never record an owner
+decision the owner did not write. `proposed` is only for a choice that is the
+owner's alone (`decision-economy`) and has not been answered. That choice is
+asked once, as a question about the choice and never as "please ratify ADR-N",
+and the session flips the status itself when the answer comes. A `proposed` ADR
+holds only the work that depends on it. The base values apply as the schema
+defines them: a "do nothing now" decision
 parked behind a named trigger is `deferred` with `reopen_when`, a choice
 taken under pressure that owes a proper decision is `hotfix` with an
-`owner`. A draft or unsigned ADR whose recipe is already running is a
-governance defect: raise it as an open question with a named signer,
-never file it as `accepted`.
+`owner`. An ADR whose recipe is already running
+records what was decided: set it to `accepted` with the evidence of who
+decided, or, when nobody with the authority did, say so and ask the choice.
 
 To replace a decision, write a new ADR with a new number and
 `status: accepted`, and set the old ADR's frontmatter to
@@ -257,8 +265,8 @@ Four decisions people forget to record, because they feel like inaction:
    project's tone.
 2. Copy `docs/graph/templates/adr.template.md` to
    `docs/graph/decisions/adr-NNNN-<slug>.md`, and fill the frontmatter:
-   `status: proposed` (or `accepted` when the owner has already
-   ratified), `status_date`, and the companion the value requires. Leave
+   `status: accepted` (or `proposed` while a choice only the owner
+   can make is unanswered), `status_date`, and the companion the value requires. Leave
    the body `## Status` as the pointer it is.
 3. Fill **Context** first. If you can't write the context, you don't yet
    know what decision you're making.
@@ -276,9 +284,9 @@ Four decisions people forget to record, because they feel like inaction:
    `status: superseded` + `superseded_by: ADR-NNNN` + `status_date`, and
    nothing else in it.
 10. Add a row to `docs/graph/decisions/README.md` (the index).
-11. Add a row to grill.md §6 with the ADR's identifier; when the owner
-    ratifies, flip the frontmatter to `accepted` with a fresh
-    `status_date`. If what shipped departs from a `proposed` ADR, the
+11. Add a row to grill.md §6 with the ADR's identifier; for a
+    `proposed` one, flip the frontmatter to `accepted` with a fresh
+    `status_date` when the owner's answer arrives. If what shipped departs from a `proposed` ADR, the
     as-written text is not what gets flipped to `accepted`: record the
     difference between as-written and as-shipped next to it (its index
     row) and owe the amendment to the ADR's author. The close-out leaves

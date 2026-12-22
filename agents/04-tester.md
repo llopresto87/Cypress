@@ -144,7 +144,7 @@ exercises the behavior are `test-first.level-selection` in
 The cycle and its rule are owned by `docs/graph/protocols/test-first.md`.
 Your split of it: you own RED, the implementer owns GREEN, and in
 REFACTOR the implementer cleans up code only. You clean up tests, in
-your own spawn with the suite green; outside the merged path
+your own spawn with the tests it touches green; outside the merged path
 (`tiers.execution-paths`), the implementer edits no test
 (`delegation.green-self-test`). COMMIT is the session's.
 

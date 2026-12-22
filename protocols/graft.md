@@ -835,6 +835,38 @@ any future shape change: **what form does the plant carry, what does the new
 form buy it, and what is the conversion**, answered in the graft record and
 decided by the steward.
 
+#### Decision-flow migration: pre-13.0.0 → 13.0.0
+
+From 13.0.0 a small change is made in the session, the owner is asked only for
+what the owner alone can give, and a record's status is the session's
+bookkeeping. The machinery arrives through the reconcile. Three things in the
+plant's own files would keep the old behavior alive, so the graft moves them,
+once, and lists each in the record. A plant with a base of 13.0.0 or later owes
+this nothing.
+
+1. **Records waiting on an answer that exists.** Run `python3
+   docs/graph/status-register.py --by-kind adr` and take every `proposed` ADR.
+   Where the owner already chose it (the plan's §4 or §6, a session record, the
+   changelog, or the choice is built and running at the owner's request), set
+   it to `accepted` with `status_date` and a line quoting that ground. Where it
+   is reversible and nobody but the team cares, the session accepts it. What is
+   left is a real owner choice: put those in one numbered message, as questions
+   about the choice. A signed `draft` spec needs nothing: it authorizes work as
+   it is.
+2. **Plant text that restates the old rule.** Search the plant-owned nodes,
+   skills, runbooks and kept kernel deltas for a rule that asks the owner before
+   a local commit, a review, a close-out or a status change ("commit when
+   asked"), for a per-run or per-outage approval on a non-production target, for
+   "classify up", and for "run all gates" per step. Show the list once with the
+   replacement for each; the owner strikes what they want to keep. A per-act
+   approval the owner wrote for production, live data, spending or an outside
+   recipient stays.
+3. **Standing permissions.** Permissions the owner gave in earlier sessions and
+   that still apply are written into the plan's §4 with their words and dates
+   (`vcs-posture.publish-authorization`).
+
+`graft.gate.decision-flow` checks it.
+
 #### Memory migration: from harness memory to a session record (7.31.0)
 
 The kernel's §3.2 says harness memory is not a home: a session starts from the
@@ -1475,6 +1507,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.status-register` | a migrated plant's lifecycle status is queryable and agrees with its index rows | `python3 docs/graph/status-register.py --root docs/graph` | BLOCK, or N-A where no status migration was ratified | soft |
 | `graft.gate.plans` | the upgraded engines raise no new defect over the plans the plant already has, so the next work session starts on a green plan | `python3 docs/graph/grill-lint.py` and `python3 docs/graph/spec-lint.py` on the plant before the graft and again after it; `tools/graft-run.py` runs both on the stage copy and names each defect present only after the upgrade (a new rule over an existing §6 row, for example an unpressed `expensive` decision); defects the plans already had are counted, not gated | BLOCK: put each raised defect to the owner as a numbered decision (Phase 8) with its remedy, for a press verdict the pass or `waived by owner <date>`, and record the answer in the plan before the next work session; a work session that meets the defect at its gate is doing a graft's unfinished work | soft |
 | `graft.gate.prose` | the prose this graft authored into the plant meets the plant's own prose floor | `python3 docs/graph/prose-lint.py --file <node>` for each node Phases 4–6 wrote or re-wove (`--against <rev>` where the plant's Git state names one) | BLOCK the item: re-author; never lower the linter | soft |
+| `graft.gate.decision-flow` | from a base older than 13.0.0: no ADR stays `proposed` on an answer the owner already gave, and no plant-owned text still asks the owner for a commit, a review, a close-out or a status change | `python3 docs/graph/status-register.py --by-kind adr`, read with the record's list under "Status migrated"; each ADR still `proposed` names the open question it waits on | settle the row from the owner's recorded words, or list it as an open question | judgment |
 | `graft.gate.adopted-instructions` | every project instruction file the kernel replaced has a ledger row and an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Exempt only byte-identical copies of a seed kernel, current, base or any earlier one, optionally preceded by the exact compose import and blank line. No backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
 | `graft.gate.recreated-nodes` | a node the installer re-created is re-applied or ratified, so no deliberate deletion is silently reverted | `.cypress/recreated-nodes.txt`, this run's whole list (the next run rewrites it, so read it before any remedy re-runs the installer), less each node the ledger classes SEED-NEW: new in the seed, it was never the plant's to delete | report each path; a deliberate deletion the steward confirms is re-applied, else ratified in the plant's record | detective |
 | `graft.gate.roster-delta` | the specialists this graft added or renamed are handed to the plant's next session | diff the plant's `docs/graph/agents/` against the base seed's roster; cite `delegation.harness-registration` | report: this session cannot verify them spawnable, and saying it did would be the claim the fact exists to prevent | detective |

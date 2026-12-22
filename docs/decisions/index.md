@@ -48,6 +48,7 @@ which is the installed *application* knowledge graph. ADR bodies use
 | [0038](adr-0038-the-workspace-reads-the-cycle-through-a-data-only-export.md) | the workspace reads the cycle through a data-only export | accepted | 2026-12-07 | owner decision of 2026-12-07 | all |
 | [0039](adr-0039-role-adaptation-is-a-plant-owned-method-node.md) | a role adaptation is a plant-owned method node bound by `adapts`, composed by one composer; Prime's child brief carries the effective prompt and its parent opts in; downgrade is coordinated; Codex and Copilot sit outside the boundary | accepted | 2026-12-13 | grill-8.5.1-follow-ups.md (increment 36) | 10.0.0 |
 | [0040](adr-0040-codex-cli-first-class.md) | Codex CLI is first-class and joins `all`; supersedes the Codex assignments in ADR-0009, ADR-0033 and ADR-0039 | accepted | 2026-12-13 | owner instruction of 2026-12-13 | 11.0.0 |
+| [0041](adr-0041-the-owner-decides-once-and-process-starts-low.md) | Process starts at the lowest tier that fits, the owner's word settles process and is asked for once, a change re-opens only what it changed, and the full suite runs once per batch | accepted | 2026-12-22 | owner instruction of 2026-12-22 | 13.0.0 |
 
 ADRs **0001–0003** were decided inline in the plan-of-record
 [`../plans/agent-routing-and-delegation.md`](../plans/agent-routing-and-delegation.md)

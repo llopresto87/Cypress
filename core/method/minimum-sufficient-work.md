@@ -67,8 +67,7 @@ model, which refines a worker's model class
 (`method.delegation-model-classes`). The declaration governs the work
 *within* the tier: the tier, the kernel §4 boundaries and the gates the
 tier requires all stay, and the delivery names what was skipped because
-of it. When nothing is declared and the blast radius is non-trivial, ask
-once, in one line, then proceed.
+of it. When nothing is declared, the tier sets it.
 
 Cut the work into increments that are small and *homogeneous in risk*:
 each is bounded to what it can prove in one pass, and a risk-class item
@@ -87,7 +86,7 @@ that, because mixing in improvements makes every failure ambiguous
 between "did not restore" and "the change broke it"; on a codebase with
 no regression net, the absence of tests is itself the argument against
 touching code while still learning it. Fixes discovered on such a pass
-go to the owner as proposals; a tester on such a pass lists the bugs it
+are listed, not made; a tester on such a pass lists the bugs it
 finds (`tester.bug-fix-loop`).
 
 ## Required interface quality

@@ -614,6 +614,17 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Phase: GREEN
 - Depends on: increment 42
 
+### Increment 44: The owner decides once, and process starts low
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES
+- Files touched: `core/AGENTS.md`, `core/method/`, `protocols/`, `agents/`, `skills/adr-writer/SKILL.md`, `skills/spec-author/SKILL.md`, `tools/cycle.py`, `tools/brief.py`, `templates/knowledge-graph/grill-lint.py`, `docs/specs/SPEC-0005-cycle-economy.md`, `docs/decisions/adr-0041-the-owner-decides-once-and-process-starts-low.md`, `tests/test-cycle.sh`, `tests/test-brief.sh`
+- Tests to write (RED): X992 in `tests/test-cycle.sh`; the owner-order case of X952 in `tests/test-brief.sh`
+- Behavior added: a change starts at the lowest tier that fits, the owner's word settles process and is asked for once, a permission lasts for its unit of work, a design is held only by its own inputs, and one owner runs the full suite once per batch (ADR-0041). Graft moves a grown plant's waiting decisions and contradicting text once.
+- Gate: the cycle, brief and plan-lint suites and `bash tests/run.sh`
+- Rollback path: revert the increment's commit; a design recorded under the earlier digest stays valid
+- Effort: medium-hard
+- Phase: GREEN
+- Depends on: increment 43
+
 ## 10. Verification Plan
 The standard gate holds (`CLAUDE.md` Gates: `bash tests/run.sh`), on an interpreter at the 3.14 floor, with no OpenCode 2 installed and no network. The live checks of `docs/skills/opencode-live-verification.md` are recorded separately with the host version.
 
@@ -664,3 +675,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-17. Increment 41 checks existing project records at graft and growth handoff.
 - 2026-12-17. Increment 42 guards explicit writes to temporary storage and reconciles older seed kernels.
 - 2026-12-21. Increment 43 records the harvest from grown plants: the install and graft contracts it added.
+- 2026-12-22. Increment 44 changes tiering, owner asks, design holds and test cadence (ADR-0041), from a reading of the plants' session records. Two small requests on a sample plant were done in the session with no worker. A full feature on this release is not run.

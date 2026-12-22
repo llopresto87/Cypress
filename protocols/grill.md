@@ -199,7 +199,7 @@ phase 4 for a decision. It then presses and exits as below. A red gate twice on 
 When the plan feels out of sync, `grill-lint.py` runs the mechanical half.
 The judgment it cannot make:
 
-- every active spec in `docs/graph/specs/` is referenced from §3 or §9;
+- every live or signed spec in `docs/graph/specs/` is referenced from §3 or §9;
 - every ADR in `docs/graph/decisions/` matches a §6 row, and no §6 row that
   moved a boundary lacks its ADR (the lint checks the reverse): a full set
   difference in both directions, not a spot check;
@@ -391,10 +391,11 @@ decisions as `expensive`, so a press keyed to `one-way` alone skipped them. It i
 revision or a contained-lane change) adds its grill.md line and moves on.
 ## Plan approval (`grill.plan-approval`)
 
-This step runs when the pressed plan goes to the owner for approval
-before the first RED; a plan that does not go to the owner skips it.
-When it runs, that message asks **once** for everything only the owner
-can give. It is one numbered list with two parts:
+A plan for work the owner asked for starts as soon as it is pressed. It goes to
+the owner first only when the owner asked to see it, or when it holds something
+only the owner can give (`method.decision-economy`), and then only the
+increments that need the answer wait. The message asks **once** for everything
+only the owner can give. It is one numbered list with two parts:
 
 1. **The cost levers this plan uses.** Any cost lever the plant's
    doctrine defines: a setting that decides how much each increment

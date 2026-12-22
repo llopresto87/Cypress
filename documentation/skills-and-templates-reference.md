@@ -191,8 +191,13 @@ non-obvious technical choice: "why did we pick this?"
   monotonically. Each number names one decision for good, because citations
   outlive files; a number owed but not yet written gets an index row marked
   reserved or owed. To replace a decision, write a new ADR and set the old
-  one's frontmatter to `status: superseded` with `superseded_by`. Status
-  lives in frontmatter, in the schema's lifecycle vocabulary. The index is
+  one's frontmatter to `status: superseded` with `superseded_by`. Status lives in frontmatter, in the schema's lifecycle vocabulary. An ADR
+  is born `accepted` when the decision has been made: the owner chose it, asked
+  for work that needs it or accepted a recommendation that contained it, or it
+  is reversible and the session or architect made it. `proposed` is only for an
+  unanswered choice that is the owner's alone; it is asked once as a question
+  about the choice, the session flips the status on the answer, and only the
+  work that depends on it waits. The index is
   `docs/graph/decisions/README.md`.
 - **The four sections that matter.** Context (the constraint that makes
   "do nothing" not viable), Decision (one sentence), Consequences (concrete
@@ -910,6 +915,10 @@ executable when every functional contract names what proves it: its kind
 (`test`, `run`, `review` or `covered`, set by the architect, open to the
 tester's challenge) and that kind's evidence.
 
+**Size follows the job.** A spec holds only outcomes somebody can observe. A
+new scope is a new spec or a slice, a finding an existing contract covers is a
+code fix, and past about 40 contracts the author splits or drops.
+
 **How to write each section.** A spec is behavior, stated as contracts;
 implementation detail belongs in grill.md §8. §1 Summary (one paragraph); §2
 Scope (in/out, out-of-scope equally important); §3 user-facing behavior
@@ -924,11 +933,15 @@ row per risk, its Covers cell naming the `test` contracts; statuses
 `pending`/`red`/`green`/`skipped`); §11 open questions (a spec with
 open questions stays `draft`).
 
-**The sign-off rule.** A spec promotes from `draft` to `active` only with
-product ✓, architect ✓, tester ✓ (the review of every contract's kind; none
-when no contract is `test` or `covered` and no trust path), and security ✓ (when
-it touches auth, secrets, payments, uploads, external integrations, or AI
-behaviors). Sign-off goes in §0. Once active, §4 slugs are enforced by
+**The sign-off rule.** A sign-off is a specialist's check of its own
+sections, given in the same visit and ticked by the session; the owner signs
+nothing. A spec is signed with product ✓, architect ✓, tester ✓ (the review of
+every contract's kind; none when no contract is `test` or `covered` and no trust
+path), and security ✓ (when it touches auth, secrets, payments, uploads,
+external integrations, or AI behaviors). Sign-off goes in §0, the signed spec
+stays `draft` and is enough to implement against, and `active` lands with the
+first evidence its contracts declare. An edit re-opens only the tick whose
+confirmed content it changed. Once active, §4 slugs are enforced by
 `python3 docs/graph/spec-lint.py`, the §3.1 gate; a new spec's contracts
 report uncovered until `test-first` lands the evidence each contract declares,
 its first RED for a `test` contract (that failing gate is the spec working).
@@ -939,7 +952,7 @@ rules hold: the code on disk is the only source, and a legacy defect is never
 written as a requirement (the owner decides FIX, PRESERVE or DECIDE).
 
 **Spec drift management.** When code and spec disagree, decide deliberately
-(code right → edit spec + changelog + re-sign-off; spec right → file a bug,
+(code right → edit spec + changelog, re-checking only a tick whose ground moved; spec right → file a bug,
 reproduce it, fix the code, with its protection chosen by `test-first.known-bug`;
 both partial → back up to brainstorm/specify).
 

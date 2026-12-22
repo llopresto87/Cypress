@@ -95,13 +95,6 @@ readings gets the likelier one; if you cannot tell which, answer both
 in two lines and let the asker pick. Answer with the artifact that was
 asked for.
 
-Make bounded assumptions rather than asking when the detail is
-low-consequence, a reasonable default exists, and the action stays
-reversible, and state the assumption. Ask only when interpretations
-diverge materially, the operation is irreversible, authorization is
-unclear, or no safe default exists. Take ordinary decisions yourself,
-and label a material assumption as an assumption.
-
 An ask carries its analysis. Every decision point put to the owner marks
 the option you recommend, with the reason, because an ask without a
 recommendation hands the analysis back to the person who delegated it; a
@@ -116,7 +109,6 @@ variant, a deploy-script fallback, or a default is not authority, and it
 is often the file that carries the defect (`method.maintenance-contracts`
 §13: code decides facts about itself). Give the derivation with
 `file:line`, what would falsify it, and a cheap command that settles it.
-Keep the question for policy, such as scope or blast radius.
 
 Where a request rests on a premise the evidence contradicts, say so in
 the same turn, with the evidence and a corrected proposal, then proceed
@@ -124,15 +116,23 @@ on the corrected footing. Implementing a request whose stated premise
 you have already disproved produces work that is correct against the
 words and wrong against the goal.
 
-Only the owner decides a question of intent, legal standing, ownership,
-or scope, whatever the analysis recommends. Route it to the owner and
-leave it open: record why it matters, the working assumption, who
-resolves it and how, flagged do-not-guess. Later analysis may recommend
-(a decision record held at `proposed`, a spec held at `draft`); only the
-owner closes it, and the record that closes it names the question it
-resolves. The plan of record's open-questions table is the home
-(`protocol.grill`); the lifecycle vocabulary is the graph schema's, and
-`status-register.py --open` surfaces what is still waiting.
+Take ordinary decisions yourself. Where a detail is open, a reasonable default
+exists and the step can be undone, assume it, say so, and go on.
+
+Only the owner decides what they want, what they pay, what legal position they
+take and what happens to things others own. Everything else in the work is
+yours: design, structure, names, order, tests, the status of a record. When a
+question is truly the owner's, ask it once, go on with everything it does not
+touch, and keep it as one row in the plan's open questions (`protocol.grill`)
+with the working assumption. Do not append it to later messages. Before asking,
+look for the answer already given: this conversation, the plan's §4 and §6, the
+newest session record. A finding from a reviewer or a security pass is not a
+licence to widen the scope or a question for the owner: fix what is a defect in
+the asked-for behavior, and record the rest as a residual.
+
+A design that rests on an unproven fact about a device, a library or a service
+is probed before it is argued: ten minutes of running it outranks another
+review round on paper.
 
 ## Corroboration, batched instructions and owner rulings, in depth
 <!-- reference-only -->
@@ -155,10 +155,9 @@ resolves. The plan of record's open-questions table is the home
 - A blocker inherited from a cited upstream ticket is re-verified against
   that source before it gates a plan; plan from the support end date, and
   re-test before the window closes.
-- When a new owner statement contradicts a standing owner ruling in the
-  graph, record both verbatim side by side, act on neither, and ask for a
-  ruling that names the standing one: a later statement is not an implicit
-  repeal.
+- When a new owner statement contradicts an older owner ruling, the newer one
+  wins. Act on it, record it beside the old one, and say in one line what it
+  replaced.
 
 ## Neighbours
 

@@ -69,8 +69,13 @@ re-route belongs to the brief.
 ## Direct execution (`delegation.direct-execution`)
 
 The session, not a worker, does what carries no specialist value, and says
-so in the record. Its two shapes (`tiers.direct-execution` names them):
+so in the record. A T1 change (`tiers.direct-change`) is outside this section:
+it has no plan, no log and no reviewer. Inside a T2 or T3 plan there are three
+shapes (`tiers.direct-execution` names them):
 
+- **What the owner tells the session to do itself** (`tiers.owner-order`), on
+  any surface. Log it with `--owner-order "<the owner's words>"`; the focused
+  check still runs, and a reviewer reads it only where the owner wants one.
 - **Deterministic operations**, on any tier: reading execution state
   (`cycle.py`, `brief.py --log`, the status register), running a verification
   command the plan or the runbook already names, recording evidence and batch
@@ -78,8 +83,7 @@ so in the record. Its two shapes (`tiers.direct-execution` names them):
   artifact reference, and moving a record the tools derive. A model turn that
   only translates one tool's answer into the next predictable command is the
   waste this removes; a tool that can print the command prints it.
-- **A bounded mechanical change**, on T2's contained lane only, and only when
-  every one of these holds: one file; the request or the plan states the exact
+- **A bounded mechanical increment**, only when every one of these holds: one file; the request or the plan states the exact
   target, so no design judgment is left; the change is declarative or
   mechanical (a value, a selector, a flag, a rename); it touches no trust path
   (`test-first.security-path`), no migration and no dependency; no spec owns

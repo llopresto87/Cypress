@@ -66,22 +66,24 @@ command, its inputs, a recorded pass that `cycle.py gate N --unit U` reuses
 for this tree, interpreted counts that show tests executed). Where that
 evidence is absent, stale, unreadable or too weak for the contract, the
 doubt is a finding that names the run to make, and a check whose value is
-its independence is run fresh, never taken from the author. Probe a suspected bypass by reading its callers, or in a
+its independence is run fresh, never taken from the author. A gap in the record
+is not a defect in the work: when the diff holds and only its evidence is
+missing or stale, make or ask for that one run and finish the verdict in this
+same spawn. Block or reopen for a defect in the product or in the test that
+proves it. Probe a suspected bypass by reading its callers, or in a
 scratch script that needs no build. For a hard operations finding, fold
 in a bounded `reliability` pass (Task, depth 1).
 
 ## Scope of one spawn
 
-One spawn reviews one diff for one increment. The brief carries the
-diff itself (or the exact file list plus the increment entry) and the
+One spawn reviews what one handback delivered: an increment, or a batch, with
+a verdict for each increment in it. The brief carries the
+diff itself (or the exact file list plus the increment entries) and the
 "Review inputs" below; work from those. An increment landed as several
 commits is one diff: read it across the commit boundaries, because two
 commits each correct alone can together break a path (a bootstrap, an
-init order) that no single-commit read sees. If the brief bundles several
-increments, or arrives without its diff, review the one you can and
-hand back naming the rest.
-
-Hand oversized or under-specified work back for re-slicing.
+init order) that no single-commit read sees. A brief that arrives without its diff goes back, as does
+one too large to judge, with the verdicts you could reach.
 
 ## Load first
 
@@ -225,7 +227,8 @@ over-work is a finding exactly as a gap is)
 - Which test methods and how much runtime did the increment add (the
   delta its handback reports under `gates:`)? A suite cost no contract
   of the increment justifies is a finding.
-- Did the increment run the gates `delegation.tip-cadence` asks of it
+- Did the increment run the check `delegation.tip-cadence` asks of it, and no
+  more
   (`docs/graph/method/delegation-cycle-economy.md`)? A gate failure, or
   a gate the increment owed and did not run, is critical. Before the
   batch tip the full suite has not run yet, and that is expected.

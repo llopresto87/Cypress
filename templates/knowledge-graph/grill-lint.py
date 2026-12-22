@@ -553,9 +553,10 @@ def cites_row(value: str, risk: str, test: str) -> bool:
     """Does a `Tests to write (RED):` value cite this §10 row: its test name
     (the part after `::`, or the whole cell), or its risk text, whole or as a
     quoted prefix (`"A malformed form payload..."`)?"""
-    name = test.rsplit("::", 1)[-1].strip()
-    if len(name) >= 3 and name in value:
-        return True
+    for cell in re.split(r"[,;`]|<br>|\s\(", test):     # a cell may list several tests or carry a note
+        name = cell.rsplit("::", 1)[-1].strip()
+        if len(name) >= 3 and name in value:
+            return True
     if risk and risk in value:
         return True
     return any(len(q) >= 8 and risk.startswith(q)
@@ -597,8 +598,9 @@ def kind_checks(incs: list[tuple[str, str, str]], specs: dict[str, tuple[Path, s
                     fix = (f"rows covering it: {', '.join(t for _r, t in covering)}" if covering else
                            f"{spec} §10 has no row covering it yet; the spec owes one first (specify)")
                     out.append(f"{where}: contract {spec}/{slug} has kind test but `Tests to write (RED):` "
-                               f"cites no {spec} §10 row covering it; cite the row's risk text in quotes "
-                               f"or its test name ({fix})")
+                               f"cites no {spec} §10 row covering it; cite the row's "
+                               + ("risk text in quotes or its test name" if any(r for r, _t in covering) or not covering
+                                  else "test name") + f" ({fix})")
             elif kind in ("run", "review") and not labels.get(kind.capitalize(), "").strip():
                 what = "the command that proves it" if kind == "run" else "what the reviewer confirms"
                 out.append(f"{where}: contract {spec}/{slug} has kind {kind} but the increment has no "

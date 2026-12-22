@@ -58,7 +58,7 @@ are explicit and recorded in grill.md §9.
 
 - A spec in `docs/graph/specs/` covers the behavior being added or
   changed, signed in its §0 (`draft` with product ✓ architect ✓, and tester ✓ where
-  it owes a test, is enough to start; the T2 covered lane needs it `active`, kernel §0).
+  it owes a test, is enough to start on either tier).
 - A plan exists in `docs/graph/plans/grill.md` §9 with the increments
   named, in dependency order, `grill-lint.py` green.
 - The relevant libraries are wikified in `docs/graph/libraries/`.
@@ -113,7 +113,7 @@ economy, the question file, the ruling pass and the tip, is
 | Phase | Owner | Needs | Hands back |
 |---|---|---|---|
 | RED (Path C only) | `tester` | the §9 row, the contract text, the target test paths | failing tests that fail for the right reason; spec §10 rows `red` |
-| GREEN → REFACTOR | `implementer` | the RED handback (test paths, contract slugs, files), or the §9 row's `Run:`/`Review:` and covered checks | a green, integrated diff; the RED tests, the declared runs and the covered checks run by the implementer itself, with no separate tester spawn and no test or fixture file edited, and a test that looks wrong written up as a question (`delegation.green-self-test`); the diff reviewed by the implementer against `reviewer.checklist` and corrected within its scope before handback; affected gates run locally; spec §10 rows `green`, `run` results recorded |
+| GREEN → REFACTOR | `implementer` | the RED handback (test paths, contract slugs, files), or the §9 row's `Run:`/`Review:` and covered checks | a green, integrated diff; the RED tests, the declared runs and the covered checks run by the implementer itself, with no separate tester spawn and no test or fixture file edited, and a test that looks wrong written up as a question (`delegation.green-self-test`); the diff reviewed by the implementer against `reviewer.checklist` and corrected within its scope before handback; its targeted tests run; spec §10 rows `green`, `run` results recorded |
 | REVIEW | `reviewer` | the diff, the §9 row | severity-tagged findings; a Critical/Major goes to the owner of its cause, grouped by mechanism (`protocol.recover`), and a fresh `reviewer` re-checks the fix and the assumptions it touched; Minor findings ride the next cycle's work; each round is an attempt under `protocol.recover` |
 | SECURITY | `security`, once, after REVIEW, when the increment takes the security path (`test-first.security-path`; `brief.py` prints `SECURITY PASS REQUIRED` when it composes a review of a trust path) | why the pass is required, the diff and files, every reviewer finding on the covered files whatever its rating | each attempt, blocked or bypass, with the probe or test that pins it, left in the tree; see the security path below for who greens it |
 | COMMIT | the session | a clean review | grill.md §15 entry with the `spawn_id`s in issue order; the commit; the spec's status advanced |
@@ -237,8 +237,8 @@ costs about 40 cache reads, so the handoff costs more than it saves.
    filed as their own increment (its scope rule).
 2. Run the evidence: the RED tests pass, each declared `Run:` produces
    its expected result, each covered check still passes.
-3. Run the surrounding tests (or the affected module's tests).
-   Confirm nothing else broke. A new green that turns another green
+3. When the increment is done, run the tests that cover the files you
+   changed, once (`delegation.tip-cadence`). A new green that turns another green
    red is a regression and must be addressed before proceeding.
 4. Update the spec §10 row: status `green`, and record each `run`
    result on its Check line once the spec is live.
@@ -251,7 +251,7 @@ costs about 40 cache reads, so the handoff costs more than it saves.
    the right module. This is the integration step: when it is done, the
    file should read as if the requirement had always existed, with no
    visible seam. See `docs/graph/skills/holistic-editing.md`.
-3. Re-run the evidence after each refactor; it stays green.
+3. Re-run the test the refactor could break; it stays green.
 4. On a pure addition to green fields the refactor may be trivial, and
    nothing is restructured for ceremony. When you touched existing code,
    an additive-only diff that left duplication or dead code behind is an
@@ -436,9 +436,9 @@ rationale and a date (on the T2 contained lane, in the why-record instead):
 
 - Every `test` contract of the increment has a passing test, every `run`
   contract its recorded result, every `review` contract its confirmation,
-  and every `covered` contract its check still passing; its targeted tests
-  and every cross-cutting gate its files hit pass. The full suite runs
-  once, at the batch tip (`delegation.tip-cadence`).
+  and every `covered` contract its check still passing; its targeted
+  tests pass. The cross-cutting gates and the full suite run once, when
+  the batch is done (`delegation.tip-cadence`).
 - The increment's named gate ran; the full `verify` pass ran before
   close-out, recorded in the runbook by whoever ran it.
 - The review is clean (no Critical or Major open).

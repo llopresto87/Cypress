@@ -159,6 +159,9 @@ no prose of its own, because CI has no access to the judgment
 - The kernel is loaded on every session of every plant: every addition there
   is paid by every session, and lint enforces the budget. Depth belongs in a
   machinery node.
+- Release notes are written for someone who uses CYPRESS: what was added,
+  changed, fixed or removed, by name, what to do before upgrading, and what was
+  not tested. Spec ids, test cases and gate verdicts stay in their own records.
 - Append-only artifacts: CHANGELOG.md, docs/decisions/. Everything else is
   integrated in place (`skills/holistic-editing`).
   - The one exception ([ADR-0011](docs/decisions/adr-0011-donor-token-redaction.md)):

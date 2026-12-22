@@ -1,268 +1,247 @@
 # Changelog
 
-## 12.1.0 — save before a compaction, and lessons folded back from grown plants (2026-12-21)
+## 13.0.0 — small changes are just made, and you are asked once (2026-12-22)
 
-This release comes from a harvest: what grown plants learned, made generic. It also adds two core skills. Some of it rests on narrow evidence, listed under "What the evidence covers".
+Projects running CYPRESS had become slow and needy. Small edits went through full planning, agents asked for approvals they already had or never needed, and workers ran the whole test suite at every step. This release changes those rules. [ADR-0041](docs/decisions/adr-0041-the-owner-decides-once-and-process-starts-low.md) has the evidence.
 
-### Two new core skills
+### Changed
 
-- `baton-pass` saves what only the conversation holds before a compaction or a pause: the owner's words verbatim, corrections, facts stated in chat and a short resume block. It writes them into the session record, commits and stops. It replaces the optional `skill-corpus/pre-compaction-session-save.md`, which is removed. A plant keeps its old placed copy. The install warns that the page was withdrawn, and `--check` fails on it, only when the plant's `.cypress/seed.json` records it. An unrecorded copy is flagged nowhere.
-- `explain-simply` (also `eli5`) explains a pending decision under eight fixed headings, for a reader who never saw the thread. Only the owner opens it.
+- **Small changes are made directly.** If the agent can name the edit, one check proves it and a revert undoes it, the session changes the file, rebuilds or restarts, checks and stops. This includes settings, aliases and values written in a specification. Full planning now needs a stated reason, and being unsure is not one.
+- **What you say about process is followed.** "Do it yourself" or "no spec for this" settles it.
+- **You are asked only for what is yours**: money, credentials, production, anything irreversible, and real product choices. You are asked once, and other work continues. Agents no longer ask you to approve commits, reviews, decision records or specification statuses.
+- **A permission lasts for the whole piece of work** and covers the steps it needs. Production, shared repositories and deletions still have to be named.
+- **Tests.** Workers run the smallest check that answers their question. One owner runs the full suite once, when the batch is done. Every worker's instructions say so.
+- **Planning.** A decision about one contract no longer reopens every other approved design. A sign-off survives edits that do not affect it. Missing paperwork no longer sends finished work back.
+- **Specifications** describe results, not code details. New scope gets a new specification, and one that passes about 40 contracts is split.
+- One reviewer can check a whole batch.
 
-### New corpus pages
+### Added
 
-- Procedures: `agent-operable-operations-repo`, `close-a-cross-owner-exposure`, `deploy-disposable-target-stack`, `erase-a-subject-across-stores`, `judge-a-speedup-by-ab`, `recover-a-headless-device`, `specify-from-existing-code`, `tamper-evident-audit-register`, `pypi/ansible-change-apply-loop` and `galaxy/network-device-change-operating-protocol`.
-- Optional roles: `identity-and-session-engineer`, `media-ingest-engineer`, `moderation-and-audit-engineer` and `release-baseline-measurer`.
-- Tools: `agent-guidance-layer-lint`, `aggregating-gate-runner`, `csv-to-self-contained-html-report`, `generated-published-branch-sync`, `markdown-to-word-document-chain` and `spec-scope-tripwire`.
-- Legal: the EU AI Act (`eu/ai-act.md`) and the data protection impact assessment guidance WP 248 (`eu/edpb-wp248-dpia.md`). Each page says what it does not transcribe.
-- Library: `platform/open-meteo`.
+- `brief.py --direct ... --owner-order "<your words>"` records work you told the session to do itself. No tool checks that the words are yours.
 
-### Corrections and additions
+### Fixed
 
-- Library pages: pitfalls and corrections across databases and migrations, containers and Compose, secret and vulnerability scanners, Git, the JVM, .NET, Python and Node stacks, identity servers and hosted-platform APIs.
-- Doctrine: startup validation and honest verdicts in contracts, release and rollback order, what scan evidence may enter permanent history, incident diagnosis and unattended repair, credential rotation, agent permissions, long-running commands and worker lanes, and owner rules that survive a session. Protocols gain smaller rules for planning, recovery, verification, close-out and growth.
-- Agents: the devil's advocate charter is written out in full. Security names the actor a review must defeat. Legal can return a sign-off view that never states compliance.
-- The Italian Workers' Statute entry now names the act that amended Article 4 in 2016.
+- `grill-lint.py` told agents to cite text it could not read in older specifications. It now asks for the test name, and accepts a cell that lists several tests.
 
-### Graft, install and the gates
+### Before you upgrade
 
-- `install.sh --keep-diverged` no longer reports a kept kernel as overwritten or stops on its missing backup, and a plant with two diverged kernel files keeps both.
-- `graft-ledger.py` adds the class `ABSENT` for a file the plant lacks and the seed changed. `graft-run.py` takes `--exclude <rel>`. `graft-ready.py` takes `--reviewed-companion <file>`.
-- `graft-audit.py` takes `--before <copy>` with `--record` and fails on a truncated record; `--before` alone exits 2. It now counts a scaffold from any released template as unfilled, reads prose bullets as prose, and no longer reports an untouched seed template or generator text as a plant customization.
-- `cycle.py` refuses, with exit 2 and before running any gate, a backticked span in `Gate:` whose first word is no command. It also reads coloured Vitest counts.
-- `spec-lint.py` moves the specs directory with `--root`, exits 1 when `--root` is not a directory, and no longer reads `AC-P23` as the contract `P23`.
-- `prose-lint.py --against` exits 2 on a revision Git cannot resolve. It skips inline `<style>` and `<script>`, and skips `sources/raw/` when scanning a directory.
-- `graph-lint.py` lets a deviation read `closed` once its end has fired, warns about a stale `grown: false`, and loads more phrase-matched nodes when the only path hits are inferred. An `exclude` pattern in the source index now silences the nested repository it names, the corpus matcher skips `tmp/`, and the growth audit no longer reads a collection's own index as contradicting the absence it records.
+Use the graft prompt. Once, it accepts decision records you had already answered, asks you about the rest in one message, and shows you any text in your project that still demands the old approvals.
 
-### Changed exit codes in tool pages
+### Not tested
 
-A plant that already copied one of these tools keeps its old codes until it takes the page again.
+Two small requests were tried on a sample project and were done directly, with no workers. No full feature has been built on this release. A wrong small change now reaches you after it is made. The instructions loaded in every session are 28 bytes longer on Claude Code and OpenCode, 67 093 in all.
 
-- `chained-pipeline-run-driver-azure-devops`: "could not run or could not read" is now 3, not 1, and a cancel is 130. Four self-test assertions that expected 1 now expect 3.
-- `container-deploy-pipeline`: missing configuration and bad arguments exit 2, a failed build or transport command 3, and a cancel 130.
+The notes for 9.2.1 to 12.1.0 below were rewritten on 2026-12-22, at the owner's request, to be readable. The original text remains at each version's tag.
 
-`skills/toolcraft` now states that grammar for any durable gate: 0 clean, 1 finding, 2 invalid declaration, 3 could not run, 130 cancelled.
+## 12.1.0 — two session skills, 23 new reference pages, and upgrade fixes (2026-12-21)
 
-### What the evidence covers
+This release collects lessons from projects that run CYPRESS, with everything specific to those projects removed. It touches 273 files, most of them reference pages.
 
-`recover-a-headless-device` rests on one project's experience. Many library updates rest on upstream documentation or source, or on a project's own records, and were not all run live. No speed, cost or quality benefit of this release has been measured.
+### Added
 
-### Harvest log
+- **`/baton-pass`**: saves what exists only in the conversation before it is compacted or paused. It writes your decisions in your own words, corrections, facts from the chat and the point where work stopped into the session record, then commits.
+- **`/explain-simply`** (also `eli5`): explains a decision waiting for you under eight fixed headings, for someone who has not read the thread. It runs only when you ask.
+- **10 procedures**: running an operations repository with agents, closing an exposure owned by another team, deploying a throwaway test stack, erasing one person's data from several stores, judging a speed-up with an A/B test, recovering a device with no screen, writing a specification from existing code, keeping a tamper-evident audit register, applying changes with Ansible, and changing network devices.
+- **4 optional agents**: `identity-and-session-engineer`, `media-ingest-engineer`, `moderation-and-audit-engineer`, `release-baseline-measurer`.
+- **6 tool pages**: a linter for agent instructions, a runner that groups several gates, CSV to HTML report, publishing a generated branch, Markdown to Word, and an alarm for a specification that outgrows its scope.
+- **2 legal pages**: the EU AI Act and the WP 248 guidance on data protection impact assessments. **1 library page**: Open-Meteo.
 
-Harvested: two core skills, new procedure, role, tool, legal and library pages, and corrections to doctrine, protocols, agents, corpora and seed tools.
-Generalized: project identity, stack fingerprints, project versions and security facts were stripped; documented version facts about a library stay with their subject.
-Rejected: rules on how tests are written or judged; a rule on reading live personal data, which the owner declined; facts only one project would meet; rows the seed already owned.
+### Changed
 
-### Seed integrity gate (verdicts only)
+- **Agents.** The devil's advocate has its full instructions written out: it checks a finished document's claims against primary sources and never reads the author's reasoning. Security must name the attacker before a review starts, so a review can end. Reliability must treat "could not find out" as its own answer. The reviewer reads a change split over several commits as one.
+- **Rules.** New or tighter guidance on startup checks, release and rollback order, diagnosing incidents, rotating credentials, what scan results may be committed, long-running commands, and keeping your standing instructions from one session to the next.
+- **Library pages** for databases, containers, security scanners, Git, Java, .NET, Python, Node and identity servers gained corrections and known pitfalls.
+- **Legal.** The Italian Workers' Statute page names the act that amended Article 4 in 2016.
 
-- G1 agnosticism-floor: PASS
-- G2 agnosticism-judgment: PASS
-- G3 faithful-import: PASS
-- G4 availability: PASS
-- G5 plant-untouched: PASS, except one ignore-file line added to a plant at its owner's request
-- G6 self-consistency: PASS
-- G7 clean-install: PASS
-- G8 prose: PASS, genre exceptions recorded for two legal pages, one spec and the template-shaped reference
-- G9 minimum-sufficient: PASS, ratified by the steward
-- G10 provenance: PASS
-- G11 no-loosened-limit: PASS
-- Version bump: 12.0.0 → 12.1.0
+### Fixed
 
-## 12.0.0 — keep the decisive case through implementation (2026-12-17)
+- `install.sh --keep-diverged` reported a file it had kept as overwritten, and stopped because that file had no backup. A project with two edited instruction files now keeps both.
+- `graft-ledger.py` marks a file your project never had as `ABSENT` instead of treating it as your edit.
+- `graft-audit.py` no longer mistakes an untouched template for your own work, and fails if its record is cut short.
+- `cycle.py` refuses a gate whose text is not a command, before it runs anything, and reads coloured Vitest output.
+- `spec-lint.py`, `prose-lint.py` and `graft-audit.py` now fail on a wrong folder, an unknown Git revision or a missing option instead of passing.
+- `graph-lint.py` lets a finished exception be marked `closed`, and warns when a grown project still says `grown: false`.
 
-This is a local checkpoint. The architect still plans at full depth. Independent review, security review where required, integration checks and owner approvals remain in place.
+### Removed
 
-### Before the first edit
+- The optional page `pre-compaction-session-save`, replaced by `/baton-pass`. Your copy stays in place. The installer warns about it, and `--check` fails on it, if your install stamp lists it.
 
-- When two conditions must coincide, the tester can strengthen an existing §10 case to exercise both. The build sheet points to that case. The implementer checks whether the chosen interface still exposes the information needed to decide correctly.
-- The implementer's logged assignment reserves its GREENs even when the task mentions another increment. Numeric and lettered IDs keep their meaning. A phase change prompts the lead to reconcile the old lane.
-- Briefs surface incomplete spec references alongside the known ones. If a spec gives a requested key two meanings, the slice reader reports both lines and withholds that key.
+### Before you upgrade
 
-### Repeated reads and checks
+Two tool pages use new exit codes. In `chained-pipeline-run-driver-azure-devops`, "could not run" is 3 (it was 1). In `container-deploy-pipeline`, bad configuration is 2 and a failed command is 3. Cancelling is 130 in both. A copy already in your project keeps its old codes until you replace it.
 
-- The cycle driver reads a plan and its referenced specs once per decision snapshot. It can ask for trust claims together and apply them to each row separately. Revalidation takes a new snapshot.
-- A writer's brief can point to an identical source map earlier in that brief. Each row keeps its paths, gate and handback duties. Reviewers and security still read the contracts independently.
-- One implementer can run an offered batch precheck in a single call. Each GREEN gets a separate check. A failed gate stops the batch. A stale assignment requires reconciliation.
-- Automatic reuse checks the plan row, sheet and checkout, including Git modes. Named inputs also track permissions. Earlier passes need a fresh run. The gate runs without whole-tree reuse when a nested checkout prevents a complete identity. Use explicit inputs for a separately recorded check and force a fresh run for hidden dependencies.
+### Not tested
 
-### Keeping work through a restart
+The headless-device procedure comes from one project. Many library corrections come from documentation and were not all run. Speed, cost and quality were not measured.
 
-Save work to project files and checkpoint unfinished tasks in the session record. Claude Code, Codex and OpenCode gain a write guard for exposed file and shell calls. Graft the guard and merge the new Claude deny rules with existing project settings. Offline tests cover explicit temporary destinations, aliases and recovery copies. A program's internal writes remain outside the check.
+## 12.0.0 — a guard on temporary files, safer upgrades, and reuse of test results (2026-12-17)
 
-### Upgrading an existing plant
+### Added
 
-Graft now checks existing specs, ADRs, threat models, data and prompt contracts and plans against the new readers. Review the record migration in `protocols/graft.md` before placement. A dated status in prose can move after approval. Ambiguous keys and decisions stay with their owners. Compatible project records require no rewrite.
+- **A guard against writing to temporary folders**, on Claude Code, Codex and OpenCode. Agents used to leave work in `/tmp`, where a restart deletes it. The guard blocks those writes, and the instruction file now tells agents to save work in the project and note how to resume. It cannot see what a program writes by itself.
+- **`graft-shapes.py`**: before an upgrade, it reads your specifications, decisions, threat models and plans and lists which ones the new version could not read. It changes nothing until you approve the exact list, and backs up every file first.
+- **Batch checks**: `cycle.py precheck` can check all the tasks given to one worker in a single call, and stops at the first failure.
 
-The mechanisms can remove repeated text and tool calls. Their effect on whole-spec cost, first attempts and live planning quality remains unmeasured.
+### Changed
 
-## 11.0.0 — fewer repeated reads and one repair round for related findings (2026-12-13)
+- A test result is reused only if the plan row, the worker's instructions and the whole code tree are unchanged, file permissions included. Results from before this release have to be run again once.
+- `cycle.py` reads the plan and its specifications once per decision, not once per task.
+- Tasks can be split without renumbering: `12` can become `12b` or `12b3`. A field written twice in one task is now an error.
+- Commits that finish a piece of work name the specification contract they implement. In a folder that holds several repositories, `cycle.py` reads the history of all of them.
+- When a bug needs two conditions at once, the plan can require one test that covers both, and `brief.py --first-case` points the implementer to it.
 
-CYPRESS now carries an approved acceptance example into implementation and shows which review comes next. Workers assigned several increments can read their shared contracts together. Each increment keeps its own gate and evidence.
+### Fixed
 
-### Implementation and review
+- A task mentioned in passing in a worker's assignment was counted as assigned.
+- A specification that gives one name two meanings now shows both places instead of silently using one.
+- Workers are told when a reference to a specification is incomplete.
 
-- For the first dispatch of a single ready GREEN that requires a build sheet, the lead can add `--first-case 2` to `brief.py`. This asks the implementer to work through the second approved Acceptance item before editing. The full checklist still applies at handback. An open product decision goes back to its owner.
-- `cycle.py --next` shows pending reviewer and security work. On a trust path, collect both assessments of the tested revision before fixing related findings together. Changed files need fresh verdicts. The session still decides when to dispatch and when to escalate.
-- Reviewers read the spec independently. Their briefs omit the authors' source map. The shorter shared instructions keep route checks, source verification, lane protection and handback requirements.
+### Before you upgrade
 
-### Repeated reads and verification
+Use the graft prompt and review what `graft-shapes.py` lists. If you have your own `.claude/settings.json`, merge in the new rules that block temporary folders. You will be asked about any name or decision with two possible meanings.
 
-- The tester or implementer gets one contract command per batch and one source inventory for the assigned rows. Each row keeps its own impact and test results. A routing warning uses the existing router response. A nested plan keeps its own spawn log, and proposed dispatch and gate commands preserve the selected plan.
-- A behavioral gate can reuse a pass only when the record shows tests ran. An interrupted run leaves a log and no reusable result. Standalone `evidence check` still checks identity and freshness.
+### Not tested
 
-### Claude Code compaction
+The guard was tested offline. Whether these changes save time or tokens on a whole feature was not measured.
 
-The main session now asks for a handoff before compaction and refreshes its instructions afterwards. It keeps recent project Markdown paths across compactions and names files to reopen. During graft, merge the recovery hooks into any local Claude settings. [Claude Code recovery](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/claude-code/README.md#recovery-after-compaction)
+## 11.0.0 — Codex support returns, and sessions recover after compaction (2026-12-13)
 
-### Codex CLI
+### Added
 
-Codex CLI is first-class again. `install.sh all` now installs Claude Code,
-opencode, Prime Agent and Codex. Codex uses native project agents composed
-from the graph, including role adaptations, skills in `.agents/skills/`,
-protocol commands such as `$cypress-initialize` and project-local hooks for
-routing, status, compaction recovery and bounded Bash execution. `--check`
-verifies the installed adapter and `--recompose-agents` refreshes the agent
-and skill projections. The model map has a Codex dispatch table.
-In compose mode, Codex and OpenCode 2 deliver the seed kernel through their
-parent startup hooks.
+- **Codex CLI**, as a fully supported tool. `install.sh all` now installs Claude Code, OpenCode, Prime Agent and Codex. Codex gets its agents in `.codex/agents/`, skills in `.agents/skills/`, commands such as `$cypress-initialize`, and hooks for routing, project status, recovery and commands that could hang. Your own Codex settings are not touched. [Codex guide](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/codex/README.md)
+- **Recovery after a compaction**, on Claude Code and OpenCode. The session is asked for a handoff before the conversation is compacted. Afterwards it reloads its instructions and gets the list of project files it had been reading. [Claude Code](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/claude-code/README.md#recovery-after-compaction) · [OpenCode](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/opencode/README.md#recovery-after-compaction)
+- **`graft-ready.py`**: a last check that stops an upgrade, or the first growth, when a tool is outdated, a template is missing or a host check fails.
+- `brief.py --first-case N` asks a worker to go through one agreed example before editing.
 
-CYPRESS leaves user configuration untouched and preserves unrelated project
-hooks. On plants already stamped for Codex, the installer backs up duplicate
-legacy skill files that match the old graph. Reconcile conflicting duplicates
-before upgrading, then review and approve the hook definitions in Codex.
-Codex discovers regular skill files, so placement copies them even under
-`--symlink`. GitHub Copilot remains frozen. [Codex adapter](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/codex/README.md) · [Host capability matrix](https://github.com/llopresto87/Cypress/blob/v11.0.0/documentation/host-capability-matrix.md) · [ADR-0040](https://github.com/llopresto87/Cypress/blob/v11.0.0/docs/decisions/adr-0040-codex-cli-first-class.md)
+### Changed
 
-### OpenCode 2 recovery
-
-The plugin now requests a handoff before compaction and restores status,
-routing and recent Markdown read references after the compaction-ended event. A parent can put
-`CYPRESS restore after compaction` on the first line of the next prompt
-when the event was missed. Fixtures exercise automatic continuation. [OpenCode recovery limits](https://github.com/llopresto87/Cypress/blob/v11.0.0/integrations/opencode/README.md#recovery-after-compaction)
+- On sensitive code, the reviewer and the security agent both judge the same version before anyone fixes anything, so their findings are fixed together. Changed files are reviewed again. `cycle.py --next` shows which review is missing.
+- A worker with several tasks reads their contracts once, with one command. The text shared by every worker's instructions is about 15% shorter.
+- Reviewers no longer receive the author's notes on where to look.
+- A test pass is reused only if the record shows that tests ran.
 
 ### Workspace
 
-- Terminals now offer Copy and Paste from the context menu, with drag selection and double-click word selection. Text fields have their own editing menu. Workspace asks for confirmation before pasting multiple lines, including in bracketed-paste mode. Linux clipboard handling covers X11 and Wayland, with an isolated smoke test for both. [Workspace clipboard controls](https://github.com/llopresto87/Cypress/blob/v11.0.0/workspace/README.md#copy-and-paste) · [Linux smoke test](https://github.com/llopresto87/Cypress/blob/v11.0.0/workspace/DEVELOPMENT.md#clipboard-smoke-test-on-linux)
-- Toolbar, pane and panel shortcut hints follow the current bindings. The terminal can paint the first output after a keypress sooner when compositor and power limits allow it. Nearby output bursts can share a redraw, and a quiet project-watch rearm can avoid waking the UI.
-- Recorded evidence displays the execution proof attached to a behavioral test pass when present. Cycle readiness shows separate reviewer and security outcomes alongside the recorded design and resolution details. The export omits the reviewed revision, so a recorded verdict cannot establish acceptance of the current revision. [Workspace inspector](https://github.com/llopresto87/Cypress/blob/v11.0.0/workspace/README.md#the-projects-documents-next-to-the-terminal)
+- Copy and Paste in the terminal's right-click menu, selection by dragging and double-clicking, and clipboard support on X11 and Wayland. [Copy and paste](https://github.com/llopresto87/Cypress/blob/v11.0.0/workspace/README.md#copy-and-paste)
+- A paste of several lines asks for confirmation everywhere, including in agent consoles.
+- Shortcut hints follow the shortcuts you set. Typed text can appear sooner.
+- Review and security results are shown separately. They do not say which version of the code was reviewed.
 
-### Compatibility checks
+### Before you upgrade
 
-The Workspace bootstrap checks archive metadata sizes and nesting before reading their payloads on both Xcode Python and Python 3.14.
+- Use the [graft prompt](https://github.com/llopresto87/Cypress/blob/v11.0.0/GRAFT_PROMPT.md), then start a new session. A plain reinstall leaves your old specification checker in place.
+- On Claude Code, merge the new hooks into your own settings if you have any.
+- If the project used Codex before, resolve duplicate skill files first, then approve the hooks inside Codex.
+- Some tests will run again, because older passes lack the proof now required.
 
-The CI job that runs the OpenCode and Prime fixtures now fetches the historical tag needed to test an older graph reader.
+GitHub Copilot is still frozen.
 
-The release gate runs independent graft scenarios in parallel under the shared worker pool and cleans up its plant cache on macOS. When a plant's version has no tag, `graft-ledger.py` batches Git history reads. It compares the same revisions and keeps the same tie rules.
+### Not tested
 
-### Upgrading a plant
+Everything ran on sample projects. No live Codex session was used, and quality and cost were not measured.
 
-Use the new seed's `GRAFT_PROMPT.md` for an existing plant. Phase 7 now reconciles the configured engines from the original ledger base and checks the applied workflow with `tools/graft-ready.py`. A stale reader, missing template or failed host check blocks handoff. Growth runs the same final check. Start a fresh plant session once the gates pass. [Graft prompt](https://github.com/llopresto87/Cypress/blob/v11.0.0/GRAFT_PROMPT.md)
+## 10.0.1 — fixes for role adaptation (2026-12-13)
 
-Expect a fresh behavioral run for older passes without proof of execution. A plain reinstall preserves the old spec reader. The cycle driver falls back to separate queries when the installed source index lacks batch support.
+A review of 10.0.0 found four problems in the new role adaptations. If you do not use them, your files are identical to 10.0.0.
 
-### Validation scope
+### Fixed
 
-Checks used synthetic plants and scripted review outcomes. Codex discovery was checked offline. Live Codex sessions were outside validation for this change. Model quality, repair frequency and cost remain unmeasured.
+- **An agent could receive the wrong text.** An adaptation that names its agent twice, or names an agent defined in two files, is now refused, and the message lists each conflicting line. So is one with headings and no instructions.
+- **A refresh could stop halfway.** `install.sh --recompose-agents` now checks every tool before it writes to any of them.
+- **On Prime Agent, sessions could share instructions.** Each session now keeps its own, and a worker never gets the main session's.
+- **Prime Agent could be reported as ready when it was not.** `install.sh prime-agent --check` now fails if a file is missing or the main prompt does not arrive, and says how to repair it.
+- **An upgrade could miss an edit you made.** `graft-audit.py` now ignores only the exact text CYPRESS generated.
 
-## 10.0.1 — role adaptation repaired: ambiguous bindings, Prime isolation, host checks, graft recovery (2026-12-13)
+### Not tested
 
-A review of 10.0.0 found that the role-adaptation mechanism could deliver the wrong text, publish half a refresh, report a Prime plant ready when it was not, and lose a local edit through graft. This round repairs each of those and adds no mechanism: one optional plant-owned node, one binding, one composer, as ADR-0039 decided. The version is a patch because no contract that worked before changes; a plant with no adaptation sees the same bytes as 10.0.0.
+Prime Agent was tested with a simulated host, not a live session.
 
-### What changed
+## 10.0.0 — adapt a standard agent to your project (2026-12-13)
 
-- A binding field written twice is refused. The frontmatter reader (`frontmatter.py`, its three copies) keeps the last value as before and now also records every top-level occurrence on the parsed mapping. The composer and the router read it, so a node that writes `adapts` anywhere, or the role format on any `format` line, stays a candidate even when a later `format: ordinary` would have hidden it. A repeated `adapts`, `format`, `id`, `kind`, `origin` or `name` is a lint error naming each line and value, in either order. No role receives text from it and it never enters a route.
-- The target of `adapts` must be carried by exactly one `kind: agent` charter in `docs/graph/agents/`. Two charters claiming one id, a wrong-kind holder and a repeated `id` line are named with every competing path; no name, file name or order breaks the tie.
-- An adaptation whose body renders to no instruction (only headings, comments or a `## Neighbours` list) is refused. Any real line of text passes; no length or suitability is judged.
-- Prime Agent: `status-extension.ts` no longer shares an empty-key slot between sessions. Each event reads its session id and depth once; a child runs nothing and keeps nothing; one session's resets run in order; delivery rechecks id and depth after the await. A session with no readable id gets at most one derived run per plant and no ledger reset, never another session's text; unknown depth gets the "not delivered" line and no parent instructions. `brief.py --charter` now reads the charter through the composer's parser, so `name: "tester"` resolves the same in the brief and in the composer. A new Node harness (`tests/helpers/prime-status-extension.mjs`) runs the real extension against a simulated host; CI runs it under Node 24 with the runtime required.
-- `install.sh <hosts> --recompose-agents` renders and validates every selected host in the run's stage before it places anything. A model-map error on one host leaves the plant byte-identical, in either argument order. A write failure after validation says what was written, that `docs/graph/` is untouched, and to re-run the same command.
-- `install.sh prime-agent --check` and `all --check` now fail with a specific repair when the Prime extension, hook core or composer is missing, or when the installed hook's startup response does not lead with the orchestrator prompt the composer produces. The check runs the installed hook with the extension's own interpreter and flags, writes nothing, and recommends no Prime recomposition. A plant with no Prime installation is not failed for lacking it.
-- `growth-audit.py` keeps its `CONTRADICTED` verdict and replaces "no host carries it" with the source problem, its scope and the repair. It says an old generated file may carry the earlier text and a running session keeps its prompt; it claims no hot reload.
-- `graft-audit.py` no longer subtracts every adaptation line from every backup. It removes only the exact rendered section of the right role and node, composed by the seed's own composer over the plant's data, and only where it ends a derived file. A line lost from a charter or method is found as `CUSTOMIZED` whether or not the same words sit in an adaptation.
-- `graft-run.py` names each adaptation defect class on the routes row when the installer stops, says what did not run, and clears the row after the owner's repair in a second rehearsal. The downgrade test separates a reusable fact from an obsolete obligation, keeps "strip both fields" as a negative control, and checks the three recoveries against the real v9.4.0 engine. `protocols/graft.md` states the retire-first and re-home steps.
-- Records: SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0012 and SPEC-0013 carry the new contracts and test mappings.
+### Added
 
-### What is not verified
+- **Role adaptations.** You can give one of the standard agents an extra instruction for your project without editing its file. Copy `role-adaptation.template.md` into `docs/graph/method/`, set `adapts:` to the agent's name and write the instruction. Each agent can have one. It is added after the agent's own instructions on Claude Code, OpenCode and Prime Agent.
+- **`agent_compose.py`**, installed in every project, shows exactly what an agent receives:
 
-No live Claude Code, OpenCode or Prime session ran. Whether live Prime evaluates the extension once per session, orders callbacks as the harness simulates, or keeps session objects stable is not established. Whether an adaptation improves a role's work is unmeasured: no model comparison ran. The graft audit is signal-based and cannot prove that arbitrary text survived.
+  ```sh
+  python3 docs/graph/agent_compose.py --role reviewer --inspect
+  ```
 
-## 10.0.0 — plant-owned role adaptation (2026-12-13)
+- `install.sh --recompose-agents` rewrites the agent files after you add, change or delete an adaptation. `--check` tells you when they are out of date.
 
-A plant can now attach one behavioral delta of its own to an existing agent role: how that role works in this project. The plant edits no charter, adds no roster identity and keeps no second registry. Knowledge stays in lazily routed graph nodes, and a new specialist is still warranted only by different tools, another model class, an adversarial stance or context isolation. ADR-0039 records the decision, which the owner accepted on 2026-12-13, and the plan of record is increment 36 of `docs/plans/grill-8.5.1-follow-ups.md`. The owner decided on 2026-12-13 that this release is 10.0.0, because it changes what a Prime Agent child brief carries and adds a mechanism plants build on.
+### Changed
 
-### What changed
+- On Prime Agent, workers now also get the notes their role always loads. Earlier versions left them out.
+- On Prime Agent, the main session now gets the orchestrator's full instructions.
+- The rule for filling a gap now has three answers: a note when an agent lacks knowledge, an adaptation when it should behave differently here, and a new agent when the job needs other tools or an independent view.
+- Upgrades keep your adaptations as you wrote them, and stop if the new version cannot use one.
 
-- A role adaptation is a plant-owned method node, `docs/graph/method/<name>.md`, with `origin: project`, `format: cypress.role-adaptation/1` and `adapts: <agent id>`, the one binding. One node adapts one role. A node that carries either field is a candidate and needs both. A candidate with a near-miss key, an agent or lifecycle field (`tools`, `model`, `always_loads`, `status` and the rest), a non-empty `requires`, any `composes`, an empty body, a second node on the same role, or a reference to it from another node's `requires`, `composes` or `always_loads` is refused by name. The rules live in the graph schema, "Role adaptations" (`templates/knowledge-graph/_schema.md`, a plant's `docs/graph/_schema.md`), and the plant starts from `templates/role-adaptation.template.md`, placed into the plant like the other node templates. Retirement deletes the node and its index row and recomposes the hosts. Re-homing moves the text to its owner and removes both fields.
-- The composer, `tools/agent_compose.py`, is now placed into every plant at `docs/graph/agent_compose.py`, beside `frontmatter.py`, `brief.py` and `graph-lint.py`. It composes a role's effective prompt in one order: the charter body, each `always_loads` node under `## Always loaded: <id>`, then the adaptation under `## Plant adaptation of <agent id> (<node id>)`. `python3 docs/graph/agent_compose.py --role <name> --inspect` prints the sources and the text, and `--text` prints the text alone. Exit 1 means the composition is invalid, with nothing partial on stdout. It writes nothing.
-- `install.sh`'s Claude Code and opencode projections compose through it. A finding stops the run before anything is published, so the projections stay as they were. `install.sh <host> --check` names a stale projection and its sources and says that a running session keeps the prompt it loaded. `--recompose-agents` rewrites the projections and is idempotent. With no adaptation in the plant, the Claude Code and opencode outputs are composed exactly as before, apart from the delegation change below.
-- `graph-lint.py` filters every candidate, valid or not, out of routing before any tier runs, so an adaptation never enters LOAD, never wins a tier and never enters a dependency closure. `check_role_adaptations` reports each finding as a lint error, and `--show <id>` adds a `role-adaptation:` inspection line. The candidate predicate is one byte-identical block in the composer and the engine.
-- Prime Agent, a compatibility change: `brief.py --charter` now carries the role's effective prompt, which adds the role's `always_loads` nodes and its adaptation to the charter body. The 9.4.0 brief carried the raw charter body and omitted the `always_loads` nodes; this corrects that. The Prime parent session receives the orchestrator's effective prompt through `integrations/claude-code/status-hook.py --role-context=orchestrator`, which `integrations/prime-agent/status-extension.ts` now passes. The hook leads with it only when the session reported `--depth=0`; a session with no depth gets a "not delivered" line, a child gets nothing, and a composition failure gets an "unavailable" line with the repair. The reset events re-inject it. Without the option the hook output is unchanged.
-- `method.delegation` gains the three-remedy rule, `delegation.gap-remedy`: an expertise node for missing knowledge, one role adaptation for how an existing role works here, a new agent for judgment that needs its own context. The node's body grew by 114 bytes. The orchestrator always loads the whole node, so its eager prompt grows by that text, and the Claude Code and opencode composed prompts differ from 9.4.0 by it even in a plant with no adaptation. The README's per-session figure moves from 66 949 to 67 063 bytes.
-- Graft keeps an adaptation as the plant wrote it. `graft-audit.py --harness` prints an `ADAPTATION` line for one the running seed cannot compose (orphaned target, collision, broken reference, unsupported format, malformed), with the owner's repair, and `graft-run.py` blocks its routes row on that line. `graft-graph-engine.py` says the routing filter and its lint arrive with the engine body.
-- `growth-audit.py` validates an adaptation's structure and resolution only, and makes no claim about whether its content suits the role.
-- Records: SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0012 and SPEC-0013 gain the role-adaptation contracts, held by `tests/test-install-placement.sh`, `tests/test_graph_lint.py`, `tests/test-brief.sh`, `tests/test-full-install.sh`, `tests/test-prompt-hooks.sh`, `tests/test-graft-tools.sh` and `tests/test-growth-audit.sh`. The grow, canonize, graft and harvest protocols, the growth briefs and agents, DOCUMENTATION (a glossary entry and an enforcement row), the references and the integration READMEs say how an adaptation is authored, kept, audited and projected.
+### Before you upgrade
 
-### Compatibility and upgrade
+Upgrade with graft before you write an adaptation, because older versions read the file as an ordinary note. Going back to an older version means removing or moving your adaptations first. Codex and GitHub Copilot do not support them in this release.
 
-- A plant's graph engine is plant-owned, so the plant takes the 10.0.0 `graph-lint.py` through graft before it authors an adaptation. An older engine does not filter the node and routes its body as an ordinary method.
-- Downgrade is not transparent. Moving a plant back to an earlier seed means restoring machinery, graph sources and projections together, or retiring or re-homing every adaptation before the older tooling runs; `graft.reversibility` (e) has the steps.
-- Codex and GitHub Copilot are frozen and stay outside the support boundary: their roles receive no adaptation, and their behavior is unchanged.
+### Not tested
 
-### What is not verified
+No live session was run. The full test run passed on Linux, with the OpenCode plugin part skipped, and was not run on macOS.
 
-No live Claude Code, OpenCode or Prime Agent session was run against this release. Whether an adaptation changes what an agent does is unmeasured. The gate does not execute the Prime extension (`status-extension.ts`); it exercises the status hook it calls. The full gate (`bash tests/run.sh`, 58 steps) passed on a Linux host on 2026-12-13 with one partial step: the opencode plugin's fixture half is skipped where `bun` is not installed. It was not run on macOS for this entry.
+## 9.4.0 — a new writing skill for English, and one for Italian (2026-12-12)
 
-## 9.4.0 — the humanizer corpus skills supersede the humanizer (2026-12-12)
+### Added
 
-The owner decided on 2026-12-12 to bring two writing skills of their own into the seed, one for English and one for Italian, and that they supersede the earlier humanizer. The English one is merged into `skills/humanizer` and reaches every plant; the Italian one ships through `--expertise`. The skill text is imported as written.
+- **English.** The `humanizer` skill, in every install, can now write from scratch as well as edit: letters, email, messages, articles, essays and stories. It comes with guides on voice, rhythm, revision, correspondence and historical prose among others, and scripts that compare drafts and find repeated phrasing.
+- **Italian.** `humanizer-corpus-it` is a separate, optional skill with the same structure and its own guide to verbs, tense and agreement. The installer offers it when your project's `deliverable_language` is Italian. You can also ask for it with `install.sh --expertise`.
+- A skill can now bring a folder of extra files. The installer copies it, tracks each file, and keeps it out of your code index.
 
-### What changed
+### Unchanged
 
-- `skills/humanizer` gains the English corpus skill. Its text is a new section of the node, "Humanizer Corpus · English", with headings one level down and links pointed into its folder, `skills/humanizer/humanizer/`; the references, scripts and assets there are byte-identical to the owner's archive. The section composes the finished piece from a request, notes or a voice sample (stories, articles, essays, letters, email, messages) and covers correspondence, voice, cadence and punctuation, revision, editorial choice and historical prose. The node's seed rules stay: the scope that keeps graph text out of the pass, the output modes, and the `prose-lint.py --against` fact-preservation check that `deliver`, `canonize`, `harvest`, `adr-writer` and `spec-author` rely on. The one line that put fiction out of scope now points to the new section. The node owns `humanizer.compose` besides its earlier facts.
-- Every install places the folder beside the node at `docs/graph/skills/humanizer/`, and each harness projection carries it at `<host>/skills/humanizer/humanizer/`, so the node's links resolve there too. SPEC-0001 gains SEED_SKILL_PLACES_ITS_COMPANION_FOLDER, held by M30 in `tests/test-install-placement.sh`. `tools/graft-audit.py` maps each placed companion file back to its seed source, so a graft audit classifies it, and the source index (`source_paths.py`) does not count the projected folder as the plant's code.
-- `skill-corpus/humanizer-corpus-it`, the Italian skill, with tense, mood and agreement (`verbi.md`): its page is the skill's `SKILL.md` with node frontmatter added and links pointed into its folder, and `skill-corpus/humanizer-corpus-it/` is byte-identical to the owner's archive. `install.sh --expertise` places the folder at `docs/graph/skills/<name>/`, records each file with its own hash in the stamp's `files` list, and refreshes, leaves and checks each file as it does the page. SPEC-0001 gains EXPERTISE_PLACES_A_SKILLS_COMPANION_FOLDER, held by M29.
-- A `seed_only:` frontmatter list keeps named files in the seed: the two 950 KB historical-excerpt files stay there, and the two scripts that read them already say how to work without them. Each skill's `attribution.md` carries its MIT notices.
-- Language proposal: a flat skill page may declare `language:`. `--expertise propose` offers it to a plant whose `deliverable_language` (the `plant:` block of `docs/graph/index.md`) has that primary subtag, so a plant writing in Italian is offered `humanizer-corpus-it`; an English plant already has the English skill. SPEC-0001 gains EXPERTISE_PROPOSES_BY_DELIVERABLE_LANGUAGE, held by `test_deliverable_language_proposes_its_corpus_skill`.
-- Lint: `tests/seed-lint.py` reads a corpus companion folder as its page's, not as nested corpus pages.
+The check that a rewrite loses no facts (`prose-lint.py --against`), and every agent, protocol and instruction file. Two large files of historical excerpts stay in the CYPRESS repository. The skills work without them.
 
-### What did not change
+## 9.3.0 — first release of the Workspace app, and Rust support (2026-12-10)
 
-No kernel, agent or protocol changed. The humanizer keeps its id, its name, its earlier owned facts and its place in `deliver`, `canonize`, `harvest`, `adr-writer`, `spec-author` and `brainstorm-socratic`. A corpus page or seed skill with no companion folder is placed and recorded exactly as before, and a stamp entry without `files` stays valid. The Italian skill reaches a plant only on the owner's `--expertise` list.
+### Added: CYPRESS Workspace 0.1.0
 
-## 9.3.0 — the CYPRESS Workspace's first release, and the Rust corpus (2026-12-10)
+A desktop app that shows your agent sessions and terminals beside the project's specifications and decisions. It is optional, has its own version number and is never installed into your project.
 
-This release publishes the CYPRESS Workspace, the separate optional native app in `workspace/`, at its first versioned release, workspace 0.1.0. The Workspace has its own version, independent of the seed's 9.3.0; the owner decided this on 2026-12-10. The seed's version here moves because the seed gained files and tools outside `workspace/`, listed below.
+- **Downloads**: a zip for Linux, macOS and Windows, an AppImage for Linux, and checksums, attached to this release.
+- **Terminals**: split panes, several workspaces per window, restart, Shift+Enter for a new line, and files dropped onto a pane typed in as quoted paths.
+- **Agent sessions**: the app recognises which tool runs in a pane and resumes its session. If it cannot, it opens a plain terminal in the project folder.
+- **Pasting**: several lines pasted into an agent console no longer ask for confirmation. A plain shell still asks, because a line break there can run a command. A paste that fails says why.
+- **Reader**: open a document in its usual app. Programs, scripts and files outside the project are refused.
+- **Settings**: editable shortcuts, colours for title bars and outlines, bookmarks, and a power-saving mode that is off by default.
+- **On macOS**: new terminals use zsh, and tools such as `claude` are found when the app is opened from the Dock. Redrawing only changed lines roughly halves the processor use of a busy terminal.
 
-### What changed
+### Added: Rust
 
-- Workspace 0.1.0 and its downloads: The GitHub Release for this version carries a zip per platform (Linux x86_64 and aarch64, macOS Apple Silicon and Intel, Windows x86_64), an AppImage for each Linux architecture, and `SHA256SUMS`. The release workflow packs the binaries committed under `workspace/bin/` at the tag with `workspace/scripts/package-release.sh` and appends a `### Downloads` table after these notes. The packaged binaries are not signed or notarized, so macOS and Windows will warn on first launch. `workspace/README.md` says the same. It also lists what is still unverified: no interactive Windows desktop run is recorded yet.
-- Workspace features in this range: The cycle view reads a plant through the data-only export described below. Shortcuts are editable in Settings, with custom shortcuts. The window has an About page, a battery-saving toggle (Power saving mode, off by default), a clearer close confirmation, and Shift+Enter for a newline. The range also holds the workspaces switcher, Bookmarks, dropping files onto a pane, harness detection with session resume, Restart terminal, and a rebuilt Settings page with separate title-bar and outline colours. On macOS a new terminal runs zsh by default and every shell starts as a login shell, and an app opened from the Dock adopts the login shell's `PATH`, so tools such as `claude` are found. Panes repaint only the rows that changed on every platform, which roughly halves the CPU a typing or blinking terminal uses on a Mac. Performance changes and a small-board benchmark record are in `docs/plans/workspace-implementation.md`.
-- Workspace reader and drops: a found document opens in the system opener (open, xdg-open, explorer) from the reader header, handed over as an argument and never through a shell, and paths outside the plant, programs and scripts are refused. A file dropped on a pane arrives even though the file manager holds focus during the drag. A Retina drag capture is scaled back to points, and the close × of a workspace keeps a wider gap from its neighbours.
-- Workspace paste: a multi-line paste into an application that has bracketed paste on (Claude Code, opencode and other TUIs) is no longer held for confirmation, because its line breaks arrive as text. The confirmation stays for a plain shell, where a line break can run a command. A paste that is dropped now says why, instead of doing nothing.
-- Agnosticism lint: a binary is recognised by its NUL bytes and only its name is checked; an unreadable prose file is still reported, never passed as clean.
-- Cycle export: `tools/cycle-export.py` prints one bounded JSON document of a plant's cycle state. It reads only under the plant's root without following links, runs no subprocess, imports no plant code and writes nothing. It hands the text it read to `tools/cycle.py`'s own parsers and hold functions, which `cycle.py` was refactored to expose (`_parse_plan`, `_parse_record`, `_parse_spawns`, `_parse_questions`), so the report and the export cannot decide differently. `grill_lint` takes an `engines` argument so the export uses only the seed's own grill engine. ADR-0038 records the decision and SPEC-0027 the contracts; `tests/test-cycle-export.sh` holds them and `tests/fixtures/cycle-export/compare.py` compares the export with the report.
-- Rust in the corpus and the grow proposal: `tools/corpus-match.py` reads `Cargo.toml` (dependency, dev-dependency and build-dependency tables at the top, under `[workspace]` and under `[target.<cfg>]`, with a `package = "..."` rename read through) and `Cargo.lock` (the direct dependencies of packages with no `source`), and proposes `language/rust` and a `crates` page per crate, comparing names as cargo does (`-` and `_` one). SPEC-0001 §6 and `protocols/grow.md` say so. The library corpus gains `language/rust.md`, a `crates` key (`fltk`, `alacritty_terminal`, `portable-pty`) and display-stack platform pages (Wayland shm client, X11 shm and XRender, the FLTK Wayland driver, Cairo and Pango, Pixman, wlroots and labwc, and a small-board performance page). `documentation/corpora-and-integrations-reference.md` lists them.
-- Gate and CI: `bash tests/run.sh` takes `--changed [REF]` and `--shard I/N`; a partial run prints `PARTIAL GATE, not the release gate`. `tools/gate-registry.py` holds each step's declared reads and measured cost. Pushes run the quick job on Linux; the full gate, sharded four ways on Linux and macOS, runs nightly and on demand. Several gate tests were made portable to macOS (bash 3.2, BSD sed). A new `workspace-native.yml` workflow builds the Workspace binaries.
-- Docs: The README was rewritten with a Workspace section and screenshots, the Workspace has its own README, and `CLAUDE.md` states the testing-proportion rule (run the changed module while iterating, the full suite once before a push).
-- Donor-token recast, by owner decision of 2026-12-10: `docs/plans/workspace-implementation.md` named two sibling projects it read as data, and its recast is the class of token removed (project names), each span replaced by a generic reference ("the first plant", "the second plant") so every fact stays. A dated line at the end of that plan says so. The workspace's own test strings and sample text also stopped naming a donor project and a donor spec number. The original text remains at the prior tag and in history, which was not rewritten; published tags and Releases keep it.
-- Gate: `tests/test-cycle-export.sh` switches off git's background auto-gc, which on a fast host repacked a freshly committed plant while the test was still copying it.
+- The installer reads `Cargo.toml` and `Cargo.lock` and offers matching reference pages.
+- 11 new pages: the Rust language, the crates `fltk`, `alacritty_terminal` and `portable-pty`, and seven on Linux display software and the Raspberry Pi 4.
 
-### What did not change
+### Added: for contributors
 
-No node, agent, protocol roster entry or hook. `install.sh` and the plant install surface are unchanged; the Workspace is not installed into a plant, and a plant that does not install it behaves as before. `protocols/grow.md` gains the two manifest names in one sentence and nothing else. The Workspace binaries are not signed or notarized.
+- `cycle-export.py` prints the state of a work cycle as JSON without changing anything. The Workspace uses it.
+- `tests/run.sh --changed` runs only the tests your change affects, and `--shard I/N` splits the run. Every push runs the short version. The full one runs nightly on Linux and macOS.
 
-## 9.2.1 — the conversion tool reads the plan and the plant's engines (2026-12-05)
+### Changed
 
-A plant converted six legacy specs with `spec-convert.py` and was left with 1,044 plan-lint defects and 7 spec-lint shape defects, after dry runs that had said nothing about either. The tool's own spec said a converted spec lints as it did before. That held for the spec lint, and held for the plan lint only until a plan's increments had landed. It never held for a rule the plant had added to its own engine.
+- The README was rewritten, and the Workspace has its own.
+- Two project names were removed from an old planning document, `docs/plans/workspace-implementation.md`, by the owner's decision of 2026-12-10. The original text remains in earlier tags and in the history, which was not rewritten.
 
-### What changed
+### Known limits
 
-- Both modes of `tools/spec-convert.py` print a `plan:` line: how many increments of the plant's plan cite a contract the conversion gives the test kind. The plant's grill-lint then asks each to cite its §10 row, and a landed increment is a record that stays as written, so a spec whose increments have landed is converted when it is reopened.
-- `--write` runs the plant's `spec-lint.py` and `grill-lint.py` before and after, whatever rules the plant added to them. One that passed before and fails after makes the run exit 3, naming the engine and the backup. The spec stays written, and the tool restores nothing.
-- SPEC-0010 gains two contracts, `SPEC_CONVERT_REPORTS_THE_PLAN_IMPACT` and `SPEC_CONVERT_READS_THE_PLANT_ENGINES_AROUND_A_WRITE`, and its failure mode `CONVERTED_SPEC_FAILS_THE_PLANT_LINT` now has a response. Cases X650 and X651 hold them, each seen failing first. `skill-corpus/evidence-first-conversion.md` tells the steward to read the `plan:` line before a write.
+The downloads are not signed, so macOS and Windows warn on first launch. The app had not been tried interactively on Windows. Nothing changes in projects that do not use it.
 
-### What did not change
+## 9.2.1 — `spec-convert.py` warns before it breaks a plan (2026-12-05)
 
-No node, agent, protocol or install placement. Graft, grow and harvest are untouched. A plant's own test-mapping rule is not the seed's, and the tool names none; it reads the plant's engines. The independent tester's read of X650 and X651 is open (SPEC-0010 §11).
+`spec-convert.py` moves older specifications to the current format. In one project it converted six without a warning and left 1,044 errors in the plan and 7 in the specifications.
+
+### Changed
+
+- It now prints a `plan:` line with the number of planned tasks the conversion would affect. If that work is already finished, wait until you reopen the specification.
+- With `--write`, it runs your project's own specification and plan checks before and after, including rules you added. If one passed before and fails after, it exits with code 3 and names the check and the backup. It does not undo the conversion.
+- The conversion guide tells you to read the `plan:` line first.
+
+### Still open
+
+The two new tests had not been reviewed by a second person.
 
 ## 9.2.0 — complete the mechanisms of 9.1 (2026-12-04)
 

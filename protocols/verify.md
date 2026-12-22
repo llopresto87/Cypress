@@ -1,6 +1,6 @@
 ---
 name: verify
-description: 'Run the verification gates that apply to the current change and record their exact commands and outcomes in docs/graph/runbooks/verification.md. Use at the end of every increment and before any merge or deploy. Gates: formatter, linter, type check, unit, integration, contract, end-to-end, build, security scan, smoke test, evaluation suite, manual review. Every gate is reported as exactly one of three states — executed (run this pass), discovered (exists but not run this pass), or absent (with a dated reason and a planned-add owner) — so silence never implies a pass. A gate that executed and found nothing reports its positive control alongside the zero; a check never seen to discriminate (a test never seen red, a run with nothing to compare) has authorized nothing; an assertion is judged by its shape (composition, literal expectations, independent witness), a disagreement between a check and its subject indicts the instrument first, and a lifecycle status of closed is itself a gate — it requires evidence a reader can open.'
+description: 'Run the verification gates that apply to the current change and record their exact commands and outcomes in docs/graph/runbooks/verification.md. Use when a batch of increments is done and before any merge or deploy. Gates: formatter, linter, type check, unit, integration, contract, end-to-end, build, security scan, smoke test, evaluation suite, manual review. Every gate is reported as exactly one of three states — executed (run this pass), discovered (exists but not run this pass), or absent (with a dated reason and a planned-add owner) — so silence never implies a pass. A gate that executed and found nothing reports its positive control alongside the zero; a check never seen to discriminate (a test never seen red, a run with nothing to compare) has authorized nothing; an assertion is judged by its shape (composition, literal expectations, independent witness), a disagreement between a check and its subject indicts the instrument first, and a lifecycle status of closed is itself a gate — it requires evidence a reader can open.'
 id: protocol.verify
 tier: 2
 kind: protocol
@@ -45,7 +45,7 @@ command: true
 
 # Protocol: verify
 
-Use this at the end of every increment and before any merge or deploy.
+Use this when a batch of increments is done and before any merge or deploy.
 The deliverable is a list of gates run, their commands, and their
 outcomes, recorded in `docs/graph/runbooks/verification.md`.
 
@@ -72,8 +72,8 @@ operational and deploy gates, each reporting outcomes in its handback.
 Whoever runs a gate writes its runbook entry. The session writes the
 grill.md §15 record (step 8; `rule.grill`).
 
-When each gate runs is `delegation.tip-cadence` (per increment, then the
-full suite at the batch tip) and `delegation.mutation-at-end` (one
+When each gate runs, and who runs it, is `delegation.tip-cadence` (the
+smallest check while working, the full suite once when the batch is done) and `delegation.mutation-at-end` (one
 mutation pass per spec, its result a `killed` or `survived-all` line per
 test), in `docs/graph/method/delegation-cycle-economy.md` and
 `docs/graph/method/mutation-economy.md`.
@@ -120,7 +120,7 @@ from the change class, not the gate list:
 
 | Change class                                                        | Minimum gate depth                                                    |
 |---------------------------------------------------------------------|------------------------------------------------------------------------|
-| T1 trivial edit (no behavior/contract surface)                      | The one focused check that actually covers it (formatter/linter/build). |
+| T1 direct change                      | The one check that shows it worked, on the rebuilt or applied result. |
 | Local logic change, contracts unchanged, affected path known        | Cheap static gates + the focused unit/integration tests on that path.  |
 | Shared contract, public interface, or persisted format changed      | Full battery on the affected boundary: contract tests, integration, neighboring regression suites. |
 | Central abstraction, dependency direction, concurrency, auth/security, data migration | Broad system gates: full test suite, security scan, e2e on critical flows, manual review. |

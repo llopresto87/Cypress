@@ -48,15 +48,12 @@ link forward, catalogued in `docs/graph/specs/index.md`. If wiki and
 spec disagree about how a library *can* be used, the wiki is right;
 if product and spec disagree about what to build, fix the spec.
 
-**The one exception, and its price.** A **T2 contained-lane** change
-carries its behavior in the reproduction that pins it, seen failing
-before the fix, and its why in the close-out's why-record, and enters
-this protocol ONLY if it leaves the lane. Its contract is executable rather than narrative, and it holds only
-while every one of the lane's conditions holds (`tiers.contained-lane`
-owns them). The moment a change needs prose to be explicable (the
-behavior is contested, spans a surface, or a reader would ask what the
-rule *is* rather than what broke), it is spec-bearing work and belongs
-here. Size alone never qualifies a change for the lane.
+**The exceptions.** A T1 change (`tiers.direct-change`) edits the line of the
+spec that states the value, if one does, and never enters this protocol. A **T2
+contained-lane** change carries its behavior in the evidence that pins it and
+its why in the close-out's why-record, while the lane's conditions hold
+(`tiers.contained-lane` owns them). It belongs here when the behavior is
+contested or has to be designed, not because of its size.
 
 This protocol is the bridge between "we know what we want" and "we
 have a plan". The spec is the contract that the plan will implement
@@ -124,6 +121,9 @@ What the table cannot hold:
   boundary. A spec with no `test` or `covered` contract and no trust path
   (§0 `Trust path: no`; `test-first.security-path`) gets no test-design spawn and no tester
   sign-off: phase 4 is skipped.
+- **Whoever changes §4 aligns the rest.** The architect who writes or amends a
+  contract also corrects the §3, §7, §8 and §9 lines that restate it, in the
+  same visit. `product` returns only for a new user-facing behavior or outcome.
 - **Sensitive surface** (auth, secrets, payments, file uploads,
   external integrations, LLM/VLM behavior that acts on data) adds a
   `security` review: abuse cases become failure modes in §7 or
@@ -157,13 +157,12 @@ When behavior changes:
    itself is different)?
 3. Clarifications: edit in place; the spec's §12 Changelog row says
    what the earlier text claimed and why it missed.
-4. Changes: copy the spec to a new identifier, mark the old spec
-   `superseded` with a link to the new one, write the new spec from
-   the change. Update everything that depended on the old.
-
-A behavior change always arrives as a new spec, so the catalog tells the
-next agent "this used to behave like X; now it behaves like Y; here is
-when it changed and why."
+4. Changes inside the same surface: amend the contract in place, bump the
+   version, and write one §12 row: used to be X, now Y, when and why. A value
+   the owner dictates is changed this way in one edit (`tiers.direct-change`).
+5. A replacement, where most of the old behavior goes: copy the spec to a new
+   identifier, mark the old one `superseded` with a link, and update what
+   depended on it. New scope beside the old behavior is a new spec.
 
 ## Exit conditions
 
