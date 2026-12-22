@@ -10,11 +10,85 @@ use crate::icons::{self, Icon};
 use fltk::enums::Color;
 use crate::theme::tokens::tokens;
 
-/// Height of the filled header bar inside a console frame.
-///
-/// The reference header is 45 px; 42 keeps the smallest pane within the layout's
-/// minimum-size rules.
-pub(super) const HEADER_BAR_HEIGHT: i32 = 42;
+/// The height of the filled header bar inside every console frame, chosen in
+/// Settings › Interface and saved as `appearance.pane_bar_height` (SPEC-0002
+/// §4.6). Half changes only vertical sizes: every width, text and icon size
+/// stays as at Full, but for the title editor's text.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum BarHeight {
+    #[default]
+    Full,
+    Half,
+}
+
+thread_local! {
+    static CURRENT: std::cell::Cell<BarHeight> = const { std::cell::Cell::new(BarHeight::Full) };
+}
+
+impl BarHeight {
+    pub(super) fn from_half(half: bool) -> Self {
+        if half { BarHeight::Half } else { BarHeight::Full }
+    }
+
+    /// The height in effect. The run loop owns the choice and sets it here, on
+    /// the UI thread, where all pane geometry is computed.
+    pub(super) fn current() -> Self {
+        CURRENT.with(std::cell::Cell::get)
+    }
+
+    pub(super) fn set_current(self) {
+        CURRENT.with(|current| current.set(self));
+    }
+
+    /// The bar. The reference header is 45 px; 42 keeps the smallest pane
+    /// within the layout's minimum-size rules.
+    const fn px(self) -> i32 {
+        match self {
+            BarHeight::Full => 42,
+            BarHeight::Half => 21,
+        }
+    }
+
+    /// An icon button, [`BUTTON`] wide: square at Full, one pixel clear of
+    /// the bar's edges at Half.
+    const fn button(self) -> i32 {
+        match self {
+            BarHeight::Full => BUTTON,
+            BarHeight::Half => 19,
+        }
+    }
+
+    /// The title editor's pill: the whole bar at Half.
+    const fn editor(self) -> i32 {
+        match self {
+            BarHeight::Full => 28,
+            BarHeight::Half => 21,
+        }
+    }
+
+    /// The editor widget's inset from the pill's top and bottom.
+    const fn editor_inset(self) -> i32 {
+        match self {
+            BarHeight::Full => 3,
+            BarHeight::Half => 1,
+        }
+    }
+
+    /// The editor's text size: the title's own at Full; at Half the largest
+    /// whose descenders fit inside the pill.
+    pub(super) const fn editor_text(self) -> i32 {
+        match self {
+            BarHeight::Full => 15,
+            BarHeight::Half => 13,
+        }
+    }
+}
+
+/// The header bar's height in effect.
+fn bar_height() -> i32 {
+    BarHeight::current().px()
+}
+
 /// A pane is a rounded card drawn inside its frame: frames abut (the tile that
 /// divides them needs it), so each card keeps this margin on every side and two
 /// neighbours are twice this far apart, the reference's 10 px gutter.
@@ -24,14 +98,16 @@ const CARD_RADIUS: i32 = 6;
 /// Gap between the header bar and the terminal viewport.
 const HEADER_GAP: i32 = 8;
 /// Distance from the top of a console frame to the terminal viewport.
-pub(crate) const VIEWPORT_TOP: i32 = CARD_INSET + 1 + HEADER_BAR_HEIGHT + HEADER_GAP;
+pub(crate) fn viewport_top() -> i32 {
+    CARD_INSET + 1 + bar_height() + HEADER_GAP
+}
 /// Horizontal inset of the terminal viewport inside its frame (each side): the
 /// card margin, its border and the reference's text inset.
 pub(crate) const VIEWPORT_INSET_X: i32 = CARD_INSET + 1 + 12;
 /// Space left below the terminal viewport inside its frame.
 pub(crate) const VIEWPORT_BOTTOM: i32 = CARD_INSET + 1 + 8;
 
-/// Edge of a square icon button, and of the icon drawn in it.
+/// Width of an icon button, and the edge of the icon drawn in it.
 const BUTTON: i32 = 30;
 const ICON: i32 = 17;
 const BUTTON_GAP: i32 = 2;
@@ -122,7 +198,7 @@ pub(super) fn spot(layout: &HeaderLayout, width: i32, ink: i32, x: i32, y: i32) 
         x: CARD_INSET + 1,
         y: CARD_INSET + 1,
         w: width - 2 * (CARD_INSET + 1),
-        h: HEADER_BAR_HEIGHT,
+        h: bar_height(),
     };
     if !bar.contains(x, y) {
         return Spot::Outside;
@@ -196,7 +272,8 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
         .filter(|button| !(zoom_in_menu && *button == HeaderButton::Zoom))
         .filter(|button| !(minimize_in_menu && *button == HeaderButton::Minimize))
         .collect();
-    let y = CARD_INSET + (HEADER_BAR_HEIGHT - BUTTON) / 2 + 1;
+    let button_h = BarHeight::current().button();
+    let y = CARD_INSET + (bar_height() - button_h) / 2 + 1;
     let total = buttons_wanted.len() as i32 * BUTTON + (buttons_wanted.len() as i32 - 1) * BUTTON_GAP;
     let mut x = width - CARD_INSET - 1 - RIGHT_PAD - total;
     let mut buttons = Vec::with_capacity(buttons_wanted.len());
@@ -207,7 +284,7 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
                 x,
                 y,
                 w: BUTTON,
-                h: BUTTON,
+                h: button_h,
             },
         ));
         x += BUTTON + BUTTON_GAP;
@@ -217,7 +294,7 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
         x: buttons_left - LABEL_GAP - harness_text,
         y: CARD_INSET + 1,
         w: harness_text,
-        h: HEADER_BAR_HEIGHT,
+        h: bar_height(),
     });
     let text_right = harness.map_or(buttons_left, |rect| rect.x) - LABEL_GAP;
     let harness = harness.filter(|_| text_right - TITLE_X >= TITLE_MIN);
@@ -229,7 +306,7 @@ pub(super) fn layout(width: i32, harness_text: i32) -> HeaderLayout {
             x: TITLE_X,
             y: CARD_INSET + 1,
             w: (text_right - TITLE_X).max(0),
-            h: HEADER_BAR_HEIGHT,
+            h: bar_height(),
         },
         zoom_in_menu,
         minimize_in_menu,
@@ -367,33 +444,33 @@ pub(super) fn editable_parts(title: &str, project: &str, plain: bool) -> (String
     }
 }
 
-/// Height of the editor's pill and the gap after it.
-const EDITOR_H: i32 = 28;
+/// The gap after the editor's pill.
 const EDITOR_GAP: i32 = 6;
-/// Inset of the editor widget inside the pill that carries its outline.
+/// Side inset of the editor widget inside the pill that carries its outline.
 const EDITOR_INSET_X: i32 = 5;
-const EDITOR_INSET_Y: i32 = 3;
 
 /// Pure: the pill the editor sits in, relative to the frame, between a prefix
 /// and a suffix of the given widths, inside the header's text area.
 pub(super) fn editor_pill(width: i32, harness_text: i32, prefix_w: i32, suffix_w: i32) -> Rect {
     let text = layout(width, harness_text).text;
+    let height = BarHeight::current().editor();
     let after = if suffix_w > 0 { suffix_w + EDITOR_GAP } else { 0 };
     Rect {
         x: text.x + prefix_w,
-        y: text.y + (HEADER_BAR_HEIGHT - EDITOR_H) / 2,
+        y: text.y + (bar_height() - height) / 2,
         w: (text.w - prefix_w - after).clamp(48, 380),
-        h: EDITOR_H,
+        h: height,
     }
 }
 
 /// The editor widget's rectangle inside its pill.
 pub(super) fn editor_input(pill: Rect) -> Rect {
+    let inset = BarHeight::current().editor_inset();
     Rect {
         x: pill.x + EDITOR_INSET_X,
-        y: pill.y + EDITOR_INSET_Y,
+        y: pill.y + inset,
         w: (pill.w - 2 * EDITOR_INSET_X).max(1),
-        h: pill.h - 2 * EDITOR_INSET_Y,
+        h: pill.h - 2 * inset,
     }
 }
 
@@ -432,7 +509,7 @@ fn card_interior(bounds: Bounds) -> Option<(i32, i32, i32, i32)> {
     let (cx, cy, cw, ch) = (x + CARD_INSET, y + CARD_INSET, w - 2 * CARD_INSET, h - 2 * CARD_INSET);
     let edge = CARD_RADIUS + 2;
     let (left, right) = (cx + edge, cx + cw - edge);
-    let (top, bottom) = (cy + 1 + HEADER_BAR_HEIGHT + 2, cy + ch - edge);
+    let (top, bottom) = (cy + 1 + bar_height() + 2, cy + ch - edge);
     (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
 }
 
@@ -495,8 +572,9 @@ fn draw_chrome(bounds: Bounds, view: &HeaderView) {
     } else {
         t.pane_header
     }));
-    draw::draw_rounded_rectf(cx + 1, cy + 1, (cw - 2).max(0), HEADER_BAR_HEIGHT, CARD_RADIUS - 1);
-    draw::draw_rectf(cx + 1, cy + 1 + HEADER_BAR_HEIGHT / 2, (cw - 2).max(0), HEADER_BAR_HEIGHT / 2);
+    let bar = bar_height();
+    draw::draw_rounded_rectf(cx + 1, cy + 1, (cw - 2).max(0), bar, CARD_RADIUS - 1);
+    draw::draw_rectf(cx + 1, cy + 1 + bar / 2, (cw - 2).max(0), bar - bar / 2);
     draw::set_draw_color(colour(if view.selected {
         t.accent_border
     } else {
@@ -504,9 +582,9 @@ fn draw_chrome(bounds: Bounds, view: &HeaderView) {
     }));
     draw::draw_line(
         cx + 1,
-        cy + 1 + HEADER_BAR_HEIGHT,
+        cy + 1 + bar,
         cx + cw - 2,
-        cy + 1 + HEADER_BAR_HEIGHT,
+        cy + 1 + bar,
     );
     // One frame: a 2 px accent outline on the pane that is active or has the
     // keyboard, in `warning` while a paste question asks about it, and a 1 px
@@ -533,7 +611,7 @@ fn draw_header_content(bounds: Bounds, view: &HeaderView) {
     let (cx, cy) = (x + CARD_INSET, y + CARD_INSET);
     let harness_width = measure_harness(view.harness);
     let layout = layout(w, harness_width);
-    let middle = cy + 1 + HEADER_BAR_HEIGHT / 2;
+    let middle = cy + 1 + bar_height() / 2;
 
     // Status dot: filled accent on the active pane, filled grey on another pane
     // whose program runs, a ring on a stopped one, so the state never rests on
@@ -696,9 +774,9 @@ fn draw_buttons(x: i32, y: i32, layout: &HeaderLayout, view: &HeaderView) {
 pub(super) fn console_viewport(frame: &Frame, text: TextSize) -> Viewport {
     Viewport::new(
         frame.x() + VIEWPORT_INSET_X,
-        frame.y() + VIEWPORT_TOP,
+        frame.y() + viewport_top(),
         frame.w() - 2 * VIEWPORT_INSET_X,
-        frame.h() - VIEWPORT_TOP - VIEWPORT_BOTTOM,
+        frame.h() - viewport_top() - VIEWPORT_BOTTOM,
         text.cell_width(),
         text.cell_height(),
     )
@@ -750,7 +828,11 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
     let mut compared = 0usize;
     for factor in [1.0f32, 2.0] {
         fltk::app::set_screen_scale(0, scale * factor);
-        for (name, header) in &views {
+        for ((name, header), height) in views
+            .iter()
+            .flat_map(|view| [(view, BarHeight::Full), (view, BarHeight::Half)])
+        {
+            height.set_current();
             for (w, h) in sizes {
                 let paint = |whole: bool| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
                     let surface = ImageSurface::new(w + 6, h + 5, factor > 1.0);
@@ -773,7 +855,7 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
                     let at = reference.iter().zip(&candidate).position(|(a, b)| a != b);
                     fltk::app::set_screen_scale(0, scale);
                     panic!(
-                        "header differs from the one-pass chrome in case {name:?} at {w}x{h}, scale {factor}: byte {at:?} of {}",
+                        "{height:?} header differs from the one-pass chrome in case {name:?} at {w}x{h}, scale {factor}: byte {at:?} of {}",
                         reference.len()
                     );
                 }
@@ -782,8 +864,9 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
         }
     }
     fltk::app::set_screen_scale(0, scale);
+    BarHeight::Full.set_current();
     println!(
-        "Offscreen pane header identical to the one-pass chrome: {} cases at scales 1 and 2, {} bytes",
+        "Offscreen pane header identical to the one-pass chrome: {} cases at both bar heights and scales 1 and 2, {} bytes",
         views.len() * sizes.len(),
         compared
     );
@@ -815,9 +898,36 @@ mod tests {
         .unwrap();
     }
 
+    /// Every rectangle the header draws or hit-tests lies inside the bar.
+    #[test]
+    fn half_the_bar_is_21_px_and_holds_every_part_of_the_header() {
+        let mut tops = Vec::new();
+        for (height, px) in [(BarHeight::Full, 42), (BarHeight::Half, 21)] {
+            height.set_current();
+            let (top, bottom) = (CARD_INSET + 1, CARD_INSET + 1 + px);
+            let inside = |rect: Rect| rect.y >= top && rect.y + rect.h <= bottom;
+            for width in [160, 260, 400, 820] {
+                let layout = layout(width, 80);
+                assert!(inside(layout.text) && layout.harness.is_none_or(inside), "{height:?} at {width}");
+                for (button, rect) in &layout.buttons {
+                    assert!(inside(*rect) && rect.h >= ICON, "{height:?} {button:?} at {width}: {rect:?}");
+                    assert_eq!(spot(&layout, width, 0, rect.x, rect.y + rect.h - 1), Spot::Button);
+                }
+                let pill = editor_pill(width, 80, 30, 60);
+                let input = editor_input(pill);
+                assert!(inside(pill) && inside(input) && input.h >= 19, "{height:?} at {width}: {input:?}");
+                assert_eq!(spot(&layout, width, 0, TITLE_X, bottom), Spot::Outside);
+            }
+            tops.push((viewport_top(), TerminalSize::for_text(820, 600, TextSize::DEFAULT).rows));
+        }
+        BarHeight::Full.set_current();
+        assert_eq!(tops[0].0 - tops[1].0, 21, "the console starts 21 px higher at Half");
+        assert!(tops[1].1 > tops[0].1, "Half gives the console more rows: {tops:?}");
+    }
+
     #[test]
     fn viewport_offsets_are_derived_from_the_header_constants() {
-        assert_eq!(VIEWPORT_TOP, CARD_INSET + 1 + HEADER_BAR_HEIGHT + HEADER_GAP);
+        assert_eq!(viewport_top(), CARD_INSET + 1 + bar_height() + HEADER_GAP);
         assert_eq!(VIEWPORT_INSET_X, CARD_INSET + 1 + 12);
     }
 
@@ -825,7 +935,7 @@ mod tests {
     fn the_empty_bar_is_the_handle_and_the_title_dot_label_and_buttons_are_not() {
         let layout = layout(820, 80);
         let spot_at = |ink, x, y| spot(&layout, 820, ink, x, y);
-        let middle = CARD_INSET + 1 + HEADER_BAR_HEIGHT / 2;
+        let middle = CARD_INSET + 1 + bar_height() / 2;
         assert_eq!(spot_at(100, CARD_INSET + 10, middle), Spot::Dot);
         assert_eq!(spot_at(100, TITLE_X + 40, middle), Spot::Title);
         assert_eq!(spot_at(100, TITLE_X + 100 + TITLE_PAD - 1, middle), Spot::Title);
@@ -840,7 +950,7 @@ mod tests {
         let gap = layout.buttons[0].1.x - 3;
         assert_eq!(spot_at(100, gap, middle), Spot::Handle);
         // Below the bar (the terminal) and outside the card are never the header's.
-        assert_eq!(spot_at(100, TITLE_X + 300, CARD_INSET + 1 + HEADER_BAR_HEIGHT + 2), Spot::Outside);
+        assert_eq!(spot_at(100, TITLE_X + 300, CARD_INSET + 1 + bar_height() + 2), Spot::Outside);
         assert_eq!(spot_at(100, 2, middle), Spot::Outside);
         assert_eq!(spot_at(100, 818, middle), Spot::Outside);
     }
@@ -911,7 +1021,7 @@ mod tests {
         }
         let (_, first) = layout.buttons[0];
         assert_eq!(layout.button_at(first.x - 1, first.y + 1), None);
-        assert_eq!(layout.button_at(first.x + 1, HEADER_BAR_HEIGHT + 2), None);
+        assert_eq!(layout.button_at(first.x + 1, bar_height() + 2), None);
     }
 
     #[test]
@@ -1006,7 +1116,7 @@ mod tests {
             }
             let input = editor_input(pill);
             assert!(input.x > pill.x && input.y > pill.y && input.h > 0);
-            assert!(pill.y + pill.h <= HEADER_BAR_HEIGHT + CARD_INSET + 1);
+            assert!(pill.y + pill.h <= bar_height() + CARD_INSET + 1);
         }
     }
 }

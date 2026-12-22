@@ -8,8 +8,11 @@ pub(crate) const CELL_HEIGHT: i32 = 17;
 /// The pane chrome around the terminal viewport. Derived from the pane header
 /// module, the one home of the header height and the viewport offsets.
 pub(crate) const FRAME_HORIZONTAL: i32 = 2 * crate::dynamic_panes::pane_header::VIEWPORT_INSET_X;
-pub(crate) const FRAME_VERTICAL: i32 = crate::dynamic_panes::pane_header::VIEWPORT_TOP
-    + crate::dynamic_panes::pane_header::VIEWPORT_BOTTOM;
+/// Follows the header bar's height in effect (Settings, Terminal bar height).
+pub(crate) fn frame_vertical() -> i32 {
+    crate::dynamic_panes::pane_header::viewport_top()
+        + crate::dynamic_panes::pane_header::VIEWPORT_BOTTOM
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TextSize(u8);
@@ -56,7 +59,7 @@ impl TerminalSize {
     pub(crate) fn pane_dimensions(cols: i32, rows: i32, text: TextSize) -> (i32, i32) {
         (
             cols * text.cell_width() + FRAME_HORIZONTAL,
-            rows * text.cell_height() + FRAME_VERTICAL,
+            rows * text.cell_height() + frame_vertical(),
         )
     }
 
@@ -67,7 +70,7 @@ impl TerminalSize {
     pub(crate) fn for_text(width: i32, height: i32, text: TextSize) -> Self {
         Self {
             cols: (width.saturating_sub(FRAME_HORIZONTAL) / text.cell_width()).clamp(2, 500) as u16,
-            rows: (height.saturating_sub(FRAME_VERTICAL) / text.cell_height()).clamp(2, 300) as u16,
+            rows: (height.saturating_sub(frame_vertical()) / text.cell_height()).clamp(2, 300) as u16,
             text,
         }
     }
@@ -195,7 +198,7 @@ mod tests {
     fn pane_geometry_excludes_chrome_and_populates_logical_grid_pixels() {
         // 20 rows of 17 px plus the pane chrome (header and margins) and one spare pixel.
         let width = 38 * TextSize::DEFAULT.cell_width() + FRAME_HORIZONTAL + 1;
-        let size = TerminalSize::for_pane(width, 20 * 17 + FRAME_VERTICAL + 1);
+        let size = TerminalSize::for_pane(width, 20 * 17 + frame_vertical() + 1);
         assert_eq!(size, TerminalSize::new(38, 20));
         assert_eq!(
             size.pty(),
@@ -232,7 +235,7 @@ mod tests {
             }
             for height in 0..1200 {
                 let size = TerminalSize::for_text(1200, height, text);
-                let viewport = (height - FRAME_VERTICAL).max(0);
+                let viewport = (height - frame_vertical()).max(0);
                 if (3..300).contains(&size.rows) {
                     assert!(i32::from(size.rows) * cell_h <= viewport, "{points} pt, {height} px");
                     assert!(viewport < (i32::from(size.rows) + 1) * cell_h, "{points} pt, {height} px");

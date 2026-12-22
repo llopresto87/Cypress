@@ -258,11 +258,11 @@ their processes and update their PTY geometry.
   input borders), **Text**, **Accent** (selection, highlights and the ring around the
   selected pane) and **Link**. Choosing a theme card shows that theme's own colours
   and clears the six; the sun button keeps them.
-- **Top bar height.** The Interface section's last row: **Full** (the default) or
-  **Half**, which halves the bar at the top of the window and gives the freed rows
-  to the consoles at once. Every control stays in the bar at the same place; text
-  and icons keep their size (it is a density setting, not interface scaling). The
-  colour resets leave it as it is.
+- **Terminal bar height.** The Interface section's last row: **Full** (the default)
+  or **Half**, which halves the header bar of every terminal pane, in every
+  workspace, and gives the freed rows to the consoles at once. Every control stays
+  in the bar at the same place; text and icons keep their size (it is a density
+  setting, not interface scaling). The colour resets leave it as it is.
 - **Terminal palette.** Separate from the interface theme: **Match interface
   theme** (High contrast gives a white-on-black terminal), **Dark**, **Light** or
   **Cypress default** (the reference palette); the terminal's background, text,
@@ -625,8 +625,8 @@ coding sessions when starting a restored pane** (stored only when off), and
 other value is ignored), and **Ask before pasting text with line breaks**
 (`appearance.confirm_multiline_paste`, stored as `true` only while on; any other
 value reads as off; an older build that saves the file drops it, so the setting
-reads as off again), and **Top bar height** (`appearance.top_bar_height`, stored
-as `"half"` only while Half; any other value reads as Full). It holds
+reads as off again), and **Terminal bar height** (`appearance.pane_bar_height`,
+stored as `"half"` only while Half; any other value reads as Full). It holds
 no executables, arguments, environment, transcripts or documents. A file written
 by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while

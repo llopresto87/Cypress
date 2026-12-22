@@ -122,7 +122,7 @@ impl Renamer {
         self.input.set_cursor_color(theme::color(t.accent_bright));
         self.input.set_selection_color(theme::color(t.accent_border));
         self.input.set_text_font(theme::fonts::chrome_bold_font());
-        self.input.set_text_size(15);
+        self.input.set_text_size(pane_header::BarHeight::current().editor_text());
         self.input.resize(input.0, input.1, input.2, input.3);
         self.input.set_value(text);
         self.active.set(Some(Active { console, frame }));

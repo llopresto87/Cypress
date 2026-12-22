@@ -257,8 +257,8 @@ pub(super) enum Event {
     PowerSaving(bool),
     /// Ask (true) or not (false) before an ordinary-mode multiline paste.
     PasteWarning(bool),
-    /// The top bar at Half (true) or Full (false) height.
-    TopBarHalf(bool),
+    /// Every terminal pane's header bar at Half (true) or Full (false) height.
+    PaneBarHalf(bool),
     /// Change, reset or clear a keyboard shortcut (already checked against the
     /// rules here; `run()` applies it, asks before a reset of all, and saves).
     Shortcut(super::shortcuts::Edit),
@@ -281,8 +281,8 @@ pub(super) struct Values {
     pub(super) power_saving: bool,
     /// The multiline-paste warning is on (SPEC-0002 §6.5); off by default.
     pub(super) paste_warning: bool,
-    /// The top bar is at Half height (SPEC-0002 §4.6); Full by default.
-    pub(super) top_bar_half: bool,
+    /// The panes' header bars are at Half height (SPEC-0002 §4.6); Full by default.
+    pub(super) pane_bar_half: bool,
 }
 
 impl Default for Values {
@@ -297,7 +297,7 @@ impl Default for Values {
             resume_sessions: true,
             power_saving: false,
             paste_warning: false,
-            top_bar_half: false,
+            pane_bar_half: false,
         }
     }
 }
@@ -349,8 +349,8 @@ enum Item {
     ResumeSessions,
     PowerSaving,
     PasteWarning,
-    /// The top bar's Full / Half switch, the Interface section's last row.
-    TopBarHeight,
+    /// The terminal bars' Full / Half switch, the Interface section's last row.
+    PaneBarHeight,
     /// A "Reset colours" button (and, for `All`, the note about the startup switch).
     ResetRow(ResetKind),
     Gap,
@@ -396,7 +396,7 @@ impl Item {
             Item::TextSize | Item::Scrollback | Item::HideInspector | Item::ResumeSessions => {
                 CONTROL_H
             }
-            Item::PowerSaving | Item::PasteWarning | Item::TopBarHeight => CONTROL_H + POWER_NOTE_H,
+            Item::PowerSaving | Item::PasteWarning | Item::PaneBarHeight => CONTROL_H + POWER_NOTE_H,
             Item::Gap => GAP_H,
             Item::ShortcutGroup(_) => shortcuts_page::GROUP_H,
             Item::Shortcut(_) => shortcuts_page::SHORTCUT_H,
@@ -443,8 +443,8 @@ enum Hit {
     PowerSaving(bool),
     /// The On (true) or Off (false) segment of the paste warning toggle.
     PasteWarning(bool),
-    /// The Half (true) or Full (false) segment of the top bar height switch.
-    TopBarHalf(bool),
+    /// The Half (true) or Full (false) segment of the terminal bar height switch.
+    PaneBarHalf(bool),
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row: start recording its new chord.
@@ -478,7 +478,7 @@ enum Stop {
     ResumeSessions,
     PowerSaving,
     PasteWarning,
-    TopBarHeight,
+    PaneBarHeight,
     /// A page tab in the header.
     Page(Page),
     /// A shortcut row (Enter records), its Reset and its Clear.
@@ -512,7 +512,7 @@ fn stops(state: &State) -> Vec<Stop> {
             Item::ResumeSessions => out.push(Stop::ResumeSessions),
             Item::PowerSaving => out.push(Stop::PowerSaving),
             Item::PasteWarning => out.push(Stop::PasteWarning),
-            Item::TopBarHeight => out.push(Stop::TopBarHeight),
+            Item::PaneBarHeight => out.push(Stop::PaneBarHeight),
             Item::Shortcut(_) | Item::ShortcutResetAll => shortcuts_page::push_stops(row.item, &mut out),
             Item::About(_) => about_page::push_stops(row.item, &mut out),
             Item::Section(_) | Item::Message(_) | Item::Gap | Item::ShortcutGroup(_) => {}
@@ -561,7 +561,7 @@ fn stop_rect(item: Item, rect: R, stop: Stop) -> Option<R> {
         }
         (Item::PowerSaving, Stop::PowerSaving)
         | (Item::PasteWarning, Stop::PasteWarning)
-        | (Item::TopBarHeight, Stop::TopBarHeight) => {
+        | (Item::PaneBarHeight, Stop::PaneBarHeight) => {
             let (off, on) = toggle_geometry(control_part(rect));
             Some(R { x: off.x, y: off.y, w: on.x + on.w - off.x, h: off.h })
         }
@@ -635,7 +635,7 @@ fn rows(advanced: bool, message: Option<Scope>) -> Vec<Row> {
     }
     items.push(Item::ResetRow(ResetKind::Interface));
     // Not a colour, so after the run the reset closes; the resets leave it.
-    items.push(Item::TopBarHeight);
+    items.push(Item::PaneBarHeight);
     items.push(Item::Gap);
     items.push(Item::Section(Section::Terminal));
     for mode in PaletteMode::ALL {
@@ -929,10 +929,10 @@ fn hit_test(state: &State, w: i32, h: i32, x: i32, y: i32) -> Option<Hit> {
                     None
                 }
             }
-            Item::PowerSaving | Item::PasteWarning | Item::TopBarHeight => {
+            Item::PowerSaving | Item::PasteWarning | Item::PaneBarHeight => {
                 let hit = match row.item {
                     Item::PasteWarning => Hit::PasteWarning,
-                    Item::TopBarHeight => Hit::TopBarHalf,
+                    Item::PaneBarHeight => Hit::PaneBarHalf,
                     _ => Hit::PowerSaving,
                 };
                 let (off, on) = toggle_geometry(control_part(rect));
@@ -1535,15 +1535,15 @@ fn paint_row(item: Item, rect: R, ox: i32, oy: i32, state: &State) {
             Hit::PasteWarning,
             ON_OFF,
         ),
-        Item::TopBarHeight => paint_noted_toggle(
+        Item::PaneBarHeight => paint_noted_toggle(
             rect,
             ox,
             oy,
             state,
-            "Top bar height",
-            "Half height leaves more rows for the consoles. Every control stays in the bar.",
-            state.values.top_bar_half,
-            Hit::TopBarHalf,
+            "Terminal bar height",
+            "Half halves the bar on top of every terminal and gives the terminal the rows.",
+            state.values.pane_bar_half,
+            Hit::PaneBarHalf,
             ("Full", "Half"),
         ),
         Item::ShortcutGroup(_) | Item::Shortcut(_) | Item::ShortcutResetAll => {
@@ -2094,7 +2094,7 @@ fn paint_toggle(
 const ON_OFF: (&str, &str) = ("Off", "On");
 
 /// A two-segment switch like the hide-inspector one, with a one-line note under
-/// it: Power saving mode, the paste warning and the top bar height. `labels`
+/// it: Power saving mode, the paste warning and the terminal bar height. `labels`
 /// names the left (false) and right (true) segments.
 #[allow(clippy::too_many_arguments)]
 fn paint_noted_toggle(
@@ -2397,9 +2397,9 @@ impl Shared {
                     self.emit(Event::PasteWarning(value));
                 }
             }
-            Hit::TopBarHalf(value) => {
-                if self.state.borrow().values.top_bar_half != value {
-                    self.emit(Event::TopBarHalf(value));
+            Hit::PaneBarHalf(value) => {
+                if self.state.borrow().values.pane_bar_half != value {
+                    self.emit(Event::PaneBarHalf(value));
                 }
             }
             Hit::Page(page) => self.show_page(canvas, page),
@@ -2539,9 +2539,9 @@ impl Shared {
                 let now = self.state.borrow().values.paste_warning;
                 Hit::PasteWarning(!now)
             }
-            Stop::TopBarHeight => {
-                let now = self.state.borrow().values.top_bar_half;
-                Hit::TopBarHalf(!now)
+            Stop::PaneBarHeight => {
+                let now = self.state.borrow().values.pane_bar_half;
+                Hit::PaneBarHalf(!now)
             }
             // The text size is stepped with Left and Right.
             Stop::TextSize => return,
@@ -2593,7 +2593,7 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         ),
         Hit::PowerSaving(_) => Some(c"Lower the redraw rate under heavy output to use less CPU"),
         Hit::PasteWarning(_) => Some(c"Whether a paste whose line breaks would act as Enter waits for Paste anyway"),
-        Hit::TopBarHalf(_) => Some(c"Full or half height for the bar at the top of the window"),
+        Hit::PaneBarHalf(_) => Some(c"Full or half height for the bar on top of every terminal"),
         _ => shortcuts_page::tooltip(hit).or_else(|| about_page::tooltip(hit)),
     }
 }
@@ -2796,9 +2796,6 @@ pub(super) struct Settings {
     canvas: Widget,
     editor: Input,
     window: Cell<(i32, i32)>,
-    /// The top the panel was placed under: the top bar's height in effect,
-    /// which the Top bar height switch changes while the panel is open.
-    top: Cell<i32>,
     /// The tokens the widgets were last styled with.
     styled: Cell<theme_tokens::Tokens>,
 }
@@ -2871,7 +2868,6 @@ impl Settings {
             canvas,
             editor,
             window: Cell::new((0, 0)),
-            top: Cell::new(0),
             styled: Cell::new(tokens()),
         };
         settings.restyle();
@@ -2987,7 +2983,6 @@ impl Settings {
         self.shared.stop_recording();
         self.editor.hide();
         self.window.set(window);
-        self.top.set(top);
         let (area, panel) = Self::bounds(window, top);
         self.overlay.show(area, panel);
         self.layout_children(panel);
@@ -2996,13 +2991,12 @@ impl Settings {
         self.canvas.redraw();
     }
 
-    /// Follow a window resize, or a new top bar height, while open.
+    /// Follow a window resize while open.
     pub(super) fn relayout(&mut self, window: (i32, i32), top: i32) {
-        if !self.is_open() || (self.window.get() == window && self.top.get() == top) {
+        if !self.is_open() || self.window.get() == window {
             return;
         }
         self.window.set(window);
-        self.top.set(top);
         let (area, panel) = Self::bounds(window, top);
         self.overlay.place(area, panel);
         self.layout_children(panel);
@@ -3171,6 +3165,10 @@ mod tests {
                 "BEHAVIOUR"
             ]
         );
+        // The terminal bar height closes the Interface section, once.
+        let bar: Vec<usize> = (0..collapsed.len()).filter(|&i| collapsed[i].item == Item::PaneBarHeight).collect();
+        assert_eq!(bar.len(), 1);
+        assert_eq!(collapsed[bar[0] - 1].item, Item::ResetRow(ResetKind::Interface));
         // Tops are cumulative with no overlap.
         for pair in expanded.windows(2) {
             assert_eq!(pair[0].top + pair[0].h, pair[1].top);

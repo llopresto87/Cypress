@@ -69,7 +69,7 @@ use pane_controls::{Arrange, Command as PaneCommand, WorkspaceCommand, ARRANGE_H
 use workspace_switch::WorkspaceAction;
 use pane_header::{
     console_viewport, draw_console_header, HeaderButton, HeaderView, VIEWPORT_INSET_X,
-    VIEWPORT_TOP,
+    viewport_top,
 };
 pub(crate) use pane_header::{harness_label, launched_program};
 use work_area::launch_bounds;
@@ -562,7 +562,7 @@ fn settings_values(
     resume_sessions: bool,
     power_saving: bool,
     paste_warning: bool,
-    top_bar_half: bool,
+    pane_bar_half: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -574,7 +574,7 @@ fn settings_values(
         resume_sessions,
         power_saving,
         paste_warning,
-        top_bar_half,
+        pane_bar_half,
     }
 }
 
@@ -1951,9 +1951,9 @@ fn pane_reference_is_visible(pane: &Pane, token: &str) -> bool {
 fn grid_rect(frame: &Frame) -> crate::grid_damage::GridRect {
     (
         frame.x() + VIEWPORT_INSET_X,
-        frame.y() + VIEWPORT_TOP,
+        frame.y() + viewport_top(),
         (frame.w() - crate::terminal_geometry::FRAME_HORIZONTAL).max(0),
-        (frame.h() - crate::terminal_geometry::FRAME_VERTICAL).max(0),
+        (frame.h() - crate::terminal_geometry::frame_vertical()).max(0),
     )
 }
 
@@ -2503,10 +2503,10 @@ fn new_pane(
                 let text = session.geometry.actual.text;
                 hit.outline(
                     &session.term,
-                    (x + VIEWPORT_INSET_X, y + VIEWPORT_TOP),
+                    (x + VIEWPORT_INSET_X, y + viewport_top()),
                     (
                         w - crate::terminal_geometry::FRAME_HORIZONTAL,
-                        h - crate::terminal_geometry::FRAME_VERTICAL,
+                        h - crate::terminal_geometry::frame_vertical(),
                     ),
                     (text.cell_width(), text.cell_height()),
                 );
@@ -2778,7 +2778,7 @@ fn new_pane(
                 if !focus_pane(frame, id, &focus, true) {
                     return false;
                 }
-                if app::event_y() >= frame.y() + pane_header::VIEWPORT_TOP
+                if app::event_y() >= frame.y() + pane_header::viewport_top()
                     && terminal_menu::secondary_click(app::event_button(), app::event_state())
                     && event_session.upgrade().is_some_and(|session| {
                         let session = session.borrow();
@@ -2949,7 +2949,7 @@ fn new_pane(
                     pane_actions.send(Action::TerminalMenu(
                         id,
                         frame.x() + 16,
-                        frame.y() + pane_header::VIEWPORT_TOP,
+                        frame.y() + pane_header::viewport_top(),
                     ));
                     return true;
                 }
@@ -3154,7 +3154,7 @@ fn stopped_label_lines(status: &str, width: i32, measure: impl Fn(&str) -> i32) 
 /// of the card: (x, y, width, height) in window coordinates.
 fn stopped_start_button(bounds: &Bounds) -> (i32, i32, i32, i32) {
     let (w, h) = (150.min(bounds.w - 8).max(0), 34);
-    let y = bounds.y + VIEWPORT_TOP + (bounds.h - VIEWPORT_TOP) / 2 + 12;
+    let y = bounds.y + viewport_top() + (bounds.h - viewport_top()) / 2 + 12;
     (bounds.x + (bounds.w - w) / 2, y, w, h)
 }
 
@@ -3237,7 +3237,7 @@ fn stopped_pane(
         let lines = stopped_label_lines(status, text_w, |text| draw::measure(text, false).0);
         let line_h = draw::height().max(14);
         let bottom = button_y - 6;
-        let top = bounds.y + VIEWPORT_TOP;
+        let top = bounds.y + viewport_top();
         // Clipped to the frame, so no text can land in a neighbour's gutter.
         draw::push_clip(bounds.x, top, bounds.w, (bottom - top).max(0));
         for (index, line) in lines.iter().rev().enumerate() {
@@ -4596,7 +4596,7 @@ pub(crate) fn run(
     // Terminal references are its overflow menu, Split and Zoom are in each pane
     // header, and Hide sidebar is the bar's left-sidebar toggle.
     let mut top_bar = top_bar::TopBar::new(inspector_enabled);
-    outer.fixed(&top_bar.widget, top_bar::height());
+    outer.fixed(&top_bar.widget, top_bar::TOP_BAR_HEIGHT);
 
     let mut arrange = Arrange::new(&focus, send);
     outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
@@ -4856,7 +4856,7 @@ pub(crate) fn run(
                 top_bar::Item::More => {
                     send.send(Action::TopBarMenu(
                         app::event_x(),
-                        top_bar::BarHeight::current().menu_top(),
+                        top_bar::TOP_BAR_HEIGHT - 6,
                     ));
                 }
                 top_bar::Item::Settings => {
@@ -4917,7 +4917,7 @@ pub(crate) fn run(
                     if focus.observe_window() && focus.launch.get().is_none() {
                         send.send(Action::Workspace(WorkspaceAction::Menu(
                             app::event_x(),
-                            top_bar::BarHeight::current().menu_top(),
+                            top_bar::TOP_BAR_HEIGHT - 6,
                         )));
                     }
                 }
@@ -5394,6 +5394,7 @@ pub(crate) fn run(
     fit_window(&mut window, DEFAULT_WINDOW_SIZE);
     let startup_resize_epoch = inspector_resize_epoch.get();
     let mut last_projected_text = text_size;
+    let mut last_projected_bar = pane_header::BarHeight::current();
     let mut fitted_saved_geometry = None;
     theme::Theme::current().style_native_chrome(&window);
     focus.attach_window(&window);
@@ -5457,9 +5458,10 @@ pub(crate) fn run(
     // unless the saved preference or the switch turns it on. The send path
     // reads it for each paste; nothing else sets it.
     let mut paste_warning = false;
-    // The top bar's height (Settings › Interface): Full until the saved choice
-    // loads. `top_bar::BarHeight::current()` is what every layout reads.
-    let mut top_bar_half = false;
+    // The height of every pane's header bar (Settings › Interface): Full until
+    // the saved choice loads. `pane_header::BarHeight::current()` is what every
+    // layout reads; the layout pass projects the panes again when it changed.
+    let mut pane_bar_half = false;
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -5628,8 +5630,8 @@ pub(crate) fn run(
                         bookmark_records = saved_bookmarks;
                         resume_sessions = appearance.resume_sessions != Some(false);
                         paste_warning = appearance.confirm_multiline_paste;
-                        top_bar_half = appearance.top_bar_half;
-                        top_bar.apply_height(top_bar_half, &mut outer);
+                        pane_bar_half = appearance.pane_bar_half;
+                        pane_header::BarHeight::from_half(pane_bar_half).set_current();
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -6197,7 +6199,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         anchor,
                         rows,
                     );
@@ -6236,7 +6238,7 @@ pub(crate) fn run(
                     }
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         settings_values(
                             text_size,
                             scrollback_limit,
@@ -6245,7 +6247,7 @@ pub(crate) fn run(
                             resume_sessions,
                             power_saving,
                             paste_warning,
-                            top_bar_half,
+                            pane_bar_half,
                     ),
                     );
                     claim_focused_overlay(&focus, &window, &root);
@@ -6282,7 +6284,7 @@ pub(crate) fn run(
                             resume_sessions,
                             power_saving,
                             paste_warning,
-                            top_bar_half,
+                            pane_bar_half,
                     ));
                     }
                     continue;
@@ -6310,7 +6312,7 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                                top_bar_half,
+                                pane_bar_half,
                         ));
                             continue;
                         }
@@ -6337,7 +6339,7 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                                top_bar_half,
+                                pane_bar_half,
                         ));
                             continue;
                         }
@@ -6372,26 +6374,25 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                                top_bar_half,
+                                pane_bar_half,
                         ));
                             continue;
                         }
-                        Event::TopBarHalf(half) => {
-                            // Applied at once: the bar, the work area under it
-                            // (each console gets one resize) and this panel move
-                            // in the same frame; saved like the other choices.
-                            top_bar_half = half;
-                            top_bar.apply_height(half, &mut outer);
-                            panel.relayout((window.w(), window.h()), top_bar::height());
+                        Event::PaneBarHalf(half) => {
+                            // Applied at once: this turn's layout pass projects
+                            // the panes again and each console gets one resize;
+                            // saved like the other choices.
+                            pane_bar_half = half;
+                            pane_header::BarHeight::from_half(half).set_current();
                             if registered_mode {
                                 appearance_request = appearance_request.wrapping_add(1);
                                 if let Err(error) = preferences.submit(
                                     registration::PreferenceEdit::Appearance(
                                         appearance_request,
-                                        registration::AppearanceEdit::TopBarHalf(half),
+                                        registration::AppearanceEdit::PaneBarHalf(half),
                                     ),
                                 ) {
-                                    eprintln!("Could not queue the top bar height setting: {error}");
+                                    eprintln!("Could not queue the terminal bar height setting: {error}");
                                 }
                             }
                             panel.set_values(settings_values(
@@ -6402,7 +6403,7 @@ pub(crate) fn run(
                                 resume_sessions,
                                 power_saving,
                                 paste_warning,
-                                top_bar_half,
+                                pane_bar_half,
                             ));
                             continue;
                         }
@@ -6677,7 +6678,7 @@ pub(crate) fn run(
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         anchor,
                         rows,
                     );
@@ -10092,7 +10093,7 @@ pub(crate) fn run(
                     );
                     form.open(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                     if pending_launch.is_some() {
@@ -10662,9 +10663,11 @@ pub(crate) fn run(
         let bounds = Bounds::of(&host);
         let viewport_resized = bounds != previous_bounds;
         let text_changed = text_size != last_projected_text;
-        reproject |= viewport_resized || text_changed;
+        let bar = pane_header::BarHeight::current();
+        reproject |= viewport_resized || text_changed || bar != last_projected_bar;
         previous_bounds = bounds;
         last_projected_text = text_size;
+        last_projected_bar = bar;
         // Reprojecting reparents the FLTK frames and can emit temporary
         // unfocus. The end of this turn gives the keyboard back to the console
         // that had it; a focus change is reported only if it does not get it.
@@ -11065,16 +11068,16 @@ pub(crate) fn run(
                         resume_sessions,
                         power_saving,
                         paste_warning,
-                        top_bar_half,
+                        pane_bar_half,
                 ));
-                    panel.relayout((window.w(), window.h()), top_bar::height());
+                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
                 }
             }
             if let Some(form) = &mut registration {
                 if form.is_open() {
                     form.relayout(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                 }
@@ -11083,7 +11086,7 @@ pub(crate) fn run(
                 panel.sync_theme();
                 if panel.is_open() {
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
-                    panel.relayout((window.w(), window.h()), top_bar::height(), anchor);
+                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT, anchor);
                 }
             }
             if let Some(panel) = &mut launcher {
@@ -11095,7 +11098,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.relayout(
                         (window.w(), window.h()),
-                        top_bar::height(),
+                        top_bar::TOP_BAR_HEIGHT,
                         anchor,
                     );
                 }

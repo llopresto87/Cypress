@@ -53,7 +53,7 @@ fi
 # The second half's modules, a fixed list; every other module, smoke, and a
 # dotted name of a module not listed run in the first. Balanced by each module's
 # time run alone on one display (release build of 74551d3, 2026-12-18):
-#   half 1: test_keyboard 583 s, test_top_bar 65, test_relocate 29: 677 s
+#   half 1: test_keyboard 583 s, test_relocate 29, and test_pane_bar (since)
 #   half 2: test_paste 294 s, test_console_controls 173, test_chords 159,
 #           test_panels_and_window 46, test_selection 19: 691 s;
 #           test_osc52 about 190 s (SPEC-0002 §10 Cost)

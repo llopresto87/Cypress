@@ -243,7 +243,7 @@ pub(super) fn header_event(
     let captured = pointer.grab.get() || pointer.pressed.get().is_some();
     let relevant = match event {
         Event::Push | Event::Enter | Event::Move => {
-            pointer.hover.get().is_some() || app::event_y() < frame.y() + pane_header::VIEWPORT_TOP
+            pointer.hover.get().is_some() || app::event_y() < frame.y() + pane_header::viewport_top()
         }
         Event::Released | Event::Drag => captured,
         Event::Leave | Event::Hide | Event::Unfocus => captured || pointer.hover.get().is_some(),

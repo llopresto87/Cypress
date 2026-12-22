@@ -59,7 +59,7 @@ pub(super) const WORK_GAP: i32 = 5;
 pub(super) fn host_size(window: (i32, i32), sidebar_width: i32) -> (i32, i32) {
     (
         window.0 - sidebar_width,
-        window.1 - top_bar::height() - status_bar::STATUS_BAR_HEIGHT - 2 * WORK_GAP,
+        window.1 - top_bar::TOP_BAR_HEIGHT - status_bar::STATUS_BAR_HEIGHT - 2 * WORK_GAP,
     )
 }
 
@@ -169,7 +169,7 @@ mod tests {
             let mut root = Flex::default_fill().column();
             let mut outer = Flex::default().column();
             let mut top = Frame::default();
-            outer.fixed(&top, top_bar::height());
+            outer.fixed(&top, top_bar::TOP_BAR_HEIGHT);
             let mut work = Flex::default().row();
             work.set_pad(0);
             let mut side = Frame::default();
@@ -186,7 +186,7 @@ mod tests {
             let (w, h) = host_size((width, height), sidebar);
             assert_eq!(
                 (host.x(), host.y(), host.w(), host.h()),
-                (sidebar, top_bar::height() + WORK_GAP, w, h),
+                (sidebar, top_bar::TOP_BAR_HEIGHT + WORK_GAP, w, h),
                 "window {width}x{height}, sidebar {sidebar}"
             );
             // The grid the host gives a console fits its viewport, so the

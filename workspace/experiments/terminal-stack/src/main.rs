@@ -3323,7 +3323,7 @@ impl Session {
             now,
             (
                 (frame.w() - terminal_geometry::FRAME_HORIZONTAL).max(0),
-                (frame.h() - terminal_geometry::FRAME_VERTICAL).max(0),
+                (frame.h() - terminal_geometry::frame_vertical()).max(0),
             ),
             focused && frame.visible_r() && frame.has_focus(),
         )

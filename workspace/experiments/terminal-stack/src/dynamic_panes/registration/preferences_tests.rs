@@ -1,6 +1,6 @@
 //! The two optional settings SPEC-0002 adds to `appearance`: the
 //! multiline-paste warning (`confirm_multiline_paste`, PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART)
-//! and the top bar's height (`top_bar_height`, TOP_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART).
+//! and the terminal bars' height (`pane_bar_height`, PANE_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART).
 //! Each is written only while it differs from the default, every other
 //! writer keeps it, and only its one exact value reads as set (§7.4
 //! PASTE_WARNING_CHOICE_LOST_ON_A_REWRITE, classes 2 and 6).
@@ -51,28 +51,32 @@ fn the_paste_warning_is_saved_true_while_on_omitted_while_off_and_only_json_true
 }
 
 #[test]
-fn the_top_bar_is_saved_half_while_half_omitted_while_full_and_only_half_reads_half() -> io::Result<()> {
-    let (_scratch, directory, store) = store("top-bar-height")?;
-    assert!(!store.load()?.appearance.top_bar_half, "a fresh file reads the top bar as Half");
-    store.save_appearance(AppearanceEdit::TopBarHalf(true))?;
-    assert_eq!(raw(&directory)?["appearance"]["top_bar_height"], json!("half"),
+fn the_terminal_bar_is_saved_half_while_half_omitted_while_full_and_only_half_reads_half() -> io::Result<()> {
+    let (_scratch, directory, store) = store("pane-bar-height")?;
+    assert!(!store.load()?.appearance.pane_bar_half, "a fresh file reads the terminal bar as Half");
+    store.save_appearance(AppearanceEdit::PaneBarHalf(true))?;
+    assert_eq!(raw(&directory)?["appearance"]["pane_bar_height"], json!("half"),
         "choosing Half did not save \"half\"");
-    assert!(Preferences::open_at(&directory)?.load()?.appearance.top_bar_half,
+    assert!(Preferences::open_at(&directory)?.load()?.appearance.pane_bar_half,
         "the saved Half did not read as Half after a restart");
-    store.save_appearance(AppearanceEdit::TopBarHalf(false))?;
-    assert!(raw(&directory)?["appearance"].get("top_bar_height").is_none(),
+    store.save_appearance(AppearanceEdit::PaneBarHalf(false))?;
+    assert!(raw(&directory)?["appearance"].get("pane_bar_height").is_none(),
         "choosing Full left the key in the file");
     for (value, half) in [(json!("half"), true), (json!("Half"), false), (json!("full"), false),
                           (json!(true), false), (json!(29), false), (json!(null), false)] {
-        seed(&directory, "top_bar_height", value.clone())?;
-        assert_eq!(store.load()?.appearance.top_bar_half, half,
-            "`top_bar_height: {value}` read as {}", if half { "Full" } else { "Half" });
+        seed(&directory, "pane_bar_height", value.clone())?;
+        assert_eq!(store.load()?.appearance.pane_bar_half, half,
+            "`pane_bar_height: {value}` read as {}", if half { "Full" } else { "Half" });
     }
+    // The retired top bar height means nothing to the terminal bars.
+    store.save_appearance(AppearanceEdit::PaneBarHalf(false))?;
+    seed(&directory, "top_bar_height", json!("half"))?;
+    assert!(!store.load()?.appearance.pane_bar_half, "a saved `top_bar_height` read as a terminal bar height");
     Ok(())
 }
 
 #[test]
-fn every_other_preference_writer_keeps_the_paste_warning_and_the_top_bar_height() -> io::Result<()> {
+fn every_other_preference_writer_keeps_the_paste_warning_and_the_pane_bar_height() -> io::Result<()> {
     let (scratch, directory, store) = store("other-writers")?;
     let folder = scratch.working_directory(false)?.join("orchard-demo");
     fs::create_dir(&folder)?;
@@ -90,22 +94,22 @@ fn every_other_preference_writer_keeps_the_paste_warning_and_the_top_bar_height(
     let mut dropped = Vec::new();
     for (writer, write) in writers {
         seed(&directory, "confirm_multiline_paste", json!(true))?;
-        seed(&directory, "top_bar_height", json!("half"))?;
+        seed(&directory, "pane_bar_height", json!("half"))?;
         write()?;
         let appearance = &raw(&directory)?["appearance"];
         if appearance["confirm_multiline_paste"] != json!(true) {
             dropped.push(format!("{writer} dropped confirm_multiline_paste"));
         }
-        if appearance["top_bar_height"] != json!("half") {
-            dropped.push(format!("{writer} dropped top_bar_height"));
+        if appearance["pane_bar_height"] != json!("half") {
+            dropped.push(format!("{writer} dropped pane_bar_height"));
         }
     }
     assert!(dropped.is_empty(), "a preference write lost a saved choice:\n{}", dropped.join("\n"));
     Ok(())
 }
 
-/// The paste half of the row above on its own, so the top bar's height (a
-/// RED of increment 74) cannot hide a writer that drops the warning, and with
+/// The paste half of the row above on its own, so the terminal bar's height
+/// cannot hide a writer that drops the warning, and with
 /// the two forget writers that row leaves out (security's re-check of GREEN
 /// 51, class 2). Each writer runs on a freshly seeded file after its own
 /// precondition; a forget writer that removes nothing never writes, so it
