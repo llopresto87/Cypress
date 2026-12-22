@@ -1773,6 +1773,14 @@ class EmptyWorkspace(unittest.TestCase):
                     self.assertEqual([log.read_bytes() for log in logs], silent, "a program got a key")
                     session.key("Escape")
                     self.assertEqual(gains(logs, lambda: session.type("N7")), {selected: b"N7"})
+            session.open_project_console()     # the page's records are per project console
+            with self.subTest(control="a click on another console"):
+                after("ctrl+shift+e", "Return", wait=1.5)
+                after("Tab", "Tab", "Tab")
+                session.click(*LEFT)
+                time.sleep(1)
+                self.assertEqual(gains(logs, lambda: session.type("R4")), {"project": b"R4"})
+                after("ctrl+shift+e", "Escape", "Escape")
             with self.subTest(selected="project", control="the section, on a page of several"):
                 pages = [after("ctrl+shift+e", "End", "Up", "Return", wait=1), after("Down")]
                 session.type("valve")          # Search project opens in its query

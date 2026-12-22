@@ -166,7 +166,7 @@ impl Inspector {
         self.page_keys.set(None);
     }
 
-    /// Once a judged turn: the session follows the keyboard inside the panel,
+    /// Once a judged turn in which no console was selected: the session follows the keyboard inside the panel,
     /// ends when the user took the keyboard away, and is not lost with a
     /// control that hid or can no longer act (a reload): the section holds the
     /// keyboard until the control is back. `claimed`: the panel's claim stood.

@@ -5343,6 +5343,9 @@ pub(crate) fn run(
             .expect("fixture form")
             .show_project(0, "/Example")?;
     }
+    // `Focus::selected_at` as the last turn left it: a turn that finds it moved
+    // had a console selected, or pressed again.
+    let mut selection_seen = focus.selected_at.get();
     let mut previous_bounds = Bounds::of(&host);
     let mut compact = project(
         &mut host,
@@ -10698,10 +10701,14 @@ pub(crate) fn run(
                 }
             }
         }
-        // The sidebar page's keyboard session: it ends with a hand-back, and a
-        // control that went away under it gives the keyboard to the section.
+        // The sidebar page's keyboard session: it ends with a hand-back or a
+        // console selected or pressed, whose click leaves the page. Only with
+        // neither does a control that went away give the keyboard to the section.
         if let (Some(inspector), Some(sidebar)) = (&mut inspector, &mut sidebar) {
-            if restore_console_focus.is_some() || restore_reader_focus.is_some() {
+            if restore_console_focus.is_some()
+                || restore_reader_focus.is_some()
+                || focus.selected_at.get() != selection_seen
+            {
                 inspector.end_key_session();
             } else if focus.judges_turn() {
                 match inspector.settle_keys(sidebar.in_session(), focus.claimed_by(&inspector.panel)) {
@@ -10817,6 +10824,7 @@ pub(crate) fn run(
             }
             KeyboardOwner::Surface | KeyboardOwner::Unchanged => {}
         }
+        selection_seen = focus.selected_at.get();
         focus.finish_focus_projection();
         let project = focus
             .selected
