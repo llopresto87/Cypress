@@ -255,6 +255,17 @@ def inc_key(n: str) -> tuple:
     return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n))
 
 
+TEST_LINES = 40   # what one ordered test may take, setup included (`test-first.budget`)
+
+
+def ordered_tests(field: str) -> int:
+    """How many tests a §9 `Tests to write (RED)` field orders (`grill.increment-shape`)."""
+    if not field.strip() or field.strip().lower().startswith("none"):
+        return 0
+    named = re.findall(r"[\w./$-]+(?:::|#)\w+", field) or re.findall(r"[\w.]*[a-z0-9]_\w+", field)
+    return max(1, len(set(named)))
+
+
 def fields(block: str, repeated: list[str] | None = None) -> dict[str, str]:
     """`- Label: value` fields of an increment block; a value continues on
     indented lines until the next label. Strikethrough markers are dropped.

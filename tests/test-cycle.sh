@@ -672,7 +672,8 @@ PL="$P/docs/graph/plans/grill.md"; tf="$(sed -n '/^### Increment 1 /,/^### Incre
 printf '{"spawn_id":"i.1","role":"implementer","unit":"u","increments":["1"],"base_head":"%s","base_dirty":[]}\n' "$(G "$P" rev-parse HEAD)" > "$P/docs/graph/plans/spawns.jsonl"
 seq 1 90 >> "$P/$tf"; rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
 [[ $rc -eq 0 ]] && grep -q '^test size: +90 test lines, +0 code lines; 1 test(s) ordered, about 40 lines$' <<<"$o" && grep -q 'larger than ordered' <<<"$o" || x=1
-s="$(C "$P" test-size --largest 1)"; grep -qE '^test size: [0-9]+ test lines, [0-9]+ code lines' <<<"$s" && grep -q " $tf\$" <<<"$s" || x=1
+printf 'def test_one():\n    pass\n' > "$P/tests/test_case.py"
+s="$(C "$P" test-size --largest 1)"; grep -qE '^test size: [0-9]+ test lines, [0-9]+ code lines .*; 1 tests, ' <<<"$s" && grep -q " $tf\$" <<<"$s" || x=1
 [[ $x == 0 ]] && ok "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: written is printed against ordered, an oversized test is named without failing, the project report names the largest file" \
   || bad "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET" "file $tf rc $rc; $o; $s"
 

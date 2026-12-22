@@ -746,7 +746,7 @@ RUN_LINES = {
 }
 # How a worker writes the tests its brief orders (test-first.budget).
 SIZE_LINE = ("Each takes about {lines} lines, its setup included, and shows one example of the behavior. Add no second input, edge value, "
-             "exact wording, position or internal check the order does not name. If one cannot be done at that size, "
+             "exact wording, position or internal check the order does not name. If one does not fit, "
              "write the smallest that works and say so in the handback.")
 
 
@@ -756,7 +756,7 @@ def test_order(plan: Path, a, merged: list, cycle=None) -> str:
         return ("Write no new test. Fix the cause and re-run the check that showed it; where that check should have caught "
                 "more, tighten its assertion." if "fix" in a.kind else
                 "Write no new test: the ones this work owes exist or are not owed.")
-    mod = _load("cypress_cycle", "cycle.py")
+    mod = _load("cypress_grill_lint", "grill-lint.py")
     size = SIZE_LINE.format(lines=mod.TEST_LINES)
     if a.kind == "findings":
         return ("Write one test for a finding only where no existing test or probe would catch it again, in the test file "

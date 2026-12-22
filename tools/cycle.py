@@ -116,8 +116,8 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|android
 NOT_OURS_RE = re.compile(r"^(docs/graph|\.[\w-]+)/|(^|/)(node_modules|vendor|third_party|dist|build|target|generated)/|\.min\.")
 CODE_EXT = frozenset("c cc cpp cs cu css dart ex go groovy h hpp java js jsx kt kts lua m mjs php pl py rb rs scala scss "
                      "sh sql svelte swift ts tsx vue".split())
-TEST_LINES = 40   # what one ordered test may take, setup included (`test-first.budget`)
-TEST_CASE_RE = r"^\s*(@(Test|ParameterizedTest|RepeatedTest)\b|(async )?def test_|func Test|#\[(tokio::)?test\]|(it|test|testWidgets)(\.[a-z]+)?\()"
+TEST_CASE_RE = (r"^[[:space:]]*(@(Test|ParameterizedTest|RepeatedTest)([^A-Za-z]|$)|(async )?def test_|func Test"
+                r"|#\[(tokio::)?test\]|(it|test|testWidgets)(\.[a-z]+)?\()")     # POSIX: git grep on macOS has no \s or \b
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
 
 
@@ -1670,7 +1670,7 @@ class Cycle:
                 test += lines
             else:
                 code += lines
-        return test, code, max(ordered_tests(self.gl.fields(self.inc_blocks[m][1]).get("Tests to write (RED)", "")) for m in names)
+        return test, code, max(self.gl.ordered_tests(self.gl.fields(self.inc_blocks[m][1]).get("Tests to write (RED)", "")) for m in names)
 
     def test_budget(self, n: str) -> list[str]:
         """What the increment's tests took against what was ordered. It informs, and never fails."""
@@ -1678,8 +1678,8 @@ class Cycle:
         if size is None:
             return ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
         test, code, ordered = size
-        out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered, about {ordered * TEST_LINES} lines"]
-        if test > max(1, ordered) * TEST_LINES * 3 // 2:
+        out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered, about {ordered * self.gl.TEST_LINES} lines"]
+        if test > max(1, ordered) * self.gl.TEST_LINES * 3 // 2:
             out.append("  larger than ordered: take out the cases, inputs and setup the order does not name, or say in the "
                        "handback why this test cannot be smaller")
         return out
@@ -2364,14 +2364,6 @@ def known_roles() -> set[str]:
     return roles
 
 
-def ordered_tests(field: str) -> int:
-    """How many tests a §9 `Tests to write (RED)` field orders (`grill.increment-shape`)."""
-    if not field.strip() or field.strip().lower().startswith("none"):
-        return 0
-    named = re.findall(r"[\w./$-]+(?:::|#)\w+", field) or re.findall(r"[\w.]*[a-z0-9]_\w+", field)
-    return max(1, len(set(named)))
-
-
 def test_size_main(argv: list[str]) -> int:
     """The size of the project's tests (`test-first.budget`): test and code lines, and the
     lines one test takes, over the plant and each repository directly under it. The graph,
@@ -2399,8 +2391,8 @@ def test_size_main(argv: list[str]) -> int:
                 else:
                     files[(repo / path).relative_to(top).as_posix()] = int(n)
     test = sum(files.values())
-    print(f"test size: {test} test lines, {code} code lines ({test / max(1, code):.2f} to 1); {cases} tests, "
-          f"{test / max(1, cases):.0f} lines each (about {TEST_LINES} is what one is given)")
+    print(f"test size: {test} test lines, {code} code lines ({test / max(1, code):.2f} to 1)"
+          + (f"; {cases} tests, {test / cases:.0f} lines each" if cases else ""))
     for path, n in sorted(files.items(), key=lambda x: -x[1])[:a.largest]:
         print(f"  {n:6} {path}")
     return 0
