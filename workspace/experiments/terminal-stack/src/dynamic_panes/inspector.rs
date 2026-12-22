@@ -2949,7 +2949,11 @@ impl Inspector {
             if let Some(pages) = &self.document_pages {
                 self.details.set_label(&pages.status());
             } else if searching && self.submitted_query.is_none() {
-                self.details.set_label("Enter text to search this project.");
+                self.details.set_label(if self.search_input.value().is_empty() {
+                    "Enter text to search this project."
+                } else {
+                    "Press Enter to search for this text."
+                });
             } else if searching
                 && self
                     .submitted_query
@@ -4882,6 +4886,7 @@ pub(super) fn search_scope_layout_fixture() {
         inspector.set_search_scope(scope, revision);
         assert!(inspector.catalog.visible().is_empty() && inspector.submitted_query.is_none());
         assert_eq!(inspector.search_input.value(), "identity");
+        assert_eq!(inspector.details.label(), "Press Enter to search for this text.");
         inspector.set_search_scope(SearchScope::Decisions, revision);
         assert!(inspector.search_scope == SearchScope::Specifications);
 
