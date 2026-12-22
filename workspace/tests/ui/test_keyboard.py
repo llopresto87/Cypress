@@ -1112,6 +1112,35 @@ class Surfaces(unittest.TestCase):
                     self.assertTrue(settled(session, INSPECTOR) == hidden, "the inspector did not hide again")
                     self.assertEqual(gains(logs, lambda: session.type("NTOPB")), {"right": b"NTOPB"})
 
+    def test_leaving_the_references_list_for_another_console_hides_the_inspector(self):
+        # TERMINAL_REFERENCES_SHOWS_ITS_LIST_WITH_THE_INSPECTOR_HIDDEN, left by
+        # a change of console: a click on the project's other console, and a
+        # chord to a workspace whose console is a plain terminal.
+        with Session(projects=("orchard-demo",)) as session:
+            logs = two_probes(session)
+            session.click(*LEFT)
+            hidden = {"left": settled(session, INSPECTOR)}
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.5)
+            session.open_console()
+            logs.append(session.start_probe("plain"))
+            hidden["plain"] = settled(session, INSPECTOR)
+            session.key("ctrl+shift+1")
+            time.sleep(0.5)
+            for way, leave, console in (
+                    ("a click", lambda: session.click(*LEFT_BESIDE_INSPECTOR), "left"),
+                    ("a chord", lambda: session.key("ctrl+shift+2"), "plain")):
+                with self.subTest(way=way):
+                    session.click(*RIGHT)
+                    before = settled(session, INSPECTOR)
+                    session.key("ctrl+shift+F8")
+                    self.assertTrue(settled(session, INSPECTOR) != before, "the list did not show")
+                    leave()
+                    time.sleep(0.5)
+                    self.assertTrue(settled(session, INSPECTOR) == hidden[console],
+                                    "the inspector did not hide with the list")
+                    self.assertEqual(gains(logs, lambda: session.type("N4")), {console: b"N4"})
+
     def test_rename_workspace_from_the_menu_edits_the_chip(self):
         with Session() as session:
             session.open_console()

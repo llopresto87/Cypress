@@ -10073,6 +10073,7 @@ pub(crate) fn run(
             #[cfg(feature = "plant-link-check")]
             reader.set_refresh_allowed(project_ready);
             reader.sync_console_shown(workspace_shows_console);
+            reader.sync_list_console(focus.selected.get());
             reader.select(context);
             reader.complete_due();
             reader.retry_missing_reference(project_ready);

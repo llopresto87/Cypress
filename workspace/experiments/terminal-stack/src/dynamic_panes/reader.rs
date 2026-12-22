@@ -1420,10 +1420,25 @@ impl Reader {
         {
             self.remember_document();
         }
+        let list = self.state.page_kind() == binding::PageKind::Picking;
         if self.state.select(context) {
+            if list {
+                self.hide_revealed();
+            }
             self.clear_read();
             self.clear_picker();
             self.render();
+        }
+    }
+
+    /// The list of references belongs to the console it was asked in: another
+    /// console selected, a plain terminal included (whose frame still carries
+    /// the list's own context), drops it.
+    pub(super) fn sync_list_console(&mut self, selected: Option<ConsoleId>) {
+        if self.state.page_kind() == binding::PageKind::Picking
+            && self.state.context.map(|context| context.console) != selected
+        {
+            self.select(None);
         }
     }
 
@@ -1431,7 +1446,8 @@ impl Reader {
     /// console shows that project's last document (or its empty state), and
     /// the document left behind is remembered under its own project. A plain
     /// terminal, the same project or no project changes nothing. The
-    /// inspector's collapsed state, width and focus are never touched.
+    /// inspector's width and focus are never touched, nor whether it shows,
+    /// except that leaving the list of references that revealed it hides it.
     /// Returns whether it handled the change.
     #[cfg(feature = "plant-link-check")]
     fn follow_project(&mut self, context: Option<Context>) -> bool {
@@ -1447,6 +1463,9 @@ impl Reader {
         }
         if let Some((project, visit, caption)) = self.current_visit() {
             self.project_documents.save(project, (visit, caption));
+        }
+        if self.state.page_kind() == binding::PageKind::Picking {
+            self.hide_revealed();
         }
         self.state.close();
         self.state.context = context;
@@ -2909,6 +2928,14 @@ impl Reader {
         }
     }
 
+    /// What revealed the inspector was closed or left: the user did not show
+    /// the inspector, so it goes away again. Like the reveal, not saved.
+    fn hide_revealed(&mut self) {
+        if std::mem::take(&mut self.auto_revealed) {
+            self.collapsed = true;
+        }
+    }
+
     /// Record which consoles are alive and their numbers, so the source line can
     /// say that the console an open document came from has closed.
     pub(super) fn sync_sources(&mut self, live: &[(ConsoleId, u32)]) {
@@ -3358,9 +3385,8 @@ impl Reader {
             }
         }
         let result = self.handle_document(event);
-        if closing && !self.is_open() && std::mem::take(&mut self.auto_revealed) {
-            // The user did not show the inspector, so it goes away again.
-            self.collapsed = true;
+        if closing && !self.is_open() {
+            self.hide_revealed();
         }
         self.refresh_doc_header();
         result
