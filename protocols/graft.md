@@ -837,8 +837,8 @@ decided by the steward.
 
 #### Decision-flow migration: pre-13.0.0 → 13.0.0
 
-From 13.0.0 a small change is made in the session, the owner is asked only for
-what the owner alone can give, and a record's status is the session's
+From 13.0.0 a small change is made in the session, the owner is asked when
+they would be unhappy to find out afterwards, and a record's status is the session's
 bookkeeping. The machinery arrives through the reconcile. Four things in the
 plant's own files would keep the old behavior alive, so the graft moves them,
 once, and lists each in the record. A plant with a base of 13.0.0 or later owes

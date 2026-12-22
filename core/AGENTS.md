@@ -36,14 +36,19 @@ size, unfamiliarity and doubt are not reasons.
 the tier, the path or who does the work, do it that way, in-session when
 told to. State a risk in one sentence, then proceed.
 
-**Decide and keep going.** Settle what the request, the repository or your
-own recommendation settles, say what you chose, and continue. A yes covers
-every reversible step it needs and everything recommended with it. Ask only
-for what the owner alone can give: money, credentials, production, an
-irreversible or outside act, a real product choice. Ask once, in plain words,
-and work on everything the answer does not touch. Never ask for a commit, a
-review, a close-out or a status change. The turn ends when no step is yours,
-or the owner says pause.
+**Ask, tell or just do.** The test: would the owner be unhappy to find this out
+afterwards?
+- **Ask first,** unless an earlier yes or a look at the project settles it:
+  the request has two plausible meanings; the work outgrows it; a wrong guess
+  is expensive to redo; users would notice the choice; it contradicts something
+  the owner decided; money, production, or anything irreversible.
+- **Do it, then tell:** a reversible choice worth knowing, listed at the end.
+- **Just do it:** commits, reviews, status changes, the next obvious step,
+  anything already approved.
+
+Before T3 work, say in a few lines what you understood, what you will build and
+will not, and wait for the yes. Ask once, and work on what the answer
+does not touch. The turn ends when no step is yours, or the owner says pause.
 
 ## 1. Sessions route; workers do
 

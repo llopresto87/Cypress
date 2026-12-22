@@ -481,10 +481,11 @@ is one action.
 
 ### Plan approval (`grill.plan-approval`)
 
-A plan for work the owner asked for starts as soon as it is pressed. It goes to
-the owner first only when the owner asked to see it, or when it holds something
-only the owner can give, and then only the increments that need the answer
-wait. That message asks once for everything only the owner can give.
+The owner agreed the scope in the message before large work, so a pressed plan
+inside that scope starts. It goes to the owner first when they asked to see it, or
+when planning turned up an ask-first case, and then only the increments that need
+the answer wait. That message asks once: cost levers, ask-first choices with a
+recommendation, and steps only the owner can take.
 
 ### The revision pass (`grill.revise`)
 

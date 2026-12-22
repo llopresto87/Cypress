@@ -68,7 +68,7 @@ You ask for things as you normally would. The session first looks up which notes
 
 It picks the lowest tier that fits and moves up if the work turns out to be bigger. If you say "just do it" or "no spec for this", that settles it.
 
-It should stop to ask you only about things that are yours to decide: money, credentials, production, anything that cannot be undone, and real product choices. It asks once and gets on with the rest.
+Before large work it tells you in a few lines what it understood and what it will build, and waits for your yes. After that it stops only when you would be unhappy to find out later: your request could mean two things, the job has grown, a wrong guess is expensive, your users would notice, or it involves money, production or something that cannot be undone. Smaller choices it makes and lists at the end.
 
 ### A small change
 
@@ -154,7 +154,7 @@ CYPRESS uses extra tokens. This is what we know:
 
 | Figure | What it means |
 |---|---|
-| 67 054 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
+| 67 306 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
 | 11% more tokens | on one small task, compared with no method: 131 583 tokens against 118 973, with 72 tool calls against 60, and 12 min 40 s of wall-clock time against 10 min 32 s. The run without CYPRESS also found a defect that the run with it missed. Measured once, on version 7.15.0 ([record](docs/plans/grill-7.29.0-front-door/method-overhead-evidence.md)) |
 
 Notes opened during the work, each agent started and the first growth session all come on top. The [comparison of supported tools](documentation/host-capability-matrix.md) has the loaded size for the others.

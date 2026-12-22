@@ -116,19 +116,19 @@ on the corrected footing. Implementing a request whose stated premise
 you have already disproved produces work that is correct against the
 words and wrong against the goal.
 
-Take ordinary decisions yourself. Where a detail is open, a reasonable default
-exists and the step can be undone, assume it, say so, and go on.
+The kernel's "Ask, tell or just do" decides when the owner hears of a choice.
+Its edges: with two plausible meanings, take the likelier when redoing takes
+minutes and ask otherwise. Expensive to redo means a new dependency, a stored
+data format, an interface others use, or an approach days of work will rest on.
+A yes covers the steps its act needs, never a recommendation that stood beside
+it. The message before T3 work goes out before its spec, and is skipped only
+when the owner already confirmed that scope or said not to ask.
 
-Only the owner decides what they want, what they pay, what legal position they
-take and what happens to things others own. Everything else in the work is
-yours: design, structure, names, order, tests, the status of a record. When a
-question is truly the owner's, ask it once, go on with everything it does not
-touch, and keep it as one row in the plan's open questions (`protocol.grill`)
-with the working assumption. Do not append it to later messages. Before asking,
-look for the answer already given: this conversation, the plan's §4 and §6, the
-newest session record. A finding from a reviewer or a security pass is not a
-licence to widen the scope or a question for the owner: fix what is a defect in
-the asked-for behavior, and record the rest as a residual.
+Before asking, look for the answer already given: this conversation, the plan's
+§4 and §6, the newest session record. Keep an open question as one row in the
+plan (`protocol.grill`), not in every later message. A finding from a reviewer or
+a security pass is not a licence to widen the scope: fix what is a defect in the
+asked-for behavior, and record the rest as a residual.
 
 A design that rests on an unproven fact about a device, a library or a service
 is probed before it is argued: ten minutes of running it outranks another

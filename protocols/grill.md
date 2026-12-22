@@ -388,11 +388,12 @@ decisions as `expensive`, so a press keyed to `one-way` alone skipped them. It i
 revision or a contained-lane change) adds its grill.md line and moves on.
 ## Plan approval (`grill.plan-approval`)
 
-A plan for work the owner asked for starts as soon as it is pressed. It goes to
-the owner first only when the owner asked to see it, or when it holds something
-only the owner can give (`method.decision-economy`), and then only the
-increments that need the answer wait. The message asks **once** for everything
-only the owner can give. It is one numbered list with two parts:
+The owner agreed the scope at the checkpoint before large work
+(`method.decision-economy`), so a pressed plan inside that scope starts. It goes to
+the owner first when they asked to see it, or when planning turned up an ask-first
+case: the work outgrew the scope, or a choice is expensive to redo or visible to
+users. Then only the increments that need the answer wait. The message asks
+**once**. It is one numbered list with three parts:
 
 1. **The cost levers this plan uses.** Any cost lever the plant's
    doctrine defines: a setting that decides how much each increment
@@ -400,7 +401,9 @@ only the owner can give. It is one numbered list with two parts:
    actually pulls, and give the default the plan assumes for each, so
    the owner can answer "defaults" in one word. Where the doctrine
    defines none, this part is empty and says so.
-2. **Every owner-only prerequisite.** Each step in §9 that only the
+2. **Each ask-first choice** the checkpoint did not settle, with your
+   recommendation.
+3. **Every owner-only prerequisite.** Each step in §9 that only the
    owner can take: a platform setting, an approval, a merge, a
    credentialed call, access to an environment. Name the increment
    that needs it. Where the plan repeats a non-production act that
