@@ -313,6 +313,26 @@ impl Section {
     }
 }
 
+/// The longest search or filter text, in the unit the search itself checks
+/// (`document_search`).
+const QUERY_BYTES: usize = 512;
+
+/// Keeps the query field within `QUERY_BYTES`; FLTK's own limit counts
+/// characters, so text that is not ASCII passes it. As there, the end of the text just inserted, before the caret, is refused.
+fn cut_to_query_bytes(input: &mut Input) {
+    let value = input.value();
+    let over = value.len().saturating_sub(QUERY_BYTES);
+    if over == 0 {
+        return;
+    }
+    let caret = value.floor_char_boundary(input.position().max(0) as usize);
+    // Text put there with the caret elsewhere is cut at its end.
+    let end = if caret < over { value.len() } else { caret };
+    let start = value.floor_char_boundary(end - over);
+    input.set_value(&format!("{}{}", &value[..start], &value[end..]));
+    let _ = input.set_position(start as i32);
+}
+
 fn section_at(line: i32) -> Option<Section> {
     usize::try_from(line - 1)
         .ok()
@@ -866,7 +886,7 @@ impl Inspector {
         let mut field = Flex::default().row();
         field.set_margins(FIELD_LEFT, 4, FIELD_RIGHT, 4);
         let mut search_input = Input::default();
-        search_input.set_maximum_size(512);
+        search_input.set_maximum_size(QUERY_BYTES as i32);
         palette.style_input(&mut search_input);
         search_input.set_frame(FrameType::FlatBox);
         search_input.set_color(theme::Role::Reader.color());
@@ -900,6 +920,7 @@ impl Inspector {
         search_input.set_trigger(CallbackTrigger::Changed);
         let changed = on_edit.clone();
         search_input.set_callback(move |input| {
+            cut_to_query_bytes(input);
             changed(input.value());
             if let Some(mut field) = input.parent() {
                 field.redraw();
@@ -1858,7 +1879,7 @@ impl Inspector {
         if !self.ax_revision_is(presentation)
             || self.active_catalog() != Some(Section::KnowledgeGraph)
             || self.graph_overview.is_some()
-            || query.len() > 512
+            || query.len() > QUERY_BYTES
         {
             return;
         }
@@ -1891,7 +1912,7 @@ impl Inspector {
     }
 
     pub(super) fn filter_catalog(&mut self, query: String, presentation: u64) {
-        if !self.ax_revision_is(presentation) || self.graph_overview.is_some() || query.len() > 512
+        if !self.ax_revision_is(presentation) || self.graph_overview.is_some() || query.len() > QUERY_BYTES
         {
             return;
         }
@@ -2242,7 +2263,7 @@ impl Inspector {
         }
         self.cancel_catalog();
         self.submitted_query = Some(query.clone());
-        self.catalog = if query.is_empty() || query.len() > 512 {
+        self.catalog = if query.is_empty() || query.len() > QUERY_BYTES {
             catalog::CatalogView::Failed
         } else {
             if self.is_fixture() {
@@ -2933,7 +2954,7 @@ impl Inspector {
                 && self
                     .submitted_query
                     .as_ref()
-                    .is_some_and(|query| query.is_empty() || query.len() > 512)
+                    .is_some_and(|query| query.is_empty() || query.len() > QUERY_BYTES)
             {
                 self.details.set_label("Enter 1–512 UTF-8 bytes.");
             } else {
@@ -4878,6 +4899,18 @@ pub(super) fn search_scope_layout_fixture() {
             .details
             .label()
             .contains("incomplete · Specifications"));
+
+        // The field takes no more text than a search does, by the same
+        // measure: what is over it is cut where it was inserted.
+        inspector.search_input.set_value(&format!("a{}z", "é".repeat(300)));
+        let _ = inspector.search_input.set_position(601);
+        inspector.search_input.do_callback();
+        let kept = inspector.search_input.value();
+        assert_eq!(kept, format!("a{}z", "é".repeat(255)));
+        assert_eq!(inspector.search_input.position(), 511);
+        inspector.submit_search(kept);
+        assert!(matches!(inspector.catalog, catalog::CatalogView::Loading));
+        assert!(!inspector.details.label().contains("Enter 1"));
 
         inspector.set_context(Some(Context {
             console: beta,
