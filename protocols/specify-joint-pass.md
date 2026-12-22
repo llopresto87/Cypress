@@ -89,8 +89,8 @@ The table is the spawn order (`delegation.sequencing`), as in
 |---|---|---|---|---|
 | 0 | session | the design-latitude classification; spec §0 to §2; plan §0, §2 to §4, §1 | — | `research-scout` for missing library pages (plan §5) |
 | 1 | `product` | spec §3 | 0 | the scouts |
-| 2 | `architect` ∥ `ui-ux-designer` where consequential visual or interaction decisions are open | architect: spec §4 to §8; plan §5 synthesis, §6 to §9 with effort labels, phases and the batch plan; designer: the design leaf under `docs/graph/design/` (`ui-ux-designer.design-spec`) | 1, the scouts | each other |
-| 3 | `product` (spec §9) ∥ `tester` (spec §10 rows, testability; plan §10) ∥ `security` where the surface is sensitive (spec §5, §7; plan §11) ∥ `reliability` (plan §11) | as named | 2 | each other |
+| 2 | `architect` ∥ `ui-ux-designer` where consequential visual or interaction decisions are open | architect: spec §4 to §8 and §10; plan §5 synthesis, §6 to §10 with effort labels, phases and the batch plan; designer: the design leaf under `docs/graph/design/` (`ui-ux-designer.design-spec`) | 1, the scouts | each other |
+| 3 | `product` (spec §9) ∥ `security` where the surface is sensitive (spec §5, §7; plan §11) ∥ `reliability` (plan §11) | as named | 2 | each other |
 | 4 | `devils-advocate` for `one-way` and `expensive` decisions and the top risk | beside the plan's §6 and §11, and the challenge of the load-bearing design assumptions and the reachable failure paths (`specify.implementation-readiness`) | 3 | — |
 | 5 | session | spec §11, §12 and sign-offs; plan §12 to §15; the contributions reconciled (`specify.implementation-readiness`) | 4 | — |
 

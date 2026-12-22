@@ -59,8 +59,7 @@ acceptance criteria in §9 for the measurable definition of "done".
 
 ## 4. Functional contracts
 
-(Authored by `architect`, who sets each contract's kind. Reviewed by
-`tester`, who may challenge a kind: `spec-author.contract-kind`.)
+(Authored by `architect`, who sets each contract's kind. `spec-author.contract-kind`.)
 
 One Given/When/Then per contract. Contracts are single-outcome,
 observable from outside, and named with stable slugs §10 cites. Where two
@@ -70,30 +69,24 @@ derives a set own its membership: a count written into a clause is a
 second home. A clause about another layer cites the measurement that
 grounds it or carries an assumption flag.
 
-Each contract carries one `Check` line, its kind, and the kind says what
-evidence proves it (`test-first.proportionate-checks`; the default is no
-new test):
+Each contract carries one `Check` line: what shows it holds
+(`test-first.proportionate-checks`; the default is no new test). A contract
+never creates a test.
 
-- `test`: a new automated test is owed. The contract holds logic (a
-  pattern, a condition, an order or precedence that changes the output,
-  a computed value) that can be wrong while the code is present,
-  someone is hurt if it is, and no existing check or cheaper run would
-  show it. A §10 row covers it and says why.
-- `run`: a named run proves it: an existing gate, a workflow or focused
-  reproduction, a static, type or schema check, an observed output. The
-  run must fail when the contract is broken. Before the spec is live the
-  line carries the command; once it is live, the command and `→ <result>
-  (<date>)`.
+- `run`: the usual kind. Running the feature, or a gate, a type check or an
+  observed output, on inputs that tell right from wrong. Before the spec is
+  live the line carries the command or the steps; once it is live, those and
+  `→ <result> (<date>)`.
 - `review`: what only reading settles, such as wording or presentation.
   `review — pending` before the spec is live; `review — confirmed by
   reviewer spawn <id> (<date>)` once it is.
 - `covered`: an existing named test already asserts it, read for what it
   actually asserts: `covered — <path>::<name>`.
+- `test`: a §10 test covers it: the test of the user flow it belongs to, or,
+  on a trust path, the refusal at the point that enforces it.
 
-When the architect cannot tell, it names the failure it fears: one with
-a victim that no existing check or run would show makes the kind
-`test`, and on a trust path doubt makes the kind `test`, once, at the point
-that enforces the rule and not in every contract that passes through it. A spec with the
+When the architect cannot tell, the kind is `run`; on a trust path doubt makes
+the kind `test`, once, at the enforcement point. A spec with the
 `Contract form: kinds` line in §0 gives every contract a `Check` line. A
 legacy spec (no `Contract form` line) may label single contracts with a
 `Check` line; its unlabelled contracts read as kind `test`, mapped in the
@@ -107,7 +100,7 @@ legacy §10 table below.
 - **Check:** test
 - **Challenge:** <tester, one line> / **Answer:** <architect, one line> / **Kept:** yes|no
 
-The `Challenge` line is written only when the tester challenged the
+The `Challenge` line is written only when a reviewer challenged the
 kind; `Kept: yes` (the architect kept its kind) goes to the owner as a
 numbered decision.
 
@@ -221,8 +214,8 @@ input:  { title: "no body" }
 output: { status: 422, error: { code: "schema_invalid", field: "body" } }
 ```
 
-Examples challenge the design first. They become test fixtures in §10
-only for a test `test-first.proportionate-checks` owes.
+Examples challenge the design first, and they are the inputs to run the
+feature with. They are not a list of tests.
 
 ## 9. Acceptance criteria
 
@@ -243,15 +236,13 @@ implements them passes its gates.
 
 ## 10. Test design
 
-(Authored by `tester` once, before any increment, after surveying the
-existing suite: `specify.flow`. Updated when tests are written.)
+(Written by `architect` with the contracts, from the user flows in §3 and §9.
+Updated when tests are written.)
 
-One row per risk: what breaks, and for whom, if the test is absent, and,
-for a new test, in a few words why the existing evidence does not catch
-it. That cell is the test's whole justification: one sentence, at most 300
-characters, with no list of inputs, limits or methods (`suite-design.set`). The table
-holds at most one test for every four contracts, three in a small spec; only the
-owner raises it, with `Test limit: N — <why>` in §0. The
+One row per user flow, and one per point that must refuse someone
+(`suite-design.set`). A real defect adds its reproduction later. Nothing else
+adds a row: not a contract, a failure mode, an edge case or a finding. The
+first cell says in one sentence what breaks and for whom. The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a
 contract may sit in several rows; every `test` contract is in the Covers
@@ -259,16 +250,16 @@ cell of at least one.
 
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
-| A malformed form payload is accepted and corrupts a customer record | tests/submissions/submit_test.ts::test_rejects_schema_invalid | SUBMIT_FORM_SCHEMA_INVALID, SUBMIT_VALID_FORM_RETURNS_2XX | design | green |
+| A customer cannot submit the form, or it is stored wrong | tests/submissions/submit_test.ts::test_customer_submits_a_form | SUBMIT_VALID_FORM_RETURNS_2XX, SUBMIT_FORM_SCHEMA_INVALID, SUBMIT_CONFIRMATION_IS_SENT | flow | green |
 | Retry after timeout double-charges | tests/pay/retry_test.py::test_retry_is_idempotent | PAY_RETRY_IS_IDEMPOTENT | bug | green |
 | An upload named with a path traversal writes outside the root | tests/up/sec_test.py::test_traversal_refused | UPLOAD_NAME_IS_CONFINED | security control | green |
 | Log wording differs in an error path | accepted, untested — nobody is hurt, a log line is not a contract | FAIL_LOG_WORDING | | |
 
-Origin: `design`, `bug` or `security control`. Status: `red` (test
+Origin: `flow`, `bug` or `security control`, the event that creates the test. Status: `red` (test
 exists, fails), `green` (passes), `pending` (not yet written),
 `skipped` (with reason); an accepted, untested row has none. A §7
 failure mode with no named victim is an `accepted, untested — <why>`
-row. A case the RED writer dropped or merged keeps its row, with
+row. A case its writer dropped or merged keeps its row, with
 `dropped: <reason>`, `merged into <other test>: <reason>` or, for a test removed as catching nothing, `removed: <reason>` after the
 status. A legacy spec (no `Contract form` line) keeps the table
 `| Contract / Failure | Test name | Test file | Level | Status |`, one row

@@ -126,7 +126,7 @@ from the table above, and to `medium` where the table has no row
 2026-11-09, pending measurement). `brief.py --kind KIND[,KIND]
 [--label LABEL]` prints and logs `effort: <value> (<reason>)` from the first
 match, and the caller passes that value on the spawn: (1) `security`,
-`--security-path` (other than a tester's `findings`), a harvest's faithful-import
+`--security-path`, a harvest's faithful-import
 review, diagnosing a red gate: `high` (implementer capped at medium); (2) the row below (`by label`: the hardest increment label of
 `delegation.effort-scale`, low or medium-low → low, medium → medium,
 medium-hard or hard → high; a `first` review of trust-claimed files reads
@@ -141,7 +141,6 @@ medium-hard or hard → high; a `first` review of trust-claimed files reads
 | implementer | `mechanical`: an edit, rename or one-line fix | low |
 | tester | `red`: RED for an increment's contracts | by label |
 | tester | `red-trust`: RED for a security or stateful contract, before its GREEN | high |
-| tester | `findings`: RED for the review and security findings of a security pass, from the probe and control files that pass wrote | medium |
 | tester | `amend`: amend one wrong test, rule on one test question, or carry a ruling pass's test amendments | low |
 | reviewer | `first-trust`: the first review of a trust-surface increment | high |
 | reviewer | `first`: an ordinary first review | medium |
@@ -173,7 +172,6 @@ The model class of each role and kind, beside it, is the role's `model:` until a
 | implementer | `mechanical` | opus |
 | tester | `red` | opus |
 | tester | `red-trust` | opus |
-| tester | `findings` | opus |
 | tester | `amend` | opus |
 | reviewer | `first-trust` | opus |
 | reviewer | `first` | opus |

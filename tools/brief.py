@@ -14,8 +14,7 @@ opencode agent types carry it, and the flag is refused there. Step 1 routes with
 `--role`, so the worker's route leaves out what its system prompt carries, and
 a task line whose route loads no expertise.* or subsystem.* node is named on
 stderr. A `security` brief, and
-any brief composed with `--security-path` (a RED for a security contract, or for the security
-pass's findings), also
+any brief composed with `--security-path` (a RED for a security contract), also
 carries the SECURITY PATH block of method/security-controls.md byte for byte
 (`test-first.security-path`). A `reviewer` brief checks the files changed
 (uncommitted, in the plant and in each repository directly under it) and the
@@ -213,10 +212,10 @@ def derive_class(role: str, kind: str, header: dict | None = None) -> str:
 def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: list,
                   header: dict | None = None) -> str:
     """`<value> (<reason>)` by `delegation.effort`'s three rules; exit 2 on an unknown kind or label.
-    A tester's RED for the security pass's findings (`findings`) takes its row, not rule 1."""
+    """
     if role == "implementer" and security_path:
         return "medium (implementer security path; capped at medium)"
-    if role == "security" or (security_path and kind != "findings"):
+    if role == "security" or security_path:
         return "high (security path)"
     if role == "reviewer" and kind == "recheck-wide" and trust:
         return "high (reviewer recheck-wide, trust path)"
@@ -742,30 +741,20 @@ RUN_LINES = {
     "": "Do not run the full suite or the whole gate: cite the recorded run. When a claim needs a check of its own, "
         "run the smallest one that settles it.",
 }
-# How a worker writes the tests its brief orders (test-first.budget).
-SIZE_LINE = ("The product is the work; its tests are the small part. Show one example of each behavior, add no case, input or check "
-             "the order does not name, and when a test costs more effort than the code it checks, keep the simplest one that "
-             "would catch the failure and say so in the handback.")
-
-
 def test_order(plan: Path, a, merged: list, cycle=None) -> str:
-    """Which tests this spawn writes, said before they exist."""
-    if a.role == "implementer" and a.increments and not merged:
-        return ("Write no new test. Fix the cause and re-run the check that showed it; where that check should have caught "
-                "more, tighten its assertion." if "fix" in a.kind else
-                "Write no new test: the ones this work owes exist or are not owed.")
-    mod = _load("cypress_grill_lint", "grill-lint.py")
-    if not hasattr(mod, "ordered_tests"):      # an engine older than this tool, midway through a graft or a downgrade
-        return "Write only the tests the task orders, each one short example of the behavior, its setup included."
-    if a.kind == "findings":
-        return ("Write one test for a finding only where no existing test or probe would catch it again, in the test file "
-                "that owns the behavior. " + SIZE_LINE)
-    fields = [(n, f["Tests to write"]) for n, f in plan_fields(plan, a.increments, cycle) if f.get("Tests to write")]
-    n = sum(mod.ordered_tests(v) for _n, v in fields)
-    if not n:
-        return "Write a test only where the task orders one. " + SIZE_LINE
-    return (f"Write the {n} test{'s' if n > 1 else ''} the plan orders for increment {', '.join(x for x, _v in fields)} and no "
-            f"others. " + SIZE_LINE)
+    """Which tests this spawn writes, said before they exist (test-first.proportionate-checks)."""
+    if a.role == "implementer" and not merged:
+        if "fix" in a.kind:
+            return ("Write no test for a finding: fix the cause and re-run what showed it. Only a defect that had already "
+                    "shipped keeps one test, its reproduction.")
+        return "Write no new test. Prove the work by running the feature as its user would, and report what you saw."
+    fields = [(n, f["Tests to write"]) for n, f in plan_fields(plan, a.increments, cycle)
+              if f.get("Tests to write") and not f["Tests to write"].lower().startswith("none")]
+    if not fields:
+        return "Write a test only where the task names one. A contract, a finding or an edge case is no reason for another."
+    return (f"Write what the plan cites for increment {', '.join(n for n, _f in fields)} and nothing else: "
+            f"{'; '.join(f for _n, f in fields)}. Everything beside it is proved by running the feature. A contract, a "
+            f"finding or an edge case is no reason for another test.")
 
 
 HANDBACK_LINES = {
@@ -1210,7 +1199,7 @@ def main() -> int:
     ap.add_argument("--out", default="", help="write the brief here and print only a pointer prompt")
     ap.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
     ap.add_argument("--security-path", action="store_true",
-                    help="embed the SECURITY PATH block (a RED for a security contract or its findings)")
+                    help="embed the SECURITY PATH block (a RED for a security contract)")
     ap.add_argument("--emulated", default="",
                     help="this spawn runs a generic host type wearing --role; the reason")
     ap.add_argument("--increments", default="", help="the §9 increments of this batch, N[,N]; with --unit")
@@ -1236,10 +1225,10 @@ def main() -> int:
         return 2
     # In a plan with a readiness floor, an increment's work names its increments, so
     # its cost, rework and review outcome can be read per increment (plan 9.1, WS8).
-    # Work that spans a cycle (a test amendment carrying rulings, a findings RED)
+    # Work that spans a cycle (a test amendment carrying rulings)
     # or belongs to no increment says so.
     if a.role in ("tester", "implementer", "reviewer", "security") and not a.increments \
-            and a.kind not in ("amend", "findings") and not a.no_increment.strip() and plan_governed(Path(a.plan)):
+            and a.kind != "amend" and not a.no_increment.strip() and plan_governed(Path(a.plan)):
         print("brief: this plan has a design readiness floor, so a tester, implementer, reviewer or security "
               "brief names its --increments and --unit; give --no-increment REASON for work that spans none",
               file=sys.stderr)
@@ -1313,6 +1302,9 @@ def main() -> int:
             if not a.effort:
                 a.effort = derive_effort(a.role, "increment", a.label or hardest, False, [], header) \
                     .replace(f"{a.role} increment", f"{a.role} merged", 1)
+        elif a.role == "tester" and a.kind == "findings":
+            raise SystemExit("brief: a finding creates no test: brief its fix (--role implementer --kind fix, or trust,fix "
+                             "with --security-path); a probe the security pass left failing is its proof")
         elif a.role == "tester" and a.increments:
             try:
                 owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle)

@@ -665,16 +665,15 @@ grep -q '^pass: ' <<<"$o" && grep -q '^scope: 1 changed file(s) outside the row.
 [[ $x == 0 ]] && ok "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK: the gate, the changed files the row does not name, and the sheet's acceptance items in one call" \
   || bad "X985 CYCLE_DRIVER_PRECHECKS_A_HANDBACK" "$o"
 
-# X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: test is printed against code; more test than
-# product is named and nothing fails; the project report counts both.
+# X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: test is printed against code and nothing fails; the project report counts both.
 x=0; P="$T/p993"; cp -R "$T/p983" "$P"; rm -f "$P/docs/graph/plans/spawns.jsonl"; G "$P" add -A; G "$P" commit -qm base
 PL="$P/docs/graph/plans/grill.md"; tf="$(sed -n '/^### Increment 1 /,/^### Increment 2 /p' "$PL" | grep -m1 -oE 'tests/[A-Za-z_./]+')"
 printf '{"spawn_id":"i.1","role":"implementer","unit":"u","increments":["1"],"base_head":"%s","base_dirty":[]}\n' "$(G "$P" rev-parse HEAD)" > "$P/docs/graph/plans/spawns.jsonl"
 seq 1 90 >> "$P/$tf"; rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
-[[ $rc -eq 0 ]] && grep -q '^test size: +90 test lines, +0 code lines; 1 test(s) ordered$' <<<"$o" && grep -q 'more test than product' <<<"$o" || x=1
+[[ $rc -eq 0 ]] && grep -q '^test size: +90 test lines, +0 code lines; 1 test(s) ordered$' <<<"$o" || x=1
 printf 'def test_one():\n    pass\n' > "$P/tests/test_case.py"
 s="$(C "$P" test-size --largest 1)"; grep -qE '^test size: [0-9]+ test lines, [0-9]+ code lines .*; 1 tests, ' <<<"$s" && grep -q " $tf\$" <<<"$s" || x=1
-[[ $x == 0 ]] && ok "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: test is printed against code, more test than product is named without failing, the project report names the largest file" \
+[[ $x == 0 ]] && ok "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: test is printed against code without failing, the project report names the largest file" \
   || bad "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET" "file $tf rc $rc; $o; $s"
 
 # X985 One logged implementer assignment can use one invocation. Change the

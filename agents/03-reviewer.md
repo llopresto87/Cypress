@@ -216,17 +216,14 @@ over-work is a finding exactly as a gap is)
 - Does the new test assert something? A test that asserts nothing, or
   a gate that ran an empty suite, is a trusted green lie. On existing
   code, confirm the evidence exercised real behavior, not an empty harness.
-- First review: logic under a `run` or `review` contract is shown wrong
-  by its declared run or review (the loaded rule)? Logic its evidence
-  would not catch is a finding; it re-opens the contract's kind.
+- First review: does the declared run use inputs that would show the logic
+  wrong? If not, the finding names the input to run, never a test to write.
 - Each bug the diff fixes re-runs the check that exposed it or, if it
   escaped, carries the protection `test-first.known-bug` chose?
-- Tests the design did not order, or more test than product code
-  (`test-first.budget`), are a major finding that names what to cut. Never ask
-  for a case without naming who is hurt if it is missing.
-- A new test the decision did not owe (no §10 justification, a second
+- A new test no event created (`test-first.proportionate-checks`: it is not a
+  user flow's, a shipped defect's or a refusal; a second
   test for a bug an existing check already catches, an assertion of
-  existence, wording or a declared constant) is over-work, a finding.
+  existence, wording or a declared constant) is over-work, a finding that names it for removal.
 - Which test methods and how much runtime did the increment add (the
   delta its handback reports under `gates:`)? A suite cost no contract
   of the increment justifies is a finding.

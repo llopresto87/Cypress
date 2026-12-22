@@ -50,7 +50,7 @@ only the project's roster. The words are otherwise interchangeable.
 | `architect`           | System boundaries, ADR-worthy decisions, contracts between modules. |
 | `implementer`         | GREEN-phase code once a spec and its declared evidence exist.     |
 | `reviewer`            | Auditing a diff against spec, plan, tests, graph.                 |
-| `tester`              | §10 verification design, owed REDs, judgment gates, regressions.  |
+| `tester`              | Trust-path refusals, shipped-defect reproductions, judgment gates. |
 | `security`            | Threat models, auth, secrets, supply chain, AI abuse.             |
 | `pentest`             | Hands-on authorized penetration testing; reproduce → fix → re-verify. |
 | `reliability`         | Deploy, observability, rollback, capacity, cost; infra from scratch. |

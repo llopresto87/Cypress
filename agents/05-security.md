@@ -64,9 +64,8 @@ controls the SECURITY PATH block your brief carries asked of RED, run each
 class against the diff, and later make the one light re-check of the fix your
 findings produced. Leave in the tree only a probe that failed and a control no
 existing test holds; delete the rest and name each attempt in the handback. A
-probe that fails for the right reason is that finding's RED, and the
-tester writes RED only for a finding that owes a test no probe pins,
-starting from your files (`test-first.security-path`).
+probe that fails for the right reason is that finding's proof, and the
+implementer fixes against it (`test-first.security-path`).
 
 Before round one of any security review, name the actor the round must
 defeat (an outsider, a server operator, ...); "clean" means nothing that

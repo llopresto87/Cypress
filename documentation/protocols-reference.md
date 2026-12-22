@@ -260,22 +260,18 @@ and the work goes on.
 |---|---|---|---|---|
 | 0 | the design-latitude classification; identifier; §0 §1 §2 | orchestrator | the goal | — |
 | 1 | §3 | `product` | §2 | — |
-| 2 | §4 §5 §6 §7 §8; the design leaf where consequential visual or interaction decisions are open | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
-| 3 | §9 (maps to §4 slugs) | `product` | §4 | 4 |
-| 4 | §10; review of every §4 kind | `tester`, only where a test is owed | §4 §7 §8 | 3 |
-| 5 | adversarial §7 / §5 | `security`, sensitive surface only | §4 §7 | 3–4 |
+| 2 | §4 §5 §6 §7 §8 §10; the design leaf where consequential visual or interaction decisions are open | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
+| 3 | §9 (maps to §4 slugs) | `product` | §4 | 5 |
+| 5 | adversarial §7 / §5 | `security`, sensitive surface only | §4 §7 | 3 |
 | 6 | §11; sign-offs in §0; §12; grill.md §3/§9 links | orchestrator; signers tick §0 | 3–5 | — |
 
 Notes: the identifier is the next free number on disk, and the catalog
 row is the librarian's at close-out. §3 before §4, §4 before §9 — a §9
-written beside §3 maps to nothing. §10 is a risk-based test design made
-after a survey of the existing suite: one row per risk, its Covers cell
-naming the `test` contracts it covers, and a contract an existing test
-already asserts is `covered`. A spec with no `test` or `covered` contract
-and no trust path gets no test-design spawn and no tester sign-off. Whoever writes or amends a §4 contract also
-corrects the §3, §7, §8 and §9 lines that restate it, in the same visit. A
-contract that fails the tester's review returns to `architect` as an attempt under `recover`'s three-attempt
-boundary. The owner signs nothing; a sign-off stands until an edit changes what
+written beside §3 maps to nothing. §10 lists one test per user flow and one per
+point that must refuse someone; the architect writes it with the contracts, and no
+tester is spawned to design tests or to sign. Contracts never create tests. Whoever
+writes or amends a §4 contract also
+corrects the §3, §7, §8 and §9 lines that restate it, in the same visit. The owner signs nothing; a sign-off stands until an edit changes what
 it confirmed, and no worker is spawned only to tick a box. **Sign-off is not promotion**: the ticks land in §0 while the
 spec is `draft`; `active` lands with the first evidence its contracts
 declare, the first RED or, for a spec that owes no new test, the first
@@ -303,8 +299,8 @@ beside the old behavior is a new spec.
 ### Exit conditions
 
 "Populated" = content or an explicit `not applicable — <reason>`. The
-file exists, populated, `draft` with product ✓ architect ✓ (tester ✓
-where phase 4 ran, security ✓ where reviewed) in §0; every §4 contract
+file exists, populated, `draft` with product ✓ architect ✓ (security ✓
+where reviewed) in §0; every §4 contract
 has a `Check` kind and every `test` contract a §10 row;
 every §9 criterion maps to a real slug; §11 is empty or flagged in
 grill.md §12; grill.md links the spec from §3 and §9;
@@ -380,8 +376,8 @@ constraint.
 |---|---|---|---|---|
 | 0 | session | latitude classification; spec §0–§2; plan §0, §2–§4, §1 | — | `research-scout` (plan §5) |
 | 1 | `product` | spec §3 | 0 | the scouts |
-| 2 | `architect` ∥ `ui-ux-designer` (consequential visual or interaction decisions open) | architect: spec §4–§8; plan §5 synthesis, §6–§9 with effort labels, phases, batch plan; designer: the design leaf | 1, the scouts | each other |
-| 3 | `product` ∥ `tester` ∥ `security` (sensitive surface) ∥ `reliability` | spec §9, §10, §5/§7; plan §10, §11 | 2 | each other |
+| 2 | `architect` ∥ `ui-ux-designer` (consequential visual or interaction decisions open) | architect: spec §4–§8, §10; plan §5 synthesis, §6–§10 with effort labels, phases, batch plan; designer: the design leaf | 1, the scouts | each other |
+| 3 | `product` ∥ `security` (sensitive surface) ∥ `reliability` | spec §9, §5/§7; plan §11 | 2 | each other |
 | 4 | `devils-advocate` | beside plan §6 and §11 | 3 | — |
 | 5 | session | spec §11, §12, sign-offs; plan §12–§15 | 4 | — |
 
@@ -461,7 +457,7 @@ the joint pass replaces this table (`specify.joint-pass`).
 | 2 | §1 | orchestrator (router-bounded reads); an investigation-class worker beyond | §2–§4 | — |
 | 3 | §5 | `research-scout`, one spawn per un-wikified dependency | §1 | — |
 | 4 | §6 §7 §8 | `architect` → ADRs; `legal` inside its checkpoint | §5 | — |
-| 5 | §9 §10 | `architect` slices; `tester` confirms each row's RED tests are writable, owns §10 | §8, spec §4 | 6 |
+| 5 | §9 §10 | `architect` slices and names where a gate differs | §8, spec §4 | 6 |
 | 6 | §11 | `security` ∥ `reliability`; `legal` for external rules | §8 | 5 |
 | 7 | press | orchestrator; `devils-advocate` for one-way doors | §9, §11 | — |
 | 8 | §12–§15 | orchestrator | 7 | — |
@@ -516,8 +512,7 @@ and `Depends on:`
 not). Rows are listed in dependency order. An increment is ready when
 it names its spec contracts, its cited §10 tests (or its `none`), the
 `Run:` or `Review:` its kinds call for, its rollback and its
-dependencies, and, where a test is owed, the tester can write it from §10
-as designed; otherwise re-slice. Consolidation leaves no contract without
+dependencies; otherwise re-slice. Consolidation leaves no contract without
 its last sufficient evidence.
 
 A new pipeline or deploy path starts as a walking skeleton: its first
@@ -640,8 +635,8 @@ may mix paths, and each contract keeps its own.
   workflow run is evidence when it states its initial state, inputs,
   action, expectation and observation, and would fail if the behavior
   were absent.
-- **Path C, a new test.** A `test` contract whose §10 row justifies the
-  test: RED → GREEN → REFACTOR → COMMIT, RED seen failing for the right
+- **Path C, a new test.** The increment completes a user flow, fixes a
+  shipped defect or adds a refusal on a trust path: RED → GREEN → REFACTOR → COMMIT, RED seen failing for the right
   reason before any code.
 
 REVIEW and COMMIT close every path. One cycle per increment, in grill.md
@@ -679,22 +674,17 @@ REVIEW spawn stays independent. The merged path never makes a test owed
 that the decision did not owe: an increment that cites no §10 test is
 sent to a GREEN brief (`--kind increment`) before any tester reason is
 weighed. `brief.py` refuses the merged brief, with the reason and the
-fix, when it cannot read the band line, the plant's trust-path claims or
-the spec's §10 origins, and the increment goes to a tester. A bug
-reproduction owes a tester only where a spec's §10 row of origin `bug`
-names it; a contained-lane defect fix keeps one worker (the owner's
+fix, when it cannot read the band line or the plant's trust-path claims,
+and the increment goes to a tester; a contained-lane defect fix keeps one worker (the owner's
 decision of 2026-11-11). Only the session writes grill.md; workers report
 what they did in the handback (`rule.grill`).
 
 On the security path, a probe the security spawn left that fails for the
-right reason is that finding's RED, named by the session with its failing
-run; a fresh `tester` is spawned only where a finding owes a test no
-probe pins.
+right reason is that finding's proof, named by the session with its failing
+run. No tester is spawned for findings.
 
-- **RED** (Path C): write the tests §10 designed for the increment,
-  dropping or merging a case that on contact with the code only reads
-  back a value or duplicates another, with one line of reason in its §10
-  row (a missing case goes back to the design); confirm they fail
+- **RED** (Path C): write the test the increment cites, and no other; a
+  case that looks missing is something to run; confirm they fail
   because the *behavior* is missing (not an import or a name); if RED for
   the right reason is unreachable, the test or the contract is wrong. A
   test that passes on its first run is classified, never forced red:

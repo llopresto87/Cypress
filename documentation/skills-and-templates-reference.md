@@ -928,16 +928,14 @@ observable from outside, each with a `Check` kind, plus a declared-values
 table); §5 non-functional (only binding constraints); §6
 data shapes; §7 failure modes (architect + security adversarial cases); §8
 examples (happy, edge, failure, with real values); §9 acceptance criteria
-(product, measurable, mapped to contracts); §10 test design (tester; one
-row per risk, its Covers cell naming the `test` contracts; statuses
+(product, measurable, mapped to contracts); §10 tests (architect; one
+per user flow and per refusal, its Covers cell naming the contracts; statuses
 `pending`/`red`/`green`/`skipped`); §11 open questions (a spec with
 open questions stays `draft`).
 
 **The sign-off rule.** A sign-off is a specialist's check of its own
 sections, given in the same visit and ticked by the session; the owner signs
-nothing. A spec is signed with product ✓, architect ✓, tester ✓ (the review of
-every contract's kind; none when no contract is `test` or `covered` and no trust
-path), and security ✓ (when it touches auth, secrets, payments, uploads,
+nothing. A spec is signed with product ✓, architect ✓ and security ✓ (when it touches auth, secrets, payments, uploads,
 external integrations, or AI behaviors). Sign-off goes in §0, the signed spec
 stays `draft` and is enough to implement against, and `active` lands with the
 first evidence its contracts declare. An edit re-opens only the tick whose
@@ -957,15 +955,14 @@ reproduce it, fix the code, with its protection chosen by `test-first.known-bug`
 both partial → back up to brainstorm/specify).
 
 **The kind (`spec-author.contract-kind`).** Each contract's `Check` line names
-the cheapest evidence that would show it wrong: an existing test (`covered`), a
-named run (`run`), a reading (`review`), and only when none of those would show
-it, a new test (`test`). When the architect cannot tell, it names the failure it
-fears: one with a victim no existing check or run would show is `test`, and on a
-trust path doubt makes the kind `test`.
+what shows it holds: running the feature (`run`, the usual kind), an existing test
+(`covered`), or a reading (`review`). A contract never creates a test; it is `test`
+when the test of its user flow passes through it. When the architect cannot tell, it
+is `run`; on a trust path doubt makes the kind `test`, once, where the rule is
+enforced.
 
 **When to use.** Whenever a feature, endpoint, job, function, or AI
-interaction needs a contract the tester can encode and the implementer can
-satisfy.
+interaction needs a contract the implementer can satisfy and a run can show.
 
 ---
 
@@ -981,27 +978,17 @@ cover it · design the §10 test set before any increment · consolidate or
 shrink a test suite, duplicate or expensive tests · delete or merge a test,
 which survivor still catches it.
 
-**What it does.** Designs a spec's whole test set once, before any test is
-written, from what already proves it, and shrinks one that is inherited or has
-outgrown its code. Whether a single test is owed, and its shape, stay with
-`skill.test-first`.
+**What it does.** Lists a spec's tests from its user flows, and shrinks a suite that
+is inherited or has outgrown its code. Whether a single test is owed, and its shape,
+stay with `skill.test-first`.
 
-**Designing the set (`suite-design.set`).** The tester designs a spec's whole
-verification in §10 while the spec is specified (`protocol.specify` phase 4),
-before any test code and before any increment exists. It first surveys what
-exists at the spec's scope: the tests and what they actually assert, the runs
-and gates that already reach the behavior, the setup they share. Each case is
-designed for one mechanism that can fail differently, gets every contract it
-can assert, and extends the class that owns the behavior; overlaps are merged
-on paper. A contract may owe no new test, and an increment may cite none. Only
-the design adds a case, and increments are cut from it. A RED writer may drop
-or merge a designed case that, on contact with the code, only reads back a
-value or duplicates another, with one line of reason in its §10 row (the
-owner's decision of 2026-11-10); a case that looks missing goes back to the
-design as a question. No plan schedules a pass to shrink what the design
-produced (the owner's decision of 2026-11-02). The worker who writes the code
-writes its tests; only tests a separate tester owes are written ahead, in one RED
-wave. The mutation pass is batched at the end.
+**The set (`suite-design.set`).** The architect lists what a user comes to do. Each
+flow leaves one test, which covers the contracts it passes through, written last by
+whoever built the flow. Each point that enforces access, money or the safety of data
+leaves one refusal, written ahead by a separate tester on a trust path. A shipped
+defect later adds its reproduction. A contract no flow test reaches is proved by a
+run. `spec-lint.py` refuses an unwritten row whose origin is only that a contract
+exists. A ruling or a finding adds no row and no case.
 
 **Shrinking (`suite-design.shrink`).** An inherited suite, or one written
 before the design existed, is cut by its own increment after a read-only
@@ -1046,24 +1033,13 @@ test.", reaches all four.
 
 **The evidence decision (`test-first.proportionate-checks`).** This is the one
 decision procedure for whether a check exists and which evidence suffices.
-Correctness is mandatory and a test is one instrument for showing it. **The
-default is no new test**: the burden of proof sits with the proposed test, and
-no method, template, role or lint owes one by itself. The procedure names the
-victim (what breaks, and for whom, if the check is absent, and the failure must
-be realistic); reads the evidence that exists, judged by what it asserts and
-never by its name or its passing, and cites it as `covered` when it suffices;
-classifies the change by its consequence in a table (a refactor re-runs the
-existing checks, a presentation change is reviewed, declarative configuration
-is proved by an existing check or the cheapest real run, a bug an existing
-check exposed re-runs that check, an escaped defect extends the check that
-should have caught it first, a trust surface gets adversarial evidence at the
-enforcement point); chooses the cheapest evidence that would show the change
-wrong, an existing check, then a named run, then a review; and justifies any
-new test in one line of its spec §10 row: the defect it catches, who is hurt,
-why the existing evidence misses it, and why its level is right. A test with no
-such row is not written. A spec orders at most one
-test for every four contracts (`test-first.budget`): one example stands for its class, and wording, positions and markup nobody depends on are not pinned. A review
-finding is not a new test by itself. Mutation proof and planted violations belong only to the
+Correctness is mandatory and is shown by running the feature the way its user does.
+**The default is no new test.** Three events create a test and nothing else does: a user flow is finished, a shipped defect is fixed, or someone must be refused access, money or data. No
+contract, failure mode, edge case, finding, mutant, template or lint owes one.
+Everything else is run with inputs that tell right from wrong and the result
+reported, or cited to an existing check, or read. A worry is a reason to run
+something now, not to automate it. Wording, positions and markup nobody depends on
+are not pinned (`test-first.budget`). Mutation proof and planted violations belong only to the
 classes `delegation.mutation-at-end` names.
 
 **Test level selection.** Pick the lowest, cheapest stable level that detects
@@ -1434,18 +1410,14 @@ related grill/ADRs/wiki, supersedes/superseded-by, `Contract form: kinds`,
 Scope (in/out); §3 User-facing behavior (product); §4 Functional contracts
 (architect; one Given/When/Then per contract, stable `UPPER_SNAKE_SLUG`s §10
 cites, a `Check:` line per contract of kind `test`, `run`, `review` or
-`covered` with that kind's evidence, the default being no new test so that
-`test` means no existing check or cheaper run would show the contract wrong, a
-`Challenge` line where the tester
-challenged the kind, and a Declared values table for values with nothing to get
+`covered` with that kind's evidence, `run` being the usual one, and a Declared values table for values with nothing to get
 wrong); §5 Non-functional requirements (only the binding ones); §6 Data
 shapes (language-agnostic YAML, cross-link native schemas); §7 Failure modes
 (architect + security adversarial); §8 Examples (happy, edge, failure, with
 real values); §9 Acceptance criteria (product, measurable, mapped to
 contracts or to a declared value as `DV:<value>`);
-§10 Test design (tester; risk → test `file::name` → Covers → origin → status,
-and for a new test a few words on why the existing evidence misses it;
-a legacy spec keeps contract → test name → file → level → status); §11
+§10 Test design (architect; risk → test `file::name` → Covers → origin → status,
+one row per user flow and per refusal; a legacy spec keeps contract → test name → file → level → status); §11
 Open questions (a spec with open questions is still `draft`); §12 Changelog.
 In a spec of the earlier form the contract slugs in §4 are what `spec-lint.py`
 scans for in tests; in the kinds form the §10 Covers cell is the link, and
@@ -1743,7 +1715,7 @@ directory exits 1.
 unique; a §9 criterion that "maps to" a slug maps to a declared one (a
 hyphenated label such as `AC-P23` is not read as a slug); a
 *signed* spec (product, architect, tester ticked in §0) or a live one has a
-§10 test-mapping row per contract (`pending` is a value); a live spec
+`Check: run` line or a §10 row per contract; a live spec
 carries its sign-offs, except a back-written one, which had no promotion to
 sign and is refused if it carries them anyway (a promotion nobody signed); an
 `implemented` spec has no §10 row still `red` or `pending`. Status is read
@@ -1775,9 +1747,9 @@ holds; `run`, a command in backticks, and once the spec is live `→ <result>`;
 `review`, `pending` before it is live and `confirmed by reviewer spawn <id>`
 after; `covered`, the `path::name` of an existing test. A §10 row marked
 `dropped:`, `merged into` or `removed:` covers nothing. The declared-values
-table takes one `run` or `review` Check line for the whole table. A spec of the
-kinds form with no `test` or `covered` contract and no trust path owes no §10
-rows and no tester sign-off. A spec in the earlier form may label single
+table takes one `run` or `review` Check line for the whole table. An unwritten §10
+row of origin `design` fails: a contract alone creates no test. A spec of the
+kinds form owes no tester sign-off. A spec in the earlier form may label single
 contracts; its unlabelled ones keep the slug-in-test link, and a converted spec
 keeps that link until it has a risk table. When any spec uses the form, the run
 prints `contracts by kind:` with counts.

@@ -84,11 +84,11 @@ EAGER_BUDGET = 41_600
 # Per-skill boilerplate in a Copilot instruction file, measured from an install.
 COPILOT_POINTER_OVERHEAD = 5_644
 # Harness -> (recorded bytes, reason). A debt that may only shrink.
-# 67_065 -> 67_083 on 2026-12-22: the owner accepted the difference for ADR-0041's kernel text.
+# 67_065 -> 67_054 on 2026-12-22: the owner accepted the difference for ADR-0041's kernel text.
 EAGER_EXEMPTIONS: dict[str, tuple[int, str]] = {
-    "claude-code": (67_083, "the main session plays the orchestrator: its charter and always_loads "
+    "claude-code": (67_054, "the main session plays the orchestrator: its charter and always_loads "
                             "ride in the output style (owner decision, 2026-11-09)"),
-    "opencode": (67_083, "the orchestrator is the default agent, so its charter and always_loads "
+    "opencode": (67_054, "the orchestrator is the default agent, so its charter and always_loads "
                          "are the main session's system prompt (owner decision, 2026-11-10)"),
 }
 
@@ -1659,9 +1659,9 @@ TEXT_RULES = (
     ("BRIEF_DERIVES_THE_SPAWN_EFFORT", "require", lambda: ["core/method/delegation-cycle-economy.md"],
      r"one `tester` spawn \(`--kind amend`, low\) carries every test amendment.*?`--kind fix`, low",
      {"collapse": True}),
-    # its findings take one tester (RED) then one implementer (GREEN), so no implementer writes tests
+    # its findings go straight to one implementer
     ("TRUST_PATH_TAKES_THE_SECURITY_PASS", "require", lambda: ["protocols/test-first.md"],
-     r"findings and those reviewer findings go to one fresh `tester`.*?then one fresh `implementer`",
+     r"No tester is spawned for findings\. One fresh `implementer`",
      {"collapse": True}),
     ("ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES", "require", lambda: ["protocols/graft.md"],
      re.escape("install.sh claude-code --check"),
@@ -1672,29 +1672,16 @@ TEXT_RULES = (
         "- **Contract form:** kinds", "on a trust path doubt makes the kind `test`",
         "### Declared values", "A legacy spec (no `Contract form` line)",
         "| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |")],
-    # the architect sets each kind; a kind kept against the tester's challenge goes to the owner
     ("ARCHITECT_SETS_EACH_CONTRACT_KIND", "require", lambda: ["agents/01-architect.md"],
      re.escape("You set each contract's kind"), {"collapse": True}),
-    ("ARCHITECT_SETS_EACH_CONTRACT_KIND", "require", lambda: ["skills/spec-author/SKILL.md"],
-     re.escape("goes to the owner as a numbered decision"), {"collapse": True}),
-    ("TESTER_MAY_CHALLENGE_A_KIND", "require", lambda: ["agents/04-tester.md"],
-     re.escape("review every contract's kind and may challenge one"), {"collapse": True}),
-    ("TESTER_MAY_CHALLENGE_A_KIND", "require", lambda: ["skills/spec-author/SKILL.md"],
-     re.escape("reviews every contract's kind and may challenge one"), {"collapse": True}),
-    # a RED writer may drop or merge a designed case with one line of reason; adding stays the design's
-    *[("RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE", "require", lambda f=f: [f],
-       re.escape("may drop or merge a designed case"), {"collapse": True})
-      for f in ("agents/04-tester.md", "skills/suite-design/SKILL.md")],
-    ("RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE", "forbid",
-     lambda: ["agents/04-tester.md", "skills/suite-design/SKILL.md", "protocols/grill.md"],
-     r"merges? or drops? no\b|added, merged or dropped", {}),
-    # §10 is designed only where a test is owed, after a survey of the suite
-    *[("SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED", "require", lambda: ["protocols/specify.md"],
-       re.escape(s), {"collapse": True}) for s in (
-        "no test-design spawn and no tester sign-off", "already asserts is `covered`")],
-    # logic under a run or review contract its evidence would not catch re-opens the kind
-    ("REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC", "require", lambda: ["agents/03-reviewer.md"],
-     re.escape("re-opens the contract's kind"), {"collapse": True}),
+    # a test comes from a finished user flow, a shipped defect or a refusal, never from a contract or a finding
+    *[("TESTS_COME_FROM_EVENTS_NOT_CONTRACTS", "require", lambda f=f: [f], re.escape(s), {"collapse": True})
+      for f, s in (("skills/test-first/SKILL.md", "A test is created by one of three events, and by nothing else"),
+                   ("skills/suite-design/SKILL.md", "The set follows the user flows, never the contracts"),
+                   ("skills/spec-author/SKILL.md", "A contract never creates a test"),
+                   ("templates/spec.template.md", "A contract never creates a test"),
+                   ("protocols/specify.md", "No tester is spawned to design tests or to sign"),
+                   ("protocols/test-first.md", "No tester is spawned for findings"))],
     # a brief names what the worker reads apart from what it writes; a dependency found widens reading only
     *[("BRIEF_SEPARATES_READING_FROM_WRITING", "require", lambda f=f: [f], re.escape(s), {"collapse": True})
       for f, s in (("core/method/delegation-briefs.md", "The write list bounds edits, not understanding"),

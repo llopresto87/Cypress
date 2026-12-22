@@ -432,7 +432,7 @@ brief; playing the role in the chat does not count.
 | `architect` | System boundaries, ADR-worthy decisions, contracts between modules and the kind that says how each is checked. |
 | `implementer` | GREEN-phase code once a spec and each contract's declared evidence exist; the whole cycle on the merged path for low-risk work. |
 | `reviewer` | Auditing a diff against spec, plan, tests, graph. |
-| `tester` | The spec's verification design (§10), review of each contract's kind, the REDs a test is owed for, the gates that need judgment, the regression corpus. |
+| `tester` | The refusal tests of trust paths, the reproduction of shipped defects, the gates that need judgment, the regression corpus. |
 | `security` | Threat models, auth, secrets, supply chain, AI abuse. |
 | `pentest` | Hands-on authorized penetration testing; reproduce → fix → re-verify. |
 | `reliability` | Deploy, observability, rollback, capacity, cost; infra from scratch. |
@@ -764,12 +764,12 @@ increment`) before it weighs any tester reason, whatever its label. A defect fix
 decision of 2026-11-11): the implementer sees the reproduction fail before the
 fix, keeps the test when one was owed, and a separate reviewer spawn follows.
 
-Building the product is the work, and its tests are the small part
-(`test-first.budget`). A spec orders at most one test for every four contracts, or
-three in a small spec, and `spec-lint.py` refuses a longer list while any of it is
-unwritten. The owner can raise it with `Test limit: N — <why>` in §0. The brief says
-how many tests to write and to write no others. `cycle.py precheck` prints the test
-and code lines of an increment, and `cycle.py test-size` those of the project.
+Three events create a test and nothing else does: a user flow is finished, a shipped defect is fixed, or someone must be refused access, money or data
+(`test-first.proportionate-checks`). A contract, a review finding, an edge case or a
+surviving mutant never does; each is settled by running the feature. The brief names
+the tests the plan cites and says to write nothing else, and `brief.py` refuses to
+start a tester for findings. `cycle.py precheck` prints the test and code lines of an
+increment, and `cycle.py test-size` those of the project.
 
 #### The full suite runs once, when the batch is done
 
@@ -895,11 +895,9 @@ path, and there is no separate `implement` protocol).
 
 Every non-trivial behavior has a spec at `docs/graph/specs/SPEC-NNNN-*.md`,
 authored jointly by product (user-facing layer), architect (functional
-contracts, each with the kind that says how it is checked: `test`, `run`,
-`review` or `covered`), and tester (a risk-based test design in §10, and a
-challenge to any kind it doubts). A spec is finished when its authors sign off
-on the same document; the tester signs where a test is owed or a trust path is
-touched. A sign-off is a specialist's check of its own sections, and the owner
+contracts, each with the kind that says how it is checked: `run`, `review`,
+`covered` or `test`, and one §10 test per user flow). A spec is finished when its authors sign off
+on the same document. A sign-off is a specialist's check of its own sections, and the owner
 signs nothing: a signed `draft` is enough to plan, test and implement against,
 a tick stands until an edit changes what it confirmed, and the session moves
 every later status itself. Specs use stable section numbers (§1–§12) so
@@ -919,15 +917,14 @@ Evidence authorizes production code, and the default is no new test
 decided on 2026-11-30 that the doctrine a plant receives moves from mandatory
 test-first to mandatory evidence-first, with test-first where a test is owed.
 Every change owes the cheapest evidence that would show it wrong: an existing
-check, a declared run or review, a structural guarantee, or a new test only
-where one earns its place. The burden of proof sits with the proposed test.
+check, a declared run or review, or a structural guarantee. Three events create a test and nothing else does: a user flow is finished, a shipped defect is fixed, or someone must be refused access, money or data.
 
 `protocol.test-first` has three evidence paths (`test-first.cycle`). A
 `covered` contract, or a bug an existing check exposed, takes the existing
 check: name it, see it fail where it reproduces a defect, make the change,
 re-run it. A `run` or `review` contract takes its named run or review, recorded
-in the hand-back or confirmed by the reviewer. A `test` contract, whose §10 row
-justifies the test, runs RED → GREEN → REFACTOR → COMMIT with RED seen failing
+in the hand-back or confirmed by the reviewer. An increment that cites a §10
+test runs RED → GREEN → REFACTOR → COMMIT with RED seen failing
 for the right reason first. An increment on the first two paths has no RED
 phase, no tester spawn and nothing recorded as an exception. The architect
 settles each contract's kind at specify, the plan copies it into each
@@ -935,12 +932,10 @@ increment's `Run:` or `Review:` field, and a declaration that holds logic (a
 pattern, a condition, an order) still owes the evidence that would show that
 logic wrong (`grill.increment-shape`).
 
-How a spec's whole test set is designed, once and before any test, and how a
+How a spec's tests follow its user flows, never its contracts, and how a
 suite that is inherited or has outgrown its code is shrunk, is
 [`skill.suite-design`](skills/suite-design/SKILL.md). In a spec of the kinds
-form, the §10 Covers cell links each test to the contracts it covers. A RED
-writer may drop or merge a designed case that only reads back a value or
-duplicates another, with its reason in the §10 row. A test that catches nothing
+form, the §10 Covers cell links each test to the contracts it covers. A test that catches nothing
 is removed by its writer inside the same unit of work; an older one leaves only
 on the owner's confirmation, and the worth check (`docs/graph/worth-check.py`)
 lists the batch to confirm. The check spares a test by what the plant declares:
@@ -1630,7 +1625,7 @@ beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 975 lines (`protocols/graft.md`) and the median is 169 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 975 lines (`protocols/graft.md`) and the median is 166 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -2155,8 +2150,8 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-registration-notice"></a>The installer prints a notice about when new agents become usable | `install.sh` (`log_registration_notice`) | **not a control**: advice, printed at install | It checks nothing. When a host picks up newly placed agent files is host-dependent | [host capability matrix, Specialist discovery/registration](documentation/host-capability-matrix.md) |
 | <a id="enf-graph-lint"></a>A graph node's contract, and one home per `owns:` key | `templates/knowledge-graph/graph-lint.py` | **soft** in its lint mode; **not a control** for `--plan`, `--graph` and `--warn`, which exit 0 | A well-formed node that states something false passes. In a plant it holds only when someone runs it | [knowledge-graph skill](skills/knowledge-graph/SKILL.md) |
 | <a id="enf-spec-lint"></a>A spec's shape, and each live contract's evidence by its kind | `templates/knowledge-graph/spec-lint.py` | **soft** | In the earlier form a contract slug found in a test file's code, a name, a label or a string, counts as covered, and so does a contract a plan increment marks `none — <why>; proved by <run>`; no tool checks that the run happened. In the kinds form the evidence is read as text: the test a §10 Covers cell cites must exist, and nothing checks that it asserts the contract; a `run` result and a reviewer spawn id are taken as written, and the id is not compared with the spawn log. A converted spec keeps its earlier §10 link until it has a risk table | [specify protocol](protocols/specify.md) |
-| <a id="enf-contract-kind"></a>Each contract says how it is checked (`test`, `run`, `review` or `covered`), set by the architect and open to the tester's challenge | `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **soft** for a `Check` line on every contract of a spec that declares `Contract form: kinds`; **judgment** for whether the kind fits (the architect, the tester's challenge, the owner on a kind the architect keeps against it, then the reviewer's first review) | A spec in the earlier form needs no `Check` line, and its unlabelled contracts read as `test`. No tool reads the code to see whether a `run` or `review` contract's declared evidence would show its logic wrong; the reviewer's first review is the only check. A spec that marks no trust path and has no `test` or `covered` contract gets no tester sign-off, so a `Trust path: no` written in error skips the tester | [spec-author skill](skills/spec-author/SKILL.md) |
-| <a id="enf-test-size"></a>A spec orders few tests, each in one sentence | `templates/knowledge-graph/spec-lint.py`, `tools/brief.py`, `tools/cycle.py` | **soft**: `spec-lint.py` fails while a spec over its limit (one test per four contracts, at least three) still has an unwritten test, or an unwritten row is over 300 characters; the brief states how many tests to write | Nothing stops a worker writing more; `cycle.py precheck` prints test against code and the review decides. A spec with the older §10 table is not counted, and splitting contracts raises the limit |
+| <a id="enf-contract-kind"></a>Each contract says how it is checked (`test`, `run`, `review` or `covered`), set by the architect | `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **soft** for a `Check` line on every contract of a spec that declares `Contract form: kinds`; **judgment** for whether the kind fits (the architect, then the reviewer's first review) | A spec in the earlier form needs no `Check` line, and its unlabelled contracts read as `test`. No tool reads the code to see whether a `run` or `review` contract's declared evidence would show its logic wrong; the reviewer's first review is the only check. A `Trust path: no` written in error skips the separate tester | [spec-author skill](skills/spec-author/SKILL.md) |
+| <a id="enf-test-size"></a>A test is created by a finished user flow, a shipped defect or a refusal, never by a contract or a finding | `templates/knowledge-graph/spec-lint.py`, `tools/brief.py`, `skills/test-first/SKILL.md` | **soft**: `spec-lint.py` fails on an unwritten §10 row whose origin is only a contract (`design`), and `brief.py` refuses a tester brief for findings; **judgment** for whether a row called `flow` is a user flow | A spec in the earlier form states no origin. Nothing stops a worker writing a test nobody ordered; the review names it for removal |
 | <a id="enf-worth-check"></a>A test whose only assertions read back a literal its change adds is refused | `tools/worth-check.py` (placed into every plant's graph), `templates/docs/runbooks/verification.md` | **soft** when it is run: exit 1 on a flagged test that is neither kept nor in the baseline; **not a control** in a plant whose `spec-lint.py` sets no `TEST_GLOBS`, where it prints that it is not configured and exits 0 | It is a static heuristic with no model, and it errs toward sparing: a read-back test that also calls into code, or reads a file a setup hook's code wrote, passes. It spares by what the plant declares: a test whose §10 row has origin `bug` or `security control`, and a test that reads or imports a file on a marked trust path, found through the plant's source index and `graph-lint.py --trust-claims`. A §10 row that maps a test decides alone, so the test's name spares nothing. The word list (names, decorators, markers, comments and identifiers, never string contents) applies to a test no §10 row maps, and its security words only in a plant that marks no trust path. When the trust paths cannot be consulted, the run prints `trust paths not consulted: <reason>` and falls back to the words. So in a plant that marks trust paths, a security test off them with no §10 row is flagged, and a keep line or its §10 row is the remedy. A test the source index reaches only through its floor is spared, and its reason names the test's own path. An assertion in a helper, a golden file and a snapshot are reported `not judged` and counted with the not checked. It reads Python and TypeScript or JavaScript, with each parametrized test's literal values; every other test file, a parametrized table it cannot read and a computed title are listed as not checked. A setup file named only in the runner's configuration is not read, so a good test that reads its output can be flagged and is kept with a keep line. A `worth-check: keep — <reason>` line above a test keeps it on the writer's word. In a plant it holds only where the verification runbook or a session runs it | [SPEC-0009](docs/specs/SPEC-0009-worth-check.md) |
 | <a id="enf-worth-baseline"></a>The worth baseline only shrinks | `tools/worth-check.py` (`--write-baseline`), the baseline file the plant keeps in its graph | **soft**: a later `--write-baseline` refuses to add a test | The first write is free and records whatever is flagged that day, and a deleted baseline reads as no baseline, so the next write starts it afresh (**detective**: only the diff of the tracked file shows it). The file is plain text the plant tracks in Git, so a line added by hand passes, and only the history shows it | [SPEC-0009](docs/specs/SPEC-0009-worth-check.md) |
 | <a id="enf-test-removal"></a>A test that catches nothing leaves only through its writer inside its own unit of work, or on the owner's confirmation by name | `protocols/test-first.md`, `tools/worth-check.py` (`--removal-list`), `templates/knowledge-graph/spec-lint.py` | **judgment** for each removal (the writer inside its unit of work; the owner for an older test); **not a control** for `--removal-list`, which prints the batch and exits 0; **soft** for a §10 row marked `removed:`, which the spec lint counts as covering nothing | `--removal-list` holds every test back, with the reason, when the plant's trust paths were not read in full or a spec could not be opened, and a test of §10 origin `bug` or `security control` never reaches the batch; the list still only prints. No tool sees a test deleted without the owner's confirmation. A deleted test whose §10 row still cites it is caught only once the spec is live, when the cited test no longer exists. That graft and grow remove no test is protocol text | [test-first protocol](protocols/test-first.md) |

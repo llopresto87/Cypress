@@ -210,7 +210,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 7
 
 ### Increment 9: T4, T5, T6 the authoring surfaces teach the contract kinds
-- Spec contracts: SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/ARCHITECT_SETS_EACH_CONTRACT_KIND, SPEC-0005/TESTER_MAY_CHALLENGE_A_KIND, SPEC-0005/RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE, SPEC-0005/SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED, SPEC-0005/REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC, SPEC-0005/NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST
+- Spec contracts: SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/ARCHITECT_SETS_EACH_CONTRACT_KIND, SPEC-0005/TESTS_COME_FROM_EVENTS_NOT_CONTRACTS, SPEC-0005/NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST
 - Files touched: `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `agents/{01-architect,03-reviewer,04-tester}.md`, `skills/test-first/SKILL.md`, `protocols/grill.md`, `documentation/*`, `DOCUMENTATION.md`, `tests/seed-lint.py`, `docs/specs/SPEC-0005-cycle-economy.md`
 - Tests to write (RED): seven `TEXT_RULES` rows in `tests/seed-lint.py`, seen red (23 findings) before the text
 - Behavior added: the template, the spec-author skill and the charters carry the four kinds, the declared-values table, the risk-based §10 and the tester's challenge; a RED writer may drop or merge a designed case with a recorded reason
@@ -350,3 +350,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-10: plan opened as the record of round 8.4.0, built on 8.3.2. `tests/run.sh` `ACTIVE_PLAN` moves here from the 8.3.2 plan, so the gate holds the contracts this round adds.
 - 2026-11-10: plan opened as the record of round 8.5.0 (the tester surfaces), built on 8.4.0. Increments 1 to 7 are carried from the 8.4.0 plan; increment 8 is phase 1. `tests/run.sh` `ACTIVE_PLAN` moves here.
 - 2026-12-22. SPEC-0008 retired four contracts; the row that named them names their successor, HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER.
+- 2026-12-22. SPEC-0005 retired four contracts; rows that named them name TESTS_COME_FROM_EVENTS_NOT_CONTRACTS.

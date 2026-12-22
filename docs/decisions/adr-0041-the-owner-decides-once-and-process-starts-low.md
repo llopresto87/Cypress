@@ -74,15 +74,17 @@ would keep about 68% of that test code.
    runs the full suite once, when the batch is done. The owner ruled this on
    2026-12-22.
 
-7. **Few tests, and most effort on the product.** In the project with the worst
-   ratio, testers took 33% of all agent tokens and implementers 23%, and its specs
-   ordered 1,387 tests for 799 contracts. A spec now orders at most one test for
-   every four contracts, each in one sentence, checked before any is written. The
-   worker who writes the code writes its test, whatever the label; only a trust
-   path keeps a separate tester. The owner ruled on 2026-12-22 that the problem is
-   too many tests and too much effort on them, not the length of one, and that
-   refusing a commit is too drastic. What was written is reported and reviewed.
-   One in four is a judgment, not a measurement; the owner can raise it per spec. A finding or a
+7. **Events create tests; requirements do not.** In the project with the worst
+   ratio, testers took 33% of all agent tokens and implementers 23%. Each step
+   turned its own output into tests: every contract owed one, a tester was
+   spawned to design them before any code, review rounds grew one spec from 49
+   to 303 contracts, and findings and surviving mutants each became more. A test
+   is now created only when a user flow is finished, a shipped defect is fixed,
+   or someone must be refused access, money or data. The rest is proved by
+   running the feature. The test-design step, the tester for findings and the
+   test from a mutant are gone, and whoever builds a flow writes its test. The
+   owner ruled on 2026-12-22 against refused commits, line limits and counts:
+   a cap leaves the cause in place. A finding or a
    surviving mutant is not a new test. This supersedes two owner defaults: one
    RED wave for a whole spec (2026-10-14) and the two-label band (2026-11-10).
 

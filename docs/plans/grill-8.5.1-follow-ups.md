@@ -230,7 +230,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 7
 
 ### Increment 9: T4, T5, T6 the authoring surfaces teach the contract kinds
-- Spec contracts: SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/ARCHITECT_SETS_EACH_CONTRACT_KIND, SPEC-0005/TESTER_MAY_CHALLENGE_A_KIND, SPEC-0005/RED_WRITER_MAY_DROP_OR_MERGE_A_DESIGNED_CASE, SPEC-0005/SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED, SPEC-0005/REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC, SPEC-0005/NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST
+- Spec contracts: SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/ARCHITECT_SETS_EACH_CONTRACT_KIND, SPEC-0005/TESTS_COME_FROM_EVENTS_NOT_CONTRACTS, SPEC-0005/NO_SURFACE_OWES_EVERY_CONTRACT_A_TEST
 - Files touched: `templates/spec.template.md`, `skills/spec-author/SKILL.md`, `protocols/specify.md`, `agents/{01-architect,03-reviewer,04-tester}.md`, `skills/test-first/SKILL.md`, `protocols/grill.md`, `documentation/*`, `DOCUMENTATION.md`, `tests/seed-lint.py`, `docs/specs/SPEC-0005-cycle-economy.md`
 - Tests to write (RED): seven `TEXT_RULES` rows in `tests/seed-lint.py`, seen red (23 findings) before the text
 - Behavior added: the template, the spec-author skill and the charters carry the four kinds, the declared-values table, the risk-based §10 and the tester's challenge; a RED writer may drop or merge a designed case with a recorded reason
@@ -406,7 +406,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 23
 
 ### Increment 25: Evidence-first: evidence authorizes a change, a test only where one is owed
-- Spec contracts: SPEC-0008/NO_TEST_INCREMENT_OWES_NO_TESTER, SPEC-0005/TRUST_PATH_TAKES_THE_SECURITY_PASS, SPEC-0005/BRIEF_DERIVES_THE_SPAWN_EFFORT, SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC, SPEC-0005/CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE
+- Spec contracts: SPEC-0008/NO_TEST_INCREMENT_OWES_NO_TESTER, SPEC-0005/TRUST_PATH_TAKES_THE_SECURITY_PASS, SPEC-0005/BRIEF_DERIVES_THE_SPAWN_EFFORT, SPEC-0005/SPEC_TEMPLATE_TEACHES_CONTRACT_KINDS, SPEC-0005/CYCLE_DRIVER_PRINTS_THE_CYCLE_STATE
 - Files touched: `core/AGENTS.md`, `core/method/{engineering-posture,tiers,delegation,delegation-cycle-economy,security-controls,incident-posture}.md`, `core/method/mutation-economy.md` (new, moved verbatim), `skills/test-first/SKILL.md`, `skills/suite-design/SKILL.md` (new, moved verbatim), `skills/{spec-author,holistic-editing,adopt-existing}/SKILL.md`, `protocols/{test-first,verify,verify-new-gates,verify-disagreement,specify,grill,canonize}.md`, `agents/{00-orchestrator,01-architect,02-implementer,03-reviewer,04-tester,05-security,08-product,14-legal}.md`, `templates/{spec,adr,threat-model}.template.md`, the `templates/docs/` incident-response runbook, `skill-corpus/{mutation-verify,review-rendered-ui}.md`, `tools/{brief,cycle,delivery_rules,source_paths}.py`, `templates/knowledge-graph/source_paths.py`, `manifest.json`, `tests/{seed-lint.py,test-brief.sh,test-cycle.sh,test-worth-check.sh}`, `docs/specs/SPEC-000{5,8}-*.md`, `docs/decisions/adr-0035-evidence-authorizes-a-change.md`
 - Tests to write (RED): X749 (SPEC-0008 §10), seen red against the composer that weighed the tester reasons first; X508 extended with a `fixes SPEC-NNNN` subject (SPEC-0005 §10), seen red against the old subject pattern. The other four contracts keep the seed-lint rows that held them, their wording moved with the nodes
 - Behavior added: the owner decided on 2026-11-30 that evidence, not a new test, authorizes a change in the doctrine the seed ships, the default being no new test (ADR-0035): one decision procedure (`test-first.proportionate-checks`), three evidence paths (`test-first.cycle`), bug and characterization rules made conditional, mutation as discrimination with classified survivors, and the composer, the cycle driver and the delivery rules aligned with it
@@ -615,7 +615,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 42
 
 ### Increment 44: The owner decides once, and process starts low
-- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES, SPEC-0005/CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET, SPEC-0005/BRIEF_ORDERS_THE_TESTS, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES, SPEC-0005/CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET, SPEC-0005/TESTS_COME_FROM_EVENTS_NOT_CONTRACTS, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
 - Files touched: `core/AGENTS.md`, `core/method/`, `protocols/`, `agents/`, `skills/adr-writer/SKILL.md`, `skills/spec-author/SKILL.md`, `tools/cycle.py`, `tools/brief.py`, `templates/knowledge-graph/grill-lint.py`, `templates/knowledge-graph/spec-lint.py`, `docs/specs/SPEC-0005-cycle-economy.md`, `docs/decisions/adr-0041-the-owner-decides-once-and-process-starts-low.md`, `tests/test-cycle.sh`, `tests/test-brief.sh`
 - Tests to write (RED): X992 to X994 in `tests/test-cycle.sh`; the owner-order case of X952 in `tests/test-brief.sh`
 - Behavior added: a change starts at the lowest tier that fits, the owner's word settles process and is asked for once, a permission lasts for its unit of work, a design is held only by its own inputs, and one owner runs the full suite once per batch (ADR-0041). Graft moves a grown plant's waiting decisions and contradicting text once.
@@ -677,3 +677,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-21. Increment 43 records the harvest from grown plants: the install and graft contracts it added.
 - 2026-12-22. Increment 44 changes tiering, owner asks, design holds and test cadence (ADR-0041), from a reading of the plants' session records. Two small requests on a sample plant were done in the session with no worker. A full feature on this release is not run.
 - 2026-12-22. SPEC-0008 retired four contracts; the row that named them names their successor, HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER.
+- 2026-12-22. SPEC-0005 retired four contracts; rows that named them name TESTS_COME_FROM_EVENTS_NOT_CONTRACTS.

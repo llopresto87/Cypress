@@ -143,12 +143,13 @@ Head = tuple[int, int, str]    # (1-based line, level, text)
 # with the slug-in-test link, a labelled one owes its kind's evidence, and a
 # spec with no Check line at all lints exactly as before.
 FORM_RE = re.compile(r"^- \*\*Contract form:\*\*\s*kinds\s*$", re.M)
-TRUST_RE = re.compile(r"^- \*\*Trust path:\*\*\s*(?:yes|true)\b", re.M | re.I)
 CHECK_RE = re.compile(r"^- \*\*Check:\*\*[ \t]*(.*)$", re.M)
 DECLARED_RE = re.compile(r"^###\s+Declared values\s*$", re.M)
 BLOCK_END_RE = re.compile(r"^#{1,3}\s", re.M)
 KINDS = ("test", "run", "review", "covered")
-ORIGINS = ("design", "bug", "security control")
+# What creates a test (`test-first.proportionate-checks`). `design`, a test planned because a
+# contract exists, is read on a row already written and refused on one that is not.
+ORIGINS = ("flow", "bug", "security control", "design")
 ROW_STATUSES = ("red", "green", "pending", "skipped")
 # A §10 Test cell is `path::name`, the name running to the end of the cell: a
 # Python function, `Class::method`, or a TypeScript or JavaScript test's title
@@ -433,11 +434,6 @@ def check_evidence(value: str, live: bool) -> tuple[str, str | None, str]:
     return kind, None, ""
 
 
-TESTS_PER = 4        # contracts to one test, and never fewer than three tests (`suite-design.set`)
-TEST_LIMIT_RE = re.compile(r"^\s*-\s*\**Test limit:\**\s*(\d+)\s+[—–-]+\s+\S", re.M)     # §0, the owner's own number and why
-ORDER_CHARS = 300   # a §10 row orders one example; a longer one orders many (`suite-design.set`)
-
-
 def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
     """The rows of every §10 table headed `| Risk ... | Covers | ...`."""
     out: list[dict] = []
@@ -457,7 +453,7 @@ def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
             cells = row_cells(lines10[i][1])
             get = lambda k: (cells[col[k]] if col[k] is not None and col[k] < len(cells)
                              else "").strip()
-            out.append({"line": lines10[i][0], "risk": cells[0].strip(), "test": get("test").strip("`").strip(),
+            out.append({"line": lines10[i][0], "test": get("test").strip("`").strip(),
                         "covers": get("covers"), "origin": get("origin"),
                         "status": get("status")})
             i += 1
@@ -512,16 +508,6 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
     # A converted spec keeps its legacy §10 until the architect designs one by
     # risk: with no risk table, a test contract keeps the legacy link.
     form["risk_table"] = bool(rrows)
-    planned = [r for r in rrows if not re.match(r"accepted,?\s+untested\b", r["test"], re.I)
-               and not re.search(r"\bdropped:|\bremoved:|\bmerged into\b", r["status"], re.I)]
-    unwritten = [r for r in planned if r["status"].lower().startswith("pending")]
-    own = TEST_LIMIT_RE.search(secs.get(0, ""))
-    limit = int(own.group(1)) if own else max(3, len(checks) // TESTS_PER)
-    if unwritten and len(planned) > limit:
-        fails.append(f"{spec.name}: §10 orders {len(planned)} tests for {len(checks)} contracts, over {limit}; "
-                     f"{len(unwritten)} not written yet. Keep those that protect money, data, access or a result somebody "
-                     f"acts on, let one test cover several contracts, and prove the rest by a run, a review or an existing "
-                     f"test (suite-design.set)")
     for row in rrows:
         where = f"{spec.name}:{row['line']}"
         covers = [t.strip().strip("`").strip() for t in row["covers"].split(",")]
@@ -545,10 +531,10 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
         if st not in ROW_STATUSES:
             fails.append(f"{where}: §10 Status {row['status']!r} is not one of "
                          f"{', '.join(ROW_STATUSES)}")
-        if st == "pending" and len(row["risk"]) > ORDER_CHARS:
-            fails.append(f"{where}: §10 orders a test in {len(row['risk'])} characters, over {ORDER_CHARS}: everything listed "
-                         f"gets built. Say in one sentence what breaks and for whom; leave inputs, limits, methods and "
-                         f"setup to the test's writer, and drop what hurts nobody (suite-design.set)")
+        if st == "pending" and row["origin"].lower() == "design":
+            fails.append(f"{where}: §10 plans a test because a contract exists; a contract is proved by running the "
+                         f"feature (`Check: run`). Drop the row, or name what creates the test: `flow` (a user flow, "
+                         f"finished), `bug` (it broke), `security control` (someone must be refused) (suite-design.set)")
         if not covers:
             fails.append(f"{where}: §10 row covers nothing; name the contracts "
                          f"it tests in its Covers cell")
@@ -569,10 +555,6 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
     form_fails: list[str] = []
     form = read_form(spec, text, status, secs, form_fails)
     kind = form["kind"]
-    # Nothing to test: a new-form spec with no test or covered contract, off a
-    # trust path, owes no §10 rows and no tester sign-off.
-    nothing_to_test = (form["kinds_spec"] and not TRUST_RE.search(secs.get(0, ""))
-                       and not any(k in ("test", "covered") for k in kind.values()))
     slugs = CONTRACT_RE.findall(text)
     for dup in sorted({s for s in slugs if slugs.count(s) > 1}):
         fails.append(f"{spec.name}: contract {dup} is declared twice")
@@ -594,7 +576,7 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
                      f"{sorted(KNOWN_STATUSES)} exempts the spec from every check "
                      f"below, so it is refused rather than honoured")
     live = status in LIVE_STATUSES
-    if nothing_to_test and "tester" in missing:
+    if form["kinds_spec"] and "tester" in missing:      # no tester designs a new-form spec
         missing.remove("tester")
         is_signed = not missing
     # `back-written` means the spec was written AFTER the behaviour, so there
@@ -634,7 +616,7 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
                     f"covers it; add a row whose Covers cell names {slug}")
         for slug in sorted(owed - set(rows)):
             fails.append(f"{spec.name}: contract {slug} has no §10 test-mapping row"
-                         f" ({'signed' if is_signed else status} — the mapping is owed, status `pending` is a value)")
+                         f" ({'signed' if is_signed else status} — how it is proved is owed: give the contract `- **Check:** run — <command>`, or the row of the test it already has)")
         if status == "implemented":
             for slug, st in sorted(rows.items()):
                 if st in STILL_OPEN and slug in declared:

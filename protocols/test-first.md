@@ -57,8 +57,7 @@ are explicit and recorded in grill.md §9.
 ## Entry conditions
 
 - A spec in `docs/graph/specs/` covers the behavior being added or
-  changed, signed in its §0 (`draft` with product ✓ architect ✓, and tester ✓ where
-  it owes a test, is enough to start on either tier).
+  changed, signed in its §0 (`draft` with product ✓ architect ✓, is enough to start on either tier).
 - A plan exists in `docs/graph/plans/grill.md` §9 with the increments
   named, in dependency order, `grill-lint.py` green.
 - The relevant libraries are wikified in `docs/graph/libraries/`.
@@ -92,8 +91,8 @@ carries them. One increment may mix paths; each contract keeps its own.
   the reviewer's confirmation. A workflow run is evidence when it states its
   initial state, its inputs, what it did, what it expected and what it saw,
   and would fail if the behavior were absent.
-- **Path C — a new test.** A `test` contract, whose §10 row justifies the
-  test. RED → GREEN → REFACTOR → COMMIT as below, RED seen failing for the
+- **Path C — a new test.** The increment completes a user flow, fixes a defect
+  that had shipped, or adds a refusal on a trust path, and cites that §10 row. RED → GREEN → REFACTOR → COMMIT as below, RED seen failing for the
   right reason before any code.
 
 REVIEW and COMMIT close every path. One cycle per increment, in grill.md §9
@@ -145,8 +144,8 @@ increment writes a file `python3 docs/graph/graph-lint.py --trust-claims
 <files>` names (a path a `crosscut` node marked `trust: true` claims by its
 `repo:` or a file pattern), or §9 labels one of its contracts `security`.
 
-At RED the tester writes the controls of `method.security-controls` for each
-such contract (`brief.py --role tester --security-path` embeds its block),
+At RED the tester writes one control of `method.security-controls` for each
+point that enforces the rule (`brief.py --role tester --security-path` embeds its block),
 each aimed at the enforcement point rather than the surface that presents it:
 green then means the threat model holds, beyond the controls the spec plants.
 After REVIEW the session spawns `security` once (`brief.py --role security`,
@@ -155,31 +154,24 @@ finding on the covered files whatever its rating; it confirms the controls,
 runs each class against the diff, and leaves in the tree only a probe that failed
 and a control no existing test holds; the rest it deletes and names. Each finding is classified before it is fixed (reachable,
 what it would permit, and the owner of its cause, `protocol.recover`). A probe the security spawn left that fails for the
-right reason is that finding's RED: the session names it with its failing
-run in the pass record, and no tester rewrites it. Its findings and
-those reviewer findings go to one fresh `tester` (`brief.py --role tester
---kind findings --security-path`, medium) only where a finding owes a test no
-probe pins, and it writes their RED starting from the probe and control
-files; then one fresh `implementer` (`--kind trust,fix`, medium) greens them all,
-writing production files only; and one
+right reason is that finding's proof: the session names it with its failing
+run in the pass record. No tester is spawned for findings. One fresh
+`implementer` (`--kind trust,fix`, medium) fixes them all; and one
 light `security` re-check of that fix, and of the enforcement and assumptions
 it touched, closes the pass: one round, then COMMIT, or `protocol.recover` for
 what the re-check still breaks, where a cause that recurs reopens its decision.
 The session holds reviewer findings on the covered files for this pass: the
 security pass is their one fix round. When the increment's RED predates the security path, the
-security spawn writes the missing controls as probe files, and they are taken
-the same way.
+security spawn writes the missing control as a probe file.
 
 ### RED — write the failing test (Path C)
 
 1. Read the §10 tests this increment cites and the contracts they assert
    (`spec-lint.py --slice --refs SLUG`). Each contract is one
    Given/When/Then in the spec §4.
-2. Write exactly those tests, as the §10 design states them. A case
-   that looks missing or untestable goes back to the design as a
-   question (`delegation.question-file`); a case that only reads back a
-   value or duplicates another may be dropped or merged, with one line of
-   reason in its §10 row (`suite-design.set`). The
+2. Write exactly those tests. A case that looks missing is something to run,
+   not to add (`suite-design.set`); one that only reads back a value or
+   duplicates another is dropped, with the reason in its §10 row. The
    test says what broke; its §10 Covers cell links it to its contracts
    (a legacy spec's test carries each slug).
 3. Run the test. **Confirm it fails for the right reason**: through the
@@ -371,7 +363,7 @@ it. Then the proof follows how the bug was found.
    waits for the owner's go-ahead before any fix (`tester.bug-fix-loop`).
    Until the fix lands, the red is declared in the delivery as WIP with its
    failure record (`protocol.deliver`), never hidden.
-2. **It escaped.** Name the requirement it broke, the root cause, and why
+2. **It escaped**: it had shipped, or an increment had been accepted with it. Name the requirement it broke, the root cause, and why
    the existing checks missed it. Reproduce it once, and see the
    reproduction fail before the fix. Then choose the protection under
    `test-first.proportionate-checks`, cheapest first: correct, extend or

@@ -59,9 +59,8 @@ decision the owner did not write.
 
 **The merged path** (`tiers.execution-paths`), where a test is owed: one
 implementer sees it fail for the right reason, then writes the code, and
-records both runs. It takes a low-band increment off trust paths
-(`delegation.effort-scale`) and a contained-lane defect fix; a spec'd
-increment's §10 `bug` row owes a tester.
+records both runs. It takes every increment off trust paths
+(`delegation.effort-scale`) and a contained-lane defect fix.
 
 ## T1, the direct change (`tiers.direct-change`)
 

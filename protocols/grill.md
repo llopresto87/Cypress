@@ -104,7 +104,7 @@ when only the plan is being written.
 | 2 | §1 Artifact Discovery | orchestrator (router-bounded reads); an investigation-class worker for what the router does not bound | §2–§4 | — |
 | 3 | §5 Research Summary | `research-scout`, one spawn per dependency without a wiki page (`ingest-library`) | §1 | — |
 | 4 | §6 §7 §8 Decisions, Options, Architecture | `architect` → ADRs; `legal` inside its checkpoint | §5 | — |
-| 5 | §9 §10 Implementation and Verification Plan | `architect` slices; `tester` confirms each row's RED tests are writable and owns §10 | §8, spec §4 | phase 6 |
+| 5 | §9 §10 Implementation and Verification Plan | `architect` slices, and names in §10 where a gate differs | §8, spec §4 | phase 6 |
 | 6 | §11 Risks | `security` ∥ `reliability`; `legal` for externally-authored rules | §8 | phase 5 |
 | 7 | press (`grill.press`) | orchestrator; `devils-advocate` for `one-way` and `expensive` decisions | §9, §11 | — |
 | 8 | §12 §13 §14 §15 | orchestrator, in-session | phase 7 | — |
@@ -301,18 +301,16 @@ line keeps today's form, `none — <why>; proved by <run>` included, and
 `grill-lint.py` holds the fields to the kinds.
 
 `Tests to write (RED):` cites tests, it does not define them: the names
-of the spec's §10 tests this increment turns red, as the test design states
-them (`test-first.proportionate-checks`). A test the design shares between
+of the spec's §10 tests this increment turns red
+(`test-first.proportionate-checks`). A test the design shares between
 contracts is cited once, by the first increment whose behaviour it needs;
 later increments that rely on it cite it as already written. The planner
-cites the cases as §10 designed them: a case the plan seems to need and
-§10 lacks goes back to the tester as a design question before the
-increment is written.
+cites a flow's test in the increment that completes the flow, and `none` in
+the ones before it, which run what they built. Slicing creates no test.
 
 An increment is ready when it names its spec contracts, its cited §10 tests
 (or its `none`), the `Run:` or `Review:` its kinds call for, its rollback, and its
-dependencies, and, where a test is owed, the tester can write it from §10
-as designed. An increment missing any of them is re-sliced, and so is one
+dependencies. An increment missing any of them is re-sliced, and so is one
 that touches many files to add several behaviors.
 
 **Slice by behavior.** An increment is one coherent behavior, with its
@@ -327,8 +325,7 @@ and what stays unexposed until the end, and names the increment that completes i
 The reviewer reads that state as planned rather than as a defect, and nothing
 reports the behavior done before the completing increment lands.
 
-No plan schedules a pass to shrink the tests it is about to write: the
-design already merged the overlaps. A shrink increment is planned only for
+A shrink increment is planned only for
 tests already there (an inherited suite, one written before the spec's §10
 design existed, or one that has outgrown its code, `suite-design.shrink`); its `Tests to write (RED):` reads
 `none — shrink of <the inherited tests>`, and its gate is the suite staying

@@ -116,7 +116,6 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|android
 NOT_OURS_RE = re.compile(r"^(docs/graph|\.[\w-]+)/|(^|/)(node_modules|vendor|third_party|dist|build|target|generated)/|\.min\.")
 CODE_EXT = frozenset("c cc cpp cs cu css dart ex go groovy h hpp java js jsx kt kts lua m mjs php pl py rb rs scala scss "
                      "sh sql svelte swift ts tsx vue".split())
-TEST_FLOOR = 60   # added test lines under which size is not a question (`test-first.budget`)
 TEST_CASE_RE = (r"^[[:space:]]*(@(Test|ParameterizedTest|RepeatedTest)([^A-Za-z]|$)|(async )?def test_|func Test"
                 r"|#\[(tokio::)?test\]|(it|test|testWidgets)(\.[a-z]+)?\()")     # POSIX: git grep on macOS has no \s or \b
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
@@ -1680,8 +1679,6 @@ class Cycle:
             return ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
         test, code, ordered = size
         out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered"]
-        if test > max(TEST_FLOOR, code):
-            out.append("  more test than product: take out what the order does not name, or say in the handback why it is needed")
         return out
 
     def precheck(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:

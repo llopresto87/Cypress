@@ -650,17 +650,9 @@ case_contract_form_is_read() {
   run_rc 1 klint
   has -F "contract ERROR_COPY_READS_CLEARLY has kind 'maybe'"
   has -F 'test|run|review|covered'
-  # a test not written yet is ordered in one sentence (suite-design.set)
-  long="$(printf 'the %.0s' $(seq 80))"
-  kinds_reset; kedit '| A valid form is refused and the customer cannot submit |' "| $long |"; run_rc 0 klint
-  hasnt 'orders a test in'; kedit '| design | green |' '| design | pending |'
-  run_rc 1 klint; has -F 'orders a test in 319 characters, over 300'
-  # few tests: a longer list is refused until it is cut, or the owner raises it
-  kinds_reset; for i in 1 2 3; do kedit "$TEST_ROW" "$TEST_ROW
-${TEST_ROW/| green |/| pending |}"; done
-  run_rc 1 klint; has -F '§10 orders 4 tests for 4 contracts, over 3; 3 not written yet'
-  kedit '- **Contract form:** kinds' '- **Contract form:** kinds
-- **Test limit:** 4 — the owner asked for all of them'; klint > "$TMP/o" 2>&1 || true; out="$(cat "$TMP/o")"; hasnt '§10 orders'
+  # a contract alone creates no test: an unwritten `design` row fails, a flow's does not
+  kinds_reset; kedit '| design | green |' '| design | pending |'; run_rc 1 klint; has -F 'plans a test because a contract exists'
+  kedit '| design | pending |' '| flow | pending |'; klint > "$TMP/o" 2>&1 || true; out="$(cat "$TMP/o")"; hasnt 'because a contract exists'
   # the same spec without the form line and without Check lines is legacy:
   # every contract owes a §10 row of its own, as before
   kinds_reset; kedit '- **Contract form:** kinds' ''
@@ -804,10 +796,6 @@ PY
   run_rc 0 klint
   has '^spec lint: PASS — 2 live contract(s) covered'
   has -F 'contracts by kind: test 0, run 2, review 1, covered 0, legacy-test 0'
-  # ...unless the spec is on a trust path, which keeps the tester's sign-off
-  kedit '- **Contract form:** kinds' $'- **Contract form:** kinds\n- **Trust path:** yes'
-  run_rc 1 klint
-  has -F 'unsigned by tester'
 }
 
 case_counts_by_kind() {

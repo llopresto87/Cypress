@@ -107,19 +107,15 @@ the contract is wrong. Move the observation to a public surface (a
 returned value, a queried record, an emitted event).
 
 **The kind (`spec-author.contract-kind`).** Write each contract's `Check`
-line as you write the contract. Name who is hurt if it is wrong, then
-ask what evidence would show it wrong, cheapest first
-(`test-first.proportionate-checks`; the default is no new test): an
-existing test (`covered`), a named run (`run`), a reading (`review`), and
-only when none of those would show it, a new test (`test`). The
-template's §4 defines the kinds; when you cannot tell, name the failure
-you fear: one with a victim no existing check or run would show is
-`test`, and on a trust path doubt makes the kind `test` where the rule is
-enforced, once. Several contracts share one test. A declared value with nothing
+line as you write the contract: what running the feature would show if it held
+(`run`, the usual kind), an existing test (`covered`), or a reading (`review`).
+A contract never creates a test (`test-first.proportionate-checks`; the default
+is no new test); it is `test` when the one test of its user flow passes through
+it. When you cannot tell, it is `run`; on a trust path doubt makes the kind
+`test`, once, where the rule is enforced. A declared value with nothing
 to get wrong (a label, a route, a flag, a key) is a row of the Declared
-values table, not a contract. The tester's challenge and your answer go
-on the contract's `Challenge` line; a kind you keep against it
-(`Kept: yes`) goes to the owner as a numbered decision before sign-off.
+values table, not a contract. A challenge from a reviewer or security, and your answer, go
+on the contract's `Challenge` line.
 
 ### §5 Non-functional requirements
 
@@ -173,13 +169,12 @@ contracts in §4, or to a declared value as `DV:<value>`.
 
 Acceptance criteria include the non-functional ones (latency,
 accessibility). Write them now, beside the functional ones, so the
-tester can encode them.
+worker can run them.
 
-### §10 Test design (tester)
+### §10 Test design (architect)
 
-One row per risk, designed once before any increment (`specify.flow`);
-its Covers cell names the `test` contracts each test covers. The
-template's §10 holds the columns and values.
+One row per user flow, and one per point that must refuse someone
+(`suite-design.set`). The template's §10 holds the columns and values.
 
 ### §11 Open questions
 
@@ -196,10 +191,8 @@ when every sign-off below that applies is recorded, and a signed `draft` is
 enough to plan against, test and implement:
 - **product ✓** confirms §3 and §9 reflect the user outcome.
 - **architect ✓** confirms §4, §6, §7 are coherent.
-- **tester ✓** reviews every contract's kind and may challenge one
-  (`spec-author.contract-kind`), and confirms each `test` contract is
-  observable and §10 covers it. A spec with no `test` or `covered`
-  contract and no trust path takes no tester sign-off (`specify.flow`).
+- **tester ✓** only in a spec of the earlier form. No tester designs or signs a
+  spec of the kinds form.
 - **security ✓** if the spec touches auth, secrets, payments, uploads,
   external integrations, or AI behaviors that act on data.
 

@@ -225,7 +225,7 @@ Before any feature code, set up the verification baseline:
 Run `docs/graph/protocols/specify.md` to produce
 `docs/graph/specs/SPEC-0001-<slug>.md` for the first useful slice. This
 spec is short (the slice is small), but it covers §1–§10. Get
-the sign-offs (product ✓, architect ✓, tester ✓).
+the sign-offs (product ✓, architect ✓).
 
 ### Phase 8 — Test-first the first useful slice
 

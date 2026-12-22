@@ -154,7 +154,7 @@ CYPRESS uses extra tokens. This is what we know:
 
 | Figure | What it means |
 |---|---|
-| 67 083 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
+| 67 054 bytes | loaded in every Claude Code session before you type anything. It is calculated from the files, so the real number is somewhat higher |
 | 11% more tokens | on one small task, compared with no method: 131 583 tokens against 118 973, with 72 tool calls against 60, and 12 min 40 s of wall-clock time against 10 min 32 s. The run without CYPRESS also found a defect that the run with it missed. Measured once, on version 7.15.0 ([record](docs/plans/grill-7.29.0-front-door/method-overhead-evidence.md)) |
 
 Notes opened during the work, each agent started and the first growth session all come on top. The [comparison of supported tools](documentation/host-capability-matrix.md) has the loaded size for the others.

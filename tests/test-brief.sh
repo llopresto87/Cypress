@@ -218,7 +218,6 @@ for row in "1|effort: low (reviewer recheck)|--role reviewer --kind recheck" \
            "3|effort: low (implementer increment, label medium-low)|--role implementer --kind increment --label medium-low" \
            "4|effort: medium (architect ruling)|--role architect --kind ruling" \
            "5|effort: high (security path)|--role tester --kind red --security-path" \
-           "5b|effort: medium (tester findings)|--role tester --kind findings --security-path" \
            "5c|effort: high (security path)|--role security --kind findings" \
            "6|effort: medium (tester definition default)|--role tester"; do
   IFS='|' read -r n want args <<<"$row"
@@ -727,12 +726,13 @@ x749=0; got="$(mg 12 implementer merged 14)"
 got="$(mg 12c tester red 14 --label low)"      # the tester path reads the same determination: no test cited, no RED writer
 [[ "${got%%|*}" == 2 ]] && grep -q "cite no §10 test, so no RED writer is owed" <<<"$got" || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "tester for a no-test row: $got"; x749=1; }
 [[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
-# X994 BRIEF_ORDERS_THE_TESTS: said before a test exists
+# X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS: said before a test exists
 x=0; body() { "$PY" docs/graph/brief.py --role implementer --unit e8 --plan "$d/grill.md" --task t --route r --part part.txt "$@" 2>/dev/null; }
-o="$(cd "$T" && body --kind merged --increments 1,12b3 --spawn-id e8.94)"; grep -q 'Write the 2 tests the plan orders for increment 1, 12b3 and no others\.' <<<"$o" || x=1
-f="$(cd "$T" && body --kind fix --increments 1 --label low --spawn-id e8.95)"; grep -q 'Write no new test. Fix the cause' <<<"$f" || x=1
-[[ $x == 0 ]] && ok "X994 BRIEF_ORDERS_THE_TESTS: the brief gives the count, and a fix writes none" \
-  || bad "X994 BRIEF_ORDERS_THE_TESTS" "$(grep -A3 'Tests to write (test' <<<"$o$f")"
+o="$(cd "$T" && body --kind merged --increments 1,12b3 --spawn-id e8.94)"; grep -q 'Write what the plan cites for increment 1, 12b3 and nothing else: .*suffix.case_one' <<<"$o" || x=1
+f="$(cd "$T" && body --kind fix --increments 1 --label low --spawn-id e8.95)"; grep -q 'Write no test for a finding: fix the cause' <<<"$f" || x=1
+g="$(mg 96 tester findings 1)"; [[ "${g%%|*}" == 2 ]] && grep -q 'a finding creates no test: brief its fix' <<<"$g" || x=1
+[[ $x == 0 ]] && ok "X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS: the brief names the cited tests, a fix writes none, a findings tester is refused" \
+  || bad "X994 TESTS_COME_FROM_EVENTS_NOT_CONTRACTS" "$(grep -A3 'Tests to write (test' <<<"$o$f")"
 
 x575=0; got="$(mg 12 tester red 1 --label low)"
 [[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason" <<<"$got" \

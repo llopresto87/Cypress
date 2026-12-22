@@ -39,9 +39,8 @@ The pass's result carries one line per test of the spec it covers, `killed
 <path::name>` or `survived-all <path::name>`; a `survived-all` test goes to
 `protocol.test-first`, Removing a test that catches nothing. Each surviving
 mutant is classified before anything is written: a reachable violation that
-matters gets protection (the existing check corrected or extended first, a
-structural guarantee, a fix, or, failing those, one focused test inside
-`test-first.budget`); a harness
+matters is fixed in the code, or the assertion of the existing test that should
+have seen it is corrected; it never becomes a new test; a harness
 fault or an invalid run is fixed or discarded; an equivalent mutant, an
 unreachable condition (its reachability constraint stated) or one that
 changes no required outcome is recorded and owes nothing. After a fix only
