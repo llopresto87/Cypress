@@ -1478,9 +1478,14 @@ impl Inspector {
         self.state.project.is_some() && self.navigation.take_focus().is_ok()
     }
 
+    /// The query kept in Search project is selected, so typing replaces it and
+    /// an arrow key keeps it.
     pub(super) fn focus_current_section(&mut self) -> bool {
         if self.state.section() == Some(Section::Search) {
-            self.search_input.take_focus().is_ok()
+            let focused = self.search_input.take_focus().is_ok();
+            let _ = self.search_input.set_position(self.search_input.value().len() as i32);
+            let _ = self.search_input.set_mark(0);
+            focused
         } else {
             self.focus_navigation()
         }
@@ -4904,6 +4909,12 @@ pub(super) fn search_scope_layout_fixture() {
             .details
             .label()
             .contains("incomplete · Specifications"));
+
+        // Reached again, the kept query is selected: typing replaces it.
+        inspector.search_input.set_value("identity");
+        assert!(inspector.focus_current_section());
+        let caret = (inspector.search_input.position(), inspector.search_input.mark());
+        assert_eq!(caret, (8, 0));
 
         // The field takes no more text than a search does, by the same
         // measure: what is over it is cut where it was inserted.

@@ -1020,7 +1020,8 @@ snapshot visible. Neither action runs a project command.
 Choose **Search project** and use **Search in** to select All Markdown,
 Specifications, Decisions, Development plans, or Sessions. Enter a literal
 case-sensitive query and press **Enter**. Changing scope clears the old
-results and keeps the query for resubmission. Results show the file and
+results and keeps the query for resubmission. Reopening Search project selects
+the kept query: typing replaces it, an arrow key keeps it. Results show the file and
 its source byte offset. Open a result
 to start in Source at the verified match. **Rendered** switches to the
 readable document view. Editing the query or switching consoles cancels the
