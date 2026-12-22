@@ -17,6 +17,8 @@ mod pane_menu;
 mod pane_rename;
 mod drill;
 mod folder_picker;
+#[cfg(feature = "geometry-dump")]
+mod geometry_dump;
 mod sidebar;
 mod status_bar;
 mod top_bar;
@@ -37,6 +39,8 @@ mod terminal_find;
 mod terminal_menu;
 mod text_edit_menu;
 mod terminal_review;
+#[cfg(test)]
+mod keyboard_owner_tests;
 #[cfg(unix)]
 pub(crate) use registration::{exec_registered, EXEC_ARG};
 
@@ -88,6 +92,9 @@ const MIN_WIDTH: i32 = 180;
 const MIN_HEIGHT: i32 = 138;
 const WINDOW_MIN_WIDTH: i32 = 730;
 const WINDOW_MIN_HEIGHT: i32 = 400;
+/// The largest side border or title bar, in logical px, a window frame is
+/// taken to have; a larger one is a frame not yet resized to the window.
+const FRAME_DECORATION_LIMIT: i32 = 64;
 /// Roomy enough for the sidebar, a few consoles and the document inspector.
 /// `fit_window` clamps it to the screen, and the saved size wins once there is one.
 const DEFAULT_WINDOW_SIZE: (i32, i32) = (1440, 900);
@@ -282,6 +289,118 @@ fn search_shortcut(key: Key, state: Shortcut) -> bool {
         && !state.intersects(Shortcut::Alt | other)
 }
 
+/// The project the frame shows (SPEC-0002 §6.9 `frame_context`): the selected
+/// console's own; with a plain terminal or nothing selected, the project last
+/// carried (`carried`, kept here). The carried project outlives the console it
+/// came from, so closing that console or its workspace leaves the bars where a
+/// plain switch away would (CLOSING_A_WORKSPACE_KEEPS_THE_SIDEBAR_A_SWITCH_KEEPS);
+/// only forgetting the project drops it. A workspace with no console shown
+/// (new, emptied, or every console minimized) gives the sidebar, the reader and
+/// the status bar no project: the carried context is kept, unused, for the
+/// return.
+fn frame_context(
+    focus: &Focus,
+    panes: &HashMap<ConsoleId, Pane>,
+    carried: &mut Option<reader::Context>,
+    workspace_shows_console: bool,
+) -> Option<reader::Context> {
+    focus.framed_epoch.set(focus.selection_epoch.get());
+    let own = focus.reader_context(panes);
+    let selected_without_project = focus
+        .selected
+        .get()
+        .map_or(true, |id| panes.get(&id).map_or(true, |pane| pane.kind == PaneKind::Terminal));
+    if own.is_some() {
+        *carried = own;
+    } else if !selected_without_project {
+        // A project console whose project is not known yet: show nothing
+        // rather than a stale project.
+        *carried = None;
+    }
+    own.or_else(|| carried.filter(|_| selected_without_project))
+        .filter(|_| workspace_shows_console)
+}
+
+/// Where a pane's built-in chords send their requests: the reader, the
+/// inspector (each absent when the window has none) and the window; `review`
+/// says whether the window has the terminal review (accessibility on).
+#[derive(Clone, Copy)]
+struct ChordRoutes {
+    reader: Option<app::Sender<Action>>,
+    inspector: Option<app::Sender<Action>>,
+    workspace: app::Sender<Action>,
+    review: bool,
+}
+
+/// The built-in chords that need no running program, answered alike by a
+/// running pane and a stopped one (SPEC-0002 §6.4 `stopped_pane_rule`): the
+/// appearance settings, the terminal references, the plant navigation and the
+/// search. Returns whether the key was one of them and was answered.
+fn panel_chord(
+    key: Key,
+    state: Shortcut,
+    id: ConsoleId,
+    project: Option<ProjectId>,
+    focus: &Focus,
+    routes: ChordRoutes,
+) -> bool {
+    // The appearance chord belongs to every registered-mode console: a
+    // project's, and a plain terminal (which has no project).
+    if matches!(project, None | Some(ProjectId::Registered(_)))
+        && key == Key::F10
+        && state.contains(Shortcut::Ctrl | Shortcut::Shift)
+        && !state.intersects(Shortcut::Alt | Shortcut::Meta)
+    {
+        if focus.observe_window() && focus.launch.get().is_none() {
+            routes.workspace.send(Action::Appearance(
+                AppearanceAction::Focus,
+                focus.ownership.begin_navigation_action(),
+            ));
+        }
+        return true;
+    }
+    if references_shortcut(key, state) && focus.is_plain_terminal(id) {
+        routes.workspace.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
+        return true;
+    }
+    if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
+        if let Some(send) = routes.reader {
+            if let Some(stamp) = focus.gate_reader(id) {
+                send.send(Action::Reader(Some(stamp), None, None, reader::Event::FindReferences));
+            }
+            return true;
+        }
+    }
+    if inspector_shortcut(key, state) {
+        if let Some(send) = routes.inspector {
+            if let Some(stamp) = focus.gate_reader(id) {
+                send.send(Action::Inspector(Some(stamp), None, inspector::Event::Toggle));
+            }
+            return true;
+        }
+    }
+    if search_shortcut(key, state) {
+        if let Some(send) = routes.inspector {
+            // The chord is the top bar's search field (SPEC-0002
+            // SEARCH_CHORD_EQUALS_THE_SEARCH_FIELD): Search project for the
+            // project the sidebar shows, the console's own or the one a plain
+            // terminal carries. With none shown there is nothing to search:
+            // nothing opens and the keyboard stays here (§7.8 Q7).
+            if focus.shows_project.get() {
+                if let Some(stamp) = focus.gate_reader(id) {
+                    send.send(Action::Inspector(
+                        Some(stamp),
+                        None,
+                        inspector::Event::Open(inspector::Section::Search),
+                    ));
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Clone)]
 enum Action {
     PaneCommand(PaneCommand, u64, bool),
@@ -372,13 +491,20 @@ enum Action {
     Accessibility(accesskit::ActionRequest, Option<u64>),
     FocusPane(ConsoleId),
     Review(terminal_review::Event),
+    /// A reader request. Its stamp is the selected console's; with none
+    /// selected every event is sent unstamped and the handler acts only on the
+    /// panel's own layout events (expand, collapse), as on the sidebar's toggle.
     Reader(
-        FocusStamp,
+        Option<FocusStamp>,
         Option<reader::Ticket>,
         Option<u64>,
         reader::Event,
     ),
     Inspector(Option<FocusStamp>, Option<u64>, inspector::Event),
+    /// Ctrl+Shift+K in a panel's field, which holds no stamp: the loop stamps
+    /// it as the console's chord would and sends the same Search project
+    /// request (SPEC-0002 SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+    SearchProject,
     Appearance(AppearanceAction, u64),
     TerminalFind(FocusStamp, terminal_find::Command, Option<String>),
     Capture,
@@ -435,6 +561,8 @@ fn settings_values(
     hide_inspector: bool,
     resume_sessions: bool,
     power_saving: bool,
+    paste_warning: bool,
+    top_bar_half: bool,
 ) -> settings::Values {
     settings::Values {
         text_points: text.points(),
@@ -445,6 +573,8 @@ fn settings_values(
         hide_inspector,
         resume_sessions,
         power_saving,
+        paste_warning,
+        top_bar_half,
     }
 }
 
@@ -571,6 +701,8 @@ struct Focus {
     input: Cell<Option<ConsoleId>>,
     focus_targets: RefCell<HashMap<ConsoleId, FocusTarget>>,
     projected_focus_before: Cell<Option<ConsoleId>>,
+    /// The keyboard surface that claimed the keyboard (see `claim`).
+    claim: RefCell<Option<fltk::widget::Widget>>,
     reader_blocks_input: Cell<bool>,
     review_blocks_input: Cell<bool>,
     arrangement_enabled: bool,
@@ -586,6 +718,16 @@ struct Focus {
     launch: Cell<Option<LaunchTarget>>,
     paste: ClipboardPaste<ConsoleId>,
     selection_epoch: Cell<u64>,
+    /// The selection epoch the sidebar's page was last given its context at
+    /// (`frame_context`): the carried context keeps the epoch of its own console.
+    framed_epoch: Cell<u64>,
+    /// The console a paste question is asking about (`multiline_paste::Pending`):
+    /// a press in it leaves the keyboard on the question (`focus_pane`), and its
+    /// ring is drawn in `warning` while the question shows.
+    paste_asking: Cell<Option<ConsoleId>>,
+    /// The ownership epoch the current selection began at (`select`,
+    /// `clear_selection`): a later move is window activity alone.
+    selected_at: Cell<u64>,
     /// A click landed in a terminal pane since the loop last looked. It only
     /// carries that fact: noting it never moves selection, ownership or a launch.
     terminal_clicked: Cell<bool>,
@@ -611,6 +753,9 @@ struct Focus {
     modal_dialog: Cell<bool>,
     pending_startup: RefCell<Option<std::sync::Weak<registration::Cancellation>>>,
     reference_console: Cell<Option<ConsoleId>>,
+    /// The frame shows a project: the selected console's own, or the one a
+    /// plain terminal carries (SPEC-0002 §6.9 `frame_context`).
+    shows_project: Cell<bool>,
     #[cfg(target_os = "macos")]
     native_window: RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>>,
     /// Elsewhere the toolkit reports window activity: set once the window is shown.
@@ -661,6 +806,18 @@ mod toolkit_focus {
 struct FocusTarget {
     session: std::rc::Weak<RefCell<Session>>,
     negotiation: Arc<terminal_focus::Negotiation>,
+}
+
+/// The one widget that receives the next typed key once an event-loop turn
+/// ends (SPEC-0002 §6.1): a console, a keyboard surface that claimed it, a
+/// button of the empty-workspace card (the first, unless the keyboard is
+/// already on one of them), or whatever holds it now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyboardOwner {
+    Console(ConsoleId),
+    Surface,
+    EmptyCard,
+    Unchanged,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -762,6 +919,21 @@ impl Focus {
             },
             || {},
         )
+    }
+
+    /// Ask an in-app confirmation card (`confirm::ask`). The card holds the
+    /// keyboard while it is up (`confirming_dialog`), and its nested event loop
+    /// runs as a modal dialog: the card taking the system's keyboard focus is
+    /// not the window going inactive, and no turn inside it judges a keyboard
+    /// claim (SPEC-0002 §6.1 `judged`), so the surface that asked keeps the
+    /// keyboard once it is answered. A card asked while another question
+    /// holds the flag (the paste question) leaves the flag as it found it, so
+    /// answering the card does not lift the outer question's hold.
+    fn confirm(&self, question: &str, keep: &str, act: &str) -> bool {
+        let was = self.confirming_dialog.replace(true);
+        let confirmed = self.with_modal_dialog(|| confirm::ask(question, keep, act), || {});
+        self.confirming_dialog.set(was);
+        confirmed
     }
 
     /// The toolkit's current answer to "does the window have keyboard focus",
@@ -880,6 +1052,7 @@ impl Focus {
                 .set(self.selection_epoch.get().wrapping_add(1));
         }
         self.advance_owner();
+        self.selected_at.set(self.ownership.epoch());
     }
 
     fn clear_selection(&self) {
@@ -888,6 +1061,7 @@ impl Focus {
                 .set(self.selection_epoch.get().wrapping_add(1));
         }
         self.advance_owner();
+        self.selected_at.set(self.ownership.epoch());
     }
 
     fn launch_focus_is_current(&self, owner_epoch: u64, form_owns_widget: bool) -> bool {
@@ -915,11 +1089,136 @@ impl Focus {
         })
     }
 
+    /// The gate of a request from the sidebar's page (SPEC-0002 §6.9
+    /// `page_request`): the selected console's, whatever its project, since
+    /// beside a plain terminal the page shows the project it carries. A page
+    /// drawn before the selection changed sends nothing.
+    fn gate_page(&self) -> Option<FocusStamp> {
+        (self.framed_epoch.get() == self.selection_epoch.get())
+            .then(|| self.selected.get())
+            .flatten()
+            .and_then(|id| self.gate_reader(id))
+    }
+
+    /// The gate of a side-bar request that also acts with no console selected
+    /// (a toggle, the reader's collapse): the selected console's reader gate,
+    /// or with none selected no stamp, while the window is active and no launch
+    /// runs. The outer `None` refuses the request.
+    fn gate_side_bar(&self) -> Option<Option<FocusStamp>> {
+        match self.selected.get() {
+            Some(id) => self.gate_reader(id).map(Some),
+            None => (self.observe_window() && self.launch.get().is_none()).then_some(None),
+        }
+    }
+
+    /// A keyboard surface took the keyboard on purpose (SPEC-0002 §6.1 `claim`):
+    /// the opener of a surface, or a press or a navigation key into a
+    /// single-line field. A newer claim replaces it. FLTK's fallback focus never
+    /// claims, which is what tells it apart from the user's choice.
+    fn claim(&self, root: &impl WidgetExt) {
+        *self.claim.borrow_mut() = Some(root.as_base_widget());
+    }
+
+    /// The surface was left (Escape, Enter, Cancel, Keep, Done, Back to
+    /// console): the keyboard goes back by the end-of-turn rule.
+    fn end_claim(&self) {
+        self.claim.borrow_mut().take();
+    }
+
+    /// Whether the last claim recorded is `root`'s, holding or not.
+    fn claimed_by(&self, root: &impl WidgetExt) -> bool {
+        self.claim
+            .borrow()
+            .as_ref()
+            .is_some_and(|claimed| claimed.as_widget_ptr() == root.as_widget_ptr())
+    }
+
+    /// Whether this turn decides the keyboard's owner (SPEC-0002 §6.1
+    /// `judged`): the window is active and no modal dialog runs.
+    fn judges_turn(&self) -> bool {
+        !self.modal_dialog.get() && self.observe_window()
+    }
+
+    /// Whether the claim still holds: the root is shown and the keyboard is on
+    /// it or inside it. It is decided only on a judged turn: on any other it is
+    /// kept as it is and reads false, because FLTK refocuses the field on
+    /// return with no key that could record a new claim. On a judged turn, one
+    /// that does not hold is dropped, so a later fallback onto the same widget
+    /// never revives it.
+    fn claim_holds(&self) -> bool {
+        if !self.judges_turn() {
+            return false;
+        }
+        let holds = self.claim.borrow().as_ref().is_some_and(|root| {
+            !root.was_deleted()
+                && root.visible_r()
+                && app::focus().is_some_and(|focused| focused.inside(root))
+        });
+        if !holds {
+            self.end_claim();
+        }
+        holds
+    }
+
+    /// A surface handed the keyboard back this turn: its claim ends, and the
+    /// reader gate the hand-back set to stop input until the end of the turn
+    /// is released with it.
+    fn hand_back(&self) {
+        self.end_claim();
+        self.reader_blocks_input.set(false);
+    }
+
+    /// The keyboard owner this turn ends with (SPEC-0002 §6.1), first match
+    /// wins. `run()` applies it once per event-loop turn; no hand-back stamp
+    /// and no FLTK fallback decides it.
+    fn end_turn(&self, surface_claimed: bool, console_shown: bool) -> KeyboardOwner {
+        if !self.judges_turn() {
+            return KeyboardOwner::Unchanged;
+        }
+        // The launch card, the confirmation cards and the terminal review hold
+        // the keyboard by their own state, whatever has FLTK's focus in them.
+        if surface_claimed
+            || self.launch.get().is_some()
+            || self.confirming_dialog.get()
+            || self.review_blocks_input.get()
+        {
+            return KeyboardOwner::Surface;
+        }
+        // A gated reader request is dispatched in the turn that gated it, and
+        // dispatching releases the gate, so one still set here was refused or
+        // never sent (a plain terminal, nothing to open): it is cleared and the
+        // keyboard handed back (SPEC-0002 §7.1 READER_GATE_NOT_DISPATCHED).
+        self.reader_blocks_input.set(false);
+        // `run()` passes `console_shown` as "the selected console is shown"
+        // (with none selected, "a console is shown"), so the console arm needs
+        // the selected one itself on screen. Consoles shown with none selected
+        // keep the keyboard where it is. The selected console hidden while
+        // another is shown reads as no console: `run()` applies the empty card
+        // only to a card `project` built, which exists with no console shown,
+        // so that case changes nothing either (a provisional reading of
+        // SPEC-0002 §6.1's last rule row, which this signature cannot carry).
+        match self.selected.get() {
+            Some(id) if console_shown => KeyboardOwner::Console(id),
+            _ if !console_shown => KeyboardOwner::EmptyCard,
+            _ => KeyboardOwner::Unchanged,
+        }
+    }
+
     fn owns(&self, stamp: FocusStamp) -> bool {
         self.observe_window()
             && self.launch.get().is_none()
             && self.selected.get() == Some(stamp.console)
             && self.ownership.epoch() == stamp.ownership_epoch
+    }
+
+    /// Whether a surface opened over `stamp`'s console still belongs to it: no
+    /// selection change and no launch since, whatever the window did. A window
+    /// deactivation moves the epoch `owns` reads, and a surface holding the
+    /// keyboard outlives it (SPEC-0002 WINDOW_DEACTIVATION_KEEPS_A_CLAIMED_FIELD).
+    fn keeps_selection(&self, stamp: FocusStamp) -> bool {
+        self.launch.get().is_none()
+            && self.selected.get() == Some(stamp.console)
+            && stamp.ownership_epoch >= self.selected_at.get()
     }
 
     fn resize_input_stamp(&self) -> Option<FocusStamp> {
@@ -1235,12 +1534,19 @@ struct PendingClearHistory {
 }
 
 impl ConsoleControlRequest {
+    /// The session this request still acts on. The menu sends a request only
+    /// while it owns the console (`pane_menu::apply`); from then on the request,
+    /// and the Stop or Clear question it opens, belongs to that console while it
+    /// stays selected and no launch intervened, whatever the window did
+    /// (`Focus::keeps_selection`, SPEC-0002 §6.3 inline questions): a window
+    /// deactivation moves the epoch `Focus::owns` reads, and the question
+    /// outlives it.
     fn session(
         &self,
         focus: &Focus,
         panes: &HashMap<ConsoleId, Pane>,
     ) -> Option<Rc<RefCell<Session>>> {
-        if !focus.owns(self.stamp) || focus.review_blocks_input.get() {
+        if !focus.keeps_selection(self.stamp) || focus.review_blocks_input.get() {
             return None;
         }
         let current = panes.get(&self.stamp.console)?.session.as_ref()?;
@@ -1265,7 +1571,7 @@ impl ConsoleControlRequest {
         confirmation_owns_focus: bool,
     ) -> bool {
         confirmation_owns_focus
-            && focus.owns(self.stamp)
+            && focus.keeps_selection(self.stamp)
             && !focus.ownership.blocks_input()
             && !focus.review_intent_blocks_input()
             && !focus.review_blocks_input.get()
@@ -1354,6 +1660,12 @@ impl Pane {
                 }
             }
         }
+    }
+
+    /// Whether the pane holds the keyboard already: FLTK's focus is on it and,
+    /// with a session, its input is open.
+    fn holds_keyboard(&self, id: ConsoleId, focus: &Focus) -> bool {
+        self.frame.has_focus() && (self.session.is_none() || focus.input.get() == Some(id))
     }
 
     /// Whether a program runs in the pane (a stopped or restored placeholder, or
@@ -1645,6 +1957,68 @@ fn grid_rect(frame: &Frame) -> crate::grid_damage::GridRect {
     )
 }
 
+/// The console pane takes the pointer: its console is the one the Workspace
+/// routes input to, nothing modal stands over it, and its frame holds the
+/// keyboard focus and is shown and active. Every pointer event and every
+/// autoscroll tick pass this one gate; when it fails the pane's gesture ends
+/// (`finish_pointer`).
+fn pane_takes_pointer(focus: &Focus, id: ConsoleId, frame: &Frame) -> bool {
+    focus.accepts_pointer_replay(id) && frame.has_focus() && frame.visible_r() && frame.active_r()
+}
+
+/// How often a drag held past a pane's edge scrolls one more line.
+const AUTOSCROLL_INTERVAL: f64 = 0.05;
+
+/// The repeating tick of a selection drag held past the grid's top or bottom
+/// edge (SPEC-0002 §6.7 `autoscroll`). It stops itself once the pointer says
+/// the drag is no longer there (release, focus loss, a drag back inside) and
+/// when the pane, its session or its pointer is gone. Each tick first applies
+/// the pointer gate (`pane_takes_pointer`): a pane that stopped taking the
+/// pointer with no release reaching it (a card deactivating the host) ends the
+/// gesture there, and the selection stays as last extended.
+fn start_autoscroll(
+    frame: Frame,
+    id: ConsoleId,
+    focus: std::rc::Weak<Focus>,
+    session: std::rc::Weak<RefCell<Session>>,
+    pointer: std::rc::Weak<RefCell<crate::terminal_pointer::Pointer>>,
+    running: Rc<Cell<bool>>,
+    attention: Rc<Cell<terminal_attention::Attention>>,
+) {
+    app::add_timeout3(AUTOSCROLL_INTERVAL, move |handle| {
+        let mut frame = frame.clone();
+        let held = !frame.was_deleted()
+            && session.upgrade().zip(pointer.upgrade()).is_some_and(|(session, pointer)| {
+                let (Ok(mut session), Ok(mut pointer)) =
+                    (session.try_borrow_mut(), pointer.try_borrow_mut())
+                else {
+                    // Busy with an event this instant: try again next tick.
+                    return true;
+                };
+                let Some(focus) = focus.upgrade() else {
+                    return false;
+                };
+                if !pane_takes_pointer(&focus, id, &frame) {
+                    if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
+                        frame.redraw();
+                    }
+                    return false;
+                }
+                let viewport = console_viewport(&frame, session.geometry.actual.text);
+                if !pointer.autoscroll(&mut session.term, viewport) {
+                    return false;
+                }
+                request_grid_repaint(&mut frame, &mut session, attention.get());
+                true
+            });
+        if held {
+            app::repeat_timeout3(AUTOSCROLL_INTERVAL, handle);
+        } else {
+            running.set(false);
+        }
+    });
+}
+
 /// The pane's terminal content changed: repaint the rows that differ, or the
 /// whole pane when that cannot be told (`grid_damage`).
 fn request_grid_repaint(frame: &mut Frame, session: &mut Session, attention: terminal_attention::Attention) {
@@ -1774,19 +2148,50 @@ fn work_area_is_plausible(x: i32, y: i32, w: i32, h: i32) -> bool {
     w > 0 && h > 0 && w <= LIMIT && h <= LIMIT && x.abs() <= LIMIT && y.abs() <= LIMIT
 }
 
+/// The minimum size the window asks the window manager for: the workspace's
+/// usable minimum, never more than the screen's work area. At a system scale
+/// the minimum grows with it (730 logical px is 1460 at 2x), and a hint wider
+/// than the screen let the window manager place the window below it
+/// (SPEC-0002 WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN, §7.6
+/// WINDOW_HINT_WIDER_THAN_THE_SCREEN). The content keeps its own minimum
+/// (`fit_window_content`), so only right or bottom content passes the edge.
+fn window_size_hint_minimum((x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32) {
+    if work_area_is_plausible(x, y, w, h) {
+        (WINDOW_MIN_WIDTH.min(w), WINDOW_MIN_HEIGHT.min(h))
+    } else {
+        (WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
+    }
+}
+
 fn fit_window(window: &mut Window, requested: (i32, i32)) -> (i32, i32) {
     let (x, y, w, h) = app::screen_work_area(window.screen_num());
     if !work_area_is_plausible(x, y, w, h) {
         window.set_size(requested.0, requested.1);
         return requested;
     }
+    let side_border = (window.decorated_w() - window.w()).max(0) / 2;
+    let title_bar = (window.decorated_h() - window.h()).max(0);
+    // A frame the window manager has not yet resized to the window reports the
+    // old size as its decoration: at 2x a 401 px "title bar" placed the window
+    // below the screen (SPEC-0002 WINDOW_OPENS_WITH_ITS_TOP_BAR_ON_SCREEN). Such
+    // a measurement fits the size only and leaves the position where it is.
+    let measured = side_border <= FRAME_DECORATION_LIMIT && title_bar <= FRAME_DECORATION_LIMIT;
     let fitted = fit_window_content(
         (window.x(), window.y()),
         requested,
         Bounds { x, y, w, h },
-        (window.decorated_w() - window.w()).max(0) / 2,
-        (window.decorated_h() - window.h()).max(0),
+        if measured { side_border } else { 0 },
+        if measured { title_bar } else { 0 },
     );
+    let fitted = if measured {
+        fitted
+    } else {
+        Bounds {
+            x: window.x(),
+            y: window.y(),
+            ..fitted
+        }
+    };
     if Bounds::of(window) != fitted {
         fitted.apply(window);
     }
@@ -1957,6 +2362,12 @@ fn new_pane(
 ) -> Pane {
     let session = Rc::new(RefCell::new(session));
     focus.register_focus_target(id, &session);
+    let routes = ChordRoutes {
+        reader: reader_actions,
+        inspector: inspector_actions,
+        workspace: workspace_actions,
+        review: review_enabled,
+    };
     let mut frame = Frame::default();
     let draw_session = Rc::downgrade(&session);
     let draw_focus = focus.clone();
@@ -2018,6 +2429,7 @@ fn new_pane(
                 && session.exit_status.is_none(),
             placeholder: false,
             input,
+            asking: draw_focus.paste_asking.get() == Some(id),
             buttons: true,
             hover: draw_header_hover.get(),
             pressed: draw_header_pressed.get(),
@@ -2038,6 +2450,7 @@ fn new_pane(
                 header.selected,
                 header.running,
                 header.input,
+                header.asking,
                 // The find outline is drawn over the grid: when it comes or
                 // goes, a row repaint would not reach all of it.
                 draw_focus.find_hit.get().is_some_and(|(console, revision, _)| {
@@ -2112,6 +2525,8 @@ fn new_pane(
     let pointer_session = event_session.clone();
     let pointer_focus = Rc::downgrade(&focus);
     let pointer_attention = attention.clone();
+    // The repeating tick of a drag held past the grid's edge is running.
+    let autoscrolling = Rc::new(Cell::new(false));
     let route_pointer = Rc::new(move |frame: &mut Frame, input: PointerInput| {
         let Some(focus) = pointer_focus.upgrade() else {
             return;
@@ -2132,11 +2547,7 @@ fn new_pane(
             crate::terminal_links::update_hand_cursor(frame, false);
             return;
         }
-        if !focus.accepts_pointer_replay(id)
-            || !frame.has_focus()
-            || !frame.visible_r()
-            || !frame.active_r()
-        {
+        if !pane_takes_pointer(&focus, id, frame) {
             if focus.paste.finish_pointer(id, &mut session, &mut pointer) {
                 frame.redraw();
             }
@@ -2179,6 +2590,7 @@ fn new_pane(
         };
         let hover_before = (pointer.link_hover(), pointer.link_pointed());
         let links = focus.pane_links(id, read_only_reader);
+        let selection_ends = pointer.ends_local_gesture(input);
         let action = pointer.route(
             &mut session.term,
             viewport,
@@ -2199,6 +2611,13 @@ fn new_pane(
             },
         );
         let opened = action.opens_reference();
+        if selection_ends {
+            // The end of the user's own selection is what a middle click
+            // pastes next (SPEC-0002 §6.5 `workspace_selection`).
+            focus
+                .paste
+                .select(id, crate::terminal_selection::copy_text(&session.term));
+        }
         // A plain click on a reference under mouse tracking also goes to the
         // program: send its release, then open as a plain `Open` would.
         let action = match action {
@@ -2228,6 +2647,28 @@ fn new_pane(
                 // A selection or a scroll: the rows that changed.
                 request_grid_repaint(frame, &mut session, pointer_attention.get());
             }
+            PointerAction::Autoscroll => {
+                request_grid_repaint(frame, &mut session, pointer_attention.get());
+                if !autoscrolling.replace(true) {
+                    start_autoscroll(
+                        frame.clone(),
+                        id,
+                        pointer_focus.clone(),
+                        pointer_session.clone(),
+                        Rc::downgrade(&pointer_state),
+                        autoscrolling.clone(),
+                        pointer_attention.clone(),
+                    );
+                }
+            }
+            PointerAction::PastePrimary => {
+                // The same queue, read and rules as Shift+Insert, of PRIMARY.
+                if terminal_menu::can_paste(&session)
+                    && !focus.paste.request_primary_paste(id, &mut session)
+                {
+                    frame.redraw();
+                }
+            }
             PointerAction::Open(_) if focus.is_plain_terminal(id) => {
                 // No plant to resolve against: say so, and search nothing.
                 workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
@@ -2238,7 +2679,7 @@ fn new_pane(
                         focus.paste.cancel_later_terminal_keys(id);
                         let event = project_file_event(&links, &token)
                             .unwrap_or(reader::Event::Open(token));
-                        send.send(Action::Reader(stamp, None, None, event));
+                        send.send(Action::Reader(Some(stamp), None, None, event));
                     }
                 }
             }
@@ -2426,14 +2867,11 @@ fn new_pane(
             Event::Focus => {
                 // AppKit/FLTK restores the actual pane widget after app
                 // activation. A selected pane without this event is not
-                // enough to claim keyboard input or send a focus report.
-                if focus.can_claim_native_input(id)
-                    && event_session.upgrade().is_some_and(|session| {
-                        session
-                            .try_borrow()
-                            .is_ok_and(|session| !session.input_stop.is_stopped())
-                    })
-                {
+                // enough to claim keyboard input or send a focus report. A
+                // pane whose program has exited claims it too, for copying and
+                // the other chords: the session itself writes nothing once its
+                // input has stopped, focus reports included.
+                if focus.can_claim_native_input(id) && event_session.upgrade().is_some() {
                     focus.set_input(Some(id));
                     frame.redraw();
                 }
@@ -2480,21 +2918,6 @@ fn new_pane(
                     focus.request_terminal_find(id);
                     return true;
                 }
-                // The appearance chord belongs to every registered-mode console:
-                // a project's, and a plain terminal (which has no project).
-                if matches!(project, None | Some(ProjectId::Registered(_)))
-                    && key == Key::F10
-                    && state.contains(Shortcut::Ctrl | Shortcut::Shift)
-                    && !state.intersects(Shortcut::Alt | Shortcut::Meta)
-                {
-                    if focus.observe_window() && focus.launch.get().is_none() {
-                        workspace_actions.send(Action::Appearance(
-                            AppearanceAction::Focus,
-                            focus.ownership.begin_navigation_action(),
-                        ));
-                    }
-                    return true;
-                }
                 if let Some(command) = PaneCommand::from_shortcut(
                     key,
                     state,
@@ -2506,6 +2929,9 @@ fn new_pane(
                     command.queue(&focus, pane_actions, true);
                     return true;
                 }
+                if panel_chord(key, state, id, project, &focus, routes) {
+                    return true;
+                }
                 if !read_only_reader
                     && key == Key::F12
                     && std::env::var_os("CYPRESS_TERMINAL_FIXTURE_CAPTURE_DIR").is_some()
@@ -2515,50 +2941,9 @@ fn new_pane(
                         return true;
                     }
                 }
-                if review_enabled && review_shortcut(key, state) {
+                if routes.review && review_shortcut(key, state) {
                     focus.request_review(id);
                     return true;
-                }
-                if references_shortcut(key, state) && focus.is_plain_terminal(id) {
-                    workspace_actions.send(Action::ConsoleNotice(NO_PROJECT_REFERENCES.into()));
-                    return true;
-                }
-                if references_shortcut(key, state) && focus.reference_console.get() == Some(id) {
-                    if let Some(send) = reader_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
-                            send.send(Action::Reader(
-                                stamp,
-                                None,
-                                None,
-                                reader::Event::FindReferences,
-                            ));
-                        }
-                        return true;
-                    }
-                }
-                if inspector_shortcut(key, state) {
-                    if let Some(send) = inspector_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
-                            send.send(Action::Inspector(
-                                Some(stamp),
-                                None,
-                                inspector::Event::Toggle,
-                            ));
-                        }
-                        return true;
-                    }
-                }
-                if search_shortcut(key, state) {
-                    if let Some(send) = inspector_actions {
-                        if let Some(stamp) = focus.gate_reader(id) {
-                            send.send(Action::Inspector(
-                                Some(stamp),
-                                None,
-                                inspector::Event::Open(inspector::Section::Search),
-                            ));
-                        }
-                        return true;
-                    }
                 }
                 if terminal_menu::menu_key(key, state) && frame.has_focus() {
                     pane_actions.send(Action::TerminalMenu(
@@ -2583,7 +2968,22 @@ fn new_pane(
                     }
                     return true;
                 }
-                if session.user_stop_requested {
+                // A registered chord no handler above took is unavailable here
+                // (its command does not apply, its handler's precondition does
+                // not hold): it is swallowed, never sent to the program
+                // (SPEC-0002 §6.4, UNAVAILABLE_REGISTERED_CHORD_REACHES_NO_PROGRAM).
+                // The history keys are the exception: in the alternate screen,
+                // where `scrollback_key` declines them, Shift+Page Up and
+                // Shift+Page Down are the program's (§6.4
+                // `history_keys_in_the_alternate_screen`).
+                let modifiers =
+                    Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
+                let programs_history_key = matches!(key, Key::PageUp | Key::PageDown)
+                    && state & modifiers == Shortcut::Shift
+                    && session.term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+                if session.user_stop_requested
+                    || (shortcuts::registered(key, state) && !programs_history_key)
+                {
                     return true;
                 }
                 if let Some(bytes) =
@@ -2620,7 +3020,9 @@ fn new_pane(
 }
 
 /// An operating-system error in words a reader of the sidebar can act on: no
-/// error number, and the common causes named.
+/// error number, and the common causes named. A plant error already in words
+/// (such as `plant::MISSING_SEED_MARKER`) reads as itself, lowercased to follow
+/// the colon.
 fn plain_records_error(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
     if lower.contains("no such file") || lower.contains("not found") {
@@ -2762,6 +3164,7 @@ fn stopped_pane(
     title: String,
     focus: Rc<Focus>,
     pane_actions: app::Sender<Action>,
+    routes: ChordRoutes,
 ) -> Pane {
     let palette = theme::selected();
     let mut frame = Frame::default();
@@ -2811,6 +3214,7 @@ fn stopped_pane(
                 running: false,
                 placeholder: true,
                 input: false,
+                asking: false,
                 buttons: true,
                 hover: draw_header_hover.get(),
                 pressed: draw_header_pressed.get(),
@@ -2921,16 +3325,43 @@ fn stopped_pane(
             focused
         }
         Event::Focus => true,
-        Event::KeyDown if focus.selected.get() == Some(id) => {
+        Event::KeyDown if focus.selected.get() == Some(id) && !shortcuts::recording() => {
+            // The same table as a running pane (SPEC-0002 §6.4
+            // `stopped_pane_rule`): a command, a built-in that needs no
+            // program, or for one that needs one a notice saying why it did
+            // nothing. A built-in this window lacks for another reason (no
+            // review, no reader, no inspector) is swallowed silently, as on a
+            // running pane: the notice would state a false why.
+            let key = app::event_key();
+            let state = app::event_state();
             if let Some(command) = PaneCommand::from_shortcut(
-                app::event_key(),
-                app::event_state(),
+                key,
+                state,
                 focus.arrangement_enabled,
                 focus.arranging.get(),
             )
             .filter(|command| command.available(&focus))
             {
                 command.queue(&focus, pane_actions, true);
+                return true;
+            }
+            if panel_chord(key, state, id, project, &focus, routes) {
+                return true;
+            }
+            if let Some(builtin) = shortcuts::builtin_row(key, state) {
+                let needs_session = match builtin.id {
+                    "terminal.find" | "clipboard.copy" | "clipboard.paste"
+                    | "terminal.history-up" | "terminal.history-down" => true,
+                    "terminal.review" => routes.review,
+                    "panel.references" => routes.reader.is_some(),
+                    _ => false,
+                };
+                if needs_session {
+                    routes.workspace.send(Action::ConsoleNotice(format!(
+                        "{} needs a running console: start this one first",
+                        builtin.label
+                    )));
+                }
                 return true;
             }
             false
@@ -3044,6 +3475,17 @@ fn saved_console(pane: Option<&Pane>, registry: &registration::Registry) -> regi
     })
 }
 
+/// Remove a console's pane, by any path: the Workspace selection forgets text
+/// selected in it (SPEC-0002 CLOSING_THE_PANE_FORGETS_ITS_SELECTION_FOR_MIDDLE_CLICK).
+fn remove_pane(
+    focus: &Focus,
+    panes: &mut HashMap<ConsoleId, Pane>,
+    id: ConsoleId,
+) -> Option<Pane> {
+    focus.paste.forget_selection(id);
+    panes.remove(&id)
+}
+
 fn clear_console_input(focus: &Focus, panes: &mut HashMap<ConsoleId, Pane>) {
     if let Some(id) = focus.input.get() {
         if let Some(pane) = panes.get_mut(&id) {
@@ -3085,9 +3527,78 @@ fn drop_accepts(
         })
 }
 
+/// The window-level overlay `widget` sits in: a panel or a name editor, which
+/// focuses its own field when it opens. `None` inside the main layout (`main`),
+/// which is no surface of its own.
+fn overlay_of(widget: &impl WidgetExt, window: &Window, main: &Flex) -> Option<fltk::widget::Widget> {
+    let mut widget = widget.as_base_widget();
+    loop {
+        let parent = widget.parent()?;
+        if parent.as_widget_ptr() == window.as_widget_ptr() {
+            return (widget.as_widget_ptr() != main.as_widget_ptr()).then_some(widget);
+        }
+        widget = parent.as_base_widget();
+    }
+}
+
+/// Closes whichever of Projects, Bookmarks and Settings is open, for an action
+/// that replaces it, and says whether one was.
+fn close_open_panel(
+    launcher: &mut Option<launcher::Launcher>,
+    bookmarks: &mut Option<bookmarks::Bookmarks>,
+    settings: &mut Option<settings::Settings>,
+) -> bool {
+    let mut closed = false;
+    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    if let Some(panel) = bookmarks.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    if let Some(panel) = settings.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    closed
+}
+
+/// Puts the keyboard back in whichever of Projects, Bookmarks and Settings is
+/// open, where its opener puts it, its typed text kept.
+fn refocus_open_panel(
+    launcher: &mut Option<launcher::Launcher>,
+    bookmarks: &mut Option<bookmarks::Bookmarks>,
+    settings: &mut Option<settings::Settings>,
+) {
+    if let Some(panel) = launcher {
+        panel.focus_search();
+    }
+    if let Some(panel) = bookmarks {
+        panel.focus_search();
+    }
+    if let Some(panel) = settings {
+        panel.focus_canvas();
+    }
+}
+
+/// The opener of a panel or a name editor claims the keyboard for the overlay
+/// that has just focused its own field.
+fn claim_focused_overlay(focus: &Focus, window: &Window, main: &Flex) {
+    if let Some(overlay) = app::focus().and_then(|focused| overlay_of(&focused, window, main)) {
+        focus.claim(&overlay);
+    }
+}
+
 fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bool {
     if focus.launch.get().is_some() || !frame.visible_r() || !frame.active_r() {
         return false;
+    }
+    // A press in the pane a paste question asks about is no pane change: the
+    // pane stays selected and the keyboard stays on the question's focused
+    // button (SPEC-0002 PASTE_QUESTION_IS_WITHDRAWN_ONLY_BY_A_PANE_CHANGE_OR_END).
+    if focus.paste_asking.get() == Some(id) && focus.selected.get() == Some(id) {
+        return true;
     }
     if focus.input.get().is_some_and(|active| active != id) {
         let _ = focus.clear_input();
@@ -3101,6 +3612,51 @@ fn focus_pane(frame: &mut Frame, id: ConsoleId, focus: &Focus, live: bool) -> bo
     if !already_focused || input.is_none() {
         app::redraw();
     }
+    true
+}
+
+/// The empty-workspace card's buttons in order (Open a project or Restore all,
+/// New terminal, Bookmarks): the buttons `project` placed in the host, which
+/// holds no other, and none while a console is shown.
+fn empty_card_buttons(host: &Group) -> Vec<Button> {
+    (0..host.children())
+        .filter_map(|index| host.child(index))
+        .filter_map(|child| Button::from_dyn_widget(&child))
+        .collect()
+}
+
+/// A key on an empty-workspace card button (design leaf Part 3): Enter
+/// activates it as Space and a click do, Tab and Right move to the next of the
+/// card's buttons, Shift+Tab and Left to the previous, wrapping at both ends.
+/// Keys with Ctrl, Alt or Meta are left to the shortcuts.
+fn empty_card_key(button: &mut Button) -> bool {
+    use fltk::enums::Shortcut;
+    if app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) {
+        return false;
+    }
+    let step = match app::event_key() {
+        Key::Enter | Key::KPEnter => {
+            button.do_callback();
+            return true;
+        }
+        Key::Tab if app::is_event_shift() => -1,
+        Key::Tab | Key::Right => 1,
+        Key::Left => -1,
+        _ => return false,
+    };
+    let Some(host) = button.parent() else {
+        return false;
+    };
+    let buttons = empty_card_buttons(&host);
+    let Some(index) = buttons
+        .iter()
+        .position(|other| other.as_widget_ptr() == button.as_widget_ptr())
+    else {
+        return false;
+    };
+    let count = buttons.len() as i32;
+    let next = (index as i32 + step).rem_euclid(count) as usize;
+    let _ = buttons[next].clone().take_focus();
     true
 }
 
@@ -3178,10 +3734,10 @@ fn project(
         for (index, (label, action)) in starts.into_iter().enumerate() {
             let mut button = Button::new(row_left + index as i32 * 162, cy + 4, 150, 34, None);
             button.set_label(label);
-            theme::outlined::style(&mut button, theme::outlined::Face::Label);
+            theme::outlined::style_default(&mut button, theme::outlined::Face::Label, theme::outlined::Backdrop::Sidebar);
             button.handle(|button, event| {
                 theme::outlined::hover(button, event);
-                false
+                event == Event::KeyDown && empty_card_key(button)
             });
             button.set_callback(move |_| actions.send(action.clone()));
             host.add(&button);
@@ -3720,7 +4276,7 @@ fn bench_step(
         Step::OpenDocument => {
             if let Some(stamp) = slots.first().and_then(|&id| focus.gate_reader(id)) {
                 send.send(Action::Reader(
-                    stamp,
+                    Some(stamp),
                     None,
                     None,
                     reader::Event::Open("ADR-001".into()),
@@ -3769,6 +4325,9 @@ pub(crate) fn run(
     enable_accessibility: bool,
     allow_trials: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Taken before any console starts, so no program inherits the variable.
+    #[cfg(feature = "geometry-dump")]
+    let geometry_dump = geometry_dump::Dumper::from_env();
     let enabled = |variable| allow_trials && std::env::var(variable).as_deref() == Ok("1");
     if enabled("CYPRESS_DYNAMIC_TERMINAL_STYLE_FIXTURE") {
         crate::render::offscreen_font_style_fixture()?;
@@ -4037,7 +4596,7 @@ pub(crate) fn run(
     // Terminal references are its overflow menu, Split and Zoom are in each pane
     // header, and Hide sidebar is the bar's left-sidebar toggle.
     let mut top_bar = top_bar::TopBar::new(inspector_enabled);
-    outer.fixed(&top_bar.widget, top_bar::TOP_BAR_HEIGHT);
+    outer.fixed(&top_bar.widget, top_bar::height());
 
     let mut arrange = Arrange::new(&focus, send);
     outer.fixed(&arrange.panel, ARRANGE_HEIGHT);
@@ -4108,11 +4667,9 @@ pub(crate) fn run(
             move || {
                 watch_focus.observe_window();
             },
-            move |context, event| {
-                if focus.selection_epoch.get() == context.selection_epoch {
-                    if let Some(stamp) = focus.gate_reader(context.console) {
-                        send.send(Action::Inspector(Some(stamp), None, event));
-                    }
+            move |_, event| {
+                if let Some(stamp) = focus.gate_page() {
+                    send.send(Action::Inspector(Some(stamp), None, event));
                 }
             },
         );
@@ -4166,8 +4723,9 @@ pub(crate) fn run(
                 // An open document is bound to its own ticket (its source plant
                 // and console), not to the focused console: a focus change
                 // updates the sidebar but must not drop the document's events.
-                // The input gate is still the console that holds the keyboard.
-                if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                // The input gate is still the console that holds the keyboard;
+                // with none selected the panel's collapse still acts.
+                if let Some(stamp) = focus.gate_side_bar() {
                     send.send(Action::Reader(stamp, ticket, None, event));
                 }
             },
@@ -4193,9 +4751,9 @@ pub(crate) fn run(
         mut text_size,
     } = chrome::build_footer(&palette);
     let mut stop_confirmation = stop_terminal::Confirmation::new();
-    for (button, confirm) in [
-        (&mut stop_confirmation.keep, false),
-        (&mut stop_confirmation.stop, true),
+    for (mut button, confirm) in [
+        (stop_confirmation.keep.clone(), false),
+        (stop_confirmation.stop.clone(), true),
     ] {
         let target = confirmation_target.clone();
         button.set_callback(move |_| {
@@ -4205,18 +4763,18 @@ pub(crate) fn run(
         });
         let target = confirmation_target.clone();
         let confirmation_focus = focus.clone();
+        let strip = stop_confirmation.clone();
         button.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
-            if event == Event::KeyDown && app::event_key() == Key::Escape {
-                if let Some(request) = target.borrow().as_ref() {
-                    send.send(Action::ResolveConsoleConfirmation(request.serial, false));
-                }
-                return true;
-            }
-            false
+            event == Event::KeyDown
+                && strip.answer_key(button, || {
+                    if let Some(request) = target.borrow().as_ref() {
+                        send.send(Action::ResolveConsoleConfirmation(request.serial, false));
+                    }
+                })
         });
     }
     let find_dispatch_stamp = Rc::new(Cell::new(None));
@@ -4253,7 +4811,6 @@ pub(crate) fn run(
         let state = top_bar.state.clone();
         let switcher = top_bar.switcher.clone();
         top_bar.links.borrow_mut().activate = Box::new(move |item| {
-            let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
             match item {
                 top_bar::Item::Workspace => {
                     // Leave the launcher or the launch form and return to the
@@ -4299,7 +4856,7 @@ pub(crate) fn run(
                 top_bar::Item::More => {
                     send.send(Action::TopBarMenu(
                         app::event_x(),
-                        top_bar::TOP_BAR_HEIGHT - 6,
+                        top_bar::BarHeight::current().menu_top(),
                     ));
                 }
                 top_bar::Item::Settings => {
@@ -4320,31 +4877,21 @@ pub(crate) fn run(
                 }
                 top_bar::Item::LeftSidebar => chrome::toggle_inspector(&focus, send),
                 top_bar::Item::RightInspector => {
-                    // Collapse or expand the document inspector. The open
-                    // document, if any, stays bound to its source console.
-                    if let Some(stamp) = stamp() {
-                        let event = if state.borrow().right_open {
-                            reader::Event::Collapse
-                        } else {
-                            reader::Event::Expand
-                        };
-                        send.send(Action::Reader(stamp, None, None, event));
+                    if let Some(action) = chrome::right_bar_request(&focus, state.borrow().right_open)
+                    {
+                        send.send(action);
                     }
                 }
                 top_bar::Item::Search => {
                     // Open the existing "Search project" section for the
-                    // focused console's plant, revealing the inspector first.
-                    let stamp = stamp();
-                    if stamp.is_none()
-                        && !(focus.observe_window() && focus.launch.get().is_none())
-                    {
-                        return;
+                    // project the sidebar shows, revealing the inspector first.
+                    if let Some(stamp) = focus.gate_side_bar() {
+                        send.send(Action::Inspector(
+                            stamp,
+                            None,
+                            inspector::Event::Open(inspector::Section::Search),
+                        ));
                     }
-                    send.send(Action::Inspector(
-                        stamp,
-                        None,
-                        inspector::Event::Open(inspector::Section::Search),
-                    ));
                 }
                 // The workspace switcher queues the commands its chords queue,
                 // with the same gates.
@@ -4370,7 +4917,7 @@ pub(crate) fn run(
                     if focus.observe_window() && focus.launch.get().is_none() {
                         send.send(Action::Workspace(WorkspaceAction::Menu(
                             app::event_x(),
-                            top_bar::TOP_BAR_HEIGHT - 6,
+                            top_bar::BarHeight::current().menu_top(),
                         )));
                     }
                 }
@@ -4392,9 +4939,17 @@ pub(crate) fn run(
         let persist = sidebar_persist.clone();
         let pointer_nav = pointer_nav.clone();
         let mut row = work.clone();
-        let widget = sidebar.widget.clone();
+        let mut widget = sidebar.widget.clone();
         sidebar.links.borrow_mut().activate = Box::new(move |click| {
             let stamp = || focus.selected.get().and_then(|id| focus.gate_reader(id));
+            // The keyboard session was left: its claim ends and the keyboard
+            // goes back to the terminal that was selected, or to the empty card.
+            let leave_session = || {
+                focus.end_claim();
+                if let Some(id) = focus.selected.get() {
+                    send.send(Action::FocusPane(id));
+                }
+            };
             match click {
                 sidebar::Click::Destination(destination) => {
                     let (open, active) = {
@@ -4424,20 +4979,27 @@ pub(crate) fn run(
                         ));
                     }
                 }
-                sidebar::Click::KeyboardExit => {
-                    // Escape on the destination list: the keyboard goes back to
-                    // the terminal that was selected.
-                    if let Some(id) = focus.selected.get() {
-                        send.send(Action::FocusPane(id));
-                    }
-                }
+                sidebar::Click::KeyboardExit => leave_session(),
                 sidebar::Click::DrillStep(delta) => send.send(Action::DrillStep(delta)),
-                sidebar::Click::DrillBack => {
-                    let stamp = stamp();
-                    if stamp.is_some() {
-                        send.send(Action::Inspector(stamp, None, inspector::Event::Close));
+                sidebar::Click::PageStep(_) | sidebar::Click::PagePress => {
+                    if let Some(stamp) = stamp() {
+                        let event = match click {
+                            sidebar::Click::PageStep(delta) => inspector::Event::Step(delta),
+                            _ => inspector::Event::Press,
+                        };
+                        send.send(Action::Inspector(Some(stamp), None, event));
                     }
                 }
+                sidebar::Click::DrillBack => match stamp() {
+                    Some(stamp) => {
+                        send.send(Action::Inspector(Some(stamp), None, inspector::Event::Close));
+                    }
+                    // Back cannot act without a console: Escape leaves the session.
+                    None => {
+                        sidebar::end_keyboard(&mut widget, &state);
+                        leave_session();
+                    }
+                },
                 sidebar::Click::Layout => {
                     let width = state.borrow().current_width();
                     if widget.w() != width {
@@ -4465,6 +5027,7 @@ pub(crate) fn run(
     let paste_confirmation_target = Rc::new(Cell::new(None));
     let mut pending_multiline: Option<multiline_paste::Pending> = None;
     let mut paste_confirmation_serial = 0u64;
+    let paste_strip = paste_confirmation.clone();
     for (button, confirm) in [
         (&mut paste_confirmation.keep, false),
         (&mut paste_confirmation.stop, true),
@@ -4477,18 +5040,18 @@ pub(crate) fn run(
         });
         let target = paste_confirmation_target.clone();
         let confirmation_focus = focus.clone();
+        let strip = paste_strip.clone();
         button.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, Event::Focus | Event::Unfocus | Event::Hide) {
                 confirmation_focus.observe_window();
             }
-            if event == Event::KeyDown && app::event_key() == Key::Escape {
-                if let Some(serial) = target.get() {
-                    send.send(Action::ResolveMultilinePaste(serial, false));
-                }
-                return true;
-            }
-            false
+            event == Event::KeyDown
+                && strip.answer_key(button, || {
+                    if let Some(serial) = target.get() {
+                        send.send(Action::ResolveMultilinePaste(serial, false));
+                    }
+                })
         });
     }
     root.fixed(&paste_confirmation.panel, status_bar::STATUS_BAR_HEIGHT);
@@ -4525,11 +5088,30 @@ pub(crate) fn run(
             }
             let event = match click {
                 drill::Click::Back => inspector::Event::Close,
+                // Its Search project row asks for Search project as the
+                // sidebar's own row and the top bar's field do.
+                drill::Click::Section(inspector::Section::Search) => {
+                    inspector::Event::Open(inspector::Section::Search)
+                }
                 drill::Click::Section(section) => inspector::Event::Select(section),
                 drill::Click::Resume(serial) => inspector::Event::ResumeReader(serial),
             };
             pointer_nav.set(true);
             send.send(Action::Inspector(stamp, None, event));
+        });
+    }
+    {
+        // The Search project rows (the sidebar's and its page's) reach their
+        // request through an open panel, whose arm then closes the panel
+        // (SPEC-0002 SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+        let rail = sidebar.as_ref().map(|s| (s.widget.clone(), s.state.clone()));
+        let page = drill.as_ref().map(|d| (d.widget.clone(), d.state.clone()));
+        overlay::admit_presses(move |x, y| {
+            rail.as_ref()
+                .is_some_and(|(widget, state)| sidebar::search_at(widget, &state.borrow(), x, y))
+                || page
+                    .as_ref()
+                    .is_some_and(|(widget, state)| drill::search_at(widget, &state.borrow(), x, y))
         });
     }
     window.end();
@@ -4551,7 +5133,7 @@ pub(crate) fn run(
         .as_ref()
         .map(|_| settings::Settings::new(&mut window, send));
     // The inline title editor, above everything else in the window.
-    let mut renamer = pane_rename::Renamer::new(&mut window, send);
+    let mut renamer = pane_rename::Renamer::new(&mut window, &focus, send);
     let mut workspace_editor = workspace_switch::NameEditor::new(
         &mut window,
         send,
@@ -4595,7 +5177,9 @@ pub(crate) fn run(
             app::awake();
         }
     });
-    window.size_range(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT, 0, 0);
+    let (minimum_width, minimum_height) =
+        window_size_hint_minimum(app::screen_work_area(window.screen_num()));
+    window.size_range(minimum_width, minimum_height, 0, 0);
     let shortcut_focus = focus.clone();
     let shortcut_widgets = [
         &arrange.previous,
@@ -4614,6 +5198,10 @@ pub(crate) fn run(
         }
         window.hide();
     });
+    #[cfg(unix)]
+    if let Err(error) = crate::termination::close_on_signal(&window) {
+        eprintln!("A logout or kill will not save the layout: {error}");
+    }
     window.handle(move |_, event| {
         if pane_drag::swallow_key(&shortcut_focus.pane_drag, event) {
             return true;
@@ -4662,22 +5250,30 @@ pub(crate) fn run(
             PaneCommand::Rename.queue(&shortcut_focus, send, false);
             return true;
         }
-        if event == Event::Shortcut
-            && (shortcut_focus.selected.get().is_none()
-                || app::focus().is_some_and(|widget| {
-                    shortcut_widgets
-                        .iter()
-                        .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
-                }))
-        {
-            if let Some(command) = PaneCommand::from_shortcut(
-                app::event_key(),
-                app::event_state(),
-                shortcut_focus.arrangement_enabled,
-                shortcut_focus.arranging.get(),
-            )
-            .filter(|command| command.available(&shortcut_focus))
-            {
+        // A workspace switch and the inspector's chord run from any focus that
+        // did not consume them (the reader, the sidebar); the other commands only with no console
+        // selected or from a chrome control.
+        if event == Event::Shortcut {
+            let (key, state) = (app::event_key(), app::event_state());
+            let command = PaneCommand::from_any_focus(key, state, &shortcut_focus).or_else(|| {
+                (shortcut_focus.selected.get().is_none()
+                    || app::focus().is_some_and(|widget| {
+                        shortcut_widgets
+                            .iter()
+                            .any(|control| control.as_widget_ptr() == widget.as_widget_ptr())
+                    }))
+                .then(|| {
+                    PaneCommand::from_shortcut(
+                        key,
+                        state,
+                        shortcut_focus.arrangement_enabled,
+                        shortcut_focus.arranging.get(),
+                    )
+                    .filter(|command| command.available(&shortcut_focus))
+                })
+                .flatten()
+            });
+            if let Some(command) = command {
                 command.queue(&shortcut_focus, send, false);
                 return true;
             }
@@ -4695,6 +5291,13 @@ pub(crate) fn run(
     });
 
     let mut panes = HashMap::new();
+    // A stopped pane's built-in chords reach what a running one's do.
+    let stopped_routes = ChordRoutes {
+        reader: reader_enabled.then_some(send),
+        inspector: inspector_enabled.then_some(send),
+        workspace: send,
+        review: review_enabled,
+    };
     let mut number = 0u64;
     if stopped_fixture || retry_fixture || arrange_fixture {
         let first = layout.open_first().expect("fixture first pane");
@@ -4709,11 +5312,12 @@ pub(crate) fn run(
                 "Example · Console 1".into(),
                 focus.clone(),
                 send,
+                stopped_routes,
             ),
         );
         panes.insert(
             second,
-            stopped_pane(second, None, "Console 2".into(), focus.clone(), send),
+            stopped_pane(second, None, "Console 2".into(), focus.clone(), send, stopped_routes),
         );
         if retry_fixture {
             for (id, status) in [
@@ -4733,7 +5337,7 @@ pub(crate) fn run(
             assert!(layout.resize(inner, 0.38));
             panes.insert(
                 third,
-                stopped_pane(third, None, "Console 3".into(), focus.clone(), send),
+                stopped_pane(third, None, "Console 3".into(), focus.clone(), send, stopped_routes),
             );
         }
         focus.select(first);
@@ -4743,6 +5347,9 @@ pub(crate) fn run(
             .expect("fixture form")
             .show_project(0, "/Example")?;
     }
+    // `Focus::selected_at` as the last turn left it: a turn that finds it moved
+    // had a console selected, or pressed again.
+    let mut selection_seen = focus.selected_at.get();
     let mut previous_bounds = Bounds::of(&host);
     let mut compact = project(
         &mut host,
@@ -4776,8 +5383,9 @@ pub(crate) fn run(
     // terminal, consumed by the New terminal handling that follows it.
     let mut next_terminal_placement: Option<launcher::Placement> = None;
     // The last project the bars showed. Selecting a plain terminal (or nothing)
-    // keeps the sidebar and the inspector on it, so the layout does not jump;
-    // selecting a console of another project replaces it.
+    // keeps the sidebar and the inspector on it, so the layout does not jump,
+    // even after its console closes; selecting a console of another project
+    // replaces it, and forgetting the project drops it.
     let mut sticky_context: Option<reader::Context> = None;
     let mut reader_width_applied = 0;
     // The sidebar state the drill-in page last drew over (see the placement below).
@@ -4785,7 +5393,6 @@ pub(crate) fn run(
     window.show();
     fit_window(&mut window, DEFAULT_WINDOW_SIZE);
     let startup_resize_epoch = inspector_resize_epoch.get();
-    let mut last_projected_resize_epoch = startup_resize_epoch;
     let mut last_projected_text = text_size;
     let mut fitted_saved_geometry = None;
     theme::Theme::current().style_native_chrome(&window);
@@ -4846,6 +5453,13 @@ pub(crate) fn run(
     // `harness_resume`), and whether a restored pane resumes it on start.
     let mut harness_watch = harness_resume::Watch::default();
     let mut resume_sessions = true;
+    // The multiline-paste warning (Settings › Behaviour, SPEC-0002 §6.5): off
+    // unless the saved preference or the switch turns it on. The send path
+    // reads it for each paste; nothing else sets it.
+    let mut paste_warning = false;
+    // The top bar's height (Settings › Interface): Full until the saved choice
+    // loads. `top_bar::BarHeight::current()` is what every layout reads.
+    let mut top_bar_half = false;
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -4924,6 +5538,10 @@ pub(crate) fn run(
     let mut bench_slots: Vec<ConsoleId> = Vec::new();
     let mut redraw_gate = crate::redraw_gate::RedrawGate::new();
     let mut redraw_due = None;
+    // Program copies (SPEC-0002 §6.6): one 250 ms window for the app, and the
+    // deadline its one-shot timeout was last armed for.
+    let mut program_copies = crate::program_copy::RateWindow::<ConsoleId>::default();
+    let mut program_copy_armed: Option<Instant> = None;
     // A pass woken after a wait for the window's frame takes the output of
     // every pane that has some (see `wait_ui`).
     let mut frame_pass: bool;
@@ -5009,6 +5627,9 @@ pub(crate) fn run(
                         }
                         bookmark_records = saved_bookmarks;
                         resume_sessions = appearance.resume_sessions != Some(false);
+                        paste_warning = appearance.confirm_multiline_paste;
+                        top_bar_half = appearance.top_bar_half;
+                        top_bar.apply_height(top_bar_half, &mut outer);
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
                                 theme.apply();
@@ -5223,6 +5844,7 @@ pub(crate) fn run(
                                     format!("Console {number}"),
                                     focus.clone(),
                                     send,
+                                    stopped_routes,
                                 );
                                 if terminal {
                                     // A plain terminal comes back as a stopped
@@ -5328,6 +5950,11 @@ pub(crate) fn run(
                                 // Only the recorded registration is removed. Existing
                                 // consoles are checked before queueing this edit.
                                 registry.remove(project);
+                                if sticky_context
+                                    .is_some_and(|carried| carried.project == ProjectId::Registered(project))
+                                {
+                                    sticky_context = None;
+                                }
                                 #[cfg(feature = "plant-link-check")]
                                 {
                                     metadata.invalidate(project);
@@ -5479,6 +6106,15 @@ pub(crate) fn run(
                     PaneCommand::Bookmarks => Action::OpenBookmarks,
                     PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Sidebar => Action::SidebarKeyboard,
+                    PaneCommand::Inspector => {
+                        let request = reader.as_ref().and_then(|reader| {
+                            chrome::right_bar_request(&focus, reader.panel_visible())
+                        });
+                        match request {
+                            Some(action) => action,
+                            None => continue,
+                        }
+                    }
                     PaneCommand::Rename => match focus.selected.get() {
                         Some(console) => Action::RenamePane(console),
                         None => continue,
@@ -5561,7 +6197,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                         rows,
                     );
@@ -5570,6 +6206,7 @@ pub(crate) fn run(
                             panel.select_key(&path);
                         }
                     }
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::OpenSettings => {
@@ -5599,7 +6236,7 @@ pub(crate) fn run(
                     }
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         settings_values(
                             text_size,
                             scrollback_limit,
@@ -5607,8 +6244,11 @@ pub(crate) fn run(
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                             resume_sessions,
                             power_saving,
-                        ),
+                            paste_warning,
+                            top_bar_half,
+                    ),
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::PowerSaving(enabled) => {
@@ -5641,7 +6281,9 @@ pub(crate) fn run(
                             reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                             resume_sessions,
                             power_saving,
-                        ));
+                            paste_warning,
+                            top_bar_half,
+                    ));
                     }
                     continue;
                 }
@@ -5667,7 +6309,9 @@ pub(crate) fn run(
                                 enabled,
                                 resume_sessions,
                                 power_saving,
-                            ));
+                                paste_warning,
+                                top_bar_half,
+                        ));
                             continue;
                         }
                         Event::ResumeSessions(enabled) => {
@@ -5692,7 +6336,9 @@ pub(crate) fn run(
                                 reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                                 resume_sessions,
                                 power_saving,
-                            ));
+                                paste_warning,
+                                top_bar_half,
+                        ));
                             continue;
                         }
                         Event::PowerSaving(enabled) => {
@@ -5700,15 +6346,73 @@ pub(crate) fn run(
                             send.send(Action::PowerSaving(enabled));
                             continue;
                         }
+                        Event::PasteWarning(enabled) => {
+                            // Saved at once; it decides from the next paste on
+                            // and never answers, sends or withdraws a question
+                            // already shown (SPEC-0002 §6.5 held_question).
+                            paste_warning = enabled;
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                if let Err(error) = preferences.submit(
+                                    registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::ConfirmMultilinePaste(
+                                            enabled,
+                                        ),
+                                    ),
+                                ) {
+                                    eprintln!("Could not queue the paste warning setting: {error}");
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
+                                power_saving,
+                                paste_warning,
+                                top_bar_half,
+                        ));
+                            continue;
+                        }
+                        Event::TopBarHalf(half) => {
+                            // Applied at once: the bar, the work area under it
+                            // (each console gets one resize) and this panel move
+                            // in the same frame; saved like the other choices.
+                            top_bar_half = half;
+                            top_bar.apply_height(half, &mut outer);
+                            panel.relayout((window.w(), window.h()), top_bar::height());
+                            if registered_mode {
+                                appearance_request = appearance_request.wrapping_add(1);
+                                if let Err(error) = preferences.submit(
+                                    registration::PreferenceEdit::Appearance(
+                                        appearance_request,
+                                        registration::AppearanceEdit::TopBarHalf(half),
+                                    ),
+                                ) {
+                                    eprintln!("Could not queue the top bar height setting: {error}");
+                                }
+                            }
+                            panel.set_values(settings_values(
+                                text_size,
+                                scrollback_limit,
+                                pending_scrollback.is_some(),
+                                reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
+                                resume_sessions,
+                                power_saving,
+                                paste_warning,
+                                top_bar_half,
+                            ));
+                            continue;
+                        }
                         Event::Shortcut(edit) => {
                             if edit == shortcuts::Edit::ResetAll {
-                                focus.confirming_dialog.set(true);
-                                let confirmed = confirm::ask(
+                                let confirmed = focus.confirm(
                                     "Put every shortcut back to its default? The shortcuts you changed or cleared are forgotten.",
                                     "Keep my shortcuts",
                                     "Reset all shortcuts",
                                 );
-                                focus.confirming_dialog.set(false);
                                 if !confirmed {
                                     panel.shortcuts_changed(None);
                                     continue;
@@ -5887,22 +6591,47 @@ pub(crate) fn run(
                                 panel.set_banner(launcher::Banner::Error(message.into()))
                             }
                             folder_picker::Outcome::Chosen(text) => {
-                                if let Some(form) = &mut registration {
-                                    form.set_feedback(&match &relocating {
-                                        Some(key) => format!(
-                                            "Relocate {}: registering the chosen folder…",
-                                            launcher::folder_name(key)
-                                        ),
-                                        None => "Registering the chosen folder…".to_owned(),
-                                    });
+                                // Relocate finds a project whose folder is missing or
+                                // was replaced. One whose folder is, as the chooser
+                                // returns, still in place keeps its records as they
+                                // are, whatever was chosen, even when a failed launch
+                                // left its row marked unavailable (SPEC-0002 §4.6):
+                                // the banner says so, the stale mark is cleared, and
+                                // nothing else runs.
+                                let present = relocating.as_ref().and_then(|key| {
+                                    launcher_rows(&registry, &launcher_records, &panes, &launcher_missing)
+                                        .into_iter()
+                                        .find(|row| {
+                                            &row.key == key
+                                                && row.project
+                                                    .and_then(|id| registry.get(id))
+                                                    .is_some_and(|project| project.still_in_place())
+                                        })
+                                });
+                                if let Some(row) = present {
+                                    launcher_missing.remove(&row.key);
+                                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                                    panel.set_banner(launcher::Banner::Error(
+                                        launcher::relocate_refused_message(&row.name),
+                                    ));
+                                } else {
+                                    if let Some(form) = &mut registration {
+                                        form.set_feedback(&match &relocating {
+                                            Some(key) => format!(
+                                                "Relocate {}: registering the chosen folder…",
+                                                launcher::folder_name(key)
+                                            ),
+                                            None => "Registering the chosen folder…".to_owned(),
+                                        });
+                                    }
+                                    if relocating.is_none() {
+                                        direct_open = Some(panel.placement());
+                                    }
+                                    launcher_relocating = relocating;
+                                    picked_text = Some(text);
+                                    close = true;
+                                    form = true;
                                 }
-                                if relocating.is_none() {
-                                    direct_open = Some(panel.placement());
-                                }
-                                launcher_relocating = relocating;
-                                picked_text = Some(text);
-                                close = true;
-                                form = true;
                             }
                         }
                     }
@@ -5948,10 +6677,11 @@ pub(crate) fn run(
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                         rows,
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::Bookmarks(event) => {
@@ -6203,9 +6933,8 @@ pub(crate) fn run(
                         send.send(Action::OpenLauncher);
                         continue;
                     };
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
+                    // An open panel closes when the console opens (the launch
+                    // result below); a launch that fails leaves it.
                     // No "starting" notice on success: a strip that appears and
                     // goes again would re-lay out the work area under the new
                     // console and take its keyboard focus with it.
@@ -6246,9 +6975,6 @@ pub(crate) fn run(
                     else {
                         continue;
                     };
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
                     if let Err(message) = begin_project_console!(key, project, harness, placement) {
                         console_notice = Some((message, Instant::now()));
                     }
@@ -6318,19 +7044,11 @@ pub(crate) fn run(
                     })();
                     match attempt {
                         Ok((id, session)) => {
-                            if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                                panel.close();
-                            }
-                            if let Some(panel) =
-                                settings_panel.as_mut().filter(|panel| panel.is_open())
-                            {
-                                panel.close();
-                            }
-                            if let Some(panel) =
-                                bookmarks_panel.as_mut().filter(|panel| panel.is_open())
-                            {
-                                panel.close();
-                            }
+                            close_open_panel(
+                                &mut launcher,
+                                &mut bookmarks_panel,
+                                &mut settings_panel,
+                            );
                             layout_changes.mark_topology_changed();
                             number += 1;
                             let mut pane = new_pane(
@@ -6388,7 +7106,8 @@ pub(crate) fn run(
                     let Some(find) = active_find.as_mut().filter(|find| {
                         find.stamp == stamp
                             && focus.find_owner.get() == Some(stamp.console)
-                            && focus.owns(stamp)
+                            && focus.observe_window()
+                            && focus.keeps_selection(stamp)
                     }) else {
                         continue;
                     };
@@ -6463,26 +7182,39 @@ pub(crate) fn run(
                         focus.confirming_dialog.set(false);
                         if let Some(session) = pending.session(&panes) {
                             let mut session = session.borrow_mut();
-                            // Include pending mode updates before deciding whether the
-                            // captured plain submission still belongs to this grid.
+                            // P3: the captured text is encoded for the mode in
+                            // effect after up to `OUTPUT_CHUNKS_PER_RECEIVE`
+                            // pending output chunks. Cancel sends nothing and
+                            // leaves Enter free (SPEC-0002
+                            // CANCEL_OR_WITHDRAWAL_NEVER_BLOCKS_ENTER); a Paste
+                            // anyway that sends nothing says why
+                            // (`paste_anyway_notice`).
                             session.receive();
-                            let current = pending.is_current(&focus, &session);
-                            let accepted = confirm
-                                && paste_confirmation.panel.visible_r()
-                                && current
-                                && !session.keyboard_input_paused(session.keyboard_rejection_epoch)
-                                && session.paste_clipboard(
-                                    Ok(Some(pending.text)),
-                                    pending.rejection_epoch,
-                                );
-                            if !accepted {
-                                session.block_paste_submission();
+                            let current = paste_confirmation.panel.visible_r()
+                                && pending.is_current(&focus, &session);
+                            if confirm {
+                                let input_held =
+                                    session.keyboard_input_paused(session.keyboard_rejection_epoch);
+                                let running =
+                                    session.exit_status.is_none() && !session.connection_closed;
+                                if current && !input_held {
+                                    session.paste_clipboard(Ok(Some(pending.text)), pending.rejection_epoch);
+                                } else if let Some(notice) =
+                                    multiline_paste::paste_anyway_notice(current, input_held, running)
+                                {
+                                    session.input_notice = Some(notice.into());
+                                }
                             }
-                            if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                            if let Some(pane) = panes.get_mut(&pending.console) {
                                 pane.frame.redraw();
                             }
-                            if focus.owns(pending.stamp) {
-                                restore_console_focus = Some(pending.stamp);
+                            // The console takes the keyboard back by the rule
+                            // that kept the question up, not by ownership.
+                            if current {
+                                restore_console_focus = Some(FocusStamp {
+                                    console: pending.console,
+                                    ownership_epoch: focus.ownership.epoch(),
+                                });
                             }
                         }
                     }
@@ -6733,13 +7465,11 @@ pub(crate) fn run(
                                 continue;
                             }
                             if limit.lines() < scrollback_limit.lines() {
-                                focus.confirming_dialog.set(true);
-                                let confirmed = confirm::ask(
+                                let confirmed = focus.confirm(
                                     "Lowering the limit discards older terminal history in this window. Apply the lower limit?",
                                     "Keep current limit",
                                     "Lower limit",
                                 );
-                                focus.confirming_dialog.set(false);
                                 if !confirmed {
                                     continue;
                                 }
@@ -6856,7 +7586,7 @@ pub(crate) fn run(
                                             .and_then(|id| focus.gate_reader(id))
                                         {
                                             send.send(Action::Reader(
-                                                stamp,
+                                                Some(stamp),
                                                 Some(ticket),
                                                 Some(revision),
                                                 event,
@@ -6867,13 +7597,16 @@ pub(crate) fn run(
                             }
                         } else if request.target.0 >= inspector::NODE_BASE {
                             if let Some(inspector) = &mut inspector {
-                                inspector.set_context(focus.reader_context(&panes));
+                                inspector.set_context(frame_context(
+                                    &focus,
+                                    &panes,
+                                    &mut sticky_context,
+                                    layout.visible().root().is_some(),
+                                ));
                                 inspector
                                     .sync_presentation(window.w(), inspector_resize_epoch.get());
-                                if let Some((context, revision, event)) =
-                                    inspector.ax_event(&request)
-                                {
-                                    if let Some(stamp) = focus.gate_reader(context.console) {
+                                if let Some((_, revision, event)) = inspector.ax_event(&request) {
+                                    if let Some(stamp) = focus.gate_page() {
                                         send.send(Action::Inspector(
                                             Some(stamp),
                                             Some(revision),
@@ -6952,6 +7685,7 @@ pub(crate) fn run(
                         (frame.0 + input.x, frame.1 + input.y, input.w, input.h),
                         &custom,
                     );
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::RenameEnd(commit, refocus) => {
@@ -6989,8 +7723,14 @@ pub(crate) fn run(
                         workspace_editor.grow_chip(None);
                         continue;
                     };
+                    // Nothing refuses the rename from here: the editor replaces
+                    // an open panel, so leaving it finds a console that takes
+                    // the keyboard (SPEC-0002
+                    // RENAME_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     let name = workspaces.name(current).unwrap_or_default().to_owned();
                     workspace_editor.begin(current, (rect.x, rect.y, rect.w, rect.h), &name);
+                    claim_focused_overlay(&focus, &window, &root);
                     continue;
                 }
                 Action::Workspace(WorkspaceAction::RenameEnd(commit, refocus)) => {
@@ -7016,13 +7756,23 @@ pub(crate) fn run(
                         && !focus.confirming_dialog.get()
                     {
                         if let Some(sidebar) = &mut sidebar {
-                            sidebar.begin_keyboard();
+                            if sidebar.begin_keyboard() {
+                                focus.claim(&sidebar.widget);
+                                if let Some(inspector) = &mut inspector {
+                                    inspector.end_key_session();
+                                }
+                            }
                         }
                     }
                     continue;
                 }
                 Action::DrillStep(delta) => {
-                    if let (Some(drill), Some(_)) = (&drill, &inspector) {
+                    if let (Some(drill), Some(inspector)) = (&drill, &mut inspector) {
+                        // On Resume Reader the arrows go nowhere.
+                        if inspector.header_stop() != inspector::page_keys::Stop::Section {
+                            continue;
+                        }
+                        inspector.end_key_session();
                         let (destination, section) = {
                             let state = drill.state.borrow();
                             (state.destination, state.section)
@@ -7059,30 +7809,73 @@ pub(crate) fn run(
                             power_saving_forced,
                         };
                         let switcher = top_bar.switcher.borrow().clone();
-                        if let Some(choice) = top_bar::choose_more(availability, &switcher, x, y) {
+                        // The menu's focus hand-off settles before the choice
+                        // runs: read later, it would end a name editor Rename
+                        // workspace has just opened.
+                        let chosen = focus.with_popup_menu(|| {
+                            top_bar::choose_more(availability, &switcher, x, y)
+                        });
+                        if let Some(choice) = chosen {
                             top_bar::apply_more(choice, &focus, send);
                         }
                     }
                     continue;
                 }
                 Action::FocusPane(id) => {
-                    if !reproject && Bounds::of(&host) == previous_bounds {
-                        if let Some(pane) = panes.get_mut(&id) {
-                            focus_pane(&mut pane.frame, id, &focus, pane.session.is_some());
+                    // A leave queued by a surface (the sidebar session's Escape,
+                    // Done arranging, a name editor, the launch card, the review)
+                    // or an accessibility request: the console takes the keyboard
+                    // when this turn ends, after any reprojection it queued.
+                    if panes.contains_key(&id) && !layout.is_minimized(id) {
+                        if focus.selected.get() != Some(id) {
+                            focus.select(id);
                         }
+                        restore_console_focus = Some(FocusStamp {
+                            console: id,
+                            ownership_epoch: focus.ownership.epoch(),
+                        });
+                    }
+                    continue;
+                }
+                Action::SearchProject => {
+                    // The chord asks as the search field does; the request
+                    // below does nothing with no project shown (§7.8 Q7).
+                    if let Some(stamp) = focus.selected.get().and_then(|id| focus.gate_reader(id)) {
+                        send.send(Action::Inspector(
+                            Some(stamp),
+                            None,
+                            inspector::Event::Open(inspector::Section::Search),
+                        ));
                     }
                     continue;
                 }
                 Action::Inspector(stamp, ax_revision, event) => {
                     let by_pointer = pointer_nav.replace(false);
+                    // Search with nothing to search (no project shown) does
+                    // nothing, from every sender: an open panel keeps the
+                    // keyboard and no sidebar page opens (SPEC-0002
+                    // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                    if matches!(event, inspector::Event::Open(inspector::Section::Search))
+                        && !focus.shows_project.get()
+                    {
+                        continue;
+                    }
                     if let Some(inspector) = &mut inspector {
-                        let current = focus.reader_context(&panes);
+                        // The project the frame shows, so a request from the
+                        // page beside a plain terminal is for the project it
+                        // carries (SPEC-0002 §6.9 `page_request`).
+                        let current = frame_context(
+                            &focus,
+                            &panes,
+                            &mut sticky_context,
+                            layout.visible().root().is_some(),
+                        );
                         inspector.set_context(current);
                         let placement =
                             inspector.sync_presentation(window.w(), inspector_resize_epoch.get());
                         let authorized = stamp.map_or_else(
                             || {
-                                current.is_none()
+                                focus.reader_context(&panes).is_none()
                                     && focus.observe_window()
                                     && focus.launch.get().is_none()
                             },
@@ -7092,9 +7885,68 @@ pub(crate) fn run(
                             && ax_revision.is_none_or(|revision| inspector.ax_revision_is(revision))
                         {
                             let width = window.w();
+                            // Where the keyboard goes when the sidebar is left:
+                            // the console, also beside an open document; the
+                            // reader only where it covers the consoles (SPEC-0002
+                            // LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE).
+                            let reader_covers = work_area::presentation(
+                                inspector::Placement::Hidden,
+                                false,
+                                reader.as_ref(),
+                                width,
+                            )
+                            .reader_full;
+                            let reader_has_keyboard = reader.as_ref().is_some_and(|reader| {
+                                app::focus().is_some_and(|focused| focused.inside(&reader.panel))
+                            });
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
+                            // A keyboard session is on the sidebar's list or on
+                            // the header of its page (Ctrl+Shift+E).
+                            let session = !by_pointer
+                                && sidebar.as_ref().is_some_and(sidebar::Sidebar::in_session);
                             match event {
+                                inspector::Event::Step(delta) => {
+                                    let stop = inspector.step_keys(session, delta);
+                                    if matches!(
+                                        stop,
+                                        inspector::page_keys::Stop::Section
+                                            | inspector::page_keys::Stop::Resume
+                                    ) {
+                                        if let Some(sidebar) = &mut sidebar {
+                                            if sidebar.begin_keyboard() {
+                                                focus.claim(&sidebar.widget);
+                                            }
+                                        }
+                                    } else {
+                                        focus.claim(&inspector.panel);
+                                    }
+                                }
+                                inspector::Event::Press => {
+                                    if inspector.header_stop() == inspector::page_keys::Stop::Resume {
+                                        if let Some(serial) = inspector.resume_serial() {
+                                            send.send(Action::Inspector(
+                                                stamp,
+                                                None,
+                                                inspector::Event::ResumeReader(serial),
+                                            ));
+                                        }
+                                    }
+                                }
+                                // Escape in a session goes to the destinations;
+                                // a second one, there, to the console.
+                                inspector::Event::Close
+                                    if session || (!by_pointer && inspector.in_key_session()) =>
+                                {
+                                    inspector.end_key_session();
+                                    inspector.set_open(width, false);
+                                    focus_inspector = None;
+                                    if let Some(sidebar) = &mut sidebar {
+                                        if sidebar.begin_keyboard() {
+                                            focus.claim(&sidebar.widget);
+                                        }
+                                    }
+                                }
                                 inspector::Event::Toggle
                                     if sidebar.is_some()
                                         && placement != inspector::Placement::WorkArea =>
@@ -7105,15 +7957,33 @@ pub(crate) fn run(
                                         sidebar.set(|state| state.toggle());
                                         sidebar_persist.set(true);
                                     }
-                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                    // The keyboard stays where it was: a
+                                    // document that holds it keeps its claim.
+                                    if reader_covers {
                                         restore_reader_focus = stamp;
-                                    } else {
+                                    } else if !reader_has_keyboard {
                                         restore_console_focus = stamp;
                                     }
                                 }
                                 inspector::Event::Open(section) => {
+                                    // A section opened over a panel replaces it, as
+                                    // one panel replaces another, and takes the
+                                    // keyboard the panel held even when the pointer
+                                    // asked. With no console shown the panel stays
+                                    // and nothing opens (SPEC-0002
+                                    // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                                    let replaced = layout.visible().root().is_some()
+                                        && close_open_panel(
+                                            &mut launcher,
+                                            &mut bookmarks_panel,
+                                            &mut settings_panel,
+                                        );
                                     inspector.open_section(width, section);
-                                    if !by_pointer {
+                                    inspector.end_key_session();
+                                    if session && section == inspector::Section::Search {
+                                        inspector.key_session_to_query();
+                                    }
+                                    if !by_pointer || replaced {
                                         focus_inspector = Some(stamp);
                                     }
                                     restore_console_focus = None;
@@ -7130,7 +8000,7 @@ pub(crate) fn run(
                                 inspector::Event::Toggle | inspector::Event::Close => {
                                     inspector.set_open(width, false);
                                     focus_inspector = None;
-                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                    if reader_covers {
                                         restore_reader_focus = stamp;
                                     } else {
                                         restore_console_focus = stamp;
@@ -7140,7 +8010,14 @@ pub(crate) fn run(
                                     if placement != inspector::Placement::Hidden =>
                                 {
                                     inspector.select(section);
-                                    if !by_pointer {
+                                    // A session stays on the section it steps
+                                    // through; a Search project page opens in
+                                    // its query.
+                                    let search = section == inspector::Section::Search;
+                                    if session && search {
+                                        inspector.key_session_to_query();
+                                    }
+                                    if !by_pointer && (search || !session) {
                                         focus_inspector = Some(stamp);
                                     }
                                     restore_console_focus = None;
@@ -7150,14 +8027,16 @@ pub(crate) fn run(
                                 #[cfg(feature = "plant-link-check")]
                                 inspector::Event::Refresh => {
                                     inspector.refresh_catalog();
-                                    focus_inspector = Some(stamp);
+                                    // Pressed by key, the button keeps the keyboard.
+                                    if !inspector.in_key_session() {
+                                        focus_inspector = Some(stamp);
+                                    }
                                     if let Some(ProjectId::Registered(id)) =
-                                        focus.reader_context(&panes).map(|context| context.project)
+                                        current.map(|context| context.project)
                                     {
                                         metadata.invalidate(id);
                                         if let Some(reader) = &mut reader {
-                                            reader.set_refresh_allowed(false);
-                                            reader.mark_stale("Project metadata is being refreshed. The previous document snapshot is still displayed.");
+                                            reader.refresh_with_records();
                                         }
                                         #[cfg(all(feature = "plant-link-check", any(target_os = "macos", target_os = "linux", windows)))]
                                         if let Some(watch) = &mut project_watch {
@@ -7216,6 +8095,7 @@ pub(crate) fn run(
                                 }
                                 inspector::Event::FocusRecord(index, revision) => {
                                     inspector.focus_record(index, revision);
+                                    focus.claim(&inspector.panel);
                                 }
                                 inspector::Event::OpenRecord(index, revision) => {
                                     if let Some(path) = inspector.record(index, revision).cloned() {
@@ -7320,24 +8200,43 @@ pub(crate) fn run(
                         let inspector_covers_reader = inspector.as_ref().is_some_and(|inspector| {
                             inspector.placement(window.w()) == inspector::Placement::WorkArea
                         });
-                        if focus.owns(stamp)
-                            && panes
-                                .get(&stamp.console)
-                                .and_then(|pane| pane.project)
-                                .is_some_and(|project| reader.supports_project(project))
+                        // The panel's own layout events need no project, and an
+                        // event on the open document is bound by its ticket, so
+                        // both act with a plain terminal selected; the layout
+                        // events alone act with no console selected.
+                        let layout_only = reader::binding::needs_no_document(&event);
+                        let authorized = match stamp {
+                            Some(stamp) => {
+                                focus.owns(stamp)
+                                    && (layout_only
+                                        || ticket.is_some()
+                                        || panes
+                                            .get(&stamp.console)
+                                            .and_then(|pane| pane.project)
+                                            .is_some_and(|project| reader.supports_project(project)))
+                            }
+                            None => {
+                                layout_only
+                                    && focus.selected.get().is_none()
+                                    && focus.observe_window()
+                                    && focus.launch.get().is_none()
+                            }
+                        };
+                        if authorized
                             && ticket.is_none_or(|ticket| reader.presents(ticket))
                             && ax_revision.is_none_or(|revision| reader.ax_revision_is(revision))
                             && (!inspector_covers_reader || intentional_open)
                         {
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
+                            let console = stamp.map(|stamp| stamp.console);
                             if !focus.paste.has_pending()
                                 && matches!(
                                     event,
                                     reader::Event::FindReferences | reader::Event::OpenChoice
                                 )
                             {
-                                if let Some(pane) = panes.get_mut(&stamp.console) {
+                                if let Some(pane) = console.and_then(|id| panes.get_mut(&id)) {
                                     if let Some(session) = &pane.session {
                                         if session.borrow_mut().receive() && pane.frame.visible_r()
                                         {
@@ -7366,24 +8265,30 @@ pub(crate) fn run(
                                         Some(inspector::Event::Open(inspector::Section::Documents))
                                     };
                                     if let Some(forwarded) = forwarded {
-                                        send.send(Action::Inspector(Some(stamp), None, forwarded));
+                                        send.send(Action::Inspector(stamp, None, forwarded));
                                     }
                                     reader::FocusChange::Keep
                                 }
                                 reader::Event::FindReferences => {
-                                    picker_opened = Some(stamp);
-                                    let choices = panes
-                                        .get(&stamp.console)
+                                    picker_opened = stamp;
+                                    let choices = console
+                                        .and_then(|id| panes.get(&id))
                                         .map_or_else(Default::default, |pane| {
                                             pane_references(pane, document_reader)
                                         });
+                                    // The list replaces an open panel.
+                                    close_open_panel(
+                                        &mut launcher,
+                                        &mut bookmarks_panel,
+                                        &mut settings_panel,
+                                    );
                                     reader.pick(choices)
                                 }
                                 reader::Event::OpenChoice => {
                                     if let Some(token) =
                                         reader.selected_reference().map(str::to_owned)
                                     {
-                                        if panes.get(&stamp.console).is_some_and(|pane| {
+                                        if console.and_then(|id| panes.get(&id)).is_some_and(|pane| {
                                             pane_reference_is_visible(pane, &token)
                                         }) {
                                             reader.handle(reader::Event::Open(token))
@@ -7396,7 +8301,7 @@ pub(crate) fn run(
                                 }
                                 reader::Event::Open(ref token)
                                     if ticket.is_none()
-                                        && !panes.get(&stamp.console).is_some_and(|pane| {
+                                        && !console.and_then(|id| panes.get(&id)).is_some_and(|pane| {
                                             pane_reference_is_visible(pane, token)
                                         }) =>
                                 {
@@ -7417,9 +8322,10 @@ pub(crate) fn run(
                                     if ax_revision.is_some() {
                                         reader.ax_focus_body();
                                     }
+                                    focus.claim(&reader.panel);
                                 }
                                 reader::FocusChange::Console => {
-                                    restore_console_focus = Some(stamp);
+                                    restore_console_focus = stamp;
                                 }
                             }
                         }
@@ -7957,7 +8863,7 @@ pub(crate) fn run(
                     match attempt {
                         Ok(session) => {
                             focus.paste.discard_session(id);
-                            let previous = panes.remove(&id).expect("terminal pane");
+                            let previous = remove_pane(&focus, &mut panes, id).expect("terminal pane");
                             let title = previous.title.clone();
                             let custom = previous.custom_title();
                             let start_dir = previous.start_dir.clone().or_else(|| remembered.clone());
@@ -8023,6 +8929,7 @@ pub(crate) fn run(
                 | Action::RegisterPicked(_)
                 | Action::OpenSettings
                 | Action::Settings(_)
+                | Action::SearchProject
                 | Action::PowerSaving(_) => {}
                 Action::CloseConsole(id) => {
                     let was_minimized = layout.is_minimized(id);
@@ -8035,9 +8942,7 @@ pub(crate) fn run(
                     } else {
                         "Remove the selected stopped console?"
                     };
-                    focus.confirming_dialog.set(true);
-                    let confirmed = confirm::ask(question, "Keep console", "Close console");
-                    focus.confirming_dialog.set(false);
+                    let confirmed = focus.confirm(question, "Keep console", "Close console");
                     if confirmed {
                         // A plain terminal's folder, read before its shell goes.
                         if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
@@ -8050,7 +8955,7 @@ pub(crate) fn run(
                             );
                         }
                         if let Some(closed) = layout.close(id) {
-                            let Some(pane) = panes.remove(&id) else {
+                            let Some(pane) = remove_pane(&focus, &mut panes, id) else {
                                 continue;
                             };
                             if let Some(session) = pane.remove_frame() {
@@ -8099,21 +9004,14 @@ pub(crate) fn run(
                     // Its folder now (the shell's own), else where it was started.
                     let folder = read_terminal_folder(pane).or_else(|| pane.start_dir.clone());
                     if running {
-                        focus.confirming_dialog.set(true);
-                        // The dialog takes the system's keyboard focus: held as the
-                        // window staying active, so the new shell gets the keyboard.
-                        let confirmed = focus.with_modal_dialog(
-                            || {
-                                confirm::ask(
-                                    "Restart this terminal? Its shell and anything running in it \
-                                     end. The pane keeps its place and size.",
-                                    "Keep running",
-                                    "Restart terminal",
-                                )
-                            },
-                            || {},
+                        // The card's loop keeps the window active (`Focus::confirm`),
+                        // so the new shell gets the keyboard.
+                        let confirmed = focus.confirm(
+                            "Restart this terminal? Its shell and anything running in it \
+                             end. The pane keeps its place and size.",
+                            "Keep running",
+                            "Restart terminal",
                         );
-                        focus.confirming_dialog.set(false);
                         if !confirmed {
                             continue;
                         }
@@ -8383,6 +9281,7 @@ pub(crate) fn run(
                         }
                     }
                     if let Some(id) = here {
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                         // A minimized console that wants attention comes back.
                         let revealed = layout.unminimize(id);
                         if revealed {
@@ -8417,6 +9316,9 @@ pub(crate) fn run(
                                     }
                                 });
                         let id = consoles[next];
+                        if Some(id) != selected {
+                            close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
+                        }
                         focus.select(id);
                         if layout.zoomed().is_some() {
                             layout.zoom(id);
@@ -8518,12 +9420,14 @@ pub(crate) fn run(
                 }
                 Action::ToggleArrange => {
                     if arrangement_enabled && layout.visible_consoles().len() > 1 {
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                         clear_console_input(&focus, &mut panes);
                         let arranging = !focus.arranging.get();
                         focus.arranging.set(arranging);
                         if arranging {
                             arrange.panel.show();
                             let _ = arrange.previous.take_focus();
+                            focus.claim(&arrange.panel);
                         } else {
                             // Done arranging: the keyboard goes back to the
                             // selected console.
@@ -8537,6 +9441,12 @@ pub(crate) fn run(
                     }
                 }
                 Action::Workspace(WorkspaceAction::Show(index, select)) => {
+                    // A chord for a workspace that does not exist does nothing:
+                    // an edit in progress keeps going (SPEC-0002 §6.4, an
+                    // unavailable chord has no side effect).
+                    if index >= workspaces.len() {
+                        continue;
+                    }
                     if renamer.is_active() || workspace_editor.is_active() {
                         // An edit in progress keeps its text first, then the
                         // switch runs.
@@ -8553,15 +9463,7 @@ pub(crate) fn run(
                         continue;
                     };
                     clear_console_input(&focus, &mut panes);
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
-                    if let Some(panel) = bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
-                    if let Some(panel) = settings_panel.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     // The Arrange bar works on the tree that was shown.
                     if focus.arranging.replace(false) {
                         arrange.panel.hide();
@@ -8646,9 +9548,7 @@ pub(crate) fn run(
                             "Close workspace \u{201c}{name}\u{201d}? Its {count} consoles close and their terminal sessions end."
                         ),
                     };
-                    focus.confirming_dialog.set(true);
-                    let confirmed = confirm::ask(&question, "Keep workspace", "Close workspace");
-                    focus.confirming_dialog.set(false);
+                    let confirmed = focus.confirm(&question, "Keep workspace", "Close workspace");
                     if !confirmed {
                         restore_console_focus = selected.and_then(|id| focus.gate_reader(id));
                         continue;
@@ -8667,6 +9567,7 @@ pub(crate) fn run(
                     let Some(closed) = workspaces.close(index, &mut layout, selected) else {
                         continue;
                     };
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     // Each console ends as Close console ends it.
                     for id in closed.consoles {
                         if let Some(folder) = panes.get_mut(&id).and_then(read_terminal_folder) {
@@ -8678,7 +9579,9 @@ pub(crate) fn run(
                                 &mut preference_request,
                             );
                         }
-                        if let Some(session) = panes.remove(&id).and_then(Pane::remove_frame) {
+                        if let Some(session) =
+                            remove_pane(&focus, &mut panes, id).and_then(Pane::remove_frame)
+                        {
                             let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
                             closing.extend(session.borrow_mut().begin_shutdown(deadline));
                         }
@@ -8919,7 +9822,8 @@ pub(crate) fn run(
                                 let (title, custom) = if let LaunchTarget::Existing(_) = pending.target {
                                     focus.paste.discard_session(id);
                                     let previous =
-                                        panes.remove(&id).expect("verified previous console");
+                                        remove_pane(&focus, &mut panes, id)
+                                            .expect("verified previous console");
                                     let title = previous.title.clone();
                                     let custom = previous.custom_title();
                                     previous.remove_frame();
@@ -8973,10 +9877,10 @@ pub(crate) fn run(
                 }
             }
         }
-        // Carry the result of a launch the Projects launcher started into the
-        // panel: on success record the opening and dismiss it (the new console
-        // already has the keyboard); on failure keep it open with the reason and
-        // release the input gate, with the user's selection untouched.
+        // Carry the result of a launch that Projects or New console started into
+        // the open panel: on success record the opening and close it, so the new
+        // console takes the keyboard; on failure keep it open and release the
+        // input gate, with the user's selection untouched.
         if let Some(result) = launcher_result.take() {
             if let (Some(key), Ok(())) = (form_launch.take(), &result) {
                 // A console the registration form started: only the opening is
@@ -9002,19 +9906,17 @@ pub(crate) fn run(
                         });
                         let saved =
                             queue_launcher_record(&mut preferences, &mut preference_request, record);
-                        if let Some(panel) = &mut launcher {
-                            if let Err(message) = saved {
-                                // The console opened; only the history write failed.
-                                eprintln!("{message}");
-                            }
-                            let _ = panel.close();
+                        if let Err(message) = saved {
+                            // The console opened; only the history write failed.
+                            eprintln!("{message}");
                         }
+                        close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     }
                     Err(message) => {
                         focus.launch.set(None);
                         console_notice = None;
-                        // The panel is closed when the launch came from the top
-                        // bar's New console: the strip carries the reason then.
+                        // Projects shows the reason itself; with it closed (New
+                        // console over another panel or none) the strip does.
                         match launcher.as_mut().filter(|panel| panel.is_open()) {
                             Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
                             None => console_notice = Some((message, Instant::now())),
@@ -9045,7 +9947,7 @@ pub(crate) fn run(
                 || reviewing
                 || focus.confirming_dialog.get()
                 || focus.find_owner.get() != Some(find.stamp.console)
-                || !focus.owns(find.stamp)
+                || !focus.keeps_selection(find.stamp)
         }) {
             focus.find_hit.set(None);
             if let Some(id) = active_find.as_ref().map(|find| find.stamp.console) {
@@ -9068,6 +9970,7 @@ pub(crate) fn run(
             outer.layout();
             if finding {
                 let _ = find_bar.input.take_focus();
+                focus.claim(&find_bar.panel);
             }
         }
         if focus.arranging.get() && (choosing || reviewing || panes.len() < 2) {
@@ -9083,8 +9986,15 @@ pub(crate) fn run(
         }) {
             if let Some(pending) = pending_multiline.take() {
                 if let Some(session) = pending.session(&panes) {
-                    session.borrow_mut().block_paste_submission();
-                    if let Some(pane) = panes.get_mut(&pending.stamp.console) {
+                    // Withdrawn by the app: nothing is sent and Enter stays
+                    // free. A pane that ended shows its own state; a user who
+                    // moved away is told the paste was not sent.
+                    let mut session = session.borrow_mut();
+                    if session.exit_status.is_none() && !session.connection_closed {
+                        session.input_notice = Some(multiline_paste::WITHDRAWN_NOTICE.into());
+                    }
+                    drop(session);
+                    if let Some(pane) = panes.get_mut(&pending.console) {
                         pane.frame.redraw();
                     }
                 }
@@ -9093,6 +10003,15 @@ pub(crate) fn run(
             focus.confirming_dialog.set(false);
         }
         let confirming_paste = pending_multiline.is_some();
+        let asking = pending_multiline.as_ref().map(|pending| pending.console);
+        let was_asking = focus.paste_asking.replace(asking);
+        if was_asking != asking {
+            for id in [was_asking, asking].into_iter().flatten() {
+                if let Some(pane) = panes.get_mut(&id) {
+                    pane.frame.redraw();
+                }
+            }
+        }
         let mut focus_paste_confirmation = false;
         if paste_confirmation.panel.visible() != confirming_paste {
             if let Some(pending) = &pending_multiline {
@@ -9145,9 +10064,11 @@ pub(crate) fn run(
         }
         if focus_stop_confirmation {
             let _ = stop_confirmation.keep.take_focus();
+            focus.claim(&stop_confirmation.panel);
         }
         if focus_paste_confirmation {
             let _ = paste_confirmation.keep.take_focus();
+            focus.claim(&paste_confirmation.panel);
         }
         if choosing != was_choosing {
             if choosing {
@@ -9171,7 +10092,7 @@ pub(crate) fn run(
                     );
                     form.open(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                     if pending_launch.is_some() {
@@ -9204,23 +10125,9 @@ pub(crate) fn run(
             }
             outer.layout();
         }
-        let own_context = focus.reader_context(&panes);
-        let selected_without_project = focus
-            .selected
-            .get()
-            .map_or(true, |id| panes.get(&id).map_or(true, |pane| pane.kind == PaneKind::Terminal));
-        if let Some(own) = own_context {
-            sticky_context = Some(own);
-        } else if !selected_without_project {
-            // A project console whose project is not known yet: show nothing
-            // rather than a stale project.
-            sticky_context = None;
-        }
-        let context = own_context.or_else(|| {
-            sticky_context.filter(|sticky| {
-                selected_without_project && panes.contains_key(&sticky.console)
-            })
-        });
+        let workspace_shows_console = layout.visible().root().is_some();
+        let context = frame_context(&focus, &panes, &mut sticky_context, workspace_shows_console);
+        focus.shows_project.set(context.is_some());
         #[cfg(feature = "plant-link-check")]
         if registered_mode {
             use registration::plant_loader::Update;
@@ -9245,14 +10152,24 @@ pub(crate) fn run(
                         (id, String::new(), Some(plant))
                     }
 
-                    Update::Ready(id, Err(error)) => (
-                        id,
-                        format!(
-                            "CYPRESS records unavailable for this folder: {}. Choose Refresh to retry.",
-                            plain_records_error(&error.to_string())
-                        ),
-                        None,
-                    ),
+                    Update::Ready(id, Err(error)) => {
+                        let error = error.to_string();
+                        // The missing seed marker reads as declared, with no
+                        // retry (SPEC-0002 §4 Declared values).
+                        let retry = if error == crate::plant::MISSING_SEED_MARKER {
+                            ""
+                        } else {
+                            " Choose Refresh to retry."
+                        };
+                        (
+                            id,
+                            format!(
+                                "CYPRESS records unavailable for this folder: {}.{retry}",
+                                plain_records_error(&error)
+                            ),
+                            None,
+                        )
+                    }
                 };
                 let project = ProjectId::Registered(id);
                 if let Some(inspector) = &mut inspector {
@@ -9276,6 +10193,8 @@ pub(crate) fn run(
             let project_ready = true;
             #[cfg(feature = "plant-link-check")]
             reader.set_refresh_allowed(project_ready);
+            reader.sync_console_shown(workspace_shows_console);
+            reader.sync_list_console(focus.selected.get());
             reader.select(context);
             reader.complete_due();
             reader.retry_missing_reference(project_ready);
@@ -9359,7 +10278,13 @@ pub(crate) fn run(
         if registered_mode {
             let inspector_visible =
                 !choosing && inspector_placement != inspector::Placement::Hidden;
-            if let Some(watch) = &mut project_watch {
+            if context.is_none() {
+                // With no context (no console shown, or none with a project)
+                // the watch is left as it is and its changes wait for the
+                // return, as the inspector keeps the query: re-arming it would
+                // refresh the catalog and drop the carried query's filter
+                // (SPEC-0002 §6.9 carried_context.query).
+            } else if let Some(watch) = &mut project_watch {
                 let desired = context
                     .zip(
                         inspector
@@ -9368,8 +10293,13 @@ pub(crate) fn run(
                     )
                     .map(|(context, (plant, collection))| {
                         (
+                            // Keyed by the selected console, not by its
+                            // selection epoch: selecting the same console again
+                            // keeps the watch. Any retarget that keeps the plant
+                            // and collection leaves the catalog as it is
+                            // (project_sync, SPEC-0002 §6.9 project_watch).
                             project_sync::Target {
-                                selection: context.selection_epoch,
+                                selection: context.console.serial(),
                                 plant_revision,
                                 collection,
                                 document: reader
@@ -9526,7 +10456,12 @@ pub(crate) fn run(
                 );
                 let width = sidebar::clamp_width(sidebar.state.borrow().width, window.w());
                 let resume_serial = inspector.resume_serial();
+                let keyboard = sidebar.in_session().then(|| match inspector.header_stop() {
+                    inspector::page_keys::Stop::Resume => drill::Hit::Resume,
+                    _ => drill::Hit::Section(view.section),
+                });
                 drill.set(|state| {
+                    state.keyboard = keyboard;
                     state.destination = view.active;
                     state.section = view.section;
                     state.plant.clone_from(&view.plant);
@@ -9726,37 +10661,18 @@ pub(crate) fn run(
         }
         let bounds = Bounds::of(&host);
         let viewport_resized = bounds != previous_bounds;
-        let window_resize_epoch = inspector_resize_epoch.get();
-        let native_window_resized = window_resize_epoch != last_projected_resize_epoch;
         let text_changed = text_size != last_projected_text;
-        let resize_input = if native_window_resized
-            && viewport_resized
-            && !text_changed
-            && !reproject
-            && !choosing
-            && !reviewing
-            && focus_inspector.is_none()
-            && restore_reader_focus.is_none()
-            && restore_console_focus.is_none()
-        {
-            focus.resize_input_stamp().filter(|stamp| {
-                panes.get(&stamp.console).is_some_and(|pane| {
-                    pane.session.is_some() && pane.frame.visible_r() && pane.frame.has_focus()
-                })
-            })
-        } else {
-            None
-        };
         reproject |= viewport_resized || text_changed;
         previous_bounds = bounds;
-        last_projected_resize_epoch = window_resize_epoch;
         last_projected_text = text_size;
+        // Reprojecting reparents the FLTK frames and can emit temporary
+        // unfocus. The end of this turn gives the keyboard back to the console
+        // that had it; a focus change is reported only if it does not get it.
+        let reprojected_input = reproject.then(|| focus.resize_input_stamp()).flatten();
         if reproject {
-            // Resizing reparents the FLTK frames and can emit temporary
-            // unfocus. Report only if the previous input owner is lost.
             focus
                 .projected_focus_before
-                .set(resize_input.map(|stamp| stamp.console));
+                .set(reprojected_input.map(|stamp| stamp.console));
             clear_console_input(&focus, &mut panes);
             compact = project(
                 &mut host,
@@ -9792,42 +10708,143 @@ pub(crate) fn run(
             // The inspector asked for the keyboard; when it has no control to
             // take it (the sidebar's rows are mouse and chord driven), start a
             // sidebar keyboard session instead.
-            if !inspector
+            if inspector
                 .as_mut()
                 .is_some_and(inspector::Inspector::focus_current_section)
             {
-                if let Some(sidebar) = &mut sidebar {
-                    sidebar.begin_keyboard();
+                if let Some(inspector) = &inspector {
+                    focus.claim(&inspector.panel);
+                }
+            } else if let Some(sidebar) = &mut sidebar {
+                if sidebar.begin_keyboard() {
+                    focus.claim(&sidebar.widget);
+                }
+            }
+        }
+        // The sidebar page's keyboard session: it ends with a hand-back or a
+        // console selected or pressed, whose click leaves the page. Only with
+        // neither does a control that went away give the keyboard to the section.
+        if let (Some(inspector), Some(sidebar)) = (&mut inspector, &mut sidebar) {
+            if restore_console_focus.is_some()
+                || restore_reader_focus.is_some()
+                || focus.selected_at.get() != selection_seen
+            {
+                inspector.end_key_session();
+            } else if focus.judges_turn() {
+                match inspector.settle_keys(sidebar.in_session(), focus.claimed_by(&inspector.panel)) {
+                    inspector::page_keys::Settled::Keep => {}
+                    inspector::page_keys::Settled::Panel => focus.claim(&inspector.panel),
+                    inspector::page_keys::Settled::Section => {
+                        if sidebar.begin_keyboard() {
+                            focus.claim(&sidebar.widget);
+                            app::awake();
+                        }
+                    }
                 }
             }
         }
         if let Some(stamp) = restore_reader_focus.filter(|stamp| focus.owns(*stamp)) {
             if let Some(reader) = reader.as_mut().filter(|reader| reader.panel.visible_r()) {
                 reader.ax_focus_body();
+                focus.claim(&reader.panel);
             } else {
                 restore_console_focus = Some(stamp);
             }
         }
-        if let Some(stamp) = restore_console_focus.filter(|stamp| focus.owns(*stamp)) {
-            if let Some(pane) = panes.get_mut(&stamp.console) {
-                focus_pane(
-                    &mut pane.frame,
-                    stamp.console,
-                    &focus,
-                    pane.session.is_some(),
-                );
+        // The one keyboard owner of this turn (SPEC-0002 §6.1). A hand-back
+        // asked for this turn is a leave: it ends the surface's claim. The
+        // newest field a press or a navigation key reached then claims, and
+        // whatever claim still holds keeps the keyboard; otherwise the selected
+        // console, or the empty-workspace card, takes it. While Projects,
+        // Bookmarks or Settings is still open a console refuses input, so a
+        // hand-back is no leave of the panel. `terminal_drop::panel_open` is
+        // refreshed only below, so the panels themselves are read here.
+        let panel_open = launcher.as_ref().is_some_and(launcher::Launcher::is_open)
+            || bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open)
+            || settings_panel.as_ref().is_some_and(settings::Settings::is_open);
+        let handed_back = restore_console_focus.is_some() && !panel_open;
+        if handed_back {
+            focus.hand_back();
+        }
+        if let Some(field) = text_edit_menu::take_noted_field() {
+            // The claim covers the surface the field belongs to, so the keyboard
+            // may move inside it (a query to its results) and still hold.
+            let surface = [
+                inspector.as_ref().map(|inspector| inspector.panel.as_base_widget()),
+                reader.as_ref().map(|reader| reader.panel.as_base_widget()),
+                Some(find_bar.panel.as_base_widget()),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|panel| field.inside(panel))
+            .or_else(|| overlay_of(&field, &window, &root));
+            match surface {
+                Some(surface) => focus.claim(&surface),
+                None => focus.claim(&field),
             }
         }
-        if let Some(stamp) = resize_input.filter(|stamp| focus.can_restore_resize_input(*stamp)) {
-            if let Some(pane) = panes.get_mut(&stamp.console).filter(|pane| {
-                pane.session.is_some() && pane.frame.visible_r() && pane.frame.active_r()
-            }) {
-                if pane.frame.take_focus().is_ok() {
-                    focus.set_input(Some(stamp.console));
-                    pane.frame.redraw();
+        // A panel still open keeps the keyboard, whatever branch gave it away
+        // this turn (SPEC-0002 A_PANEL_LEFT_OPEN_KEEPS_THE_KEYBOARD): with no
+        // claim held outside the main layout, which the panel covers, it takes
+        // the keyboard back. A launch form, a question and the terminal review
+        // hold it by their own state.
+        if panel_open
+            && focus.judges_turn()
+            && !choosing
+            && !focus.confirming_dialog.get()
+            && !focus.review_blocks_input.get()
+            && !(focus.claim_holds()
+                && app::focus().is_some_and(|focused| !focused.inside(&root)))
+        {
+            refocus_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
+            claim_focused_overlay(&focus, &window, &root);
+        }
+        // The selected console itself placed by `project`, or with none
+        // selected any console shown (see `Focus::end_turn`).
+        let console_shown = match focus.selected.get() {
+            Some(id) => panes.get(&id).is_some_and(|pane| pane.frame.visible()),
+            None => layout.visible().root().is_some(),
+        };
+        match focus.end_turn(focus.claim_holds(), console_shown) {
+            KeyboardOwner::Console(id) => {
+                let retake = reprojected_input.filter(|stamp| {
+                    !handed_back && stamp.console == id && focus.can_restore_resize_input(*stamp)
+                });
+                if let Some(pane) = panes
+                    .get_mut(&id)
+                    .filter(|pane| !pane.holds_keyboard(id, &focus))
+                {
+                    if retake.is_some() {
+                        // The console had the keyboard before this turn's
+                        // reprojection and nothing else has owned since: give it
+                        // back without a new selection, so stamps in flight hold.
+                        if pane.frame.visible_r()
+                            && pane.frame.active_r()
+                            && pane.frame.take_focus().is_ok()
+                        {
+                            focus.set_input(Some(id));
+                            pane.frame.redraw();
+                        }
+                    } else {
+                        focus_pane(&mut pane.frame, id, &focus, pane.session.is_some());
+                    }
                 }
             }
+            KeyboardOwner::EmptyCard => {
+                // The card's current first button takes it on every turn the
+                // keyboard is on none of the card's buttons, so a rebuild of the
+                // card (a sidebar toggle, a resize) keeps it, and a button Tab
+                // or an arrow moved it to keeps it.
+                let mut buttons = empty_card_buttons(&host);
+                if !buttons.iter().any(|button| button.has_focus()) {
+                    if let Some(start) = buttons.first_mut() {
+                        let _ = start.take_focus();
+                    }
+                }
+            }
+            KeyboardOwner::Surface | KeyboardOwner::Unchanged => {}
         }
+        selection_seen = focus.selected_at.get();
         focus.finish_focus_projection();
         let project = focus
             .selected
@@ -10047,15 +11064,17 @@ pub(crate) fn run(
                         reader.as_ref().is_none_or(|r| r.hides_on_terminal_click()),
                         resume_sessions,
                         power_saving,
-                    ));
-                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT);
+                        paste_warning,
+                        top_bar_half,
+                ));
+                    panel.relayout((window.w(), window.h()), top_bar::height());
                 }
             }
             if let Some(form) = &mut registration {
                 if form.is_open() {
                     form.relayout(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         sidebar.as_ref().map_or(0, sidebar::Sidebar::width),
                     );
                 }
@@ -10064,7 +11083,7 @@ pub(crate) fn run(
                 panel.sync_theme();
                 if panel.is_open() {
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
-                    panel.relayout((window.w(), window.h()), top_bar::TOP_BAR_HEIGHT, anchor);
+                    panel.relayout((window.w(), window.h()), top_bar::height(), anchor);
                 }
             }
             if let Some(panel) = &mut launcher {
@@ -10076,7 +11095,7 @@ pub(crate) fn run(
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.relayout(
                         (window.w(), window.h()),
-                        top_bar::TOP_BAR_HEIGHT,
+                        top_bar::height(),
                         anchor,
                     );
                 }
@@ -10155,20 +11174,26 @@ pub(crate) fn run(
             }
         }
         let mut dropped_text: Option<String> = None;
+        let mut primary = false;
         let output_ready = focus
             .paste
             .drain_stamped(|input, keyboard_epoch| match match input {
-                // A drop is a paste whose text is already in hand.
+                // A drop is a paste whose text is already in hand; a middle
+                // click is a paste of PRIMARY.
                 ClipboardInput::Dropped(id, epoch, text) => {
-                    dropped_text = Some(text);
+                    (dropped_text, primary) = (Some(text), false);
+                    ClipboardInput::Paste(id, epoch)
+                }
+                ClipboardInput::PastePrimary(id, epoch) => {
+                    (dropped_text, primary) = (None, true);
                     ClipboardInput::Paste(id, epoch)
                 }
                 other => {
-                    dropped_text = None;
+                    (dropped_text, primary) = (None, false);
                     other
                 }
             } {
-                ClipboardInput::Dropped(..) => {}
+                ClipboardInput::Dropped(..) | ClipboardInput::PastePrimary(..) => {}
                 ClipboardInput::Paste(id, rejection_epoch) => {
                     let mut accepted = false;
                     if let Some((pane, session)) = panes
@@ -10207,12 +11232,24 @@ pub(crate) fn run(
                         if let Some(snapshot) = focus.paste.read_owned_clipboard(id, owns_paste, || {
                             match dropped {
                                 Some(text) => Ok(Some(text)),
+                                None if primary => focus.paste.primary_text(),
                                 None => crate::terminal_paste::clipboard_text(),
                             }
                         }) {
                             let mut terminal = session.borrow_mut();
-                            let breaks =
-                                multiline_paste::confirmation_breaks(registered_mode, &snapshot);
+                            // The mode a paste is sent in is the one in effect
+                            // after up to `OUTPUT_CHUNKS_PER_RECEIVE` pending
+                            // output chunks (SPEC-0002 §6.5).
+                            terminal.receive();
+                            let send = multiline_paste::SendContext {
+                                bracketed: terminal.bracketed_paste(),
+                                warning: paste_warning,
+                            };
+                            let breaks = multiline_paste::confirmation_breaks(
+                                registered_mode,
+                                send,
+                                &snapshot,
+                            );
                             match (snapshot, breaks) {
                                 (Ok(Some(text)), 1..) => {
                                     paste_confirmation_serial =
@@ -10220,13 +11257,9 @@ pub(crate) fn run(
                                     let serial = paste_confirmation_serial;
                                     pending_multiline = Some(multiline_paste::Pending {
                                         serial,
-                                        stamp: FocusStamp {
-                                            console: id,
-                                            ownership_epoch: focus.ownership.epoch(),
-                                        },
+                                        console: id,
+                                        selection: focus.selection_epoch.get(),
                                         session: Rc::downgrade(&session),
-                                        revision: terminal.terminal_revision,
-                                        bracketed: terminal.bracketed_paste(),
                                         rejection_epoch,
                                         breaks,
                                         text,
@@ -10237,7 +11270,12 @@ pub(crate) fn run(
                                     app::awake();
                                 }
                                 (snapshot, _) => {
-                                    accepted = terminal.paste_clipboard(snapshot, rejection_epoch);
+                                    let empty = if primary {
+                                        crate::SELECTION_EMPTY_NOTICE
+                                    } else {
+                                        crate::CLIPBOARD_EMPTY_NOTICE
+                                    };
+                                    accepted = terminal.paste_read(snapshot, rejection_epoch, empty);
                                 }
                             }
                         } else {
@@ -10350,17 +11388,6 @@ pub(crate) fn run(
         if output_ready {
             if let Some(pending) = pending_clear_history.take() {
                 let request = pending.request;
-                if pending.confirmed {
-                    if let Some(session) = request.session(&focus, &panes) {
-                        if session.borrow_mut().clear_scrollback() {
-                            if let Some(pane) = panes.get_mut(&request.stamp.console) {
-                                pane.pointer_queue.reset();
-                                pane.pointer.borrow_mut().leave();
-                                pane.frame.redraw();
-                            }
-                        }
-                    }
-                }
                 // Return before hiding the presently focused confirmation.
                 // Native focus otherwise falls back while the panel is hidden.
                 if !choosing && !reviewing && !finding && !confirming_paste {
@@ -10376,6 +11403,32 @@ pub(crate) fn run(
                 stop_confirmation.panel.hide();
                 outer.layout();
                 focus.confirming_dialog.set(false);
+                // The question's row took its height from the pane, which pushed
+                // the screen's top rows into the history. The pane has it back
+                // before the history goes, so the screen the user had before
+                // asking is the one that stays.
+                let cleared = pending
+                    .confirmed
+                    .then(|| request.session(&focus, &panes))
+                    .flatten();
+                if let Some(session) = cleared {
+                    let pane = panes
+                        .get_mut(&request.stamp.console)
+                        .expect("validated clear history pane");
+                    let mut session = session.borrow_mut();
+                    if pane.frame.visible_r() {
+                        session.resize(TerminalSize::for_text(
+                            pane.frame.w(),
+                            pane.frame.h(),
+                            text_size,
+                        ));
+                    }
+                    if session.clear_scrollback() {
+                        pane.pointer_queue.reset();
+                        pane.pointer.borrow_mut().leave();
+                    }
+                    pane.frame.redraw();
+                }
                 app::awake();
             }
         }
@@ -10463,8 +11516,9 @@ pub(crate) fn run(
                     ));
                 // Every turn can service chrome and input. Only one ready
                 // terminal gets the existing bounded PTY receive allowance.
-                // A pane back on screen takes what its reader queued while it
-                // was hidden (see `HIDDEN_OUTPUT_WAKE`) before it is painted.
+                // A pane back on screen receives what its reader queued while
+                // it was hidden before it is painted, one bounded receive a
+                // turn (see `HIDDEN_OUTPUT_WAKE`).
                 let revealed = session.show_output(visible);
                 let turn = output_console == Some(id) || (every_turn && ready.contains(&id));
                 let output_changed = (turn || revealed) && session.receive();
@@ -10546,6 +11600,72 @@ pub(crate) fn run(
                     }
                 }
             }
+        }
+        // The program-copy drain (SPEC-0002 §6.6 `drain`), once per turn after
+        // the receive pass, so after the turn's layout: a copy reaches
+        // CLIPBOARD only from the console in use, as text the paste would
+        // take, at most once per 250 ms, and through `terminal_paste::copy`.
+        {
+            let foreground = focus.observe_window();
+            let selected = focus.selected.get();
+            // §6.6 `in_use`, with no term for which panel hid the host.
+            let in_use = |id: ConsoleId, pane: &Pane| {
+                foreground && selected == Some(id) && pane.frame.visible_r()
+            };
+            let now = Instant::now();
+            let mut noted: Vec<(ConsoleId, Result<(), crate::program_copy::Refusal>)> = Vec::new();
+            let write = |id: ConsoleId, text: String, noted: &mut Vec<_>| {
+                // The notice only after a successful write (F2).
+                if crate::terminal_paste::copy(&text) {
+                    noted.push((id, Ok(())));
+                }
+            };
+            if let Some((id, text)) =
+                program_copies.due(now, crate::terminal_paste::copy_epoch())
+            {
+                let in_use = panes.get(&id).is_some_and(|pane| in_use(id, pane));
+                match crate::program_copy::decide(&text, in_use) {
+                    Ok(()) => write(id, text, &mut noted),
+                    Err(refusal) => noted.push((id, Err(refusal))),
+                }
+            }
+            for (&id, pane) in &panes {
+                let Some(session) = &pane.session else {
+                    continue;
+                };
+                let mut session = session.borrow_mut();
+                if session.take_discarded_osc52() {
+                    noted.push((id, Err(crate::program_copy::Refusal::TooLarge)));
+                }
+                let Some(store) = session.take_clipboard_store() else {
+                    continue;
+                };
+                drop(session);
+                match crate::program_copy::decide(&store.text, store.seen && in_use(id, pane)) {
+                    Ok(()) => {
+                        let epoch = crate::terminal_paste::copy_epoch();
+                        if let Some((id, text)) = program_copies.offer(now, id, store.text, epoch) {
+                            write(id, text, &mut noted);
+                        }
+                    }
+                    Err(refusal) => noted.push((id, Err(refusal))),
+                }
+            }
+            for (id, outcome) in noted {
+                if let Some(pane) = panes.get_mut(&id) {
+                    if let Some(session) = &pane.session {
+                        session.borrow_mut().note_program_copy(outcome);
+                    }
+                    pane.frame.redraw();
+                }
+            }
+            let deadline = program_copies.deadline();
+            if deadline.is_some() && deadline != program_copy_armed {
+                // A12: no input may follow, so the window wakes the loop itself.
+                let wait = deadline.map_or(0.0, |due| due.saturating_duration_since(now).as_secs_f64());
+                app::add_timeout3(wait, |_| app::awake());
+            }
+            program_copy_armed = deadline;
         }
         if let Some(review) = &mut terminal_review {
             if let Some(pane) = review.console().and_then(|id| panes.get(&id)) {
@@ -10677,10 +11797,14 @@ pub(crate) fn run(
                 }
             }
         }
+        // Not while a question holds the keyboard: the asking pane's own
+        // header stays pressable, and the menu's commands are refused then
+        // (the `PaneCommand` gate) or would nest a confirmation inside it.
         if let Some(request) = pending_pane_menu.take() {
             if focus.selected.get() == Some(request.console)
                 && focus.observe_window()
                 && focus.launch.get().is_none()
+                && !focus.confirming_dialog.get()
             {
                 let snapshot = pane_menu::Snapshot {
                     console: request.console,
@@ -10701,7 +11825,12 @@ pub(crate) fn run(
                         .map(|pane| pane.session.is_some() || pane.last_cwd.is_some()),
                     workspaces: true,
                 };
-                match pane_menu::choose(&snapshot, request.x, request.y) {
+                // The menu's focus hand-off settles before the choice runs:
+                // read later, it would end the title editor Rename has just
+                // opened (every popup `run()` opens settles this way).
+                let chosen =
+                    focus.with_popup_menu(|| pane_menu::choose(&snapshot, &request));
+                match chosen {
                     Some(pane_menu::Choice::MoveToWorkspace) => {
                         pending_workspace_menu =
                             Some(WorkspaceMenu::Move(request.console, request.x, request.y));
@@ -10724,7 +11853,7 @@ pub(crate) fn run(
                 ];
                 let top = dock_menu_top(y, entries.len());
                 let right = app::first_window().map(|window| window.w());
-                match menu_popup::popup(&entries, x, top, 170, right) {
+                match focus.with_popup_menu(|| menu_popup::popup(&entries, x, top, 170, right)) {
                     Some(0) => send.send(Action::Dock(status_bar::DockClick::Restore(id))),
                     Some(1) => {
                         rename_after_restore = Some(id);
@@ -10762,7 +11891,7 @@ pub(crate) fn run(
                 entries.push(menu_popup::Entry::new("Restore all", true));
                 let top = dock_menu_top(y, entries.len());
                 let right = app::first_window().map(|window| window.w());
-                match menu_popup::popup(&entries, x, top, 220, right) {
+                match focus.with_popup_menu(|| menu_popup::popup(&entries, x, top, 220, right)) {
                     Some(index) if index < ids.len() => {
                         send.send(Action::Dock(status_bar::DockClick::Restore(ids[index])));
                     }
@@ -10847,6 +11976,32 @@ pub(crate) fn run(
                     registration.as_ref(),
                     terminal_review.as_ref(),
                 )
+            });
+        }
+        // The test-only geometry dump answers after the turn's layout pass.
+        #[cfg(feature = "geometry-dump")]
+        if let Some(dumper) = &geometry_dump {
+            dumper.answer(|| geometry_dump::Sources {
+                window: &window,
+                modules: [
+                    Some(("top_bar", top_bar.dump_controls())),
+                    sidebar.as_ref().map(|sidebar| ("sidebar", sidebar.dump_controls())),
+                    settings_panel.as_ref().map(|panel| ("settings", panel.dump_controls())),
+                    launcher.as_ref().map(|panel| ("launcher", panel.dump_controls())),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(name, (host, controls))| (name, host, controls))
+                .collect(),
+                named: inspector
+                    .as_ref()
+                    .map(|inspector| ("inspector".to_string(), inspector.panel.as_base_widget(), None))
+                    .into_iter()
+                    .chain(panes.iter().map(|(id, pane)| {
+                        let (x, y, w, h) = grid_rect(&pane.frame);
+                        (format!("console:{}", id.serial()), pane.frame.as_base_widget(), Some([x, y, w, h]))
+                    }))
+                    .collect(),
             });
         }
         {
@@ -11246,7 +12401,9 @@ mod tests {
 
     fn stopped(id: ConsoleId, project: Option<ProjectId>, kind: PaneKind) -> Pane {
         let (send, _receive) = app::channel::<Action>();
-        let mut pane = stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send);
+        let routes = ChordRoutes { reader: None, inspector: None, workspace: send, review: false };
+        let mut pane =
+            stopped_pane(id, project, "Console 3".into(), Rc::new(Focus::default()), send, routes);
         pane.kind = kind;
         pane
     }
@@ -12159,10 +13316,13 @@ mod tests {
         };
         assert!(request.matches_session(&original));
         assert!(!request.matches_session(&replacement));
-        assert!(focus.owns(request.stamp));
+        // The shown question is kept by `keeps_selection` (SPEC-0002 §6.3), not
+        // `owns`: a reselection of the same console sets `selected_at` past the
+        // stamp's epoch, so a request from before it no longer applies.
+        assert!(focus.keeps_selection(request.stamp));
         focus.select(other);
         focus.select(id);
-        assert!(!focus.owns(request.stamp));
+        assert!(!focus.keeps_selection(request.stamp));
     }
 
     #[test]

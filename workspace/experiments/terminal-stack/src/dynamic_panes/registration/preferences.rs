@@ -315,6 +315,16 @@ pub(in crate::dynamic_panes) struct SavedAppearance {
     /// Power saving mode (the Settings switch). Absent means off; anything but
     /// a boolean in the file is ignored.
     pub(in crate::dynamic_panes) power_saving: Option<bool>,
+    /// The multiline-paste warning (Settings › Behaviour), saved as
+    /// `appearance.confirm_multiline_paste` (SPEC-0002
+    /// PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART). Off is the default:
+    /// only JSON `true` reads as on, and the key is written only while on.
+    pub(in crate::dynamic_panes) confirm_multiline_paste: bool,
+    /// The top bar at half height (Settings › Interface), saved as
+    /// `appearance.top_bar_height` (SPEC-0002
+    /// TOP_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART). Full is the default:
+    /// only `"half"` reads as Half, and the key is written only while Half.
+    pub(in crate::dynamic_panes) top_bar_half: bool,
 }
 
 /// The saved terminal palette. The mode is optional so a file written before it
@@ -379,6 +389,10 @@ pub(in crate::dynamic_panes) enum AppearanceEdit {
     ResumeSessions(bool),
     /// Replaces the saved power saving mode switch.
     PowerSaving(bool),
+    /// Replaces the saved multiline-paste warning switch.
+    ConfirmMultilinePaste(bool),
+    /// Replaces the saved top bar height: `true` for Half.
+    TopBarHalf(bool),
 }
 
 impl Preferences {
@@ -511,6 +525,8 @@ impl Preferences {
             terminal: decode_terminal(&value["appearance"]["terminal"]),
             resume_sessions: value["appearance"]["resume_sessions"].as_bool().filter(|enabled| !enabled),
             power_saving: value["appearance"]["power_saving"].as_bool(),
+            confirm_multiline_paste: value["appearance"]["confirm_multiline_paste"].as_bool() == Some(true),
+            top_bar_half: value["appearance"]["top_bar_height"].as_str() == Some("half"),
         };
         Ok(SavedWorkspace {
             projects,
@@ -617,6 +633,9 @@ impl Preferences {
                 saved.appearance.resume_sessions = (!enabled).then_some(false);
             }
             AppearanceEdit::PowerSaving(on) => saved.appearance.power_saving = Some(on),
+            AppearanceEdit::ConfirmMultilinePaste(on) => saved.appearance.confirm_multiline_paste = on,
+            // RED stub (SPEC-0002 §6.10): the GREEN of increment 74.
+            AppearanceEdit::TopBarHalf(half) => saved.appearance.top_bar_half = half,
         }
         self.write(&saved)
     }
@@ -809,6 +828,12 @@ impl Preferences {
         // Omitted, not null, when empty: an untouched file is what it was.
         if saved.appearance.resume_sessions == Some(false) {
             document["appearance"]["resume_sessions"] = json!(false);
+        }
+        if saved.appearance.confirm_multiline_paste {
+            document["appearance"]["confirm_multiline_paste"] = json!(true);
+        }
+        if saved.appearance.top_bar_half {
+            document["appearance"]["top_bar_height"] = json!("half");
         }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);
@@ -1175,6 +1200,10 @@ impl<'a> DirectoryLock<'a> {
 }
 
 #[cfg(test)]
+#[path = "preferences_tests.rs"]
+mod persisted_settings_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::Registry;
     use super::*;
@@ -1243,6 +1272,8 @@ mod tests {
                 terminal: TerminalPrefs::default(),
                 resume_sessions: None,
                 power_saving: None,
+                confirm_multiline_paste: false,
+                top_bar_half: false,
             },
         );
         Ok(())

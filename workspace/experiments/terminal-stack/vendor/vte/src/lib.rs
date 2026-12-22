@@ -81,6 +81,10 @@ pub struct Parser<const OSC_RAW_BUF_SIZE: usize = MAX_OSC_RAW> {
     osc_payload_limit: Option<usize>,
     osc_payload_limit_exceeded: bool,
     osc_color_params_limit_exceeded: bool,
+    // An over-limit OSC 52 being skipped to its end. Never read by
+    // `osc_limit_exceeded`, so parsing goes on after the OSC ends.
+    osc52_discarding: bool,
+    osc52_discarded: bool,
     ignoring: bool,
     partial_utf8: [u8; 4],
     partial_utf8_len: usize,
@@ -120,6 +124,27 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     #[inline]
     fn osc_limit_exceeded(&self) -> bool {
         self.osc_payload_limit_exceeded || self.osc_color_params_limit_exceeded
+    }
+
+    /// Whether an OSC 52 over the guarded payload limit was skipped since the
+    /// last call. Reports each discard once.
+    pub fn take_discarded_osc52(&mut self) -> bool {
+        core::mem::take(&mut self.osc52_discarded)
+    }
+
+    /// Whether the parser is inside an OSC string, so the next bytes continue
+    /// it. Reads state only.
+    pub fn in_osc_string(&self) -> bool {
+        self.state == State::OscString
+    }
+
+    /// Whether the OSC being parsed has the first parameter `52`, closed by
+    /// its `;`, byte for byte.
+    #[inline]
+    fn osc_is_52(&self) -> bool {
+        self.osc_num_params > 0
+            && self.osc_params.ranges[0] == (0, 2)
+            && self.osc_raw.starts_with(b"52")
     }
 
     /// Advance the parser state.
@@ -455,6 +480,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 self.reset_params();
                 self.state = State::Escape
             },
+            0x3B if self.osc52_discarding => (),
             0x3B => {
                 #[cfg(not(feature = "std"))]
                 {
@@ -585,8 +611,17 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
 
     #[inline(always)]
     fn action_osc_put(&mut self, byte: u8) {
+        if self.osc52_discarding {
+            return;
+        }
         if matches!(self.osc_payload_limit, Some(limit) if self.osc_raw.len() >= limit) {
-            self.osc_payload_limit_exceeded = true;
+            // Only an over-limit OSC 52 is skipped to its end; every other
+            // OSC stops guarded parsing for good.
+            if self.osc_is_52() {
+                self.osc52_discarding = true;
+            } else {
+                self.osc_payload_limit_exceeded = true;
+            }
             return;
         }
         #[cfg(not(feature = "std"))]
@@ -600,9 +635,14 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     }
 
     fn osc_end<P: Perform>(&mut self, performer: &mut P, byte: u8) {
-        self.action_osc_put_param();
-        if !self.osc_limit_exceeded() {
-            self.osc_dispatch(performer, byte);
+        if self.osc52_discarding {
+            self.osc52_discarding = false;
+            self.osc52_discarded = true;
+        } else {
+            self.action_osc_put_param();
+            if !self.osc_limit_exceeded() {
+                self.osc_dispatch(performer, byte);
+            }
         }
         self.osc_raw.clear();
         self.osc_num_params = 0;

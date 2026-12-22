@@ -10,6 +10,8 @@ mod launch;
 pub(super) mod plant_loader;
 mod preferences;
 mod reader_prefs;
+#[cfg(all(test, feature = "plant-link-check"))]
+mod records_error_tests;
 mod shortcut_prefs;
 mod registry;
 #[cfg(unix)]
@@ -33,7 +35,7 @@ pub(super) use topology::{
     MAX_SAVED_CONSOLES, MAX_TITLE_CHARS,
 };
 
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::{theme, Action, Focus};
 use harness::HarnessKind;
 use accesskit::{Action as AxAction, ActionData, ActionRequest, Node, NodeId, Rect, Role};
@@ -547,7 +549,19 @@ impl Form {
         escape(&mut add, send, &focus);
         escape(&mut browse, send, &focus);
         escape(&mut projects, send, &focus);
-        escape(&mut cwd, send, &focus);
+        // FLTK's own Copy (its keys and its right-button menu) writes
+        // CLIPBOARD: this handler runs first and moves the copy epoch.
+        let cwd_focus = focus.clone();
+        cwd.super_handle_first(false);
+        cwd.handle(move |output, event| {
+            if (output.has_focus() && crate::terminal_paste::is_field_copy_key(event))
+                || (event == Event::Push && app::event_mouse_button() == app::MouseButton::Right)
+            {
+                crate::terminal_paste::prepare_copy();
+            }
+            theme::outlined::hover(output, event);
+            handle_form_event(event, send, &cwd_focus)
+        });
         let executable_focus = focus.clone();
         super::text_edit_menu::install(&mut executable, move |input, event| {
             theme::outlined::hover(input, event);
@@ -586,6 +600,7 @@ impl Form {
             // Keep the other editing commands, but never request clipboard data.
             super::text_edit_menu::handle_input(input, event, false)
                 || handle_form_event(event, send, &paste_focus)
+                || super::text_edit_menu::refuses_a_control_character(input, event)
         });
         let arguments_generation = generation.clone();
         let edited_paste = rejected_argument_paste.clone();
@@ -764,14 +779,15 @@ impl Form {
     }
 
     /// Move the card into an overlay over `window`'s work area: it keeps the
-    /// sidebar and top bar in view, dismisses on an outside click or Escape,
+    /// sidebar and top bar in view, dismisses on any outside click (a Search
+    /// project row included) or Escape,
     /// and is hidden until `open`. Call once, after the window is built.
     pub(super) fn attach(&mut self, window: &mut fltk::window::Window, send: app::Sender<Action>) {
         if self.overlay.is_some() {
             return;
         }
         let dismiss: Rc<dyn Fn()> = Rc::new(move || send.send(Action::CancelLaunch));
-        let mut overlay = Overlay::new(window, dismiss);
+        let mut overlay = Overlay::new(window, dismiss, OutsidePress::Dismisses);
         overlay.panel.add(&self.panel);
         self.overlay = Some(overlay);
     }

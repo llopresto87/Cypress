@@ -34,6 +34,8 @@ pub(super) struct MenuRequest {
     pub(super) y: i32,
     /// Zoom has no header button at this width, so the menu carries it.
     pub(super) zoom_in_menu: bool,
+    /// Asked for by its chord: the menu opens with an entry highlighted.
+    pub(super) by_key: bool,
 }
 
 /// The availability of each per-console control for the selected console,
@@ -136,11 +138,12 @@ pub(super) fn keyboard_request(
         x,
         y,
         zoom_in_menu: layout.zoom_in_menu,
+        by_key: true,
     }
 }
 
 /// Shows the menu and returns the chosen entry. Blocks in FLTK's popup loop.
-pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
+pub(super) fn choose(snapshot: &Snapshot, request: &MenuRequest) -> Option<Choice> {
     let entries = entries(snapshot);
     let last = entries.len().saturating_sub(1);
     let items: Vec<menu_popup::Entry> = entries
@@ -158,8 +161,13 @@ pub(super) fn choose(snapshot: &Snapshot, x: i32, y: i32) -> Option<Choice> {
             entry
         })
         .collect();
-    let right = app::first_window().map(|window| window.w());
-    let picked = menu_popup::popup(&items, x, y, MENU_MIN_WIDTH, right)?;
+    let (x, y) = (request.x, request.y);
+    let window = app::first_window().map(|window| (window.w(), window.h()));
+    let picked = if request.by_key {
+        menu_popup::popup_by_key(&items, x, y, MENU_MIN_WIDTH, window)
+    } else {
+        menu_popup::popup(&items, x, y, MENU_MIN_WIDTH, window.map(|(w, _)| w))
+    }?;
     entries
         .get(picked)
         .filter(|(_, _, enabled)| *enabled)
@@ -412,6 +420,7 @@ fn activate(
                     x: anchor.0,
                     y: anchor.1,
                     zoom_in_menu: false,
+                    by_key: false,
                 }));
             }
         }
@@ -422,6 +431,7 @@ fn activate(
                     x: anchor.0,
                     y: anchor.1,
                     zoom_in_menu: layout.zoom_in_menu,
+                    by_key: false,
                 }));
             }
         }

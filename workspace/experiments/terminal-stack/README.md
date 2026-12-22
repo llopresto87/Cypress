@@ -134,13 +134,16 @@ documents) and the plant root. Choosing an entry opens a page whose rows show
 file names only; the page changes only when you choose **Back** and persists
 through a collapse. The sidebar collapses to a rail, its right edge is draggable
 (double-click it for the starting width), and its width and collapsed state are
-saved. **Ctrl+Shift+E** moves the keyboard into it. The sidebar and the status bar
-keep the last project when a plain terminal is selected.
+saved. **Ctrl+Shift+E** moves the keyboard into it: arrows and Enter choose a page, Up
+and Down change its section, Tab and Shift+Tab go through its controls, and Escape
+goes back to the list of pages, then to the console. The sidebar and the status bar
+keep the last project when a plain terminal is selected, and its page works there
+as beside that project's console.
 
 **Document inspector.** The right bar reads one document at a time (see
 [Inspector and reader](#inspector-and-reader)). It never appears or disappears on
-its own, because that would resize the terminals suddenly: only its button, Escape
-and **Back to console** change it, and **Hide the document inspector when a
+its own, because that would resize the terminals suddenly: only its button or
+Ctrl+Shift+F12, Escape and **Back to console** change it, and **Hide the document inspector when a
 terminal is clicked** in Settings (off by default) lets a terminal click collapse
 it. Selecting a console of another project shows that project's own last
 document, or a blank page.
@@ -162,7 +165,7 @@ unpinned one makes room and a pinned one is never dropped.
 pinned and recent projects, a placement choice (**Automatic**, **Split right**,
 **Split below**), and per row the harness to start (Claude Code, OpenCode, Shell,
 or **Other executable...**), **Open**, a pin and a **...** menu (**Remove from
-history**, **Relocate...**). **Open project directory...** registers another
+history**, **Relocate...**; Shift+F10 opens the highlighted row's). **Open project directory...** registers another
 folder. Only one of Projects, Bookmarks and Settings is open at a time, and each
 closes with Escape.
 
@@ -187,7 +190,7 @@ Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings
 | Ctrl+Shift+B | Bookmarks |
 | Ctrl+Shift+S | Settings |
 | Ctrl+Shift+K | Search project (plain Ctrl+K stays with the terminal) |
-| Ctrl+Shift+M | Open the selected pane's menu |
+| Ctrl+Shift+M | Open the selected pane's menu, its first available item highlighted |
 | Ctrl+Shift+R, F2 | Rename the selected console (F2 only when no program takes the key) |
 | Ctrl+Shift+E | Move the keyboard into the sidebar |
 | Ctrl+Shift+H / V | Split below / right |
@@ -204,6 +207,8 @@ Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings
 | Ctrl+Shift+F9 | Show / hide the sidebar |
 | Ctrl+Shift+F10 | Open Settings |
 | Ctrl+Shift+F11 | Find terminal output (from a focused console) |
+| Ctrl+Shift+F12 | Show / hide the Document inspector |
+| Shift+F10 | In Projects, open the highlighted row's **...** menu |
 | Ctrl+Shift+1 to 9 | Show workspace 1 to 9 |
 | Ctrl+Shift+. / , | Next / previous workspace |
 
@@ -215,7 +220,13 @@ layout (Ctrl+Shift+! is workspace 1).
 In the terminal, Shift+Page Up and Shift+Page Down page through history; paste is
 Shift+Insert (Command+V on macOS) and copy is Ctrl+Shift+C (Command+C), so plain
 Ctrl+V and Ctrl+C reach the program. Dragging selects text, and Shift+drag selects
-locally while a program has mouse tracking on. Escape closes the open panel, find
+locally while a program has mouse tracking on, also when text is already
+selected. Shift+click extends the selection to the clicked cell. Selecting text in a console makes
+it what a middle click pastes into any console whose program has no mouse tracking
+on. On X11 the selection is also the desktop's PRIMARY, so other programs paste it,
+and a newer selection made in another program wins. On Wayland and macOS a middle
+click pastes only the Workspace's own selection. Closing the console the text came
+from forgets it. Escape closes the open panel, find
 bar, menu or card and does not close the window; the window manager's close button
 does.
 
@@ -247,6 +258,11 @@ their processes and update their PTY geometry.
   input borders), **Text**, **Accent** (selection, highlights and the ring around the
   selected pane) and **Link**. Choosing a theme card shows that theme's own colours
   and clears the six; the sun button keeps them.
+- **Top bar height.** The Interface section's last row: **Full** (the default) or
+  **Half**, which halves the bar at the top of the window and gives the freed rows
+  to the consoles at once. Every control stays in the bar at the same place; text
+  and icons keep their size (it is a density setting, not interface scaling). The
+  colour resets leave it as it is.
 - **Terminal palette.** Separate from the interface theme: **Match interface
   theme** (High contrast gives a white-on-black terminal), **Dark**, **Light** or
   **Cypress default** (the reference palette); the terminal's background, text,
@@ -264,7 +280,9 @@ their processes and update their PTY geometry.
   default; see [Registered workspace](#registered-workspace)). **Power saving mode** (off by default) lowers the redraw rate
   under heavy output to use less CPU, for example on a Raspberry Pi. It takes
   effect at once and is remembered. A pane that has been quiet for a moment
-  still shows typing and prompts immediately.
+  still shows typing and prompts immediately. **Ask before pasting text with
+  line breaks** (off by default) holds a paste whose line breaks would act as
+  Enter until you choose **Paste anyway**; see [Terminal behaviour](#terminal-behaviour).
 
 Colour choices are not limited: a typed value is `#rrggbb` or `#rgb` (the `#` is
 optional) and is applied whatever its contrast. Contrast is advisory only, shown
@@ -301,7 +319,8 @@ workspace run. Detached jobs may still outlive their terminal.
 
 The terminal handles basic text, common control keys, application cursor and keypad modes, and terminal
 mouse reports. On the primary screen, **Shift+Page Up** and **Shift+Page Down**
-page through local history. Shift-wheel scrolls primary-screen history even
+page through local history; in a full-screen program (the alternate screen)
+they reach the program. Shift-wheel scrolls primary-screen history even
 when a program requests mouse reports. Typing returns the viewport to the
 live screen. An accepted paste follows the live screen before later local
 navigation, selection, and copy actions are applied. Full-screen
@@ -321,7 +340,9 @@ can arrive later. The observer leaves the child waitable until it acquires the
 same lock used by close signals. It reaps the child and clears the stored PID
 under that lock, preventing a close signal from targeting a reused PID.
 
-Drag to select text, or double-click to select a word. Right-click in the
+Drag to select text, double-click to select a word, or triple-click to select a
+line. Shift+click extends the selection to the clicked cell, and holding a drag
+past the top or bottom edge scrolls the history and keeps selecting. Right-click in the
 grid for Copy and Paste, or use the Menu key. On macOS Control-click also
 opens the menu. Hold Shift while right-clicking to override a terminal
 program's mouse tracking. Single-line editors have their own Cut, Copy,
@@ -330,15 +351,24 @@ Paste, Delete and Select All menu. Disabled actions respect field restrictions.
 Click a terminal pane and paste clipboard UTF-8 text into that shell (the
 shortcut per system is given below). In bracketed-paste mode, original line endings
 are preserved. In ordinary mode, pasted line breaks act like Enter and can
-submit input. The registered workspace asks before sending any paste with
-line breaks because a PTY application can change paste modes at any time.
-The prompt shows the number of breaks and keeps the clipboard text private.
-A change to the terminal or its focus cancels the request.
-Canceling discards later queued keystrokes for that pane. Retry the paste
-or press Ctrl+C before submitting the existing command line.
+submit input, as in xterm and GNOME Terminal. A paste is sent at once, whole,
+in the paste mode the program has when it is sent. With **Ask before pasting
+text with line breaks** switched on (Settings › Behaviour), the registered
+workspace asks before sending a paste with line breaks into a program that has
+bracketed paste off; a program with bracketed paste on, such as a coding agent,
+still gets the paste at once. The question shows the number of breaks and
+keeps the clipboard text private, with the keyboard on **Cancel**; Tab,
+Shift+Tab, Left and Right move between its two buttons and Enter or Space runs
+the focused one. Program output, mode changes, focus reports and resizes leave
+it in place; selecting another pane or the program ending withdraws it, and
+nothing is sent. **Paste anyway** sends the captured text in the paste mode in
+effect at that moment. After Cancel, Escape or a withdrawal, typing and Enter
+work as usual. Switching the setting off while a question shows leaves that
+question until it is answered.
 Each paste is limited to 64 KiB including bracket markers. The
 pane reports oversized input, invalid UTF-8, unsupported control characters,
-or insufficient queue space without inserting a partial paste. Paste is
+insufficient queue space, or a clipboard that did not answer in time,
+without inserting a partial paste. Paste is
 available in both macOS trials.
 
 Dropping files works like pasting. Drag one or more files from a file manager
@@ -353,12 +383,14 @@ control character in a path, is refused whole with a note in the pane. Dropped
 text without file links pastes as text. Stopped panes, the sidebar, the top bar
 and any open panel refuse the drop. The dropped files are never opened or read.
 
-On Linux and Windows, paste with Shift+Insert; copy with Ctrl+Shift+C; macOS keeps
-Command+V and Command+C. Ctrl+Shift+V is Split vertical, and plain Ctrl+V and
-Ctrl+C reach the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL),
-and a paste with line breaks asks for confirmation first. On Wayland and X11 the
-clipboard read waits up to 0.75 s for the selection owner; if none answers
-nothing is pasted.
+On Linux, paste with Ctrl+Shift+V or Shift+Insert; on Windows, with
+Shift+Insert (Ctrl+Shift+V there is Split right); copy with Ctrl+Shift+C on
+both; macOS keeps Command+V and Command+C. Plain Ctrl+V and Ctrl+C reach
+the terminal program. Paste is bounded (64 KiB, valid UTF-8, no NUL) whether or
+not the paste question is switched on. On X11 the clipboard read waits up to
+0.75 s for the selection owner; if none answers, nothing is pasted and the pane
+shows "The clipboard did not answer in time. Try the paste again." On Wayland
+a clipboard with no text says so at once.
 
 Terminal color queries report the effective palette. OSC 4 reports indexed
 colors, and OSC 10, 11 and 12 report foreground, background and cursor colors.
@@ -545,7 +577,9 @@ project registrations reported missing or replaced after a fresh check. It leave
 any stopped panes visible for removal.
 
 For an existing pane, **Split right** and **Split below** (the Split and move
-menu, Ctrl+Shift+V and Ctrl+Shift+H) open another console of the same kind: a
+menu, Ctrl+Shift+H for Split below, and Ctrl+Shift+V for Split right except on
+Linux, where Ctrl+Shift+V pastes and Split right has no default key) open another
+console of the same kind: a
 project console opens the launch form for a console below or to the right, and a
 plain terminal opens another plain terminal. **Cancel** or Escape leaves the
 existing panes in place. **New console** also splits when a console is selected.
@@ -588,7 +622,11 @@ sidebar's collapsed state and width, the document inspector's collapsed state an
 width, **Hide the document inspector when a terminal is clicked** and **Resume
 coding sessions when starting a restored pane** (stored only when off), and
 **Power saving mode** (`appearance.power_saving`, an optional true or false; any
-other value is ignored). It holds
+other value is ignored), and **Ask before pasting text with line breaks**
+(`appearance.confirm_multiline_paste`, stored as `true` only while on; any other
+value reads as off; an older build that saves the file drops it, so the setting
+reads as off again), and **Top bar height** (`appearance.top_bar_height`, stored
+as `"half"` only while Half; any other value reads as Full). It holds
 no executables, arguments, environment, transcripts or documents. A file written
 by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while
@@ -607,7 +645,8 @@ panes past 64. A build that does not know the keys opens the first workspace
 alone, and if it saves the layout the other workspaces are gone.
 
 Preference writes queue in the background. Window geometry and changed pane
-layouts save on clean close. A newer layout saved by another window takes
+layouts save on clean close; on Linux and macOS a logout's or `kill`'s SIGTERM or
+SIGHUP closes the window the same way (an open menu has to be dismissed first). A newer layout saved by another window takes
 precedence over a stale edit. Closing before a stalled preferences operation
 returns may leave the last queued change unsaved.
 
@@ -655,7 +694,8 @@ mouse report when it has mouse tracking on, so a click may act in both;
 clicks off a reference, the wheel and the right and middle buttons belong to the
 program. The status bar says so while the pointer is over a reference under mouse
 tracking. **Terminal references** (Ctrl+Shift+F8, or the overflow menu) lists up
-to 32 distinct references visible in the selected console.
+to 32 distinct references visible in the selected console. It shows the document
+inspector when it is hidden, and leaving the list hides it again.
 
 The **Inspector** follows the selected console. For a registered CYPRESS
 project, it offers read-only collections and Markdown search, and
@@ -959,8 +999,9 @@ the same project's Inspector. Rows show the last scan and are checked again
 when opened. Changes in folders already passed can
 require a refresh. Unreadable folders and paths beyond the supported depth
 are reported as incomplete.
-Tab to the list and press Enter on a record, or double-click it, to open the
-reader. Collections, search and document links stay inside
+On a page reached by Ctrl+Shift+E, Tab goes from the section to **Refresh**, the
+filter, the list, the paging buttons and the buttons below them, and wraps. Tab to
+the list and press Enter on a record, or double-click it, to open the reader. Collections, search and document links stay inside
 the selected plant. Nested folders with their own seed stamp and complete seed
 checkouts are outside its scope. Development documents include all Markdown under
 `docs/graph/plans/`, including nested session records and forms. Readiness,
@@ -979,7 +1020,8 @@ snapshot visible. Neither action runs a project command.
 Choose **Search project** and use **Search in** to select All Markdown,
 Specifications, Decisions, Development plans, or Sessions. Enter a literal
 case-sensitive query and press **Enter**. Changing scope clears the old
-results and keeps the query for resubmission. Results show the file and
+results and keeps the query for resubmission. Reopening Search project selects
+the kept query: typing replaces it, an arrow key keeps it. Results show the file and
 its source byte offset. Open a result
 to start in Source at the verified match. **Rendered** switches to the
 readable document view. Editing the query or switching consoles cancels the

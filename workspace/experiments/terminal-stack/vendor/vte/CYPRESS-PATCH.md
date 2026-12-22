@@ -16,6 +16,20 @@ synchronized replay. Either rejection is permanent and stops callbacks
 before later terminal data can change the grid or produce responses.
 Ordinary callers can continue using the existing APIs without opting in.
 
+One OSC is exempt from the permanent stop. When the configured payload limit
+is reached in an OSC whose first parameter, closed by its `;`, is exactly
+`52`, the parser keeps no further byte of it, dispatches nothing of it, and
+ends it where any OSC ends: at BEL, CAN, SUB or any ESC, including ST. The
+output after it is parsed as after an in-limit OSC. The skip uses a flag of
+its own that never stops the advance loops, and it holds across reads and
+in synchronized replay. `052`, `521`, a `52` with no closed first parameter
+and every other OSC keep the permanent stop, as does an OSC 52 that fills a
+`no_std` parser's fixed buffer. `Parser::take_discarded_osc52` and
+`Processor::take_discarded_osc52` report each skipped OSC 52 once, on the
+normal and the synchronized-replay paths alike, since both advance the one
+parser. The workspace reads that report once per turn and names the copy
+"too large" on its pane; the skip itself does not depend on the read.
+
 The guarded processor also offers an optional hook directly after dispatching
 each indexed or dynamic color query, including queries inside synchronized
 output. Alacritty 0.25.1 emits its `ColorRequest` synchronously at that point.
@@ -41,6 +55,12 @@ existing 2 MiB buffer ceiling. The allocator may provide more capacity than
 requested. Allocation failure takes the existing overflow path, replaying
 buffered data before parsing subsequent bytes directly. Capacity remains
 available for later synchronized updates in the same terminal.
+
+`Parser::in_osc_string` and its `Processor` forwarder report whether the
+parser is inside an OSC string. They read state only: no field, state or
+feed path changes. The workspace uses them to keep an unseen mark on a string
+left open across reads, at the cost of one comparison per parse. On a VTE
+update, check which states enter and leave `OscString`.
 
 On a VTE update, check the normal, repeated-character, and synchronized
 dispatch paths. On an Alacritty or Unicode width update, also check

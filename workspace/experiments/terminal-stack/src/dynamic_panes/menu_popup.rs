@@ -9,7 +9,8 @@
 //! and a left edge pulled in so the menu stays inside the window.
 use fltk::{
     app, draw,
-    menu::{MenuFlag, MenuItem},
+    enums::FrameType,
+    menu::{MenuButton, MenuFlag, MenuItem},
     prelude::*,
 };
 
@@ -121,6 +122,38 @@ pub(super) fn popup(
     popup_shifted(entries, x, y, min_width, window_right, (0, 0))
 }
 
+/// `popup` for a menu a key opened: the first entry that can be chosen is
+/// highlighted, so Enter chooses it. The menu opens at `(x, y)` as `popup`'s
+/// does, moved up where it would pass the bottom of `window`, because FLTK
+/// places a menu with a highlighted entry without keeping it on the screen.
+pub(super) fn popup_by_key(
+    entries: &[Entry],
+    x: i32,
+    y: i32,
+    min_width: i32,
+    window: Option<(i32, i32)>,
+) -> Option<usize> {
+    let Some(first) = entries.iter().position(|entry| entry.enabled) else {
+        return popup(entries, x, y, min_width, window.map(|(w, _)| w));
+    };
+    let (menu, width) = cached_menu(entries, min_width);
+    let x = clamp_left(x, width, window.map(|(w, _)| w));
+    // FLTK's own row height and border (`menuwindow`), which it places the
+    // highlighted entry by: centred on the rectangle given to `pulldown`.
+    let row = (0..entries.len() as i32)
+        .filter_map(|index| menu.at(index))
+        .map(|item| item.measure().1)
+        .max()
+        .unwrap_or(0)
+        + app::menu_linespacing();
+    let border = FrameType::UpBox.dx();
+    let height = row * entries.len() as i32 + 2 * border;
+    let y = window.map_or(y, |(_, h)| y.min(h - height).max(0));
+    let anchor = row * (2 * first as i32 + 1) + 2 * border;
+    let picked = menu.pulldown(x, y, 1, anchor, menu.at(first as i32), None::<&MenuButton>)?;
+    index_of(&menu, &picked, entries.len())
+}
+
 /// `popup` for a menu opened right after another one closed. FLTK reads a
 /// popup's position relative to the window of the last event, which is then the
 /// first menu's window, so the position is moved back by that window's origin
@@ -225,9 +258,14 @@ fn popup_shifted(
     let (menu, width) = cached_menu(entries, min_width);
     let x = clamp_left(x, width, window_right);
     let picked = menu.popup(x + shift_x, y + shift_y)?;
+    index_of(&menu, &picked, entries.len())
+}
+
+/// The index of the entry FLTK picked.
+fn index_of(menu: &MenuItem, picked: &MenuItem, count: usize) -> Option<usize> {
     // SAFETY: both pointers come from the live item array just built.
     let picked = unsafe { picked.as_ptr() };
-    (0..entries.len()).find(|index| {
+    (0..count).find(|index| {
         menu.at(*index as i32)
             .is_some_and(|item| unsafe { item.as_ptr() } == picked)
     })

@@ -10,8 +10,9 @@
 //! matched before this module existed.
 //!
 //! Precedence while a terminal has the keyboard: a key that is exactly a
-//! registered chord runs its command and never reaches the terminal; any other
-//! key goes to the terminal untouched. [`rules::validate`] refuses every chord a
+//! registered chord runs its command where it applies and never reaches the
+//! terminal, where it does not either ([`registered`]); any other key goes to
+//! the terminal untouched. [`rules::validate`] refuses every chord a
 //! terminal program could need, so a custom shortcut cannot take one. While the
 //! Settings recorder listens ([`recording`]) no key runs a command and no key
 //! reaches a terminal.
@@ -89,22 +90,29 @@ pub(super) struct Spec {
     pub(super) id: &'static str,
     pub(super) label: &'static str,
     pub(super) group: Group,
-    pub(super) default: Binding,
+    /// The chord the row answers to until the user changes it, if any.
+    pub(super) default: Option<Binding>,
     pub(super) target: Target,
 }
 
 const MAC: bool = cfg!(target_os = "macos");
+const LINUX: bool = cfg!(target_os = "linux");
 
 const fn cs(c: char) -> Binding {
     Binding::ctrl_shift(Key::from_char(c))
 }
 
 const fn command(id: &'static str, label: &'static str, group: Group, default: Binding, command: Command) -> Spec {
+    unbound(id, label, group, Some(default), command)
+}
+
+/// A command row whose default chord can be none.
+const fn unbound(id: &'static str, label: &'static str, group: Group, default: Option<Binding>, command: Command) -> Spec {
     Spec { id, label, group, default, target: Target::Command(command, When::Always) }
 }
 
 const fn builtin(id: &'static str, label: &'static str, group: Group, default: Binding) -> Spec {
-    Spec { id, label, group, default, target: Target::Builtin }
+    Spec { id, label, group, default: Some(default), target: Target::Builtin }
 }
 
 /// The registry. Ids are stable: they are what the preferences file stores.
@@ -114,7 +122,9 @@ pub(super) const SPECS: &[Spec] = &[
     command("console.rename", "Rename console", Group::Consoles, cs('r'), Command::Rename),
     command("console.menu", "Console menu", Group::Consoles, cs('m'), Command::PaneMenu),
     command("console.split-horizontal", "Split horizontally", Group::Consoles, cs('h'), Command::Split(Axis::Horizontal)),
-    command("console.split-vertical", "Split vertically", Group::Consoles, cs('v'), Command::Split(Axis::Vertical)),
+    // On Linux Ctrl+Shift+V pastes (`main.rs`: `linux_paste_chord`); Split right
+    // stays in the Split and move menu there.
+    unbound("console.split-vertical", "Split vertically", Group::Consoles, if LINUX { None } else { Some(cs('v')) }, Command::Split(Axis::Vertical)),
     command("console.zoom", "Zoom console", Group::Consoles, cs('z'), Command::Zoom),
     command("console.minimize", "Minimize console", Group::Consoles, cs('d'), Command::Minimize),
     command("console.close", "Close console", Group::Consoles, cs('w'), Command::Close),
@@ -125,17 +135,18 @@ pub(super) const SPECS: &[Spec] = &[
     command("navigate.previous", "Previous console", Group::Navigation, Binding::ctrl_shift(Key::PageUp), Command::SelectOrder(Order::Earlier)),
     command("navigate.next", "Next console", Group::Navigation, Binding::ctrl_shift(Key::PageDown), Command::SelectOrder(Order::Later)),
     command("navigate.attention", "Next console needing attention", Group::Navigation, Binding::ctrl_shift(Key::F5), Command::SelectAttention),
-    Spec { id: "arrange.toggle", label: "Arrange panes", group: Group::Arranging, default: Binding::ctrl_shift(Key::F6), target: Target::Command(Command::ToggleArrange, When::Arrangement) },
-    Spec { id: "arrange.move-earlier", label: "Move console earlier (while arranging)", group: Group::Arranging, default: cs('['), target: Target::Command(Command::Move(Order::Earlier), When::Arranging) },
-    Spec { id: "arrange.move-later", label: "Move console later (while arranging)", group: Group::Arranging, default: cs(']'), target: Target::Command(Command::Move(Order::Later), When::Arranging) },
+    Spec { id: "arrange.toggle", label: "Arrange panes", group: Group::Arranging, default: Some(Binding::ctrl_shift(Key::F6)), target: Target::Command(Command::ToggleArrange, When::Arrangement) },
+    Spec { id: "arrange.move-earlier", label: "Move console earlier (while arranging)", group: Group::Arranging, default: Some(cs('[')), target: Target::Command(Command::Move(Order::Earlier), When::Arranging) },
+    Spec { id: "arrange.move-later", label: "Move console later (while arranging)", group: Group::Arranging, default: Some(cs(']')), target: Target::Command(Command::Move(Order::Later), When::Arranging) },
     command("workspace.next", "Next workspace", Group::Workspaces, cs('.'), Command::Workspace(WorkspaceCommand::Next)),
     command("workspace.previous", "Previous workspace", Group::Workspaces, cs(','), Command::Workspace(WorkspaceCommand::Previous)),
     command("workspace.close", "Close the shown workspace", Group::Workspaces, cs('q'), Command::Workspace(WorkspaceCommand::Close)),
-    Spec { id: "workspace.show", label: "Show workspace 1 to 9", group: Group::Workspaces, default: cs('1'), target: Target::Digits },
+    Spec { id: "workspace.show", label: "Show workspace 1 to 9", group: Group::Workspaces, default: Some(cs('1')), target: Target::Digits },
     command("panel.projects", "Projects", Group::Panels, cs('p'), Command::Projects),
     command("panel.bookmarks", "Bookmarks", Group::Panels, cs('b'), Command::Bookmarks),
     command("panel.settings", "Settings", Group::Panels, cs('s'), Command::Settings),
     command("panel.sidebar", "Move the keyboard to the sidebar", Group::Panels, cs('e'), Command::Sidebar),
+    command("panel.inspector", "Show or hide the Document inspector", Group::Panels, Binding::ctrl_shift(Key::F12), Command::Inspector),
     builtin("panel.search", "Search project", Group::Panels, if MAC { Binding::of(Key::from_char('k'), Mods::CMD.with(Mods::SHIFT)) } else { cs('k') }),
     builtin("panel.navigation", "Show or hide the plant navigation", Group::Panels, Binding::ctrl_shift(Key::F9)),
     builtin("panel.references", "Terminal references", Group::Panels, Binding::ctrl_shift(Key::F8)),
@@ -147,6 +158,10 @@ pub(super) const SPECS: &[Spec] = &[
     builtin("terminal.history-up", "Scroll terminal history up", Group::Terminal, Binding::of(Key::PageUp, Mods::SHIFT)),
     builtin("terminal.history-down", "Scroll terminal history down", Group::Terminal, Binding::of(Key::PageDown, Mods::SHIFT)),
 ];
+
+/// Rows newer than some saved maps, whose default a user may have given to
+/// another command meanwhile (see [`Table::install`]).
+const LATER_ROWS: [&str; 1] = ["panel.inspector"];
 
 pub(super) fn spec(id: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|spec| spec.id == id)
@@ -195,7 +210,7 @@ impl Table {
     pub(super) fn binding(&self, spec: &Spec) -> Option<Binding> {
         match self.overrides.iter().find(|(id, _)| *id == spec.id) {
             Some((_, binding)) => *binding,
-            None => Some(spec.default),
+            None => spec.default,
         }
     }
 
@@ -203,15 +218,38 @@ impl Table {
         self.overrides.iter().any(|(edited, _)| *edited == id)
     }
 
-    /// The row other than `except` that holds `binding` (its digits family
-    /// included).
-    pub(super) fn owner(&self, binding: Binding, except: &str) -> Option<&'static Spec> {
-        SPECS.iter().filter(|spec| spec.id != except).find(|spec| match spec.target {
+    /// Whether `spec` answers to `binding` now, the digits row to its whole
+    /// Ctrl+Shift+1 to 9 family.
+    fn holds(&self, spec: &Spec, binding: Binding) -> bool {
+        match spec.target {
             Target::Digits => {
                 binding.mods == Mods::CTRL_SHIFT && binding.char().is_some_and(|c| ('1'..='9').contains(&c))
             }
             _ => self.binding(spec) == Some(binding),
-        })
+        }
+    }
+
+    /// The row other than `except` that holds `binding` (its digits family
+    /// included).
+    pub(super) fn owner(&self, binding: Binding, except: &str) -> Option<&'static Spec> {
+        SPECS.iter().filter(|spec| spec.id != except).find(|spec| self.holds(spec, binding))
+    }
+
+    /// Whether a key event is exactly a chord of this table, whatever its row
+    /// does and whether or not it applies now (SPEC-0002 §6.4): such a key never
+    /// reaches a terminal, run or not.
+    pub(super) fn registered(&self, key: Key, state: Shortcut) -> bool {
+        Binding::from_event(key, state)
+            .is_some_and(|binding| SPECS.iter().any(|spec| self.holds(spec, binding)))
+    }
+
+    /// The built-in row a key event is exactly, if any. A paste chord no row
+    /// holds (Linux's Ctrl+Shift+V) is the Paste row's too, as on a running pane.
+    fn builtin_row(&self, key: Key, state: Shortcut) -> Option<&'static Spec> {
+        match self.owner(Binding::from_event(key, state)?, "") {
+            None if crate::clipboard_paste_shortcut(key, state) => spec("clipboard.paste"),
+            row => row.filter(|spec| spec.target == Target::Builtin),
+        }
     }
 
     /// The command a key event runs, if it is exactly a registered chord.
@@ -237,7 +275,7 @@ impl Table {
 
     fn set(&mut self, id: &'static str, value: Option<Binding>) {
         self.overrides.retain(|(edited, _)| *edited != id);
-        let default = spec(id).map(|spec| spec.default);
+        let default = spec(id).and_then(|spec| spec.default);
         if value != default {
             self.overrides.push((id, value));
             // Registry order, so two tables with the same overrides are equal.
@@ -259,7 +297,7 @@ impl Table {
             return Err(Refusal { reason: Reason::Fixed, binding: cs('?') });
         };
         if !customizable(row) {
-            return Err(Refusal { reason: Reason::Fixed, binding: row.default });
+            return Err(Refusal { reason: Reason::Fixed, binding: row.default.unwrap_or(cs('?')) });
         }
         match edit {
             Edit::Set(_, binding) => {
@@ -268,9 +306,10 @@ impl Table {
             }
             Edit::Reset(_) => {
                 // A default can be taken by another command's override meanwhile.
-                validate(row.default, id, self)
-                    .map_err(|reason| Refusal { reason, binding: row.default })?;
-                self.set(row.id, Some(row.default));
+                if let Some(default) = row.default {
+                    validate(default, id, self).map_err(|reason| Refusal { reason, binding: default })?;
+                }
+                self.set(row.id, row.default);
             }
             Edit::Clear(_) => self.set(row.id, None),
             Edit::ResetAll => {}
@@ -280,7 +319,8 @@ impl Table {
 
     /// The table a saved list of overrides gives, and a line for each entry
     /// that was ignored: an unknown or fixed id, unreadable text, a chord the
-    /// rules refuse, or one that now conflicts. An ignored entry keeps its
+    /// rules refuse, or one that now conflicts (a row of `LATER_ROWS` with no
+    /// entry gives its default up instead). An ignored entry keeps its
     /// default; nothing here fails.
     pub(super) fn install(saved: &[(String, String)]) -> (Table, Vec<String>) {
         let mut table = Table::default();
@@ -305,9 +345,19 @@ impl Table {
             };
             // Release every replaced default before checking conflicts. A saved
             // map can contain swaps or refer to a key cleared later in the file.
-            if binding != row.default {
+            if Some(binding) != row.default {
                 table.set(row.id, None);
                 candidates.push((row, binding));
+            }
+        }
+        // A row added after the file was written gives way to the user's own
+        // choice of its default (SPEC-0002 §6.4 `new_row_default`).
+        for id in LATER_ROWS {
+            let row = spec(id).expect("a registered row");
+            if !saved.iter().any(|(saved, _)| saved == id)
+                && candidates.iter().any(|(_, binding)| Some(*binding) == row.default)
+            {
+                table.set(row.id, None);
             }
         }
         // The first claimant keeps a disputed chord. Restoring a rejected
@@ -318,7 +368,7 @@ impl Table {
             candidates.retain(|&(row, binding)| {
                 if let Err(reason) = validate(binding, row.id, &table) {
                     ignored.push(format!("\"{}\": {}", row.id, reason.message(binding, MAC)));
-                    table.set(row.id, Some(row.default));
+                    table.set(row.id, row.default);
                     return false;
                 }
                 if table.binding(row) != Some(binding) {
@@ -366,6 +416,16 @@ pub(super) fn resolve(key: Key, state: Shortcut, context: Context) -> Option<Com
         return None;
     }
     LIVE.with(|table| table.borrow().resolve(key, state, context))
+}
+
+/// Whether a key is exactly a chord of the live table (see [`Table::registered`]).
+pub(super) fn registered(key: Key, state: Shortcut) -> bool {
+    LIVE.with(|table| table.borrow().registered(key, state))
+}
+
+/// The built-in row of the live table a key is exactly (see [`Table::builtin_row`]).
+pub(super) fn builtin_row(key: Key, state: Shortcut) -> Option<&'static Spec> {
+    LIVE.with(|table| table.borrow().builtin_row(key, state))
 }
 
 pub(super) fn apply(edit: Edit) -> Result<(), Refusal> {

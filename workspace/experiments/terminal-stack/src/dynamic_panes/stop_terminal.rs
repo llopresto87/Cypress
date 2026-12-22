@@ -1,5 +1,13 @@
 use crate::theme::{self, tokens::tokens, Role};
-use fltk::{button::Button, draw, enums::Align, frame::Frame, group::Flex, prelude::*};
+use fltk::{
+    app,
+    button::Button,
+    draw,
+    enums::{Align, Key, Shortcut},
+    frame::Frame,
+    group::Flex,
+    prelude::*,
+};
 
 const STOP_QUESTION: &str = "Stop this terminal and keep the console pane?";
 const STOP_LABEL: &str = "Stop terminal";
@@ -382,6 +390,9 @@ pub(super) fn output_fixture() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The strip's widgets. Cloning shares them (FLTK widget handles), so a
+/// button's key handler can hold the strip it belongs to.
+#[derive(Clone)]
 pub(super) struct Confirmation {
     pub(super) panel: Flex,
     pub(super) question: Frame,
@@ -391,7 +402,7 @@ pub(super) struct Confirmation {
 
 impl Confirmation {
     pub(super) fn new() -> Self {
-        Self::with_labels(STOP_QUESTION, KEEP_RUNNING, STOP_LABEL)
+        Self::with_labels(STOP_QUESTION, KEEP_RUNNING, STOP_LABEL, false)
     }
 
     pub(super) fn configure(&mut self, clear_history: bool) {
@@ -413,16 +424,84 @@ impl Confirmation {
         self.keep.has_focus() || self.stop.has_focus()
     }
 
-    pub(super) fn with_labels(question_text: &str, cancel: &str, confirm: &str) -> Self {
+    /// The strip's keyboard order (SPEC-0002 STRIP_KEYS_MOVE_ACROSS_ITS_BUTTONS_AND_KEEP_A_RING),
+    /// for a key that reached `from`, one of its two buttons. Tab, Shift+Tab,
+    /// Left and Right with no Ctrl, Alt or Meta move the keyboard to the other
+    /// button: with two buttons one move in either direction is a wrap, so an
+    /// even number of moves lands back on the safe button the question opened
+    /// on, and the button holding the keyboard draws its ring. Up and Down move
+    /// nowhere, the strip being one row. Returns whether the key was one of
+    /// these: the button's handler consumes it, so FLTK's group navigation
+    /// never takes the keyboard off the strip.
+    pub(super) fn navigate(&self, from: &Button) -> bool {
+        if app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) {
+            return false;
+        }
+        match app::event_key() {
+            Key::Tab | Key::Left | Key::Right => {
+                let mut other = if from.is_same(&self.keep) {
+                    self.stop.clone()
+                } else {
+                    self.keep.clone()
+                };
+                let _ = other.take_focus();
+                true
+            }
+            Key::Up | Key::Down => true,
+            _ => false,
+        }
+    }
+
+    /// A key that reached one of the strip's two buttons: the move keys of
+    /// `navigate`; Escape answers the safe way through `cancel`; Enter or
+    /// keypad Enter with no Ctrl, Alt or Meta acts on the focused button as
+    /// Space and a click do (FLTK's stock button takes Space only). Returns
+    /// whether the key was consumed; chords stay chords. One rule for the
+    /// Stop and Clear strip and the paste question.
+    pub(super) fn answer_key(&self, button: &mut Button, cancel: impl FnOnce()) -> bool {
+        if self.navigate(button) {
+            return true;
+        }
+        match app::event_key() {
+            Key::Escape => {
+                cancel();
+                true
+            }
+            Key::Enter | Key::KPEnter
+                if !app::event_state()
+                    .intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta) =>
+            {
+                button.do_callback();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The paste question's strip (design leaf workspace-paste-and-empty-states,
+    /// Parts 1 and 2): the caution state, a `warning` icon and edge, a bold
+    /// question, and buttons that always ring the focused one, because the app
+    /// moved the keyboard onto Cancel by itself.
+    pub(super) fn caution(question_text: &str, cancel: &str, confirm: &str) -> Self {
+        Self::with_labels(question_text, cancel, confirm, true)
+    }
+
+    fn with_labels(question_text: &str, cancel: &str, confirm: &str, caution: bool) -> Self {
         let mut panel = Flex::default().row();
         panel.set_frame(fltk::enums::FrameType::NoBox);
-        panel.set_margin(5);
+        if caution {
+            // 28 px buttons in the 34 px status bar slot.
+            panel.set_margins(8, 3, 8, 3);
+        } else {
+            panel.set_margin(5);
+        }
         panel.set_pad(8);
         // The strip is a rounded popover-coloured surface with a 1 px border,
-        // like the confirmation card; the stock group drawing is replaced and the
-        // children are drawn on top of it.
+        // like the confirmation card, edged in `warning` when it is a caution;
+        // the stock group drawing is replaced and the children are drawn on
+        // top of it.
         panel.super_draw(false);
-        panel.draw(|panel| {
+        panel.draw(move |panel| {
             let t = tokens();
             let (x, y, w, h) = (panel.x(), panel.y(), panel.w(), panel.h());
             draw::push_clip(x, y, w, h);
@@ -430,24 +509,39 @@ impl Confirmation {
             draw::draw_rectf(x, y, w, h);
             draw::set_draw_color(theme::color(t.popover));
             draw::draw_rounded_rectf(x + 1, y + 1, w - 2, h - 2, theme::outlined::RADIUS);
-            draw::set_draw_color(theme::color(t.popover_border));
+            draw::set_draw_color(theme::color(if caution { t.warning } else { t.popover_border }));
             draw::draw_rounded_rect(x + 1, y + 1, w - 2, h - 2, theme::outlined::RADIUS);
             panel.draw_children();
             draw::pop_clip();
         });
+        if caution {
+            let mut icon = Frame::default();
+            icon.set_frame(fltk::enums::FrameType::NoBox);
+            icon.draw(|icon| {
+                let (x, y, w, h) = (icon.x(), icon.y(), icon.w(), icon.h());
+                crate::icons::draw_in(crate::icons::Icon::Warning, x, y, w, h, 16, tokens().warning);
+            });
+            panel.fixed(&icon, 24);
+        }
         let mut question = Frame::default().with_label(question_text);
         question.set_frame(fltk::enums::FrameType::NoBox);
         question.set_label_color(Role::Text.color());
-        question.set_label_font(theme::UI_FONT);
+        question.set_label_font(if caution { theme::chrome_bold_font() } else { theme::UI_FONT });
         question.set_label_size(13);
         question.set_align(Align::Left | Align::Inside | Align::Wrap);
         let mut keep = Button::default().with_label(cancel);
-        theme::outlined::style(&mut keep, theme::outlined::Face::Label);
-        panel.fixed(&keep, 112);
         let mut stop = Button::default().with_label(confirm);
-        theme::outlined::style(&mut stop, theme::outlined::Face::Danger);
-        panel.fixed(&stop, 112);
-        for button in [&mut keep, &mut stop] {
+        for (button, face) in [
+            (&mut keep, theme::outlined::Face::Label),
+            (&mut stop, theme::outlined::Face::Danger),
+        ] {
+            if caution {
+                theme::outlined::style_strip(button, face, theme::outlined::Backdrop::Popover);
+                panel.fixed(&*button, 116);
+            } else {
+                theme::outlined::style_default(button, face, theme::outlined::Backdrop::Sidebar);
+                panel.fixed(&*button, 112);
+            }
             button.handle(|button, event| {
                 theme::outlined::hover(button, event);
                 false

@@ -135,7 +135,7 @@ mod tests {
         }
         assert_eq!(
             shortcut(Key::from_char('v'), Shortcut::Ctrl | Shortcut::Shift),
-            None
+            cfg!(target_os = "linux").then_some(Edit::Paste)
         );
     }
 }

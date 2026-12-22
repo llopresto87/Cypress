@@ -117,8 +117,9 @@ pub(super) fn dismissal(escape_pressed: bool) -> super::Event {
 }
 
 /// Whether an event is the inspector's own layout change and needs no
-/// document ticket: collapsing or expanding the panel.
-pub(super) fn needs_no_document(event: &super::Event) -> bool {
+/// document ticket: collapsing or expanding the panel. It needs no project
+/// either, so it acts with a plain terminal or no console selected.
+pub(in crate::dynamic_panes) fn needs_no_document(event: &super::Event) -> bool {
     matches!(event, super::Event::Collapse | super::Event::Expand)
 }
 

@@ -1,6 +1,11 @@
 //! Context menu for single-line FLTK inputs. Only the pressed input owns the
 //! request. Neither popup dismissal nor a delayed clipboard reply may redirect
 //! an edit to whichever widget happens to hold focus afterwards.
+//!
+//! Every production single-line input passes through `handle_input`, so it is
+//! also where a field the user chose is noted for the keyboard owner
+//! (SPEC-0002 §6.1 `claim`, pointer and navigation; see `take_noted_field`).
+//! Each one's handler chain ends in `refuses_a_control_character`.
 use super::{menu_popup, Focus};
 use fltk::{app, enums::Event, input::Input, prelude::*};
 use std::cell::{Cell, RefCell};
@@ -144,6 +149,48 @@ thread_local! {
     // otherwise commit on a temporary Unfocus and hide under the menu.
     static READ_OWNER: Cell<Option<usize>> = const { Cell::new(None) };
     static POPUP_OWNER: Cell<Option<usize>> = const { Cell::new(None) };
+    // The newest field a mouse press or FLTK's navigation key reached since the
+    // event loop last looked.
+    static NOTED: RefCell<Option<Input>> = const { RefCell::new(None) };
+}
+
+/// The field the user chose since the loop last looked, for `run()` to claim
+/// the keyboard with. FLTK's fallback focus never notes one: it delivers no
+/// press and zeroes the event key while it refocuses (`fl_fix_focus`).
+pub(super) fn take_noted_field() -> Option<Input> {
+    NOTED.take().filter(|input| !input.was_deleted())
+}
+
+/// A press in the field, or a Focus that FLTK's own keyboard navigation
+/// delivers (Tab, Shift+Tab, an arrow, with no Ctrl, Alt or Meta: `navkey()`
+/// in Fl_Group.cxx).
+fn chosen_by_user(event: Event) -> bool {
+    use fltk::enums::{Key, Shortcut};
+    match event {
+        Event::Push => true,
+        Event::Focus => {
+            [Key::Tab, Key::Left, Key::Right, Key::Up, Key::Down].contains(&app::event_key())
+                && !app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta)
+        }
+        _ => false,
+    }
+}
+
+/// The last say on a key event the field and its owner both declined, before
+/// FLTK's own `Fl_Input::handle_key`, which types Ctrl+I, J, L and M, with or
+/// without Shift, into the field as a literal Tab, LF, FF or CR. No single-line
+/// field holds one (SPEC-0002 §7.3 FIELD_INSERTS_A_CONTROL_CHARACTER), so such
+/// a key is consumed. Coming last, it leaves a chord the owner binds (a panel
+/// chord remapped onto one of these letters) with the owner. Every other key
+/// event's C0 text is already an editing command or passed on, and the Tab and
+/// Enter keys stay FLTK's: navigation, the Enter callback, the parent's
+/// shortcuts.
+pub(super) fn refuses_a_control_character(input: &Input, event: Event) -> bool {
+    use fltk::enums::Key;
+    event == Event::KeyDown
+        && input.has_focus()
+        && ![Key::Tab, Key::Enter, Key::KPEnter].contains(&app::event_key())
+        && app::event_text().starts_with(['\t', '\n', '\x0c', '\r'])
 }
 
 /// FLTK normally handles right clicks before the Rust callback, moving
@@ -154,21 +201,19 @@ pub(super) fn install(
     mut handler: impl FnMut(&mut Input, Event) -> bool + 'static,
 ) {
     input.super_handle_first(false);
-    input.handle(move |input, event| handle_input(input, event, true) || handler(input, event));
+    input.handle(move |input, event| {
+        handle_input(input, event, true)
+            || handler(input, event)
+            || refuses_a_control_character(input, event)
+    });
 }
 
 pub(super) fn handle_input(input: &mut Input, event: Event, allow_paste: bool) -> bool {
-    #[cfg(target_os = "linux")]
-    if event == Event::KeyDown && input.has_focus() {
-        use fltk::enums::{Key, Shortcut};
-        let key = app::event_key();
-        let state = app::event_state();
-        if (state.contains(Shortcut::Ctrl)
-            && [Key::from_char('c'), Key::from_char('x'), Key::Insert].contains(&key))
-            || (state.contains(Shortcut::Shift) && key == Key::Delete)
-        {
-            crate::terminal_paste::prepare_copy();
-        }
+    if chosen_by_user(event) && input.active_r() && input.visible_r() {
+        NOTED.replace(Some(input.clone()));
+    }
+    if input.has_focus() && crate::terminal_paste::is_field_copy_key(event) {
+        crate::terminal_paste::prepare_copy();
     }
     if matches!(event, Event::Unfocus | Event::Hide | Event::Deactivate) {
         let owner = input.as_widget_ptr() as usize;

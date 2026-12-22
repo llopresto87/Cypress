@@ -9,16 +9,28 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir -m 700 home config runtime labrc
+# Bash turns bracketed paste on at every prompt; the multiline tail tests the
+# paste question, which asks in ordinary mode, so the shell is pinned to it.
+printf 'set enable-bracketed-paste off\n' > inputrc
+# The question exists only while the multiline-paste warning is on (off in a
+# fresh profile, SPEC-0002 §6.5 W), so the profile is saved with it on.
+(umask 077 && printf '{"version": 2, "projects": [], "appearance": {"confirm_multiline_paste": true}}\n' \
+    > config/workspace.json)
 mode=${2:-x11}
 case "$mode" in
     x11) set -- ;;
     wayland) set -- dbus-run-session -- ;;
     *) echo "Expected x11 or wayland" >&2; exit 2 ;;
 esac
-env -i HOME="$PWD/home" SHELL=/bin/bash PATH="$PATH" LANG=C.UTF-8 \
+# Xvfb 26 sizes its RandR output 1280x1024 whatever -screen says unless -crtcs
+# sizes the CRTC; Openbox publishes that output as the work area FLTK fits the
+# window to, and every click point below assumes 1440x900 (checked below).
+crtcs=
+if Xvfb -help 2>&1 | grep -q -- -crtcs; then crtcs=' -crtcs 1@1440x900'; fi
+env -i HOME="$PWD/home" SHELL=/bin/bash INPUTRC="$PWD/inputrc" PATH="$PATH" LANG=C.UTF-8 \
     LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" \
     XDG_RUNTIME_DIR="$PWD/runtime" CYPRESS_WORKSPACE_CONFIG_DIR="$PWD/config" \
-    xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' "$@" python3 - "$binary" "$mode" <<'PY'
+    xvfb-run -a -s "-screen 0 1440x900x24$crtcs -nolisten tcp" "$@" python3 - "$binary" "$mode" <<'PY'
 import os
 from pathlib import Path
 import shutil
@@ -169,6 +181,12 @@ try:
         x("windowsize", host, 1440, 900, "windowfocus", host, "mousemove", 240, 350)
         del os.environ["DISPLAY"]
         os.environ["WAYLAND_DISPLAY"] = socket.name
+    else:
+        area = sp.run(["xprop", "-root", "-notype", "_NET_WORKAREA"], capture_output=True,
+                      text=True, timeout=3).stdout.partition("=")[2].split(",")[:4]
+        assert [n.strip() for n in area] == ["0", "0", "1440", "900"], (
+            f"the private display's work area is {area}, not 0,0,1440,900: Xvfb did not "
+            "size its RandR output to the screen")
     app = sp.Popen([sys.argv[1]])
     try:
         time.sleep(1)

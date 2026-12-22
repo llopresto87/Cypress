@@ -11,17 +11,23 @@ use super::*;
 /// Collapse or expand the sidebar (and the inspector it hosts). The command the
 /// retired toolbar button and Control+Shift+F9 queued, with the same gates.
 pub(super) fn toggle_inspector(focus: &Rc<Focus>, send: app::Sender<Action>) {
-    if let Some(id) = focus.selected.get() {
-        if let Some(stamp) = focus.gate_reader(id) {
-            send.send(Action::Inspector(
-                Some(stamp),
-                None,
-                inspector::Event::Toggle,
-            ));
-        }
-    } else if focus.observe_window() && focus.launch.get().is_none() {
-        send.send(Action::Inspector(None, None, inspector::Event::Toggle));
+    if let Some(stamp) = focus.gate_side_bar() {
+        send.send(Action::Inspector(stamp, None, inspector::Event::Toggle));
     }
+}
+
+/// Collapse or expand the Document inspector, whatever is selected: the top
+/// bar's right-bar button and its chord. The open document, if any, stays bound
+/// to its source console. `None` while the window refuses the request.
+pub(super) fn right_bar_request(focus: &Focus, open: bool) -> Option<Action> {
+    let event = if open {
+        reader::Event::Collapse
+    } else {
+        reader::Event::Expand
+    };
+    focus
+        .gate_side_bar()
+        .map(|stamp| Action::Reader(stamp, None, None, event))
 }
 
 /// Switch between the dark and light interface, as the retired footer button

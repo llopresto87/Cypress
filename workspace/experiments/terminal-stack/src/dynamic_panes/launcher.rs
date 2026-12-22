@@ -10,7 +10,7 @@
 //!
 //! Only workspace preferences are touched here: pin, harness and "remove from
 //! history" never reach a project folder or a running process.
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{harness::HarnessKind, LauncherRecord};
 use super::sidebar::ellipsise_middle;
 use super::*;
@@ -32,7 +32,11 @@ pub(super) const LIST_TOP: i32 = 172;
 pub(super) const ROW_H: i32 = 84;
 pub(super) const GROUP_H: i32 = 28;
 pub(super) const FOOTER_AREA: i32 = 92;
+/// A banner of one line. A banner wraps rather than cut its message: each
+/// further line adds `BANNER_LINE_H`.
 pub(super) const BANNER_H: i32 = 34;
+pub(super) const BANNER_LINE_H: i32 = 16;
+pub(super) const BANNER_SIZE: i32 = 12;
 /// What an empty list (its message) takes, and the shortest panel.
 pub(super) const EMPTY_LIST_H: i32 = 96;
 pub(super) const MIN_PANEL_H: i32 = 340;
@@ -434,9 +438,21 @@ pub(super) fn plain_terminal_restart_folder(
 
 /// What a row says when its folder is gone.
 pub(super) fn unavailable_message(path: &Path) -> String {
+    unavailable_hint(&folder_name(path))
+}
+
+fn unavailable_hint(name: &str) -> String {
     format!(
-        "{} is unavailable: its folder is missing or was replaced. Use … › Relocate to find it.",
-        folder_name(path)
+        "{name} is unavailable: its folder is missing or was replaced. Use … (Shift+F10) › Relocate to find it."
+    )
+}
+
+/// What the Projects banner says when Relocate is asked for a project whose
+/// folder is still there: nothing changed (SPEC-0002 §4.6, the owner's answer
+/// "Refuse with a notice"). It names the project, never the chosen folder.
+pub(super) fn relocate_refused_message(name: &str) -> String {
+    format!(
+        "{name} is still in its folder, so Relocate changed nothing. Relocate finds a project whose folder is missing or was replaced."
     )
 }
 
@@ -481,8 +497,10 @@ pub(super) struct Frame_ {
     pub(super) caption: R,
 }
 
-/// Panel-local geometry for a panel of `w` by `h`.
-pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
+/// Panel-local geometry for a panel of `w` by `h` whose banner is `banner_h`
+/// tall (0 for none). The banner takes its height from the list, never from
+/// the footer.
+pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
     let mut x = 116;
     let segments = Placement::ALL.map(|placement| {
         let rect = R {
@@ -500,7 +518,6 @@ pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
         w: w - 2 * PAD,
         h: 40,
     };
-    let banner_h = if banner { BANNER_H } else { 0 };
     let list_bottom = footer.y - 8 - banner_h;
     Frame_ {
         close: R {
@@ -522,11 +539,11 @@ pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
             w,
             h: (list_bottom - LIST_TOP).max(0),
         },
-        banner: banner.then_some(R {
+        banner: (banner_h > 0).then_some(R {
             x: PAD,
             y: list_bottom + 2,
             w: w - 2 * PAD,
-            h: BANNER_H - 4,
+            h: banner_h - 4,
         }),
         footer,
         caption: R {
@@ -536,6 +553,57 @@ pub(super) fn frame(w: i32, h: i32, banner: bool) -> Frame_ {
             h: 22,
         },
     }
+}
+
+/// The width a banner's text has in a panel `w` wide: the banner less its
+/// icon and padding.
+pub(super) fn banner_room(w: i32) -> i32 {
+    w - 2 * PAD - 40
+}
+
+/// The height of a banner showing `lines` lines; 0 for none.
+pub(super) fn banner_height(lines: usize) -> i32 {
+    match lines {
+        0 => 0,
+        n => BANNER_H + (n as i32 - 1) * BANNER_LINE_H,
+    }
+}
+
+/// `message` in the lines a banner `room` px wide shows it in, whole (R77.5):
+/// broken at word boundaries, and inside a word only where the word alone is
+/// wider than the room (a project name has no length bound). Never shortened,
+/// never an ellipsis.
+pub(super) fn banner_lines(message: &str, room: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in message.split('\n') {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{current} {word}")
+            };
+            if measure(&candidate) <= room {
+                current = candidate;
+                continue;
+            }
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            for ch in word.chars() {
+                current.push(ch);
+                if current.chars().count() > 1 && measure(&current) > room {
+                    current.pop();
+                    lines.push(std::mem::replace(&mut current, ch.to_string()));
+                }
+            }
+        }
+        lines.push(current);
+    }
+    while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -623,13 +691,24 @@ struct State {
 
 impl State {
     /// The panel height its content wants: the list's rows (all of them, so
-    /// typing in the search does not resize the panel), the banner and the
-    /// footer, never above `PANEL_H`.
+    /// typing in the search does not resize the panel), the banner at the
+    /// panel's widest and the footer, never above `PANEL_H`.
     fn wanted_height(&self) -> i32 {
         let everything: Vec<usize> = (0..self.rows.len()).collect();
         let content = content_height(&items(&self.rows, &everything)).max(EMPTY_LIST_H);
-        let banner = if self.banner != Banner::None { BANNER_H } else { 0 };
+        let banner = banner_height(self.banner_lines(PANEL_W).len());
         (LIST_TOP + content + 8 + FOOTER_AREA + banner).clamp(MIN_PANEL_H, PANEL_H)
+    }
+
+    /// The banner's message in the lines a panel `w` wide shows it in; none
+    /// without a banner.
+    fn banner_lines(&self, w: i32) -> Vec<String> {
+        match &self.banner {
+            Banner::None => Vec::new(),
+            Banner::Busy(message) | Banner::Error(message) => {
+                banner_lines(message, banner_room(w), &|text| measure(text, BANNER_SIZE, false))
+            }
+        }
     }
 
     fn new() -> Self {
@@ -650,7 +729,7 @@ impl State {
     }
 
     fn frame(&self, w: i32, h: i32) -> Frame_ {
-        frame(w, h, self.banner != Banner::None)
+        frame_with_banner(w, h, banner_height(self.banner_lines(w).len()))
     }
 
     /// The list item under panel-local `(x, y)`, with its top edge.
@@ -1090,24 +1169,28 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         };
         let outline = if matches!(banner, Banner::Error(_)) { t.danger } else { t.border };
         fill_round(rect, ox, oy, 6, fill, Some(outline));
-        icons::draw_in(icon, ox + rect.x + 6, oy + rect.y, 24, rect.h, 16, ink);
-        let room = rect.w - 40;
-        let shown_message = ellipsise_end(message, 12, false, room);
-        text(
-            &shown_message,
-            R {
-                x: rect.x + 34,
-                y: rect.y,
-                w: room,
-                h: rect.h,
-            },
-            ox,
-            oy,
-            12,
-            false,
-            ink,
-            Align::Left | Align::Inside,
-        );
+        // The icon beside the first line; the message whole, one line under
+        // another, centred in the banner.
+        icons::draw_in(icon, ox + rect.x + 6, oy + rect.y, 24, BANNER_H - 4, 16, ink);
+        let lines = banner_lines(message, banner_room(w), &|text| measure(text, BANNER_SIZE, false));
+        let top = rect.y + (rect.h - lines.len() as i32 * BANNER_LINE_H) / 2;
+        for (index, line) in lines.iter().enumerate() {
+            text(
+                line,
+                R {
+                    x: rect.x + 34,
+                    y: top + index as i32 * BANNER_LINE_H,
+                    w: banner_room(w),
+                    h: BANNER_LINE_H,
+                },
+                ox,
+                oy,
+                BANNER_SIZE,
+                false,
+                ink,
+                Align::Left | Align::Inside,
+            );
+        }
     }
 
     // Footer: open a folder that is not listed yet.
@@ -1410,9 +1493,13 @@ fn paint_row(
 
 /// Resolve before list navigation so a remapped Home or Page key works in
 /// the search field too. The active panel dismisses itself. Opening a sibling
-/// leaves the switch and its focus checks to the main loop.
+/// leaves the switch and its focus checks to the main loop, and so does the
+/// search chord, which asks for Search project as the top bar's field does.
 pub(super) fn panel_shortcut(current: PaneCommand, key: Key, state: Shortcut) -> Option<Action> {
     use PaneCommand::{Bookmarks, Projects, Settings};
+    if super::search_shortcut(key, state) {
+        return Some(Action::SearchProject);
+    }
     let command = shortcuts::resolve(key, state, shortcuts::Context::default())?;
     match command {
         Projects if current == Projects => Some(Action::Launcher(Event::Dismiss)),
@@ -1513,10 +1600,7 @@ impl Shared {
     fn open_row(&self, row: &Row, canvas: &Widget) {
         if !row.available {
             // An unavailable folder is never opened or replaced silently.
-            self.state.borrow_mut().banner = Banner::Error(format!(
-                "{} is unavailable: its folder is missing or was replaced. Use … › Relocate to find it.",
-                row.name
-            ));
+            self.state.borrow_mut().banner = Banner::Error(unavailable_hint(&row.name));
             canvas.clone().redraw();
             return;
         }
@@ -1540,6 +1624,19 @@ impl Shared {
         };
         if let Some(row) = row {
             self.open_row(&row, canvas);
+        }
+    }
+
+    /// Shift+F10: the highlighted row's "..." menu, as a click on it opens it.
+    fn selected_menu(&self, canvas: &Widget) {
+        let selected = {
+            let state = self.state.borrow();
+            state.shown().get(state.selected).copied()
+        };
+        if let Some(index) = selected {
+            let hit = Hit::More(index);
+            let anchor = popup_anchor(&self.state.borrow(), canvas.w(), canvas.h(), hit);
+            self.activate(hit, canvas, anchor);
         }
     }
 }
@@ -1690,7 +1787,7 @@ impl Launcher {
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
         });
-        let overlay = Overlay::new(window, dismiss);
+        let overlay = Overlay::new(window, dismiss, OutsidePress::PassesAdmitted);
         overlay.panel.begin();
         let mut canvas = Widget::new(0, 0, PANEL_W, PANEL_H, None);
         let mut search = Input::new(0, 0, 100, 24, None);
@@ -1770,6 +1867,14 @@ impl Launcher {
                             shared.open_selected(&canvas);
                             true
                         }
+                        Key::F10
+                            if app::event_state()
+                                & (Shortcut::Shift | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta)
+                                == Shortcut::Shift =>
+                        {
+                            shared.selected_menu(&canvas);
+                            true
+                        }
                         // Tab would move focus out of the panel.
                         Key::Tab => true,
                         _ => false,
@@ -1826,6 +1931,56 @@ impl Launcher {
         self.overlay.is_open()
     }
 
+    /// The launcher's targets in window logical px, from its own `frame` and
+    /// `row_frame` (the rectangles `hit` tests), for the geometry dump
+    /// (SPEC-0002 §6.11); none while it is closed. A row is named by its key;
+    /// one scrolled out of the list is listed as not visible.
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        use super::geometry_dump::Placed;
+        if !self.is_open() {
+            return (self.canvas.clone(), Vec::new());
+        }
+        let (ox, oy, w, h) = (self.canvas.x(), self.canvas.y(), self.canvas.w(), self.canvas.h());
+        let placed = |id: String, r: R, visible: bool| Placed {
+            id,
+            rect: [ox + r.x, oy + r.y, r.w, r.h],
+            visible,
+            active: true,
+        };
+        let state = self.shared.state.borrow();
+        let frame = state.frame(w, h);
+        let mut controls = vec![placed("launcher::Hit::Close".into(), frame.close, true)];
+        controls.extend(Placement::ALL.into_iter().zip(frame.segments).map(|(placement, rect)| {
+            placed(format!("launcher::Hit::Placement({placement:?})"), rect, true)
+        }));
+        controls.push(placed("launcher::Hit::Footer".into(), frame.footer, true));
+        let list = frame.list;
+        let mut top = list.y - state.scroll;
+        for item in items(&state.rows, &state.shown()) {
+            let shown = top + item.height() > list.y && top < list.y + list.h;
+            if let Item::Row(index) = item {
+                let key = state.rows[index].key.display();
+                let parts = row_frame(w, top);
+                controls.push(placed(
+                    format!("launcher::Hit::Row({key})"),
+                    R { x: list.x, y: top, w: list.w, h: item.height() },
+                    shown,
+                ));
+                for (part, rect) in [
+                    ("Harness", parts.harness),
+                    ("Open", parts.open),
+                    ("Pin", parts.pin),
+                    ("More", parts.more),
+                ] {
+                    controls.push(placed(format!("launcher::Hit::{part}({key})"), rect, shown));
+                }
+            }
+            top += item.height();
+        }
+        (self.canvas.clone(), controls)
+    }
+
     /// The placement segment currently selected in the footer.
     pub(super) fn placement(&self) -> Placement {
         self.shared.state.borrow().placement
@@ -1846,8 +2001,7 @@ impl Launcher {
     }
 
     fn layout_children(&mut self, panel: Bounds) {
-        let banner = self.shared.state.borrow().banner != Banner::None;
-        let frame = frame(panel.w, panel.h, banner);
+        let frame = self.shared.state.borrow().frame(panel.w, panel.h);
         self.canvas.resize(panel.x, panel.y, panel.w, panel.h);
         let field = search_field(&frame);
         self.search
@@ -2619,8 +2773,8 @@ mod tests {
 
     #[test]
     fn the_banner_shrinks_the_list_not_the_footer() {
-        let plain = frame(PANEL_W, PANEL_H, false);
-        let with = frame(PANEL_W, PANEL_H, true);
+        let plain = frame_with_banner(PANEL_W, PANEL_H, 0);
+        let with = frame_with_banner(PANEL_W, PANEL_H, BANNER_H);
         assert_eq!(plain.footer, with.footer);
         assert_eq!(plain.list.h - with.list.h, BANNER_H);
         assert!(with.banner.is_some() && plain.banner.is_none());

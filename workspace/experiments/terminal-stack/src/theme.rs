@@ -743,7 +743,8 @@ pub(crate) fn note_input(event: fltk::enums::Event) {
 }
 
 /// Whether a focused button draws its focus ring: after a pointer action the ring
-/// stays hidden, and the keyboard brings it back.
+/// stays hidden, and the keyboard brings it back. A button the app itself moves
+/// the keyboard onto draws its ring either way (`outlined::style_default`).
 pub(crate) fn focus_ring_visible() -> bool {
     KEYBOARD_FOCUS.with(std::cell::Cell::get)
 }

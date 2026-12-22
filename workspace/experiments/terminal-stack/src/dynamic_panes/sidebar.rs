@@ -538,7 +538,12 @@ pub(super) enum Click {
     KeyboardExit,
     /// Up/Down on a drill-in page: select the next (+1) or previous (-1) section.
     DrillStep(i32),
-    /// Escape or Left on a drill-in page: back to the destination list.
+    /// Tab or Shift+Tab on a drill-in page: the page's next control.
+    PageStep(i32),
+    /// Enter or Space on a drill-in page's header.
+    PagePress,
+    /// Escape or Left on a drill-in page: back to the destination list. Where
+    /// Back cannot act (no console to go back to) Escape ends the session.
     DrillBack,
 }
 
@@ -618,13 +623,16 @@ enum KeyOutcome {
     /// Leave the sidebar: focus goes back to the terminal.
     Exit,
     DrillStep(i32),
+    PageStep(i32),
+    PagePress,
     DrillBack,
     Ignore,
 }
 
 /// Pure: the key table. On the destination list Up/Down/Tab move, Enter or Space
-/// opens, Escape returns to the terminal. On a drill-in page Up/Down/Tab select
-/// sections and Escape or Left goes back to the list.
+/// opens, Escape returns to the terminal. On a drill-in page Up/Down select
+/// sections, Tab goes to the page's next control, Enter or Space presses the
+/// control of its header and Escape or Left goes back to the list.
 fn key_outcome(key: Key, shift: bool, drill: bool) -> KeyOutcome {
     let forward = if shift { -1 } else { 1 };
     match (key, drill) {
@@ -637,9 +645,11 @@ fn key_outcome(key: Key, shift: bool, drill: bool) -> KeyOutcome {
         (Key::End, false) => KeyOutcome::Edge(true),
         (Key::Up, true) => KeyOutcome::DrillStep(-1),
         (Key::Down, true) => KeyOutcome::DrillStep(1),
-        (Key::Tab, true) => KeyOutcome::DrillStep(forward),
+        (Key::Tab, true) => KeyOutcome::PageStep(forward),
         (Key::Enter | Key::KPEnter, false) => KeyOutcome::Activate,
         (_, false) if key == Key::from_char(' ') => KeyOutcome::Activate,
+        (Key::Enter | Key::KPEnter, true) => KeyOutcome::PagePress,
+        (_, true) if key == Key::from_char(' ') => KeyOutcome::PagePress,
         _ => KeyOutcome::Ignore,
     }
 }
@@ -837,14 +847,21 @@ impl Sidebar {
         self.state.borrow().current_width()
     }
 
+    /// Whether a keyboard session holds the keyboard here.
+    pub(super) fn in_session(&self) -> bool {
+        self.state.borrow().keyboard.is_some()
+    }
+
     /// Starts a keyboard session (Ctrl+Shift+E): the keyboard goes to the
     /// destination list, on the active destination or the first row. Returns
-    /// whether the sidebar took the keyboard. It refuses when no plant is
-    /// selected (nothing to navigate).
+    /// whether the sidebar took the keyboard; `run()` records its claim. A plain
+    /// terminal's sidebar ("No project") starts one too, so the chord's keys
+    /// reach no program, though only its enabled rows act. It refuses when it
+    /// shows no console at all (nothing to navigate).
     pub(super) fn begin_keyboard(&mut self) -> bool {
         {
             let mut state = self.state.borrow_mut();
-            if !state.enabled {
+            if !state.enabled && !state.no_project {
                 return false;
             }
             let layout = current_layout(&self.widget, &state);
@@ -867,6 +884,40 @@ impl Sidebar {
         self.widget.redraw();
         took
     }
+
+    /// The sidebar's targets in window logical px, from `current_layout` and
+    /// `rect_of`, for the geometry dump (SPEC-0002 §6.11). A row scrolled out
+    /// of the list's viewport is listed as not visible.
+    #[cfg(feature = "geometry-dump")]
+    pub(super) fn dump_controls(&self) -> (Widget, Vec<super::geometry_dump::Placed>) {
+        let state = self.state.borrow();
+        let layout = current_layout(&self.widget, &state);
+        let (x, y) = (self.widget.x(), self.widget.y());
+        let viewport = layout.viewport;
+        let controls = [Hit::Toggle, Hit::Search, Hit::Settings, Hit::Grip]
+            .into_iter()
+            .chain(layout.rows.iter().map(|(destination, _)| Hit::Destination(*destination)))
+            .filter_map(|hit| {
+                let rect = layout.rect_of(hit)?;
+                let shown = !matches!(hit, Hit::Destination(_))
+                    || (rect.y + rect.h > viewport.y && rect.y < viewport.y + viewport.h);
+                Some(super::geometry_dump::Placed {
+                    id: format!("sidebar::Hit::{hit:?}"),
+                    rect: [x + rect.x, y + rect.y, rect.w, rect.h],
+                    visible: shown,
+                    active: enabled(hit, &state),
+                })
+            })
+            .collect();
+        (self.widget.clone(), controls)
+    }
+}
+
+/// Whether the window point (`x`, `y`) is on the enabled Search project row.
+pub(super) fn search_at(widget: &Widget, state: &State, x: i32, y: i32) -> bool {
+    widget.visible_r()
+        && current_layout(widget, state).hit(x - widget.x(), y - widget.y()) == Some(Hit::Search)
+        && enabled(Hit::Search, state)
 }
 
 fn current_layout(widget: &Widget, state: &State) -> Layout {
@@ -1055,7 +1106,16 @@ fn handle_event(
         }
         Event::KeyUp if state.borrow().keyboard.is_some() => true,
         Event::KeyDown if state.borrow().keyboard.is_some() => {
-            session_key(widget, state, links, app::event_key(), app::is_event_shift())
+            let key = app::event_key();
+            // A workspace switch is the window's: it switches from here as a
+            // chip click does (SPEC-0002
+            // WORKSPACE_CHORD_SWITCHES_FROM_THE_READER_AND_THE_SIDEBAR).
+            if PaneCommand::from_shortcut(key, app::event_state(), false, false)
+                .is_some_and(PaneCommand::switches_workspace)
+            {
+                return false;
+            }
+            session_key(widget, state, links, key, app::is_event_shift())
         }
         Event::MouseWheel => {
             let (handled, scrolled) = {
@@ -1082,9 +1142,18 @@ fn handle_event(
     }
 }
 
+/// Ends a keyboard session: the row loses its ring. Escape on the destination
+/// list does this and asks `run()` for the keyboard back (`Click::KeyboardExit`);
+/// `run()` does it for Escape on a drill page whose Back cannot act (UIB-034).
+pub(super) fn end_keyboard(widget: &mut Widget, state: &RefCell<State>) {
+    state.borrow_mut().keyboard = None;
+    widget.redraw();
+}
+
 /// One key during a keyboard session. Takes the key as a parameter so the whole
 /// table can be driven without a real key event. Every key is consumed while the
-/// session holds the keyboard, so none reaches a terminal.
+/// session holds the keyboard, so none reaches a terminal; a workspace switch
+/// never gets here (`handle_event` leaves it to the window).
 fn session_key(
     widget: &mut Widget,
     state: &Rc<RefCell<State>>,
@@ -1111,7 +1180,7 @@ fn session_key(
             widget.redraw();
         }
         KeyOutcome::Activate => {
-            let current = state.borrow().keyboard;
+            let current = state.borrow().keyboard.filter(|hit| enabled(*hit, &state.borrow()));
             match current {
                 Some(Hit::Destination(destination)) => {
                     (links.borrow_mut().activate)(Click::Destination(destination));
@@ -1122,11 +1191,12 @@ fn session_key(
             }
         }
         KeyOutcome::Exit => {
-            state.borrow_mut().keyboard = None;
-            widget.redraw();
+            end_keyboard(widget, state);
             (links.borrow_mut().activate)(Click::KeyboardExit);
         }
         KeyOutcome::DrillStep(delta) => (links.borrow_mut().activate)(Click::DrillStep(delta)),
+        KeyOutcome::PageStep(delta) => (links.borrow_mut().activate)(Click::PageStep(delta)),
+        KeyOutcome::PagePress => (links.borrow_mut().activate)(Click::PagePress),
         KeyOutcome::DrillBack => (links.borrow_mut().activate)(Click::DrillBack),
         KeyOutcome::Ignore => {}
     }
@@ -1405,18 +1475,29 @@ fn paint(widget: &Widget, state: &State) {
             draw::draw_rectf(x0 + grip.x + grip.w - 3, y0, 3, h);
         }
     }
-    // The keyboard ring, only during a keyboard session: a two-tone outline so it
-    // reads on both polarities and is not colour alone.
-    if let Some(ring) = state.keyboard.and_then(|hit| layout.rect_of(hit)) {
-        let (rx, ry) = (x0 + ring.x, y0 + ring.y);
-        draw::set_draw_color(colour(t.text_strong));
-        draw::draw_rounded_rect(rx - 1, ry - 1, ring.w + 2, ring.h + 2, 7);
-        draw::set_draw_color(colour(t.link));
-        draw::set_line_style(draw::LineStyle::Solid, 2);
-        draw::draw_rounded_rect(rx + 1, ry + 1, ring.w - 2, ring.h - 2, 5);
-        draw::set_line_style(draw::LineStyle::Solid, 0);
+    // The keyboard ring, only during a keyboard session; on an open page the
+    // page draws it (`drill`).
+    if let Some(ring) = state
+        .keyboard
+        .filter(|_| !state.browser_open)
+        .and_then(|hit| layout.rect_of(hit))
+    {
+        paint_ring(x0, y0, ring);
     }
     draw::pop_clip();
+}
+
+/// The keyboard session's ring: a two-tone outline, so it reads on both
+/// polarities and is not colour alone.
+pub(super) fn paint_ring(x0: i32, y0: i32, ring: Rect) {
+    let t = tokens();
+    let (rx, ry) = (x0 + ring.x, y0 + ring.y);
+    draw::set_draw_color(colour(t.text_strong));
+    draw::draw_rounded_rect(rx - 1, ry - 1, ring.w + 2, ring.h + 2, 7);
+    draw::set_draw_color(colour(t.link));
+    draw::set_line_style(draw::LineStyle::Solid, 2);
+    draw::draw_rounded_rect(rx + 1, ry + 1, ring.w - 2, ring.h - 2, 5);
+    draw::set_line_style(draw::LineStyle::Solid, 0);
 }
 
 /// The Settings row at the bottom of the expanded sidebar (a divider, the gear and
@@ -1561,7 +1642,9 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
         (None, false) => {
             draw::set_draw_color(colour(t.border));
             draw::draw_rounded_rect(x, y, card.w, card.h, 6);
-            draw::set_draw_color(colour(t.muted));
+            // Both lines are essential text: `text`, then `muted` (never
+            // `faint`, which is for decoration).
+            draw::set_draw_color(colour(t.text));
             draw::set_font(theme::fonts::chrome_font(), 14);
             draw::draw_text2(
                 "No console selected",
@@ -1572,7 +1655,7 @@ pub(super) fn paint_card(x0: i32, y0: i32, card: Rect, plant: &Option<Plant>, ra
                 Align::Left | Align::Inside,
             );
             draw::set_font(theme::fonts::chrome_font(), 12);
-            draw::set_draw_color(colour(t.faint));
+            draw::set_draw_color(colour(t.muted));
             draw::draw_text2(
                 "Open one from Projects",
                 x + 14,
@@ -1659,7 +1742,8 @@ mod tests {
 
     /// The key table of a keyboard session: Up/Down/Tab move along the destination
     /// list, Enter or Space opens one, Escape returns to the terminal; on a
-    /// drill-in page Up/Down/Tab select sections and Escape or Left goes back.
+    /// drill-in page Up/Down select sections, Tab goes to the page's controls and
+    /// Escape or Left goes back.
     #[test]
     fn the_keyboard_session_key_table() {
         let nav = |key, shift| key_outcome(key, shift, false);
@@ -1676,10 +1760,10 @@ mod tests {
         let drill = |key, shift| key_outcome(key, shift, true);
         assert_eq!(drill(Key::Down, false), KeyOutcome::DrillStep(1));
         assert_eq!(drill(Key::Up, false), KeyOutcome::DrillStep(-1));
-        assert_eq!(drill(Key::Tab, true), KeyOutcome::DrillStep(-1));
+        assert_eq!(drill(Key::Tab, true), KeyOutcome::PageStep(-1));
         assert_eq!(drill(Key::Escape, false), KeyOutcome::DrillBack);
         assert_eq!(drill(Key::Left, false), KeyOutcome::DrillBack);
-        assert_eq!(drill(Key::Enter, false), KeyOutcome::Ignore, "the section is already shown");
+        assert_eq!(drill(Key::Enter, false), KeyOutcome::PagePress);
     }
 
     #[test]

@@ -294,6 +294,9 @@ pub(super) struct HeaderView<'a> {
     /// A stopped pane's placeholder: its body is black under High contrast.
     pub(super) placeholder: bool,
     pub(super) input: bool,
+    /// A paste question asks about this pane: its ring is drawn in `warning`
+    /// (design leaf workspace-paste-and-empty-states, Part 1).
+    pub(super) asking: bool,
     /// Buttons are drawn only on live console panes, not on placeholders.
     pub(super) buttons: bool,
     pub(super) hover: Option<HeaderButton>,
@@ -506,8 +509,13 @@ fn draw_chrome(bounds: Bounds, view: &HeaderView) {
         cy + 1 + HEADER_BAR_HEIGHT,
     );
     // One frame: a 2 px accent outline on the pane that is active or has the
-    // keyboard, a 1 px border on the others.
-    if view.input || view.selected {
+    // keyboard, in `warning` while a paste question asks about it, and a 1 px
+    // border on the others.
+    if view.asking {
+        draw::set_draw_color(colour(t.warning));
+        draw::draw_rounded_rect(cx, cy, cw, ch, CARD_RADIUS);
+        draw::draw_rounded_rect(cx + 1, cy + 1, cw - 2, ch - 2, CARD_RADIUS - 1);
+    } else if view.input || view.selected {
         draw::set_draw_color(theme::Role::Focus.color());
         draw::draw_rounded_rect(cx, cy, cw, ch, CARD_RADIUS);
         draw::draw_rounded_rect(cx + 1, cy + 1, cw - 2, ch - 2, CARD_RADIUS - 1);
@@ -716,6 +724,7 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
         running,
         placeholder: false,
         input,
+        asking: false,
         buttons: true,
         hover: None,
         pressed: None,
@@ -728,6 +737,7 @@ pub(crate) fn offscreen_header_fixture() -> Result<(), Box<dyn std::error::Error
         ("active with the keyboard", view(true, true, true)),
         ("running, not selected", view(false, false, true)),
         ("stopped", view(false, false, false)),
+        ("asked about a paste", HeaderView { asking: true, ..view(true, false, true) }),
         ("keyboard, not selected", view(false, true, true)),
         ("hovered button", HeaderView { hover: Some(HeaderButton::Close), ..view(true, true, true) }),
         ("pressed button", HeaderView { hover: Some(HeaderButton::Split), pressed: Some(HeaderButton::Split), ..view(false, false, true) }),

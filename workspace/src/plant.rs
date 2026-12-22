@@ -940,7 +940,13 @@ impl Plant {
         let graph_handle = open_scoped_directory(&root_handle, Path::new("docs/graph"), true)?
             .ok_or_else(nested_plant_error)?;
         let marker = Path::new(".cypress/seed.json");
-        let mut stamp = open_regular(&root_handle, marker)?;
+        let mut stamp = open_regular(&root_handle, marker).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::new(io::ErrorKind::NotFound, MISSING_SEED_MARKER)
+            } else {
+                error
+            }
+        })?;
         let seed_version = FileVersion::from_metadata(&file_meta(&stamp)?);
         let mut bytes = Vec::new();
         (&mut stamp).take(65_537).read_to_end(&mut bytes)?;
@@ -1821,6 +1827,10 @@ impl Plant {
         ))
     }
 }
+
+/// The load error of a folder with a graph and no seed marker, named so that it
+/// never reads as a missing records folder (SPEC-0002 MISSING_SEED_MARKER_IS_NAMED).
+pub(crate) const MISSING_SEED_MARKER: &str = "It has no CYPRESS seed marker (.cypress/seed.json)";
 
 #[cfg(any(unix, windows))]
 fn nested_plant_error() -> io::Error {

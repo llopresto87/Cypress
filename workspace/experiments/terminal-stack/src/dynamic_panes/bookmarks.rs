@@ -19,7 +19,7 @@ use super::launcher::{
     EMPTY_LIST_H, LIST_TOP, MARGIN, MIN_PANEL_H, PAD, PANEL_H, PANEL_W, PLACEMENT_Y, ROW_H,
     SEGMENT_H, FOOTER_AREA,
 };
-use super::overlay::{place_panel, Bounds, Overlay};
+use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{self, BookmarkRecord};
 use super::sidebar::ellipsise_middle;
 use super::*;
@@ -315,7 +315,7 @@ impl State {
     fn wanted_height(&self) -> i32 {
         let everything: Vec<usize> = (0..self.rows.len()).collect();
         let content = content_height(&items(&self.rows, &everything)).max(EMPTY_LIST_H);
-        let banner = if self.banner != Banner::None { BANNER_H } else { 0 };
+        let banner = launcher::banner_height(self.banner_lines(PANEL_W).len());
         (LIST_TOP + content + 8 + FOOTER_AREA + banner).clamp(MIN_PANEL_H, PANEL_H)
     }
 
@@ -323,8 +323,21 @@ impl State {
         visible(&self.rows, &self.query)
     }
 
+    /// The banner's message in the lines a panel `w` wide shows it in,
+    /// wrapped whole by launcher's banner wrap; none without a banner.
+    fn banner_lines(&self, w: i32) -> Vec<String> {
+        match &self.banner {
+            Banner::None => Vec::new(),
+            Banner::Busy(message) | Banner::Error(message) => launcher::banner_lines(
+                message,
+                launcher::banner_room(w),
+                &|text| measure(text, launcher::BANNER_SIZE, false),
+            ),
+        }
+    }
+
     fn frame(&self, w: i32, h: i32) -> launcher::Frame_ {
-        launcher::frame(w, h, self.banner != Banner::None)
+        launcher::frame_with_banner(w, h, launcher::banner_height(self.banner_lines(w).len()))
     }
 
     fn item_at(&self, frame: &launcher::Frame_, x: i32, y: i32) -> Option<(Item, i32)> {
@@ -624,25 +637,35 @@ fn paint(widget: &Widget, state: &State, now: u64) {
 
     // Banner: an actionable message.
     if let (Some(rect), banner) = (frame.banner, &state.banner) {
-        let (message, ink, icon, fill) = match banner {
-            Banner::Busy(message) => (message, t.text, Icon::Bookmark, t.accent_fill),
-            Banner::Error(message) => (message, t.danger, Icon::Warning, t.input),
+        let (ink, icon, fill) = match banner {
+            Banner::Busy(_) => (t.text, Icon::Bookmark, t.accent_fill),
+            Banner::Error(_) => (t.danger, Icon::Warning, t.input),
             Banner::None => unreachable!("a banner rect exists only with a banner"),
         };
         let outline = if matches!(banner, Banner::Error(_)) { t.danger } else { t.border };
         fill_round(rect, ox, oy, 6, fill, Some(outline));
-        icons::draw_in(icon, ox + rect.x + 6, oy + rect.y, 24, rect.h, 16, ink);
-        let room = rect.w - 40;
-        text(
-            &ellipsise_end(message, 12, false, room),
-            R { x: rect.x + 34, y: rect.y, w: room, h: rect.h },
-            ox,
-            oy,
-            12,
-            false,
-            ink,
-            Align::Left | Align::Inside,
-        );
+        // The icon beside the first line; the message whole, one line under
+        // another, centred in the banner.
+        icons::draw_in(icon, ox + rect.x + 6, oy + rect.y, 24, BANNER_H - 4, 16, ink);
+        let lines = state.banner_lines(w);
+        let top = rect.y + (rect.h - lines.len() as i32 * launcher::BANNER_LINE_H) / 2;
+        for (index, line) in lines.iter().enumerate() {
+            text(
+                line,
+                R {
+                    x: rect.x + 34,
+                    y: top + index as i32 * launcher::BANNER_LINE_H,
+                    w: launcher::banner_room(w),
+                    h: launcher::BANNER_LINE_H,
+                },
+                ox,
+                oy,
+                launcher::BANNER_SIZE,
+                false,
+                ink,
+                Align::Left | Align::Inside,
+            );
+        }
     }
 
     // Footer: add a folder.
@@ -1140,7 +1163,7 @@ impl Bookmarks {
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
         });
-        let overlay = Overlay::new(window, dismiss);
+        let overlay = Overlay::new(window, dismiss, OutsidePress::PassesAdmitted);
         overlay.panel.begin();
         let mut canvas = Widget::new(0, 0, PANEL_W, PANEL_H, None);
         let mut search = Input::new(0, 0, 100, 24, None);
@@ -1309,8 +1332,7 @@ impl Bookmarks {
     }
 
     fn layout_children(&mut self, panel: Bounds) {
-        let banner = self.shared.state.borrow().banner != Banner::None;
-        let frame = launcher::frame(panel.w, panel.h, banner);
+        let frame = self.shared.state.borrow().frame(panel.w, panel.h);
         self.canvas.resize(panel.x, panel.y, panel.w, panel.h);
         let field = search_field(&frame);
         self.search

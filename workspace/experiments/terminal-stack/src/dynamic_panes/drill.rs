@@ -11,13 +11,16 @@
 //! resizes a terminal.
 //!
 //! Like the sidebar it is one custom-drawn widget with its own hit testing and it
-//! never takes keyboard focus (`Event::Focus` stays unhandled): a click on it must
+//! never takes keyboard focus (`Event::Focus` stays unhandled; it only draws the
+//! ring of the sidebar's keyboard session): a click on it must
 //! not route keystrokes anywhere and must not disturb a launch in progress (the
 //! failure fixed in commit 2a71b22). It performs no action itself: a click calls
 //! the link installed by `run()`, which forwards to the existing inspector events
 //! and their focus and ownership gates. No state borrow is held across a call
 //! into FLTK that can deliver another event (`redraw`, the tooltip, the cursor).
-use super::sidebar::{chrome_measure, colour, paint_card, spaced_label, Destination, Plant, Rect};
+use super::sidebar::{
+    chrome_measure, colour, paint_card, paint_ring, spaced_label, Destination, Plant, Rect,
+};
 use crate::theme::tokens::tokens;
 use fltk::{
     app, draw,
@@ -99,7 +102,12 @@ impl Layout {
             .map(|(section, _)| Hit::Section(*section))
     }
 
-    #[cfg(test)]
+    /// Where the ring of the control with the keyboard goes: a page of one
+    /// section has no row for it, so its title row carries the ring.
+    fn ring_of(&self, hit: Hit) -> Rect {
+        self.rect_of(hit).unwrap_or(self.back)
+    }
+
     fn rect_of(&self, hit: Hit) -> Option<Rect> {
         match hit {
             Hit::Back => Some(self.back),
@@ -129,6 +137,9 @@ pub(super) struct State {
     pub(super) plant: Option<Plant>,
     /// The serial of a reader that Resume Reader would reopen.
     pub(super) resume: Option<u64>,
+    /// The control the sidebar's keyboard session is on: the section, or
+    /// Resume Reader.
+    pub(super) keyboard: Option<Hit>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
 }
@@ -140,6 +151,7 @@ impl Default for State {
             section: Section::Overview,
             plant: None,
             resume: None,
+            keyboard: None,
             hover: None,
             pressed: None,
         }
@@ -205,6 +217,14 @@ impl Drill {
         let state = self.state.borrow();
         layout_with(self.widget.w(), state.destination, state.resume.is_some()).content_top
     }
+}
+
+/// Whether the window point (`x`, `y`) is on the shown page's Search project row.
+pub(super) fn search_at(widget: &Widget, state: &State, x: i32, y: i32) -> bool {
+    widget.visible_r()
+        && layout_with(widget.w(), state.destination, state.resume.is_some())
+            .hit(x - widget.x(), y - widget.y())
+            == Some(Hit::Section(Section::Search))
 }
 
 fn handle_event(
@@ -343,6 +363,9 @@ fn paint(widget: &Widget, state: &State) {
         let hot = state.hover == Some(Hit::Section(*section))
             || state.pressed == Some(Hit::Section(*section));
         paint_section_row(x0, y0, state.destination, *section, *rect, active, hot);
+    }
+    if let Some(hit) = state.keyboard {
+        paint_ring(x0, y0, layout.ring_of(hit));
     }
     draw::pop_clip();
 }

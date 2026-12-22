@@ -7,7 +7,7 @@
 //! confined, no-follow `watch_*` accessors, and the kernel subscription is made
 //! on that already-opened object, never on a path.
 
-use super::{Changes, Document, Outcomes, Target};
+use super::{retarget, Changes, Document, Outcomes, Target};
 use crate::plant::{Collection, FileVersion, Plant};
 #[cfg(windows)]
 use std::ffi::OsString;
@@ -130,8 +130,12 @@ impl Sync {
     }
 
     pub(in crate::dynamic_panes) fn poll(&self) -> Option<Changes> {
-        let (generation, changes) = self.shared.outcome.lock().unwrap().take()?;
-        (self.key.is_some() && self.generation == generation).then_some(changes)
+        self.key.as_ref()?;
+        self.shared
+            .outcome
+            .lock()
+            .unwrap()
+            .take_current(self.generation)
     }
 }
 
@@ -351,12 +355,24 @@ fn worker_loop(shared: &Shared) {
         match command {
             Some(Command::Stop) => return,
             Some(Command::Set(generation, next)) => {
-                installed = None;
-                dirty = Changes::default();
-                debounce = None;
+                let previous = installed.take();
+                let carry = retarget(
+                    &shared.outcome,
+                    previous
+                        .as_ref()
+                        .map(|old| (old.generation, &old.target, &old.plant)),
+                    next.as_ref(),
+                    generation,
+                    &mut dirty,
+                );
+                debounce = debounce.filter(|_| dirty.catalog || dirty.metadata);
+                // The old watch is closed before the new one subscribes; a HEAD
+                // it saw move but had not compared yet is compared here.
+                let git_head_version = previous.and_then(|old| old.git_head_version);
                 if let Some((target, plant)) = next {
-                    let (watch, changes) =
-                        Installed::new(&shared.wake, generation, target, plant, true);
+                    let (watch, mut changes) =
+                        Installed::new(&shared.wake, generation, target, plant, !carry);
+                    changes.catalog |= carry && git_head_version != watch.git_head_version;
                     publish(shared, generation, changes);
                     installed = Some(watch);
                 }

@@ -756,13 +756,27 @@ impl CatalogView {
         )
     }
 
-    pub(super) fn visible(&self) -> &[Row] {
+    /// The rows before the visible page, and the page itself.
+    fn split_at_page(&self) -> (&[Row], &[Row]) {
         let Self::Ready { paths, page, .. } = self else {
-            return &[];
+            return (&[], &[]);
         };
         // A page index left from a smaller page size never points past the rows.
         let start = (page * page_size()).min(paths.len());
-        &paths[start..paths.len().min(start + page_size())]
+        let (earlier, rest) = paths.split_at(start);
+        (earlier, &rest[..rest.len().min(page_size())])
+    }
+
+    pub(super) fn visible(&self) -> &[Row] {
+        self.split_at_page().1
+    }
+
+    /// The labels of the visible page (§6.8 of SPEC-0002): a later match in a
+    /// file is numbered by its count over the whole result up to the end of the
+    /// page, not over the page alone.
+    pub(super) fn visible_labels(&self) -> Vec<(String, Option<String>)> {
+        let (earlier, page) = self.split_at_page();
+        super::row_texts_after(earlier, &page.iter().collect::<Vec<_>>())
     }
 
     #[cfg(feature = "plant-link-check")]

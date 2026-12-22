@@ -102,7 +102,13 @@ impl Inspector {
     }
 
     /// Opens the collection browser on a section: the sidebar's destinations.
+    /// With no project there is no section to show, so the command changes
+    /// nothing: a browser left open here would show the next project's
+    /// Overview in place of its own page (SPEC-0002 §6.9).
     pub(in crate::dynamic_panes) fn open_section(&mut self, width: i32, section: Section) {
+        if self.state.project.is_none() {
+            return;
+        }
         self.set_open(width, true);
         self.select(section);
     }

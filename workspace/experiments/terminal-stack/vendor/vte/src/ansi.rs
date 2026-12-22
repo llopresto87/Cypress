@@ -331,6 +331,18 @@ impl<T: Timeout> Processor<T> {
         self.parser.osc_payload_limit = Some(limit);
     }
 
+    /// Whether an OSC 52 over the payload limit was skipped since the last
+    /// call, once per discard. Parsing goes on after a skipped OSC 52.
+    pub fn take_discarded_osc52(&mut self) -> bool {
+        self.parser.take_discarded_osc52()
+    }
+
+    /// Whether the parser is inside an OSC string, so the next bytes continue
+    /// it. Reads state only.
+    pub fn in_osc_string(&self) -> bool {
+        self.parser.in_osc_string()
+    }
+
     /// Ignore OSC 8 hyperlink metadata while preserving the displayed text.
     ///
     /// Call before parsing. This also applies during synchronized replay.

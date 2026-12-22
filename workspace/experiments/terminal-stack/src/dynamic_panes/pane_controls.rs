@@ -37,6 +37,9 @@ pub(super) enum Command {
     /// Move the keyboard into the sidebar's destination list (Ctrl+Shift+E).
     /// Ctrl+Shift+F9 still collapses or expands the sidebar.
     Sidebar,
+    /// Show or hide the Document inspector, as the top bar's right-bar button
+    /// does (Ctrl+Shift+F12).
+    Inspector,
     Split(Axis),
     Zoom,
     /// Minimize the selected console to the dock in the status bar
@@ -90,6 +93,34 @@ impl Command {
                 arrangement_enabled,
                 arranging,
             },
+        )
+    }
+
+    /// The workspace switch a key event is (Ctrl+Shift+1 to 9, . and ,), when
+    /// it applies now. It switches from any keyboard surface that does not keep
+    /// the key for itself, as a chip click does (SPEC-0002
+    /// WORKSPACE_CHORD_SWITCHES_FROM_THE_READER_AND_THE_SIDEBAR).
+    pub(super) fn workspace_switch(key: Key, state: Shortcut, focus: &Focus) -> Option<Self> {
+        Self::from_shortcut(key, state, focus.arrangement_enabled, focus.arranging.get())
+            .filter(|command| command.switches_workspace() && command.available(focus))
+    }
+
+    /// The command a key event is, when it answers from any keyboard surface
+    /// that does not keep the key for itself: a workspace switch, or the
+    /// Document inspector (SPEC-0002 INSPECTOR_CHORD_EQUALS_THE_RIGHT_BAR_BUTTON).
+    pub(super) fn from_any_focus(key: Key, state: Shortcut, focus: &Focus) -> Option<Self> {
+        Self::workspace_switch(key, state, focus).or_else(|| {
+            Self::from_shortcut(key, state, focus.arrangement_enabled, focus.arranging.get())
+                .filter(|command| *command == Self::Inspector)
+        })
+    }
+
+    /// Shows another workspace: Ctrl+Shift+1 to 9, . and , (never arrangement
+    /// dependent, so a surface with no `Focus` can tell it apart).
+    pub(super) fn switches_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Workspace(WorkspaceCommand::Show(_) | WorkspaceCommand::Next | WorkspaceCommand::Previous)
         )
     }
 

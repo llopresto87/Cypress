@@ -16,6 +16,7 @@ mod document_structure;
 mod evidence_records;
 #[cfg(feature = "plant-link-check")]
 mod knowledge_graph;
+pub(super) mod page_keys;
 #[cfg(feature = "plant-link-check")]
 mod plan_decisions;
 #[cfg(feature = "plant-link-check")]
@@ -31,6 +32,8 @@ mod recorded_usage;
 mod session_handoff;
 #[cfg(feature = "plant-link-check")]
 mod source_prefix;
+#[cfg(all(test, feature = "plant-link-check"))]
+mod search_results_tests;
 mod sidebar_view;
 mod status_head;
 #[cfg(feature = "plant-link-check")]
@@ -46,9 +49,10 @@ mod verification_gates;
 #[cfg(feature = "plant-link-check")]
 mod verification_records;
 
-use super::{reader::Context, ProjectId};
+use super::{reader::Context, ConsoleId, PaneCommand, ProjectId};
 use crate::icons::Icon;
 use crate::theme;
+use page_keys::Stop;
 use accesskit::{Action, ActionRequest, Node, NodeId, Rect, Role};
 use fltk::{
     app,
@@ -309,6 +313,26 @@ impl Section {
     }
 }
 
+/// The longest search or filter text, in the unit the search itself checks
+/// (`document_search`).
+const QUERY_BYTES: usize = 512;
+
+/// Keeps the query field within `QUERY_BYTES`; FLTK's own limit counts
+/// characters, so text that is not ASCII passes it. As there, the end of the text just inserted, before the caret, is refused.
+fn cut_to_query_bytes(input: &mut Input) {
+    let value = input.value();
+    let over = value.len().saturating_sub(QUERY_BYTES);
+    if over == 0 {
+        return;
+    }
+    let caret = value.floor_char_boundary(input.position().max(0) as usize);
+    // Text put there with the caret elsewhere is cut at its end.
+    let end = if caret < over { value.len() } else { caret };
+    let start = value.floor_char_boundary(end - over);
+    input.set_value(&format!("{}{}", &value[..start], &value[end..]));
+    let _ = input.set_position(start as i32);
+}
+
 fn section_at(line: i32) -> Option<Section> {
     usize::try_from(line - 1)
         .ok()
@@ -352,6 +376,10 @@ pub(super) enum CatalogDetail {
 pub(super) enum Event {
     Toggle,
     Close,
+    /// Tab (+1) or Shift+Tab (-1) on the sidebar's page: the next control.
+    Step(i32),
+    /// Enter or Space on the page's header: Resume Reader, when it is there.
+    Press,
     Select(Section),
     /// Open the collection browser on a section: the sidebar's destinations.
     Open(Section),
@@ -625,7 +653,16 @@ pub(super) struct Inspector {
     loader: Option<catalog_worker::Loader>,
     state: State,
     shown: Rc<Cell<Option<Context>>>,
+    /// The console and project the query state (the query field's text, the
+    /// submitted search and the filter state) was made with. A frame with no
+    /// context leaves it, so the same console's return finds the query as it
+    /// was, whatever its selection epoch (SPEC-0002 §6.9
+    /// `carried_context.query`).
+    query_owner: Option<(ConsoleId, ProjectId)>,
     selected_line: Rc<Cell<i32>>,
+    /// The control a keyboard session on the sidebar's page has the keyboard
+    /// on (see `page_keys`); none outside one, and on the page's section.
+    page_keys: Rc<Cell<Option<page_keys::Stop>>>,
 }
 
 impl Inspector {
@@ -640,12 +677,38 @@ impl Inspector {
                 send(context, event);
             }
         });
+        let watch_focus = Rc::new(watch_focus);
+        let page_keys = Rc::new(Cell::new(None));
+        let keys: Rc<dyn Fn(Stop) -> bool> = {
+            let (session, send) = (page_keys.clone(), send.clone());
+            Rc::new(move |stop| page_keys::page_key(stop, &session, &*send))
+        };
+        // A button's own part of a key: Enter presses it, as Space does.
+        let button_key = {
+            let keys = keys.clone();
+            move |button: &mut Button, stop: Stop| {
+                keys(stop)
+                    || (matches!(app::event_key(), Key::Enter | Key::KPEnter) && {
+                        button.do_callback();
+                        true
+                    })
+            }
+        };
         let palette = theme::selected();
         let mut panel = Flex::default().column();
         panel.set_frame(FrameType::FlatBox);
         panel.set_color(theme::Role::Sidebar.color());
         panel.set_margin(9);
         panel.set_pad(4);
+        // A press in the panel makes the keyboard's place the pointer's choice:
+        // Escape then closes the page for the console, as without a session.
+        let pointer_session = page_keys.clone();
+        panel.handle(move |_, event| {
+            if event == NativeEvent::Push {
+                pointer_session.set(None);
+            }
+            false
+        });
 
         let mut header = Flex::default().row();
         let mut title = Frame::default().with_label("Project inspector · Fixture");
@@ -658,9 +721,13 @@ impl Inspector {
             button.set_tooltip(REFRESH_TOOLTIP);
             header.fixed(&button, 30);
             button.hide();
-            button.handle(|button, event| {
+            let (press, watch) = (button_key.clone(), watch_focus.clone());
+            button.handle(move |button, event| {
                 theme::outlined::hover(button, event);
-                false
+                if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
+                    watch();
+                }
+                event == NativeEvent::KeyDown && press(button, Stop::Refresh)
             });
             let refresh = send.clone();
             button.set_callback(move |_| refresh(Event::Refresh));
@@ -717,7 +784,6 @@ impl Inspector {
         for (label, _) in NAVIGATION {
             navigation.add(label);
         }
-        let watch_focus = Rc::new(watch_focus);
         let resume_focus = watch_focus.clone();
         let close_inspector = send.clone();
         resume_reader.handle(move |button, event| {
@@ -798,7 +864,7 @@ impl Inspector {
             }
         });
         let scope_focus = watch_focus.clone();
-        let scope_keys = send.clone();
+        let scope_keys = keys.clone();
         search_scope_choice.handle(move |choice, event| {
             theme::outlined::hover(choice, event);
             if matches!(
@@ -807,11 +873,7 @@ impl Inspector {
             ) {
                 scope_focus();
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                scope_keys(Event::Close);
-                return true;
-            }
-            false
+            event == NativeEvent::KeyDown && scope_keys(Stop::Scope)
         });
         search_scope_controls.end();
         search_scope_controls.hide();
@@ -824,7 +886,7 @@ impl Inspector {
         let mut field = Flex::default().row();
         field.set_margins(FIELD_LEFT, 4, FIELD_RIGHT, 4);
         let mut search_input = Input::default();
-        search_input.set_maximum_size(512);
+        search_input.set_maximum_size(QUERY_BYTES as i32);
         palette.style_input(&mut search_input);
         search_input.set_frame(FrameType::FlatBox);
         search_input.set_color(theme::Role::Reader.color());
@@ -858,6 +920,7 @@ impl Inspector {
         search_input.set_trigger(CallbackTrigger::Changed);
         let changed = on_edit.clone();
         search_input.set_callback(move |input| {
+            cut_to_query_bytes(input);
             changed(input.value());
             if let Some(mut field) = input.parent() {
                 field.redraw();
@@ -897,7 +960,7 @@ impl Inspector {
                 }
             });
         });
-        let input_keys = send.clone();
+        let input_keys = keys.clone();
         let input_submit = submit_query.clone();
         let input_focus = watch_focus.clone();
         super::text_edit_menu::install(&mut search_input, move |input, event| {
@@ -912,27 +975,20 @@ impl Inspector {
                     input_submit(input.value());
                     return true;
                 }
-                if app::event_key() == Key::Escape {
-                    input_keys(Event::Close);
-                    return true;
-                }
+                return input_keys(Stop::Query);
             }
             false
         });
         let query_widget = search_input.clone();
         search_submit.set_callback(move |_| submit_query(query_widget.value()));
-        let submit_keys = send.clone();
+        let submit_keys = button_key.clone();
         let submit_focus = watch_focus.clone();
         search_submit.handle(move |button, event| {
             theme::outlined::hover(button, event);
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 submit_focus();
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                submit_keys(Event::Close);
-                return true;
-            }
-            false
+            event == NativeEvent::KeyDown && submit_keys(button, Stop::Submit)
         });
 
         let record_tooltips = Rc::new(RefCell::new(Vec::new()));
@@ -991,11 +1047,14 @@ impl Inspector {
         let open_record = send.clone();
         let record_presentation = catalog_presentation.clone();
         let watch_records = watch_focus.clone();
+        let list_keys = keys.clone();
         let hover_heights = row_heights.clone();
         let hover_state = hover_line.clone();
         records.handle(move |list, event| {
             if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                 watch_records();
+                // The panel draws the list's ring over it.
+                list.redraw();
             }
             // Row hover: the line under the pointer, from the rows' own heights.
             if matches!(
@@ -1023,8 +1082,7 @@ impl Inspector {
                     list.redraw();
                 }
             }
-            if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                open_record(Event::Close);
+            if event == NativeEvent::KeyDown && list_keys(Stop::Records) {
                 return true;
             }
             if event == NativeEvent::KeyDown
@@ -1106,25 +1164,21 @@ impl Inspector {
                 mapping_send(Event::ContractMappings(index, mapping_revision.get()));
             }
         });
-        for button in [
-            &mut previous_page,
-            &mut graph_view,
-            &mut detail_supplement,
-            &mut contract_mappings,
-            &mut next_page,
+        for (button, stop) in [
+            (&mut previous_page, Stop::PreviousPage),
+            (&mut graph_view, Stop::GraphView),
+            (&mut detail_supplement, Stop::Supplement),
+            (&mut contract_mappings, Stop::Mappings),
+            (&mut next_page, Stop::NextPage),
         ] {
             let watch = watch_focus.clone();
-            let close = send.clone();
+            let press = button_key.clone();
             button.handle(move |button, event| {
                 theme::outlined::hover(button, event);
                 if matches!(event, NativeEvent::Focus | NativeEvent::Unfocus) {
                     watch();
                 }
-                if event == NativeEvent::KeyDown && app::event_key() == Key::Escape {
-                    close(Event::Close);
-                    return true;
-                }
-                false
+                event == NativeEvent::KeyDown && press(button, stop)
             });
         }
         let mut details = Frame::default();
@@ -1141,6 +1195,21 @@ impl Inspector {
         panel.fixed(&record_buttons, 30);
         panel.end();
         panel.hide();
+        // The list's ring, over the rows (its own frame is drawn under them).
+        let ringed = records.clone();
+        panel.draw(move |_| {
+            if ringed.visible() && ringed.has_focus() && theme::focus_ring_visible() {
+                fltk::draw::set_draw_color(theme::color(theme::tokens().accent_bright));
+                for inset in 0..2 {
+                    fltk::draw::draw_rect(
+                        ringed.x() + inset,
+                        ringed.y() + inset,
+                        ringed.w() - 2 * inset,
+                        ringed.h() - 2 * inset,
+                    );
+                }
+            }
+        });
 
         let mut inspector = Self {
             panel,
@@ -1202,7 +1271,9 @@ impl Inspector {
             loader: None,
             state: State::default(),
             shown,
+            query_owner: None,
             selected_line,
+            page_keys,
         };
         inspector.render();
         inspector
@@ -1265,7 +1336,7 @@ impl Inspector {
     pub(super) fn set_open(&mut self, width: i32, open: bool) {
         self.state.parked_catalog = None;
         self.state.set_open(width, open);
-        if !open {
+        if !open && !self.keeps_search() {
             let filtered = self.catalog_filter_base.is_some();
             self.cancel_catalog();
             if filtered || self.state.section() == Some(Section::KnowledgeGraph) {
@@ -1298,9 +1369,18 @@ impl Inspector {
         self.close_compact(width);
     }
 
+    /// Show `context` (`None`: no console shown, or nothing carried). The
+    /// query state belongs to a console of a project: a change to `None` keeps
+    /// it, stored and unused, and only another console or another project
+    /// clears it. The selection epoch never decides this; `shown` still takes
+    /// the new context, so the inspector's events carry the current epoch.
     pub(super) fn set_context(&mut self, context: Option<Context>) {
         self.state.remember_open_section();
-        let changed = self.shown.replace(context) != context;
+        self.shown.set(context);
+        let changed = context.is_some_and(|context| {
+            let owner = (context.console, context.project);
+            self.query_owner.replace(owner) != Some(owner)
+        });
         if changed {
             self.present_resume(None);
             self.cancel_catalog();
@@ -1398,30 +1478,21 @@ impl Inspector {
         self.state.project.is_some() && self.navigation.take_focus().is_ok()
     }
 
+    /// The query kept in Search project is selected, so typing replaces it and
+    /// an arrow key keeps it.
     pub(super) fn focus_current_section(&mut self) -> bool {
         if self.state.section() == Some(Section::Search) {
-            self.search_input.take_focus().is_ok()
+            let focused = self.search_input.take_focus().is_ok();
+            let _ = self.search_input.set_position(self.search_input.value().len() as i32);
+            let _ = self.search_input.set_mark(0);
+            focused
         } else {
             self.focus_navigation()
         }
     }
 
     pub(super) fn has_focus(&self) -> bool {
-        #[cfg(feature = "plant-link-check")]
-        if self.refresh.has_focus() {
-            return true;
-        }
-        self.resume_reader.has_focus()
-            || self.navigation.has_focus()
-            || self.records.has_focus()
-            || self.previous_page.has_focus()
-            || self.graph_view.has_focus()
-            || self.detail_supplement.has_focus()
-            || self.contract_mappings.has_focus()
-            || self.next_page.has_focus()
-            || self.search_scope_choice.has_focus()
-            || self.search_input.has_focus()
-            || self.search_submit.has_focus()
+        self.resume_reader.has_focus() || self.navigation.has_focus() || self.focused_stop().is_some()
     }
 
     pub(super) fn sync_presentation(&mut self, width: i32, native_resize_epoch: u64) -> Placement {
@@ -1547,7 +1618,7 @@ impl Inspector {
             }
             self.state.revise();
             self.render_catalog();
-            let _ = self.records.take_focus();
+            self.keep_paging_keys(amount);
         }
     }
 
@@ -1813,7 +1884,7 @@ impl Inspector {
         if !self.ax_revision_is(presentation)
             || self.active_catalog() != Some(Section::KnowledgeGraph)
             || self.graph_overview.is_some()
-            || query.len() > 512
+            || query.len() > QUERY_BYTES
         {
             return;
         }
@@ -1846,7 +1917,7 @@ impl Inspector {
     }
 
     pub(super) fn filter_catalog(&mut self, query: String, presentation: u64) {
-        if !self.ax_revision_is(presentation) || self.graph_overview.is_some() || query.len() > 512
+        if !self.ax_revision_is(presentation) || self.graph_overview.is_some() || query.len() > QUERY_BYTES
         {
             return;
         }
@@ -1908,6 +1979,13 @@ impl Inspector {
 
     pub(super) fn is_search(&self) -> bool {
         self.state.section() == Some(Section::Search)
+    }
+
+    /// A submitted Search project query keeps its results while the panel is
+    /// closed or hidden, so reopening shows them as they were (SPEC-0002
+    /// REOPENED_SEARCH_SHOWS_ITS_KEPT_RESULTS_WHOLE).
+    fn keeps_search(&self) -> bool {
+        self.is_search() && self.submitted_query.is_some()
     }
 
     pub(super) fn is_recorded_usage(&self) -> bool {
@@ -2190,7 +2268,7 @@ impl Inspector {
         }
         self.cancel_catalog();
         self.submitted_query = Some(query.clone());
-        self.catalog = if query.is_empty() || query.len() > 512 {
+        self.catalog = if query.is_empty() || query.len() > QUERY_BYTES {
             catalog::CatalogView::Failed
         } else {
             if self.is_fixture() {
@@ -2210,10 +2288,16 @@ impl Inspector {
     }
 
     pub(super) fn update_catalog(&mut self, visible: bool, parked_context: Option<Context>) {
+        if self.shown.get().is_none() {
+            // No context: the catalog, its filter and a submitted search stay
+            // as they are, unused, for the context's return (`set_context`).
+            return;
+        }
         if visible {
             self.state.parked_catalog = None;
-        } else if self.state.keeps_parked_catalog(parked_context) {
-            // The compact Reader temporarily replaced the collection.
+        } else if self.state.keeps_parked_catalog(parked_context) || self.keeps_search() {
+            // The compact Reader temporarily replaced the collection, or a
+            // submitted search keeps its results for the next open.
             return;
         } else if self.state.parked_catalog.is_some() {
             self.cancel_catalog();
@@ -2233,12 +2317,6 @@ impl Inspector {
                 self.catalog = catalog::CatalogView::Unavailable;
                 self.render_catalog();
             }
-        }
-        if !visible && self.is_search() && self.submitted_query.is_some() {
-            self.cancel_catalog();
-            self.catalog = catalog::CatalogView::Unavailable;
-            self.state.revise();
-            self.render_catalog();
         }
         if visible
             && self
@@ -2876,12 +2954,16 @@ impl Inspector {
             if let Some(pages) = &self.document_pages {
                 self.details.set_label(&pages.status());
             } else if searching && self.submitted_query.is_none() {
-                self.details.set_label("Enter text to search this project.");
+                self.details.set_label(if self.search_input.value().is_empty() {
+                    "Enter text to search this project."
+                } else {
+                    "Press Enter to search for this text."
+                });
             } else if searching
                 && self
                     .submitted_query
                     .as_ref()
-                    .is_some_and(|query| query.is_empty() || query.len() > 512)
+                    .is_some_and(|query| query.is_empty() || query.len() > QUERY_BYTES)
             {
                 self.details.set_label("Enter 1–512 UTF-8 bytes.");
             } else {
@@ -3293,9 +3375,8 @@ impl Inspector {
         let room = list_room(self.panel.w(), app::scrollbar_size());
         fltk::draw::set_font(fltk::enums::Font::Helvetica, self.records.text_size());
         let line_height = fltk::draw::height();
-        let visible: Vec<&catalog::Row> = self.catalog.visible().iter().collect();
         let dim = format!("\u{1}C{}", theme::Role::Muted.color().bits());
-        let (lines, column) = list_lines(&row_texts(&visible), room, &dim, &|text| {
+        let (lines, column) = list_lines(&self.catalog.visible_labels(), room, &dim, &|text| {
             fltk::draw::measure(text, false).0
         });
         if column != self.name_column {
@@ -4810,6 +4891,7 @@ pub(super) fn search_scope_layout_fixture() {
         inspector.set_search_scope(scope, revision);
         assert!(inspector.catalog.visible().is_empty() && inspector.submitted_query.is_none());
         assert_eq!(inspector.search_input.value(), "identity");
+        assert_eq!(inspector.details.label(), "Press Enter to search for this text.");
         inspector.set_search_scope(SearchScope::Decisions, revision);
         assert!(inspector.search_scope == SearchScope::Specifications);
 
@@ -4827,6 +4909,24 @@ pub(super) fn search_scope_layout_fixture() {
             .details
             .label()
             .contains("incomplete · Specifications"));
+
+        // Reached again, the kept query is selected: typing replaces it.
+        inspector.search_input.set_value("identity");
+        assert!(inspector.focus_current_section());
+        let caret = (inspector.search_input.position(), inspector.search_input.mark());
+        assert_eq!(caret, (8, 0));
+
+        // The field takes no more text than a search does, by the same
+        // measure: what is over it is cut where it was inserted.
+        inspector.search_input.set_value(&format!("a{}z", "é".repeat(300)));
+        let _ = inspector.search_input.set_position(601);
+        inspector.search_input.do_callback();
+        let kept = inspector.search_input.value();
+        assert_eq!(kept, format!("a{}z", "é".repeat(255)));
+        assert_eq!(inspector.search_input.position(), 511);
+        inspector.submit_search(kept);
+        assert!(matches!(inspector.catalog, catalog::CatalogView::Loading));
+        assert!(!inspector.details.label().contains("Enter 1"));
 
         inspector.set_context(Some(Context {
             console: beta,
@@ -4990,11 +5090,23 @@ fn is_plain_path(row: &catalog::Row) -> bool {
     true
 }
 
+/// What a list row shows, for a list with nothing before it.
+#[cfg(test)]
+fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
+    row_texts_after(&[], rows)
+}
+
 /// What a list row shows. A path row shows its file name alone (the full path is
 /// the tooltip and what opens); when another row of the same list has the same
 /// file name, its folder follows, dimmed, so the two stay apart. Other rows keep
-/// their own label.
-fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
+/// their own label. `earlier` holds the rows of the pages before this one: a
+/// later match in a file counts them, so its number runs over the whole result
+/// (SPEC-0002 §6.8).
+fn row_texts_after(
+    #[cfg_attr(not(feature = "plant-link-check"), allow(unused_variables))]
+    earlier: &[catalog::Row],
+    rows: &[&catalog::Row],
+) -> Vec<(String, Option<String>)> {
     let name_of = |row: &catalog::Row| -> String {
         row.path
             .file_name()
@@ -5009,12 +5121,17 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
         *counts.entry(name_of(row)).or_default() += 1;
     }
     // Several matches in one file read alike; the later ones carry their number.
+    #[cfg(feature = "plant-link-check")]
     let mut matches_so_far = std::collections::HashMap::<&std::path::Path, usize>::new();
+    #[cfg(feature = "plant-link-check")]
+    for row in earlier.iter().filter(|row| is_numbered_match(row)) {
+        *matches_so_far.entry(row.path.as_path()).or_default() += 1;
+    }
     rows.iter()
         .map(|row| {
             if !is_plain_path(row) {
                 #[cfg(feature = "plant-link-check")]
-                if row.offset.is_some() && row.graph_label.is_none() {
+                if is_numbered_match(row) {
                     let nth = matches_so_far.entry(row.path.as_path()).or_default();
                     *nth += 1;
                     if *nth > 1 {
@@ -5032,6 +5149,12 @@ fn row_texts(rows: &[&catalog::Row]) -> Vec<(String, Option<String>)> {
             (name, folder)
         })
         .collect()
+}
+
+/// A search match row: a byte offset into a file, with no graph label of its own.
+#[cfg(feature = "plant-link-check")]
+fn is_numbered_match(row: &catalog::Row) -> bool {
+    row.offset.is_some() && row.graph_label.is_none()
 }
 
 /// A later match in the same file: `SPEC-0001 · Title` reads `SPEC-0001 #2 · Title`.

@@ -283,8 +283,8 @@ pub(super) fn ask(question: &str, keep: &str, confirm: &str) -> bool {
     if let Some(current) = current {
         Group::set_current(Some(&current));
     }
-    theme::outlined::style_on(&mut keep_button, theme::outlined::Face::Label, theme::outlined::Backdrop::Popover);
-    theme::outlined::style_on(
+    theme::outlined::style_default(&mut keep_button, theme::outlined::Face::Label, theme::outlined::Backdrop::Popover);
+    theme::outlined::style_default(
         &mut confirm_button,
         theme::outlined::Face::Danger,
         theme::outlined::Backdrop::Popover,

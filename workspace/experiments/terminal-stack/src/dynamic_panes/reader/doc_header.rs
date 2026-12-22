@@ -101,6 +101,25 @@ impl Hit {
     }
 }
 
+/// What the empty state tells the user to do (design leaf Part 3, right bar).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Hint {
+    /// A console is shown: a reference in it opens a document here.
+    Reference,
+    /// No console is shown (a new or emptied workspace, or every console
+    /// minimized): there is nothing to click yet.
+    OpenConsole,
+}
+
+impl Hint {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Reference => "Click a SPEC or ADR reference in a terminal to read it here.",
+            Self::OpenConsole => "Open a console to read its project's documents here.",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct State {
     /// "Plant / Console 01", "Plant / sidebar" or "Plant / Console closed".
@@ -113,8 +132,8 @@ pub(super) struct State {
     /// The reference did not resolve to a document: the chip is a warning and
     /// there is no path to copy.
     pub(super) missing: bool,
-    /// No document is open: the header carries the empty-state hint.
-    pub(super) hint: bool,
+    /// No document is open: the header carries this empty-state hint.
+    pub(super) hint: Option<Hint>,
     /// The source console has closed (the line is drawn as a notice).
     pub(super) console_closed: bool,
     /// The large document title (frontmatter title, else first heading, else
@@ -136,7 +155,7 @@ impl State {
         let m = metrics(self.compact);
         if self.chip.is_some() {
             m.title_row + m.source_block + m.chip_block + m.path_block + self.title_block()
-        } else if self.hint {
+        } else if self.hint.is_some() {
             m.title_row + EMPTY_HINT_BLOCK
         } else {
             m.title_row
@@ -479,7 +498,7 @@ fn paint(widget: &Widget, state: &State) {
     draw::set_draw_color(colour(t.border));
     draw::draw_line(x0, y0 + m.title_row - 1, x0 + w, y0 + m.title_row - 1);
 
-    if state.hint && state.chip.is_none() {
+    if let (Some(hint), None) = (state.hint, &state.chip) {
         let top = y0 + m.title_row + 18;
         icons::draw_in(Icon::Document, x0 + PAD - 4, top, 32, 32, 24, t.muted);
         draw::set_draw_color(colour(t.text_strong));
@@ -495,7 +514,7 @@ fn paint(widget: &Widget, state: &State) {
         draw::set_draw_color(colour(t.muted));
         draw::set_font(theme::fonts::chrome_font(), 13);
         draw::draw_text2(
-            "Click a SPEC or ADR reference in a terminal to read it here.",
+            hint.text(),
             x0 + PAD,
             top + 38,
             w - PAD * 2,

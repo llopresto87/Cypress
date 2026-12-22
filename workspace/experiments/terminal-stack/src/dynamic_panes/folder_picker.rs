@@ -123,6 +123,11 @@ pub(super) enum Outcome {
 /// Ask for a folder with the current chooser, keeping window ownership while
 /// the modal chooser is up and calling `restore_focus` when it has closed.
 /// Run from the event loop with no state borrowed.
+///
+/// The system chooser's own fields copy to CLIPBOARD where no app hook can
+/// reach, so opening it counts as a user copy: it moves the copy epoch first,
+/// cancelling a deferred program copy (SPEC-0002 §7.5
+/// USER_COPY_OUTSIDE_THE_COPY_EPOCH, the third writer).
 pub(super) fn pick(
     focus: &super::Focus,
     start: Option<PathBuf>,
@@ -130,6 +135,7 @@ pub(super) fn pick(
 ) -> Outcome {
     let choose = chooser();
     let start = start.unwrap_or_default();
+    crate::terminal_paste::prepare_copy();
     match focus.with_modal_dialog(|| choose(&start), restore_focus) {
         None => Outcome::Cancelled,
         Some(path) => match picked_text(&path) {

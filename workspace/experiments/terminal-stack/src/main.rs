@@ -32,10 +32,17 @@ mod markdown_tables;
 mod pane_layout;
 mod process_cwd;
 mod process_probe;
+mod program_copy;
+#[cfg(test)]
+mod program_copy_tests;
+#[cfg(test)]
+mod osc52_tests;
 #[cfg(feature = "plant-link-check")]
 mod project_paths;
 #[cfg(all(test, feature = "plant-link-check"))]
 mod terminal_path_links_tests;
+#[cfg(test)]
+mod main_paste_tests;
 #[cfg(feature = "plant-link-check")]
 #[path = "../../../src/plant.rs"]
 mod plant;
@@ -67,13 +74,15 @@ mod terminal_palette;
 mod terminal_paste;
 mod terminal_pointer;
 mod terminal_selection;
+#[cfg(unix)]
+mod termination;
 mod theme;
 #[cfg(windows)]
 mod winsys;
 use alacritty_terminal::{
     event::{Event as TerminalEvent, EventListener, WindowSize},
     grid::Scroll,
-    term::{cell::Flags, test::TermSize, Config, Term},
+    term::{cell::Flags, test::TermSize, ClipboardType, Config, Term},
     vte::ansi::{OutputLimitExceeded, Processor},
 };
 use fltk::{
@@ -193,6 +202,7 @@ const KEYBOARD_BACKPRESSURE_NOTICE: &str =
     "Terminal input was not sent. Press Ctrl+C to resume keyboard input.";
 const OUTPUT_CHUNKS_PER_RECEIVE: usize = 16;
 const CLIPBOARD_EMPTY_NOTICE: &str = "The clipboard has no text to paste";
+const SELECTION_EMPTY_NOTICE: &str = "No selected text to paste";
 const PASTE_RETRY_NOTICE: &str =
     "Paste was not queued. Retry the paste or press Ctrl+C before submitting the line.";
 
@@ -218,6 +228,10 @@ struct ClipboardPaste<T> {
     pending: RefCell<VecDeque<(ClipboardInput<T>, u64)>>,
     draining: Cell<bool>,
     reading: Cell<Option<T>>,
+    /// The Workspace selection (SPEC-0002 §6.5 `workspace_selection`): the
+    /// console and text of the user's newest pointer selection, what a middle
+    /// click pastes. Only a selection's end fills it, never a program.
+    selection: RefCell<Option<(T, String)>>,
 }
 
 #[derive(Default)]
@@ -252,6 +266,8 @@ impl PointerQueue {
 
 enum ClipboardInput<T> {
     Paste(T, u64),
+    /// A middle-click paste: the same read and rules as `Paste`, of PRIMARY.
+    PastePrimary(T, u64),
     /// Text delivered by a file drop: a paste whose text is already in hand.
     Dropped(T, u64, String),
     Copy(T, Result<Option<String>, terminal_selection::CopyError>),
@@ -274,6 +290,7 @@ impl<T> Default for ClipboardPaste<T> {
             pending: RefCell::new(VecDeque::new()),
             draining: Cell::new(false),
             reading: Cell::new(None),
+            selection: RefCell::new(None),
         }
     }
 }
@@ -285,10 +302,18 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
     }
 
     fn request_paste(&self, target: T, session: &mut Session) -> bool {
-        if self.push_stamped(
-            ClipboardInput::Paste(target, session.paste_rejection_epoch),
-            session.keyboard_rejection_epoch,
-        ) {
+        self.request_read(ClipboardInput::Paste(target, session.paste_rejection_epoch), session)
+    }
+
+    fn request_primary_paste(&self, target: T, session: &mut Session) -> bool {
+        self.request_read(
+            ClipboardInput::PastePrimary(target, session.paste_rejection_epoch),
+            session,
+        )
+    }
+
+    fn request_read(&self, input: ClipboardInput<T>, session: &mut Session) -> bool {
+        if self.push_stamped(input, session.keyboard_rejection_epoch) {
             return true;
         }
         session.block_paste_submission();
@@ -320,6 +345,42 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         pending.push_back((input, 0));
     }
 
+    /// A local selection in `console` ended with `selection`: its text is now
+    /// the Workspace selection, and on X11 PRIMARY as well. A release that
+    /// selects nothing keeps both; a selection that cannot be copied empties
+    /// the slot and leaves PRIMARY alone (SPEC-0002 §7.4
+    /// WORKSPACE_SELECTION_REFUSED).
+    fn select(
+        &self,
+        console: T,
+        selection: Result<Option<String>, terminal_selection::CopyError>,
+    ) {
+        match selection {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                terminal_paste::share_primary(&text);
+                self.selection.replace(Some((console, text)));
+            }
+            Err(_) => {
+                self.selection.replace(None);
+            }
+        }
+    }
+
+    /// The pane of `console` is gone: forget text selected in it.
+    fn forget_selection(&self, console: T) {
+        let mut selection = self.selection.borrow_mut();
+        if selection.as_ref().is_some_and(|(id, _)| *id == console) {
+            *selection = None;
+        }
+    }
+
+    /// What a middle click pastes (SPEC-0002 §6.5 `middle_click_read`).
+    fn primary_text(&self) -> Result<Option<String>, terminal_paste::PasteError> {
+        let selection = self.selection.borrow();
+        terminal_paste::primary_text(selection.as_ref().map(|(_, text)| text.as_str()))
+    }
+
     fn cancel(&self, target: T) {
         self.cancel_matching_pastes(|id| id == target);
     }
@@ -337,7 +398,9 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         // Keep preceding and independent keys. A submit key after a canceled
         // paste would act on the old command line instead of the pasted text.
         self.pending.borrow_mut().retain(|(input, _)| match input {
-            ClipboardInput::Paste(id, _) if matches(*id) => {
+            ClipboardInput::Paste(id, _) | ClipboardInput::PastePrimary(id, _)
+                if matches(*id) =>
+            {
                 if !canceled.contains(id) {
                     canceled.push(*id);
                 }
@@ -367,7 +430,9 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
     fn discard_paste_submissions(&self, target: T) {
         let mut dependent = true;
         self.pending.borrow_mut().retain(|(input, _)| match input {
-            ClipboardInput::Paste(id, _) | ClipboardInput::PasteRecovery(id, _)
+            ClipboardInput::Paste(id, _)
+            | ClipboardInput::PastePrimary(id, _)
+            | ClipboardInput::PasteRecovery(id, _)
                 if *id == target =>
             {
                 dependent = false;
@@ -394,6 +459,7 @@ impl<T: Copy + Eq> ClipboardPaste<T> {
         self.pending.borrow_mut().retain(|(input, _)| {
             let session = match input {
                 ClipboardInput::Paste(id, _)
+                | ClipboardInput::PastePrimary(id, _)
                 | ClipboardInput::Dropped(id, _, _)
                 | ClipboardInput::Copy(id, _)
                 | ClipboardInput::CopySelection(id)
@@ -670,17 +736,29 @@ fn clipboard_paste_shortcut(key: Key, state: Shortcut) -> bool {
     paste_shortcut_for(cfg!(target_os = "macos"), key, state)
 }
 
-/// Command+V on macOS; Shift+Insert elsewhere. Ctrl+Shift+V is not available
-/// off macOS: the workspace's pane chords already use it for Split vertical.
-/// Plain Ctrl+V still reaches the terminal program as a control character.
+/// Command+V on macOS; Shift+Insert elsewhere, and on Linux Ctrl+Shift+V as
+/// well, as in most Linux terminals (SPEC-0002 CTRL_SHIFT_V_PASTES_ON_LINUX).
+/// Windows keeps Ctrl+Shift+V for Split vertical. Plain Ctrl+V still reaches
+/// the terminal program as a control character.
 fn paste_shortcut_for(macos: bool, key: Key, state: Shortcut) -> bool {
     let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
     let held = state & modifiers;
     if macos {
         (key == Key::from_char('v') || key == Key::from_char('V')) && held == Shortcut::Meta
     } else {
-        key == Key::Insert && held == Shortcut::Shift
+        (key == Key::Insert && held == Shortcut::Shift)
+            || (cfg!(target_os = "linux") && linux_paste_chord(key, held))
     }
+}
+
+/// Ctrl+Shift+V, the paste chord Linux shares with the shortcut table: a
+/// shortcut the user binds to it takes it, because the pane routes a registered
+/// chord before it checks for paste (§7.3 SAVED_OVERRIDE_HOLDS_CTRL_SHIFT_V), so
+/// the shortcut rules do not refuse it as a clipboard chord.
+fn linux_paste_chord(key: Key, state: Shortcut) -> bool {
+    let modifiers = Shortcut::Meta | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift;
+    (key == Key::from_char('v') || key == Key::from_char('V'))
+        && state & modifiers == Shortcut::Ctrl | Shortcut::Shift
 }
 
 fn clipboard_copy_shortcut(key: Key, state: Shortcut) -> bool {
@@ -732,39 +810,6 @@ mod clipboard_paste_tests {
             Key::from_char('b'),
             Shortcut::Meta
         ));
-    }
-
-    #[test]
-    fn paste_shortcuts_follow_each_platforms_convention() {
-        let v = Key::from_char('v');
-        let none = Shortcut::None;
-        // macOS: Command+V only.
-        assert!(paste_shortcut_for(true, v, Shortcut::Meta));
-        assert!(paste_shortcut_for(true, Key::from_char('V'), Shortcut::Meta));
-        let copy = if cfg!(target_os = "macos") {
-            Shortcut::Meta
-        } else {
-            Shortcut::Ctrl | Shortcut::Shift
-        };
-        assert!(clipboard_copy_shortcut(Key::from_char('C'), copy));
-        assert!(!paste_shortcut_for(true, v, Shortcut::Ctrl | Shortcut::Shift));
-        assert!(!paste_shortcut_for(true, Key::Insert, Shortcut::Shift));
-        // Elsewhere: Shift+Insert pastes ...
-        assert!(paste_shortcut_for(false, Key::Insert, Shortcut::Shift));
-        // ... while plain Ctrl+V and the Super key stay with the terminal
-        // program, and Ctrl+Shift+V stays with the Split vertical pane chord.
-        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl));
-        assert!(!paste_shortcut_for(false, v, none));
-        assert!(!paste_shortcut_for(false, v, Shortcut::Meta));
-        assert!(!paste_shortcut_for(false, v, Shortcut::Ctrl | Shortcut::Shift));
-        assert!(!paste_shortcut_for(
-            false,
-            Key::Insert,
-            Shortcut::Shift | Shortcut::Alt
-        ));
-        assert!(!paste_shortcut_for(false, Key::Insert, Shortcut::Ctrl));
-        assert!(!paste_shortcut_for(false, Key::Insert, none));
-        assert!(!paste_shortcut_for(false, Key::from_char('b'), Shortcut::Ctrl | Shortcut::Shift));
     }
 
     #[test]
@@ -935,48 +980,6 @@ mod clipboard_paste_tests {
         }));
         assert!(!first.paste_submission_blocked());
         wait_for(&mut first, "OBSERVED=[existing-older-retry]");
-    }
-
-    #[test]
-    #[ignore = "requires PTY access outside the macOS build sandbox"]
-    fn cancelled_multiline_paste_requires_deliberate_recovery_before_enter() {
-        let scratch = dynamic_panes::SyntheticProjects::create().unwrap();
-        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
-        command.args([
-            "-c",
-            r#"IFS= read -r line; printf 'OBSERVED=[%s]\r\n' "$line""#,
-        ]);
-        let mut session = Session::open_command_in(
-            command,
-            scratch.working_directory(false).unwrap(),
-            true,
-            TerminalSize::new(80, 24),
-        )
-        .unwrap();
-        let paste = ClipboardPaste::default();
-        session.write(b"existing-").unwrap();
-        session.block_paste_submission();
-        assert!(paste.write_key(1, &mut session, b"\r".to_vec()));
-        assert!(session.paste_submission_blocked());
-        assert!(session.paste_clipboard(Ok(Some("retry".into())), session.paste_rejection_epoch));
-        assert!(!session.paste_submission_blocked());
-        paste.write_key(1, &mut session, b"\r".to_vec());
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            session.receive();
-            if session
-                .rows()
-                .iter()
-                .any(|row| row.contains("OBSERVED=[existing-retry]"))
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "premature Enter or missing PTY confirmation"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
     }
 
     #[test]
@@ -1329,6 +1332,13 @@ struct Replies {
     events: VecDeque<TerminalEvent>,
     overflow: bool,
     bell: bool,
+    /// The newest program copy (SPEC-0002 §6.6), in its own newest-wins slot
+    /// outside `events`, so a flood never closes the pane's input (A7).
+    clipboard_store: Option<program_copy::Store>,
+    /// Whether a store dispatched now is `seen`. The session decides it
+    /// (`Session::dispatch_seen`) before each parse of its output and clears it
+    /// after, so a dispatch outside a receive is unseen (§6.6 `seen`).
+    dispatch_seen: bool,
 }
 #[derive(Clone, Default)]
 struct EventSink(Arc<Mutex<Replies>>);
@@ -1337,6 +1347,17 @@ impl EventListener for EventSink {
         if matches!(event, TerminalEvent::Bell) {
             // Bells are a coalesced pane signal, never terminal reply bytes.
             self.0.lock().unwrap().bell = true;
+            return;
+        }
+        // Only a non-empty CLIPBOARD copy is kept; a Selection store, a clear
+        // and every ClipboardLoad (a query) are dropped below whatever the
+        // engine's OSC 52 setting (A9).
+        if let TerminalEvent::ClipboardStore(ClipboardType::Clipboard, text) = &event {
+            if !text.is_empty() {
+                let mut replies = self.0.lock().unwrap();
+                let seen = replies.dispatch_seen;
+                replies.clipboard_store = Some(program_copy::Store { text: text.clone(), seen });
+            }
             return;
         }
         if !matches!(
@@ -1360,6 +1381,10 @@ impl EventListener for EventSink {
 impl EventSink {
     fn take_bell(&self) -> bool {
         std::mem::take(&mut self.0.lock().unwrap().bell)
+    }
+
+    fn set_dispatch_seen(&self, seen: bool) {
+        self.0.lock().unwrap().dispatch_seen = seen;
     }
 
     fn resolve_color_query(
@@ -1870,6 +1895,17 @@ struct Session {
     /// The pane is not on screen: the reader holds further wake-ups (see
     /// `HIDDEN_OUTPUT_WAKE`).
     output_hidden: Arc<AtomicBool>,
+    /// The pane came back on screen and has not yet had a receive, made while
+    /// shown, that found its output queue empty: what it receives until then
+    /// was written while the user could not see it (§6.6 `seen`, `reveal`).
+    revealing: AtomicBool,
+    /// Bytes held by synchronized output were fed by a receive that was not
+    /// `seen`; cleared once the buffer is empty (§6.6 `synchronized_output`).
+    synchronized_output_unseen: bool,
+    /// The parser is inside an OSC string that a parse dispatching as not
+    /// `seen` left open; cleared after the first parse that ends outside any
+    /// OSC string (§6.6 `osc_unseen`).
+    osc_string_unseen: bool,
     reader_eof: Arc<AtomicBool>,
     pending_input: VecDeque<Vec<u8>>,
     input_notice: Option<String>,
@@ -1946,7 +1982,8 @@ fn reader_is_ready(
 /// dock's activity mark are not delayed; a stream is parsed in batches of
 /// what arrived in this time, instead of one pass of the loop per read, and
 /// none of it is painted. A full queue always wakes the UI, and a pane that
-/// comes back on screen takes everything that is queued before it is painted.
+/// comes back on screen receives at once before it is painted, one bounded
+/// receive (`OUTPUT_CHUNKS_PER_RECEIVE`) a turn until its queue reads empty.
 #[cfg(unix)]
 const HIDDEN_OUTPUT_WAKE: Duration = Duration::from_millis(250);
 
@@ -3222,7 +3259,8 @@ impl Session {
         drop(pty.slave);
         let config = Config {
             scrolling_history: dynamic_panes::scrollback::Limit::DEFAULT.lines(),
-            osc52: alacritty_terminal::term::Osc52::Disabled,
+            // Copy only: a query is never answered (SPEC-0002 §6.6, A9).
+            osc52: alacritty_terminal::term::Osc52::OnlyCopy,
             ..Config::default()
         };
         let replies = EventSink::default();
@@ -3258,6 +3296,9 @@ impl Session {
             output_backpressured,
             output_ready,
             output_hidden,
+            revealing: AtomicBool::new(false),
+            synchronized_output_unseen: false,
+            osc_string_unseen: false,
             reader_eof,
             pending_input: VecDeque::new(),
             input_notice: None,
@@ -3331,6 +3372,32 @@ impl Session {
         self.replies.take_bell()
     }
 
+    /// The newest OSC 52 copy this session's program wrote since the last
+    /// take, once (SPEC-0002 §6.6 `drain`).
+    fn take_clipboard_store(&mut self) -> Option<program_copy::Store> {
+        self.replies.0.lock().unwrap().clipboard_store.take()
+    }
+
+    /// Whether the parser discarded an over-limit OSC 52 since the last take,
+    /// once (SPEC-0002 §6.6 A5, the "too large" notice).
+    fn take_discarded_osc52(&mut self) -> bool {
+        self.parser.take_discarded_osc52()
+    }
+
+    /// Put a program copy's outcome in the pane's one notice slot (SPEC-0002
+    /// §6.6 `notice_slot`): an accepted copy always, a refusal only when the
+    /// slot does not hold the copy notice, which only a later copy or a
+    /// notice of the user's own action in this pane replaces (A8, A11).
+    fn note_program_copy(&mut self, outcome: Result<(), program_copy::Refusal>) {
+        match outcome {
+            Ok(()) => self.input_notice = Some(program_copy::COPIED_NOTICE.into()),
+            Err(refusal) if self.input_notice.as_deref() != Some(program_copy::COPIED_NOTICE) => {
+                self.input_notice = Some(refusal.notice().into());
+            }
+            Err(_) => {}
+        }
+    }
+
     fn receive(&mut self) -> bool {
         self.receive_at(Instant::now())
     }
@@ -3359,10 +3426,37 @@ impl Session {
     }
 
     /// Tell the reader whether the pane is on screen. True when it has just
-    /// come back: the caller takes the queued output before painting it, so
-    /// it shows the current state at once.
+    /// come back: the caller receives before painting, so it shows the
+    /// current state at once. A reveal lasts until a receive made while shown finds the queue empty
+    /// (§6.6 `reveal`); see `receive_terminal_updates`.
     fn show_output(&self, shown: bool) -> bool {
-        self.output_hidden.swap(!shown, Ordering::AcqRel) && shown
+        let revealed = self.output_hidden.swap(!shown, Ordering::AcqRel) && shown;
+        if revealed {
+            self.revealing.store(true, Ordering::Release);
+        }
+        revealed
+    }
+
+    /// Whether a store dispatched by the parse about to run is `seen` (§6.6
+    /// `store`): the receive is seen, no bytes held by synchronized output,
+    /// which this parse may replay, carry an unseen receive's mark, and the
+    /// parse does not continue an OSC string an unseen parse left open.
+    fn dispatch_seen(&self, receive_seen: bool) -> bool {
+        receive_seen && !self.synchronized_output_unseen && !self.osc_string_unseen
+    }
+
+    /// After a parse: the held buffer keeps the unseen mark of an unseen
+    /// receive that fed it, and loses every mark once it is empty.
+    fn mark_synchronized_output(&mut self, receive_seen: bool) {
+        self.synchronized_output_unseen = self.has_synchronized_output()
+            && (self.synchronized_output_unseen || !receive_seen);
+    }
+
+    /// After a parse that dispatched under `dispatched_seen`: an OSC string
+    /// still open carries that parse's mark into the next one; a parse that
+    /// ends outside any OSC string drops it (§6.6 `osc_unseen`).
+    fn mark_osc_string(&mut self, dispatched_seen: bool) {
+        self.osc_string_unseen = self.parser.in_osc_string() && !dispatched_seen;
     }
 
     fn output_turn_ready(&self, now: Instant) -> bool {
@@ -3386,19 +3480,28 @@ impl Session {
         if self.output_limit_failed {
             return false;
         }
-        let replies = &self.replies;
+        // A receive is seen when the pane is shown and not in its reveal.
+        let receive_seen =
+            !self.output_hidden.load(Ordering::Acquire) && !self.revealing.load(Ordering::Acquire);
+        let replies = self.replies.clone();
         let palette = &terminal_palette::current();
         let mut after_color_query = |term: &Term<EventSink>| {
             replies.resolve_color_query(term, palette);
         };
-        let mut changed = match expire_synchronized_output(
+        let dispatched_seen = self.dispatch_seen(receive_seen);
+        self.replies.set_dispatch_seen(dispatched_seen);
+        let expired = expire_synchronized_output(
             &mut self.parser,
             &mut self.term,
             now,
             &mut after_color_query,
-        ) {
+        );
+        self.mark_synchronized_output(receive_seen);
+        self.mark_osc_string(dispatched_seen);
+        let mut changed = match expired {
             Ok(changed) => changed,
             Err(error) => {
+                self.replies.set_dispatch_seen(false);
                 self.fail_output_limit(error);
                 return true;
             }
@@ -3413,6 +3516,8 @@ impl Session {
                     let buffered_before = self
                         .has_synchronized_output()
                         .then(|| self.parser.sync_bytes_count());
+                    let dispatched_seen = self.dispatch_seen(receive_seen);
+                    self.replies.set_dispatch_seen(dispatched_seen);
                     let parse_started = bench::parse_begin();
                     let advanced = self.parser.advance_guarded_with_color_queries(
                         &mut self.term,
@@ -3421,7 +3526,10 @@ impl Session {
                         &mut after_color_query,
                     );
                     bench::parse_end(parse_started, &bytes);
+                    self.mark_synchronized_output(receive_seen);
+                    self.mark_osc_string(dispatched_seen);
                     if let Err(error) = advanced {
+                        self.replies.set_dispatch_seen(false);
                         self.fail_output_limit(error);
                         return true;
                     }
@@ -3438,9 +3546,20 @@ impl Session {
                     disconnected = true;
                     break;
                 }
-                _ => break,
+                Some(Err(TryRecvError::Empty)) => {
+                    // A receive made while shown found the queue empty: the
+                    // reveal ends here, and the next receive is seen. The
+                    // reader may still hold bytes written before the reveal;
+                    // they count as seen (§6.6 `residual`).
+                    if !self.output_hidden.load(Ordering::Acquire) {
+                        self.revealing.store(false, Ordering::Release);
+                    }
+                    break;
+                }
+                None => break,
             }
         }
+        self.replies.set_dispatch_seen(false);
         // A producer can finish after filling the queue. Ensure another pass
         // observes the disconnect when this pass used its entire allowance.
         if processed == OUTPUT_CHUNKS_PER_RECEIVE {
@@ -3814,6 +3933,16 @@ impl Session {
         snapshot: Result<Option<String>, terminal_paste::PasteError>,
         rejection_epoch: u64,
     ) -> bool {
+        self.paste_read(snapshot, rejection_epoch, CLIPBOARD_EMPTY_NOTICE)
+    }
+
+    /// Paste what a read returned; `empty` names the source that had nothing.
+    fn paste_read(
+        &mut self,
+        snapshot: Result<Option<String>, terminal_paste::PasteError>,
+        rejection_epoch: u64,
+        empty: &str,
+    ) -> bool {
         if self.keyboard_backpressured {
             return false;
         }
@@ -3830,7 +3959,7 @@ impl Session {
                 Err(error) => Some(error),
             },
             // Nothing was pasted: say so, or the key press looks dead.
-            Ok(_) => Some(CLIPBOARD_EMPTY_NOTICE.into()),
+            Ok(_) => Some(empty.into()),
             Err(error) => Some(error.to_string()),
         };
         false
@@ -4618,6 +4747,16 @@ fn reader_link_at(
     demo.link_at(reader_text_position(display, text, x, y)?)
 }
 
+/// Whether a plain press at `position` falls outside the reader's selection.
+/// The reader's handler runs before FLTK's (its right press moves the copy
+/// epoch before FLTK's menu copies), so FLTK has not yet cleared a selection
+/// the press is outside of; a press inside one starts FLTK's drag and keeps it.
+#[cfg(feature = "plant-link-check")]
+fn press_outside_selection(text: &TextBuffer, position: usize) -> bool {
+    text.selection_position()
+        .is_none_or(|(start, end)| !(start as usize..end as usize).contains(&position))
+}
+
 #[cfg(feature = "plant-link-check")]
 fn reader_text_position(display: &TextDisplay, text: &TextBuffer, x: i32, y: i32) -> Option<usize> {
     use fltk::text::PositionType::Character;
@@ -4679,7 +4818,11 @@ fn install_reader_link_handler(
 ) {
     let text = reader.text.clone();
     let mut press = None;
+    // Runs before FLTK's handler, so the right press moves the copy epoch
+    // before FLTK's menu copies.
+    reader.display.super_handle_first(false);
     reader.display.handle(move |display, event| {
+        terminal_paste::prepare_display_copy(event);
         let x = app::event_x();
         let y = app::event_y();
         let modifiers = Shortcut::Shift | Shortcut::Ctrl | Shortcut::Alt | Shortcut::Meta;
@@ -4695,10 +4838,11 @@ fn install_reader_link_handler(
                     app::redraw();
                 }
                 press = None;
-                if plain_left() && !text.selected() {
-                    if let Some(hit) = reader_link_at(display, &text, &demo.borrow(), x, y) {
-                        press = Some((x, y, hit));
-                    }
+                if plain_left() {
+                    press = reader_text_position(display, &text, x, y)
+                        .filter(|&position| press_outside_selection(&text, position))
+                        .and_then(|position| demo.borrow().link_at(position))
+                        .map(|hit| (x, y, hit));
                 }
             }
             Event::Released => {
@@ -5587,7 +5731,9 @@ fn fixed_terminal_fixture(
                     fixture_link_at(term, viewport, position, real_link_mode)
                 });
                 match action {
-                    terminal_pointer::Action::Redraw => {
+                    // The legacy fixture has no edge autoscroll tick: the drag
+                    // past the edge extends the selection to the edge only.
+                    terminal_pointer::Action::Redraw | terminal_pointer::Action::Autoscroll => {
                         f.redraw();
                     }
                     terminal_pointer::Action::Report(bytes) => {
@@ -5603,7 +5749,8 @@ fn fixed_terminal_fixture(
                             f.redraw();
                         }
                     }
-                    terminal_pointer::Action::None => {}
+                    // The legacy fixture keeps the middle button out of paste.
+                    terminal_pointer::Action::None | terminal_pointer::Action::PastePrimary => {}
                     terminal_pointer::Action::ReleaseOpen(bytes, _) => {
                         // The legacy fixture does not open a reference under
                         // mouse tracking: only the program's release.
@@ -5814,7 +5961,11 @@ fn fixed_terminal_fixture(
     set_reader_text(&mut reader, "SPECIFICATION · FIXTURE\n\nSelecting a console changes\nthe active plant context.\n\nSource and evidence are simulated.");
     if !real_link_mode {
         let reader_paste = clipboard_paste.clone();
+        // Runs before FLTK's handler, so the right press moves the copy
+        // epoch before FLTK's menu copies.
+        reader.display.super_handle_first(false);
         reader.display.handle(move |_, event| {
+            terminal_paste::prepare_display_copy(event);
             if matches!(event, Event::Push | Event::Focus) {
                 reader_paste.cancel_pastes();
             }
@@ -5934,7 +6085,8 @@ fn fixed_terminal_fixture(
             }
         }
         let output_ready = clipboard_paste.drain_stamped(|input, keyboard_epoch| match input {
-            ClipboardInput::Dropped(..) => {}
+            // The legacy fixture has neither file drops nor middle-click paste.
+            ClipboardInput::Dropped(..) | ClipboardInput::PastePrimary(..) => {}
             ClipboardInput::Paste(index, rejection_epoch) => {
                 let owns_paste = || {
                     native_window_is_key(&window)
