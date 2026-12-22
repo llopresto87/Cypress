@@ -37,12 +37,13 @@ def alive(pid: int) -> bool:
 def choose(session: Session, control: str, opener: str) -> None:
     """Choose Stop terminal or Clear history... from the pane menu, opened by
     its chord (then the keyboard) or by its header button (then the pointer).
-    The menu's inactive items (Review terminal screen, with accessibility
-    off) are skipped by its arrow keys."""
+    The chord highlights the first active item, Stop terminal; the inactive
+    ones (Review terminal screen, with accessibility off) are skipped by the
+    arrow keys."""
     if opener == "Ctrl+Shift+M":
         session.key("ctrl+shift+m")
         time.sleep(0.4)
-        for _ in range(1 if control == "Stop" else 2):
+        if control != "Stop":
             session.key("Down")
         session.key("Return")
     else:

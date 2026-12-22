@@ -535,7 +535,7 @@ class Surfaces(unittest.TestCase):
                 ("Search project query", ["search field"], "Escape"),
                 ("terminal find bar", ["ctrl+shift+F11"], "Escape"),
                 ("pane menu", ["ctrl+shift+m"], "Escape"),
-                ("Stop terminal confirmation", ["ctrl+shift+m", "Down", "Return"], "Escape"),
+                ("Stop terminal confirmation", ["ctrl+shift+m", "Return"], "Escape"),
                 ("paste question", ["paste"], "Escape"),
             ]
             for name, opens, leave in surfaces:
@@ -1211,7 +1211,7 @@ class Surfaces(unittest.TestCase):
                                 session.click(*PANE_MENU_RENAME)
                             else:
                                 session.key("ctrl+shift+m")
-                                for key in ("Down", "Down", "Return"):  # past the inactive items
+                                for key in ("Down", "Return"):  # from Stop terminal
                                     session.key(key)
                             time.sleep(0.4)
                             session.type(f"touch ~/{tag}{leave[0]}")

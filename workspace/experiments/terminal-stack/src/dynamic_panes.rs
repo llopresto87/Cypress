@@ -11829,7 +11829,7 @@ pub(crate) fn run(
                 // read later, it would end the title editor Rename has just
                 // opened (every popup `run()` opens settles this way).
                 let chosen =
-                    focus.with_popup_menu(|| pane_menu::choose(&snapshot, request.x, request.y));
+                    focus.with_popup_menu(|| pane_menu::choose(&snapshot, &request));
                 match chosen {
                     Some(pane_menu::Choice::MoveToWorkspace) => {
                         pending_workspace_menu =

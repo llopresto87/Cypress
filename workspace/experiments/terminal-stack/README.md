@@ -190,7 +190,7 @@ Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings
 | Ctrl+Shift+B | Bookmarks |
 | Ctrl+Shift+S | Settings |
 | Ctrl+Shift+K | Search project (plain Ctrl+K stays with the terminal) |
-| Ctrl+Shift+M | Open the selected pane's menu |
+| Ctrl+Shift+M | Open the selected pane's menu, its first available item highlighted |
 | Ctrl+Shift+R, F2 | Rename the selected console (F2 only when no program takes the key) |
 | Ctrl+Shift+E | Move the keyboard into the sidebar |
 | Ctrl+Shift+H / V | Split below / right |
