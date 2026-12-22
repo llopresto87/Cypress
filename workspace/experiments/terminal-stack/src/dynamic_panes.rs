@@ -7881,6 +7881,17 @@ pub(crate) fn run(
                             && ax_revision.is_none_or(|revision| inspector.ax_revision_is(revision))
                         {
                             let width = window.w();
+                            // Where the keyboard goes when the sidebar is left:
+                            // the console, also beside an open document; the
+                            // reader only where it covers the consoles (SPEC-0002
+                            // LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE).
+                            let reader_covers = work_area::presentation(
+                                inspector::Placement::Hidden,
+                                false,
+                                reader.as_ref(),
+                                width,
+                            )
+                            .reader_full;
                             focus.yield_terminal_find();
                             clear_console_input(&focus, &mut panes);
                             // A keyboard session is on the sidebar's list or on
@@ -7980,7 +7991,7 @@ pub(crate) fn run(
                                 inspector::Event::Toggle | inspector::Event::Close => {
                                     inspector.set_open(width, false);
                                     focus_inspector = None;
-                                    if reader.as_ref().is_some_and(reader::Reader::is_open) {
+                                    if reader_covers {
                                         restore_reader_focus = stamp;
                                     } else {
                                         restore_console_focus = stamp;

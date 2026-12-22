@@ -339,6 +339,22 @@ class KeyboardHandBack(unittest.TestCase):
             _, again = typed(session, "IB2", console=console)
             self.assertEqual(again, closed, "the inspector did not collapse")
 
+    def test_leaving_the_sidebar_beside_an_open_document_returns_the_keyboard(self):
+        # LEAVING_A_SURFACE_RETURNS_THE_KEYBOARD_TO_ITS_CONSOLE, a document
+        # open in the inspector: it never takes the keyboard on the way back.
+        with Session(projects=("orchard-demo",)) as session:
+            console = project_console(session)
+            session.click(*RIGHT_BAR)
+            time.sleep(0.4)
+            document_opened(self, session)
+            for name, keys, marker in (("Escape from Search project", ("ctrl+shift+k", "Escape"), "DS"),):
+                with self.subTest(leave=name):
+                    session.click(*LEFT_BESIDE_INSPECTOR)
+                    for key in keys:
+                        session.key(key)
+                        time.sleep(0.6)
+                    reaches(session, marker, console=console)
+
     def test_plain_terminal_inspector_button_toggles_and_returns_the_keyboard(self):
         # PLAIN_TERMINAL_RIGHT_BAR_BUTTON_TOGGLES_THE_INSPECTOR as well.
         with Session(projects=("orchard-demo",)) as session:
