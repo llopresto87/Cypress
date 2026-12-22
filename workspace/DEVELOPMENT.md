@@ -100,9 +100,10 @@ invariants of SPEC-0002 §4.7 after each click: run
 `Cypress/`, where the shards are the states G01, G02, G03, G04, G04S, G05, G06,
 G08, G12, G13, G21 and G30, and `--part K/N` splits a shard into slices that run
 at once. A shard too long for one run needs its slices, and the command line
-names the count (`SLICES` in `crawl.py`). Every left click also goes out as
-Shift, Ctrl and Alt clicks, with the modifier held around the button. The report
-lands under `workspace/.build/crawl/`. `--tree-walk` clicks the
+names the count (`SLICES` in `crawl.py`). Every part of a shard takes the same
+`--seed`; the command line refuses a part of several without one. Every left
+click also goes out as Shift, Ctrl and Alt clicks, with the modifier held around
+the button. The report lands under `workspace/.build/crawl/`. `--tree-walk` clicks the
 rectangles the app reports for its own controls instead of a grid, and needs a
 binary built with the test-only geometry dump into its own target directory,
 never a release path or `workspace/bin`:

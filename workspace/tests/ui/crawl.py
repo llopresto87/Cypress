@@ -11,7 +11,10 @@ A shard whose whole run passes the budget runs as slices (`SLICES`, SPEC-0002
 §5 Cost), each count the smallest that brings the shard's slowest measured
 part within 3060 s (85% of the 3600 s budget, the margin for a host running
 every slice at once); the command line refuses one of them without a
-`--part K/N` naming that many slices.
+`--part K/N` naming that many slices. Every part of a shard takes the same
+`--seed`: a part is every Nth point of the seed's permutation, so parts of
+different seeds overlap and leave points unclicked. The command line refuses a
+part of several without `--seed`, in every mode; a whole shard draws its own.
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -215,9 +218,9 @@ What one shard does (inventory §8.2, bounded):
 - cost, measured on the 1440x900 driver display: about 0.6 to 0.9 s a click
   (the process-per-call X tools), a reset 10 to 85 s by the number of
   consoles. With the modifier twins a 20 px shard is about four times its
-  plain clicks; `--part K/N` splits it into disjoint seeded slices (`SLICES`)
-  that run at once on separate private displays. Each report prints its
-  counts per invariant and per modifier.
+  plain clicks; `--part K/N` with one `--seed` splits it into disjoint slices
+  (`SLICES`) that run at once on separate private displays. Each report prints
+  its counts per invariant and per modifier.
 
 - (a) the tree walk, `--tree-walk`, replaces the grid on a binary built with
   `--features geometry-dump` into its own target directory (never a release
@@ -310,7 +313,8 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
-SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 9, "G21": 2}  # §5 Cost: slowest slice within 3060 s
+SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 9, "G21": 2,
+          "G30": 2}                         # §5 Cost: slowest slice within 3060 s
 # The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
 MODIFIERS = ("shift", "ctrl", "alt")
 HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
@@ -1721,6 +1725,11 @@ class Crawl:
         up; `self.rest` the reading before its own steps (the same where it
         has none), which is what the Escapes may legitimately return to."""
         s, rest, met = self.session, self.rest, self.latest
+        if click.plant == "shift-byte":     # its point, before the click is listed
+            if not self.learned.tokens or not self.consoles:
+                raise AssertionError("the shift-byte plant needs a located token grid; setup "
+                                     f"noted {self.learned.notes}")
+            click.x, click.y = self.learned.tokens[0][1][1]
         self.clicks += 1
         self.sent(click.label())
         self.grid_shifts_sent += console_shift(click)
@@ -1937,8 +1946,9 @@ class Crawl:
         `one_click`; `lost-session` stops the first console by its recorded
         PID; `sentinel-gone` erases the last console's row 1 by writing to
         that console's own terminal; `shift-byte` Shift-clicks the first
-        printed token and appends one byte to the first console's probe log
-        while the Shift is held; `stray-window` opens the Close console card;
+        printed token (`one_click` set its point) and appends one byte to the
+        first console's probe log while the Shift is held; `stray-window`
+        opens the Close console card;
         `menu` right-clicks the window's centre (G04's console: its context menu, one window more
         than the state's); `two-panels` opens Projects and shows Bookmarks'
         title strip at its place in an override-redirect image window, since
@@ -1964,10 +1974,6 @@ class Crawl:
         elif click.plant == "menu":
             s.xdotool("mousemove", *self.root(click.x, click.y), "click", "3", settle=0.1)
         elif click.plant == "shift-byte":
-            if not self.learned.tokens or not self.consoles:
-                raise AssertionError("the shift-byte plant needs a located token grid; setup "
-                                     f"noted {self.learned.notes}")
-            click.x, click.y = self.learned.tokens[0][1][1]
             log = self.consoles[0].log
 
             def byte() -> None:
@@ -2026,8 +2032,8 @@ class Crawl:
         added = now["session_pids"] - state["session_pids"]
         same = [b["sentinel_lines"] for b in (state, rest) if b["inspector"] == after["inspector"]]
         sentinel = self.sentinel_verdict(after, same) if same else "unjudged"
-        proving = sentinel == "lost" and not destructive
-        if proving and self.selected(after, same):
+        proof = self.selected(after, same) if sentinel == "lost" and not destructive else None
+        if proof:
             self.highlighted.append(click.label())
             sentinel = None
         keys = next((config_diff(state["config"], r["config"]) for r in (after, now)
@@ -2065,16 +2071,17 @@ class Crawl:
             self.check("I6", click, Undecided(detail))
         else:
             self.check("I6", click, None)
-        return proving
+        return proof is not None
 
-    def selected(self, after: dict, baselines: list[list]) -> bool:
+    def selected(self, after: dict, baselines: list[list]) -> bool | None:
         """Whether the sentinel lines that read lost show a selected word
-        (R84.4). For each pane whose strip is no baseline's: a plain click on
-        the blank row under its calibration block must bring a missing
-        baseline strip back, and then a double-click on the word must bring
-        back the strip that read lost, both exactly. The first alone would
-        pass a line hidden by something the click closes. The state has
-        drifted either way, so the reset that follows clears the selection."""
+        (R84.4); None, with no click sent, when they cannot be paired with the
+        baseline's missing lines. For each pane whose strip is no baseline's:
+        a plain click on the blank row under its calibration block must bring
+        a missing baseline strip back, and then a double-click on the word
+        must bring back the strip that read lost, both exactly. The first
+        alone would pass a line hidden by something the click closes. The lost lines are
+        drift in every case, so the reset that follows clears the selection."""
         s, width = self.session, self.geometry[2]
 
         def strips(frame: bytes) -> dict[tuple[int, int, int, int], bytes]:
@@ -2087,7 +2094,7 @@ class Crawl:
         lost = {block: strip for block, strip in shown.items()
                 if not any(strip in b for b in baselines)}
         if not lost or len(lost) != len(lines):
-            return False
+            return None
         for block, strip in lost.items():
             x, y, w, h = block
             s.xdotool("mousemove", *self.root(x + w // 2, y + h + h // 2), "click", "1", settle=0.3)
@@ -2535,6 +2542,9 @@ def main(argv: list[str]) -> int:
         parser.error(f"{args.shard} runs as {slices} slices (SPEC-0002 §5 Cost), not {parts}")
     if not os.path.isabs(args.binary):
         parser.error("--binary takes an absolute path")
+    if int(parts) > 1 and args.seed is None:
+        parser.error(f"--part {part}/{parts} needs --seed: every part of a shard takes the same "
+                     "seed, or the parts overlap and leave points unclicked")
     seed = args.seed if args.seed is not None else secrets.randbelow(2 ** 31)
     run = (f"{args.shard}_{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}_"
            f"{secrets.token_hex(2)}")
