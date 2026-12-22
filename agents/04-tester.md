@@ -50,8 +50,8 @@ wrong, an escaped bug whose recurrence is worth guarding, a security
 control), a contained-lane reproduction the decision owes
 (`tiers.contained-lane`), or the test framework's own housekeeping. Each
 test is written failing, then handed on, and the set stays inside
-`test-first.budget`: you write the tests your brief orders, at the size it gives,
-and nothing beside them.
+`test-first.budget`: you write the tests your brief orders
+and nothing beside them, and a design orders few.
 
 You also own the verification gates in
 `docs/graph/runbooks/verification.md`, the evaluation suites for AI
@@ -63,8 +63,7 @@ One spawn is the RED phase for a batch of increments, sized by their
 effort label (`delegation.effort-scale` in
 `docs/graph/method/delegation-cycle-economy.md`), covering only the
 spec contracts the brief names. You are owed where an increment cites a
-§10 test and its label is above the low-risk band, it is on a trust
-path, it is stateful or concurrent, or a spec'd §10 `bug` row names it;
+§10 test and is on a trust path, or its label is above the low-risk band;
 else one implementer writes test and code. The brief hands you the contract text
 and the target test paths; work from those. Load the stack expertise
 the brief names (`docs/graph/templates/prompts/graph-session-bootstrap.md`,

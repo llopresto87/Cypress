@@ -669,9 +669,8 @@ its result, and a `Review:` is confirmed by the reviewer in REVIEW.
 Nothing about it is recorded as red, and nothing about it is an
 exception.
 
-The merged path (`tiers.execution-paths`): a Path C increment in the
-low-risk band (every label but `hard`) off trust paths, not stateful or
-concurrent and not a bug reproduction in a spec'd increment, or a T2
+The merged path (`tiers.execution-paths`): a Path C increment off trust
+paths, whatever its label, or a T2
 increment whose RED is mechanical over one contract (or, on the
 contained lane, one defect), is briefed whole to `implementer`
 (`brief.py --kind merged`). It sees the test fail for the right reason

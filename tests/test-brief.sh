@@ -703,24 +703,13 @@ got="$(mg 3 implementer merged 9,10)"
 got="$(mg 4 tester red 9 --label low)"
 [[ "${got%%|*}" == 0 ]] && ! grep -q "one implementer spawn" <<<"$got" || { bad "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER" "tester brief: $got"; x571=1; }
 [[ $x571 == 0 ]] && ok "X571 TRUST_PATH_INCREMENT_OWES_A_TESTER: a trust-path increment, or any in a plant that marks no trust path, is refused the merged brief and composes a tester RED brief"
-x572=0; got="$(mg 5 implementer merged 5,6)"
-[[ "${got%%|*}" == 2 ]] && grep -q "increments 5,6 owe a tester RED spawn: label hard is above the low-risk band (low, medium-low, medium, medium-hard)" <<<"$got" \
-  || { bad "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER" "medium: $got"; x572=1; }
-[[ "$(rc_of 6 tester red 5 --label hard)" == 0 ]] || { bad "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER" "tester brief refused"; x572=1; }
-[[ $x572 == 0 ]] && ok "X572 ABOVE_BAND_INCREMENT_OWES_A_TESTER: an increment above the low-risk band is refused the merged brief and composes a tester RED brief"
-x573=0; got="$(mg 7 implementer merged 11)"
-[[ "${got%%|*}" == 2 ]] && grep -q "increment 11 owes a tester RED spawn: its test reproduces a bug (SPEC-0009 §10 origin bug)" <<<"$got" \
-  || { bad "X573 STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER" "bug: $got"; x573=1; }
-got="$(mg 8 implementer merged 1,3 --alone "a shared counter")"
-[[ "${got%%|*}" == 2 ]] && grep -q "increments 1,3 owe a tester RED spawn: stateful or concurrent (a shared counter)" <<<"$got" \
-  || { bad "X573 STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER" "concurrent: $got"; x573=1; }
-[[ "$(rc_of 9 tester red 11 --label medium-low)" == 0 ]] || { bad "X573 STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER" "tester brief refused"; x573=1; }
-[[ $x573 == 0 ]] && ok "X573 STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER: a bug reproduction or a stateful or concurrent increment is refused the merged brief and composes a tester RED brief"
+x=0; for q in "5,6" "11" "1,3 --alone"; do set -- $q; got="$(mg 5 implementer merged "$1" ${2:+"$2" "a shared counter"})"; [[ "${got%%|*}" == 0 ]] || { x=1; bad "X573 HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER" "$q: $got"; }; done
+[[ $x == 0 ]] && ok "X573 HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER: off trust paths a hard, a concurrent and a bug-reproducing increment each compose one implementer brief"
 x574=0; EN="$T/docs/graph/method/delegation-cycle-economy.md"; cp "$EN" "$T/economy.bak"
 [[ "$(rc_of 10 implementer merged 8)" == 0 ]] || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "medium-low refused under the default"; x574=1; }
 "$PY" - "$EN" <<'PY' || { bad "X574 LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE" "no band line in the node"; x574=1; }
 import sys
-p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low`, `medium-low`, `medium` and `medium-hard` ("
+p = sys.argv[1]; t = open(p).read(); old = "**The low-risk band** is `low`, `medium-low`, `medium`, `medium-hard` and `hard` ("
 assert t.count(old) == 1, "band line"
 open(p, "w").write(t.replace(old, "**The low-risk band** is `low` ("))
 PY
@@ -738,12 +727,12 @@ x749=0; got="$(mg 12 implementer merged 14)"
 got="$(mg 12c tester red 14 --label low)"      # the tester path reads the same determination: no test cited, no RED writer
 [[ "${got%%|*}" == 2 ]] && grep -q "cite no §10 test, so no RED writer is owed" <<<"$got" || { bad "X749 NO_TEST_INCREMENT_OWES_NO_TESTER" "tester for a no-test row: $got"; x749=1; }
 [[ $x749 == 0 ]] && ok "X749 NO_TEST_INCREMENT_OWES_NO_TESTER: an increment above the band that cites no §10 test is sent to a GREEN brief, never to a tester"
-# X994 BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE: said before a test exists
+# X994 BRIEF_ORDERS_THE_TESTS: said before a test exists
 x=0; body() { "$PY" docs/graph/brief.py --role implementer --unit e8 --plan "$d/grill.md" --task t --route r --part part.txt "$@" 2>/dev/null; }
-o="$(cd "$T" && body --kind merged --increments 1,12b3 --spawn-id e8.94)"; grep -q 'Write the 2 tests the plan orders for increment 1, 12b3 and no others, about 80 lines in all' <<<"$o" || x=1
+o="$(cd "$T" && body --kind merged --increments 1,12b3 --spawn-id e8.94)"; grep -q 'Write the 2 tests the plan orders for increment 1, 12b3 and no others\.' <<<"$o" || x=1
 f="$(cd "$T" && body --kind fix --increments 1 --label low --spawn-id e8.95)"; grep -q 'Write no new test. Fix the cause' <<<"$f" || x=1
-[[ $x == 0 ]] && ok "X994 BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE: the brief gives the count and the total lines, and a fix writes none" \
-  || bad "X994 BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE" "$(grep -A3 'Tests to write (test' <<<"$o$f")"
+[[ $x == 0 ]] && ok "X994 BRIEF_ORDERS_THE_TESTS: the brief gives the count, and a fix writes none" \
+  || bad "X994 BRIEF_ORDERS_THE_TESTS" "$(grep -A3 'Tests to write (test' <<<"$o$f")"
 
 x575=0; got="$(mg 12 tester red 1 --label low)"
 [[ "${got%%|*}" == 2 ]] && grep -qF "brief: increment 1 is in the low-risk band off trust paths: one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason" <<<"$got" \
@@ -772,11 +761,9 @@ x731=0; got="$(mg 15 implementer merged 13)"
   && ! grep -q "reproduces a bug" <<<"$got" \
   || { bad "X731 CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS" "trust path: $got"; x731=1; }
 [[ $x731 == 0 ]] && ok "X731 CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS: a contained-lane defect on a trust path owes a tester for the trust path, never for the reproduction"
-# X740 to X748 (SPEC-0008): the merged brief fails closed. A band, a trust-path
-# claim or a §10 origin that cannot be read refuses it, naming what could not be
-# read and what fixes it, and the tester brief still composes; a `design`-origin
-# §10 row keeps the merged brief that a `bug`-origin row on the same increment
-# refuses. Increments 1,3 (low, off the trust path crosscut.vault claims)
+# X740 to X746 (SPEC-0008): the merged brief fails closed. A band or a trust-path
+# claim that cannot be read refuses it, naming what could not be
+# read and what fixes it, and the tester brief still composes. Increments 1,3 (low, off the trust path crosscut.vault claims)
 # compose the merged brief whenever every reading answers (X570).
 "$PY" - "$d/grill.md" <<'PY'
 import sys
@@ -786,8 +773,7 @@ inc = lambda n, title, slug, files, tests, phase, dep: (
     f"- Rollback path: revert\n- Effort: low\n- Phase: {phase}\n- Depends on: {dep}\n\n")
 extra = (inc(14, "RED ledger", "SPEC-0001/LEDGER", "`tests/test_ledger.sh`", "ledger.case_one", "RED", "none")
          + inc(15, "GREEN ledger", "SPEC-0001/LEDGER", "app/vault/ledger.py", "none — increment 14 wrote them", "GREEN", "increment 14")
-         + inc(16, "RED tally", "SPEC-0001/TALLY", "the tally tests", "tally.case_one", "RED", "none")
-         + inc(17, "RED render", "SPEC-0010/RENDER_IS_STABLE", "`tests/test_render.sh`", "render.case_one", "RED", "none"))
+         + inc(16, "RED tally", "SPEC-0001/TALLY", "the tally tests", "tally.case_one", "RED", "none"))
 open(p, "w").write(t.replace("## 15. Changelog", extra + "## 15. Changelog"))
 PY
 refused() {  # refused LABEL CASE ID INCREMENTS WANT... -> the merged brief exits 2 naming each WANT; a tester brief composes
@@ -809,7 +795,7 @@ refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line removed" 20 1
 "$PY" - "$T/economy.bak" "$EN" <<'PY'
 import sys
 t = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low`, `medium-low`, `medium` and `medium-hard` (", "**The low-risk band** is the owner's to set (", 1))
+open(sys.argv[2], "w").write(t.replace("**The low-risk band** is `low`, `medium-low`, `medium`, `medium-hard` and `hard` (", "**The low-risk band** is the owner's to set (", 1))
 PY
 refused "X740 BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "band line naming no label" 21 1,3 "the low-risk band cannot be read" "names no label" || x740=1
 rm -f "$EN"
@@ -849,28 +835,6 @@ x746=0
 refused "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "an unquoted trust path" 29 14,15 "on a trust path (app/vault/ledger.py: crosscut.vault)" || x746=1
 refused "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "no path named" 30 16 "increment 16 names no path under Files touched" "name the files it touches" || x746=1
 [[ $x746 == 0 ]] && ok "X746 TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF: Files touched is read through grill-lint.py's path reader, and an increment naming no path refuses the merged brief"
-x747=0; SL="$T/docs/graph/spec-lint.py"; mv "$SL" "$T/spec-lint.away"
-refused "X747 BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "spec-lint.py missing" 31 11 "the §10 origins cannot be read" "spec-lint.py" "restore" || x747=1
-mv "$T/spec-lint.away" "$SL"
-S9="$T/docs/graph/specs/SPEC-0009-retry.md"; chmod 000 "$S9"
-if [[ ! -r "$S9" ]]; then
-  refused "X747 BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF" "spec unreadable" 32 11 "the §10 origins cannot be read" "SPEC-0009-retry.md" || x747=1
-fi
-chmod 644 "$S9"
-[[ $x747 == 0 ]] && ok "X747 BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF: a §10 origin the composer cannot read refuses the merged brief, naming what to restore"
-x748=0; S10="$T/docs/graph/specs/SPEC-0010-render.md"
-printf '# SPEC-0010\n\n## 10. Test mapping\n\n| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |\n|---|---|---|---|---|\n| A page renders twice | tests/test_render.sh::render_is_stable | RENDER_IS_STABLE | design | pending |\n' > "$S10"
-got="$(mg 33 implementer merged 17)"
-[[ "${got%%|*}" == 0 ]] && grep -qF "write the test increment 17 cites" "$T/mg.out" \
-  || { bad "X748 DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF" "design origin refused: $got"; x748=1; }
-"$PY" - "$S10" <<'PY'
-import sys
-p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace("| design |", "| bug |", 1))
-PY
-got="$(mg 34 implementer merged 17)"
-[[ "${got%%|*}" == 2 ]] && grep -qF "increment 17 owes a tester RED spawn: its test reproduces a bug (SPEC-0010 §10 origin bug)" <<<"$got" \
-  || { bad "X748 DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF" "bug origin on the same increment: $got"; x748=1; }
-[[ $x748 == 0 ]] && ok "X748 DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF: a design-origin §10 row composes the merged brief; the same row of origin bug owes a tester"
 rm -f "$WV"
 rc=0; err="$(cd "$T" && "$PY" docs/graph/brief.py --role nobody --spawn-id s --task t --route r --part part.txt 2>&1 >/dev/null)" || rc=$?
 [[ $rc -ne 0 ]] && grep -qF "no agent charter named 'nobody'" <<<"$err" \

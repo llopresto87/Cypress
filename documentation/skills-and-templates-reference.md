@@ -1061,9 +1061,8 @@ enforcement point); chooses the cheapest evidence that would show the change
 wrong, an existing check, then a named run, then a review; and justifies any
 new test in one line of its spec §10 row: the defect it catches, who is hurt,
 why the existing evidence misses it, and why its level is right. A test with no
-such row is not written. A test is one example of about 40 lines
-(`test-first.budget`), ordered in one sentence and sized in the brief: one example stands for its
-class, and wording, positions and markup nobody depends on are not pinned. A review
+such row is not written. A spec orders at most one
+test for every four contracts (`test-first.budget`): one example stands for its class, and wording, positions and markup nobody depends on are not pinned. A review
 finding is not a new test by itself. Mutation proof and planted violations belong only to the
 classes `delegation.mutation-at-end` names.
 

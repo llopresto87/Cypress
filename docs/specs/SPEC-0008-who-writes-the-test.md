@@ -24,10 +24,9 @@ status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749,
 - **Related wiki pages:** none (stdlib Python and POSIX shell only)
 - **Design latitude:** narrow. The owner decided on 2026-11-10 that for
   low-risk logic off trust paths the implementer writes the test and the code
-  in one spawn, and that the low-risk band is the two lowest effort labels,
-  `low` and `medium-low`, recorded as a default the owner can move; the
-  owner decided on 2026-11-11 that a bug reproduction owes a tester when it
-  arrives as a §10 row of origin `bug` in a spec'd increment, and that a
+  in one spawn, under a band of effort labels the owner can move; on 2026-12-22
+  that band came to hold every label, so only a trust path owes a separate
+  tester. The owner decided on 2026-11-11 that a
   contained-lane defect fix keeps one worker writing the reproduction test
   and the fix, the test seen failing before the fix and kept, the reviewer a
   separate spawn
@@ -56,8 +55,7 @@ inside the band names the merged path to the caller and is composed anyway.
 ## 2. Scope
 
 In scope: the brief composer's merged kind, the reading of the band, the
-trust-path marking, the stateful or concurrent mark, the bug origin of a
-§10 row, and who removes a test that catches nothing (ADR-0034 OD3): the
+trust-path marking, and who removes a test that catches nothing (ADR-0034 OD3): the
 writer's charter and the mutation pass's per-test result. Out of scope: how the orchestrator records the RED of a merged spawn
 in the batch record (`delegation.green-self-test` says it records it from the
 hand-back), and the prose of the charters and nodes, which the reviewer judges.
@@ -101,20 +99,11 @@ names it and which shares a contract with it) is read with it.
 - **And:** a tester brief for the same increment composes, exit 0, and names
   no merged path
 
-### Contract: ABOVE_BAND_INCREMENT_OWES_A_TESTER
-- **Given:** a RED labelled `medium` with its own GREEN, off trust paths
+### Contract: HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
+- **Given:** a RED off trust paths labelled `hard`, one whose contract a §10 row of
+  origin `bug` covers, or one briefed with `--alone <reason>`
 - **When:** the merged brief is composed
-- **Then:** it exits 2 with `label medium is above the low-risk band (low, medium-low)`
-- **And:** a tester brief composes, exit 0
-
-### Contract: STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER
-- **Given:** a low-band RED in a spec'd increment (its `Spec contracts:`
-  cites a `SPEC-NNNN/SLUG`) whose contract a §10 risk row of origin `bug`
-  covers, or a low-band increment briefed with `--alone <reason>`
-- **When:** the merged brief is composed
-- **Then:** it exits 2 with `its test reproduces a bug (SPEC-NNNN §10 origin
-  bug)`, or `stateful or concurrent (<reason>)`
-- **And:** a tester brief composes, exit 0
+- **Then:** it composes, exit 0: one worker writes the code and its test
 
 ### Contract: LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE
 - **Given:** a `medium-low` RED off trust paths, which the default band admits
@@ -169,16 +158,7 @@ names it and which shares a contract with it) is read with it.
 - **And:** with `--tester-reason R` it composes (exit 0) and stderr records the
   reason, so a tester no rule owes is a decision someone stated
 
-### Contract: DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF
-- **Given:** a plant that marks a trust path, and a low-band RED off trust
-  paths in a spec'd increment whose contract a §10 risk row of origin
-  `design` covers
-- **When:** the merged brief is composed, then the row's origin is changed to
-  `bug` and it is composed again
-- **Then:** the first composition exits 0 with the merged brief, and the
-  second exits 2 with `its test reproduces a bug (SPEC-NNNN §10 origin bug)`
-
-The next three contracts hold the owner's decision of 2026-11-10 on its safe
+The next two contracts hold the owner's decision of 2026-11-10 on its safe
 side: a reading the composer cannot take is a doubt, and a doubt keeps the
 independent tester. Each refusal names what could not be read and what fixes
 it, and a tester brief for the same increments composes, exit 0.
@@ -211,12 +191,6 @@ it, and a tester brief for the same increments composes, exit 0.
   under Files touched, so its trust path cannot be read; name the files it
   touches`
 
-### Contract: BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
-- **Given:** a low-band spec'd RED off trust paths whose §10 rows are of no
-  `bug` origin, and `spec-lint.py` missing, or the cited spec unreadable
-- **When:** the merged brief is composed
-- **Then:** it exits 2 with `the §10 origins cannot be read: <what>; <the fix>`
-
 ### Contract: NO_TEST_INCREMENT_OWES_NO_TESTER
 - **Given:** an increment whose `Tests to write (RED)` reads `none — …`
   (its contracts are proved by a run, a review or a covered check), labelled
@@ -229,8 +203,7 @@ it, and a tester brief for the same increments composes, exit 0.
 ## 5. Non-functional requirements
 
 Stdlib Python only. The composer reads the plan and its `Files touched:` paths
-through `grill-lint.py`'s own field and path readers, the §10 rows through
-`spec-lint.py`'s own row reader, the nodes through `frontmatter.py`, and the
+through `grill-lint.py`'s own field and path readers, the nodes through `frontmatter.py`, and the
 trust claims through `graph-lint.py --trust-claims`; a tester brief's notice
 never blocks it. Every reading fails closed.
 
@@ -241,8 +214,7 @@ before the first `(`. The refusal: `brief: increment[s] N[,N] owe[s] a tester
 RED spawn: <reason>[; <reason>]; compose --role tester (delegation.effort-scale)`.
 A reading the composer cannot take is a reason of its own: `the low-risk band
 cannot be read: ...`, `the trust-path claims cannot be read: ...`, `increment
-N names no path under Files touched, ...` or `the §10 origins cannot be read:
-...`, each ending in what fixes it.
+N names no path under Files touched, ...`, each ending in what fixes it.
 
 ## 7. Failure modes
 
@@ -259,11 +231,6 @@ N names no path under Files touched, ...` or `the §10 origins cannot be read:
 - **Result:** the merged brief is refused, naming what could not be read and
   what fixes it (TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF)
 
-### Failure: BUG_ORIGINS_UNREADABLE
-- **Trigger:** `spec-lint.py` does not load, or a cited spec does not open
-- **Result:** the merged brief is refused, naming what to restore
-  (BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF)
-
 ## 8. Examples
 
 `brief.py --role implementer --kind merged --increments 5,6 --unit u` on a
@@ -276,10 +243,9 @@ low-risk band (low, medium-low); compose --role tester (delegation.effort-scale)
 - [x] AC-1: a low-band increment off trust paths composes one implementer
   brief, RED first; maps to LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF,
   TESTER_BRIEF_NAMES_THE_MERGED_PATH
-- [x] AC-2: a trust path, a label above the band, stateful or concurrent code
-  and a spec'd increment's bug reproduction keep a tester; maps to TRUST_PATH_INCREMENT_OWES_A_TESTER,
-  ABOVE_BAND_INCREMENT_OWES_A_TESTER,
-  STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER
+- [x] AC-2: a trust path keeps a tester, and hard, concurrent or bug work
+  off it does not; maps to TRUST_PATH_INCREMENT_OWES_A_TESTER,
+  HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
 - [x] AC-3: the band has one home the owner can move; maps to
   LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE
 - [x] AC-4: the worker that wrote a test that catches nothing removes it, and
@@ -290,12 +256,9 @@ low-risk band (low, medium-low); compose --role tester (delegation.effort-scale)
   tester; maps to
   CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF,
   CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS
-- [x] AC-6: a reading the composer cannot take keeps the tester, and only a
-  §10 row of origin `bug` counts as a bug reproduction; maps to
+- [x] AC-6: a reading the composer cannot take keeps the tester; maps to
   BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
-  TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
-  BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
-  DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF
+  TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
 - [x] AC-7: an increment that owes no new test is never sent to a tester;
   maps to NO_TEST_INCREMENT_OWES_NO_TESTER
 
@@ -307,15 +270,13 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 |---|---|---|---|---|
 | LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF | X570 merged brief composed and logged; no increments refused | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_PATH_INCREMENT_OWES_A_TESTER | X571 unmarked plant, marked trust path, tester brief composes | tests/test-brief.sh | integration (fresh install) | green |
-| ABOVE_BAND_INCREMENT_OWES_A_TESTER | X572 a medium increment | tests/test-brief.sh | integration (fresh install) | green |
-| STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER | X573 a bug-origin §10 row; `--alone` | tests/test-brief.sh | integration (fresh install) | green |
+| HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER | X573 a hard row, a bug-origin §10 row and `--alone` each compose one brief | tests/test-brief.sh | integration (fresh install) | green |
 | LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE | X574 the band line moved in the installed node | tests/test-brief.sh | integration (fresh install) | green |
 | CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF | X730 a contained-lane defect: merged brief composed and logged; the tester notice | tests/test-brief.sh | integration (fresh install) | green |
 | CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS | X731 a contained-lane defect on a trust path | tests/test-brief.sh | integration (fresh install) | green |
 | TESTER_BRIEF_NAMES_THE_MERGED_PATH | X575 the refusal on a tester brief, and the brief composed with a reason | tests/test-brief.sh | integration (fresh install) | green |
 | WRITER_REMOVES_A_TEST_THAT_CATCHES_NOTHING | X603 the installed charters' pointer resolves to a section holding each removal rule | tests/test-worth-check.sh | integration (fresh install) | green |
 | MUTATION_PASS_REPORTS_EACH_TEST | X604 the installed mutation-at-end section: a line per test, mandatory classes unchanged | tests/test-worth-check.sh | integration (fresh install) | green |
-| DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF | X748 a design-origin §10 row composes; the same row of origin bug owes a tester | tests/test-brief.sh | integration (fresh install) | green |
 | BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X740 band line removed, naming no label, node missing; restored band composes | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X741 the nodes directory missing | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X742 a node with unterminated frontmatter | tests/test-brief.sh | integration (fresh install) | green |
@@ -323,11 +284,9 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X744 a trust crosscut below nodes/ | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X745 graph-lint.py --trust-claims not answering | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X746 an unquoted trust path; an increment naming no path | tests/test-brief.sh | integration (fresh install) | green |
-| BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X747 spec-lint.py missing; the cited spec unreadable | tests/test-brief.sh | integration (fresh install) | green |
 | NO_TEST_INCREMENT_OWES_NO_TESTER | X749 a `none` increment labelled `medium` and stateful, off trust paths | tests/test-brief.sh | integration (fresh install) | green |
 | BAND_LINE_MISSING | X740 (BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_CLAIMS_UNREADABLE | X741 to X746 (TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
-| BUG_ORIGINS_UNREADABLE | X747 (BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF) | tests/test-brief.sh | integration (fresh install) | green |
 
 ## 11. Open questions
 
@@ -398,3 +357,9 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
   before, it composed with a notice. TESTER_BRIEF_NAMES_THE_MERGED_PATH amended,
   X575 extended, X730's tester case now expects the refusal.
 - 2026-12-22 — The low-risk band is `low` to `medium-hard`, and a plant that marks no trust path takes each cited spec's own `Trust path: no` as the answer (X571, X572). A tester who wrote before the code existed could not size a test against it: in one project built from scratch, 838 tester runs wrote most of 2.5 lines of test per line of code, and two of 534 large briefs set a limit. This supersedes the owner's default of 2026-11-10 at the owner's request.
+- 2026-12-22 — A separate tester is owed only on a trust path. The band holds every label;
+  ABOVE_BAND_INCREMENT_OWES_A_TESTER is retired (LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE
+  holds a band the owner narrows) and STATEFUL_CONCURRENT_OR_BUG_REPRODUCTION_OWES_A_TESTER
+  became HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER, which also retires
+  BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF and DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF: the owner ruled that far too much
+  effort goes into tests compared with building the product.

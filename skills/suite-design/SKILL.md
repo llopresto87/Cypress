@@ -56,18 +56,23 @@ decisions produce and shrinks one that is inherited or has outgrown its code.
   they are written, not deduped after, and on 2026-11-10 that the RED
   writer may drop or merge, never add. Planned whole, the set is written
   beside its code: the worker who writes an increment writes its cited tests
-  (`tiers.execution-paths`). Only tests a separate `tester` owes, on trust paths
-  and `hard` work, are written ahead, and those REDs carry no `Depends on:`
+  (`tiers.execution-paths`). Only tests a separate `tester` owes, on trust paths,
+  are written ahead, and those REDs carry no `Depends on:`
   among one another so they share one wave (`delegation.waves`). The mutation
   pass runs once, at the end. The set as a whole stays smaller than the code it
   covers (`test-first.budget`).
 
-- **A row orders one example, in one sentence.** It says what breaks and for
-  whom, in at most 300 characters, and `spec-lint.py` refuses a longer row while
-  its test is unwritten. Whatever a row lists gets built: rows that spelled out
-  every limit, input and method have produced tests of 160 lines where 35 is
-  usual. The writer picks the input. A later finding or ruling never adds a
-  sub-case to a row; it fixes the code, or it names a new victim and is a row.
+- **Few tests, chosen for harm.** A spec orders at most one test for every four
+  contracts, and three when it is small. Start with the one test that shows the
+  feature working end to end; add another only for a failure that loses money or
+  data, opens access, or gives a wrong result somebody acts on. Everything else
+  is proved by running the feature once, by a review or by an existing test.
+  `spec-lint.py` refuses a longer list while any of it is unwritten. A real need
+  for more is the owner's: `Test limit: N — <why>` in §0.
+- **A row orders one example, in one sentence**, at most 300 characters, so ten
+  cases do not hide in one test. The writer picks the input. A later finding or
+  ruling never adds a sub-case to a row: it fixes the code, or it names a new
+  victim and takes a place within the limit.
 
 - **Keep the conditions that matter together.** At the decision that
   consumes the data, name a plausible mistake the proposed check would

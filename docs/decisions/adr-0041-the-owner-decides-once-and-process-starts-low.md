@@ -74,14 +74,15 @@ would keep about 68% of that test code.
    runs the full suite once, when the batch is done. The owner ruled this on
    2026-12-22.
 
-7. **Tests stay smaller than the code they test.** Off trust paths and below
-   `hard`, the worker who writes the code writes its test. The size is set where a test
-   is ordered: a §10 row is one sentence, and the brief gives the number of tests
-   and their lines. In the project with the worst ratio one test took 163 lines,
-   against 33 to 37 in three others, because its rows listed every input, limit
-   and method and later findings added more. The owner ruled on 2026-12-22 that
-   refusing the commit is too drastic and comes after the waste, so what was
-   written is reported and reviewed, and nothing blocks on it. A finding or a
+7. **Few tests, and most effort on the product.** In the project with the worst
+   ratio, testers took 33% of all agent tokens and implementers 23%, and its specs
+   ordered 1,387 tests for 799 contracts. A spec now orders at most one test for
+   every four contracts, each in one sentence, checked before any is written. The
+   worker who writes the code writes its test, whatever the label; only a trust
+   path keeps a separate tester. The owner ruled on 2026-12-22 that the problem is
+   too many tests and too much effort on them, not the length of one, and that
+   refusing a commit is too drastic. What was written is reported and reviewed.
+   One in four is a judgment, not a measurement; the owner can raise it per spec. A finding or a
    surviving mutant is not a new test. This supersedes two owner defaults: one
    RED wave for a whole spec (2026-10-14) and the two-label band (2026-11-10).
 

@@ -116,6 +116,7 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|fixtures|testdata|android
 NOT_OURS_RE = re.compile(r"^(docs/graph|\.[\w-]+)/|(^|/)(node_modules|vendor|third_party|dist|build|target|generated)/|\.min\.")
 CODE_EXT = frozenset("c cc cpp cs cu css dart ex go groovy h hpp java js jsx kt kts lua m mjs php pl py rb rs scala scss "
                      "sh sql svelte swift ts tsx vue".split())
+TEST_FLOOR = 60   # added test lines under which size is not a question (`test-first.budget`)
 TEST_CASE_RE = (r"^[[:space:]]*(@(Test|ParameterizedTest|RepeatedTest)([^A-Za-z]|$)|(async )?def test_|func Test"
                 r"|#\[(tokio::)?test\]|(it|test|testWidgets)(\.[a-z]+)?\()")     # POSIX: git grep on macOS has no \s or \b
 NOT_PROSE_WORKERS = ("reviewer", "architect", "security", "devils-advocate")
@@ -1139,7 +1140,7 @@ class Cycle:
         if r not in cache:
             brief = self._brief()
             try:
-                owed, _h, cites = brief.who_writes_the_test(self.plan, str(r), "", False, cycle=self)
+                owed, _h, cites = brief.who_writes_the_test(self.plan, str(r), False, cycle=self)
                 cache[r] = "none" if not cites else "tester" if owed else "merged"
             except (Exception, SystemExit):
                 cache[r] = "unread"
@@ -1673,15 +1674,14 @@ class Cycle:
         return test, code, max(self.gl.ordered_tests(self.gl.fields(self.inc_blocks[m][1]).get("Tests to write (RED)", "")) for m in names)
 
     def test_budget(self, n: str) -> list[str]:
-        """What the increment's tests took against what was ordered. It informs, and never fails."""
+        """The increment's tests against its code. It informs, and never fails."""
         size = self.test_size(n)
         if size is None:
             return ["test size: NOT ESTABLISHED — git cannot compare this work with its start"]
         test, code, ordered = size
-        out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered, about {ordered * self.gl.TEST_LINES} lines"]
-        if test > max(1, ordered) * self.gl.TEST_LINES * 3 // 2:
-            out.append("  larger than ordered: take out the cases, inputs and setup the order does not name, or say in the "
-                       "handback why this test cannot be smaller")
+        out = [f"test size: {test:+d} test lines, {code:+d} code lines; {ordered} test(s) ordered"]
+        if test > max(TEST_FLOOR, code):
+            out.append("  more test than product: take out what the order does not name, or say in the handback why it is needed")
         return out
 
     def precheck(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:

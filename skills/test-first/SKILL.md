@@ -100,15 +100,14 @@ with the proposed test, and no method, template, role or lint owes one.
 
 Three limits hold for every check the procedure keeps:
 
-- **A test is one example, about 40 lines (`test-first.budget`).** Setup
-  included, and all an increment's tests together stay smaller than its code. The
-  brief says which tests to write and how many lines they may take, before any
-  exists; `cycle.py precheck` prints what they took. One case for each way the
-  behavior can really fail and hurt someone; one example stands for its class. Do
-  not pin exact wording, positions, markup, log text or order unless a caller
-  depends on it, nor attack a file only the team writes. A test never
-  re-implements the code under test. Large tests come from orders that list every
-  input, so the order stays one sentence (`suite-design.set`).
+- **Building the product is the work; its tests are the small part
+  (`test-first.budget`).** Test code and the effort spent on it stay well under
+  what the product takes. A spec orders at most one test for every four contracts
+  (`suite-design.set`), and the worker who writes the code writes them. The
+  brief says how many and to write no others; `cycle.py precheck` prints test
+  against code. One example stands for its class. Do not pin exact wording,
+  positions, markup, log text or order unless a caller depends on it, nor attack
+  a file only the team writes. A test never re-implements the code under test.
 - **A finding or a surviving mutant is not a new test.** Fix the cause and
   re-run what exposed it. When it must stay guarded, tighten the assertion that
   should have caught it; a new case needs its own victim and fits the budget.

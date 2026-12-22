@@ -865,15 +865,16 @@ this nothing.
    that still apply are written into the plan's §4 with their words and dates
    (`vcs-posture.publish-authorization`).
 
-4. **Test orders that produce oversized tests.** Take every §10 row whose test
-   is still `pending` and longer than one sentence, and shorten it to what breaks
-   and for whom; drop a row, or the part of one, that names no victim. Do this on
-   paper before anything is built from it: `spec-lint.py` lists them. Then run
-   `python3 docs/graph/cycle.py test-size --largest 10` and report the ratio, the
-   lines per test and those files. Where tests exceed code, propose one trim as its
-   own unit of work, which the owner starts (`suite-design.shrink`): exact wording
-   and positions, repeated variants of one failure, and tests of files only the
-   team writes go first. Graft itself changes no test.
+4. **Specs that order too many tests.** Run `python3 docs/graph/spec-lint.py`. For
+   each spec it names as over its limit, drop the unwritten tests that protect
+   neither money, data, access nor a result somebody acts on (`accepted, untested —
+   <why>`, or a `run`), and shorten the rest to one sentence. This is done on paper,
+   before anything is built from them. Then run `python3 docs/graph/cycle.py
+   test-size --largest 10` and report the ratio and those files. Where tests exceed
+   code, propose one trim as its own unit of work, which the owner starts
+   (`suite-design.shrink`): repeated variants of one failure, exact wording and
+   positions, and tests of files only the team writes go first. Graft itself
+   changes no test.
 
 `graft.gate.decision-flow` checks it.
 
@@ -1517,7 +1518,7 @@ files against the ledger and the record, after every remedy has run.
 | `graft.gate.status-register` | a migrated plant's lifecycle status is queryable and agrees with its index rows | `python3 docs/graph/status-register.py --root docs/graph` | BLOCK, or N-A where no status migration was ratified | soft |
 | `graft.gate.plans` | the upgraded engines raise no new defect over the plans the plant already has, so the next work session starts on a green plan | `python3 docs/graph/grill-lint.py` and `python3 docs/graph/spec-lint.py` on the plant before the graft and again after it; `tools/graft-run.py` runs both on the stage copy and names each defect present only after the upgrade (a new rule over an existing §6 row, for example an unpressed `expensive` decision); defects the plans already had are counted, not gated | BLOCK: put each raised defect to the owner as a numbered decision (Phase 8) with its remedy, for a press verdict the pass or `waived by owner <date>`, and record the answer in the plan before the next work session; a work session that meets the defect at its gate is doing a graft's unfinished work | soft |
 | `graft.gate.prose` | the prose this graft authored into the plant meets the plant's own prose floor | `python3 docs/graph/prose-lint.py --file <node>` for each node Phases 4–6 wrote or re-wove (`--against <rev>` where the plant's Git state names one) | BLOCK the item: re-author; never lower the linter | soft |
-| `graft.gate.decision-flow` | from a base older than 13.0.0: no ADR stays `proposed` on an answer the owner already gave, and no plant-owned text still asks the owner for a commit, a review, a close-out or a status change and no unwritten test is ordered in more than a sentence | `python3 docs/graph/status-register.py --by-kind adr`, read with the record's list under "Status migrated", and `python3 docs/graph/spec-lint.py`; each ADR still `proposed` names the open question it waits on | settle the row from the owner's recorded words, or list it as an open question | judgment |
+| `graft.gate.decision-flow` | from a base older than 13.0.0: no ADR stays `proposed` on an answer the owner already gave, and no plant-owned text still asks the owner for a commit, a review, a close-out or a status change and no spec orders more unwritten tests than its limit | `python3 docs/graph/status-register.py --by-kind adr`, read with the record's list under "Status migrated", and `python3 docs/graph/spec-lint.py`; each ADR still `proposed` names the open question it waits on | settle the row from the owner's recorded words, or list it as an open question | judgment |
 | `graft.gate.adopted-instructions` | every project instruction file the kernel replaced has a ledger row and an owner | list this graft's kernel backups (`ls <plant>/CLAUDE.md.bak-<date>-* <plant>/AGENTS.md.bak-<date>-* <plant>/.github/copilot-instructions.md.bak-<date>-*`) and match each against `docs/graph/plans/adopted-instructions.md`. Exempt only byte-identical copies of a seed kernel, current, base or any earlier one, optionally preceded by the exact compose import and blank line. No backups and no ledger file is **nothing to report**; backups all matched by rows is the healthy replacement; a backup with no row is *Reversibility* (b) 3, the case that is permanent | report every unstruck row and hand it to `docs-librarian`: open librarian work, not a defect of this graft. BLOCK on an unmatched backup and file it by hand | detective |
 | `graft.gate.recreated-nodes` | a node the installer re-created is re-applied or ratified, so no deliberate deletion is silently reverted | `.cypress/recreated-nodes.txt`, this run's whole list (the next run rewrites it, so read it before any remedy re-runs the installer), less each node the ledger classes SEED-NEW: new in the seed, it was never the plant's to delete | report each path; a deliberate deletion the steward confirms is re-applied, else ratified in the plant's record | detective |
 | `graft.gate.roster-delta` | the specialists this graft added or renamed are handed to the plant's next session | diff the plant's `docs/graph/agents/` against the base seed's roster; cite `delegation.harness-registration` | report: this session cannot verify them spawnable, and saying it did would be the claim the fact exists to prevent | detective |

@@ -655,6 +655,12 @@ case_contract_form_is_read() {
   kinds_reset; kedit '| A valid form is refused and the customer cannot submit |' "| $long |"; run_rc 0 klint
   hasnt 'orders a test in'; kedit '| design | green |' '| design | pending |'
   run_rc 1 klint; has -F 'orders a test in 319 characters, over 300'
+  # few tests: a longer list is refused until it is cut, or the owner raises it
+  kinds_reset; for i in 1 2 3; do kedit "$TEST_ROW" "$TEST_ROW
+${TEST_ROW/| green |/| pending |}"; done
+  run_rc 1 klint; has -F '§10 orders 4 tests for 4 contracts, over 3; 3 not written yet'
+  kedit '- **Contract form:** kinds' '- **Contract form:** kinds
+- **Test limit:** 4 — the owner asked for all of them'; klint > "$TMP/o" 2>&1 || true; out="$(cat "$TMP/o")"; hasnt '§10 orders'
   # the same spec without the form line and without Check lines is legacy:
   # every contract owes a §10 row of its own, as before
   kinds_reset; kedit '- **Contract form:** kinds' ''

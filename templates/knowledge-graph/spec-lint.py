@@ -433,6 +433,8 @@ def check_evidence(value: str, live: bool) -> tuple[str, str | None, str]:
     return kind, None, ""
 
 
+TESTS_PER = 4        # contracts to one test, and never fewer than three tests (`suite-design.set`)
+TEST_LIMIT_RE = re.compile(r"^\s*-\s*\**Test limit:\**\s*(\d+)\s+[—–-]+\s+\S", re.M)     # §0, the owner's own number and why
 ORDER_CHARS = 300   # a §10 row orders one example; a longer one orders many (`suite-design.set`)
 
 
@@ -510,6 +512,16 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
     # A converted spec keeps its legacy §10 until the architect designs one by
     # risk: with no risk table, a test contract keeps the legacy link.
     form["risk_table"] = bool(rrows)
+    planned = [r for r in rrows if not re.match(r"accepted,?\s+untested\b", r["test"], re.I)
+               and not re.search(r"\bdropped:|\bremoved:|\bmerged into\b", r["status"], re.I)]
+    unwritten = [r for r in planned if r["status"].lower().startswith("pending")]
+    own = TEST_LIMIT_RE.search(secs.get(0, ""))
+    limit = int(own.group(1)) if own else max(3, len(checks) // TESTS_PER)
+    if unwritten and len(planned) > limit:
+        fails.append(f"{spec.name}: §10 orders {len(planned)} tests for {len(checks)} contracts, over {limit}; "
+                     f"{len(unwritten)} not written yet. Keep those that protect money, data, access or a result somebody "
+                     f"acts on, let one test cover several contracts, and prove the rest by a run, a review or an existing "
+                     f"test (suite-design.set)")
     for row in rrows:
         where = f"{spec.name}:{row['line']}"
         covers = [t.strip().strip("`").strip() for t in row["covers"].split(",")]

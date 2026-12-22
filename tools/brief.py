@@ -75,15 +75,13 @@ ITEM counts Acceptance bullets from one. The caller chooses the case.
 `--role implementer --kind merged --increments N[,N] --unit U` composes the one
 implementer brief of the merged path (`tiers.execution-paths`): the briefed
 increments, with each cited RED's own GREEN, must sit inside the low-risk band
-the `delegation.effort-scale` line names, off every trust path the plant marks,
-not stateful or concurrent (`--alone`), and, where a spec contract is cited,
-reproduce no bug (a §10 row of origin `bug`); a contained-lane defect, which
-cites no spec contract, keeps one worker for its reproduction. Otherwise exit 2 with one line naming every reason a tester RED
+the `delegation.effort-scale` line names, off every trust path the plant
+marks. Otherwise exit 2 with one line naming every reason a tester RED
 spawn is owed; a plant that marks no trust path reads the doubt as one. Every
 reading fails closed: a band line, a trust-path claim (the nodes directory, a
 node that does not open or parse, a crosscut below `nodes/`, an increment
 naming no path in `Files touched:`, read through grill-lint.py's own path
-reader, or graph-lint.py not answering) or a §10 origin that cannot be read is
+reader, or graph-lint.py not answering) that cannot be read is
 a reason of its own, naming what could not be read and what fixes it. The
 brief gains a section asking for the test seen failing before the code and
 both runs recorded, the effort is the `increment` row's, and the spawn record
@@ -745,13 +743,13 @@ RUN_LINES = {
         "run the smallest one that settles it.",
 }
 # How a worker writes the tests its brief orders (test-first.budget).
-SIZE_LINE = ("Each takes about {lines} lines, its setup included, and shows one example of the behavior. Add no second input, edge value, "
-             "exact wording, position or internal check the order does not name. If one does not fit, "
-             "write the smallest that works and say so in the handback.")
+SIZE_LINE = ("The product is the work; its tests are the small part. Show one example of each behavior, add no case, input or check "
+             "the order does not name, and when a test costs more effort than the code it checks, keep the simplest one that "
+             "would catch the failure and say so in the handback.")
 
 
 def test_order(plan: Path, a, merged: list, cycle=None) -> str:
-    """Which tests this spawn writes, and how large: said before they exist."""
+    """Which tests this spawn writes, said before they exist."""
     if a.role == "implementer" and a.increments and not merged:
         return ("Write no new test. Fix the cause and re-run the check that showed it; where that check should have caught "
                 "more, tighten its assertion." if "fix" in a.kind else
@@ -759,16 +757,15 @@ def test_order(plan: Path, a, merged: list, cycle=None) -> str:
     mod = _load("cypress_grill_lint", "grill-lint.py")
     if not hasattr(mod, "ordered_tests"):      # an engine older than this tool, midway through a graft or a downgrade
         return "Write only the tests the task orders, each one short example of the behavior, its setup included."
-    size = SIZE_LINE.format(lines=mod.TEST_LINES)
     if a.kind == "findings":
         return ("Write one test for a finding only where no existing test or probe would catch it again, in the test file "
-                "that owns the behavior. " + size)
+                "that owns the behavior. " + SIZE_LINE)
     fields = [(n, f["Tests to write"]) for n, f in plan_fields(plan, a.increments, cycle) if f.get("Tests to write")]
     n = sum(mod.ordered_tests(v) for _n, v in fields)
     if not n:
-        return "Write a test only where the task orders one. " + size
+        return "Write a test only where the task orders one. " + SIZE_LINE
     return (f"Write the {n} test{'s' if n > 1 else ''} the plan orders for increment {', '.join(x for x, _v in fields)} and no "
-            f"others, about {n * mod.TEST_LINES} lines in all. " + size)
+            f"others. " + SIZE_LINE)
 
 
 HANDBACK_LINES = {
@@ -950,45 +947,7 @@ def trust_reasons(paths: dict, *, cycle=None) -> list[str]:
     return out
 
 
-def bug_origins(slugs: list[str], *, cycle=None) -> tuple[list[str], str]:
-    """(`SPEC-NNNN §10 origin bug` for each contract a §10 risk row of origin
-    `bug` covers, read through spec-lint.py's own row reader, "") or ([], the
-    reason the rows cannot be read), which refuses the merged brief (fail closed)."""
-    if not slugs:
-        return [], ""
-    unread = "the §10 origins cannot be read: "
-    observed = cycle.owner_inputs if cycle is not None else {}
-    if "reader" not in observed:
-        try:
-            observed["reader"] = _load("cypress_spec_lint", "spec-lint.py")
-        except Exception as e:
-            return [], unread + f"spec-lint.py does not load ({e.__class__.__name__}); restore docs/graph/spec-lint.py"
-    sl = observed["reader"]
-    out, closed = [], []
-    bugs = observed.setdefault("bugs", {})
-    wanted = {}
-    for ref in slugs:
-        sid, _, slug = ref.partition("/")
-        wanted.setdefault(sid, set()).add(slug)
-    for sid, names in wanted.items():
-        for f in sorted((GRAPH / "specs").glob(f"{sid}-*.md")):
-            if f not in bugs:
-                try:
-                    text = cycle.spec_text(f) if cycle is not None else f.read_text(encoding="utf-8")
-                    rows = sl.risk_rows(sl.section_lines(text, 10))
-                    bugs[f] = {s for r in rows if r["origin"].lower() == "bug"
-                               for s in re.findall(r"[A-Z][A-Z0-9_]+", r["covers"])}
-                except Exception as e:
-                    closed.append(f"{f.name} does not open ({getattr(e, 'strerror', None) or e.__class__.__name__})")
-                    continue
-            if names & bugs[f]:
-                out.append(f"{sid} §10 origin bug")
-    if closed:
-        return [], unread + "; ".join(sorted(set(closed))) + "; make it readable"
-    return sorted(set(out)), ""
-
-
-def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: bool, *, cycle=None):
+def who_writes_the_test(plan: Path, increments: str, security_path: bool, *, cycle=None):
     """(reasons a tester RED spawn is owed, hardest label, increments citing a §10 test)
     for the briefed increments (`delegation.effort-scale`); no reasons means one
     implementer writes the test and the code (`tiers.execution-paths`)."""
@@ -1035,17 +994,6 @@ def who_writes_the_test(plan: Path, increments: str, alone: str, security_path: 
         if reasons == [UNMARKED] and sids and all(spec_says_no_trust(s) for s in sids):
             reasons = []
         owed += reasons
-    words = " ".join(rows[n][0] + " " + " ".join(rows[n][1].values()) for n in wanted)
-    if alone or re.search(r"\b(stateful|concurren\w*)\b", words, re.I):
-        owed.append(f"stateful or concurrent ({alone or 'the increment says so'})")
-    # a bug reproduction owes a tester in a spec'd increment; a contained-lane
-    # defect (no spec contract over it, `tiers.contained-lane`) keeps one worker
-    specd = [n for n in cites if slugs(n)]
-    bugs, bugs_unread = bug_origins(sorted({s for n in specd for s in slugs(n)}), cycle=cycle)
-    if bugs_unread:
-        owed.append(bugs_unread)
-    if bugs or re.search(r"\b(bug|regression|reproduc\w*)\b", " ".join(rows[n][0] for n in specd), re.I):
-        owed.append(f"its test reproduces a bug ({', '.join(bugs) or 'the increment says so'})")
     return owed, hardest, cites
 
 
@@ -1349,7 +1297,7 @@ def main() -> int:
                 raise SystemExit("brief: --kind merged reads --increments and --unit, for --role implementer "
                                  "(tiers.execution-paths)")
             try:
-                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path, cycle=cycle)
+                owed, hardest, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle)
             except (OSError, ValueError, ImportError) as e:
                 raise SystemExit(f"brief: --kind merged cannot read the plan {a.plan}: {e}")
             # an increment that cites no §10 test owes no test, so no tester, whatever
@@ -1367,7 +1315,7 @@ def main() -> int:
                     .replace(f"{a.role} increment", f"{a.role} merged", 1)
         elif a.role == "tester" and a.increments:
             try:
-                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.alone, a.security_path, cycle=cycle)
+                owed, _h, cites = who_writes_the_test(Path(a.plan), a.increments, a.security_path, cycle=cycle)
             except (Exception, SystemExit):  # a notice never blocks a tester brief
                 owed, cites = ["unread"], []
             if not cites and owed != ["unread"] and a.kind in ("", "red", "red-trust") and not a.tester_reason.strip():

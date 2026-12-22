@@ -1968,16 +1968,16 @@ the line, and no row is refused for omitting it.
 - **Given:** an increment whose tests and code were written since its first brief
 - **When:** `precheck` or `test-size` runs
 - **Then:** `precheck` prints the net test and code lines over the files the row
-  and its own RED name, the tests ordered and their size at 40 lines each, and says
-  `larger than ordered` past one and a half times that, without failing;
-  `test-size` prints the project's test and code lines and the lines per test
+  and its own RED name, the tests ordered, and says `more test than
+  product` where that is so past 60 lines, without failing; `test-size` prints
+  the project's test and code lines and the lines per test
 
-### Contract: BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE
+### Contract: BRIEF_ORDERS_THE_TESTS
 - **Test file:** `tests/test-brief.sh`
 - **Given:** a tester or implementer brief
 - **When:** it is composed
-- **Then:** it says how many tests the plan orders, to write no others, and their
-  total lines; a brief for a fix, or for code whose tests exist, says to write none
+- **Then:** it says how many tests the plan orders, and to write no
+  others; a brief for a fix, or for code whose tests exist, says to write none
 
 ### Contract: CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS
 - **Test file:** `tests/test-cycle.sh`
@@ -3824,7 +3824,7 @@ gives.
 | CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES | X978 a missing leaf (bare and backticked), a `..` path and an absolute path to an existing spec, and a symlink out are refused naming increment and path, writing nothing; a leaf under a symlinked `docs/graph/design/` is recorded (the backticked and symlinked-directory cases seen red first, 2026-12-03); owed because a path out of the design leaves would silently fingerprint an unrelated file; seen red first; killed a mutant without the containment check | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES | X992 a decision naming only another contract holds nothing; one naming this contract, or none, holds it; owed because every ruling otherwise held every governed increment, 30 architect passes on one plant's spec | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET | X993 what was written is printed against what was ordered and an oversized test is named without failing; owed because the written rule alone was never applied: 4 of 534 large hand-backs mentioned size | tests/test-cycle.sh | integration (installed plant) | green |
-| BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE | X994 the brief names the count and total lines, and a fix writes none; owed because workers built whatever an unlimited order listed | tests/test-brief.sh | integration (installed plant) | green |
+| BRIEF_ORDERS_THE_TESTS | X994 the brief names the count, and a fix writes none; owed because workers built whatever an unlimited order listed | tests/test-brief.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS | X979 a refutation verdict and a date in a §6 table keep the design, a changed rationale holds it; owed because every verdict landing in a shared table otherwise held every governed increment; seen red against the whole-table digest | tests/test-cycle.sh | integration (installed plant) | green |
 | TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL | X951 one call records the spawn a transcript names once, names the one with several transcripts and the one with none, and a second call adds nothing; owed because the per-spawn call was a model turn per spawn | tests/test-brief.sh | fixture | green |
 | BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION | X952 `--direct` logs role `session`, `--log` prints it as `produced_by: session`, the Spawns line counts it apart, an empty condition is refused | tests/test-brief.sh | fixture | green |
@@ -4708,6 +4708,6 @@ kept outside the seed.
   CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES (X992). `brief.py`
   prints what each role may run and takes `--owner-order`, which X952 covers.
   X517's snapshot was taken again because every brief gained that line.
-- 2026-12-22 (version 0.37). Added BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE (X994). CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET now reports and never fails: a refusal after the tests are written wastes them, so the size is set in the order.
+- 2026-12-22 (version 0.37). Added BRIEF_ORDERS_THE_TESTS (X994). CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET now reports and never fails: a refusal after the tests are written wastes them, so the number is set in the order.
 
-- 2026-12-22 (version 0.37). Added BRIEF_ORDERS_THE_TESTS_AND_THEIR_SIZE (X994). CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET now reports and never fails: a refusal after the tests are written wastes them, so the size is set in the order.
+- 2026-12-22 (version 0.37). Added BRIEF_ORDERS_THE_TESTS (X994). CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET now reports and never fails: a refusal after the tests are written wastes them, so the number is set in the order.

@@ -255,9 +255,6 @@ def inc_key(n: str) -> tuple:
     return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n))
 
 
-TEST_LINES = 40   # what one ordered test may take, setup included (`test-first.budget`)
-
-
 def ordered_tests(field: str) -> int:
     """How many tests a §9 `Tests to write (RED)` field orders (`grill.increment-shape`)."""
     if not field.strip() or field.strip().lower().startswith("none"):

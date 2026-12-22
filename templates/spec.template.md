@@ -249,8 +249,9 @@ existing suite: `specify.flow`. Updated when tests are written.)
 One row per risk: what breaks, and for whom, if the test is absent, and,
 for a new test, in a few words why the existing evidence does not catch
 it. That cell is the test's whole justification: one sentence, at most 300
-characters, with no list of inputs, limits or methods (`suite-design.set`). The table stays short: the
-tests it plans are smaller than the code they cover (`test-first.budget`). The
+characters, with no list of inputs, limits or methods (`suite-design.set`). The table
+holds at most one test for every four contracts, three in a small spec; only the
+owner raises it, with `Test limit: N — <why>` in §0. The
 Covers cell is the link from a test to its contracts (a slug in the
 test's code is not needed). A row may cover several contracts and a
 contract may sit in several rows; every `test` contract is in the Covers
