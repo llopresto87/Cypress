@@ -8,11 +8,10 @@ driver of §6.11.
         [--tree-walk]
 
 A shard whose whole run passes the budget runs as slices (`SLICES`, SPEC-0002
-§5 Cost): G04S as two, G04 as four, G13 as nine, G06 and G12 as twelve,
-each the smallest count that brings the shard's slowest measured part within
-3060 s (85% of the 3600 s budget, the margin for a host running every slice
-at once); the command line refuses one of them without a `--part K/N` naming
-that many slices.
+§5 Cost), each count the smallest that brings the shard's slowest measured
+part within 3060 s (85% of the 3600 s budget, the margin for a host running
+every slice at once); the command line refuses one of them without a
+`--part K/N` naming that many slices.
 
 Run from `Cypress/` with DISPLAY and WAYLAND_DISPLAY unset. The command line
 writes a request into a new run directory under `workspace/.build/crawl/`
@@ -75,11 +74,15 @@ What one shard does (inventory §8.2, bounded):
   The token cells are the ones the state shows (§6.11 `crawl_tokens`): at a
   variant's first entry, after its steps, the first console's block and the
   one-cell mark before the wrapped token are read in the entered frame; shown,
-  they place the tokens; covered by a surface, the variant plans no token
-  clicks. Every later entry must read the same placement from its own frame,
-  or the shard stops, incomplete and non-zero (§7.7
-  CRAWL_TOKENS_DISAGREE_WITH_THE_STATE). The report names each variant's
-  placement.
+  they place the tokens; covered by a surface (the block or the mark shows
+  nowhere), the variant plans no token clicks. The wrapped token's line
+  reflows when a step narrows or widens the console (R84.2): its columns are
+  read from its terminal when the line is printed and in each entered frame,
+  every cell is placed by its place in the line, and a mark that shows
+  anywhere else stops the shard. Every later entry that reached the state
+  must read the same placement from its own frame, or the shard stops too,
+  incomplete and non-zero (§7.7 CRAWL_TOKENS_DISAGREE_WITH_THE_STATE). The
+  report names each variant's placement, with its columns.
 - the per-click invariant probe. After the click: I1 (the process lives and
   repaints an Expose within 2 s: an override-redirect `xmessage` the driver
   started is mapped over a chrome pixel and unmapped), I3 (each panel's title
@@ -133,10 +136,16 @@ What one shard does (inventory §8.2, bounded):
   minimize, a new empty workspace).
 - states and drift: each state is its consoles at rest (`rest`) plus its own
   steps (`state`). After the Escapes a reading equal to `state` goes on; one
-  equal to `rest` (the Escapes closed the state's panel or card) re-enters the
-  state by its steps; anything else is drift, recorded with its keys, and
-  resets the app from the config dir saved before setup (stop by recorded
-  PIDs, restore, start, set up again).
+  equal to `rest` (the Escapes closed the state's panel, card or reader)
+  re-enters the state by its steps, complete when its reading equals the
+  state's, re-read for up to 3 s; one that never does is listed in
+  `failed_reentries` with its click, the keys that differ and a screenshot
+  (§7.7 CRAWL_REENTRY_MISSES_THE_STATE), and resets the app. Anything else is
+  drift, recorded with its keys, and resets the app from the config dir saved
+  before setup (stop by recorded PIDs, restore, start, set up again), to
+  which the first setup adds the `appearance.reader` the app wrote while the
+  inspector's faces were learned, so that a reader closed by the Escapes
+  reads as `rest` after a reset as before it (R84.2).
 - not applicable (R72.2): `EXCLUDED` declares per shard the invariants whose
   Given the state itself excludes (I2 and I9 in G01, G02 and G03: no console
   shown).
@@ -293,7 +302,7 @@ BUTTONS = {"L": ("1",), "R": ("3",), "M": ("2",), "2": ("--repeat", "2", "--dela
            "W": ("4", "click", "5")}
 ALL_BUTTONS = ("L", "R", "M", "2", "W")
 FINE_STATES = {"G04", "G06", "G12", "G13"}  # 20 px, L only (§8.2 bounding 3)
-SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 9}  # §5 Cost: slowest slice within 3060 s
+SLICES = {"G04": 4, "G04S": 2, "G06": 12, "G12": 12, "G13": 9, "G21": 2}  # §5 Cost: slowest slice within 3060 s
 # The Shift, Ctrl and Alt twins of every L click (§6.11 crawl_modifiers): xdotool key names.
 MODIFIERS = ("shift", "ctrl", "alt")
 HELD_MODIFIERS = ("shift", "control", "mod1")   # xmodmap rows whose keys must be up after a click
@@ -325,6 +334,7 @@ BLOCK_CELLS = 8
 HOVER_BOX = 24
 SETTLE = 0.12
 EXPOSE_LIMIT = 2.0
+REENTRY_LIMIT = 3.0                 # seconds a re-entry has to read as the state (R84.2)
 SENTINEL_EVERY = 10
 SETUP_MARGIN = 240                  # seconds the command line allows beyond the crawl budget
 MAX_SHOTS = 120
@@ -341,8 +351,8 @@ COVERAGE = ("buttons sent: L, R, M, double, wheel (4 then 5) at 60 px; L only at
             "clicks 9 points of one representative and one seeded member of each dumped control "
             "class instead of the grid; in a tree-walk part whose slice holds no Shift click in a "
             "dumped console grid, I9 is not applicable in that part and the other parts judge it. "
-            "A shard past the budget runs as disjoint slices (G04 4, G04S 2, G06 12, G12 12, "
-            "G13 9); token clicks "
+            "A shard past the budget runs as disjoint slices ("
+            + ", ".join(f"{shard} {n}" for shard, n in SLICES.items()) + "); token clicks "
             "only where the entered state shows the token grid. "
             "\"Every possible click\" is not claimed.")
 
@@ -505,48 +515,64 @@ def blocks(frame: bytes, width: int, colour: tuple[int, int, int]) -> list[tuple
     return [(b[0], b[1], b[2] - b[0], b[3] - b[1]) for b in boxes if b[2] - b[0] > 2]
 
 
-def token_mark(found: list[tuple[int, int, int, int]]) -> tuple | None:
+def token_mark(found: list[tuple[int, int, int, int]], printed: int,
+               columns: int) -> tuple | None:
     """Where the first console's token grid shows in a frame's calibration
-    blocks: its block (8 cells wide, row 2) and the one-cell mark four rows
-    below it, before the wrapped token; None when no block has its mark (a
+    blocks: its block (8 cells wide, row 2), the one-cell mark before the
+    wrapped token, which starts row 8, and the wrapped token's place in that
+    line. The line was printed `printed` columns wide with the mark 7 cells
+    before its end, and the console now shows it reflowed to `columns`: the
+    mark must show where that puts it. None when no block or no mark shows (a
     surface covers it, or no console prints it)."""
     wide = sorted((b for b in found if b[2] > b[3]), key=lambda b: (b[1], b[0]))
-    marks = [b for b in found if b[2] <= b[3]]
-    for x, y, w, h in wide:
-        mark = next((m for m in marks if abs(m[1] - (y + 6 * h)) <= 2), None)
-        if mark is not None:
-            return (x, y, w, h), mark
-    return None
+    marks = [b for b in found if b[2] <= b[3]]     # only the first console prints one
+    if not wide or not marks:
+        return None
+    down, across = divmod(printed - 7, columns)
+    for block in wide:
+        x, y, w, h = block
+        for mark in marks:
+            if abs(mark[1] - (y + (6 + down) * h)) <= 2 \
+                    and abs(mark[0] - (x + across * w / BLOCK_CELLS)) <= 2:
+                return block, mark, printed - 6, columns
+    raise AssertionError(
+        f"the wrapped token's mark shows at {marks} and the calibration blocks at {wide}, but a "
+        f"line printed at {printed} columns and shown at {columns} puts it {6 + down} rows under "
+        f"its block, at column {across} (CRAWL_TOKENS_DISAGREE_WITH_THE_STATE); stopping")
 
 
-def token_cells(block: tuple[int, int, int, int], mark: tuple[int, int, int, int]) -> tuple[
+def token_cells(block: tuple[int, int, int, int], mark: tuple[int, int, int, int], start: int,
+                columns: int) -> tuple[
         list[tuple[str, list[tuple[int, int]]]], list[tuple[int, int, int, int]]]:
     """Click points of the printed tokens, and the boxes they cover: each
     token's first, middle and last cell and the cell past its end. Tokens sit
     at column 0 of rows 4 to 7 (the block is row 2), so the cell before them is
-    the grid margin; the wrapped one starts after the mark on row 8, which is
-    its cell before, and continues at column 0 of row 9, so its last cell on
-    row 8 and first on row 9 are clicked too."""
+    the grid margin; the wrapped one starts at place `start` of the line that
+    begins on row 8, after the mark, which is its cell before, and shows
+    `columns` cells a row, so its cells on both sides of each wrap are clicked
+    too."""
     x0, y0, w, cell_h = block
     cell_w = w / BLOCK_CELLS
     tokens, boxes = [], []
 
-    def at(col: float, row: int) -> tuple[int, int]:
+    def at(col: int, row: int) -> tuple[int, int]:
         return int(x0 + (col + 0.5) * cell_w), int(y0 + (row - 2) * cell_h + cell_h / 2)
     for row, token in enumerate(TOKENS, start=4):
         n = len(token)
         tokens.append((token, [at(c, row) for c in (0, n // 2, n - 1, n)]))
         boxes.append((x0, y0 + (row - 2) * cell_h, int(n * cell_w), cell_h))
-    mx, my, mw, _ = mark
-    first = (mx + mw - x0) / cell_w                # the column after the mark
-    n, head = len(WRAPPED), 6
+    n = len(WRAPPED)
 
-    def wrapped(i: int) -> tuple[int, int]:
-        return at(first + i, 8) if i < head else at(i - head, 9)
-    tokens.append((WRAPPED, [at(first - 1, 8)] + [wrapped(i) for i in
-                                                  (0, head - 1, head, n // 2, n - 1, n)]))
-    boxes += [(mx + mw, my, int(head * cell_w), cell_h),
-              (x0, my + cell_h, int((n - head) * cell_w), cell_h)]
+    def cell(i: int) -> tuple[int, int]:           # (column, row) of the token's i-th cell
+        return (start + i) % columns, 8 + (start + i) // columns
+    breaks = [i for i in range(1, n) if cell(i)[0] == 0]
+    clicked = sorted({0, n // 2, n - 1, n, *breaks, *(i - 1 for i in breaks)})
+    tokens.append((WRAPPED, [(mark[0] + mark[2] // 2, mark[1] + mark[3] // 2)]
+                   + [at(*cell(i)) for i in clicked]))
+    for first, end in zip([0, *breaks], [*breaks, n]):
+        col, row = cell(first)
+        boxes.append((int(x0 + col * cell_w), y0 + (row - 2) * cell_h,
+                      int((end - first) * cell_w), cell_h))
     return tokens, boxes
 
 
@@ -683,6 +709,7 @@ class Undecided:
 class Console:
     pid: int
     log: Path
+    printed: int                        # its columns when its lines were printed
     sentinel: tuple[int, int, int, int] | None = None   # window-relative strip of grid row 1
 
 
@@ -741,6 +768,7 @@ class Crawl:
         self.highlighted: list[str] = []        # clicks whose lost line was proved selected (R84.4)
         self.latest: dict = {}                  # the last reading: what the next click meets
         self.drifts: list[dict] = []
+        self.failed_reentries: list[dict] = []  # R84.2: each with its click, keys and screenshot
         self.placement_repairs: list[dict] = []     # R82.3: each with its reading
         self.last_click = "none: the variant's first setup"     # the click before a reset
         self.opener_requests = 0                # what the driver's `xdg-open` was asked, in all
@@ -1017,8 +1045,9 @@ class Crawl:
 
     def back_to(self, variant: Variant, click: Click, after: dict, state: dict) -> dict:
         """The drift path after a click or its replay: a reading equal to the
-        state's goes on; one equal to `rest` re-enters the state by its steps;
-        anything else is drift, recorded, and resets the app. Returns the
+        state's goes on; one equal to `rest` re-enters the state by its steps,
+        and an entry that never reads as the state is listed and resets the
+        app; anything else is drift, recorded, and resets it. Returns the
         state's reading to go on from."""
         drift = self.drifted(after, state)
         if not drift:
@@ -1027,28 +1056,51 @@ class Crawl:
             # The Escapes closed the state's own surface: enter it again.
             self.reentries += 1
             self.enter(variant)
-            if not self.drifted(self.entered(), state):
+            missed = self.reentered(state)
+            if not missed:
                 return state
-        self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
-            state["config"], after["config"]) if "config_sha256" in drift else []})
+            shot = self.out / f"reentry-{len(self.failed_reentries)}.png"
+            self.session.screenshot(shot)
+            self.failed_reentries.append({"click": click.label(), "keys": missed,
+                                          "screenshot": str(shot)})
+        else:
+            self.drifts.append({"click": click.label(), "keys": drift, "config": config_diff(
+                state["config"], after["config"]) if "config_sha256" in drift else []})
         self.last_click = click.label()
         self.reset(variant)
         return self.entered()
 
+    def reentered(self, state: dict) -> list[str]:
+        """Read a re-entry until it equals the state's reading, for up to
+        REENTRY_LIMIT; the keys that still differ then, or none. The entry's
+        own checks (`agree`) run only on one that reached the state."""
+        deadline = time.monotonic() + REENTRY_LIMIT
+        while missed := self.drifted(reading := self.reading(), state):
+            if time.monotonic() >= deadline:
+                return missed
+            time.sleep(0.1)
+        self.agree(reading)
+        return []
+
     def entered(self) -> dict:
-        """The reading at a state entry, checked against the shard's declared
-        exclusions (R72.2): their "no console shows" must hold, or the shard
-        stops before a click is judged on it. In a card state it reads the
-        card (`read_card`). Its frame places the token cells
-        (`place_tokens`)."""
-        if self.variant.card:
-            if CARD_GONE_PLANT in self.request["plants"]:
-                self.session.key("Escape")      # the plant: the card answered before the reading
-                time.sleep(0.6)
-            self.read_card()
+        """The state's reading at a first entry or after a reset, checked by
+        `agree`."""
+        if self.variant.card and CARD_GONE_PLANT in self.request["plants"]:
+            self.session.key("Escape")      # the plant: the card answered before the reading
+            time.sleep(0.6)
         if FOREIGN_PLANT in self.request["plants"]:
             self.show_foreign_program()
         state = self.reading()
+        self.agree(state)
+        return state
+
+    def agree(self, state: dict) -> None:
+        """An entry's reading checked against the shard's declared exclusions
+        (R72.2): their "no console shows" must hold, or the shard stops
+        before a click is judged on it. In a card state the card is read
+        (`read_card`). The frame places the token cells (`place_tokens`)."""
+        if self.variant.card:
+            self.read_card()
         found = blocks(state["frame"], self.geometry[2], BLOCK_RGB)
         self.agreed = not (self.excluded and found)
         if not self.agreed:
@@ -1058,7 +1110,6 @@ class Crawl:
                 "shows in the state's reading (CRAWL_EXCLUSION_DISAGREES_WITH_THE_STATE); "
                 "stopping")
         self.place_tokens(found)
-        return state
 
     def read_card(self) -> None:
         """A card state shows exactly one scrim, the app window whose
@@ -1086,20 +1137,23 @@ class Crawl:
     def place_tokens(self, found: list[tuple[int, int, int, int]]) -> None:
         """The token cells are the cells the state shows (R82.6): the first
         entry of a variant places them from the first console's block and mark
-        in the entered frame, or plans none where a surface covers them; every
-        later entry must read the same, or the shard stops."""
+        in the entered frame, at the columns its terminal has there, or plans
+        none where a surface covers them; every later entry that reached the
+        state must read the same, or the shard stops."""
         if not self.consoles:
             return
         learned, variant = self.learned, self.variant
-        mark = token_mark(found)
+        first = self.consoles[0]
+        mark = token_mark(found, first.printed, self.columns(first.pid))
         if not learned.placed:
             learned.placed, learned.placement = True, mark
             if mark is None:
                 self.placements[variant.name] = "covered: none planned"
                 return
-            (x, y, _, _), _ = mark
+            (x, y, _, _), _, _, columns = mark
             learned.tokens, learned.token_boxes = token_cells(*mark)
-            self.placements[variant.name] = f"after entry at ({x}, {y})"
+            self.placements[variant.name] = (f"after entry at ({x}, {y}), {columns} columns "
+                                             f"(printed at {first.printed})")
             return
         if mark != learned.placement:
             raise AssertionError(
@@ -1137,8 +1191,26 @@ class Crawl:
         if first:
             self.learn(learned)
             self.learned = learned
+            self.keep_reader()
         self.rest = self.reading()
         self.enter(variant)
+
+    def keep_reader(self) -> None:
+        """Give the config a reset restores the `appearance.reader` the app
+        wrote while `learn` toggled the inspector (R84.2): without it a reader
+        the Escapes close would read as a changed key after every reset."""
+        def written():
+            return (json.loads(self.config() or "{}").get("appearance") or {}).get("reader")
+        try:
+            reader = wait_for(written, what="appearance.reader")
+        except driver.Timeout:
+            self.learned.notes.append("the app wrote no appearance.reader while the inspector's "
+                                      "faces were learned: a reset restores none")
+            return
+        path = self.saved / "workspace.json"
+        document = json.loads(path.read_text())
+        document["appearance"] = {**(document.get("appearance") or {}), "reader": reader}
+        path.write_text(json.dumps(document))
 
     def enter(self, variant: Variant) -> None:
         """The state's own steps, from the consoles' rest state."""
@@ -1180,14 +1252,15 @@ class Crawl:
             lines += ["", *TOKENS]
         body = "\\n".join(line.replace("%", "%%") for line in lines)
         # The wrapped token starts 6 cells before the right edge, behind a
-        # one-cell calibration mark that places it.
+        # one-cell calibration mark that places it (`token_mark`).
         mark = "\\e[48;2;%d;%d;%dm \\e[0m" % BLOCK_RGB
         wrapped = (f"; printf '%*s{mark}%s\\n' $(( $(tput cols) - 7 )) '' {WRAPPED}"
                    if tokens else "")
         log = s.home / f"crawl-{i}.log"
+        printed = self.columns(pid)
         s.type_line(f"clear; printf '{body}\\n'{wrapped}; exec {s.dirs['bin'] / 'probe'} {log}")
         wait_for(log.exists, what=f"probe in console {i}")
-        return Console(pid, log)
+        return Console(pid, log, printed)
 
     def locate_sentinels(self, learned: Learned | None) -> None:
         """Find each console's calibration block (8 cells, row 2): the strip
@@ -1214,7 +1287,7 @@ class Crawl:
         else:
             learned.notes.append("no calibration block shows: the console background is not "
                                  "learned, so I9 judges token clicks only")
-        rest = token_mark(found)
+        rest = token_mark(found, self.consoles[0].printed, self.columns(self.consoles[0].pid))
         if rest is None:
             learned.notes.append("the token grid was not located at rest: no state step can "
                                  "click a token")
@@ -1420,15 +1493,21 @@ class Crawl:
         wait_for(lambda: set(self.managed_clients()) - set(before), timeout=10,
                  what="the planted foreign window")
 
+    @staticmethod
     @contextmanager
-    def terminal(self, console: Console):
-        """A console's own terminal, the pts its probe reads, never made this
-        process's controlling one."""
-        fd = os.open(f"/proc/{console.pid}/fd/0", os.O_RDWR | os.O_NOCTTY)
+    def terminal(pid: int):
+        """A console's own terminal, the pts its process reads, never made
+        this process's controlling one."""
+        fd = os.open(f"/proc/{pid}/fd/0", os.O_RDWR | os.O_NOCTTY)
         try:
             yield fd
         finally:
             os.close(fd)
+
+    def columns(self, pid: int) -> int:
+        """A console's columns, from its terminal."""
+        with self.terminal(pid) as fd:
+            return os.get_terminal_size(fd).columns
 
     def session_pids(self) -> set[int]:
         """The app's children that lead a session on a terminal: its consoles."""
@@ -1855,7 +1934,7 @@ class Crawl:
         elif click.plant == "sentinel-gone":
             if not self.consoles:
                 raise AssertionError("the sentinel-gone plant needs a console; the state has none")
-            with self.terminal(self.consoles[-1]) as fd:
+            with self.terminal(self.consoles[-1].pid) as fd:
                 os.write(fd, b"\x1b7\x1b[1;1H\x1b[2K\x1b8")
         elif click.plant == "stray-window":
             s.key("ctrl+shift+w")
@@ -2214,6 +2293,7 @@ class Crawl:
             "stopped_by": self.stopped_by, "resets": self.resets, "reentries": self.reentries,
             "replays": self.replays, "replay_i1": self.replay_i1,
             "highlighted": self.highlighted,
+            "failed_reentries": self.failed_reentries,
             "placement_repairs": self.placement_repairs,
             "seconds": round(time.monotonic() - self.started, 1),
             "setup_seconds": round(self.setup_seconds, 1),
@@ -2306,6 +2386,11 @@ def write_report(out: Path, report: dict) -> None:
         lines.append(f"placement repaired: client at {tuple(repair['found'])}, put back to "
                      f"{tuple(repair['expected'])}; the click before the reset: "
                      f"{repair['click']}; {repair['screenshot']}; xprop {repair['xprop']}")
+    lines.append("re-entries that did not reach the state (CRAWL_REENTRY_MISSES_THE_STATE), each "
+                 f"reset: {len(report['failed_reentries'])}")
+    for missed in report["failed_reentries"]:
+        lines.append(f"failed re-entry after {missed['click']}: {missed['keys']} differ "
+                     f"[{missed['screenshot']}]")
     for name, placement in report["token_placement"].items():
         lines.append(f"token clicks of {name}: {placement}")
     for note in report["learned"]:
