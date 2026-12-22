@@ -146,7 +146,7 @@ def grill_lint(rel=str, engines=None):
             spec = importlib.util.spec_from_file_location("cypress_grill_lint", path)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key")):
+            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key", "ordered_tests")):
                 mod.ENGINE_PATH = path
                 return mod, older
             older = older or path

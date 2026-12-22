@@ -757,6 +757,8 @@ def test_order(plan: Path, a, merged: list, cycle=None) -> str:
                 "more, tighten its assertion." if "fix" in a.kind else
                 "Write no new test: the ones this work owes exist or are not owed.")
     mod = _load("cypress_grill_lint", "grill-lint.py")
+    if not hasattr(mod, "ordered_tests"):      # an engine older than this tool, midway through a graft or a downgrade
+        return "Write only the tests the task orders, each one short example of the behavior, its setup included."
     size = SIZE_LINE.format(lines=mod.TEST_LINES)
     if a.kind == "findings":
         return ("Write one test for a finding only where no existing test or probe would catch it again, in the test file "
