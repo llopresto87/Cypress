@@ -16,6 +16,20 @@ pub(super) fn toggle_inspector(focus: &Rc<Focus>, send: app::Sender<Action>) {
     }
 }
 
+/// Collapse or expand the Document inspector, whatever is selected: the top
+/// bar's right-bar button and its chord. The open document, if any, stays bound
+/// to its source console. `None` while the window refuses the request.
+pub(super) fn right_bar_request(focus: &Focus, open: bool) -> Option<Action> {
+    let event = if open {
+        reader::Event::Collapse
+    } else {
+        reader::Event::Expand
+    };
+    focus
+        .gate_side_bar()
+        .map(|stamp| Action::Reader(stamp, None, None, event))
+}
+
 /// Switch between the dark and light interface, as the retired footer button
 /// did. The top bar's theme button calls this.
 pub(super) fn toggle_theme(focus: &Rc<Focus>, send: app::Sender<Action>) {

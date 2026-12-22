@@ -13,7 +13,8 @@ import unittest
 
 from driver import POINTS, Session, wait_for
 from test_keyboard import (CHIP_1_FROM_2, FIRST_ROW_OF_ONE, LEFT, NEW_WORKSPACE, ONE, RIGHT,
-                           SIDEBAR, open_reference, own_selection, project_console, settled)
+                           RIGHT_BAR, SIDEBAR, gains, open_reference, own_selection, prints,
+                           project_console, settled)
 
 WINDOW = (0, 0, 1438, 873)
 SETTINGS_PANEL = (288, 63, 1150, 780)
@@ -23,6 +24,8 @@ QUERY = (99, 341)                           # the Search project query
 READER_BODY = (1150, 520)                   # the inspector's rendered document
 SPEC_ROW = (127, 269)                       # the first record of the Specifications page
 SIDEBAR_SPECIFICATIONS = (96, 324)
+READER = (990, 63, 446, 775)                # the inspector column, when open
+PROJECTS_TITLE = (300, 70, 680, 50)         # the Projects panel's title strip
 GRID_OF_ONE = (298, 119, 700, 400)          # the upper grid of one console
 
 
@@ -243,6 +246,69 @@ class Chords(unittest.TestCase):
                         time.sleep(0.5)
                         session.click(*SIDEBAR_BACK)
                         time.sleep(0.3)
+
+    def test_the_inspector_chord_does_what_its_button_does(self):
+        # INSPECTOR_CHORD_EQUALS_THE_RIGHT_BAR_BUTTON: from each place the
+        # window after Ctrl+Shift+F12 is the window after a click on the
+        # button, shown and hidden (the ring says where the keyboard is).
+        chord = "ctrl+shift+F12"
+
+        def equals_the_button(session):
+            hidden = settled(session, WINDOW)
+            session.click(*RIGHT_BAR)
+            shown = settled(session, WINDOW)
+            session.click(*RIGHT_BAR)
+            self.assertTrue(shown != hidden, "the button did nothing")
+            for expected in (shown, hidden):
+                session.key(chord)
+                time.sleep(0.4)
+                self.assertTrue(settled(session, WINDOW) == expected, "the chord differs from the button")
+
+        with Session(projects=("orchard-demo",)) as session:
+            project_console(session)
+            logs = [session.start_probe("left", "--emit", str(session.home / "left.emit"))]
+            with self.subTest(keyboard="a running project console"):
+                self.assertEqual(gains(logs, lambda: equals_the_button(session)), {})
+            with self.subTest(keyboard="the document in the inspector"):
+                prints(session, "left", "\x1b[2J\x1b[HSPEC-0001\r\n")
+                hidden = settled(session, READER)
+                session.click(*FIRST_ROW_OF_ONE)
+                time.sleep(0.8)
+                self.assertTrue(settled(session, READER) != hidden, "no document opened")
+                session.click(*READER_BODY)
+                self.assertEqual(gains(logs, lambda: session.key(chord)), {})
+                self.assertTrue(settled(session, READER) == hidden, "the inspector did not hide")
+                self.assertEqual(gains(logs, lambda: session.type("N5")), {"left": b"N5"})
+            session.open_console()
+            logs.append(session.start_probe("plain"))
+            with self.subTest(keyboard="a running plain terminal"):
+                self.assertEqual(gains(logs, lambda: equals_the_button(session)), {})
+            session.click(*NEW_WORKSPACE)
+            time.sleep(0.5)
+            with self.subTest(keyboard="the empty-workspace card"):
+                equals_the_button(session)
+        with Session() as session:
+            session.open_console()
+            restart(session)
+            session.click(*ONE)
+            with self.subTest(keyboard="a stopped console"):
+                equals_the_button(session)
+        # SAVED_CHORD_KEEPS_ITS_COMMAND_OVER_THE_NEW_ROW.
+        with Session(workspace={"shortcuts": {"panel.projects": "Ctrl+Shift+F12"}}) as session:
+            session.open_console()
+            hidden = settled(session, WINDOW)
+            session.click(*POINTS["projects"])
+            projects = settled(session, PROJECTS_TITLE)
+            session.key("Escape")
+            time.sleep(0.4)
+            with self.subTest(keyboard="a console", saved="Ctrl+Shift+F12 is Projects"):
+                self.assertTrue(settled(session, WINDOW) == hidden)
+                session.key(chord)
+                time.sleep(0.6)
+                self.assertTrue(settled(session, PROJECTS_TITLE) == projects, "the saved chord lost its command")
+                session.key("Escape")
+                time.sleep(0.4)
+                self.assertTrue(settled(session, WINDOW) == hidden, "the chord also showed the inspector")
 
     def test_workspace_chord_ends_a_title_edit_keeping_its_text(self):
         with Session() as session:

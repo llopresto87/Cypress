@@ -146,6 +146,7 @@ pub(super) const SPECS: &[Spec] = &[
     command("panel.bookmarks", "Bookmarks", Group::Panels, cs('b'), Command::Bookmarks),
     command("panel.settings", "Settings", Group::Panels, cs('s'), Command::Settings),
     command("panel.sidebar", "Move the keyboard to the sidebar", Group::Panels, cs('e'), Command::Sidebar),
+    command("panel.inspector", "Show or hide the Document inspector", Group::Panels, Binding::ctrl_shift(Key::F12), Command::Inspector),
     builtin("panel.search", "Search project", Group::Panels, if MAC { Binding::of(Key::from_char('k'), Mods::CMD.with(Mods::SHIFT)) } else { cs('k') }),
     builtin("panel.navigation", "Show or hide the plant navigation", Group::Panels, Binding::ctrl_shift(Key::F9)),
     builtin("panel.references", "Terminal references", Group::Panels, Binding::ctrl_shift(Key::F8)),
@@ -157,6 +158,10 @@ pub(super) const SPECS: &[Spec] = &[
     builtin("terminal.history-up", "Scroll terminal history up", Group::Terminal, Binding::of(Key::PageUp, Mods::SHIFT)),
     builtin("terminal.history-down", "Scroll terminal history down", Group::Terminal, Binding::of(Key::PageDown, Mods::SHIFT)),
 ];
+
+/// Rows newer than some saved maps, whose default a user may have given to
+/// another command meanwhile (see [`Table::install`]).
+const LATER_ROWS: [&str; 1] = ["panel.inspector"];
 
 pub(super) fn spec(id: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|spec| spec.id == id)
@@ -314,7 +319,8 @@ impl Table {
 
     /// The table a saved list of overrides gives, and a line for each entry
     /// that was ignored: an unknown or fixed id, unreadable text, a chord the
-    /// rules refuse, or one that now conflicts. An ignored entry keeps its
+    /// rules refuse, or one that now conflicts (a row of `LATER_ROWS` with no
+    /// entry gives its default up instead). An ignored entry keeps its
     /// default; nothing here fails.
     pub(super) fn install(saved: &[(String, String)]) -> (Table, Vec<String>) {
         let mut table = Table::default();
@@ -342,6 +348,16 @@ impl Table {
             if Some(binding) != row.default {
                 table.set(row.id, None);
                 candidates.push((row, binding));
+            }
+        }
+        // A row added after the file was written gives way to the user's own
+        // choice of its default (SPEC-0002 §6.4 `new_row_default`).
+        for id in LATER_ROWS {
+            let row = spec(id).expect("a registered row");
+            if !saved.iter().any(|(saved, _)| saved == id)
+                && candidates.iter().any(|(_, binding)| Some(*binding) == row.default)
+            {
+                table.set(row.id, None);
             }
         }
         // The first claimant keeps a disputed chord. Restoring a rejected

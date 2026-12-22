@@ -211,7 +211,9 @@ impl Item {
             (Item::LeftSidebar, _) => {
                 c"Show or hide the plant navigation (Ctrl+Shift+F9)"
             }
-            (Item::RightInspector, _) => c"Show or hide the document inspector",
+            (Item::RightInspector, _) => {
+                shortcuts::tooltip("Show or hide the document inspector", PaneCommand::Inspector)
+            }
             (Item::NewConsole, _) => shortcuts::tooltip(
                 "New console in this project, or Projects when none is selected", PaneCommand::New,
             ),

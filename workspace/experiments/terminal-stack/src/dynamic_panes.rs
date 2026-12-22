@@ -4869,16 +4869,9 @@ pub(crate) fn run(
                 }
                 top_bar::Item::LeftSidebar => chrome::toggle_inspector(&focus, send),
                 top_bar::Item::RightInspector => {
-                    // Collapse or expand the document inspector, whatever is
-                    // selected. The open document, if any, stays bound to its
-                    // source console.
-                    if let Some(stamp) = focus.gate_side_bar() {
-                        let event = if state.borrow().right_open {
-                            reader::Event::Collapse
-                        } else {
-                            reader::Event::Expand
-                        };
-                        send.send(Action::Reader(stamp, None, None, event));
+                    if let Some(action) = chrome::right_bar_request(&focus, state.borrow().right_open)
+                    {
+                        send.send(action);
                     }
                 }
                 top_bar::Item::Search => {
@@ -5236,12 +5229,12 @@ pub(crate) fn run(
             PaneCommand::Rename.queue(&shortcut_focus, send, false);
             return true;
         }
-        // A workspace switch runs from any focus that did not consume it (the
-        // reader, the sidebar); the other commands only with no console
+        // A workspace switch and the inspector's chord run from any focus that
+        // did not consume them (the reader, the sidebar); the other commands only with no console
         // selected or from a chrome control.
         if event == Event::Shortcut {
             let (key, state) = (app::event_key(), app::event_state());
-            let command = PaneCommand::workspace_switch(key, state, &shortcut_focus).or_else(|| {
+            let command = PaneCommand::from_any_focus(key, state, &shortcut_focus).or_else(|| {
                 (shortcut_focus.selected.get().is_none()
                     || app::focus().is_some_and(|widget| {
                         shortcut_widgets
@@ -6089,6 +6082,15 @@ pub(crate) fn run(
                     PaneCommand::Bookmarks => Action::OpenBookmarks,
                     PaneCommand::Settings => Action::OpenSettings,
                     PaneCommand::Sidebar => Action::SidebarKeyboard,
+                    PaneCommand::Inspector => {
+                        let request = reader.as_ref().and_then(|reader| {
+                            chrome::right_bar_request(&focus, reader.panel_visible())
+                        });
+                        match request {
+                            Some(action) => action,
+                            None => continue,
+                        }
+                    }
                     PaneCommand::Rename => match focus.selected.get() {
                         Some(console) => Action::RenamePane(console),
                         None => continue,

@@ -139,8 +139,8 @@ keep the last project when a plain terminal is selected.
 
 **Document inspector.** The right bar reads one document at a time (see
 [Inspector and reader](#inspector-and-reader)). It never appears or disappears on
-its own, because that would resize the terminals suddenly: only its button, Escape
-and **Back to console** change it, and **Hide the document inspector when a
+its own, because that would resize the terminals suddenly: only its button or
+Ctrl+Shift+F12, Escape and **Back to console** change it, and **Hide the document inspector when a
 terminal is clicked** in Settings (off by default) lets a terminal click collapse
 it. Selecting a console of another project shows that project's own last
 document, or a blank page.
@@ -204,6 +204,7 @@ Ctrl+Shift+B for Bookmarks, Cmd+Shift+K for Search and Ctrl+Shift+S for Settings
 | Ctrl+Shift+F9 | Show / hide the sidebar |
 | Ctrl+Shift+F10 | Open Settings |
 | Ctrl+Shift+F11 | Find terminal output (from a focused console) |
+| Ctrl+Shift+F12 | Show / hide the Document inspector |
 | Ctrl+Shift+1 to 9 | Show workspace 1 to 9 |
 | Ctrl+Shift+. / , | Next / previous workspace |
 
