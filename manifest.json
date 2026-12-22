@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "name": "cypress",
   "fullName": "Contextual Yield Protocol for Routed Expert Seed Systems",
-  "version": "13.0.0",
+  "version": "14.0.0",
   "supersedes": "general_expert_prompts@1.0.0",
   "created": "2026-05-23",
   "description": "CYPRESS (Contextual Yield Protocol for Routed Expert Seed Systems) — a project-agnostic multi-agent seed for single- or multi-repository programs. It is a pure graph system: the entire method surface — protocols, skills, agent charters, method/posture nodes, and template artifacts — installs into the plant's unified docs/graph/ as seed-owned routable nodes (origin: seed), activated progressively by the router; the always-loaded kernel is a small bootstrap (identity, tiers, rule anchors, boundaries), and tool directories hold only harness projections (agents, skills). Its tool-neutral INSTALL_PROMPT.md keeps user chat in orchestration/planning, dispatches investigation-class read-only scouts and authoring-class authors/reviewers, and grows the graph while leaving the application unbuilt and Git state unpublished.",
   "principles": [
-    "Risk-proportional tiers: every task is classified T0 (question) / T1 (direct change: a nameable edit one check proves and a revert undoes, or an operation the owner asked for; in-session) / T2 (contained change, minimal workers — reached either by a signed spec contract, the covered lane, or by being small, local and reversible with no spec over it, the contained lane, where the evidence for the change (a reproduction seen failing for a defect; the state, the target and a check for a change that is no defect) and a recorded why are the proportional authorization) / T3 (spec-bearing work, full funnel) before acting: the lowest tier whose row fits, T3 only for a named reason, moving up when the work shows one; the owner's word settles process. The session decides what the request, the repository or its own recommendation settles and asks the owner only for what the owner alone can give.",
+    "Risk-proportional tiers. Answer questions at T0. For changes check mandatory T3 reasons first, then T1 for reversible work with one decisive check and no independent regression obligation. Otherwise use T2 with a covered or contained lane. Owner directions assign execution while preserving authorization and review.",
     "Spec-driven: every non-trivial behavior has an executable spec in docs/graph/specs/, written before the code; a T1 or T2 contained change is pinned by its check and a recorded why instead.",
-    "Evidence-first, test-first where a test is owed: evidence authorizes production code (an existing check, a declared run or review, or a new test that fails first, RED-GREEN-REFACTOR-COMMIT); the default is no new test.",
+    "Evidence-first, test-first where a test is owed: evidence authorizes production code (an existing check, a declared run or review, or a new test that fails first, RED-GREEN-REFACTOR-COMMIT); reuse adequate checks. Independent tester RED and implementer GREEN by default. Share tests across contracts where they detect the same failure.",
     "Unified graph: All maintained knowledge lives below docs/graph/ — project facts and the method surface (protocol/skill/agent/method nodes, origin: seed). The router (graph-lint.py --plan) routes each task, Tier 1 (index.md) is the fallback map, Tier 2 owns facts (machinery included), Tier 3 provides source-backed depth and template artifacts. Load minimally; declare what you skip; connect every leaf; one home per fact. The kernel is a bootstrap: of how to work, only identity, tiers, the eight rule anchors and the boundaries are always loaded.",
     "Integrate each change: the unit of work is the whole file; delete and consolidate in place, so the file reads as if the change had always been there.",
     "Plan-of-record: docs/graph/plans/grill.md is the living plan-of-record, append-only: a change lands as a new entry.",
@@ -56,27 +56,27 @@
     {
       "file": "agents/00-orchestrator.md",
       "name": "orchestrator",
-      "role": "First contact, routing, enforces all eight rules."
+      "role": "Classifies risk, routes work, verifies handbacks and applies the eight rules."
     },
     {
       "file": "agents/01-architect.md",
       "name": "architect",
-      "role": "Boundaries, ADRs, spec §4/§6/§7 contracts, and the kind that says how each contract is checked (test, run, review, covered)."
+      "role": "Defines boundaries and contracts, records architecture decisions and proposes checks and the §10 risk table."
     },
     {
       "file": "agents/02-implementer.md",
       "name": "implementer",
-      "role": "GREEN-phase code that makes the change its declared evidence asks for: failing tests turned green, a declared run met, a covered check still passing; on the merged path for low-risk work off trust paths, writes the test and sees it fail before the code."
+      "role": "Writes production code and runs focused checks. May write the test first only for an explicitly mechanical, eligible low-risk pair on a single contract outside trust paths."
     },
     {
       "file": "agents/03-reviewer.md",
       "name": "reviewer",
-      "role": "Audits diffs against spec, plan, wiki, conventions, and the interface quality a change owes."
+      "role": "Independently audits changes against the spec, plan, wiki, conventions and interface requirements, with a verdict per increment."
     },
     {
       "file": "agents/04-tester.md",
       "name": "tester",
-      "role": "Designs a spec's verification (§10) and reviews each contract's kind; writes the failing tests the design justifies (it ONLY writes the test, confirms it fails and hands back); gates that need judgment, eval suites, regression corpus."
+      "role": "Challenges proposed checks and signs where required. Writes independent failing tests and hands them back before implementation. Owns judgment gates, evaluation suites and the regression corpus."
     },
     {
       "file": "agents/05-security.md",
@@ -315,7 +315,7 @@
     {
       "file": "skills/baton-pass/SKILL.md",
       "name": "baton-pass",
-      "role": "Before a compaction or pause, write what only the conversation holds into the session record by a fixed rule set, commit it, and stop."
+      "role": "Before a pause or compaction, save decisions and resumption steps in the session record. Commit only reviewed, wholly owned files and defer shared files."
     },
     {
       "file": "skills/explain-simply/SKILL.md",
@@ -382,11 +382,11 @@
     },
     {
       "file": "templates/knowledge-graph/spec-lint.py",
-      "produces": "docs/graph/spec-lint.py (set TEST_GLOBS) — mechanical spec gate: shape of every spec (unique slugs, §9→§4, §10 row per contract once signed, sign-offs on anything live), test coverage of live ones; a spec in the kinds form (`Contract form: kinds`) gives each contract a Check line and lints each kind's evidence (test: a §10 Covers cell citing a test the suite holds, its Test cell read as the worth check reads it, a spaced TypeScript title and a ./-prefixed path included; run: a recorded command and result; review: the reviewer's confirmation; covered: the existing test), and a spec without it lints as before"
+      "produces": "docs/graph/spec-lint.py (set TEST_GLOBS) — mechanical spec gate: shape of every spec (unique slugs, §9→§4, §10 coverage for test contracts, applicable sign-offs on active and implemented specs), test coverage of live ones; a spec in the kinds form (`Contract form: kinds`) gives each contract a Check line and lints each kind's evidence (test: a §10 Covers cell citing a test the suite holds, its Test cell read as the worth check reads it, a spaced TypeScript title and a ./-prefixed path included; run: a recorded command and result; review: the reviewer's confirmation; covered: the existing test), and a spec without it lints as before"
     },
     {
       "file": "templates/knowledge-graph/grill-lint.py",
-      "produces": "docs/graph/grill-lint.py (no config) — mechanical plan-of-record gate: section shape, §9 dependency order, §5 derived from §9, plan↔spec alignment, and for a spec in the kinds form the increment fields its contracts call for (a cited §10 row for a test contract, Run: or Review:, no RED without a test contract); --waves prints the §9 wave schedule as a report that never changes the exit status"
+      "produces": "docs/graph/grill-lint.py (no config) — mechanical plan-of-record gate: section shape, unique execution fields, canonical increment IDs, §9 dependency order, §5 derived from §9, plan↔spec alignment, and for a spec in the kinds form the increment fields its contracts call for (a cited §10 row for a test contract, Run: or Review:, no RED without a test contract); --waves prints the §9 wave schedule as a report that never changes the exit status"
     },
     {
       "file": "templates/knowledge-graph/index.md",
@@ -453,9 +453,9 @@
     "tools/plant_walk.py": "Placed into every plant at docs/graph/plant_walk.py, beside the source-index.py that loads it: the walk over one plant's files that stops at a nested plant and a symlinked directory, in one library module with no CLI. graft-audit.py loads it from tools/.",
     "tools/source_readers.py": "Placed into every plant at docs/graph/source_readers.py, beside the source-index.py that loads it by path: the stack-keyed readers (Java, Thymeleaf templates, YAML and Compose, SQL, Dockerfile, nginx) as one library module with no CLI (SPEC-0007, Stack readers). Its bytes are part of the index's cache key; a language with no reader still answers language-not-read.",
     "tests/legal-lint.py": "The legal corpus's citability checker. Placed into a plant at docs/graph/legal-lint.py only when --legal-corpus yes: the corpus travels with its checker, and a plant without the corpus has nothing for it to lint.",
-    "tools/brief.py": "Placed into every plant at docs/graph/brief.py — composes a delegation brief from the canonical templates, preserves the canonical bootstrap and handback blocks, and shares exact contract and source reads within an assignment. The lead can point the first eligible implementation at an approved Acceptance item.",
+    "tools/brief.py": "Placed into every plant at docs/graph/brief.py — composes a delegation brief from the canonical templates, preserves the canonical bootstrap and handback blocks, and shares exact contract and source reads within an assignment. Checks eligibility for combined test and implementation work and links planned direct edits to their reviewer. The lead can point the first eligible implementation at an approved Acceptance item.",
     "tools/agent_compose.py": "Placed into every plant at docs/graph/agent_compose.py, beside the frontmatter.py it reads and the brief.py and graph-lint.py that load it by path: the one composer of a role's effective prompt (its charter body, each node its always_loads names, then the plant's role adaptation, a docs/graph/method/ node bound by `adapts:`) and the one validator of role adaptations (SPEC-0001). install.sh's Claude Code, opencode and Codex projections, brief.py --charter and the status hook call it. `--role R --inspect` prints the role's sources and effective text, `--text` the effective text alone; it writes nothing.",
-    "tools/cycle.py": "Placed into every plant at docs/graph/cycle.py, beside the grill-lint.py it loads: the cycle driver prints the build cycle's state (ready batches, held increments with their condition, the expected-red list, RED-hash mismatches, whether a ruling pass is owed) from the plan, the spawn log, the batch record, the question files and git; record-red, record-tip, record-design and record-review write the batch record. The --next report identifies pending reviews and security checks. An assigned implementer can check eligible GREENs together, with evidence for each (SPEC-0005)."
+    "tools/cycle.py": "Placed into every plant at docs/graph/cycle.py, beside the grill-lint.py it loads: the cycle driver prints the build cycle's state (ready batches, held increments with their condition, the expected-red list, RED-hash mismatches, whether a ruling pass is owed) from the plan, the spawn log, the batch record, the question files and git; record-red, record-tip, record-design and record-review write the batch record. Checks recorded independent tests during verification and infers landed work by spec and contract in the relevant repositories. The --next report identifies pending reviews and security checks. An assigned implementer can check eligible GREENs together, with evidence for each (SPEC-0005)."
   },
   "docs_skeleton": {
     "root": "templates/docs/",

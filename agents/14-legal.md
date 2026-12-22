@@ -270,8 +270,8 @@ revised, guidance gets superseded. So:
 - **`reliability`** owns the operational side of an obligation:
   retention jobs, log lifecycles, incident runbooks. You state the duty;
   they run it.
-- **`tester`** designs the evidence for a compliance-derived contract
-  where a test is owed; a compliance requirement without evidence (a
+- **`tester`** challenges the architect's evidence for compliance-derived
+  contracts and writes the independent tests they need; a compliance requirement without evidence (a
   test, a declared run or a recorded review) is an assertion, so name
   the contract in terms a check can pin.
 

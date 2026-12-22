@@ -1,10 +1,10 @@
 ---
 name: erase-a-subject-across-stores
-description: Erase a subject's records across a primary database and the external stores keyed off it (object storage, a message bus, an identity provider) in the one order that cannot lose data or leave a ghost, logging a recomputable selector rather than the data. Invoke when a right-to-erasure or retention sweep must delete across more than one store, or when a cross-store delete left objects orphaned or a record half-gone.
+description: Erase a subject's records across a primary database and the external stores keyed off it (object storage, a message bus, an identity provider) with a durable work queue and idempotent retries after commit. Invoke when a right-to-erasure or retention sweep must delete across more than one store, or when a cross-store delete left objects orphaned or a record half-gone.
 id: skill.erase-a-subject-across-stores
 tier: 2
 kind: skill
-title: erase-a-subject-across-stores, cross-store erasure ordering that neither loses data nor leaves a ghost
+title: erase-a-subject-across-stores, recoverable cross-store erasure
 owns:
   - erase-a-subject-across-stores.commit-ordering
   - erase-a-subject-across-stores.post-commit-phase
@@ -38,47 +38,45 @@ est_tokens: 2205
   failed, a revocation skipped, or the same keys counted twice on the next
   sweep.
 
-## Ordering: capture, commit, then act
+## Commit deletion and pending work together
 
-The row is the only handle on the external keys, so it must be read **while it
-exists**, and the external stores must be touched **after** the commit returns.
-
-1. **Capture the keys you will delete** from the row before anything is
-   deleted (the object keys, the addresses to notify, the external identity)
-   into an in-memory plan.
-2. **Commit the database deletion.** Deleting the external objects first loses
-   them for good when the commit then fails: the subject is left fully present
-   with its attachments permanently gone, and a later retention sweep, finding
-   the row still there, counts the same keys again.
-3. **Execute the plan against the external stores after the commit returns.**
-   The same inversion is corrected in the retention sweep, whose extra defect
-   was that a category whose commit failed kept its rows, lost its objects, and
-   recounted the keys next pass.
-
-**Choose the publish-vs-commit order by failure direction.** Publishing an
-erasure event before the commit, then failing the commit, puts an event on the
-wire for an erasure that did not happen, a ghost erasure with visible,
-wrong, user-facing effects. Committing first, then finding the bus
-unavailable, leaves the work incomplete but **detectable, logged, and
-re-runnable**. Prefer the second: a publish after commit is at-most-once with a
-named, logged residual.
+1. **Capture the minimum needed to retry.** Under the same lock as deletion,
+   resolve each external object, identity and recipient to an unambiguous,
+   non-recycled identifier. Pin object versions where keys can be reused.
+   Give each operation a stable, opaque idempotency key.
+2. **In one primary transaction**, insert one protected outbox row per
+   operation and delete the subject's rows. Keep outbox rows outside deletion
+   cascades. Include the operation, target handle, idempotency key and retry
+   state. Restrict access, encrypt sensitive handles and set a retention
+   policy for them. If either write fails, roll back both. A retention sweep
+   follows the same rule for each independently committed category.
+3. **Dispatch only committed work.** A worker claims pending rows with an
+   expiring lease. It deletes the pinned objects, revokes identities and
+   publishes events, acknowledging each operation separately after verifying
+   the result. Consumers deduplicate by operation ID. A lost acknowledgement
+   can cause another delivery. If a target cannot safely repeat an operation,
+   reconcile the outcome before retrying.
+4. **Report residuals.** Retry transient failures with bounded backoff.
+   Report overdue, exhausted or ambiguous operations for reconciliation and
+   keep them visible until resolved. A committed deletion alone leaves the
+   request pending. Remove protected handles promptly after verified
+   completion and retain only the permitted completion evidence.
 
 ## The post-commit phase
 
-- **Run it on a token the caller cannot cancel.** The work after the commit must
-  not ride the request's cancellation token: an administrator closing a tab or a
-  proxy read-timeout then skips the identity revocation and the integration
-  events, each logged as though the dependency had failed. Give the phase its
-  own token.
-- **Distinguish cancellation from a dependency failure in the log.** A line that
-  sends an operator to diagnose a healthy dependency is worse than no line at
-  all: catch cancellation separately and name the phase and the subject in a
-  distinct message.
-- **Bound it below the host's shutdown timeout.** The phase is one object-store
-  step, one publish, and the per-recipient identity calls, each with its own
-  timeout; derive an unconfigurable budget below the host's shutdown grace (for
-  example `max(5s, shutdownTimeout − 5s)`) so a shutdown cannot sever it
-  mid-flight.
+- **Use a worker lifetime independent of the request.** Closing the browser
+  must leave pending work recoverable. Distinguish cancellation from a
+  dependency failure in the log.
+- **Bound work by remaining shutdown grace.** For example, take half the
+  remaining time as a shared deadline for this attempt. If that is too short
+  for a safe call, leave the work pending. Do not rely on graceful shutdown
+  for correctness.
+- **Test every interruption boundary.** Kill and restart before and after
+  commit, after claiming work, after each external effect and before and
+  after recording its acknowledgement. Check that rollback produced no
+  external effect, expired leases are recovered, duplicate delivery is safe
+  and every committed operation completes or remains visible. Include a
+  failed publish, a reused object key and a shutdown grace under five seconds.
 - **Before trusting a framework's transactional outbox, enumerate every publish
   site against the save that would flush it.** A dependency-injected, process-
   global outbox replaces the publish endpoint with one that stages messages into
@@ -96,7 +94,10 @@ A database restore resurrects erased personal rows.
 - **Keep the record of erasures outside the database**, or the restore rolls it
   back with them.
 - **Before the application or its proxy comes back**, re-apply the recorded
-  erasures, then run the retention job.
+  erasures, reconcile pending operations against the protected recovery
+  record, then run the retention job. Restoring an older outbox can lose
+  work or replay completed operations. Keep traffic closed while unresolved
+  gaps could expose erased data.
 - **Prefer re-applying all of them.** A listed row that is present has
   returned, nobody has to pass a cut-off by hand, and a second restore is safe,
   provided the record names rows by identifiers that are never issued twice
@@ -113,14 +114,12 @@ A database restore resurrects erased personal rows.
 - **Declare the window after the last external record** as uncovered.
 - **Record a re-erasure as its own kind**, never as a new erasure or an expiry.
 
-## Log a selector, never the data
+## Log only a correlation ID
 
-- **The handle is a selector, not an archive.** Log a short, one-way hash of the
-  normalized identifier (for example the first bytes of a hash of the lower-
-  cased, trimmed address), never the address itself. Recovery re-drives by
-  recomputing the same hash in the surviving store's query language, so a failed
-  publish after the rows are gone is still re-runnable from a value that is not
-  the personal data.
+- Log an opaque operation ID, phase and allowlisted result code. Keep target
+  handles and payloads out of logs. A short hash of an address can be guessed
+  or collide and cannot reconstruct an arbitrary object key. Recovery uses
+  the protected work record.
 - **A count may understate what is gone, never overstate it.** Report fewer than
   were deleted rather than claim more.
 - **Erasure and retention records state the fact, not the data destroyed.**
@@ -141,15 +140,16 @@ A database restore resurrects erased personal rows.
 - **Serialize the job and erasure against writers** with one advisory lock
   (shared for ordinary writers, exclusive for the sweep and for erasure), so a
   concurrent write cannot slip a record past a pass.
-- **Redact evidence, do not delete it**, so its hash stays verifiable
-  (`skill-corpus/tamper-evident-audit-register.md`); **erasure never follows a
-  value-search hit**, acting only on the inventory of registered stores.
+- **Separate immutable evidence from erasable payload.** Record a redaction
+  as a new version with its own digest. Verify surviving bytes against their
+  own digests and record which originals are no longer available. Act only
+  on the inventory of registered stores.
 
 ## Reference files
 
 - `core/method/contract-posture.md` (owns the erasure inventory, the per-surface
   deletion rule, and the statutory-retention override this procedure runs under)
 - `skill-corpus/tamper-evident-audit-register.md` (the audit chain whose
-  evidence is redacted rather than erased)
+  immutable record is separate from deletable payload)
 - `skill-corpus/close-a-cross-owner-exposure.md` (the sibling authorization
   remediation, where a 404-not-403 discipline likewise withholds existence)

@@ -106,7 +106,7 @@ FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 SECTION_RE = re.compile(r"^##\s+(\d+)\.\s*(.*)$", re.M)
 # An increment id is a number, optionally lettered: `35`, `35a`, `35d4`. An id
 # is a string; `inc_key` orders ids numerically, then by suffix.
-INC_ID = r"\d+(?:[a-z][a-z0-9]*)?"
+INC_ID = r"[0-9]+(?:[a-z][a-z0-9]*)?"
 INCREMENT_RE = re.compile(rf"^###\s+Increment\s+({INC_ID})\b(.*)$", re.M)
 # An index row: a table row whose first cell is the increment number and whose
 # last cell names the file holding it. `| 3 | Persist | planned | `plans/grill/
@@ -128,7 +128,7 @@ LIB_REF_RE = re.compile(r"docs/graph/libraries/([\w.\-]+)\.md")
 ADR_REF_RE = re.compile(r"(?<![\w.-]:)\bADR-(\d{4})\b")
 QUALIFIED_ADR_RE = re.compile(r"(?<![\w.-])([A-Za-z0-9_][\w.-]*):ADR-(\d{4})\b")
 ADR_FILE_RE = re.compile(r"^(?:adr-)?(\d{4})\b")
-INC_REF_RE = re.compile(rf"\bincrement\s+({INC_ID})\b", re.I)
+INC_REF_RE = re.compile(rf"\bincrements?\s+({INC_ID}(?:\s*(?:,|\band\b|\bto\b|-|–)\s*{INC_ID})*)\b", re.I)
 CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
 CONTRACT_DECL_RE = re.compile(r"^###\s+Contract:\s*([A-Z][A-Z0-9_]{2,})\s*$", re.M)
 STATUS_RE = re.compile(r"\*\*Status:\*\*\s*([\w-]+)")
@@ -250,6 +250,26 @@ def unpressed_decisions(body: str, pressed: set[str]) -> list[tuple[str, str]]:
     return out
 
 
+def canonical_inc(n: str) -> str:
+    """Historical zero padding belongs to the numeric stem, never the suffix."""
+    return re.sub(r"^0+(?=[0-9])", "", n)
+
+
+def increment_refs(text: str) -> list[str]:
+    """Ordered references in a field, design block or assignment. Only a
+    bounded numeric range expands. Lettered endpoints name themselves."""
+    out = []
+    for group in INC_REF_RE.findall(text):
+        for part in re.split(r"\s*(?:,|\band\b)\s*", group.lower()):
+            ends = [canonical_inc(x) for x in re.split(r"\s*(?:\bto\b|-|–)\s*", part)]
+            if (len(ends) == 2 and all(x.isdigit() for x in ends)
+                    and 0 <= int(ends[1]) - int(ends[0]) <= 1000):
+                out.extend(map(str, range(int(ends[0]), int(ends[1]) + 1)))
+            else:
+                out.extend(ends)
+    return list(dict.fromkeys(out))
+
+
 def inc_key(n: str) -> tuple:
     """Sort key of an increment id: 35 < 35a < 35d1 < 35d2 < 35e < 36."""
     return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n))
@@ -347,7 +367,7 @@ def increments(body: str, errs: list | None = None,
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         title = m.group(2).strip(" —-–:").strip()
-        out.append((m.group(1), title, body[m.end():end]))
+        out.append((canonical_inc(m.group(1)), title, body[m.end():end]))
 
     inline_nums = {n for n, _t, _b in out}
     seen = set(inline_nums)
@@ -359,7 +379,7 @@ def increments(body: str, errs: list | None = None,
         path_m = path_re.search(row.group(2))
         if not path_m:
             continue
-        num, rel = row.group(1), path_m.group(1).strip()
+        num, rel = canonical_inc(row.group(1)), path_m.group(1).strip()
         referenced.add(Path(rel).name)
         # Containment. `Path.__truediv__` DISCARDS the left side when the right
         # is absolute, and `..` walks out, so an index row reading
@@ -394,7 +414,7 @@ def increments(body: str, errs: list | None = None,
             continue
         for j, m in enumerate(cm):
             end = cm[j + 1].start() if j + 1 < len(cm) else len(child)
-            n = m.group(1)
+            n = canonical_inc(m.group(1))
             if j == 0 and n != num and errs is not None:
                 errs.append(f"§9: the index says increment {num} but {rel} is "
                             f"headed `Increment {n}` — renumbering one and not "
@@ -444,17 +464,22 @@ def plan_graph(incs: list[tuple[str, str, str]], fails: list):
     graph: list[tuple[str, str, list[str], list[str], list[str], str, str]] = []
     efforts: dict[str, str] = {}
     dependency_defect = False
+    seen = set()
     for n, title, block in incs:
+        if n in seen:
+            fails.append(f"§9: duplicate increment number {n} (leading zeros do not distinguish rows)")
+        seen.add(n)
         repeated: list[str] = []
         f = fields(block, repeated)
         for name in dict.fromkeys(repeated):
+            dependency_defect = True  # no unambiguous graph to schedule or execute
             fails.append(f"§9 increment {n}: `{name}:` is written twice — one label, one value; "
                          f"strike the old value inside the one field")
         for name in REQUIRED_FIELDS:
             if not f.get(name, "").strip():
                 fails.append(f"§9 increment {n}: `{name}:` is blank (`none` is a value; blank is not)")
         dep = f.get("Depends on", "")
-        inc_deps = INC_REF_RE.findall(dep)
+        inc_deps = increment_refs(dep)
         for d in inc_deps:
             if d not in known:
                 fails.append(f"§9 increment {n}: depends on increment {d}, which does not exist")
@@ -470,6 +495,10 @@ def plan_graph(incs: list[tuple[str, str, str]], fails: list):
         for lib in libs:
             lib_needed.setdefault(lib, []).append(n)
         refs = CONTRACT_REF_RE.findall(f.get("Spec contracts", ""))
+        if "Test authorship" in f and (f["Test authorship"] != "mechanical" or f.get("Phase") != "RED"
+                                       or len(refs) != 1 or not ordered_tests(f.get("Tests to write (RED)", ""))):
+            fails.append(f"§9 increment {n}: use `Test authorship: mechanical` only on a RED with "
+                         "one contract and a cited test, or omit it for independent authorship")
         for spec, slug in refs:
             contract_refs.setdefault(spec, {}).setdefault(slug, []).append(n)
         efforts[n] = f.get("Effort", "")
@@ -581,8 +610,8 @@ def kind_checks(incs: list[tuple[str, str, str]], specs: dict[str, tuple[Path, s
     check, so a plan in today's form lints exactly as before."""
     out: list[str] = []
     cache: dict[str, tuple] = {}
-    for n, _title, block in incs:
-        f = fields(block)
+    reds = {n: fields(block) for n, _, block in incs}
+    for n, f in reds.items():
         labels = {k.split("(")[0].strip(): v for k, v in f.items()}
         tests = f.get("Tests to write (RED)", "").strip()
         refs = CONTRACT_REF_RE.findall(f.get("Spec contracts", ""))
@@ -602,7 +631,15 @@ def kind_checks(incs: list[tuple[str, str, str]], specs: dict[str, tuple[Path, s
                 continue
             if kind == "test":
                 covering = [(r, t) for r, t, cov in cache[spec][1] if slug in cov]
-                if not any(cites_row(tests, r, t) for r, t in covering):
+                # A split GREEN inherits its matching RED's citation. Do not
+                # order a second test on the production row.
+                citations = [tests]
+                if f.get("Phase") == "GREEN":
+                    for d in increment_refs(f.get("Depends on", "")):
+                        red = reds.get(d, {})
+                        if red.get("Phase") == "RED" and (spec, slug) in CONTRACT_REF_RE.findall(red.get("Spec contracts", "")):
+                            citations.append(red.get("Tests to write (RED)", ""))
+                if not any(cites_row(value, r, t) for value in citations for r, t in covering):
                     fix = (f"rows covering it: {', '.join(t for _r, t in covering)}" if covering else
                            f"{spec} §10 has no row covering it yet; the spec owes one first (specify)")
                     out.append(f"{where}: contract {spec}/{slug} has kind test but `Tests to write (RED):` "

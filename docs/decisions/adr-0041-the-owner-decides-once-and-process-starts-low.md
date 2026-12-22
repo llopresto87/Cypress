@@ -118,3 +118,20 @@ would keep about 68% of that test code.
 
 Cheap. The rules are text and two tool changes, and a design recorded under the
 earlier digest stays valid.
+
+## Amendment after the v11–v13 review (2026-12-22)
+
+The owner retained proportional checks and rejected combined authorship as
+the default. For current work, apply the following changes to the original
+decision above.
+
+- Check mandatory T3 reasons first. Owner direction about execution preserves
+  independent review. Carry scoped grants forward with expiry and revocation.
+  Ask when an unresolved choice has material consequences. The question hook
+  is optional.
+- Use independent tester RED and implementer GREEN when a new test is owed.
+  Allow an explicit mechanical exception for one low-risk contract. Account
+  for internal invariants and characterization. Use test size as a prompt to
+  review coverage and upkeep. Keep the integrated suite run once per batch.
+- Respect historical decision evidence when upgrading. Reconcile test policy
+  in specs, plans and assignments together.

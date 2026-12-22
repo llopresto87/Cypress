@@ -35,7 +35,7 @@ below unless the entry states its own value:
   Adoption of the Guidelines after public consultation". Cite Version 2.0;
   Version 1.0 is the consultation draft.
 - **verified:** 2026-10-05
-- **legal_status:** `in force` (as guidance)
+- **legal_status:** `guidance`
 
 Transcription rule for every entry: paragraph text is reproduced as printed,
 including the source's own spelling and quotation marks. A footnote reference

@@ -71,6 +71,22 @@ assert rows[0]["number"] == "1a2" and rows[0]["red"]["recorded"]
 assert rows[2]["number"] == 3 and rows[2]["depends_on"] == ["1a2"]
 PYIDS
 
+# Historical padding denotes the same increment in the plan, records and JSON.
+L="$T/padded"; setup "$L"; record "$L"
+sed 's/Increment 1 —/Increment 01 —/; s/increment 1$/increment 001/' "$FX/grill.md" > "$L/docs/graph/plans/grill.md"
+E "$L" --unit u > "$T/padded.json"
+"$PY" - "$T/padded.json" <<'PYIDS' || bad "X1000 padded IDs" "plan and record disagree"
+import json, sys
+rows = json.load(open(sys.argv[1]))["increments"]
+assert rows[0]["number"] == 1 and rows[0]["red"]["recorded"]
+assert rows[2]["depends_on"] == [1]
+PYIDS
+sed -i.bak 's/^### Increment 8 —/### Increment 1 —/' "$L/docs/graph/plans/grill.md"
+rc=0; E "$L" --unit u > "$T/ambiguous.json" 2>"$T/pad.err" || rc=$?
+[[ $rc == 2 && ! -s "$T/ambiguous.json" ]] && grep -q 'duplicate increment' "$T/pad.err" \
+  && ok "X1006 canonical IDs connect historical records and refuse duplicate JSON numbers" \
+  || bad "X1006 ambiguous IDs" "$(cat "$T/pad.err")"
+
 # X1002 CYCLE_EXPORT_READS_ONLY_UNDER_THE_PLANT_ROOT
 P="$T/p2"; setup "$P"; record "$P"
 OUT="$T/outside.txt"; echo "outside the plant" > "$OUT"

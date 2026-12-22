@@ -653,6 +653,11 @@ case_contract_form_is_read() {
   # a contract alone creates no test: an unwritten `design` row fails, a flow's does not
   kinds_reset; kedit '| design | green |' '| design | pending |'; run_rc 1 klint; has -F 'plans a test because a contract exists'
   kedit '| design | pending |' '| flow | pending |'; klint > "$TMP/o" 2>&1 || true; out="$(cat "$TMP/o")"; hasnt 'because a contract exists'
+  for origin in invariant characterization; do
+    kinds_reset; kedit '| design | green |' "| $origin | green |"; run_rc 0 klint
+  done
+  kinds_reset; kedit 'tester [x]' 'tester [ ]'; run_rc 1 klint
+  has -F 'status active but unsigned by tester'
   # the same spec without the form line and without Check lines is legacy:
   # every contract owes a §10 row of its own, as before
   kinds_reset; kedit '- **Contract form:** kinds' ''
@@ -796,6 +801,9 @@ PY
   run_rc 0 klint
   has '^spec lint: PASS — 2 live contract(s) covered'
   has -F 'contracts by kind: test 0, run 2, review 1, covered 0, legacy-test 0'
+  kedit '- **Contract form:** kinds' $'- **Contract form:** kinds\n- **Trust path:** yes'
+  run_rc 1 klint; has -F 'status active but unsigned by tester'
+  kedit 'tester [ ]' 'tester [x]'; run_rc 0 klint
 }
 
 case_counts_by_kind() {

@@ -256,7 +256,10 @@ consumer as `not recorded — requires ingest`.
 4. **A number is the highest-risk field:** deadlines, thresholds, fine
    ceilings. Record a deadline that is a *formula* as the formula; a
    *calendar date* in its place is wrong.
-5. Guidance is not law, and a standard is not a legal basis.
+5. For endorsed or adopted interpretations, record `guidance` and cite the
+   provision that imposes the obligation. Use `consultation draft` for
+   proposals, even after comments close, until adoption is verified. A
+   standard supplies no legal basis on its own. See the [status definitions](../legal-corpus/_schema.md#legal_status--a-real-field-not-a-formality).
 
 Grade each entry on its own, never the page: a page may hold a
 primary-fetched verbatim article beside a secondary-corroborated summary, and

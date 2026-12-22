@@ -18,37 +18,29 @@ instructions through `docs/graph/`.
 
 ## 0. Classify the tier, out loud, before acting
 
-Match process to risk. Take the lowest tier whose row fits, and move up
-when the work shows you a reason. See `method.tiers`.
+For changes check T3 first, then T1, else T2. Reclassify as facts emerge
+(`method.tiers`).
 
 | Tier | The task is… | Path |
 |------|--------------|------|
 | **T0** | a question — nothing changes | read minimal nodes, answer with citations |
-| **T1** | a direct change: you can name the edit, one check shows it worked, and undoing it is a revert (a value, a flag, an alias, a small fix, wording), or an operation the owner asked for (rebuild, deploy, restart) | do it in-session: change, rebuild or apply, check, done |
+| **T1** | a named reversible edit or authorized operation, one decisive check, no independent test owed | do it in-session: change, rebuild or apply, check, done |
 | **T2** | a contained change: more than one obvious edit, new behavior included when the request already says what it does | minimal worker set + close-out |
-| **T3** | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data or moves a security boundary | full funnel, all doing delegated |
+| **T3** | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data, is irreversible or changes access or secrets | full funnel, all doing delegated |
 
-A spec that states the value you change does not raise the tier: edit its
-line in the same change. T3 needs one of its reasons, named out loud;
-size, unfamiliarity and doubt are not reasons.
+Update a spec's stated value with the edit. Name the T3 reason.
+Owner directions settle who acts. Keep review and authorization gates.
 
-**The owner's word settles process.** The tier, path or worker the owner names in
-the chat is settled. State a risk in one line and go on.
+**Ask, tell or just do.** Look first. Unresolved consequential choices win.
+- **Ask** once about material ambiguity, scope, user impact, conflicts,
+  unclear or busy targets, spending, production, publication, risk
+  acceptance or irreversible actions outside existing authority.
+- **Do it, then tell** for reversible choices within scope.
+- **Just do it** for authorized routine steps, local commits, reviews,
+  records, reads and retries on the same target.
 
-**Ask, tell or just do.** Test each question alone: would the owner be unhappy to
-find out afterwards?
-- **Ask** what neither their words nor a look at the project settles, when the
-  request has two plausible meanings, the work outgrows it, a wrong guess is
-  expensive, users would notice, it contradicts their decision, the target is
-  unclear or in use, or it means money, production, publishing, accepting a
-  risk or an irreversible act.
-- **Do it, then tell:** any other choice; take your recommendation.
-- **Just do it:** commits, reviews, statuses, ratifying; read-only looks; the next
-  step or retry of what they ordered; deleting what you made.
-
-Send only the first kind, once. Before T3 work, say in a few lines what you
-understood, will build and won't, and wait for the yes. The turn ends when no
-step is yours, or the owner says pause.
+Confirm T3 scope before starting unless already settled. Stop when no
+step is yours or the owner says pause.
 
 ## 1. Sessions route; workers do
 
@@ -108,7 +100,7 @@ a change lands as a new entry. Owner: `protocol.grill` (`rule.grill`).
 ### 3.4 The test-first rule
 Evidence authorizes production code: an existing check, a declared run
 or review, or, only where one is owed, a new test that fails first
-(RED → GREEN → REFACTOR → COMMIT). The default is no new test.
+(RED → GREEN → REFACTOR → COMMIT). Reuse evidence. When owed, tester owns RED and implementer GREEN by default.
 Owner: `protocol.test-first` (`rule.test-first`).
 
 ### 3.5 The verify rule
@@ -134,9 +126,9 @@ tool is built by `agent.tool-smith`.
 
 ## 4. Boundaries
 
-- Never write to system temp (/tmp, $TMPDIR or aliases). Save work in
-  project files as you go. Log resumption steps in the session record.
-  Use ignored project scratch only for disposable files.
+- Never write work to system temp (/tmp, $TMPDIR or aliases). Reboots
+  can erase it. Read or recover existing files into durable project paths.
+  Save progress as you go. Use ignored project scratch only for disposable files.
 - Deleting files you did not make, force-pushing, dropping tables and rotating secrets
   each wait for an explicit confirmation in the chat that names the
   resource.

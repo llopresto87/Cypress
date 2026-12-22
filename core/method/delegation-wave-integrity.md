@@ -73,9 +73,9 @@ moving the shared tree: hash the files, copy them, or read
 orchestrator commits each lane by pathspec, and only after that lane handed
 back, because a live worker's write set is half-written. A pathspec commit
 (`git commit -- <paths>`) takes the whole working-tree content of those paths,
-another lane's edit to the same file included: when two lanes touched one file,
-stage the reviewed hunks explicitly, check that `git diff --cached
---name-only` lists only your paths, then commit without a pathspec.
+another lane's edit to the same file included: inspect staged and unstaged hunks against the baseline. Defer a shared file
+until every contributing lane has handed back and the whole file is accepted.
+Commit only those reviewed paths. Leave unrelated staged changes intact.
 
 Cheap signs show that a race between lanes did damage: an orphaned leaf that no
 node references, a heading duplicated inside a node two lanes touched, conflict

@@ -217,16 +217,15 @@ over-work is a finding exactly as a gap is)
   a gate that ran an empty suite, is a trusted green lie. On existing
   code, confirm the evidence exercised real behavior, not an empty harness.
 - First review: does the declared run use inputs that would show the logic
-  wrong? If not, the finding names the input to run, never a test to write.
+  wrong? Name the counterexample. Return a lasting coverage gap to the tester.
 - Each bug the diff fixes re-runs the check that exposed it or, if it
   escaped, carries the protection `test-first.known-bug` chose?
-- A new test no event created (`test-first.proportionate-checks`: it is not a
-  user flow's, a shipped defect's or a refusal; a second
-  test for a bug an existing check already catches, an assertion of
-  existence, wording or a declared constant) is over-work, a finding that names it for removal.
-- Which test methods and how much runtime did the increment add (the
-  delta its handback reports under `gates:`)? A suite cost no contract
-  of the increment justifies is a finding.
+- Which concrete failure does each new test catch? Look for an uncovered
+  invariant or difficult reproduction as well as duplicate checks. Assess
+  behavioral coverage, defect detection, runtime and maintenance. Test line
+  counts are advisory. Remove only under `protocol.test-first`.
+- Did the tester own RED and amendments to independent tests and fixtures?
+  Check the mechanical exception against `delegation.effort-scale`.
 - Did the increment run the check `delegation.tip-cadence` asks of it, and no
   more
   (`docs/graph/method/delegation-cycle-economy.md`)? A gate failure, or

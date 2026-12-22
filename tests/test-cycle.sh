@@ -113,6 +113,19 @@ rc=0; out="$(C "$P9" --unit u 2>&1)" || rc=$?
 # GREEN evidence can be split across independent repositories in one umbrella.
 U="$T/umbrella"; setup "$U"
 for child in api ui tmp; do G "$U" init -q "$child"; done
+G "$U/ui" commit -q --allow-empty -m "feat(ui): ALPHA — implements SPEC-0999"
+out="$(C "$U" --unit u)"
+grep -q ' 0 committed' <<<"$out" || bad "X508 a sibling's homonymous contract" "$out"
+# An explicitly named checkout controls landing of the pair, even when
+# the unqualified RED is recorded against a different local test directory.
+sed 's|src/alpha.py|api/src/alpha.py|' "$FX/grill.md" > "$U/docs/graph/plans/grill.md"
+G "$U/ui" commit -q --allow-empty -m "feat(ui): ALPHA — implements SPEC-0001"
+out="$(C "$U" --unit u)"
+grep -q ' 0 committed' <<<"$out" && grep -q 'unknown .*increment(s) 1, 3, 7' <<<"$out" \
+  || bad "X508 absent target history stays unknown" "$out"
+G "$U/api" commit -q --allow-empty -m "feat(api): ALPHA — implements SPEC-0999"
+out="$(C "$U" --unit u)"
+grep -q ' 0 committed' <<<"$out" || bad "X508 wrong child or spec" "$out"
 G "$U/api" commit -q --allow-empty -m "feat(api): ALPHA — implements SPEC-0001"
 G "$U/tmp" commit -q --allow-empty -m "feat(scratch): DELTA — implements SPEC-0001"
 ln -s tmp "$U/alias"
@@ -222,6 +235,46 @@ grep -q '^ready RED tester: increments 1, 2, 8' <<<"$(C "$P" --unit u)" || x=1  
 cp "$T/governed.md" "$PLAN"
 [[ $x == 0 ]] && ok "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN: from the floor, a consequential increment with no recorded design, or one with no Design line, is held and named; a routine one is ready; without the floor nothing is held" \
   || bad "X968 CYCLE_DRIVER_HOLDS_AN_UNREADY_DESIGN" "$out"
+
+# A routine GREEN needs no design record until an upstream or recurring
+# finding reopens its decision. Independent work stays ready throughout.
+(
+  P="$T/routine"; setup "$P"
+  PL="$P/docs/graph/plans/grill.md"; mkdir -p "$P/docs/graph/plans/u"
+  cat >"$PL" <<'PLAN'
+## 0. Metadata
+- Design readiness: from 01
+## 9. Plan
+### Increment 01 — first
+- Phase: GREEN
+- Design: routine — follow the existing rule
+- Spec contracts: none
+- Files touched: src/first.py
+- Depends on: none
+- Effort: low
+### Increment 2 — unrelated
+- Phase: GREEN
+- Design: routine — reuse the formatter
+- Spec contracts: none
+- Files touched: src/other.py
+- Depends on: none
+- Effort: low
+PLAN
+  for cause in design:wrong-rule implementation:stale-state; do
+    printf 'review 1 r1 reviewer %040d blocked %s\n' 1 "$cause" >"$P/$REC"
+    if [[ $cause == implementation:* ]]; then
+      C "$P" --unit u | grep -q '^ready GREEN implementer: increments 1, 2 ' || exit 1
+      printf 'review 01 r2 reviewer %040d blocked %s\n' 2 "$cause" >>"$P/$REC"
+    fi
+    out="$(C "$P" --unit u)" || exit 1
+    grep -q "^held: increment 1 — design readiness: reopen causal decision: $cause" <<<"$out" \
+      && grep -q '^ready GREEN implementer: increment 2 ' <<<"$out" || exit 1
+    C "$P" record-design 1 --unit u --evidence settled >/dev/null 2>&1 && exit 1
+    C "$P" record-design 01 --unit u --evidence settled --resolution decision-4 >/dev/null || exit 1
+    C "$P" --unit u | grep -q '^ready GREEN implementer: increments 1, 2 ' || exit 1
+  done
+) && ok "X972 routine GREEN holds until an upstream or repeated cause is resolved" \
+  || bad "X972 routine review" "$(C "$T/routine" --unit u 2>&1)"
 
 # X969 CYCLE_DRIVER_RECORDS_DESIGN_READINESS
 x=0; rc=0; err="$(C "$P" record-design 1 --unit u --evidence reconciled 2>&1)" || rc=$?
@@ -456,8 +509,8 @@ grep -q '^  direct execution: not eligible: the plant marks no trust path' <<<"$
 [[ ! -e "$P/$REC" ]] || x=1
 printf -- '---\nid: crosscut.vault\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: vault\nowns:\n  - vault.menu\nload_when:\n  - "app/vault/**"\nest_tokens: 100\n---\n\nVault.\n' > "$P/docs/graph/nodes/crosscut.vault.md"
 marked="$(C "$P" --unit u --next)"            # a plant that marks its trust paths, none of them touched
-grep -q '^next: spawn implementer for increments 1,2,8 (kind merged, label low) (no tester owed: one implementer writes the test, sees it fail, then the code); effort: low' <<<"$marked" || x=1
-grep -q -- '--role implementer --kind merged --label low --increments 1,2,8' <<<"$marked" || x=1
+grep -q '^next: spawn tester for increments 1,2,8 (kind red, label low)' <<<"$marked" || x=1
+! grep -q 'kind merged' <<<"$marked" || x=1
 grep -q '^  direct execution: candidate: one file (docs/guide.md), no spec contract, no trust claim' <<<"$marked" || x=1
 [[ $x == 0 ]] && ok "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN: --next names each ready batch's spawn with its parameters and the record command after it; the plain report is a prefix and nothing is written" \
   || bad "X980 CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN" "$nxt"
@@ -603,6 +656,43 @@ rc=0; o="$(C "$P" gate 3 --unit u)" || rc=$?
 rc=0; C "$P" gate 4 --unit u >/dev/null 2>&1 || rc=$?; [[ $rc -eq 2 ]] || x=1          # no command in its Gate:
 [[ $x == 0 ]] && ok "X983 CYCLE_DRIVER_RUNS_A_GATE_QUIETLY: a pass is one line with its counts, nothing collected fails, a failure names each test as error or assertion with the log path" \
   || bad "X983 CYCLE_DRIVER_RUNS_A_GATE_QUIETLY" "$o"
+
+# A duplicated live field invalidates the plan before any command or ledger
+# write. An old struck value still gives way to the single current value.
+(
+  P="$T/dup"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+  for field in 'Gate: `false` non-test' 'Files touched: src/other.py' 'Depends on: none' 'Spec contracts: none' 'Phase: prose' 'Design: routine — repeated'; do
+    cp "$FX/grill.md" "$PL"
+    edit "$PL" '- Phase: GREEN' "- $field"$'\n- Gate: `touch ran` non-test\n- Phase: GREEN\n- Design: routine — current'
+    rc=0; C "$P" gate 3 --unit u >"$T/dup.out" 2>"$T/dup.err" || rc=$?
+    [[ $rc == 2 && ! -s "$T/dup.out" && ! -e "$P/ran" && ! -e "$P/docs/graph/plans/u/evidence.jsonl" ]] \
+      && grep -q 'is written twice' "$T/dup.err" || exit 1
+  done
+  cp "$FX/grill.md" "$PL"
+  edit "$PL" '- Phase: GREEN' $'- ~~Gate: `false` non-test~~\n- Gate: `true` non-test\n- Phase: GREEN'
+  C "$P" gate 3 --unit u | grep -q '^pass: `true`'
+) && ok "X511 duplicate live fields refuse execution and preserve struck history" \
+  || bad "X511 duplicate live fields" "$(cat "$T/dup.err" "$T/dup.out")"
+
+# A single gate or precheck must preserve the recorded test, even when
+# verification would otherwise succeed and even without a grouped brief.
+(
+  P="$T/red-input"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
+  edit "$PL" '- Phase: GREEN' $'- Gate: `sh check.sh` non-test\n- Phase: GREEN'
+  echo 'echo ran > docs/graph/plans/u/ran' >"$P/check.sh"
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+  echo changed >>"$P/tests/test_alpha.sh"
+  for cmd in gate precheck; do
+    rc=0; C "$P" "$cmd" 3 --unit u >"$T/red.out" 2>"$T/red.err" || rc=$?
+    [[ $rc == 2 && ! -e "$P/docs/graph/plans/u/ran" ]] && grep -q 'RED 1 changed:' "$T/red.err" || exit 1
+  done
+  G "$P" checkout -q -- tests/test_alpha.sh
+  echo 'echo changed >>tests/test_alpha.sh' >>"$P/check.sh"
+  rc=0; C "$P" precheck 3 --unit u >"$T/red.out" 2>"$T/red.err" || rc=$?
+  [[ $rc == 2 && -f "$P/docs/graph/plans/u/ran" && ! -e "$P/docs/graph/plans/u/evidence.jsonl" ]] \
+    && grep -q 'RED 1 changed:' "$T/red.err"
+) && ok "X510 live REDs stay fixed across single gate and handback checks" \
+  || bad "X510 handback" "$(cat "$T/red.err" "$T/red.out")"
 
 # X984 CYCLE_DRIVER_HOLDS_AN_INCREMENT_FOR_ITS_BUILD_SHEET: from the plan's
 # `Build sheets:` floor, a consequential row or a RED whose GREEN goes to another
@@ -808,12 +898,39 @@ x=0; P="$T/split"; setup "$P"; PL="$P/docs/graph/plans/grill.md"
 cp "$T/governed.md" "$PL"; mkdir -p "$P/docs/graph/specs"; cp "$T/spec.md" "$P/docs/graph/specs/SPEC-0001-design.md"
 edit "$PL" "- Design readiness: from 1" $'- Design readiness: from 1\n- Build sheets: from 1'
 SP="$P/docs/graph/specs/SPEC-0001-design.md"
+grep -q '^held: increment 2 — design readiness: build sheet: no build sheet' <<<"$(C "$P" --unit u)" || x=1
+edit "$PL" '- Tests to write (RED): beta.case_one' $'- Test authorship: mechanical\n- Tests to write (RED): beta.case_one'
+edit "$PL" '- Tests to write (RED): alpha.case_one' $'- Test authorship: mechanical\n- Tests to write (RED): alpha.case_one'
+sed -i.bak 's/^- \*\*Check:\*\* run .*/- **Check:** test/' "$SP"
+cat >> "$SP" <<'MAP'
+## 10. Test mapping
+| Risk | Test | Covers | Origin | Status |
+|---|---|---|---|---|
+| alpha output | tests/test_alpha.sh::alpha.case_one | ALPHA | flow | pending |
+| beta output | tests/test_beta.sh::beta.case_one | BETA | flow | pending |
+MAP
 ! grep -q '^held: increment 2 — design readiness: build sheet' <<<"$(C "$P" --unit u)" || x=1                  # no trust map, and the spec says no: merged
 edit "$SP" "- **Trust path:** no" "- **Owner:** team"
 grep -q '^held: increment 2 — design readiness: build sheet: no build sheet' <<<"$(C "$P" --unit u)" || x=1   # neither says: a tester is owed
 edit "$SP" "- **Owner:** team" "- **Trust path:** no"
 printf -- '---\nid: crosscut.gate\ntier: 2\ntrust: true\nkind: crosscut\norigin: project\ntitle: gate\nowns:\n  - gate.menu\nload_when:\n  - "app/trusted/**"\nest_tokens: 100\n---\n\nGate.\n' > "$P/docs/graph/nodes/crosscut.gate.md"
 ! grep -q '^held: increment 2 — design readiness: build sheet' <<<"$(C "$P" --unit u)" || x=1                  # merged: none owed
+(
+  P="$T/mechanical"; cp -R "$T/split" "$P"
+  PL="$P/docs/graph/plans/grill.md"
+  edit "$PL" "- Design readiness: from 1" ""
+  out="$(C "$P" --unit u --next)" || exit 1
+  grep -q -- '--role implementer --kind merged --label low --increments 1,3 ' <<<"$out" \
+    && grep -q -- '--role implementer --kind merged --label low --increments 2,4 ' <<<"$out" \
+    && grep -q -- '--role tester --kind red --label low --increments 8 ' <<<"$out" || exit 1
+  echo task >"$P/part.txt"
+  Bf pair --role implementer --kind merged --label low --increments 1,3 --unit u >"$T/pair.brief" 2>"$T/pair.err" || exit 1
+  Bf solo --role tester --kind red --label low --increments 8 --unit u >/dev/null 2>>"$T/pair.err" || exit 1
+  out="$(C "$P" --unit u --next)" || exit 1
+  [[ $(grep -c '^in flight: increment [13] — pair (implementer)' <<<"$out") == 2 ]] \
+    && grep -q '^in flight: increment 8 — solo (tester)' <<<"$out"
+) && ok "X980 one explicit mechanical pair per brief and a separate tester for ordinary REDs" \
+  || bad "X980 merged schedule" "$(cat "$T/pair.err" 2>/dev/null || true)"
 C "$P" record-design 2 --unit u --evidence e >/dev/null || x=1
 v2="$(sed -n 's/^design 2 \([0-9a-f]\{64\}\) e$/\1/p' "$P/$REC")"
 legacy="$(cd "$P" && "$PY" -c 'import importlib.util as u,pathlib;s=u.spec_from_file_location("c","docs/graph/cycle.py");m=u.module_from_spec(s);s.loader.exec_module(m);print(m.Cycle(pathlib.Path("docs/graph/plans/grill.md"),"u").legacy_digest(2))')"
@@ -831,7 +948,7 @@ edit "$PL" "- Tests to write (RED): beta.case_one" "- Tests to write (RED): none
 (
   P="$T/shared986"; cp -R "$T/split" "$P"
   PL="$P/docs/graph/plans/grill.md"
-  edit "$PL" $'Files touched: `tests/test_beta.sh`\n- Tests to write (RED): none' $'Files touched: `tests/test_beta.sh`\n- Tests to write (RED): beta.case_one'
+  edit "$PL" '- Tests to write (RED): none' '- Tests to write (RED): beta.case_one'
   "$PY" -IB - "$P/docs/graph" <<'PY'
 from pathlib import Path
 import collections, sys
@@ -983,6 +1100,21 @@ out="$(C "$P" --unit u)" || x=1
 ! grep -q '^in flight:' <<<"$out" || x=1  # foreign, even if its GREEN is absent here
 [[ $x == 0 ]] && ok "X508 and X511 first-case reservations and legacy task parsing" \
   || bad "X508 and X511 first-case controls" "$out"
+
+# Design scope and dependency scope use the same canonical IDs, even
+# when the suffix itself contains a conjunction or a second letter.
+"$PY" -IB - "$P/docs/graph" <<'PY' || bad "X992 canonical design IDs" "scope or ordering differs"
+import sys
+sys.path.insert(0,sys.argv[1])
+import cycle
+gl,_ = cycle.grill_lint()
+for n in ("12ab", "12a2b", "12b3", "12and", "12to2", "12a02"):
+    block = f"Increment 00{n} defines this case."
+    assert cycle.own_blocks(block,set(),set(),n,gl) == block
+    assert not cycle.own_blocks(block,set(),set(),"12",gl)
+    assert gl.increment_refs(block) == [n]
+assert gl.increment_refs("increments 01-3, 12ab and 012a2b") == ["1", "2", "3", "12ab", "12a2b"]
+PY
 
 # X987 CYCLE_DRIVER_GATE_DOES_NOT_MISTAKE_EXIT_ZERO_FOR_VERIFICATION: a run that
 # executed only skips, an unrecognized format and a timeout are not passes; a

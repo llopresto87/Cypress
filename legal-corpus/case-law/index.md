@@ -464,8 +464,9 @@ per entry; the page no longer has one answer.
   Garante site's download version, not a document revision. No later version
   is recorded.
 - **verified:** 2026-11-11
-- **legal_status:** `in force` as guidance adopted by provv. 594/2023 (the
-  decision calls it "linee guida di indirizzo"); not binding law.
+- **kind:** `guidance`
+- **legal_status:** `guidance`. Decision 594/2023 adopted it as "linee guida
+  di indirizzo".
 - **notes:** The guideline covers hashing functions, salt, pepper and algorithm parameters for a controller's own stored passwords. In the extracted text, the data-breach passage quoted above is the only treatment of a leaked list. Cite it for hashing guidance.
 
 ---

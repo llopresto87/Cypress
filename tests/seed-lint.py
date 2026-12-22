@@ -1659,9 +1659,9 @@ TEXT_RULES = (
     ("BRIEF_DERIVES_THE_SPAWN_EFFORT", "require", lambda: ["core/method/delegation-cycle-economy.md"],
      r"one `tester` spawn \(`--kind amend`, low\) carries every test amendment.*?`--kind fix`, low",
      {"collapse": True}),
-    # its findings go straight to one implementer
+    # a finding alone creates no test, and the security pass groups the fixes
     ("TRUST_PATH_TAKES_THE_SECURITY_PASS", "require", lambda: ["protocols/test-first.md"],
-     r"No tester is spawned for findings\. One fresh `implementer`",
+     r"A finding alone creates no test\. One fresh `implementer`",
      {"collapse": True}),
     ("ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES", "require", lambda: ["protocols/graft.md"],
      re.escape("install.sh claude-code --check"),
@@ -1674,14 +1674,14 @@ TEXT_RULES = (
         "| Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |")],
     ("ARCHITECT_SETS_EACH_CONTRACT_KIND", "require", lambda: ["agents/01-architect.md"],
      re.escape("You set each contract's kind"), {"collapse": True}),
-    # a test comes from a finished user flow, a shipped defect or a refusal, never from a contract or a finding
+    # risk selects tests and the tester signs consequential evidence decisions
     *[("TESTS_COME_FROM_EVENTS_NOT_CONTRACTS", "require", lambda f=f: [f], re.escape(s), {"collapse": True})
-      for f, s in (("skills/test-first/SKILL.md", "A test is created by one of three events, and by nothing else"),
-                   ("skills/suite-design/SKILL.md", "The set follows the user flows, never the contracts"),
+      for f, s in (("skills/test-first/SKILL.md", "Choose tests by risk"),
+                   ("skills/suite-design/SKILL.md", "One test can cover several contracts"),
                    ("skills/spec-author/SKILL.md", "A contract never creates a test"),
                    ("templates/spec.template.md", "A contract never creates a test"),
-                   ("protocols/specify.md", "No tester is spawned to design tests or to sign"),
-                   ("protocols/test-first.md", "No tester is spawned for findings"))],
+                   ("protocols/specify.md", "The tester signs for test-kind contracts or a trust path"),
+                   ("protocols/test-first.md", "A finding alone creates no test"))],
     # a brief names what the worker reads apart from what it writes; a dependency found widens reading only
     *[("BRIEF_SEPARATES_READING_FROM_WRITING", "require", lambda f=f: [f], re.escape(s), {"collapse": True})
       for f, s in (("core/method/delegation-briefs.md", "The write list bounds edits, not understanding"),

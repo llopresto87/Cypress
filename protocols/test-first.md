@@ -57,7 +57,7 @@ are explicit and recorded in grill.md §9.
 ## Entry conditions
 
 - A spec in `docs/graph/specs/` covers the behavior being added or
-  changed, signed in its §0 (`draft` with product ✓ architect ✓, is enough to start on either tier).
+  changed, signed in its §0 (a `draft` with all applicable sign-offs under `spec-author.sign-off` is enough).
 - A plan exists in `docs/graph/plans/grill.md` §9 with the increments
   named, in dependency order, `grill-lint.py` green.
 - The relevant libraries are wikified in `docs/graph/libraries/`.
@@ -91,9 +91,10 @@ carries them. One increment may mix paths; each contract keeps its own.
   the reviewer's confirmation. A workflow run is evidence when it states its
   initial state, its inputs, what it did, what it expected and what it saw,
   and would fail if the behavior were absent.
-- **Path C — a new test.** The increment completes a user flow, fixes a defect
-  that had shipped, or adds a refusal on a trust path, and cites that §10 row. RED → GREEN → REFACTOR → COMMIT as below, RED seen failing for the
-  right reason before any code.
+- **Path C — a new test.** A named risk warrants lasting protection
+  (`test-first.proportionate-checks`). Cite the §10 row or contained
+  reproduction. The tester writes RED independently before GREEN → REFACTOR
+  → COMMIT. Characterization first records behavior as it exists today.
 
 REVIEW and COMMIT close every path. One cycle per increment, in grill.md §9
 order. Each phase has an owner, and **the table is the spawn order**
@@ -124,14 +125,14 @@ the command with its result, and a `Review:` is confirmed by the reviewer in
 REVIEW. Nothing is recorded as red for it, and nothing about it is an
 exception.
 
-The merged path (`tiers.execution-paths`): a Path C increment in the
-low-risk band off trust paths (`delegation.effort-scale`), or a T2
-increment whose RED is mechanical over one contract (or, on the contained
-lane, one reproduced defect), is briefed whole to `implementer`
-(`brief.py --kind merged`), which sees the test fail for the right reason
-before it writes the code and records both runs in its hand-back; the
-REVIEW spawn stays independent either way. The merged path never makes a
-test owed that the decision did not owe.
+The merged path (`tiers.execution-paths`) is an opt-in for one mechanical,
+single-contract RED/GREEN pair under `delegation.effort-scale`. Mark the RED
+`Test authorship: mechanical` and check with `brief.py --kind merged`.
+The implementer observes RED before coding and records both runs. The reviewer
+stays independent. Otherwise the tester alone amends independent tests and
+fixtures. Verify the recorded hashes before committing GREEN and at the tip.
+Each worker runs focused checks. One owner runs the suite once per integrated
+batch (`delegation.tip-cadence`).
 
 Only the session writes grill.md; workers report what they did in the
 handback (`rule.grill`).
@@ -155,7 +156,7 @@ runs each class against the diff, and leaves in the tree only a probe that faile
 and a control no existing test holds; the rest it deletes and names. Each finding is classified before it is fixed (reachable,
 what it would permit, and the owner of its cause, `protocol.recover`). A probe the security spawn left that fails for the
 right reason is that finding's proof: the session names it with its failing
-run in the pass record. No tester is spawned for findings. One fresh
+run in the pass record. A finding alone creates no test. One fresh
 `implementer` (`--kind trust,fix`, medium) fixes them all; and one
 light `security` re-check of that fix, and of the enforcement and assumptions
 it touched, closes the pass: one round, then COMMIT, or `protocol.recover` for
@@ -169,9 +170,9 @@ security spawn writes the missing control as a probe file.
 1. Read the §10 tests this increment cites and the contracts they assert
    (`spec-lint.py --slice --refs SLUG`). Each contract is one
    Given/When/Then in the spec §4.
-2. Write exactly those tests. A case that looks missing is something to run,
-   not to add (`suite-design.set`); one that only reads back a value or
-   duplicates another is dropped, with the reason in its §10 row. The
+2. Challenge a missing risk or an inadequate check before writing tests.
+   State the counterexample and resolve it with the architect. Then write
+   only the agreed tests, combining redundant cases (`suite-design.set`). The
    test says what broke; its §10 Covers cell links it to its contracts
    (a legacy spec's test carries each slug).
 3. Run the test. **Confirm it fails for the right reason**: through the
@@ -350,9 +351,13 @@ intended, that failure is your RED, and the cycle resumes.
 A bug is, by definition, a spec the codebase failed to honor (or a
 missing spec). Read the spec: if the contract that was violated is
 missing, the spec was incomplete; run `specify` first to add or revise
-it. Then the proof follows how the bug was found.
+it. A contained defect uses the reproduction as its contract.
+The proof follows how the bug was found.
 
-1. **A check exposed it.** The test, gate or recorded workflow that
+1. **A check exposed it.** For a shipped defect, have the independent tester
+   verify that it reproduces the failure and keeps the regression covered.
+   If a one-off run exposed it, retain a regression test under step 2.
+   The test, gate or recorded workflow that
    uncovered the bug has already shown it can see the bug: it is the
    bug's acceptance check and its ONLY one. It stays exactly as written,
    carries no marker that expects its failure, and no second test is
@@ -364,12 +369,13 @@ it. Then the proof follows how the bug was found.
    Until the fix lands, the red is declared in the delivery as WIP with its
    failure record (`protocol.deliver`), never hidden.
 2. **It escaped**: it had shipped, or an increment had been accepted with it. Name the requirement it broke, the root cause, and why
-   the existing checks missed it. Reproduce it once, and see the
-   reproduction fail before the fix. Then choose the protection under
+   the existing checks missed it. The independent tester reproduces it
+   before the fix, including on the contained lane. Keep regression protection
+   for shipped defects and verify it passes after the fix. Choose under
    `test-first.proportionate-checks`, cheapest first: correct, extend or
    parameterize the check that should have caught it; strengthen a
-   structural guarantee so the bug cannot recur; or, when neither covers
-   the recurrence risk, write the regression test, RED first. Several
+   structural guarantee when that suffices for an unshipped defect, or
+   write the regression test, RED first. Several
    manifestations of one root cause are covered at the enforcement point
    they share, plus each integration boundary the shared check cannot see.
 3. **Out-of-scope bugs found on the way** are recorded with their evidence,

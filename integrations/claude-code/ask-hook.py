@@ -3,8 +3,8 @@
 (the kernel's "Ask, tell or just do"; `method.decision-economy`).
 
 Installed to `.claude/ask-hook.py` and wired in `.claude/settings.json` on Stop, where the
-host passes `last_assistant_message`, and on PreToolUse for `AskUserQuestion`. When the
-session is about to end its turn on a question, it is sent back one time with the four
+host passes `last_assistant_message`, and on PreToolUse for `AskUserQuestion`. Opt in with
+CYPRESS_ASK_CHECK=1. When the session is about to end its turn on a question, it is sent back one time with the four
 checks; the owner sees the first message, and the session goes on with what the checks
 free instead of waiting. The question dialog is held back before it opens.
 
@@ -17,6 +17,7 @@ Stop: exit 0 with `{"decision": "block", "reason"}` on stdout. AskUserQuestion: 
 the reason on stderr. Every other case exits 0 with no output.
 """
 import json
+import os
 import re
 import sys
 
@@ -50,6 +51,12 @@ def sent_back(transcript: str, mark: str) -> bool:
 
 
 def main() -> int:
+    if os.environ.get("CYPRESS_ASK_CHECK") != "1":
+        # Drain the host pipe without parsing the event or opening a transcript.
+        # Closing early can break the caller's write on a large payload.
+        while sys.stdin.buffer.read(65536):
+            pass
+        return 0
     d = json.load(sys.stdin)
     prompt, event = str(d.get("prompt_id") or "")[:8], d.get("hook_event_name")
     if not prompt or d.get("agent_id") or d.get("permission_mode") == "plan":

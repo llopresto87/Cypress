@@ -263,7 +263,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 10
 
 ### Increment 12: T9 who writes the test
-- Spec contracts: SPEC-0008/LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/TRUST_PATH_INCREMENT_OWES_A_TESTER, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER, SPEC-0008/LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE, SPEC-0008/TESTER_BRIEF_NAMES_THE_MERGED_PATH, SPEC-0008/CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS, SPEC-0008/BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF, SPEC-0008/TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
+- Spec contracts: SPEC-0008/LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/TRUST_PATH_INCREMENT_OWES_A_TESTER, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER, SPEC-0008/LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE, SPEC-0008/TESTER_BRIEF_NAMES_THE_MERGED_PATH, SPEC-0008/CONTAINED_LANE_DEFECT_NEEDS_A_TESTER, SPEC-0008/CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS, SPEC-0008/BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF, SPEC-0008/TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
 - Files touched: `core/method/{delegation-cycle-economy,tiers,delegation-sequencing}.md`, `protocols/test-first.md`, `agents/{02-implementer,04-tester}.md`, `tools/brief.py`, `tests/test-brief.sh`, `docs/specs/SPEC-0008-who-writes-the-test.md`
 - Tests to write (RED): X570 to X575 in `tests/test-brief.sh`, each seen red first
 - Behavior added: a low-band increment off trust paths composes one implementer brief (the merged kind); a trust-path, above-band, stateful, concurrent or bug-reproduction increment still owes a tester; the band is defined once in the effort-scale node
@@ -615,7 +615,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 42
 
 ### Increment 44: The owner decides once, and process starts low
-- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES, SPEC-0005/CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET, SPEC-0005/TESTS_COME_FROM_EVENTS_NOT_CONTRACTS, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
+- Spec contracts: SPEC-0005/CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES, SPEC-0005/CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET, SPEC-0005/TESTS_COME_FROM_EVENTS_NOT_CONTRACTS, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER
 - Files touched: `core/AGENTS.md`, `core/method/`, `protocols/`, `agents/`, `skills/adr-writer/SKILL.md`, `skills/spec-author/SKILL.md`, `tools/cycle.py`, `tools/brief.py`, `templates/knowledge-graph/grill-lint.py`, `templates/knowledge-graph/spec-lint.py`, `docs/specs/SPEC-0005-cycle-economy.md`, `docs/decisions/adr-0041-the-owner-decides-once-and-process-starts-low.md`, `tests/test-cycle.sh`, `tests/test-brief.sh`
 - Tests to write (RED): X992 to X994 in `tests/test-cycle.sh`; the owner-order case of X952 in `tests/test-brief.sh`
 - Behavior added: a change starts at the lowest tier that fits, the owner's word settles process and is asked for once, a permission lasts for its unit of work, a design is held only by its own inputs, and one owner runs the full suite once per batch (ADR-0041). Graft moves a grown plant's waiting decisions and contradicting text once.
@@ -678,3 +678,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-12-22. Increment 44 changes tiering, owner asks, design holds and test cadence (ADR-0041), from a reading of the plants' session records. Two small requests on a sample plant were done in the session with no worker. A full feature on this release is not run.
 - 2026-12-22. SPEC-0008 retired four contracts; the row that named them names their successor, HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER.
 - 2026-12-22. SPEC-0005 retired four contracts; rows that named them name TESTS_COME_FROM_EVENTS_NOT_CONTRACTS.
+- 2026-12-22. For v14, the SPEC-0008 links now name HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER and CONTAINED_LANE_DEFECT_NEEDS_A_TESTER. The original implementation history remains above.

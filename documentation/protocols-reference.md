@@ -67,15 +67,15 @@ The kernel defines four work tiers:
 | Tier | What it is | How it runs |
 |------|-----------|-------------|
 | T0 | a question — nothing changes | read minimal nodes, answer with citations |
-| T1 | a direct change: you can name the edit, one check shows it worked, undoing it is a revert; or an operation the owner asked for | in-session: change, rebuild or apply, check, done |
+| T1 | a named reversible edit or authorized reversible operation with one decisive check and no independent regression obligation | in-session: change, rebuild or apply, check, done |
 | T2 | a contained change: more than one obvious edit, new behavior included when the request already says what it does | minimal worker set + close-out |
-| T3 | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data or moves a security boundary | full funnel, all doing delegated |
+| T3 | what it should do is still open, or it breaks a contract others depend on, adds a dependency, migrates data, cannot be undone, or changes access or secrets | full funnel, all doing delegated |
 
-The session takes the lowest tier whose row fits and moves up when the work
-shows a reason; T3 names that reason, and size, unfamiliarity and doubt are not
-reasons. A spec that states the value being changed does not raise the tier:
-its line is edited in the same change. When the owner, in the chat, names the
-tier, the path or who does the work, that settles it. T2's covered lane opens
+For changes the session checks mandatory T3 reasons first, then T1.
+It names the reason for T3. Size, unfamiliarity and doubt alone do not
+raise the tier. If a spec states the value being changed, update the line
+with the edit. The owner can assign the work directly while independent
+review and project authorization still apply. T2's covered lane opens
 under a signed spec contract; otherwise the contained lane, where the evidence
 for the change is the contract (for a defect, a reproduction seen failing
 before the fix; for a change that is no defect, the state, the target and a
@@ -223,7 +223,7 @@ If the project has no grill.md yet, create one from the template
 Use specify when the goal is clear and you need an executable
 specification before planning the implementation. The deliverable is a
 file in `docs/graph/specs/` populated through every section of the spec
-template, signed off in §0 by product, architect, and tester (security
+template, signed off in §0 by product, architect and the tester for test-kind, trust-path or legacy specs (security
 where it reviewed) — and still `draft`: the spec turns `active` in the
 change that lands the first evidence its contracts declare.
 
@@ -262,14 +262,14 @@ and the work goes on.
 | 1 | §3 | `product` | §2 | — |
 | 2 | §4 §5 §6 §7 §8 §10; the design leaf where consequential visual or interaction decisions are open | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
 | 3 | §9 (maps to §4 slugs) | `product` | §4 | 5 |
+| 4 | challenge evidence and §10, sign where applicable | `tester` | §4 §7 §10 | 3, 5 |
 | 5 | adversarial §7 / §5 | `security`, sensitive surface only | §4 §7 | 3 |
 | 6 | §11; sign-offs in §0; §12; grill.md §3/§9 links | orchestrator; signers tick §0 | 3–5 | — |
 
 Notes: the identifier is the next free number on disk, and the catalog
 row is the librarian's at close-out. §3 before §4, §4 before §9 — a §9
-written beside §3 maps to nothing. §10 lists one test per user flow and one per
-point that must refuse someone; the architect writes it with the contracts, and no
-tester is spawned to design tests or to sign. Contracts never create tests. Whoever
+written beside §3 maps to nothing. The architect maps §10 by risk. A tester can challenge a missing
+invariant or a weak run. Several contracts may share one test. Whoever
 writes or amends a §4 contract also
 corrects the §3, §7, §8 and §9 lines that restate it, in the same visit. The owner signs nothing; a sign-off stands until an edit changes what
 it confirmed, and no worker is spawned only to tick a box. **Sign-off is not promotion**: the ticks land in §0 while the
@@ -377,7 +377,7 @@ constraint.
 | 0 | session | latitude classification; spec §0–§2; plan §0, §2–§4, §1 | — | `research-scout` (plan §5) |
 | 1 | `product` | spec §3 | 0 | the scouts |
 | 2 | `architect` ∥ `ui-ux-designer` (consequential visual or interaction decisions open) | architect: spec §4–§8, §10; plan §5 synthesis, §6–§10 with effort labels, phases, batch plan; designer: the design leaf | 1, the scouts | each other |
-| 3 | `product` ∥ `security` (sensitive surface) ∥ `reliability` | spec §9, §5/§7; plan §11 | 2 | each other |
+| 3 | `product` ∥ `tester` where required ∥ `security` (sensitive surface) ∥ `reliability` | spec §9, §5/§7; plan §11 | 2 | each other |
 | 4 | `devils-advocate` | beside plan §6 and §11 | 3 | — |
 | 5 | session | spec §11, §12, sign-offs; plan §12–§15 | 4 | — |
 
@@ -389,6 +389,9 @@ realizes an agreed visual design names its leaves in an optional
 `Visual design:` field, whose bytes join the row's design fingerprint: a
 material change to that design re-opens only the decisions that depend on
 it, and routine styling the implementer settles inside it does not.
+An independent specialist challenges consequential architecture before
+implementation. Record the challenge with the design. Routine §9 bases
+need no separate record unless an unresolved review cause reopens them.
 
 ## grill
 
@@ -636,8 +639,8 @@ may mix paths, and each contract keeps its own.
   workflow run is evidence when it states its initial state, inputs,
   action, expectation and observation, and would fail if the behavior
   were absent.
-- **Path C, a new test.** The increment completes a user flow, fixes a
-  shipped defect or adds a refusal on a trust path: RED → GREEN → REFACTOR → COMMIT, RED seen failing for the right
+- **Path C, a new test.** A risk needs protection, including a flow, regression,
+  security control, consequential invariant or characterization. Use RED → GREEN → REFACTOR → COMMIT, RED seen failing for the right
   reason before any code.
 
 REVIEW and COMMIT close every path. One cycle per increment, in grill.md
@@ -654,7 +657,7 @@ the mutation pass is `docs/graph/method/mutation-economy.md`.
 |---|---|---|---|
 | RED (Path C only) | `tester` | §9 row, contract text, target test paths | failing tests, right reason; §10 rows `red` |
 | GREEN → REFACTOR | `implementer` | the RED handback, or the §9 row's `Run:`/`Review:` and covered checks | green, integrated diff; the implementer runs the RED tests, the declared runs and the covered checks itself, edits no test or fixture, and writes a doubtful test up as a question (`delegation.green-self-test`); its targeted tests run; §10 rows `green`, `run` results recorded |
-| REVIEW | `reviewer` | the diff, the §9 row | severity findings; Critical/Major → `implementer` once more, an attempt under `recover` |
+| REVIEW | `reviewer` | the diff, the §9 row | verdict per increment. Route Critical or Major findings to the owner of the cause and have a fresh reviewer check the fix under `recover` |
 | SECURITY | `security`, once, after REVIEW, on the security path (`test-first.security-path`) | why the pass is required, the diff, every reviewer finding on the covered files | each attempt, blocked or bypass, with the probe or test that pins it, left in the tree |
 | COMMIT | the session | a clean review | grill.md §15 entry with the `spawn_id`s in order; the commit; the spec's status advanced |
 
@@ -665,24 +668,20 @@ its result, and a `Review:` is confirmed by the reviewer in REVIEW.
 Nothing about it is recorded as red, and nothing about it is an
 exception.
 
-The merged path (`tiers.execution-paths`): a Path C increment off trust
-paths, whatever its label, or a T2
-increment whose RED is mechanical over one contract (or, on the
-contained lane, one defect), is briefed whole to `implementer`
-(`brief.py --kind merged`). It sees the test fail for the right reason
-before it writes the code and records both runs in its hand-back; the
-REVIEW spawn stays independent. The merged path never makes a test owed
-that the decision did not owe: an increment that cites no §10 test is
-sent to a GREEN brief (`--kind increment`) before any tester reason is
-weighed. `brief.py` refuses the merged brief, with the reason and the
-fix, when it cannot read the band line or the plant's trust-path claims,
-and the increment goes to a tester; a contained-lane defect fix keeps one worker (the owner's
-decision of 2026-11-11). Only the session writes grill.md; workers report
+The default is independent tester RED and implementer GREEN.
+A merge requires an explicit `Test authorship: mechanical` on RED, one
+low or medium-low pair for one contract, a matching §10 test, explicit
+`Trust path: no` and no conflicting trust claim. Shipped defects, stateful
+behavior, concurrency and migrations keep independent regression coverage.
+Return corrections of independent tests to their author. Reviewers may
+batch work with a separate verdict for each increment.
+
+Only the session writes grill.md; workers report
 what they did in the handback (`rule.grill`).
 
 On the security path, a probe the security spawn left that fails for the
 right reason is that finding's proof, named by the session with its failing
-run. No tester is spawned for findings.
+run. A finding alone creates no test. Reassess the risk with the tester if existing evidence is inadequate.
 
 - **RED** (Path C): write the test the increment cites, and no other; a
   case that looks missing is something to run; confirm they fail
@@ -734,22 +733,20 @@ makes it fail in exactly the intended way, that failure is the RED.
 
 **Bug fixes** (`test-first.known-bug`). A bug is a spec the code failed
 to honor; a missing contract goes back to `specify`. The proof follows
-how the bug was found. A bug an existing check exposed (a test, a gate
-or a recorded workflow) is proved by that check: it stays exactly as
-written, is the bug's only acceptance check, carries no marker that
-expects its failure, and no second test is written for the same
-failure. The bug is recorded in grill.md §12 and named to the owner; the
+how the bug was found. Reuse an existing test if it detects the same
+failure. Keep the test intact and leave the failure visible until the fix.
+For a shipped defect, the independent tester verifies the reproduction
+or writes a regression test when a one-off check exposed the bug.
+The bug is recorded in grill.md §12 and named to the owner; the
 session dispatches `implementer` to fix it and re-runs that same check,
 and until then the red is declared in the delivery as WIP with its
 failure record. In an operations or verification pass the bug is listed
 with its root cause instead, and the fix waits for the owner's go-ahead
-(`tester.bug-fix-loop`). An escaped bug names the requirement it broke,
-its root cause and why the existing checks missed it, is reproduced and
-seen failing before the fix, and then gets the cheapest protection that
-covers its recurrence: the check that should have caught it corrected,
-extended or parameterized first, then a structural guarantee, and a
-regression test, RED first, only when neither covers it. Regression
-protection outlives the fix while its contract stands; consolidation may
+(`tester.bug-fix-loop`). For an escaped bug, record the requirement it broke,
+the root cause and why existing checks missed it. The tester can extend
+or parameterize a check that should have caught it. A shipped defect
+needs independent regression coverage even on the contained lane.
+Regression protection outlives the fix while its contract stands; consolidation may
 merge a regression test only into a named survivor that still fails if
 the bug returns (`suite-design.shrink`), and its removal is the owner's
 decision.
@@ -2495,18 +2492,13 @@ propose the conversion, `skill-corpus/evidence-first-conversion`, placed with
 because a graft leaves every test in place. A plant at 8.7.0 or later owes
 nothing, and no later graft repeats it.
 
-**Decision-flow migration (13.0.0).** A plant with a base older than 13.0.0
-owes it once, and the graft record lists each move. Each `proposed` ADR is
-settled from what the owner already said or built (`accepted`, with the ground
-quoted), accepted by the session where it is reversible and nobody but the team
-cares, or put to the owner in one numbered message as a question about the
-choice. Plant-owned text that asks the owner before a local commit, a review, a
-close-out or a status change, asks for a per-run approval on a non-production
-target, says "classify up" or says to run all gates per step is shown once with
-a replacement, and the owner strikes what they want to keep; approvals the
-owner wrote for production, live data, spending or an outside recipient stay.
-Standing permissions that still apply are written into the plan's §4 with the
-owner's words and dates. `graft.gate.decision-flow` checks the result.
+**Decision-flow migration.** Check affected plants including 13.0.0.
+Only a dated original decision supports historical acceptance. Preserve
+stricter plant rules. Carry the actor, actions, targets, limits, source,
+expiry and revocations into §4. Reconcile pending §10 rows with inline
+and split §9 rows, dependencies, file claims, gates and worker assignments.
+Keep completed history. Run both spec and plan lints and review cycle
+readiness before handoff (`graft.gate.decision-flow`).
 
 **Spec shape migration to the kinds form (8.5.0).** The earlier form reads
 each contract as one a test checks, linked by its §10 row and its name in

@@ -54,9 +54,11 @@ est_tokens: 1810
   exists, so a null seed fails verification permanently from the first prune
   onward. Seed from the prev-hash recorded on the first entry in range, and rest
   continuity with pruned data on a checkpoint that is **never** removed.
-- **Recompute the payload hash, not just the ring.** Without it, the per-entry
-  detail hash in the immutable core is decoration, and removing a payload row
-  goes unnoticed.
+- **Recompute each retained payload's hash.** Record authorized erasure
+  in an append-only event tied to the affected version. A redacted version
+  has its own digest. A missing payload without an authorized event fails
+  verification. After erasure, report that the original bytes are unavailable
+  even if the remaining chain verifies.
 - **The fingerprint covers every stored column.** A hasher that returns early
   for an entry with no changed fields leaves that row covered by nothing: it
   could be deleted and verification would not notice. Return a null fingerprint
@@ -119,4 +121,4 @@ interactive session.
 - `core/method/contract-posture.md` (owns append-only state, payload-free
   logging, and the retention override this register observes)
 - `skill-corpus/erase-a-subject-across-stores.md` (the erasure this chain must
-  survive; its evidence is redacted here, not deleted)
+  survive after separate payloads are erased)

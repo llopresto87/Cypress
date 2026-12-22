@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as work:
                 check(command, "apply_patch", {"command": f"*** Begin Patch\n*** {action}: /tmp/work\n*** End Patch"}, True)
             check(command, "apply_patch", {"command": "*** Begin Patch\n*** Update File: README.md\n@@\n+/tmp/run\n*** End Patch"}, False)
             continue
+        for invocation in ("git status --short", "git show HEAD:README.md", "git diff --stat",
+                           "git log -1 --oneline", "git ls-files -- /tmp/a"):
+            check(command, "Bash", {"command": invocation}, False, "/tmp/repo")
         for path in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", "/dev/shm", "/run/user"):
             assert f"Edit(/{path}/**)" in data["permissions"]["deny"]
             check(command, "Write", {"file_path": path + "/scratch/only.md"}, True)
@@ -54,6 +57,9 @@ with tempfile.TemporaryDirectory() as work:
         check(command, "Edit", {}, True)
         for shell in (
             "echo hi >> '/tmp/scratch/a b'", "touch /private/tmp/only", "cd /tmp && mkdir x",
+            "git diff --output=/tmp/log", "git diff --output /tmp/log", "git show HEAD >/tmp/log",
+            "git -C /tmp/repo diff --output=local", "git -C /tmp/repo restore .",
+            "git status --short && touch /tmp/log", "git diff --no-index /tmp/a README.md >/tmp/b",
             "tar -czf/tmp/run.tar.gz docs", "echo /tmp/out | xargs touch",
             "cat <<'TXT' >/tmp/scratch/report\nok\nTXT",
             'out=/tmp/x; printf hi >"$out"', 'tee "${TMPDIR}/log"', "cp a /var/tmp/file",
@@ -69,6 +75,7 @@ with tempfile.TemporaryDirectory() as work:
             "cat /tmp/only.md > ./tmp/saved.md", "mkdir -p tmp/scratch",
             "cp -R /tmp/job ./tmp/kept", "cat <<'TXT' > README.md\nAvoid /tmp/loss\nTXT",
             "printf hi > /home/team/tmp/work", "touch /tmpfile", "mktemp -d ./tmp/job.XXXXXX",
+            "git -C /tmp/repo status --short", "git diff --no-index /tmp/a README.md",
             "git status --short", "echo '/tmp/x' > notes.md",
         ):
             check(command, "Bash", {"command": shell}, False)

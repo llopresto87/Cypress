@@ -260,7 +260,20 @@ source at https://github.com/microsoft/TypeScript.
   including subtypes of `Uint8Array` such as Node's `Buffer`. Upstream's
   remedies, in order: update `@types/node`; name the buffer type
   (`Uint8Array<ArrayBuffer>` instead of plain `Uint8Array`, whose default is
-  `ArrayBufferLike`); or pass the array's `.buffer`. 5.9 also changed
+  `ArrayBufferLike`). Pass a bounded view when supported. If an API needs an
+  `ArrayBuffer`, copy only the visible bytes with
+  a byte view over the exact range. A Node Buffer can share a larger
+  allocation. See [Node's offset rules](https://nodejs.org/api/buffer.html#bufbyteoffset).
+
+  ```js
+  const assert = require("node:assert/strict");
+  const view = Buffer.from([1, 2, 3, 4]).subarray(1, 3);
+  const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  const payload = Uint8Array.from(bytes).buffer;
+  assert.deepEqual([...new Uint8Array(payload)], [2, 3]);
+  ```
+
+  5.9 also changed
   type-argument inference so type variables stop leaking between calls;
   upstream calls the new errors hard to predict and fixable with explicit
   type arguments on the generic call. It adds

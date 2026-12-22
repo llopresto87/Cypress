@@ -3,7 +3,7 @@
 > Project-agnostic legal citation notes, kept in the seed's legal corpus
 > (`legal-corpus/README.md`). Entry contract: `../_schema.md`.
 
-**Instrument kind:** `guidance`. A supervisory body's interpretive reading,
+**Instrument kind:** `consultation draft`. A supervisory body's interpretive reading,
 **not binding law**, and in this case **not final either**: the document read
 is Version 1.0, which its own version history describes as "adoption of the
 guidelines for public consultation". Cite it as a consultation draft of
@@ -39,9 +39,8 @@ below unless the entry states its own value:
   version history in the document: "Version 1.0 07 July 2026 adoption of the
   guidelines for public consultation". No later version is recorded here.
 - **verified:** 2026-11-11
-- **legal_status:** `in force` (as guidance) **in its consultation-draft form
-  only**: Version 1.0 adopted for public consultation; whether a final version
-  has been adopted is `not recorded`. The consultation end date (30 October
+- **legal_status:** `consultation draft`. Adoption of a final version is
+  `not recorded`. The consultation end date (30 October
   2026) comes from secondary commentary only (`secondary-corroborated`); the PDF
   itself states no end date.
 

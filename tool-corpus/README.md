@@ -23,6 +23,31 @@ it as the orientation layer, adopting the portable implementation when the stack
 matches, or re-authoring against the project's own stack (test-first) when it
 does not.
 
+## Exit code changes since v11
+
+Project copies keep their old behaviour until replaced. Check CI wrappers,
+retry rules and warning-only gates when adopting these pages. Exercise each
+changed failure path. In particular, exit 3 means the tool could not answer.
+Confirm the operation is safe to repeat before retrying it. Cancelling a
+local driver can leave work running remotely.
+
+| Page | Condition | v11 | Current |
+|---|---|---|---|
+| [Pipeline driver](ops/chained-pipeline-run-driver.md) | Cannot run or read outcome / cancelled | Unspecified | 3 / 130 |
+| [Azure DevOps driver](ops/chained-pipeline-run-driver-azure-devops.md) | Cannot run or read outcome / missing credential variable / cancelled | 1 / 2 / unspecified | 3 / 3 / 130 |
+| [Container deploy](ops/container-deploy-pipeline.md) | Invalid declaration / command or transport failure / cancelled | Stage-dependent | 2 / 3 / 130 |
+| [Container scan and aggregation](ops/container-vuln-scan-and-aggregate.md) | Failed target or missing, stale, malformed or incomplete reports | 2 | 3 |
+| [Disposable test identity](ops/disposable-test-identity-provisioner.md) | Invalid invocation | 1 | 2 |
+| [Environment secret rotation](ops/env-secret-rotation.md) | Usage error / Git unavailable | 1 / 2 | 2 / 3 |
+| [Hashed lock closure](ops/hashed-lock-closure-check.md) | Resolver cannot run | 2 | 3 |
+| [Outgoing tree secret gate](ops/outgoing-tree-secret-gate.md) | Cannot read a commit candidate file | Unspecified | 3 |
+| [Owner-scoped seed](ops/owner-scoped-idempotent-seed.md) | Required environment variable missing | 2 | 3 |
+| [Registry digest resolver](ops/registry-digest-resolver.md) | Network, authentication or unsupported media type prevents resolution / cancelled | 2 / unspecified | 3 / 130 |
+| [Resolved dependency gate](ops/resolved-dependency-gate.md) | Unreadable capture, failed build or no resolved node | 2 | 3 |
+| [Self-signed certificate](ops/self-signed-tls-cert.md) | Existing pair refused / invalid host or SAN input / generation or mode failure | 1 for mismatched names, otherwise tool-dependent | 1 / 2 / 3 |
+| [Session cost profiler](ops/session-cost-profiler.md) | Unreadable transcripts / cancelled | 1 / unspecified | 3 / 130 |
+| [Local CI simulator](testing/ci-runner-local-simulator.md) | Job failure / invalid configuration / tool or connection failure / cancelled | Unspecified | 1 / 2 / 3 / 130 |
+
 ## What belongs here (surface + portable implementation, durable)
 
 - The capability the tool provides and the recurring operation it exists for.

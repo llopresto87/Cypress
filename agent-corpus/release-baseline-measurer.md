@@ -27,11 +27,14 @@ calls Phase 3, and refuses to let an old measure pass for a new one. Its rules:
   neither resolves, leave the id empty and let the readiness check refuse.
 - **Demand the release tag.** The resolved composition can omit tags, and an
   untagged name resolves `:latest`: a true identifier of the wrong image.
-- **Anchor on the image ID** (the config digest), not on a repository digest
-  (`RepoDigests`), which depends on the store and the repository. The receiver re-checks with the same
-  command on its own host.
-- **Record an archive hash only for an artifact downloaded from the
-  registry;** a locally saved archive is another image.
+- **Record the platform and digest kind.** Identify the OS, architecture
+  and variant, then record the selected platform manifest digest or config
+  digest with its algorithm. Record an index digest separately. An engine's
+  image ID can mean different things across stores. Record the store and
+  have the receiver resolve the same field on the same platform. Refuse an
+  ambiguous comparison (`library-corpus/container/docker.md`).
+- **Hash the exact archive delivered** if the release carries one. A new
+  local export can change archive bytes even when image content is unchanged.
 - **The environment fingerprint** covers a fixed file set the role decides,
   over committed templates, never generated env files.
 - **Test counts come from each command's own summary line.** "90 of 100" is

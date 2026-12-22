@@ -243,7 +243,7 @@ Increments are inline; numbers are dependency order. Increment 1 carries the con
 - Depends on: increment 10
 
 ### Increment 12: T9 who writes the test
-- Spec contracts: SPEC-0008/LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/TRUST_PATH_INCREMENT_OWES_A_TESTER, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER, SPEC-0008/LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE, SPEC-0008/TESTER_BRIEF_NAMES_THE_MERGED_PATH, SPEC-0008/CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS, SPEC-0008/BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF, SPEC-0008/TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
+- Spec contracts: SPEC-0008/LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF, SPEC-0008/TRUST_PATH_INCREMENT_OWES_A_TESTER, SPEC-0008/HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER, SPEC-0008/LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE, SPEC-0008/TESTER_BRIEF_NAMES_THE_MERGED_PATH, SPEC-0008/CONTAINED_LANE_DEFECT_NEEDS_A_TESTER, SPEC-0008/CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS, SPEC-0008/BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF, SPEC-0008/TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
 - Files touched: `core/method/{delegation-cycle-economy,tiers,delegation-sequencing}.md`, `protocols/test-first.md`, `agents/{02-implementer,04-tester}.md`, `tools/brief.py`, `tests/test-brief.sh`, `docs/specs/SPEC-0008-who-writes-the-test.md`
 - Tests to write (RED): X570 to X575 in `tests/test-brief.sh`, each seen red first
 - Behavior added: a low-band increment off trust paths composes one implementer brief (the merged kind); a trust-path, above-band, stateful, concurrent or bug-reproduction increment still owes a tester; the band is defined once in the effort-scale node
@@ -351,3 +351,4 @@ Run the release pass, `docs/skills/seed-release.md`; the tag push waits for the 
 - 2026-11-10: plan opened as the record of round 8.5.0 (the tester surfaces), built on 8.4.0. Increments 1 to 7 are carried from the 8.4.0 plan; increment 8 is phase 1. `tests/run.sh` `ACTIVE_PLAN` moves here.
 - 2026-12-22. SPEC-0008 retired four contracts; the row that named them names their successor, HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER.
 - 2026-12-22. SPEC-0005 retired four contracts; rows that named them name TESTS_COME_FROM_EVENTS_NOT_CONTRACTS.
+- 2026-12-22. For v14, the SPEC-0008 links now name HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER and CONTAINED_LANE_DEFECT_NEEDS_A_TESTER. The original implementation history remains above.

@@ -133,7 +133,7 @@ your run; name it under Known limitations if it matters.
 - Overflow notes: <none, or count + paths of handback overflow notes>
 - Quality: <review Critical/Major per increment; red full-suite runs and bisects; mutants killed/total, or "no mutation pass">
 - Tokens: <optional: input N, cache write N (5m N, 1h N), cache read N, output N — K of M spawns recorded, summed from the token ledger; or not recorded: <reason>>
-- Tests written: <optional count: flow N, bug N, security control N, from the plan's §10 rows>
+- Tests written: <optional count: flow N, bug N, security control N, invariant N, characterization N, from the spec's §10 rows>
 - Dropped at RED: <optional count: N, the §10 rows with a `dropped:` note>
 - Refused by worth check: <optional count: N, from the worth check's output>
 - Not checked by worth check: <optional count: N, the `U not checked` of the worth check's summary>
@@ -240,7 +240,7 @@ it. `python3 docs/graph/brief.py --log` prints one line per spawn from the
 spawn log `brief.py` wrote at compose time (`delegation.tracing`): spawn_id,
 role, routing line, effort, and any emulation. Then run these checks:
 
-- **A unit of work with no spawn record → BLOCK** (a unit the session executed under `tiers.direct-execution` has its record: `brief.py --direct` logs it as `produced_by: session`), the same
+- **A unit of work with no spawn record → BLOCK** (a unit the session executed under `tiers.direct-execution` has its record: `brief.py --direct` logs it as `produced_by: session`, and its reviewer names the ID with `--reviews-direct` even on owner order), the same
   missing-proof-is-a-BLOCK rule the release gates use. You call that block
   yourself; a brief composed by hand leaves no record, which is why every
   brief goes through `brief.py`.

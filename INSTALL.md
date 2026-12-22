@@ -352,6 +352,12 @@ always loads, a role adaptation or a graph skill, run
 then start a fresh session. The check uses synthetic events. Project
 discovery, hook trust and subagent execution are verified separately in the host.
 
+A successful `install.sh --check` covers the selected installation checks.
+Use `python3 tools/graft-ready.py "$PLANT" .` for workflow files and engines.
+Finish the separate Phase 7 plan, migration and project checks before handoff.
+On Claude Code the question reminder is disabled unless the launching
+environment sets `CYPRESS_ASK_CHECK=1`. Its wording checks can misfire.
+
 ## Upgrading
 
 For an established plant, start with the new seed's
@@ -359,12 +365,14 @@ For an established plant, start with the new seed's
 and leaves configured engines in place. A symlink updates only linked files.
 Neither proves the plant can use the new workflow.
 
-Rehearse with `python3 tools/graft-run.py "$PLANT" . --stage "$STAGE"`
+Set `PLANT` to the project's root and `STAGE` to a separate directory on
+persistent storage outside the plant. Keep the rehearsal logs until you have
+verified the upgrade. Rehearse with `python3 tools/graft-run.py "$PLANT" . --stage "$STAGE"`
 from the seed. Keep the pre-install ledger base. Review
 `python3 tools/graft-shapes.py "$PLANT"` even if the stamp is current.
 Resolve required changes under [record migration](protocols/graft.md#shape-migration-plant-authored-artifacts-whose-form-the-seed-has-changed).
-After the owner ratifies
-the proposal, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates-authoring-class-authors-session-gates)
+Include the [v14 plan review](#upgrading-to-v14) in the proposal.
+After the owner ratifies it, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates-authoring-class-authors-session-gates)
 for placement with `--keep-diverged`, engine adoption and the remaining gates.
 On the applied plant, as on a new plant at the end of growth, check
 
@@ -385,6 +393,42 @@ aside, then rerun the install. Existing unrelated project hooks are
 preserved when the CYPRESS definitions are merged. If you copied the former
 config snippet, review its old skill paths in your Codex config and remove
 or update them yourself.
+
+### Upgrading to v14
+
+Check [test ownership and prior decisions](protocols/graft.md#decision-flow-migration-and-test-ownership)
+even if the plant already runs v13. Review the proposed changes on the
+rehearsal copy first.
+
+1. Match pending tests in each specification's §10 to the plan's §9 rows.
+   Keep tests that protect real behavior. If a single test covers several
+   requirements, check them all before replacing it.
+2. Give the tester the failing test (RED) and the implementer the fix
+   (GREEN). Wait for active workers to return their work before changing
+   assignments. Update dependencies, file lists and checks together. Keep
+   completed records intact.
+3. For each planned edit made directly by the session, give the reviewer its
+   log ID. For example, add `--reviews-direct direct.1,direct.2` to the
+   reviewer brief when it covers both edits. Check each verdict separately.
+4. Keep a past decision open unless you can cite the original choice.
+   Check the target, expiry and any withdrawal of a recorded permission
+   before carrying it forward.
+
+Run the following from the rehearsal project's root, then again from the
+applied plant. Replace `UNIT` with each affected unit of work in turn.
+
+```sh
+python3 docs/graph/spec-lint.py
+python3 docs/graph/grill-lint.py
+python3 docs/graph/cycle.py --unit UNIT --next
+```
+
+Check the proposed workers against the updated plan. A shipped bug needs
+independent regression coverage even if the fix takes a single edit.
+The [manual](DOCUMENTATION.md#green-runs-its-own-tests) explains the narrow
+exception for mechanical work. If your CI uses copies of optional tools,
+check the [exit code table](tool-corpus/README.md#exit-code-changes-since-v11)
+before replacing them.
 
 ## Uninstalling
 

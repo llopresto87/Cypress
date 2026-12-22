@@ -75,7 +75,7 @@ shapes (`tiers.direct-execution` names them):
 
 - **What the owner tells the session to do itself** (`tiers.owner-order`), on
   any surface. Log it with `--owner-order "<the owner's words>"`; the focused
-  check still runs, and a reviewer reads it only where the owner wants one.
+  check, independent review and any required security pass still run.
 - **Deterministic operations**, on any tier: reading execution state
   (`cycle.py`, `brief.py --log`, the status register), running a verification
   command the plan or the runbook already names, recording evidence and batch
@@ -95,8 +95,10 @@ shapes (`tiers.direct-execution` names them):
   instead of being trusted.
 
 The session logs such a unit with `python3 docs/graph/brief.py --direct "<unit>"
---why "<the conditions that held>"`: role `session`, printed as `produced_by:
+--file "<plant-relative path>" --why "<the conditions that held>"`: role `session`, printed as `produced_by:
 session`, counted apart from every spawn in the Session metrics Spawns line.
+Pass `--reviews-direct direct.1,direct.2` to the reviewer brief for the exact
+units covered. Record a verdict and evidence for each edit separately.
 Any doubt in any condition sends the unit to the worker it would have had.
 Direct execution never replaces security classification, a spec obligation,
 owner authorization, design readiness or the independent review, and the

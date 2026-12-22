@@ -50,7 +50,7 @@ only the project's roster. The words are otherwise interchangeable.
 | `architect`           | System boundaries, ADR-worthy decisions, contracts between modules. |
 | `implementer`         | GREEN-phase code once a spec and its declared evidence exist.     |
 | `reviewer`            | Auditing a diff against spec, plan, tests, graph.                 |
-| `tester`              | Trust-path refusals, shipped-defect reproductions, judgment gates. |
+| `tester`              | Independent RED, evidence challenge, regression tests and judgment gates. |
 | `security`            | Threat models, auth, secrets, supply chain, AI abuse.             |
 | `pentest`             | Hands-on authorized penetration testing; reproduce → fix → re-verify. |
 | `reliability`         | Deploy, observability, rollback, capacity, cost; infra from scratch. |
@@ -114,8 +114,9 @@ delegating to it.
 ## Spec authoring is shared
 
 `product` writes the user-facing layer, `architect` the functional
-contracts, `tester` the verification design. A spec is finished when
-its authors signed off on one document.
+contracts and proposed verification. The tester challenges the evidence
+and signs for test kinds, trust paths and legacy specs. All required
+signers work on the same document.
 
 ## Neighbours
 

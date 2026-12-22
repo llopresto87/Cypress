@@ -66,6 +66,23 @@ fails compound-grade-honesty "\`eu.zz-compound\` is graded \`verbatim\` (in whol
 # 4. Controlled vocabulary.
 entry eu.zz-vocab 'legal_status=`probably fine`' >"$C/eu/zz.md"
 fails invalid-vocabulary "legal_status is not a schema value"
+entry eu.zz-vocab 'legal_status=`probably fine` (in force)' >"$C/eu/zz.md"
+fails invalid-prefix "legal_status is not a schema value"
+
+# A standing guidance status must never turn a draft into an adopted
+# interpretation. Conversely, neither kind may inherit a law's status.
+{
+  printf '**Instrument kind:** `guidance`\n- **legal_status:** `in force`\n'
+  entry eu.zz-standing legal_status=-
+} >"$C/eu/zz.md"
+fails guidance-as-law "conflicts with instrument kind 'guidance'"
+{
+  printf '**Instrument kind:** `guidance`\n- **legal_status:** `guidance`\n'
+  entry eu.zz-draft 'kind=`consultation draft`' legal_status=-
+} >"$C/eu/zz.md"
+fails draft-as-guidance "conflicts with instrument kind 'consultation draft'"
+entry eu.zz-draft 'kind=`consultation draft`' 'legal_status=`consultation draft`' >"$C/eu/zz.md"
+passes nonbinding-draft
 rm "$C/eu/zz.md"
 
 # 5. Pages are selected by content, never by filename: an index.md is scanned.

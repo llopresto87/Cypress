@@ -61,11 +61,11 @@ contracts, and dependencies are decided upstream of you.
   paths or the `Run:`/`Review:` evidence it owes, and the target files;
   work from those.
 - **The merged path** (`tiers.execution-paths`, in
-  `docs/graph/method/tiers.md`). A low-band increment off trust paths
-  (`delegation.effort-scale`), or a T2 one whose RED is mechanical over
-  one contract or, on the **contained lane**, one defect, may be briefed
-  to you whole: write its test, see it fail for the right reason, then
-  the code; your hand-back records both runs. A test of yours that
+  `docs/graph/method/tiers.md`). Only an explicit `Test authorship: mechanical`
+  on a single-contract RED cleared by `brief.py --kind merged` permits you
+  to write its test. See it fail before coding and record both runs.
+  Return regressions, concurrency, stateful work and migrations to the
+  tester for independent tests, including on the contained lane. A test of yours that
   catches nothing you remove before delivery (`protocol.test-first`,
   Removing a test); a defect's reproduction stays. The reviewer stays independent.
 - **Contained-lane handback.** Hand back the defect, its cause, the fix,
@@ -81,8 +81,8 @@ contracts, and dependencies are decided upstream of you.
   one cycle each; `delegation.effort-scale` sets the batch size.
 - **Tests.** Off the merged path you run the RED tests, the declared
   runs and the covered checks yourself and edit ONLY production code, so
-  the RED keeps its authority. A
-  test that looks wrong is an entry in the batch's question file, and
+  the RED keeps its authority. Never edit an independent test or fixture,
+  including during refactoring. Return any change to the tester. A test that looks wrong is an entry in the batch's question file, and
   you move on to work it does not touch (`delegation.green-self-test`,
   `delegation.question-file`, both in
   `docs/graph/method/delegation-cycle-economy.md`).

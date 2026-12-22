@@ -153,6 +153,8 @@ script shells with no text; Normattiva's per-article in-force URN
 | Value | Means |
 |---|---|
 | `in force` | Applicable law today, unchallenged. |
+| `guidance` | Adopted or endorsed interpretation. Cite the underlying provision separately for the obligation. |
+| `consultation draft` | A proposal circulated for comment. Closing consultation does not establish final adoption. |
 | `in force — under appeal` | Currently valid **and** contested before a court whose ruling could annul it. Cite it as a basis *and* carry the contest. |
 | `not yet applicable` | Adopted and in force as an act, but the specific obligation applies from a later date (see `applies_from`). |
 | `partially applicable` | The instrument has **staggered application dates** and only some obligations bite today. Per-obligation `applies_from` is mandatory. |
@@ -169,10 +171,7 @@ A schema that cannot express **"valid but contested"** silently launders a
 contested basis into a settled one. `in force — under appeal` exists for exactly
 that.
 
-## Four instrument kinds — do not force one shape
-
-The corpus holds four structurally different kinds. Each adds fields to the
-eight above.
+## Instrument kinds and their additional fields
 
 ### 1. `regulation` — directly applicable law
 
@@ -226,6 +225,15 @@ number.
 
 Also permitted, and valuable: an entry recording that a decision **does not
 exist**. A verified absence stops the next reader from assuming one.
+
+### 5. `guidance` / `consultation draft`
+
+For non-binding material, declare `kind` as `guidance` or
+`consultation draft` alongside the instrument. A standing
+kind and status apply unless overridden inline. For a draft attached to
+adopted guidance, override both. Exclude both kinds from binding-law
+results, even when the publication date and source have been verified.
+Keep `unverified — open question` when the standing of guidance is unresolved.
 
 ## Entry template
 

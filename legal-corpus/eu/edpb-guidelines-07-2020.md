@@ -34,7 +34,7 @@ instead of under each entry:
   declares itself Version 2.1, so that path is a **re-publication artifact, not
   a later substantive version**. No substantive later version was found.
 - **verified:** 2026-07-31.
-- **legal_status:** `in force` (as guidance).
+- **legal_status:** `guidance`.
 
 Where an entry states any of these fields inline, **the entry's own value wins.**
 

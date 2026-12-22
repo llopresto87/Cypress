@@ -27,7 +27,7 @@ requires an assessment has its home at `garante-elenco-dpia-2018` in
 - **language_version:** English, **version 01 revised**: adopted 4 April 2017, as
   last revised and adopted 4 October 2017.
 - **verified:** 2026-12-21
-- **legal_status:** `in force` (as guidance).
+- **legal_status:** `guidance`.
 
 Its article references are to the Regulation as it stood in 2017; it speaks of
 the Working Party's successor, the Board, in the future tense.
@@ -150,8 +150,8 @@ the Working Party's successor, the Board, in the future tense.
 ### `edpb-dpia-template-2026`
 
 - **instrument:** European Data Protection Board, *Template for Data Protection
-  Impact Assessment*, Version 1.0, with its Explainer (*guidance, consultation
-  draft*)
+  Impact Assessment*, Version 1.0, with its Explainer
+- **kind:** `consultation draft`
 - **provision:** the template and explainer as a whole
 - **text_form:** topic only
 - **text:** A reporting template with fields for the overview and systematic
@@ -165,8 +165,7 @@ the Working Party's successor, the Board, in the future tense.
   itself was **not read**. **verification_grade:** `primary-fetched`
 - **language_version:** English, **version 1.0**, adopted 10 March 2026 for public
   consultation
-- **legal_status:** `in force` (as guidance) **in its consultation-draft form
-  only**; feedback closed 9 June 2026
+- **legal_status:** `consultation draft`. Feedback closed 9 June 2026
 - **notes:** The page says the template "will be finalised" after consultation and
   that authorities will then take steps to adopt it. No final version was on the
   page on 2026-12-21.

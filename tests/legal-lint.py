@@ -23,7 +23,8 @@ What this checks:
      falsification the schema's two "never soften" fields exist to prevent, and
      it has shipped before: 18 entries carried it, inherited from an earlier source.
   3. CONTROLLED VOCABULARY — text_form / legal_status values must be ones the
-     schema defines.
+     schema defines. A guidance or consultation draft status must agree
+     with the instrument kind, whether inline or inherited.
   4. NEVER-INHERITABLE fields are inline: provision, text_form, text.
   5. THE AMENDMENT TRAP — an entry on an amendable instrument must state the
      EDITION of the text it read. _schema.md has always been categorical here
@@ -127,7 +128,9 @@ EDITION_DEBT = {
 
 TEXT_FORMS = ["verbatim", "normalized summary",
               "wording withheld — requires licensed copy", "topic only"]
+NON_BINDING = ("guidance", "consultation draft")
 LEGAL_STATUSES = [
+    *NON_BINDING,
     "in force", "not yet applicable", "partially applicable",
     "transposition pending", "annulled", "superseded", "withdrawn",
     "published — current edition", "not recorded", "pending",
@@ -308,10 +311,25 @@ def check() -> None:
                          f"blockquoted wording — a paraphrase graded as "
                          f"the source's own words")
 
-            ls = re.search(r"\*\*legal_status:\*\*\s*(.*)", body)
-            if ls and not any(v in ls.group(1).lower() for v in LEGAL_STATUSES):
-                fail(f"{rel}: `{eid}` legal_status is not a schema value: "
-                     f"{ls.group(1).strip()[:60]!r}")
+            # Resolve each field separately. A draft can override both
+            # standing fields on a page of adopted guidance.
+            status_re = r"\*\*legal_status:\*\*[ \t]*(.*)"
+            kind_re = r"(?i)\*\*(?:instrument )?kind:\*\*\s*`?([a-z ]+)"
+            ls = re.search(status_re, body) or re.search(status_re, header)
+            kind = re.search(kind_re, body) or re.search(kind_re, header)
+            if ls:
+                value = ls.group(1).lower().lstrip("*` ")
+                status = next((v for v in LEGAL_STATUSES
+                               if re.match(re.escape(v) + r"\b", value)), None)
+                k = kind.group(1).strip().lower() if kind else None
+                if status is None:
+                    fail(f"{rel}: `{eid}` legal_status is not a schema value: "
+                         f"{ls.group(1).strip()[:60]!r}")
+                elif ((k in NON_BINDING or status in NON_BINDING) and k != status
+                      and status not in {"unverified — open question", "withdrawn",
+                                         "superseded", "not recorded"}):
+                    fail(f"{rel}: `{eid}` legal_status {status!r} conflicts "
+                         f"with instrument kind {k!r}")
 
             # The amendment trap. A decision is not amended, so `case-law/`
             # is exempt by construction rather than by a list.

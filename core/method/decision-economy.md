@@ -112,7 +112,7 @@ is often the file that carries the defect (`method.maintenance-contracts`
 
 Where a request rests on a premise the evidence contradicts, say so in
 the same turn, with the evidence and a corrected proposal, then proceed
-on the corrected footing. Implementing a request whose stated premise
+only where the correction preserves authorized scope. Ask before changing it. Implementing a request whose stated premise
 you have already disproved produces work that is correct against the
 words and wrong against the goal.
 
@@ -124,8 +124,9 @@ Apply the kernel's "Ask, tell or just do" to each question before writing:
    the same target and the record edits it implies, never a recommendation that
    merely stood beside it. Any clear yes counts; ask for no sentence typed back.
 3. **Take the recommendation** when it can be undone and is no ask case: build on
-   it, mark it provisional, tell. Of two meanings take the likelier when redoing
-   takes minutes. Expensive means a new dependency, a stored data format, an
+   it, mark it provisional, tell. Only resolve ambiguity yourself when both outcomes are
+   immaterial and cheap to reverse. Consequential uncertainty takes precedence
+   over cheap retries and routine bookkeeping. Expensive means a new dependency, a stored data format, an
    interface others use, or an approach days of work rest on. Ask about what users
    see or may do by default, dropping somebody's unmerged work, stopping something
    in use, and a branch, host or environment you cannot name for certain.

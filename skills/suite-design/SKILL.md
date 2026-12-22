@@ -1,11 +1,11 @@
 ---
 name: suite-design
-description: List a spec's tests from its user flows, never its contracts; shrink an inherited or an outgrown one, each deletion naming its survivor.
+description: Select tests by behavioral risk. Consolidate an inherited suite while preserving defect detection.
 id: skill.suite-design
 tier: 2
 kind: skill
 origin: seed
-title: "suite-design — a spec's tests come from its user flows, not its contracts; shrink what is inherited or has outgrown its code"
+title: "suite-design — select tests by risk and preserve evidence when shrinking a suite"
 owns:
   - suite-design.set
   - suite-design.shrink
@@ -24,7 +24,7 @@ prevents: Tests designed one increment at a time and deduplicated after they are
 est_tokens: 1000
 ---
 
-# suite-design (a spec's tests, one per user flow)
+# suite-design (a spec's tests by risk)
 
 Whether a single test is owed, and how it is shaped, is
 `docs/graph/skills/test-first.md`; this skill designs the set those
@@ -32,23 +32,18 @@ decisions produce and shrinks one that is inherited or has outgrown its code.
 
 ## Designing the set (`suite-design.set`)
 
-- **The set follows the user flows, never the contracts.** List what a user
-  comes to do, from the spec's §3 and §9. Each flow leaves one test, which covers
-  the contracts it passes through. Add the refusals: each point that enforces
-  access, money or the safety of data leaves one. A real defect later adds its
-  reproduction. That is the whole set. A contract no flow test reaches is proved
-  by a run (`Check: run`), and a flow an existing test already walks leaves none.
-- **The architect writes these rows into §10 with the contracts**; no tester is
-  spawned to design tests, because a role whose only product is tests finds more
-  of them. `spec-lint.py` refuses an unwritten row whose origin is only that a
-  contract exists (`design`).
-- **The flow's test is written last, by whoever built it**, in the increment
-  that completes the flow (`tiers.execution-paths`); the increments before it
-  write none and run what they built. Only a refusal on a trust path is written
-  ahead, by a separate `tester`, and those share one wave (`delegation.waves`).
-- **A row says in one sentence what breaks and for whom.** The writer picks the
-  example. A ruling or a finding changes code, or a contract; it adds no row and
-  no case.
+- **One test can cover several contracts.** Start with user flows, known
+  defects and enforcement points. Look for consequential internal invariants,
+  migration hazards and uncertain behavior that those checks miss. Reuse an
+  existing test or named run where it exposes the same failure.
+- **The architect proposes §10 with the contracts.** Each row says what
+  breaks and for whom. The tester challenges missing coverage, weak runs
+  and redundant cases. Record the answer before the affected work. A pending
+  row justified only by a contract (`design`) fails `spec-lint.py`.
+- **The tester writes RED before implementation** except for the explicit
+  mechanical exception (`delegation.effort-scale`). Independent REDs can
+  share a wave (`delegation.waves`). Schedule a flow's test before its
+  completing change, without duplicating it at each step.
 
 - **Keep the conditions that matter together.** At the decision that
   consumes the data, name a plausible mistake the proposed check would
@@ -61,8 +56,8 @@ decisions produce and shrinks one that is inherited or has outgrown its code.
 ## Shrinking (`suite-design.shrink`)
 
 - **Shrink on purpose, and only what needs it.** An inherited suite, one
-  written before this design existed, or one that has outgrown its code
-  (`cycle.py test-size --largest 10`), is cut by its own increment (`protocol.grill`) after a read-only survey; a routine cycle
+  whose cost or duplication warrants review (`cycle.py test-size --largest 10`
+  is a lead only), is cut by its own increment (`protocol.grill`) after a read-only survey; a routine cycle
   does not re-survey the whole suite. Every deleted test names its
   survivor, the test or stronger guarantee that still fails when it
   would have; similar names or setup are not equivalence, and where

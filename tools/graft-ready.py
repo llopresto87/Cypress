@@ -30,12 +30,16 @@ def workflow_files():
                  "plant_walk", "source_readers", "source_paths", "code-anchor", "status-register"):
         name = tool + ".py"
         yield name, audit["DELIVERED_TOOLS"][name]
-    for node in ("delegation-cycle-economy", "delegation-wave-integrity"):
+    for node in ("delegation-cycle-economy", "delegation-wave-integrity", "tiers",
+                 "delegation-light-variants", "decision-economy", "vcs-posture"):
         name = f"method/{node}.md"
         yield name, "core/" + name
-    for name in ("specify-joint-pass", "grow", "graft"):
+    for name in ("specify", "specify-joint-pass", "grill", "test-first", "grow", "graft"):
         path = f"protocols/{name}.md"
         yield path, path
+    for skill in ("test-first", "suite-design", "spec-author"):
+        name = f"skills/{skill}/SKILL.md"
+        yield f"skills/{skill}.md", name
     for brief in ("graph-session-bootstrap", "clean-context-validation-brief",
                   "growth-author-brief", "growth-scout-brief", "investigation-brief",
                   "node-authoring-brief"):
@@ -214,7 +218,7 @@ def main():
         print(f"workflow BLOCK: {e}", file=sys.stderr)
         return 1
     print("workflow PASS: engines, record shapes, brief, cycle, source index, instructions and host checks. "
-          "Start a new plant session. Live activation is unverified.")
+          "Run the separate Phase 7 plan and migration gates before handoff. Live activation is unverified.")
     return 0
 
 

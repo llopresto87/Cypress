@@ -164,6 +164,13 @@ A="$W/ask.jsonl"; : > "$A"; x=0
 askenv() { "$PY" -c 'import json, sys
 print(json.dumps({"hook_event_name": "Stop", "prompt_id": "abcdef0123", "transcript_path": sys.argv[1], "last_assistant_message": sys.argv[2], **json.loads(sys.argv[3])}))' "$@"; }
 ask() { askenv "$@" | "$PY" -S "$ROOT/integrations/claude-code/ask-hook.py" >"$W/out" 2>"$W/err"; }
+unset CYPRESS_ASK_CHECK
+# A disabled hook must accept the whole input, even beyond the pipe buffer.
+"$PY" -c 'print("x" * (2**21))' | "$PY" -S "$ROOT/integrations/claude-code/ask-hook.py" >"$W/out" 2>"$W/err" || x=1
+[[ ! -s "$W/out" && ! -s "$W/err" ]] || x=1
+ask "$A" 'Should I?' '{}' && [[ ! -s "$W/out" && ! -s "$W/err" ]] || x=1
+ask "$A" '' '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}' && [[ ! -s "$W/out" && ! -s "$W/err" ]] || x=1
+export CYPRESS_ASK_CHECK=1
 for m in 'Done. Should I commit it?' 'All set. I am waiting for your decision on item 2.' 'Say "go" and I start.'; do
   ask "$A" "$m" '{}' && grep -q '"decision": "block"' "$W/out" && grep -q 'ask-hook abcdef01' "$W/out" || { x=1; echo "not sent back: $m"; }; done
 rc=0; ask "$A" '' '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}' || rc=$?; [[ $rc == 2 ]] && grep -q 'permits nothing' "$W/err" || x=1

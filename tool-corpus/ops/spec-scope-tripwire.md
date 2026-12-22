@@ -26,7 +26,7 @@ design latitude its plan recorded (`specify.design-latitude` in
 ```
 OK           <spec-id>  contracts 12/30  increments 4/10  latitude balanced
 OVER         <spec-id>  contracts <n>/<limit>  increments <n>/<limit>  latitude balanced
-NO-LATITUDE  <spec-id>  no `Design latitude:` row: ask the owner before more spawns
+NO-LATITUDE  <spec-id>  no `Design latitude:` row: record latitude before more spawns
 ```
 
 The latitude is checked by judgment at the press, at each ruling pass and in
@@ -75,8 +75,10 @@ spec-scope-tripwire [--graph-dir <dir>] [--limit <latitude>=<contracts>/<increme
    cites. A spec whose increments cannot be located is exit 2 naming it,
    never a count of 0.
 5. **Read the latitude** from the plan row whose first cell begins
-   `Design latitude:`. No row means `NO-LATITUDE`: the latitude was never
-   classified, and the next spawn needs the owner first.
+   `Design latitude:`. No row means `NO-LATITUDE`. The session
+   checks the request and existing decisions, records the classification
+   and its evidence, and asks the owner only if the choice remains unclear
+   (`protocols/specify-joint-pass.md`).
 6. **Compare and print** one line per spec; the counts and the limit appear on
    every `OVER` line, so the reader sees how far, not only that.
 

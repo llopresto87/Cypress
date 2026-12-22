@@ -2,7 +2,7 @@
 status: back-written
 status_date: 2026-11-10
 owner: architect
-status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749, wired into tests/run.sh through the brief step) and tests/test-worth-check.sh (X603, X604), each case seen failing against the composer without the merged kind and against an effort-scale node without the band line before the code and the line landed; X740 to X747 seen failing against the composer that read an unreadable band, trust claim or §10 origin as a merged path or under another reason, X748 green at its first run and kept as the design-origin control
+status_evidence: tests/test-brief.sh exercises installed ownership, trust and effort decisions. tests/test-worth-check.sh checks the removal and mutation rules in the installed text. Historical observations are in §12.
 ---
 
 # SPEC-0008: who writes the test
@@ -13,7 +13,7 @@ status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749,
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-11-10
-- **Last reviewed:** 2026-11-11
+- **Last reviewed:** 2026-12-22
 - **Related grill section:** docs/plans/grill-8.5.0-tester-surfaces.md §9,
   the increment that carries step T9 (to be added by the session)
 - **Related ADRs:** adr-0034-a-test-is-owed-only-where-it-can-catch-something
@@ -22,14 +22,8 @@ status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749,
 - **Related specs:** SPEC-0005-cycle-economy (the effort table, the batch
   record and the brief composer's other contracts)
 - **Related wiki pages:** none (stdlib Python and POSIX shell only)
-- **Design latitude:** narrow. The owner decided on 2026-11-10 that for
-  low-risk logic off trust paths the implementer writes the test and the code
-  in one spawn, under a band of effort labels the owner can move; on 2026-12-22
-  that band came to hold every label, so only a trust path owes a separate
-  tester. The owner decided on 2026-11-11 that a
-  contained-lane defect fix keeps one worker writing the reproduction test
-  and the fix, the test seen failing before the fix and kept, the reviewer a
-  separate spawn
+- **Design latitude:** narrow. The tester writes tests independently by
+  default. The opt-in exception covers one low-risk mechanical contract.
 - **Supersedes:** none
 - **Superseded by:** none
 - **Sign-offs:** product [ ] · architect [ ] · tester [x] · security [ ]
@@ -43,14 +37,12 @@ status_evidence: tests/test-brief.sh (X570 to X575, X730, X731 and X740 to X749,
 
 ## 1. Summary
 
-ADR-0034 OD2 lets one implementer write the test and the code for low-risk
-logic off trust paths. This spec holds the reading a tool can take of that
-rule. The low-risk band has one home, the `**The low-risk band** is ...` line
-of `delegation.effort-scale` in `core/method/delegation-cycle-economy.md`.
-`tools/brief.py --role implementer --kind merged --increments N[,N] --unit U`
-composes the one implementer brief for such an increment and refuses, naming
-the reason, an increment that owes a tester. A tester brief for an increment
-inside the band names the merged path to the caller and is composed anyway.
+The architect proposes the smallest set of tests that exposes real risks.
+The tester can challenge both gaps and redundant cases. Where new tests are
+needed the tester writes RED and the implementer writes GREEN, except for
+a single mechanical pair satisfying `delegation.effort-scale`.
+`tools/brief.py` and the cycle scheduler use the same determination. A tester
+brief remains available for an eligible mechanical pair.
 
 ## 2. Scope
 
@@ -62,16 +54,12 @@ hand-back), and the prose of the charters and nodes, which the reviewer judges.
 
 ## 3. User-facing behavior
 
-The orchestrator composes a brief. For a low-band increment off trust paths
-that cites a §10 test, with its own GREEN, it gets one implementer brief whose
-task tells the worker to see the test fail for the right reason before any
-code and to record both runs. For any other increment that cites a test, the
-merged brief is refused with one stderr line that names the increments and
-every reason, and a tester brief composes as before.
+The orchestrator normally briefs independent RED, then GREEN. For the
+mechanical exception it can request `--role implementer --kind merged`.
+The brief requires the failing observation before coding and both runs in
+the handback. An unsafe or unclear request is refused with reasons.
 
 ## 4. Functional contracts
-
-(Authored from the owner's words of 2026-11-10.)
 
 Every contract runs `docs/graph/brief.py` in a fresh claude-code install with
 a plan copied from `tests/fixtures/cycle/grill.md` and extended by the case.
@@ -80,8 +68,10 @@ start with `none`. A cited RED's own GREEN (an increment whose `Depends on:`
 names it and which shares a contract with it) is read with it.
 
 ### Contract: LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF
-- **Given:** a plant that marks a trust path, and a RED increment labelled
-  `low` with its own GREEN, neither touching a marked path
+- **Given:** a `low` RED marked `Test authorship: mechanical` and its own
+  low-band GREEN, each naming only the same contract, outside trust paths.
+  Exactly one readable spec declares the contract, says `Trust path: no`
+  once in §0 and has a matching low-risk §10 flow or invariant row.
 - **When:** `brief.py --role implementer --kind merged --increments 1,3 --unit u` runs
 - **Then:** it exits 0, prints `effort: low (implementer merged, label low)`,
   and the brief carries a `## One spawn: the test first, then the code`
@@ -92,21 +82,24 @@ names it and which shares a contract with it) is read with it.
 
 ### Contract: TRUST_PATH_INCREMENT_OWES_A_TESTER
 - **Given:** a low-band RED whose own GREEN touches a path a `trust: true`
-  crosscut claims, or any increment in a plant that marks no trust path
+  crosscut claims, or missing, contradictory or unclear spec trust evidence
 - **When:** the merged brief is composed
 - **Then:** it exits 2 with `owe a tester RED spawn: on a trust path (<path>:
-  <crosscut>)`, or `the plant marks no trust path, so the doubt is read as one`
+  <crosscut>)` or names the missing or ambiguous evidence. A plant without
+  marked paths can rely on the explicit §0 declaration if all files are known.
 - **And:** a tester brief for the same increment composes, exit 0, and names
   no merged path
 
-### Contract: HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
-- **Given:** a RED off trust paths labelled `hard`, one whose contract a §10 row of
-  origin `bug` covers, or one briefed with `--alone <reason>`
-- **When:** the merged brief is composed
-- **Then:** it composes, exit 0: one worker writes the code and its test
+### Contract: HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER
+- **Given:** a RED above the band, a §10 `bug` row, a concurrency flag
+  (`--alone`), stateful logic, migration work, a shipped regression, an
+  unmarked RED or an ambiguous or multi-contract pair
+- **When:** the merged brief is requested, even with just the RED id
+- **Then:** it exits 2 and directs the caller to the independent tester.
+  Both rows and the matching spec evidence inform the decision.
 
 ### Contract: LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE
-- **Given:** a `medium-low` RED off trust paths, which the default band admits
+- **Given:** an otherwise eligible mechanical `medium-low` RED off trust paths
 - **When:** the band line of the installed effort-scale node is changed to
   `low` alone and the merged brief is composed again
 - **Then:** the first composition exits 0 and the second exits 2 with
@@ -132,36 +125,28 @@ names it and which shares a contract with it) is read with it.
   makes the pass mandatory for security, data-integrity and money contracts
   only
 
-### Contract: CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF
+### Contract: CONTAINED_LANE_DEFECT_NEEDS_A_TESTER
 - **Given:** a plant that marks a trust path, and a low-band increment off
   trust paths whose `Spec contracts:` reads `none` (the contained lane,
   `tiers.contained-lane`), whose title names the defect it reproduces, and
   which cites its reproduction test
 - **When:** `brief.py --role implementer --kind merged --increments N --unit u` runs
-- **Then:** it exits 0 and the brief asks for the reproduction test seen
-  failing for the right reason before any code, and the spawn log record
-  carries `"merged": [N]`
-- **And:** a tester brief for the same increment names the merged path
+- **Then:** it exits 2. A tester brief composes and the tester independently
+  reproduces the defect before the implementer fixes it.
 
 ### Contract: CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS
 - **Given:** a contained-lane defect, as above, whose fix touches a path a
   `trust: true` crosscut claims
 - **When:** the merged brief is composed
 - **Then:** it exits 2 naming `on a trust path (<path>: <crosscut>)`, and the
-  line names no bug reproduction among its reasons
+  line also names the independent regression requirement
 
 ### Contract: TESTER_BRIEF_NAMES_THE_MERGED_PATH
-- **Given:** a low-band RED off trust paths
+- **Given:** an eligible mechanical RED
 - **When:** a tester brief is composed for it
-- **Then:** it exits 2 and stderr names the merged path:
-  `one implementer spawn writes its test and code (--role implementer --kind merged; tiers.execution-paths); to brief a tester anyway, give --tester-reason`
-- **And:** with `--tester-reason R` it composes (exit 0) and stderr records the
-  reason, so a tester no rule owes is a decision someone stated
-
-The next two contracts hold the owner's decision of 2026-11-10 on its safe
-side: a reading the composer cannot take is a doubt, and a doubt keeps the
-independent tester. Each refusal names what could not be read and what fixes
-it, and a tester brief for the same increments composes, exit 0.
+- **Then:** it exits 0, identifies the optional merged path on stderr and
+  permits independent authorship without requiring a justification.
+- **And:** an ordinary unmarked RED gets the tester by default.
 
 ### Contract: BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF
 - **Given:** a low-band increment off trust paths that composes the merged
@@ -198,7 +183,8 @@ it, and a tester brief for the same increments composes, exit 0.
 - **When:** the merged brief is composed
 - **Then:** it exits 2 with `cite no §10 test; brief the GREEN with --kind
   increment`, and names no tester RED spawn: an increment that owes no test
-  owes no tester, whatever its label, path or wording
+  owes no RED writer. Independent challenge and applicable spec sign-offs
+  still apply.
 
 ## 5. Non-functional requirements
 
@@ -240,26 +226,24 @@ low-risk band (low, medium-low); compose --role tester (delegation.effort-scale)
 
 ## 9. Acceptance criteria
 
-- [x] AC-1: a low-band increment off trust paths composes one implementer
+- [x] AC-1: an eligible mechanical pair off trust paths composes one implementer
   brief, RED first; maps to LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF,
   TESTER_BRIEF_NAMES_THE_MERGED_PATH
-- [x] AC-2: a trust path keeps a tester, and hard, concurrent or bug work
-  off it does not; maps to TRUST_PATH_INCREMENT_OWES_A_TESTER,
-  HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER
+- [x] AC-2: trust paths, hard, concurrent and bug work keep a tester; maps to TRUST_PATH_INCREMENT_OWES_A_TESTER,
+  HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER
 - [x] AC-3: the band has one home the owner can move; maps to
   LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE
 - [x] AC-4: the worker that wrote a test that catches nothing removes it, and
   the mutation pass names each test it killed nothing with; maps to
   WRITER_REMOVES_A_TEST_THAT_CATCHES_NOTHING, MUTATION_PASS_REPORTS_EACH_TEST
-- [x] AC-5: a contained-lane defect fix keeps one worker for its
-  reproduction test and its fix, and every other reason still owes a
-  tester; maps to
-  CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF,
+- [x] AC-5: a contained defect needs an independent reproduction, retaining
+  all other reasons for a tester; maps to
+  CONTAINED_LANE_DEFECT_NEEDS_A_TESTER,
   CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS
 - [x] AC-6: a reading the composer cannot take keeps the tester; maps to
   BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF,
   TRUST_CLAIMS_UNREADABLE_REFUSES_THE_MERGED_BRIEF
-- [x] AC-7: an increment that owes no new test is never sent to a tester;
+- [x] AC-7: an increment with no new test needs no RED writer;
   maps to NO_TEST_INCREMENT_OWES_NO_TESTER
 
 ## 10. Test mapping
@@ -270,11 +254,11 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 |---|---|---|---|---|
 | LOW_BAND_INCREMENT_COMPOSES_ONE_IMPLEMENTER_BRIEF | X570 merged brief composed and logged; no increments refused | tests/test-brief.sh | integration (fresh install) | green |
 | TRUST_PATH_INCREMENT_OWES_A_TESTER | X571 unmarked plant, marked trust path, tester brief composes | tests/test-brief.sh | integration (fresh install) | green |
-| HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER | X573 a hard row, a bug-origin §10 row and `--alone` each compose one brief | tests/test-brief.sh | integration (fresh install) | green |
+| HARD_CONCURRENT_AND_BUG_WORK_NEEDS_A_TESTER | X573 default tester, hard labels, bug origin, state, migration, concurrency, ambiguous pair | tests/test-brief.sh | integration (fresh install) | green |
 | LOW_BAND_IS_READ_FROM_THE_EFFORT_SCALE_NODE | X574 the band line moved in the installed node | tests/test-brief.sh | integration (fresh install) | green |
-| CONTAINED_LANE_DEFECT_COMPOSES_ONE_IMPLEMENTER_BRIEF | X730 a contained-lane defect: merged brief composed and logged; the tester notice | tests/test-brief.sh | integration (fresh install) | green |
+| CONTAINED_LANE_DEFECT_NEEDS_A_TESTER | X730 contained regression refuses merged and allows tester | tests/test-brief.sh | integration (fresh install) | green |
 | CONTAINED_LANE_DEFECT_KEEPS_THE_OTHER_REASONS | X731 a contained-lane defect on a trust path | tests/test-brief.sh | integration (fresh install) | green |
-| TESTER_BRIEF_NAMES_THE_MERGED_PATH | X575 the refusal on a tester brief, and the brief composed with a reason | tests/test-brief.sh | integration (fresh install) | green |
+| TESTER_BRIEF_NAMES_THE_MERGED_PATH | X575 optional merge notice preserves independent tester | tests/test-brief.sh | integration (fresh install) | green |
 | WRITER_REMOVES_A_TEST_THAT_CATCHES_NOTHING | X603 the installed charters' pointer resolves to a section holding each removal rule | tests/test-worth-check.sh | integration (fresh install) | green |
 | MUTATION_PASS_REPORTS_EACH_TEST | X604 the installed mutation-at-end section: a line per test, mandatory classes unchanged | tests/test-worth-check.sh | integration (fresh install) | green |
 | BAND_UNREADABLE_REFUSES_THE_MERGED_BRIEF | X740 band line removed, naming no label, node missing; restored band composes | tests/test-brief.sh | integration (fresh install) | green |
@@ -294,7 +278,6 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
 |---|---|---|---|---|
 | Should `cycle.py` record a merged spawn's RED from its hand-back by itself? | the batch record's hashes are written when the orchestrator observes a RED | the orchestrator records it from the hand-back with `cycle.py record-red` | architect | a later round |
 | Should WRITER_REMOVES_A_TEST_THAT_CATCHES_NOTHING and MUTATION_PASS_REPORTS_EACH_TEST carry `Check: review`? | the seed's documentation is its product, so a text check that keeps a rule in the installed nodes holds something; it does not observe a worker removing a test or a pass reporting one | X603's pointer-to-heading arm checks something real: each installed charter's pointer resolves to a section of the installed protocol holding every removal rule, two homes held equal, and a renamed heading or a dropped rule turns it red. The removal itself is a worker's act, judgment in ADR-0003's classes (the writer in its unit of work, the owner for an older test), and no tool composes or observes it. X604 is a documentation rule held by a text check: soft in ADR-0003's classes for the installed node carrying the per-test report line and the mandatory classes, in the seed's own gate only; the report itself is judgment (the worker running the pass, then the orchestrator reading its hand-back), and no test of it can exist while no tool runs the pass. Both stay kind `test` as text checks, stated as such | architect | a tool that runs the mutation pass or records a removal, which would give each a behavioural case |
-| Should a cited spec that is not in `specs/` refuse the merged brief? | its §10 origins cannot be read, so a bug row there is unseen; the composer reads only the specs it finds | a missing spec is the spec and plan lints' finding, and the composer reads what is present | architect | a later round, with the cycle fixture given its spec |
 
 ## 12. Changelog
 
@@ -363,3 +346,7 @@ Each case carries its label and the slug it asserts in its `ok`/`bad` line.
   became HARD_CONCURRENT_AND_BUG_WORK_KEEPS_ONE_WRITER, which also retires
   BUG_ORIGINS_UNREADABLE_REFUSES_THE_MERGED_BRIEF and DESIGN_ORIGIN_ROW_KEEPS_THE_MERGED_BRIEF: the owner ruled that far too much
   effort goes into tests compared with building the product.
+- 2026-12-22 — Restored independent RED by default, including contained
+  regressions. Restricted merged work to an explicitly mechanical, single-contract
+  pair in the two lowest bands with clear trust and §10 evidence. A tester
+  brief for an eligible pair no longer needs a reason.

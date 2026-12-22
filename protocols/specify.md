@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Author an executable specification under docs/graph/specs/SPEC-NNNN-<slug>.md through a phased pass — product (§3), architect (§4 §5 §6 §7 §8), with the §10 tests of its user flows, then product (§9), security where the surface is sensitive — signed off in §0 while still draft; the spec turns active only when the first evidence its contracts declare lands. Use whenever a goal is clear but no spec covers it, an existing feature's contract is changing, or a bug investigation reveals an implicit contract that needs to be made explicit. Specs are the source of truth for behavior — do not write code without one, the single exception being a T2 contained-lane change (small, single-surface, reversible, no spec over the surface), which is pinned by its reproduction and its close-out why-record instead.
+description: Author an executable specification under docs/graph/specs/SPEC-NNNN-<slug>.md through a phased pass — product (§3), architect (§4 §5 §6 §7 §8), with the §10 risk mapping, then product (§9), tester where tests or trust are involved, security where the surface is sensitive — signed off in §0 while still draft; the spec turns active only when the first evidence its contracts declare lands. Use whenever a goal is clear but no spec covers it, an existing feature's contract is changing, or a bug investigation reveals an implicit contract that needs to be made explicit. Specs are the source of truth for behavior — T1 direct changes and T2 contained work use their own evidence rules (`method.tiers`).
 id: protocol.specify
 tier: 2
 kind: protocol
@@ -35,7 +35,7 @@ Use this when the goal is clear and you need to produce an executable
 specification before planning the implementation. The deliverable is a
 new (or refreshed) file in `docs/graph/specs/` populated through every
 section of `docs/graph/templates/spec.template.md`, signed off by
-product, architect and, where a test is owed, tester.
+product, architect and applicable specialists (`spec-author.sign-off`).
 
 This node owns **the spec rule**: specs are the source of truth for
 *behavior*. Every non-trivial behavior (feature, endpoint, job,
@@ -87,7 +87,8 @@ pass (`delegation.harness-registration`).
 | 0 | the design-latitude classification (`specify.design-latitude`); identifier; §0 Metadata, §1 Summary, §2 Scope | orchestrator, in-session | brainstorm output or the clear goal | — |
 | 1 | §3 User-facing behavior | `product` | §2 | — |
 | 2 | §4 Contracts, §5 NFRs, §6 Data shapes, §7 Failure modes, §8 Examples, §10 Tests; the design leaf where consequential visual or interaction decisions are open (`specify.joint-pass`) | `architect`; `ui-ux-designer` for the leaf | §3 | the two owners |
-| 3 | §9 Acceptance criteria | `product` — each criterion maps to §4 slugs | §4 | phase 5 |
+| 3 | §9 Acceptance criteria | `product` — each criterion maps to §4 slugs | §4 | phases 4–5 |
+| 4 | challenge the evidence, review §10 and sign where required | `tester` under `spec-author.sign-off` | §4, §7, §10 | phases 3, 5 |
 | 5 | adversarial failure modes into §7, abuse cases into §5 | `security`, when the surface is sensitive | §4, §7 | phase 3 |
 | 6 | §11 Open questions; sign-offs in §0; §12 entry; grill.md §3/§9 links | orchestrator, in-session, reconciling the contributions (`specify.implementation-readiness`) before the signers tick §0 | phases 3–5 | — |
 
@@ -108,11 +109,11 @@ What the table cannot hold:
   failure modes, and three real examples; only then can `product` map
   each acceptance criterion to the slugs it accepts. A §9 written
   beside §3 maps to nothing.
-- **§10 lists one test per user flow**, and one per point that must refuse
-  someone (`suite-design.set`). The architect writes it with the contracts. No
-  tester is spawned to design tests or to sign, and a contract with no flow test
-  is proved by a run: contracts never create tests
-  (`test-first.proportionate-checks`).
+- **The architect proposes §10** by risk (`suite-design.set`). One test may
+  cover several contracts. The tester signs for test-kind contracts or a trust path
+  and for legacy specs. Challenge weak runs, omissions and redundant coverage
+  independently, then record the answer before signing. An uncertainty on a
+  consequential no-test proposal can also go to the tester for challenge.
 - **Whoever changes §4 aligns the rest.** The architect who writes or amends a
   contract also corrects the §3, §7, §8 and §9 lines that restate it, in the
   same visit. `product` returns only for a new user-facing behavior or outcome.
@@ -163,7 +164,7 @@ explicit one-line `not applicable — <reason>`; a template placeholder
 is neither.
 
 - `docs/graph/specs/SPEC-NNNN-<slug>.md` exists, populated, status
-  `draft` with product ✓ architect ✓ (security ✓ where it reviewed) in §0, constraints reconciled (`specify.implementation-readiness`).
+  `draft` with all applicable sign-offs (`spec-author.sign-off`) in §0, constraints reconciled (`specify.implementation-readiness`).
 - Every §4 contract has a `Check` line; every `test` contract is in a
   §10 Covers cell; every §9 criterion maps to a slug or declared value
   that exists; every failure mode in §7 names its contract.
