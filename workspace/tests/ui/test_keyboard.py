@@ -56,6 +56,9 @@ SIDEBAR_ALL_DOCUMENTS = (97, 668)        # its last destination: Document list a
 SEARCH_PROJECT_ROW = (94, 237)           # that page's own Search project row
 SIDEBAR_SPECIFICATIONS = (96, 324)
 FILTER_BY_PATH = (99, 239)               # a drill page's filter field, Specifications
+FIRST_RECORD = (127, 269)                # that page's first record
+PAGE_REFRESH = (253, 207)
+NEXT_PAGE = (251, 711)                   # below a full first page of records
 CLOSE_CONSOLE_CONFIRM = (874, 479)       # the Close console card's confirm button, and Close workspace's
 KEEP_WORKSPACE = (740, 479)              # the Close workspace card's Keep
 RESTORE_ALL = (697, 468)                 # the empty-workspace card's first button, minimized form
@@ -91,6 +94,15 @@ GO_TO_BYTE = (1299, 386)                 # Source of a non-Markdown file
 SETTINGS_SHORTCUTS = (1234, 90)
 SETTINGS_BODY = (1100, 600)
 RESET_ALL_SHORTCUTS = (976, 774)         # the page scrolled to its end
+
+
+def with_records(session: Session) -> Session:
+    """The session's plant given twelve specs, two pages of the sidebar's
+    list; "orchard" is in the first one's path only. Before the app starts."""
+    specs = session.plants[0] / "docs" / "graph" / "specs"
+    for number in range(2, 13):
+        (specs / f"SPEC-{number:04}-furrow.md").write_text(f"# SPEC-{number:04}: furrow {number}\n")
+    return session
 
 
 def new_workspace(count: int) -> tuple[int, int]:
@@ -1712,6 +1724,55 @@ class EmptyWorkspace(unittest.TestCase):
             reference, plain = results["project console"], results["plain terminal"]
             self.assertEqual(plain[0], reference[0], "Source did not show the source")
             self.assertEqual(plain[1], reference[1], "the chip's x did not close the document")
+
+    def test_the_last_projects_page_works_beside_a_plain_terminal(self):
+        # CARRIED_PROJECT_PAGE_WORKS_BESIDE_A_PLAIN_TERMINAL: with the
+        # project's console still open, then closed, the page gives the frames
+        # it gives with that console selected, and opens a record in the
+        # hidden inspector.
+        with with_records(Session(projects=("orchard-demo",))) as session:
+            project_console(session)
+            session.open_console()
+            log = session.start_probe("plain")
+            session.click(*LEFT)
+            session.click(*SIDEBAR_SPECIFICATIONS)
+            time.sleep(1)
+            whole = settled(session, SIDEBAR)
+            narrowed = filtered(self, session, "orchard", LEFT)
+            session.click(*PAGE_REFRESH)
+            time.sleep(1)
+            session.click(*NEXT_PAGE)
+            session.click(*LEFT)
+            second = settled(session, SIDEBAR)
+            self.assertTrue(len({whole, narrowed, second}) == 3, "the reference page did not act")
+            for source, plain in (("open", RIGHT), ("closed", ONE)):
+                if source == "closed":
+                    session.click(*LEFT)
+                    session.key("ctrl+shift+w")
+                    time.sleep(0.5)
+                    session.click(*CLOSE_CONSOLE_CONFIRM)
+                    time.sleep(0.8)
+                session.click(*plain)
+                session.click(*PAGE_REFRESH)
+                time.sleep(1)
+                with self.subTest(source=source, act="filter"):
+                    self.assertTrue(filtered(self, session, "orchard", plain) == narrowed)
+                with self.subTest(source=source, act="Refresh, then the next page"):
+                    session.click(*PAGE_REFRESH)
+                    time.sleep(1)
+                    session.click(*NEXT_PAGE)
+                    session.click(*plain)
+                    self.assertTrue(settled(session, SIDEBAR) == second)
+                with self.subTest(source=source, act="open a record"):
+                    hidden = settled(session, INSPECTOR)
+                    double_click(session, FIRST_RECORD)
+                    time.sleep(1)
+                    self.assertTrue(settled(session, INSPECTOR) != hidden, "no document opened")
+                    session.click(*RIGHT_BAR)
+                    self.assertTrue(settled(session, INSPECTOR) == hidden)
+                self.assertEqual(log.read_bytes(), b"", "the page's keys reached the terminal")
+                probe_receives(self, session, log, "K4")
+                log.write_bytes(b"")
 
 
 if __name__ == "__main__":

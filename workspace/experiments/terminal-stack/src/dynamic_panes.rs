@@ -304,6 +304,7 @@ fn frame_context(
     carried: &mut Option<reader::Context>,
     workspace_shows_console: bool,
 ) -> Option<reader::Context> {
+    focus.framed_epoch.set(focus.selection_epoch.get());
     let own = focus.reader_context(panes);
     let selected_without_project = focus
         .selected
@@ -717,6 +718,9 @@ struct Focus {
     launch: Cell<Option<LaunchTarget>>,
     paste: ClipboardPaste<ConsoleId>,
     selection_epoch: Cell<u64>,
+    /// The selection epoch the sidebar's page was last given its context at
+    /// (`frame_context`): the carried context keeps the epoch of its own console.
+    framed_epoch: Cell<u64>,
     /// The console a paste question is asking about (`multiline_paste::Pending`):
     /// a press in it leaves the keyboard on the question (`focus_pane`), and its
     /// ring is drawn in `warning` while the question shows.
@@ -1083,6 +1087,17 @@ impl Focus {
             console,
             ownership_epoch: self.ownership.epoch(),
         })
+    }
+
+    /// The gate of a request from the sidebar's page (SPEC-0002 §6.9
+    /// `page_request`): the selected console's, whatever its project, since
+    /// beside a plain terminal the page shows the project it carries. A page
+    /// drawn before the selection changed sends nothing.
+    fn gate_page(&self) -> Option<FocusStamp> {
+        (self.framed_epoch.get() == self.selection_epoch.get())
+            .then(|| self.selected.get())
+            .flatten()
+            .and_then(|id| self.gate_reader(id))
     }
 
     /// The gate of a side-bar request that also acts with no console selected
@@ -4644,11 +4659,9 @@ pub(crate) fn run(
             move || {
                 watch_focus.observe_window();
             },
-            move |context, event| {
-                if focus.selection_epoch.get() == context.selection_epoch {
-                    if let Some(stamp) = focus.gate_reader(context.console) {
-                        send.send(Action::Inspector(Some(stamp), None, event));
-                    }
+            move |_, event| {
+                if let Some(stamp) = focus.gate_page() {
+                    send.send(Action::Inspector(Some(stamp), None, event));
                 }
             },
         );
@@ -7566,10 +7579,8 @@ pub(crate) fn run(
                                 ));
                                 inspector
                                     .sync_presentation(window.w(), inspector_resize_epoch.get());
-                                if let Some((context, revision, event)) =
-                                    inspector.ax_event(&request)
-                                {
-                                    if let Some(stamp) = focus.gate_reader(context.console) {
+                                if let Some((_, revision, event)) = inspector.ax_event(&request) {
+                                    if let Some(stamp) = focus.gate_page() {
                                         send.send(Action::Inspector(
                                             Some(stamp),
                                             Some(revision),
@@ -7816,20 +7827,21 @@ pub(crate) fn run(
                         continue;
                     }
                     if let Some(inspector) = &mut inspector {
-                        let current = focus.reader_context(&panes);
-                        // The project the frame shows, so Search project opened
-                        // from a plain terminal searches the project it carries.
-                        inspector.set_context(frame_context(
+                        // The project the frame shows, so a request from the
+                        // page beside a plain terminal is for the project it
+                        // carries (SPEC-0002 §6.9 `page_request`).
+                        let current = frame_context(
                             &focus,
                             &panes,
                             &mut sticky_context,
                             layout.visible().root().is_some(),
-                        ));
+                        );
+                        inspector.set_context(current);
                         let placement =
                             inspector.sync_presentation(window.w(), inspector_resize_epoch.get());
                         let authorized = stamp.map_or_else(
                             || {
-                                current.is_none()
+                                focus.reader_context(&panes).is_none()
                                     && focus.observe_window()
                                     && focus.launch.get().is_none()
                             },
@@ -7911,7 +7923,7 @@ pub(crate) fn run(
                                     inspector.refresh_catalog();
                                     focus_inspector = Some(stamp);
                                     if let Some(ProjectId::Registered(id)) =
-                                        focus.reader_context(&panes).map(|context| context.project)
+                                        current.map(|context| context.project)
                                     {
                                         metadata.invalidate(id);
                                         if let Some(reader) = &mut reader {
