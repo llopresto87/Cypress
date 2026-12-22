@@ -116,6 +116,40 @@ while True:
     d.flush()
 "#;
 
+/// An owner that sends its text by INCR and, as xsel 1.2.1 does, one more
+/// SelectionNotify after the zero-length chunk: here 200 ms later, a delay the
+/// server's scheduling can give any owner. Prints whether that write failed.
+const TRAILING_NOTIFY_OWNER: &str = r#"
+import time
+from Xlib import X, display, error
+from Xlib.protocol import event
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+utf8 = d.intern_atom("UTF8_STRING")
+w.set_selection_owner(d.intern_atom("CLIPBOARD"), X.CurrentTime)
+d.sync()
+print("owner", flush=True)
+while (e := d.next_event()).type != X.SelectionRequest:
+    pass
+r, prop = e.requestor, e.property
+def notify(**on_error):
+    r.send_event(event.SelectionNotify(time=e.time, requestor=r, selection=e.selection,
+        target=e.target, property=prop), **on_error)
+r.change_attributes(event_mask=X.PropertyChangeMask)
+r.change_property(prop, d.intern_atom("INCR"), 32, [4])
+notify()
+for chunk in (b"text", b""):
+    while (n := d.next_event()).type != X.PropertyNotify or n.state != X.PropertyDelete:
+        pass
+    r.change_property(prop, utf8, 8, chunk)
+d.sync()
+time.sleep(0.2)
+failed = error.CatchError(error.BadWindow)
+notify(onerror=failed)
+d.sync()
+print("BadWindow" if failed.get_error() else "delivered", flush=True)
+"#;
+
 /// `xsel -b`, bounded: while the app owns CLIPBOARD its toolkit thread answers
 /// only during a job, so an unbounded read would wait for good.
 fn read_back() -> String {
@@ -180,13 +214,34 @@ fn a_clipboard_owner_that_never_answers_reads_as_timed_out() {
 #[ignore = "requires a display: run under xvfb-run"]
 fn a_late_reply_is_never_taken_by_the_next_read() {
     let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let late = Owner::new("late text");
+    let mut late = Owner::new("late text");
     late.signal("-STOP");
     let _ = on_toolkit(clipboard_text);     // times out; the request stays queued at the owner
     late.signal("-CONT");                   // it answers that old request now
     std::thread::sleep(Duration::from_millis(200));
+    // The abandoned request must not end the owner with BadWindow either.
+    assert_eq!(late.0.try_wait().unwrap(), None, "the late reply ended the clipboard's owner");
     let _current = Owner::new("current text");
     assert_eq!(on_toolkit(clipboard_text), Ok(Some("current text".to_owned())));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn a_finished_transfer_leaves_the_owner_a_window_to_write_to() {
+    // CLIPBOARD_WITHIN_THE_LIMIT_PASTES_EVERY_TIME: an owner ended by BadWindow
+    // takes the clipboard with it, and every later paste finds no text.
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut child = Command::new("python3")
+        .args(["-c", TRAILING_NOTIFY_OWNER])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3 with python-xlib on the test display");
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let _owner = Owner(child);
+    assert_eq!(lines.next().unwrap().unwrap(), "owner");
+    assert_eq!(on_toolkit(clipboard_text), Ok(Some("text".to_owned())));
+    assert_eq!(lines.next().unwrap().unwrap(), "delivered");
 }
 
 #[cfg(not(target_os = "macos"))]

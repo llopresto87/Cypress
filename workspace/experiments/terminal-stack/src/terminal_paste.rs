@@ -326,11 +326,11 @@ fn toolkit_selection_text() -> Result<Option<String>, PasteError> {
 /// window or property, as the next chunk and an empty read as the end, so a
 /// selection sent incrementally (xsel: above 4 000 bytes) races to an empty
 /// paste; and its request carries the last event time, which an owner that
-/// took the selection later refuses, also as an empty paste. Here each read
-/// opens its own connection with a fresh window, stamps the request with a
-/// server time, follows INCR on that window and property only, and closes
-/// the connection on return, so a reply to an earlier read can never reach a
-/// later one. The FLTK thread waits for the owner at most `deadline` in all;
+/// took the selection later refuses, also as an empty paste. Here the reads
+/// share a connection of their own; each has a fresh window, stamps its
+/// request with a server time and follows INCR on that window and property
+/// only, so a reply to an earlier read can never reach a later one. The FLTK
+/// thread waits for the owner at most `deadline` in all;
 /// the server round-trips (opening the display, interning atoms, creating
 /// the window, reading properties) are not bounded by it, and a failed wait
 /// on the connection is reported as `TimedOut` too.
@@ -344,6 +344,12 @@ fn toolkit_selection_text() -> Result<Option<String>, PasteError> {
 /// XSetSelectionOwner unflushed, and one connection's requests are handled
 /// in order, so the answer already reflects a copy made just before.
 ///
+/// A window is never destroyed while the app runs: its owner may still write
+/// to it (xsel sends one more SelectionNotify after the zero-length chunk, and
+/// an owner that answers after the deadline sends everything late), and Xlib
+/// ends a program whose write meets a destroyed window (BadWindow), taking the
+/// clipboard with it. A read costs the server one unmapped 1x1 window.
+///
 /// A legacy owner that refuses UTF8_STRING is asked for STRING. Only ASCII
 /// STRING is read, as itself; any other byte (Latin-1) is refused as invalid
 /// text, never converted.
@@ -351,6 +357,7 @@ fn toolkit_selection_text() -> Result<Option<String>, PasteError> {
 mod x11 {
     use super::{clipboard_utf8, PasteError, MAX_PASTE_BYTES};
     use std::{
+        cell::Cell,
         ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr},
         ptr,
         time::{Duration, Instant},
@@ -420,7 +427,6 @@ mod x11 {
         fn Fl_using_wayland() -> c_int;
         fn XDisplayString(display: *mut Display) -> *mut c_char;
         fn XOpenDisplay(name: *const c_char) -> *mut Display;
-        fn XCloseDisplay(display: *mut Display) -> c_int;
         fn XConnectionNumber(display: *mut Display) -> c_int;
         fn XDefaultRootWindow(display: *mut Display) -> Window;
         fn XCreateSimpleWindow(
@@ -475,15 +481,10 @@ mod x11 {
         fn XFree(data: *mut c_void) -> c_int;
     }
 
-    /// One read's connection; closing it destroys the window, so a late
-    /// reply has nowhere to land.
-    struct Connection(*mut Display);
-
-    impl Drop for Connection {
-        fn drop(&mut self) {
-            // SAFETY: opened by `selection_text`, used by this read only.
-            unsafe { XCloseDisplay(self.0) };
-        }
+    thread_local! {
+        /// The reads' connection, opened by the first one and left open: closing
+        /// it would destroy the windows owners may still write to.
+        static CONNECTION: Cell<*mut Display> = const { Cell::new(ptr::null_mut()) };
     }
 
     /// A property's value as it was read (and deleted) from the window.
@@ -530,7 +531,7 @@ mod x11 {
         // globals are read by value on its own thread, and its connection is
         // used for the owner query only, a round trip that also sends any
         // XSetSelectionOwner its copy left buffered.
-        let connection = unsafe {
+        let display = unsafe {
             let fltk = (&raw const fl_display).read();
             if Fl_using_wayland() != 0 || fltk.is_null() {
                 return None;
@@ -543,13 +544,15 @@ mod x11 {
             {
                 return None;
             }
-            let display = XOpenDisplay(XDisplayString(fltk));
-            if display.is_null() {
-                return None;
+            if CONNECTION.get().is_null() {
+                CONNECTION.set(XOpenDisplay(XDisplayString(fltk)));
             }
-            Connection(display)
+            CONNECTION.get()
         };
-        Some(read(&connection, selection, deadline).and_then(|bytes| match bytes {
+        if display.is_null() {
+            return None;
+        }
+        Some(read(display, selection, deadline).and_then(|bytes| match bytes {
             None => Ok(None),
             Some(bytes) => text(bytes),
         }))
@@ -571,13 +574,12 @@ mod x11 {
     }
 
     fn read(
-        connection: &Connection,
+        display: *mut Display,
         selection: Selection,
         deadline: Instant,
     ) -> Result<Option<Vec<u8>>, PasteError> {
-        let display = connection.0;
-        // SAFETY: `display` is this read's open connection; every call below
-        // names only the window and atoms created on it.
+        // SAFETY: `display` is the reads' open connection; every call below
+        // names only windows and atoms created on it.
         unsafe {
             let atom = |name: &CStr| XInternAtom(display, name.as_ptr(), 0);
             let selection = atom(selection.name());
@@ -606,7 +608,7 @@ mod x11 {
                 ptr::null(),
                 0,
             );
-            let time = next_event(display, deadline, new_value)?.property.time;
+            let time = next_event(display, window, deadline, new_value)?.property.time;
             // An owner that answers on another property then finds nothing
             // here, which reads as invalid text rather than an empty paste.
             XDeleteProperty(display, window, property);
@@ -615,7 +617,7 @@ mod x11 {
                 XConvertSelection(display, selection, target, property, window, time);
                 // The answer to this request: a late refusal of the previous
                 // target is not it.
-                let reply = next_event(display, deadline, |event| {
+                let reply = next_event(display, window, deadline, |event| {
                     event.kind == SELECTION_NOTIFY
                         && event.selection.requestor == window
                         && event.selection.selection == selection
@@ -654,7 +656,7 @@ mod x11 {
             // behind it, which must not end the text early.
             let mut bytes = Vec::new();
             loop {
-                next_event(display, deadline, new_value)?;
+                next_event(display, window, deadline, new_value)?;
                 let chunk = take(display, window, property);
                 if chunk.kind == NONE {
                     continue;
@@ -675,7 +677,8 @@ mod x11 {
 
     /// Read and delete `property`, at most `RAW_BYTES + 4` bytes of it: the
     /// request counts 32-bit units, and one past the limit shows a longer
-    /// value as `more`.
+    /// value as `more`. The server deletes only a value read to its end, so a
+    /// longer one is deleted here rather than kept with the window.
     ///
     /// SAFETY: `display` is open and `window` was created on it.
     unsafe fn take(display: *mut Display, window: Window, property: Atom) -> Value {
@@ -712,7 +715,7 @@ mod x11 {
         if !data.is_null() {
             XFree(data.cast());
         }
-        if status != 0 {
+        if status != 0 || after != 0 {
             XDeleteProperty(display, window, property);
         }
         Value {
@@ -724,11 +727,13 @@ mod x11 {
     }
 
     /// The next event `wanted` takes, waiting on the connection until the
-    /// deadline; every other event on this read's window is dropped.
+    /// deadline; every other event is dropped. A value that arrived late on an
+    /// earlier read's window is deleted, so the server does not keep it.
     ///
-    /// SAFETY: `display` is open.
+    /// SAFETY: `display` is open and `window` was created on it.
     unsafe fn next_event(
         display: *mut Display,
+        window: Window,
         deadline: Instant,
         wanted: impl Fn(&Event) -> bool,
     ) -> Result<Event, PasteError> {
@@ -739,6 +744,12 @@ mod x11 {
                 XNextEvent(display, &mut event);
                 if wanted(&event) {
                     return Ok(event);
+                }
+                if event.kind == PROPERTY_NOTIFY
+                    && event.property.window != window
+                    && event.property.state == PROPERTY_NEW_VALUE
+                {
+                    XDeleteProperty(display, event.property.window, event.property.atom);
                 }
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
