@@ -150,6 +150,36 @@ d.sync()
 print("BadWindow" if failed.get_error() else "delivered", flush=True)
 "#;
 
+/// An owner that starts an INCR transfer and then writes one-byte chunks for
+/// 3 s without waiting for further deletes, so the reader always has an event pending.
+const FLOODING_OWNER: &str = r#"
+import struct, time
+from Xlib import X, display
+from Xlib.protocol import event
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+utf8 = d.intern_atom("UTF8_STRING")
+w.set_selection_owner(d.intern_atom("CLIPBOARD"), X.CurrentTime)
+d.sync()
+print("owner", flush=True)
+while (e := d.next_event()).type != X.SelectionRequest:
+    pass
+e.requestor.change_attributes(event_mask=X.PropertyChangeMask)
+e.requestor.change_property(e.property, d.intern_atom("INCR"), 32, [4])
+e.requestor.send_event(event.SelectionNotify(time=e.time, requestor=e.requestor,
+    selection=e.selection, target=e.target, property=e.property))
+while (n := d.next_event()).type != X.PropertyNotify or n.state != X.PropertyDelete:
+    pass
+e.requestor.change_attributes(event_mask=0)
+d.sync()
+# Packed ChangeProperty requests: python-xlib builds them too slowly to flood.
+chunk = struct.pack("=BBHIIIB3xI4s", 18, 0, 7, e.requestor.id, e.property, utf8, 8, 1, b"x")
+d.display.socket.setblocking(True)
+end = time.monotonic() + 3
+while time.monotonic() < end:
+    d.display.socket.sendall(chunk * 200)
+"#;
+
 /// `xsel -b`, bounded: while the app owns CLIPBOARD its toolkit thread answers
 /// only during a job, so an unbounded read would wait for good.
 fn read_back() -> String {
@@ -278,6 +308,55 @@ fn a_read_after_one_that_timed_out_part_way_is_whole() {
     }
     assert!(abandoned > 0, "no first read was abandoned");
     assert!(cut.is_empty(), "reads after an abandoned one: {cut:?}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn an_owner_that_floods_events_cannot_hold_the_read_past_its_deadline() {
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut child = Command::new("python3")
+        .args(["-c", FLOODING_OWNER])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3 with python-xlib on the test display");
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let _owner = Owner(child);
+    assert_eq!(lines.next().unwrap().unwrap(), "owner");
+    let (result, took) = on_toolkit(|| {
+        let start = Instant::now();
+        (clipboard_text(), start.elapsed())
+    });
+    assert_eq!(result, Err(PasteError::TimedOut));
+    assert!(took < READ_DEADLINE * 2, "the flooding owner held the read for {took:?}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "requires a display: run under xvfb-run"]
+fn two_processes_reading_one_owner_at_once_each_get_the_whole_text() {
+    // CLIPBOARD_WITHIN_THE_LIMIT_PASTES_EVERY_TIME, two Workspaces: xsel tells
+    // its transfers apart by property name only. The peer is this same test,
+    // started again with PEER set, and makes the same reads.
+    const PEER: &str = "CYPRESS_TEST_PASTE_PEER";
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let first = std::env::var_os(PEER).is_none().then(|| {
+        let owner = Owner::new(&"y".repeat(60_000));
+        let name = std::thread::current().name().unwrap().to_owned();
+        let peer = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", &name])
+            .env(PEER, "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        (owner, peer)
+    });
+    let cut: Vec<_> = (0..1_000)
+        .map(|_| on_toolkit(clipboard_text).map(|text| text.map(|text| text.len())))
+        .filter(|read| *read != Ok(Some(60_000)))
+        .collect();
+    let peer_passed = first.is_none_or(|(_owner, mut peer)| peer.wait().unwrap().success());
+    assert!(cut.is_empty() && peer_passed, "cut reads: {cut:?}, peer passed: {peer_passed}");
 }
 
 #[cfg(not(target_os = "macos"))]

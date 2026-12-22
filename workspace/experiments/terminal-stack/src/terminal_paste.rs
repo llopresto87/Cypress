@@ -359,7 +359,7 @@ mod x11 {
     use super::{clipboard_utf8, PasteError, MAX_PASTE_BYTES};
     use std::{
         cell::Cell,
-        ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr},
+        ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr, CString},
         ptr,
         time::{Duration, Instant},
     };
@@ -587,7 +587,12 @@ mod x11 {
             let utf8 = atom(c"UTF8_STRING");
             let string = atom(c"STRING");
             let incr = atom(c"INCR");
-            let property = atom(c"CYPRESS_PASTE");
+            // One name per process: xsel tells its transfers apart by property
+            // only, so two processes reading it at once under one name would
+            // each get part of the text as the whole.
+            let property = CString::new(format!("CYPRESS_PASTE_{}", std::process::id()))
+                .expect("a process id has no NUL");
+            let property = atom(&property);
             let window =
                 XCreateSimpleWindow(display, XDefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
             XSelectInput(display, window, PROPERTY_CHANGE_MASK);
@@ -728,9 +733,11 @@ mod x11 {
     }
 
     /// The next event `wanted` takes, waiting on the connection until the
-    /// deadline; every other event is dropped. A late value on an earlier
-    /// read's window stays there: deleting it makes `xsel` go on with that
-    /// transfer, and this read then gets 4 000 bytes as the whole text.
+    /// deadline; every other event is dropped. The deadline is checked before
+    /// each event, so an owner that keeps events pending cannot outlast it.
+    /// A late value on an earlier read's window stays there: deleting it makes
+    /// `xsel` go on with that transfer, and this read then gets 4 000 bytes as
+    /// the whole text.
     ///
     /// SAFETY: `display` is open.
     unsafe fn next_event(
@@ -740,16 +747,17 @@ mod x11 {
     ) -> Result<Event, PasteError> {
         XFlush(display);
         loop {
-            while XPending(display) > 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(PasteError::TimedOut);
+            }
+            if XPending(display) > 0 {
                 let mut event = Event { pad: [0; 24] };
                 XNextEvent(display, &mut event);
                 if wanted(&event) {
                     return Ok(event);
                 }
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(PasteError::TimedOut);
+                continue;
             }
             let mut connection = libc::pollfd {
                 fd: XConnectionNumber(display),
