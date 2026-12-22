@@ -154,10 +154,10 @@ and confirm the answer before building on it. The full form, opened only
 on the owner's request and never on the session's own initiative, is
 `skill.explain-simply`; numbering stays here. Wherever this summary, or
 any message in the session, puts a choice in the owner's hands (an
-option set, an open question, a conflict between specialists), it arrives as a numbered list of individually approvable
-items, each with the session's recommendation and its reason
-(`method.decision-economy`), so the owner answers "1 and 3, not 2"
-instead of re-describing each. That holds for the Key decisions still
+option set, an open question, a conflict between specialists), each question that passed the kernel's
+ask test on its own arrives as a numbered item with the session's
+recommendation and its reason (`method.decision-economy`), so the owner answers
+"1 and 3, not 2". A choice that did not pass is taken and listed as done. That holds for the Key decisions still
 open, for a limitation that needs a call, and for the next step when it
 needs a go/no-go.
 Every item names each branch, environment, or resource by its exact

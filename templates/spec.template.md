@@ -101,8 +101,7 @@ legacy §10 table below.
 - **Challenge:** <tester, one line> / **Answer:** <architect, one line> / **Kept:** yes|no
 
 The `Challenge` line is written only when a reviewer challenged the
-kind; `Kept: yes` (the architect kept its kind) goes to the owner as a
-numbered decision.
+kind.
 
 ### Contract: <UPPER_SNAKE_SLUG>
 - ...

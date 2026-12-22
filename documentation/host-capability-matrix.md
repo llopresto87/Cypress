@@ -105,7 +105,7 @@ hosts and targets no frozen host.
 | Per-session injection dedup | mechanically enforced | unsupported⁸ | projected¹⁰ | degraded³ | mechanically enforced⁵ |
 | Pre-tool guard | mechanically enforced | mechanically enforced | projected¹⁰ | unsupported | unsupported |
 | Protocol commands | mechanically enforced | mechanically enforced | projected¹¹ | mechanically enforced | mechanically enforced |
-| Always-applied instructions | mechanically enforced (67 306 B, recorded exemption) | mechanically enforced (67 306 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (31 017 B) | mechanically enforced (19 598 B) |
+| Always-applied instructions | mechanically enforced (67 896 B, recorded exemption) | mechanically enforced (67 896 B, recorded exemption) | mechanically enforced (static surface below)⁴ | mechanically enforced (31 023 B) | mechanically enforced (19 604 B) |
 
 ¹ The leaf/coordinator split (who holds the spawn tool at all: `Agent` on Claude Code, `Task` accepted) is read by the
 harness from each agent's `tools:` line, and ADR-0003 classes that read
@@ -643,11 +643,11 @@ function's own computation against current sources:
 
 | Harness | Formula | Measured |
 |---|---|---|
-| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 306 B (recorded exemption) |
-| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 306 B (recorded exemption) |
-| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 25 373 B |
-| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 19 598 B |
-| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 31 017 B |
+| Claude Code | kernel + agent descriptions + skill descriptions + orchestrator output style | 67 896 B (recorded exemption) |
+| opencode | kernel + agent descriptions + skill descriptions + orchestrator charter (the default agent) | 67 896 B (recorded exemption) |
+| Codex CLI | kernel + agent descriptions + base skill descriptions⁴ | 25 379 B |
+| Prime Agent | kernel + skill descriptions + `APPEND_SYSTEM.md` overlay | 19 604 B |
+| GitHub Copilot | kernel + agent descriptions + skill descriptions + pointer boilerplate | 31 023 B |
 
 The component figures live in `check_eager_surface()` in `tests/seed-lint.py`,
 their one home, and `check_published_figures()` beside it holds this table to

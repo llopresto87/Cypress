@@ -116,18 +116,26 @@ on the corrected footing. Implementing a request whose stated premise
 you have already disproved produces work that is correct against the
 words and wrong against the goal.
 
-The kernel's "Ask, tell or just do" decides when the owner hears of a choice.
-Its edges: with two plausible meanings, take the likelier when redoing takes
-minutes and ask otherwise. Expensive to redo means a new dependency, a stored
-data format, an interface others use, or an approach days of work will rest on.
-A yes covers the steps its act needs, never a recommendation that stood beside
-it. The message before T3 work goes out before its spec, and is skipped only
-when the owner already confirmed that scope or said not to ask.
+Apply the kernel's "Ask, tell or just do" to each question before writing:
 
-Before asking, look for the answer already given: this conversation, the plan's
-§4 and §6, the newest session record. Keep an open question as one row in the
-plan (`protocol.grill`), not in every later message. A finding from a reviewer or
-a security pass is not a licence to widen the scope: fix what is a defect in the
+1. **Look first**: this conversation, the plan's §4 and §6, the newest session
+   record, the code, the keys already present. Ask for access only after trying it.
+2. **Read an order whole.** It covers its reads, checks, retries and follow-ups on
+   the same target and the record edits it implies, never a recommendation that
+   merely stood beside it. Any clear yes counts; ask for no sentence typed back.
+3. **Take the recommendation** when it can be undone and is no ask case: build on
+   it, mark it provisional, tell. Of two meanings take the likelier when redoing
+   takes minutes. Expensive means a new dependency, a stored data format, an
+   interface others use, or an approach days of work rest on. Ask about what users
+   see or may do by default, dropping somebody's unmerged work, stopping something
+   in use, and a branch, host or environment you cannot name for certain.
+4. **Send what is left**, usually one question; list the choices you took as done.
+   Accepting a record is no question. An open one stays a row in the plan
+   (`protocol.grill`), and no hook, notification or new turn re-sends it.
+
+The message before T3 work goes out before its spec, and is skipped only when the
+owner already confirmed that scope or said not to ask. A finding from a reviewer or
+a security pass is no licence to widen the scope: fix what is a defect in the
 asked-for behavior, and record the rest as a residual.
 
 A design that rests on an unproven fact about a device, a library or a service

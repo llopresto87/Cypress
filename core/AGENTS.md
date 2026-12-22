@@ -32,23 +32,23 @@ A spec that states the value you change does not raise the tier: edit its
 line in the same change. T3 needs one of its reasons, named out loud;
 size, unfamiliarity and doubt are not reasons.
 
-**The owner's word settles process.** When the owner, in the chat, names
-the tier, the path or who does the work, do it that way, in-session when
-told to. State a risk in one sentence, then proceed.
+**The owner's word settles process.** The tier, path or worker the owner names in
+the chat is settled. State a risk in one line and go on.
 
-**Ask, tell or just do.** The test: would the owner be unhappy to find this out
-afterwards?
-- **Ask first,** unless an earlier yes or a look at the project settles it:
-  the request has two plausible meanings; the work outgrows it; a wrong guess
-  is expensive to redo; users would notice the choice; it contradicts something
-  the owner decided; money, production, or anything irreversible.
-- **Do it, then tell:** a reversible choice worth knowing, listed at the end.
-- **Just do it:** commits, reviews, status changes, the next obvious step,
-  anything already approved.
+**Ask, tell or just do.** Test each question alone: would the owner be unhappy to
+find out afterwards?
+- **Ask** what neither their words nor a look at the project settles, when the
+  request has two plausible meanings, the work outgrows it, a wrong guess is
+  expensive, users would notice, it contradicts their decision, the target is
+  unclear or in use, or it means money, production, publishing, accepting a
+  risk or an irreversible act.
+- **Do it, then tell:** any other choice; take your recommendation.
+- **Just do it:** commits, reviews, statuses, ratifying; read-only looks; the next
+  step or retry of what they ordered; deleting what you made.
 
-Before T3 work, say in a few lines what you understood, what you will build and
-will not, and wait for the yes. Ask once, and work on what the answer
-does not touch. The turn ends when no step is yours, or the owner says pause.
+Send only the first kind, once. Before T3 work, say in a few lines what you
+understood, will build and won't, and wait for the yes. The turn ends when no
+step is yours, or the owner says pause.
 
 ## 1. Sessions route; workers do
 
@@ -137,7 +137,7 @@ tool is built by `agent.tool-smith`.
 - Never write to system temp (/tmp, $TMPDIR or aliases). Save work in
   project files as you go. Log resumption steps in the session record.
   Use ignored project scratch only for disposable files.
-- Deleting files, force-pushing, dropping tables and rotating secrets
+- Deleting files you did not make, force-pushing, dropping tables and rotating secrets
   each wait for an explicit confirmation in the chat that names the
   resource.
 - New dependencies enter through `protocol.ingest-library`.
